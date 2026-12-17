@@ -191,6 +191,29 @@ describe("a task's Capability: requirement (#3151)", () => {
       }
     });
 
+    it("records the fetch error and the host's display name in the release detail", async () => {
+      const { app, task } = await setup("fetch-error-detail", "Build it.");
+      try {
+        vi.spyOn(hostGitModule, "resolveHostBaseRef").mockResolvedValue({
+          ok: true,
+          value: {
+            baseRef: "origin/main",
+            sha: "45d4e272",
+            fetched: false,
+            fetchError: "cannot open '.git/FETCH_HEAD': No space left on device",
+          },
+        });
+
+        await claimAndDispatch(app, task.id);
+
+        const detail = getTask(app, task.id).failureReason ?? "";
+        expect(detail).toContain("No space left on device");
+        expect(detail).toContain("could not fetch origin on host");
+      } finally {
+        await app.close();
+      }
+    });
+
     it("still claims when the host's response carries no fetched flag (an older agent)", async () => {
       const { app, task, fakeBackend } = await setup("fetch-unknown", "Build it.");
       try {

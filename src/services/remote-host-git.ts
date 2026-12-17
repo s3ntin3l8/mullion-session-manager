@@ -87,10 +87,11 @@ const GIT_REBASE_REQUEST_TIMEOUT_MS = 150_000;
  * push-failed/host-unreachable on a remote push that's still legitimately
  * running. */
 const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
-/** git-refs.ts's GIT_TIMEOUT_MS is 10s, and resolveDefaultBaseRef can run up
- * to 4 sequential git calls (fetch, symbolic-ref, 2x rev-parse candidates)
- * before this route's own resolveCommitSha adds a 5th. */
-const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 60_000;
+/** The route's worst case: two 30 s fetches (the default branch only, then the
+ * full fallback), plus up to 8 sequential 10 s git calls around them (repo
+ * probe, two default-branch lookups of up to 3 calls each, the origin probe,
+ * and resolveCommitSha), plus the kill grace of each. */
+const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 180_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 
@@ -635,6 +636,8 @@ export function createGitClient({ request }: GitClientDeps) {
       baseRef: string;
       sha: string | null;
       fetched?: boolean;
+      /** Why the fetch failed; an older agent omits it. */
+      fetchError?: string;
       contained?: boolean | null;
     }> {
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;

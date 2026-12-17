@@ -264,11 +264,13 @@ export async function resolveHostBaseRef(
   app: FastifyInstance,
   hostId: string,
   cwd: string,
-): Promise<HostGitResult<{ baseRef: string; sha: string | null; fetched?: boolean }>> {
+): Promise<
+  HostGitResult<{ baseRef: string; sha: string | null; fetched?: boolean; fetchError?: string }>
+> {
   if (hostId === LOCAL_HOST_ID) {
-    const { ref: baseRef, fetched } = await resolveDefaultBaseRefWithFetch(cwd);
+    const { ref: baseRef, fetched, fetchError } = await resolveDefaultBaseRefWithFetch(cwd);
     const sha = await resolveCommitSha(cwd, baseRef);
-    return { ok: true, value: { baseRef, sha, fetched } };
+    return { ok: true, value: { baseRef, sha, fetched, ...(fetchError ? { fetchError } : {}) } };
   }
   return viaGit(app, hostId, (client) => client.git.baseRef(cwd));
 }

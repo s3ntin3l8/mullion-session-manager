@@ -594,9 +594,15 @@ export function registerGitRoutes(app: FastifyInstance): void {
       if (resolvedCwd === null) return;
       const base = await resolveDefaultBaseRefWithFetch(resolvedCwd);
       const sha = await resolveCommitSha(resolvedCwd, base.ref);
-      if (head === undefined) return { baseRef: base.ref, sha, fetched: base.fetched };
+      const answer = {
+        baseRef: base.ref,
+        sha,
+        fetched: base.fetched,
+        ...(base.fetchError === undefined ? {} : { fetchError: base.fetchError }),
+      };
+      if (head === undefined) return answer;
       const contained = await headContainsFetchedBase(resolvedCwd, head, base);
-      return { baseRef: base.ref, sha, fetched: base.fetched, contained };
+      return { ...answer, contained };
     },
   );
 

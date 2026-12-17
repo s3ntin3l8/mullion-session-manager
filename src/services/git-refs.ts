@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { runGitStdout } from "./git-run.js";
+import { runGit as runGitOutcome, runGitStdout } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 // GitBranchInfo/GitWorktreeInfo now physically live in src/shared/types.ts
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
@@ -252,9 +252,73 @@ export async function resolveDefaultBaseRefNoFetch(cwd: string): Promise<string>
   return "HEAD";
 }
 
+/** How long a fetch of origin may run (the base-ref route's worst case is built on it). */
+export const FETCH_ORIGIN_TIMEOUT_MS = 30_000;
+const FETCH_ERROR_MAX = 200;
+
+/** Replaces the userinfo of any scheme://userinfo@host URL with `[redacted]`. */
+function redactUserinfo(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@");
+}
+
+/** The last non-empty stderr line, userinfo-redacted and length-capped. */
+function summarizeFetchFailure(
+  out: { stderr: string; code: number | null; timedOut: boolean; spawnError: Error | null },
+  timeoutMs: number,
+): string {
+  if (out.timedOut) return `timed out after ${timeoutMs / 1000} s`;
+  const lines = (out.spawnError ? String(out.spawnError) : out.stderr)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const last = lines[lines.length - 1] ?? `git fetch exited with code ${out.code ?? "unknown"}`;
+  const safe = redactUserinfo(last);
+  return safe.length > FETCH_ERROR_MAX ? `${safe.slice(0, FETCH_ERROR_MAX - 1)}…` : safe;
+}
+
+/** The clone's default branch name on origin, when it is known locally. */
+async function knownDefaultBranch(cwd: string): Promise<string | null> {
+  const ref = await resolveDefaultBaseRefNoFetch(cwd);
+  if (!ref.startsWith("origin/")) return null;
+  const branch = ref.slice("origin/".length);
+  return isPlainBranchName(branch) ? branch : null;
+}
+
+/**
+ * Fetches origin so the default branch's remote-tracking ref is current. When
+ * the default branch is known it fetches only that branch (one large,
+ * force-pushed side branch must not make the base ref unfetchable); when it is
+ * unknown, or no longer exists on origin, it falls back to the full
+ * `git fetch origin`. A clone with no `origin` reads as fetched. Never throws.
+ */
+export async function fetchOriginDefaultBranch(
+  cwd: string,
+  timeoutMs: number = FETCH_ORIGIN_TIMEOUT_MS,
+): Promise<{ fetched: boolean; fetchError?: string }> {
+  const fetch = (extra: string[]) =>
+    runGitOutcome({
+      cwd,
+      args: ["fetch", "origin", "--quiet", ...extra],
+      timeoutMs,
+      capture: "stdout+stderr",
+    });
+  const branch = await knownDefaultBranch(cwd);
+  let out = branch
+    ? await fetch([`+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+    : await fetch([]);
+  if (branch && out.code !== 0 && !out.timedOut && /couldn't find remote ref/i.test(out.stderr)) {
+    out = await fetch([]);
+  }
+  if (out.code === 0 && !out.timedOut && !out.spawnError) return { fetched: true };
+  // A clone with no `origin` has nothing to be stale against.
+  const originUrl = await runGit(cwd, ["config", "--get", "remote.origin.url"]);
+  if (originUrl === null) return { fetched: true };
+  return { fetched: false, fetchError: summarizeFetchFailure(out, timeoutMs) };
+}
+
 export async function resolveDefaultBaseRefWithFetch(
   cwd: string,
-): Promise<{ ref: string; fetched: boolean }> {
+): Promise<{ ref: string; fetched: boolean; fetchError?: string }> {
   // Nothing to fetch (not a repo): not a fetch failure, so `fetched` stays true.
   // The repo probe goes through git rather than `existsSync(path.join(cwd,
   // ".git"))`: `cwd` is the same already-validated value, and a git probe
@@ -263,19 +327,13 @@ export async function resolveDefaultBaseRefWithFetch(
     return { ref: "HEAD", fetched: true };
   }
 
-  // Best-effort freshness — a stale/missing origin/HEAD or origin/main is
-  // exactly the failure mode this guards against; a fetch failure (offline,
-  // no remote) just means the candidates below resolve against whatever the
-  // repo already has locally. The outcome is reported as `fetched` so the
+  // Best-effort freshness: a fetch failure (offline, no remote) just means the
+  // candidates below resolve against whatever the repo already has locally. The
+  // outcome is reported as `fetched` (and why, as `fetchError`) so the
   // task-claim path can refuse to cut a worktree from a possibly stale base.
-  let fetched = (await runGit(cwd, ["fetch", "origin", "--quiet"])) !== null;
-  if (!fetched) {
-    // A clone with no `origin` has nothing to be stale against.
-    const originUrl = await runGit(cwd, ["config", "--get", "remote.origin.url"]);
-    if (originUrl === null) fetched = true;
-  }
-
-  return { ref: await resolveDefaultBaseRefNoFetch(cwd), fetched };
+  const { fetched, fetchError } = await fetchOriginDefaultBranch(cwd);
+  const ref = await resolveDefaultBaseRefNoFetch(cwd);
+  return fetchError === undefined ? { ref, fetched } : { ref, fetched, fetchError };
 }
 
 export async function resolveDefaultBaseRef(cwd: string): Promise<string> {
