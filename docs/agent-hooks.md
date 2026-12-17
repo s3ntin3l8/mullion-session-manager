@@ -377,7 +377,7 @@ the `subagent` message's `transcriptPath` (read on `SubagentStart` too, in case 
 build sends it there). It is **untrusted** like every path on this channel. The
 session keeps it server-side with the tracked subagent, persisted in the state file
 with the rest of the registry, but `SessionInfo.subagents` carries only the boolean
-`hasTranscript`, never the path. `GET /api/sessions/:id/subagents/:agentId/transcript`
+`hasTranscript` (a path was reported, not a promise it is readable), never the path. `GET /api/sessions/:id/subagents/:agentId/transcript`
 (`src/services/subagent-transcripts.ts`) reads it through the same
 root-confined `openInsideRoots` as the session's own transcript, so a path outside
 the session's Claude project directories, or a symlink out of it, answers `404`.

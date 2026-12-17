@@ -34,9 +34,10 @@ export interface SubagentInfo {
    * NOT every hook message involving it (e.g. its own SubagentStart/Stop
    * aren't counted here). */
   eventCount: number;
-  /** Issue #3996 — whether this subagent's own transcript can be read from
-   * `GET /api/sessions/:id/subagents/:agentId/transcript`. The file's path stays
-   * on the server. Always set by this build; absent from an older remote agent. */
+  /** Issue #3996 — whether a transcript path was reported for this subagent,
+   * so `GET /api/sessions/:id/subagents/:agentId/transcript` is worth trying. It
+   * does not promise a read: the route still answers 404 for a path outside the
+   * transcript roots or a file since deleted. The file's path stays on the server. Always set by this build; absent from an older remote agent. */
   hasTranscript?: boolean;
 }
 
