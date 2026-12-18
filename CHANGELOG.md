@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.3.81](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.80...v0.3.81) (2026-12-18)
+
+
+### Features
+
+* **dock:** give a workspace-pinned project its Dock section ([b087e84](https://github.com/s3ntin3l8/mullion-session-manager/commit/b087e8430b8df2f22df50229b3c62b5d8613fe00)), closes [#4014](https://github.com/s3ntin3l8/mullion-session-manager/issues/4014)
+* **git:** report pack and temp-file growth in the clone health check ([f36a79e](https://github.com/s3ntin3l8/mullion-session-manager/commit/f36a79eb66af7438fbab0b4bbab6704eca0f11b6))
+* **hooks:** serve a subagent's transcript ([e31368e](https://github.com/s3ntin3l8/mullion-session-manager/commit/e31368e5a028749d131bcb18547cee91a314c2f7))
+* **sessions:** let a parent interrupt its child's current turn ([14d6bad](https://github.com/s3ntin3l8/mullion-session-manager/commit/14d6badbbd07c3b2b0a71ac967b552089c703e49))
+* **sessions:** let an agent show a chart or mockup in a dashboard pane ([0b6b1d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/0b6b1d536dbf18773382158b4ac1b9525e3843ac))
+* **sessions:** list the models an agent can spawn a child with ([#4057](https://github.com/s3ntin3l8/mullion-session-manager/issues/4057)) ([772cfb2](https://github.com/s3ntin3l8/mullion-session-manager/commit/772cfb2831b8fccaf7c07f6b014eccb0d4e5d001))
+* **sessions:** make spawn_child_session safe to retry with a request id ([701b8b6](https://github.com/s3ntin3l8/mullion-session-manager/commit/701b8b65b4009e00d77869ef9c7939894ef826c3))
+* **sessions:** opt-in exit status for session wait ([#4055](https://github.com/s3ntin3l8/mullion-session-manager/issues/4055)) ([5ef0a80](https://github.com/s3ntin3l8/mullion-session-manager/commit/5ef0a804834451ef83bf2c7ec0987a127718d7db))
+* **sessions:** persist the session message queue across restarts ([c46a527](https://github.com/s3ntin3l8/mullion-session-manager/commit/c46a527ffbaf8ef63e29084ed91c0049a1aa1b17))
+* **sessions:** return the child's final message from wait_for_session ([d6dc21f](https://github.com/s3ntin3l8/mullion-session-manager/commit/d6dc21fdf0a66db8151a1baac0485e2d34adca4b))
+* **storage:** reorganize disk cleanup settings and estimate Turborepo by age ([#4018](https://github.com/s3ntin3l8/mullion-session-manager/issues/4018)) ([312db7d](https://github.com/s3ntin3l8/mullion-session-manager/commit/312db7de27333544c9c9a17a064dcb7a28a4c96c))
+* **tasks:** send an approved task back to its worker with feedback ([19ae4e3](https://github.com/s3ntin3l8/mullion-session-manager/commit/19ae4e30fb2abea1b53fc7d302d2c426e15c4285))
+* **tasks:** show the diff of a held workflow change before approval ([#4017](https://github.com/s3ntin3l8/mullion-session-manager/issues/4017)) ([f48cb79](https://github.com/s3ntin3l8/mullion-session-manager/commit/f48cb79c001d5cfdbb7f31196fd7ce5bacc6a1e2))
+* **uiux:** offer to kill child sessions when killing their parent ([#4075](https://github.com/s3ntin3l8/mullion-session-manager/issues/4075)) ([3cd07e2](https://github.com/s3ntin3l8/mullion-session-manager/commit/3cd07e25af6e8733ac64628aee04c8fd9b41d199))
+* **uiux:** show line numbers in diffs ([#4042](https://github.com/s3ntin3l8/mullion-session-manager/issues/4042)) ([dbb7f10](https://github.com/s3ntin3l8/mullion-session-manager/commit/dbb7f1038adca3a8c61e1053c3f03962cf5b1281))
+
+
+### Bug Fixes
+
+* **devices:** reject a device create whose AVD name is not a real AVD or looks like a CLI flag ([4cbf0a5](https://github.com/s3ntin3l8/mullion-session-manager/commit/4cbf0a5ae133b7747b39c27cb8eeb0ecac0ae4f6))
+* **git:** remove a failed fetch's orphaned tmp_pack, give fetch 5 minutes, back off timeouts ([#4064](https://github.com/s3ntin3l8/mullion-session-manager/issues/4064)) ([668bfea](https://github.com/s3ntin3l8/mullion-session-manager/commit/668bfea7d04c882aa0305535fcffb3edc61a952a))
+* **hosts:** git pull/checkout/rebase on a remote host 415 for want of a JSON content-type ([f60dc9c](https://github.com/s3ntin3l8/mullion-session-manager/commit/f60dc9c5b243600f4d0119ad32e9567c80e0760d))
+* **macos:** rebuild native modules when node's ABI changed ([#4019](https://github.com/s3ntin3l8/mullion-session-manager/issues/4019)) ([80a4571](https://github.com/s3ntin3l8/mullion-session-manager/commit/80a4571db5eaea08020e16850ad2daf5f0aa4594))
+* **review-relay:** persist the sent review history across restarts ([3c74ad0](https://github.com/s3ntin3l8/mullion-session-manager/commit/3c74ad0bc455c5cb515cded2984252ce4bf15997)), closes [#4004](https://github.com/s3ntin3l8/mullion-session-manager/issues/4004)
+* **sessions:** make mullion task usable from an operator shell and list archived tasks ([#4073](https://github.com/s3ntin3l8/mullion-session-manager/issues/4073)) ([6da5f6e](https://github.com/s3ntin3l8/mullion-session-manager/commit/6da5f6e4e6abdf6497117a9af429227909105ba1))
+* **tasks:** clear archivedAt when a relabel revives an archived task and show Unarchive for any archived task ([#4070](https://github.com/s3ntin3l8/mullion-session-manager/issues/4070)) ([7fab944](https://github.com/s3ntin3l8/mullion-session-manager/commit/7fab944a426066b9fe069da57094e8100ca081e0))
+* **tasks:** fetch only the default branch for a task's base ref and say why a fetch failed ([9ee2c7a](https://github.com/s3ntin3l8/mullion-session-manager/commit/9ee2c7a6168d2cb668f17f217a400c5698aed298))
+* **tasks:** keep rate-limit resets when event persistence is off ([cc1cc65](https://github.com/s3ntin3l8/mullion-session-manager/commit/cc1cc65bdf8a456daa9c3d439aedea3345bfd742)), closes [#3984](https://github.com/s3ntin3l8/mullion-session-manager/issues/3984)
+* **tasks:** park an approved task when a required non-Actions check like CodeQL is red ([095a7f6](https://github.com/s3ntin3l8/mullion-session-manager/commit/095a7f6c8d89c402abae676a70fc8b5ad71e9328))
+* **tasks:** refund an outrun auto-rebase from the push-time ancestry fact ([#4045](https://github.com/s3ntin3l8/mullion-session-manager/issues/4045)) ([399c08f](https://github.com/s3ntin3l8/mullion-session-manager/commit/399c08f71406a2b975a0362efe9bbdc55a0b62f3))
+* **tasks:** say that comment returns stop over the read cap ([#4007](https://github.com/s3ntin3l8/mullion-session-manager/issues/4007)) ([7f1dc61](https://github.com/s3ntin3l8/mullion-session-manager/commit/7f1dc6107d9c406eb235c72820d7fe3bc36b2080))
+
 ## [0.3.80](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.79...v0.3.80) (2026-12-13)
 
 
