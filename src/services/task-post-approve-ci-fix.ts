@@ -23,11 +23,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
-import { forceRemoveCheckout } from "./checkout-removal.js";
-import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
-import { resolveBackend } from "./session-backend.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { isCodeScanningCheck } from "./task-ci-return-hold.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
@@ -35,6 +30,7 @@ import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { syncTaskTransition } from "./task-github-sync.js";
+import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
 import { recordTaskTransition } from "./task-state.js";
 
 /** Times a `done` task is put back into review for a post-approve red check. */
@@ -117,24 +113,9 @@ async function reopen(
   if (!mayReopen(task, project, current, Date.now(), maxRounds)) return "skipped";
 
   // Approve removed the worktree (cleanupTaskWorktree on `-> done`); the worker
-  // round needs it back, on the host that holds it, the way auto-rebase does.
-  const workerHostId = resolveTaskWorkerHost(app, task);
-  const workerCwd = projectCwdOnHost(project, workerHostId, parseHostCwds(project.hostCwds));
-  if (workerCwd === null) return "skipped";
-  const backend = resolveBackend(app, workerHostId);
-  const branchName = task.branchName ?? deriveTaskBranchName(task);
-  const stalePath = deriveWorktreePath(workerCwd, branchName);
-  await forceRemoveCheckout(app, project.id, workerHostId, stalePath, workerCwd).catch((err) => {
-    app.log.warn({ err, taskId: task.id, stalePath }, "post-approve CI fix: stale worktree kept");
-  });
-  const worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
-  if (!worktree) {
-    app.log.warn(
-      { taskId: task.id, branchName },
-      "task post-approve CI fix: could not recreate the worktree, leaving the hold to a human",
-    );
-    return "skipped";
-  }
+  // round needs it back.
+  const worktree = await recreateDoneTaskWorktree(app, task, project, "post-approve CI fix");
+  if (!worktree) return "skipped";
 
   // CAS on `done`, unmerged, and the attempt count read above: a merge, an
   // archive or a racing tick wins. The merge request is dropped here and
@@ -168,22 +149,8 @@ async function reopen(
     .run();
   if (updated.changes === 0) {
     // A merge or archive won the race: the worktree recreated above belongs to
-    // nothing now, so take it back out. But a concurrent reopen of this same
-    // task won with the same derived path and its worker is using it: leave it.
-    const [now] = app.db
-      .select({ status: tasks.status })
-      .from(tasks)
-      .where(eq(tasks.id, task.id))
-      .all();
-    if (now?.status === "reviewing") return "skipped";
-    await forceRemoveCheckout(app, project.id, workerHostId, worktree.path, workerCwd).catch(
-      (err) => {
-        app.log.warn(
-          { err, taskId: task.id, path: worktree.path },
-          "post-approve CI fix: lost the reopen race and could not remove the recreated worktree",
-        );
-      },
-    );
+    // nothing now, so take it back out.
+    await discardRecreatedWorktree(app, task, project, worktree, "post-approve CI fix");
     return "skipped";
   }
   recordTaskTransition(app, {

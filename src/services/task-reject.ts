@@ -17,14 +17,18 @@
 // auto-return via reseedTaskIfSessionExited (task-reseed.ts), so the paths
 // can't drift apart.
 import type { FastifyInstance } from "fastify";
-import { eq } from "drizzle-orm";
-import { sessions } from "../db/schema.js";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { sessions, tasks as tasksTable } from "../db/schema.js";
 import type { projects, tasks } from "../db/schema.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
-import { updateTask } from "./task-store.js";
+import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { commandSupportsSeed } from "./task-agent-resolve.js";
+import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
+import { recordTaskTransition } from "./task-state.js";
+import { getTaskById, updateTask } from "./task-store.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
@@ -86,6 +90,10 @@ export async function beginRejectSpell(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,
   feedback: string | null,
+  // Send-back only: the row was just reopened from `done`, so a merge landing
+  // before this write must win (the write then loses and the row stays
+  // `reviewing`, where the merged-reviewing machinery ends it).
+  opts: { whenUnmerged?: boolean } = {},
 ) {
   // #3807 — this is a new spell, same as claimedAt below, but
   // lastAutoReturnReason is left as it is (a seeded round stays seeded).
@@ -146,7 +154,7 @@ export async function beginRejectSpell(
       // and preamble along with the feedback that failureReason held.
       resumeSeedPrompt: seed,
     },
-    { whenStatus: "reviewing" },
+    { whenStatus: "reviewing", whenUnmerged: opts.whenUnmerged },
   );
   return { updated, prepared: { options: promptOptions, seed } };
 }
@@ -224,4 +232,94 @@ export async function deliverRejectFeedback(
   return reseedTaskIfSessionExited(app, task, project, prompt, "task reject", {
     force: wasActive,
   });
+}
+
+export type SendBackResult =
+  { ok: true; task: typeof tasks.$inferSelect } | { ok: false; reason: string };
+
+/**
+ * Reject's first half for an approved task: put a `done`, unmerged task with a
+ * PR back into `reviewing` (`done -> reviewing`, via `reject`) with its worktree
+ * recreated, so the ordinary reject spell can take it from there. A human
+ * action, so it is neither gated on `project.autoApprove` nor counted against
+ * `autoReturnRounds` / `postApproveCiFixAttempts`. Nothing changes on a refusal.
+ */
+export async function reopenApprovedTaskForReject(
+  app: FastifyInstance,
+  loaded: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect | null,
+): Promise<SendBackResult> {
+  // The caller loaded the row before awaiting the worker's state: re-read it so
+  // the guards below see an auto-rebase or merge that landed in between.
+  const task = getTaskById(app, loaded.id) ?? loaded;
+  if (task.mergedAt !== null) return { ok: false, reason: "Cannot send back a merged task" };
+  if (!project) return { ok: false, reason: "The task's project no longer exists" };
+  if (!task.agentCommand || !commandSupportsSeed(task.agentCommand)) {
+    return {
+      ok: false,
+      reason: "The task's agent cannot take a seed prompt, so it cannot be sent back",
+    };
+  }
+  // An auto-rebase worker owns the worktree while its attempt is live.
+  if (
+    task.rebaseStartedAt !== null &&
+    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+  ) {
+    return {
+      ok: false,
+      reason: "An auto-rebase is running in the task's worktree — wait for it, then send it back",
+    };
+  }
+  const worktree = await recreateDoneTaskWorktree(app, task, project, "task send back");
+  if (!worktree) {
+    return { ok: false, reason: "The task's worktree could not be recreated" };
+  }
+  // CAS on `done` and unmerged: a merge landing at the same moment wins, and
+  // the merge request is dropped here and re-armed by the next approve.
+  const updated = app.db
+    .update(tasksTable)
+    .set({
+      status: "reviewing",
+      reviewingAt: new Date(),
+      completedAt: null,
+      mergeRequestedAt: null,
+      mergeError: null,
+      mergeOverrideHeadSha: null,
+      rebaseStartedAt: null,
+      rebaseSpawnHeadSha: null,
+      worktreePath: worktree.path,
+      branchName: worktree.branch,
+    })
+    .where(
+      and(
+        eq(tasksTable.id, task.id),
+        eq(tasksTable.status, "done"),
+        isNull(tasksTable.mergedAt),
+        // An auto-rebase whose final CAS landed after the check above owns the
+        // worktree: lose to it rather than clear its marker and race it.
+        or(
+          isNull(tasksTable.rebaseStartedAt),
+          lt(tasksTable.rebaseStartedAt, new Date(Date.now() - REBASE_ATTEMPT_STALE_MS)),
+        ),
+      ),
+    )
+    .run();
+  if (updated.changes === 0) {
+    await discardRecreatedWorktree(app, task, project, worktree, "task send back");
+    return {
+      ok: false,
+      reason: "Task was no longer an unmerged approved task by the time this ran",
+    };
+  }
+  recordTaskTransition(app, {
+    taskId: task.id,
+    projectId: task.projectId,
+    from: "done",
+    to: "reviewing",
+    via: "reject",
+  });
+  const reopened = getTaskById(app, task.id);
+  return reopened
+    ? { ok: true, task: reopened }
+    : { ok: false, reason: "Task disappeared while being sent back" };
 }
