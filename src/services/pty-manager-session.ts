@@ -2500,6 +2500,20 @@ export class SessionRuntime {
     this.modes.clearCwdDetectCarry();
   }
 
+  /**
+   * Ends the turn an agent prompt started, because the turn was CANCELLED
+   * (sessions.interrupt) rather than finished: a cancelled turn fires no
+   * turn-end hook, so without this it stays presumed in flight until
+   * AGENT_TURN_IN_FLIGHT_MAX_MS. Also drops the output streak the cancelled
+   * turn built up, so the session stops reading as working off its last bytes.
+   */
+  endAgentTurn(): void {
+    this.agentPromptAt = null;
+    // Re-anchor rather than null: a null start with lastActivityAt still set would never
+    // re-arm while output keeps arriving inside STREAK_GAP_MS (onData only starts a streak after a gap).
+    this.activityStreakStart = Date.now();
+  }
+
   /** Whether the current activity streak has spanned at least SUSTAIN_MS (see onData's streak tracking). */
   protected hasSustainedStreak(): boolean {
     return (

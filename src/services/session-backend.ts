@@ -75,6 +75,7 @@ import {
   type WaitOutputOutcome,
   type WaitOutputRequest,
 } from "./session-prompt.js";
+import { deliverInterrupt, type InterruptOutcome } from "./session-interrupt.js";
 
 /**
  * A mutating remote call whose connection was lost after the request was sent:
@@ -335,6 +336,12 @@ export interface SessionBackend {
   // refusal as a value, never a throw: an unreachable host or an agent too
   // old to have the route is `{ ok: false, status }` like any other refusal.
   prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome>;
+  // `sessions.interrupt` against the session's own host: cancels its current
+  // turn (services/session-interrupt.ts). A refusal is a value, like prompt's;
+  // an agent too old to have the route is a 501. The implementations do NO
+  // blocked/gone dialog gate of their own: callers must gate first (the
+  // control-socket op does) or Esc would answer a pending permission dialog.
+  interrupt(id: string): Promise<InterruptOutcome>;
   // Issue #1951 — `sessions.wait_for_output` against the session's own host.
   // A remote host is waited on in bounded chunks (the request client has no
   // caller-supplied abort, and an agent must not hold a subscription for an
@@ -691,6 +698,10 @@ class LocalBackend implements SessionBackend {
     return delivery.ok
       ? { ok: true, outputOffset: delivery.outputOffset, afterSeq: delivery.afterSeq }
       : delivery;
+  }
+
+  async interrupt(id: string): Promise<InterruptOutcome> {
+    return deliverInterrupt(this.app, id, { notRunning: "the session is not running" });
   }
 
   async waitOutput(id: string, req: WaitOutputRequest): Promise<WaitOutputOutcome> {
@@ -1147,6 +1158,19 @@ export class RemoteBackend implements SessionBackend {
       return { ok: true, outputOffset: delivered.outputOffset, afterSeq: delivered.afterSeq };
     } catch (err) {
       return { ok: false, ...this.remoteRefusal(err, "session-control", true) };
+    }
+  }
+
+  async interrupt(id: string): Promise<InterruptOutcome> {
+    const gate = await gateOperation(this.app, this.hostId, "session-control");
+    if (!gate.ok) {
+      return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
+    }
+    try {
+      await this.client.sessions.interrupt(id);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, ...this.remoteRefusal(err, "session-interrupt", true) };
     }
   }
 

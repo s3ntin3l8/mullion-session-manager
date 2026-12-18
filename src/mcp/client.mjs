@@ -748,6 +748,11 @@ export class MullionClient {
     return this.controlRequest("sessions.kill", { sessionId });
   }
 
+  /** Cancels a child's current turn (sessions.interrupt); the session stays alive. */
+  async interruptChildSession(sessionId) {
+    return this.controlRequest("sessions.interrupt", { sessionId });
+  }
+
   /** Issue #1291 (Hermes review, PR #1292) — same "try direct, retry only
    * on the specific no-pin 400" shape as listActions/spawnChildSession
    * above; see ownSessionId's own doc comment for why. */

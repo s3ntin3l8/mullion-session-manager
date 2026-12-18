@@ -160,6 +160,7 @@ split across two cells.
 | `sessions.wait`             | full, session§  | — (server-side wait over `GET /api/sessions/:id`)                                                         | `session wait`                                                                | `wait_for_session`                                    |
 | `sessions.wait_for_output`  | full, session§  | — (server-side wait over the child's PTY output)                                                          | `session wait-output`                                                         | `wait_for_output`                                     |
 | `sessions.prompt`           | full, session§  | — (types into the child's PTY)                                                                            | `session prompt`                                                              | `prompt_session`                                      |
+| `sessions.interrupt`        | full, session§  | — (types the agent's cancel key into the child's PTY)                                                     | `session interrupt`                                                           | `interrupt_child_session`                             |
 | `sessions.message`          | session         | — (queued, then typed into the target)                                                                    | `session message`                                                             | `message_session`                                     |
 | `sessions.message_status`   | session         | — (the primary's durable queue)                                                                           | `session message-status`                                                      | `get_message_status`                                  |
 | `sessions.kill`             | full, session‡  | `DELETE /api/sessions/:id`                                                                                | `session kill` (alias `kill`); `dock stop <sessionId>`                        | `stop_dock_session` (sessionId), `kill_child_session` |
@@ -414,7 +415,7 @@ optional `body.status` filter) with their derived `sessionStatus`; full scope
 names the parent via `body.sessionId`. `sessions.rename`, `attach`/`input`
 and `browser.*` remain self-only.
 
-§ `sessions.wait`, `sessions.wait_for_output` and `sessions.prompt` at session scope may target **a child
+§ `sessions.wait`, `sessions.wait_for_output`, `sessions.prompt` and `sessions.interrupt` at session scope may target **a child
 only** (waiting on yourself could only time out; prompting yourself is
 meaningless) — see below.
 
@@ -535,7 +536,7 @@ the prompt _was_ delivered either way).
   `MAX_WAITS_PER_CONNECTION`. A session with no live process on its host is
   `409 … not running`.
   A child that **survived a Mullion restart** (its scope is running, but nothing has attached since
-  the restart) is re-adopted on demand first (#2271): `sessions.prompt`, `sessions.wait`,
+  the restart) is re-adopted on demand first (#2271): `sessions.prompt`, `sessions.interrupt`, `sessions.wait`,
   `sessions.wait_for_output`, `sessions.get` and `sessions.children` all do it, so the child
   answers instead of reading as not running until a dashboard client attaches. Only a scope that is
   verifiably alive is adopted; a dead one is still `409 … not running` and is never respawned, and a
@@ -586,6 +587,34 @@ session's own LIVE children, if any: `"detach"` lets them survive as
 independent top-level sessions (the `sessions.parentSessionId` FK's own
 `ON DELETE SET NULL` behavior), `"kill"` recurses one level to kill them too
 (nesting is capped at one level, so this never recurses further).
+
+**`sessions.interrupt`** cancels a _running_ child's **current turn** without killing
+the session — what pressing Esc does in its terminal — so a parent that sees a child going the
+wrong way keeps its context and redirects it with `sessions.prompt`. Body: `sessionId` (a child at
+session scope; full scope may name any live agent session). Reply: `{interrupted: true}`. It does
+not steer: no text is sent, and an Esc that lands on an idle child cancels nothing (but two within a
+moment can read as a double-Esc to the TUI, which Claude Code uses for its rewind menu).
+
+- **Opt-in per agent.** The bytes come from the matched hook adapter's `interruptSequence`:
+  Esc (`0x1b`) for **Claude Code and Codex** only. opencode, agy, plain shells and unknown CLIs get
+  `501`. The sequence is written raw, through the same path as `sessions.prompt`, so it never reads
+  as the human acknowledging the child's attention. Both CLIs document Esc as their cancel key in the TUI, but neither's `--help` lists key bindings and the sequence is covered by tests against a fake PTY, **not** yet against each live TUI — re-verify when a CLI changes its input handling.
+- **Refuses rather than guesses.** `409 agent_blocked` if the child is _reported_ on a permission / plan /
+  question / review-gate dialog (from its hooks: a dialog no hook reported, such as a startup trust
+  prompt, or one left unanswered past the stale-latch TTL, is not detected) — Esc would _answer_ it (deny or dismiss), so resolve that first;
+  `409 agent_gone` if it has exited, `409 … not running` if it has no live process on its host; `403`/`404` for a session that is not the
+  caller's child (the same authority as `sessions.prompt`); `503` if the bytes could not be written
+  (backpressure). The check runs under the per-session prompt lock, so it cannot land between a
+  prompt's pasted body and its Enter.
+- **The turn is ended locally.** An interrupted turn fires no turn-end hook, so a prompted turn
+  would otherwise count as in flight until a timeout and a `sessions.prompt` with `wait` would be
+  refused as `agent_busy`. A successful interrupt clears that; the follow-up prompt + `wait` is then
+  refused only if the child is still visibly busy (it may redraw for a moment after Esc), in which
+  case retry. The agent-side route of a remote child does no dialog check of its own: the primary's
+  check precedes the proxied call.
+- **A child on another host** is interrupted **on that host** (`POST /internal/sessions/:id/interrupt`,
+  under the `session-control` capability): the primary keeps the blocked/gone gate, then proxies.
+  An agent build too old to have the route answers `501` ("update it").
 
 **`sessions.spawn_child`** (Phase 5, issue #193 5.3b) is the narrow
 exception to "`sessions.create` is full scope only" — it creates a REAL

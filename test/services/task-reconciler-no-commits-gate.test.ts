@@ -341,6 +341,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
         acknowledgeAttention: vi.fn().mockResolvedValue(true),
         prompt: vi.fn().mockResolvedValue({ ok: true, outputOffset: 0 }),
         waitOutput: vi.fn().mockResolvedValue({ notRunning: true }),
+        interrupt: vi.fn().mockResolvedValue({ ok: true }),
         createWorktree: vi.fn().mockResolvedValue(null),
         checkoutBranchWorktree: vi.fn().mockResolvedValue(null),
         resumeTaskWorktree: vi.fn().mockResolvedValue(null),

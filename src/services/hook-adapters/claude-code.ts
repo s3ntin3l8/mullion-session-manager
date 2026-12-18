@@ -648,5 +648,7 @@ export const claudeCodeAdapter: HookAgentAdapter = {
   restoreSessionArgs: (agentSessionId) => `--resume ${shellQuote(agentSessionId)}`,
   // sessions.prompt: paste-then-Enter into the running TUI (see standardPromptFraming).
   submitPrompt: standardPromptFraming,
+  // sessions.interrupt: Esc cancels the running turn in this TUI.
+  interruptSequence: "\u001b",
   transcriptFormat: "claude-code",
 };

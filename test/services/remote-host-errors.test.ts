@@ -85,6 +85,7 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/sessions/:id/review-gate",
   "/internal/sessions/:id/attention/ack",
   "/internal/sessions/:id/prompt",
+  "/internal/sessions/:id/interrupt",
   // Live-browser actions (click, type, navigate, find) and proxied dev-server POSTs
   // act on a running page or server: never assume a repeat is safe.
   "/internal/sessions/:id/browser",

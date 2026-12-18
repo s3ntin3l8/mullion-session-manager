@@ -346,6 +346,12 @@ const sessionCommands = {
     const result = await client.request("sessions.kill", body);
     return { json: result };
   },
+  // Cancels a CHILD's current turn (sessions.interrupt); the session stays alive.
+  async interrupt(client, args, opts) {
+    const id = requireOne([args[0] ?? opts.session], "session id");
+    const result = await client.request("sessions.interrupt", { sessionId: id });
+    return { json: result };
+  },
   // Phase 5 (Track B, issue #193 5.3b) — the project is derived from the
   // parent session unless --project names another one (issue #2110, see
   // SESSION_SPAWN_CHILD_SPEC's own comment). --parent defaults to the current

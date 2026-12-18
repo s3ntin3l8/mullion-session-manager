@@ -1043,7 +1043,7 @@ one per worktree) and are never pruned; as of Claude Code 2.1.x it does not prun
 
 Supervising a remote child from the coordinator works with `session wait`,
 `session children` (each row carries its `hostId` and `placementReason`),
-`session logs` and `session kill`. `session prompt` and `session wait-output`
+`session logs`, `session interrupt` and `session kill`. `session prompt` and `session wait-output`
 work too and run on the child's host. `session prompt --wait` ("type it and
 tell me when the turn ends") works as it does for a local child (#1962): the
 child's host reports its own event counter and whether a prompted turn is in

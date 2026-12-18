@@ -371,6 +371,13 @@ export interface HookAgentAdapter {
    * should define it; the rest get a 501 rather than a guess. `bracketedPaste`
    * is the session's tracked DECSET 2004 state. */
   submitPrompt?(text: string, ctx: { bracketedPaste: boolean }): PromptFraming;
+  /** The bytes that cancel this agent's CURRENT turn without ending the
+   * session (sessions.interrupt) — what the human's Esc does in its TUI.
+   * Optional and OPT-IN, like `submitPrompt`: an agent whose cancel key has
+   * not been confirmed leaves it undefined and sessions.interrupt answers 501
+   * instead of guessing. The bytes are written raw, so they must never also
+   * ANSWER a dialog — the caller refuses a blocked session first. */
+  interruptSequence?: string;
   /** Issue #271 follow-up — builds the argv suffix that resumes an EXISTING
    * agent-native session by id, for routes/sessions.ts's promote handler
    * once opencode-session-transfer.ts has imported the source session's

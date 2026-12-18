@@ -41,7 +41,7 @@ import {
   promptSession,
   messageSession,
   getMessageStatus,
-  killChildSession,
+  CHILD_CONTROL_TOOLS,
   getScrollback,
   getSessionTranscript,
 } from "./tools-sessions.mjs";
@@ -171,7 +171,7 @@ export const TOOLS = [
   promptSession,
   messageSession,
   getMessageStatus,
-  killChildSession,
+  ...CHILD_CONTROL_TOOLS,
   stopDockSession,
   getDockConfig,
   setDockConfig,

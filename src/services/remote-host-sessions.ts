@@ -463,6 +463,19 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     /**
+     * `sessions.interrupt` for a child on this host: cancels its current turn.
+     * A refusal is HTTP 422 carrying `{status, error}`, like `prompt`; a 404
+     * means an agent build predating the route.
+     */
+    interrupt(id: string): Promise<{ interrupted: true }> {
+      return request(
+        `/internal/sessions/${encodeURIComponent(id)}/interrupt`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+        SESSION_PROMPT_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /**
      * Issue #1951 — one bounded output wait on session `id` on this host
      * (`sessions.wait_for_output` for a remote child). `body.timeoutMs` is the
      * wait's own length (the agent caps it); the request is given that plus
