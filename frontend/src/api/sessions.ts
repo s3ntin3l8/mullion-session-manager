@@ -17,6 +17,25 @@ import type {
 // can't drift). Any other file goes up as a generic upload.
 const UPLOAD_IMAGE_MIMES = new Set<string>(Object.keys(UPLOAD_IMAGE_EXTENSIONS));
 
+// Issue #3997 — one page of a subagent's conversation, as the server pages it
+// (`GET /api/sessions/:id/subagents/:agentId/transcript`, #3996).
+export interface SubagentTranscriptEntry {
+  seq: number;
+  role: "user" | "assistant" | "tool";
+  text: string;
+  ts: string | null;
+  /** Set when `text` was cut by the server. */
+  truncated?: true;
+}
+
+export interface SubagentTranscriptPage {
+  entries: SubagentTranscriptEntry[];
+  nextSeq: number;
+  more: boolean;
+  /** Identity of the file read; a change means the cursor no longer applies. */
+  file: string;
+}
+
 export const sessionsApi = {
   // `status` (perf audit finding A6) lets a caller ask for only e.g. "active"
   // sessions instead of always getting the full list — prod's own
@@ -126,6 +145,11 @@ export const sessionsApi = {
   // the host that runs it. "" when that host no longer holds its output.
   getRenderedScrollback: (id: number) =>
     request<{ text: string }>(`/api/sessions/${id}/scrollback?mode=rendered`),
+
+  getSubagentTranscript: (id: number, agentId: string, afterSeq = 0, limit = 50) =>
+    request<SubagentTranscriptPage>(
+      `/api/sessions/${id}/subagents/${encodeURIComponent(agentId)}/transcript?afterSeq=${afterSeq}&limit=${limit}`,
+    ),
 
   renameSession: (id: number, name: string) =>
     request<Session>(`/api/sessions/${id}`, {

@@ -1,5 +1,8 @@
 import { useCallback, useState } from "react";
+import { createPortal } from "react-dom";
 import type { BackgroundTask, SubagentInfo } from "../api/index.js";
+import { Presence } from "../ui/Presence.js";
+import { SubagentTranscript } from "./SubagentTranscript.js";
 import { formatRelativeAge } from "../relativeTime.js";
 import { STORAGE_KEYS, readJSON, writeJSON } from "../lib/persistedState.js";
 import {
@@ -78,6 +81,7 @@ function SubagentChip({ sessionId, subagent }: SubagentChipProps) {
     });
   }, [sessionId, subagent.agentId]);
 
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
   const label = subagent.agentType ?? subagent.agentId.slice(0, 8);
   const live = isSubagentLive(subagent);
   const ageLabel = formatRelativeAge(
@@ -109,8 +113,40 @@ function SubagentChip({ sessionId, subagent }: SubagentChipProps) {
             {subagent.toolFailures > 0 &&
               ` · ${subagent.toolFailures} tool failure${subagent.toolFailures === 1 ? "" : "s"}`}
           </span>
+          {subagent.hasTranscript === true && (
+            <button
+              type="button"
+              className="session-subagent-view-conversation"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTranscriptOpen(true);
+              }}
+            >
+              View conversation
+            </button>
+          )}
         </div>
       )}
+      {/* The dialog is portaled to document.body: the session row is
+        draggable, and inside a draggable ancestor a text-selection drag starts
+        a row drag instead, so transcript text could not be selected or copied.
+        React still bubbles a click from the portal up the component tree to the
+        session row, which would select the session; contents keeps this
+        wrapper out of the layout. */}
+      <div style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
+        {createPortal(
+          <Presence when={transcriptOpen}>
+            <SubagentTranscript
+              sessionId={sessionId}
+              agentId={subagent.agentId}
+              label={label}
+              live={live}
+              onClose={() => setTranscriptOpen(false)}
+            />
+          </Presence>,
+          document.body,
+        )}
+      </div>
     </>
   );
 }

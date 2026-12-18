@@ -23,6 +23,10 @@
    order is what keeps a future rule collision resolving predictably rather
    than by chance. */
 @media (pointer: coarse) {
+  .session-subagent-view-conversation {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
   /* Mobile UI/UX overhaul, item B.2, moved here from mobile.css's own
      `max-width: 699.98px` block (independent code review) — PR #728's tablet
      tier gave the key bar itself pointer-coarse gating (`App.tsx`'s

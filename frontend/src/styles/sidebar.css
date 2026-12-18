@@ -1580,6 +1580,99 @@
 .session-subagent-detail-meta {
   color: var(--dim);
 }
+.session-subagent-view-conversation {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--b);
+  font-size: inherit;
+  text-decoration: underline;
+}
+.session-subagent-view-conversation:hover {
+  color: var(--fg);
+}
+/* #3997 — the read-only conversation view opened from a subagent chip. */
+.create-modal.subagent-transcript-modal {
+  width: 720px;
+  max-height: min(100%, 85dvh);
+}
+.create-modal-body.subagent-transcript-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subagent-transcript-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subagent-transcript-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  background: var(--surface, transparent);
+}
+.subagent-transcript-entry.role-assistant {
+  border-left-color: var(--b);
+}
+.subagent-transcript-entry.role-tool {
+  border-left-color: var(--dim);
+  color: var(--dim);
+}
+.subagent-transcript-role {
+  font-size: 0.65625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.subagent-transcript-text {
+  margin: 0;
+  font: inherit;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.subagent-transcript-cut,
+.subagent-transcript-status {
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+.subagent-transcript-more {
+  align-self: center;
+  min-height: 36px;
+}
+@media (max-width: 699.98px) {
+  /* The dialog is portaled to document.body, outside .app[data-tier="phone"],
+     so mobile.css's descendant backdrop rules do not reach it: restate them. */
+  .create-modal-backdrop.subagent-transcript-backdrop {
+    padding: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .create-modal.subagent-transcript-modal {
+    width: 100%;
+    max-width: none;
+    max-height: 100%;
+  }
+}
+.create-modal-cancel[aria-disabled="true"],
+.create-modal-cancel[aria-disabled="true"]:hover {
+  opacity: 0.6;
+  cursor: default;
+  color: var(--muted);
+  border-color: var(--border);
+}
 /* Row 6 (issue #428) — background-task chips, same flex-row/chip shape as
    .session-subagents-line above, minus the click/expand affordance (a
    background task has no file/tool-failure counters to reveal — see
