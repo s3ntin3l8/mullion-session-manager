@@ -14,7 +14,6 @@ import {
   DEBOUNCED_WAIT_MS,
   TEST_TOKEN,
 } from "../helpers/control-socket.js";
-import { noteMessageRetried } from "../../src/services/child-finish-notifier.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -292,7 +291,12 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       // ... then the retry puts it back in line; the queue tells the notifier before any
       // later tick can claim it, so the text is already rewritten.
       setStatus("queued");
-      noteMessageRetried(app!, wakeId);
+      // Through the queue's own `onRetry` dependency (the one control-socket-support wires),
+      // so deleting that wiring fails this test.
+      const queue = messageState(app!).queue as unknown as {
+        deps: { onRetry: (m: { id: string }) => void };
+      };
+      queue.deps.onRetry({ id: wakeId });
       const text = f
         .queued()
         .map((m) => m.text)
