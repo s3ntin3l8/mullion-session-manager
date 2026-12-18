@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.3.82](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.81...v0.3.82) (2026-12-18)
+
+
+### Features
+
+* **github:** let an ordinary session watch its pull request ([fffec48](https://github.com/s3ntin3l8/mullion-session-manager/commit/fffec484fe9e57ed9a336d84cec7f66f1c361d45))
+* **sessions:** notify the parent session when a child finishes or exits ([ad70924](https://github.com/s3ntin3l8/mullion-session-manager/commit/ad70924db622482c89515554d768c13870a1345e))
+* **sessions:** tell the parent when a child is waiting for approval or an answer ([c39cf0f](https://github.com/s3ntin3l8/mullion-session-manager/commit/c39cf0f6f81dc946a4ea4883d371efaf7c632e76))
+* **uiux:** read a subagent's conversation from its chip ([14b2d0c](https://github.com/s3ntin3l8/mullion-session-manager/commit/14b2d0c7a82d27a92560c2e3129ff1e5b6ab8b6b))
+
 ## [0.3.81](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.80...v0.3.81) (2026-12-18)
 
 
