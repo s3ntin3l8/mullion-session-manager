@@ -239,6 +239,39 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       socket.destroy();
     });
 
+    it("a wait on a child in the first of two messages (more than 8 children) removes it", async () => {
+      const f = await family();
+      f.busy();
+      await app!.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        headers: auth,
+        payload: { sessions: { maxChildSessionsPerParent: 20 } },
+      });
+      const kids: Awaited<ReturnType<typeof f.spawnChild>>[] = [];
+      for (let i = 0; i < 9; i++) kids.push(await f.spawnChild());
+      for (const k of kids) endTurn(k.session, `from ${k.childId}`);
+      await waitUntil(
+        () => f.queued().some((m) => m.text.includes(`Child session ${kids[8]!.childId}`)),
+        8_000,
+      );
+      expect(f.queued()).toHaveLength(2);
+      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const reply = await ask(socket, "sessions.wait", {
+        sessionId: kids[0]!.childId,
+        timeoutMs: 5000,
+      });
+      expect(reply).toMatchObject({ ok: true, result: { severity: "done" } });
+      const all = f
+        .queued()
+        .map((m) => m.text)
+        .join("\n");
+      expect(all).not.toContain(`Child session ${kids[0]!.childId} (`);
+      expect(all).toContain(`Child session ${kids[1]!.childId} (`);
+      expect(all).toContain(`Child session ${kids[8]!.childId} (`);
+      socket.destroy();
+    });
+
     it("a child the parent kills (sessions.kill at session scope)", async () => {
       const f = await family();
       f.busy();

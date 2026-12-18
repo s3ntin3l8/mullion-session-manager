@@ -88,11 +88,6 @@ export interface ChildFinishNotifier {
 // decorated `pty` is the same object in both.
 const notifiers = new WeakMap<object, ChildFinishNotifier>();
 
-/** The notifier started for `app`, if any (the control socket starts it). */
-export function getChildFinishNotifier(app: FastifyInstance): ChildFinishNotifier | undefined {
-  return notifiers.get(app.pty);
-}
-
 /**
  * Called when a wait on `childId` matched done/gone. Only the child's own parent counts:
  * a full-scope waiter (the CLI, Task Master) did not hand the result to the parent.
@@ -173,7 +168,7 @@ export function startChildFinishNotifier(
   app: FastifyInstance,
   deps: ChildFinishNotifierDeps,
 ): ChildFinishNotifier {
-  const pending = new Map<number, PendingWake>();
+  const pending = new Map<number, PendingWake[]>();
   const returned = new Map<number, ReturnedResult>();
   /** Highest event seq already acted on per child (a reconnect may replay events). */
   const handledSeq = new Map<number, number>();
@@ -207,17 +202,26 @@ export function startChildFinishNotifier(
   };
 
   const addToWake = (parentId: number, item: WakeItem): void => {
-    const existing = pending.get(parentId);
-    if (existing && deps.queue.get(existing.messageId)?.status === "queued") {
-      if (existing.items.has(item.childId) || existing.items.size < MAX_CHILDREN_PER_WAKE) {
-        existing.items.set(item.childId, item);
-        // update() only succeeds while the message is still `queued`; a delivery that
-        // started meanwhile has already typed the older text, so this child gets its own.
-        if (deps.queue.update(existing.messageId, renderChildWake(existing.items.values()))) {
-          return;
-        }
-        existing.items.delete(item.childId);
-      }
+    // Every wake still queued for this parent; one already being delivered is no longer ours to edit.
+    const wakes = (pending.get(parentId) ?? []).filter(
+      (w) => deps.queue.get(w.messageId)?.status === "queued",
+    );
+    pending.set(parentId, wakes);
+    const target =
+      wakes.find((w) => w.items.has(item.childId)) ??
+      wakes.find((w) => w.items.size < MAX_CHILDREN_PER_WAKE);
+    if (target) {
+      const had = target.items.get(item.childId);
+      target.items.set(item.childId, item);
+      // update() only succeeds while the message is still `queued`; a delivery that
+      // started meanwhile has already typed the older text, so this child gets its own.
+      if (deps.queue.update(target.messageId, renderChildWake(target.items.values()))) return;
+      if (had) target.items.set(item.childId, had);
+      else target.items.delete(item.childId);
+      pending.set(
+        parentId,
+        wakes.filter((w) => w !== target),
+      );
     }
     const items = new Map([[item.childId, item]]);
     const messageId = enqueueWake(parentId, items);
@@ -225,23 +229,28 @@ export function startChildFinishNotifier(
       app.log.warn({ parentId, childId: item.childId }, "child wake not queued: queue is full");
       return;
     }
-    pending.set(parentId, { messageId, items });
+    pending.set(parentId, [...(pending.get(parentId) ?? []), { messageId, items }]);
   };
 
   /** A queued wake no longer mentions `childId`; a wake left empty is cancelled. */
   const dropChild = (childId: number): void => {
-    for (const [parentId, wake] of pending) {
-      if (!wake.items.delete(childId)) continue;
-      const stillQueued = deps.queue.get(wake.messageId)?.status === "queued";
-      if (!stillQueued) {
-        pending.delete(parentId);
-      } else if (wake.items.size === 0) {
-        deps.queue.cancel(wake.messageId);
-        pending.delete(parentId);
-      } else if (!deps.queue.update(wake.messageId, renderChildWake(wake.items.values()))) {
-        // Started delivering between the check and the update: nothing left to edit.
-        pending.delete(parentId);
+    for (const [parentId, wakes] of pending) {
+      const kept: PendingWake[] = [];
+      for (const wake of wakes) {
+        if (!wake.items.delete(childId)) {
+          kept.push(wake);
+          continue;
+        }
+        if (deps.queue.get(wake.messageId)?.status !== "queued") continue;
+        if (wake.items.size === 0) {
+          deps.queue.cancel(wake.messageId);
+        } else if (deps.queue.update(wake.messageId, renderChildWake(wake.items.values()))) {
+          kept.push(wake);
+        }
+        // else: started delivering between the check and the update; nothing left to edit.
       }
+      if (kept.length === 0) pending.delete(parentId);
+      else pending.set(parentId, kept);
     }
   };
 
