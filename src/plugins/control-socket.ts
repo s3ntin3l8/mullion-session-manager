@@ -20,7 +20,7 @@ import { eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { resolveSessionHostId } from "../services/session-live-info.js";
 import type { ConnectionState, ReplyPayload, Scope } from "./control-socket-core.js";
-import { messageStates } from "./control-socket-support.js";
+import { messageState, messageStates } from "./control-socket-support.js";
 import { OPS } from "./control-socket-ops.js";
 
 // The op table and its authoring helpers moved to control-socket-ops.ts, the
@@ -556,6 +556,10 @@ export const controlSocketPlugin = fp(async (app: FastifyInstance) => {
   });
 
   app.decorate("controlServer", server);
+  // Issue #3969 — the message queue is durable: build it now so messages queued before a
+  // restart are delivered (and a half-delivered one refused) without waiting for the
+  // first `sessions.message` of this run.
+  messageState(app);
 
   app.addHook("onClose", async () => {
     // Issue #2270 — the queue is created on first use (the app may already be listening

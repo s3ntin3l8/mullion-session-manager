@@ -2577,3 +2577,31 @@ export const reviewSentHistory = sqliteTable(
   },
   (table) => [uniqueIndex("review_sent_history_key_unique").on(table.idempotencyKey)],
 );
+
+// Issue #3969 — the durable agent/human/system message queue behind
+// `sessions.message` (src/services/session-message-queue.ts). Timestamps are epoch ms.
+// No foreign keys: a message and its status outlive either session's row. A row left
+// `delivering` by a crash is never retyped; the queue refuses it at startup.
+export const sessionMessages = sqliteTable(
+  "session_messages",
+  {
+    id: text("id").primaryKey(),
+    // "agent" | "human" | "system"
+    source: text("source").notNull().default("agent"),
+    fromSessionId: integer("from_session_id"),
+    fromLabel: text("from_label"),
+    targetSessionId: integer("target_session_id").notNull(),
+    text: text("text").notNull(),
+    // "queued" | "delivering" | "delivered" | "expired" | "refused" | "cancelled"
+    status: text("status").notNull().default("queued"),
+    reason: text("reason"),
+    createdAt: integer("created_at").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    finishedAt: integer("finished_at"),
+    notBefore: integer("not_before"),
+  },
+  (table) => [
+    index("session_messages_status_idx").on(table.status),
+    index("session_messages_target_idx").on(table.targetSessionId, table.status),
+  ],
+);

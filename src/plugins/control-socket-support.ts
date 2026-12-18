@@ -519,14 +519,22 @@ export function messageState(app: FastifyInstance): MessageState {
   const existing = messageStates.get(app);
   if (existing) return existing;
   const queue = new SessionMessageQueue({
+    db: app.db,
+    onError: (err) => app.log.error({ err }, "session message queue tick failed"),
     // Re-decided at delivery time: consent can be revoked, the sender can die, the
     // target can finish or start a turn in the meantime.
     check: async (message): Promise<TargetReadiness> => {
-      if (messageRefusal(app, message.fromSessionId, message.targetSessionId) !== null) {
-        return { state: "refuse", reason: "no longer permitted" };
-      }
-      if (!sessionRowIsActive(app, String(message.fromSessionId))) {
-        return { state: "refuse", reason: "the sender is no longer active" };
+      // Sender and project authorization is for agent messages only (#3969).
+      if (message.source === "agent") {
+        if (
+          message.fromSessionId === null ||
+          messageRefusal(app, message.fromSessionId, message.targetSessionId) !== null
+        ) {
+          return { state: "refuse", reason: "no longer permitted" };
+        }
+        if (!sessionRowIsActive(app, String(message.fromSessionId))) {
+          return { state: "refuse", reason: "the sender is no longer active" };
+        }
       }
       const refusal = await refuseIfBlockedOrGone(app, String(message.targetSessionId), {
         refuseBusy: true,
@@ -604,7 +612,9 @@ function auditMessage(app: FastifyInstance, message: QueuedMessage): void {
     ...(message.reason !== undefined ? { reason: message.reason } : {}),
   };
   app.log.info(detail, "sessions.message");
-  app.pty.get(String(message.fromSessionId))?.emitMessageEvent("message_sent", detail);
+  if (message.fromSessionId !== null) {
+    app.pty.get(String(message.fromSessionId))?.emitMessageEvent("message_sent", detail);
+  }
   if (message.status === "delivered") {
     app.pty.get(String(message.targetSessionId))?.emitMessageEvent("message_received", {
       ...detail,
