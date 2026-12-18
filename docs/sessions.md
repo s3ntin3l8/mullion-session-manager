@@ -237,7 +237,7 @@ tool entries in order. The text of every entry is shown as text, never as HTML.
 - It has loading, empty and error states (with **Try again**); a failure on a later
   page keeps what was already read.
 - Escape, the backdrop and Close dismiss it, and focus goes back to the control
-  that opened it. On a phone it fills the screen. It cannot send input to the
+  that opened it. On a phone-width screen it fills the screen. It cannot send input to the
   subagent.
 
 ## Surviving a restart, and a reboot

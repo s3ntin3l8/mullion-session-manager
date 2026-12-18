@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { createPortal } from "react-dom";
 import type { BackgroundTask, SubagentInfo } from "../api/index.js";
 import { Presence } from "../ui/Presence.js";
 import { SubagentTranscript } from "./SubagentTranscript.js";
@@ -126,19 +127,25 @@ function SubagentChip({ sessionId, subagent }: SubagentChipProps) {
           )}
         </div>
       )}
-      {/* React bubbles a click inside the dialog up the component tree to the
+      {/* The dialog is portaled to document.body: the session row is
+        draggable, and inside a draggable ancestor a text-selection drag starts
+        a row drag instead, so transcript text could not be selected or copied.
+        React still bubbles a click from the portal up the component tree to the
         session row, which would select the session; contents keeps this
         wrapper out of the layout. */}
       <div style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
-        <Presence when={transcriptOpen}>
-          <SubagentTranscript
-            sessionId={sessionId}
-            agentId={subagent.agentId}
-            label={label}
-            live={live}
-            onClose={() => setTranscriptOpen(false)}
-          />
-        </Presence>
+        {createPortal(
+          <Presence when={transcriptOpen}>
+            <SubagentTranscript
+              sessionId={sessionId}
+              agentId={subagent.agentId}
+              label={label}
+              live={live}
+              onClose={() => setTranscriptOpen(false)}
+            />
+          </Presence>,
+          document.body,
+        )}
       </div>
     </>
   );

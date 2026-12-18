@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type SubagentTranscriptEntry } from "../api/index.js";
+import { useDashboardStore } from "../store/index.js";
+import { themeClassName } from "../store/theme.js";
 import { Modal } from "../ui/Modal.js";
 
 // Issue #3997 — a read-only view of one subagent's conversation, opened from its
@@ -34,6 +36,7 @@ export function SubagentTranscript({
   live,
   onClose,
 }: SubagentTranscriptProps) {
+  const theme = useDashboardStore((s) => s.theme);
   const [entries, setEntries] = useState<SubagentTranscriptEntry[]>([]);
   const [nextSeq, setNextSeq] = useState(0);
   const [more, setMore] = useState(false);
@@ -108,6 +111,8 @@ export function SubagentTranscript({
       onClose={onClose}
       title={`${label} — conversation`}
       ariaLabel={`${label} conversation`}
+      // Portaled out of .cmux-root by the chip, so it carries the theme itself.
+      backdropClassName={themeClassName(theme, "create-modal-backdrop")}
       modalClassName="create-modal subagent-transcript-modal"
       bodyClassName="create-modal-body subagent-transcript-body"
       footer={
@@ -116,8 +121,12 @@ export function SubagentTranscript({
             <button
               type="button"
               className="create-modal-cancel"
-              disabled={busy || state === "loading"}
-              onClick={() => start(state === "ready" ? nextSeq : 0)}
+              aria-disabled={busy || state === "loading"}
+              onClick={
+                busy || state === "loading"
+                  ? undefined
+                  : () => start(state === "ready" ? nextSeq : 0)
+              }
             >
               Refresh
             </button>
@@ -168,8 +177,8 @@ export function SubagentTranscript({
         <button
           type="button"
           className="create-modal-cancel subagent-transcript-more"
-          disabled={busy}
-          onClick={() => start(nextSeq)}
+          aria-disabled={busy}
+          onClick={busy ? undefined : () => start(nextSeq)}
         >
           {busy ? "Loading…" : "Load more"}
         </button>

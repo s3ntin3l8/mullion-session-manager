@@ -178,4 +178,21 @@ describe("SubagentTranscript", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "View conversation" }));
   });
+
+  it("renders outside the container it was opened from, and keeps focus on Load more while busy", async () => {
+    getTranscript.mockResolvedValueOnce(page({ more: true }));
+    const { container } = renderChips();
+    const user = await openView();
+    const dialog = await screen.findByRole("dialog");
+    expect(container.contains(dialog)).toBe(false);
+    let release: (p: SubagentTranscriptPage) => void = () => {};
+    getTranscript.mockReturnValueOnce(new Promise((r) => (release = r)));
+    const more = await screen.findByRole("button", { name: "Load more" });
+    await user.click(more);
+    const busy = screen.getByRole("button", { name: "Loading…" });
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    release(page({ entries: [], more: false }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Loading…" })).toBeNull());
+  });
 });

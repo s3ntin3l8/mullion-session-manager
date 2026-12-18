@@ -1594,11 +1594,11 @@
   color: var(--fg);
 }
 /* #3997 — the read-only conversation view opened from a subagent chip. */
-.subagent-transcript-modal {
+.create-modal.subagent-transcript-modal {
   width: 720px;
   max-height: min(100%, 85dvh);
 }
-.subagent-transcript-body {
+.create-modal-body.subagent-transcript-body {
   overflow-y: auto;
   min-height: 0;
   display: flex;
@@ -1650,8 +1650,8 @@
   align-self: center;
   min-height: 36px;
 }
-@media (max-width: 640px) {
-  .subagent-transcript-modal {
+@media (max-width: 699.98px) {
+  .create-modal.subagent-transcript-modal {
     width: 100%;
     max-width: none;
     max-height: 100dvh;
