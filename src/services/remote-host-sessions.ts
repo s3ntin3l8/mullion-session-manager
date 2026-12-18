@@ -559,6 +559,22 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
       );
     },
 
+    /** One page of a subagent's transcript (issue #3996), read ON the agent. */
+    async subagentTranscript(
+      id: string,
+      agentId: string,
+      query: TranscriptQuery,
+    ): Promise<TranscriptResult> {
+      const params = new URLSearchParams({
+        afterSeq: String(query.afterSeq),
+        limit: String(query.limit),
+        tools: query.fullTools ? "1" : "0",
+      });
+      return request<TranscriptResult>(
+        `/internal/sessions/${encodeURIComponent(id)}/subagents/${encodeURIComponent(agentId)}/transcript?${params.toString()}`,
+      );
+    },
+
     /** The session's scrollback rendered as plain text (issue #2112) — rendered
      * ON the agent, where the PTY's real size is known, so only text crosses. */
     async renderedScrollback(id: string): Promise<string> {

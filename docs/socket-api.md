@@ -379,6 +379,17 @@ the table), which is also why this op is full-scope only: a session-scoped
 connection listing all previews would leak every external preview's URL to
 whichever session happens to hold a hook token.
 
+A subagent's own conversation is **REST only**, with no socket op, CLI command or
+MCP tool (#3996): `GET /api/sessions/:id/subagents/:agentId/transcript[?afterSeq=&limit=&tools=]`
+takes the same query and answers the same page as `GET /api/sessions/:id/transcript`.
+`:agentId` is a subagent in that session's own `subagents` list whose `hasTranscript`
+is true (a transcript path was reported; it does not promise the file is readable,
+and the path is never sent to a client). `404` for an unknown session,
+an unknown subagent, or one with no readable transcript (including a reported path
+outside the session's Claude project directory); `501` for a CLI that reports none
+(only Claude Code does); on a remote host an agent build that predates the route
+answers `501` too (the `session-subagent-transcript` operation).
+
 **Session-targeted ops** (`sessions.get`/`scrollback`/`transcript`/`rename`) work
 differently depending on scope:
 

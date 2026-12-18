@@ -223,8 +223,18 @@ export interface SessionHookContext {
   resolveDeferredTurnEnd(): void;
   setBackgroundTasks(tasks: BackgroundTask[]): void;
   bumpSubagentActivity(agentId: string, kind: "file_change" | "tool_failure"): void;
-  recordSubagentStart(agentId: string, agentType: string | null, now: number): void;
-  recordSubagentStop(agentId: string, summary: string | null, now: number): void;
+  recordSubagentStart(
+    agentId: string,
+    agentType: string | null,
+    now: number,
+    transcriptPath?: string,
+  ): void;
+  recordSubagentStop(
+    agentId: string,
+    summary: string | null,
+    now: number,
+    transcriptPath?: string,
+  ): void;
   /** Issue: correlate concurrent permission gates — see
    * Session.registerPendingGate/resolveGate's own doc comments. Exposed
    * here so the "review_gate" case below can register a newly-waiting gate
@@ -1019,9 +1029,19 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // authoritative running count regardless of registry coverage.
       if (subagent.agentId !== undefined) {
         if (subagent.state === "started") {
-          ctx.recordSubagentStart(subagent.agentId, subagent.agentType ?? null, ctx.now);
+          ctx.recordSubagentStart(
+            subagent.agentId,
+            subagent.agentType ?? null,
+            ctx.now,
+            subagent.transcriptPath,
+          );
         } else {
-          ctx.recordSubagentStop(subagent.agentId, subagent.summary ?? null, ctx.now);
+          ctx.recordSubagentStop(
+            subagent.agentId,
+            subagent.summary ?? null,
+            ctx.now,
+            subagent.transcriptPath,
+          );
         }
       }
       const subagentExtras: Record<string, unknown> = {

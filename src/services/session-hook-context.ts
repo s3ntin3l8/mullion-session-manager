@@ -341,9 +341,10 @@ export function buildHookContext(
     resolveDeferredTurnEnd: () => session.attention.resolveDeferredTurnEnd(session.hookNow),
     setBackgroundTasks: (tasks) => session.attention.setBackgroundTasks(tasks, session.hookNow),
     bumpSubagentActivity: (agentId, kind) => ops.bumpSubagentActivity(agentId, kind),
-    recordSubagentStart: (agentId, agentType, now) =>
-      ops.recordSubagentStart(agentId, agentType, now),
-    recordSubagentStop: (agentId, summary, now) => ops.recordSubagentStop(agentId, summary, now),
+    recordSubagentStart: (agentId, agentType, now, transcriptPath) =>
+      ops.recordSubagentStart(agentId, agentType, now, transcriptPath),
+    recordSubagentStop: (agentId, summary, now, transcriptPath) =>
+      ops.recordSubagentStop(agentId, summary, now, transcriptPath),
     registerPendingGate: (gid, prompt) => session.registerPendingGate(gid, prompt, session.hookNow),
     resolveGate: (gateId, decision, reason) => session.resolveGate(gateId, decision, reason),
     pendingGateIds: () => session.pendingGateIds(),

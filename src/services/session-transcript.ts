@@ -98,7 +98,7 @@ function claudeTranscriptRoots(configDirs: string[], cwds: string[]): string[] {
   ];
 }
 
-function claudeTranscriptSource(
+export function claudeTranscriptSource(
   file: string,
   ownConfigDir: string | undefined,
   cwds: string[],

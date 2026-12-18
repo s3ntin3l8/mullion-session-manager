@@ -92,7 +92,11 @@ import type { NotificationEvent } from "../shared/types.js";
 // coverage script otherwise counts every interface member line as uncovered.
 import type { GitIdentity } from "./git-env.js";
 import { type SessionGithubMode } from "./session-github-token.js";
-import type { SubagentInfo } from "./session-types.js";
+import {
+  publicSubagent,
+  subagentTranscriptSource,
+  type TrackedSubagent,
+} from "./subagent-transcripts.js";
 
 type DataListener = (chunk: Buffer) => void;
 type ExitListener = () => void;
@@ -732,7 +736,7 @@ export class SessionRuntime {
   // Phase 5 (Track A) — keyed by agentId. Purely additive to subagentCount
   // above (see SubagentInfo's doc comment for why they can legitimately
   // disagree in length).
-  protected subagents = new Map<string, SubagentInfo>();
+  protected subagents = new Map<string, TrackedSubagent>();
   elicitationState: "idle" | "pending" = "idle";
   elicitationServer: string | null = null;
   elicitationAt: number | null = null;
@@ -1598,7 +1602,12 @@ export class SessionRuntime {
    * the oldest FINISHED entry (by endedAt) if the cap is exceeded; a
    * still-running entry is never evicted, so a runaway parent can push the
    * map briefly over MAX_TRACKED_SUBAGENTS rather than losing live state. */
-  protected recordSubagentStart(agentId: string, agentType: string | null, now: number): void {
+  protected recordSubagentStart(
+    agentId: string,
+    agentType: string | null,
+    now: number,
+    transcriptPath?: string,
+  ): void {
     // A duplicate/retried start for an already-tracked agentId (real
     // Claude Code agent_ids are unpredictable per-instance hex strings —
     // reuse means redelivery, not a new subagent) is a no-op: overwriting
@@ -1627,6 +1636,7 @@ export class SessionRuntime {
       fileChanges: 0,
       toolFailures: 0,
       eventCount: 0,
+      ...(transcriptPath ? { transcriptPath } : {}),
     });
   }
 
@@ -1634,10 +1644,16 @@ export class SessionRuntime {
    * if this session never saw the matching start (e.g. one that began just
    * before this process restarted) — same defensive posture as
    * subagentCount's own clamp-at-0 for the identical race. */
-  protected recordSubagentStop(agentId: string, summary: string | null, now: number): void {
+  protected recordSubagentStop(
+    agentId: string,
+    summary: string | null,
+    now: number,
+    transcriptPath?: string,
+  ): void {
     const entry = this.subagents.get(agentId);
     if (entry === undefined) return;
     entry.endedAt = now;
+    if (transcriptPath) entry.transcriptPath = transcriptPath;
     if (summary !== null) entry.summary = summary;
   }
 
@@ -1717,10 +1733,10 @@ export class SessionRuntime {
         emitEvent: (kind, payload) => this.emitEvent(kind, payload),
         markStateDirty: () => this.stateFile.schedule(),
         bumpSubagentActivity: (agentId, kind) => this.bumpSubagentActivity(agentId, kind),
-        recordSubagentStart: (agentId, agentType, now) =>
-          this.recordSubagentStart(agentId, agentType, now),
-        recordSubagentStop: (agentId, summary, now) =>
-          this.recordSubagentStop(agentId, summary, now),
+        recordSubagentStart: (agentId, agentType, now, transcriptPath) =>
+          this.recordSubagentStart(agentId, agentType, now, transcriptPath),
+        recordSubagentStop: (agentId, summary, now, transcriptPath) =>
+          this.recordSubagentStop(agentId, summary, now, transcriptPath),
       });
       const prevNow = this.hookNow;
       this.hookNow = now;
@@ -1772,6 +1788,20 @@ export class SessionRuntime {
    */
   setCodexTranscriptHome(home: string): void {
     this.codexTranscriptHome = home;
+  }
+
+  /** Issue #3996 — the subagents as a client may see them (no transcript path). */
+  publicSubagents() {
+    return Array.from(this.subagents.values(), publicSubagent);
+  }
+
+  /** Issue #3996 — see SubagentTranscriptSession. */
+  getSubagentTranscriptSource(agentId: string) {
+    return subagentTranscriptSource(
+      this.subagents.get(agentId),
+      this.env.CLAUDE_CONFIG_DIR,
+      [this.cwd, this._liveCwd].filter((cwd): cwd is string => !!cwd),
+    );
   }
 
   getTranscriptSource(): TranscriptSource | null {

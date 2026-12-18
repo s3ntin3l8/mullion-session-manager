@@ -10,6 +10,7 @@ import {
   type TranscriptQuery,
   type TranscriptResult,
 } from "./session-transcript.js";
+import { readSubagentTranscript } from "./subagent-transcripts.js";
 import type { FastifyInstance } from "fastify";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import type { SessionInfo } from "./pty-manager.js";
@@ -285,6 +286,12 @@ export interface SessionBackend {
   // failure the caller can act on (not running, not supported, not reported
   // yet) is a `{ ok: false, status }` result, not a throw.
   getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult>;
+  // Issue #3996 — the same for one of the session's subagents, by agentId.
+  getSubagentTranscript(
+    id: string,
+    agentId: string,
+    query: TranscriptQuery,
+  ): Promise<TranscriptResult>;
   // Icebox item filed during Phase 5 (#230) planning — the genuine OS
   // subprocesses running inside a session's cgroup (MCP servers,
   // `Bash run_in_background` jobs, nested CLIs), not to be confused with
@@ -641,6 +648,14 @@ class LocalBackend implements SessionBackend {
 
   async getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult> {
     return readSessionTranscript(this.app.pty.get(id), query);
+  }
+
+  async getSubagentTranscript(
+    id: string,
+    agentId: string,
+    query: TranscriptQuery,
+  ): Promise<TranscriptResult> {
+    return readSubagentTranscript(this.app.pty.get(id), agentId, query);
   }
 
   listSessionProcesses(id: string): Promise<CgroupProcess[]> {
@@ -1073,6 +1088,22 @@ export class RemoteBackend implements SessionBackend {
       // A refusal is a value, like prompt/wait: an agent too old for the route
       // (404), a rejection, or an unreachable host each get their own status.
       return { ok: false, ...this.remoteRefusal(err, "session-transcript", false) };
+    }
+  }
+
+  async getSubagentTranscript(
+    id: string,
+    agentId: string,
+    query: TranscriptQuery,
+  ): Promise<TranscriptResult> {
+    const gate = await gateOperation(this.app, this.hostId, "session-subagent-transcript");
+    if (!gate.ok) {
+      return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };
+    }
+    try {
+      return await this.client.sessions.subagentTranscript(id, agentId, query);
+    } catch (err) {
+      return { ok: false, ...this.remoteRefusal(err, "session-subagent-transcript", false) };
     }
   }
 

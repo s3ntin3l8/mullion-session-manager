@@ -593,6 +593,52 @@ export async function sessionsRoute(app: FastifyInstance) {
     },
   );
 
+  // Issue #3996 — one page of a subagent's conversation, same paging, entry shape and
+  // root confinement as the session's. 404 for an unknown subagent or one with no
+  // transcript. The subagent is looked up in THIS session's own registry only.
+  app.get<{
+    Params: { id: string; agentId: string };
+    Querystring: { afterSeq?: number; limit?: number; tools?: string };
+  }>(
+    "/api/sessions/:id/subagents/:agentId/transcript",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            afterSeq: { type: "integer", minimum: 0 },
+            limit: { type: "integer", minimum: 1, maximum: MAX_TRANSCRIPT_LIMIT },
+            tools: { type: "string", enum: ["0", "1"] },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const sessionId = Number(request.params.id);
+      if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid session id");
+      const row = getSessionRow(app.db, sessionId);
+      if (!row) return reply.notFound();
+      const hostId = resolveSessionHostId(app, row);
+      let result;
+      try {
+        result = await resolveBackend(app, hostId).getSubagentTranscript(
+          String(sessionId),
+          request.params.agentId,
+          {
+            afterSeq: request.query.afterSeq ?? 0,
+            limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
+            fullTools: request.query.tools === "1",
+          },
+        );
+      } catch (err) {
+        app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
+        return reply.code(503).send({ error: "the session's host is unreachable" });
+      }
+      if (!result.ok) return reply.code(result.status).send({ error: result.error });
+      return result;
+    },
+  );
+
   // Icebox item filed during Phase 5 (#230) planning — the genuine OS
   // subprocesses running inside this session's systemd scope/cgroup (MCP
   // servers, `Bash run_in_background` jobs, nested CLIs, dev servers not
