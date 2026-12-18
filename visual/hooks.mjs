@@ -132,7 +132,67 @@ const STUBBED_GETS = {
   },
 };
 
+// The subagent-transcript scene's fixtures (#3997). A subagent chip needs a
+// session whose command is the real `claude` CLI (that is what makes the row
+// reachable), which no demo session is, and the conversation lives in a file the
+// demo never writes. So the session list gets one subagent on one session, and the
+// transcript route answers with a short conversation, in this scene's page only.
+const SUBAGENT_SESSION_NAME = "Document the cookie lifetime";
+const SUBAGENT_FIXTURE = {
+  agentId: "agent-7f3c9a2e",
+  agentType: "code-reviewer",
+  startedAt: Date.parse("2026-10-01T08:50:00Z"),
+  endedAt: Date.parse("2026-10-01T08:56:00Z"),
+  summary: "The cookie lifetime is documented; one example is missing.",
+  fileChanges: 0,
+  toolFailures: 1,
+  eventCount: 1,
+  hasTranscript: true,
+};
+const SUBAGENT_TRANSCRIPT = {
+  entries: [
+    {
+      seq: 1,
+      role: "user",
+      text: "Check the docs on how long the session cookie lives.",
+      ts: null,
+    },
+    { seq: 2, role: "tool", text: "Read src/auth/session.ts", ts: null },
+    {
+      seq: 3,
+      role: "assistant",
+      text: "The cookie lasts 14 days and renews on each request.\nThe docs never say what happens at the 14 day mark.",
+      ts: null,
+    },
+  ],
+  nextSeq: 3,
+  more: true,
+  file: "demo",
+};
+
+async function stubSubagentTranscript(context) {
+  await context.route(
+    (url) => url.pathname === "/api/sessions",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const sessions = await response.json();
+      for (const session of sessions) {
+        if (session.name !== SUBAGENT_SESSION_NAME) continue;
+        session.hookEmits = [...new Set([...(session.hookEmits ?? []), "subagent"])];
+        session.subagents = [SUBAGENT_FIXTURE];
+      }
+      return route.fulfill({ response, json: sessions });
+    },
+  );
+  await context.route(
+    (url) => /^\/api\/sessions\/\d+\/subagents\/[^/]+\/transcript$/.test(url.pathname),
+    (route) => route.fulfill({ json: SUBAGENT_TRANSCRIPT }),
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
+  if (scene.name === "subagent-transcript") await stubSubagentTranscript(context);
   const stubs = STUBBED_GETS[scene.name];
   if (stubs) {
     await page.route(

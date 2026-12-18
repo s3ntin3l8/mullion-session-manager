@@ -1580,6 +1580,84 @@
 .session-subagent-detail-meta {
   color: var(--dim);
 }
+.session-subagent-view-conversation {
+  align-self: flex-start;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--b);
+  font-size: inherit;
+  text-decoration: underline;
+}
+.session-subagent-view-conversation:hover {
+  color: var(--fg);
+}
+/* #3997 — the read-only conversation view opened from a subagent chip. */
+.subagent-transcript-modal {
+  width: 720px;
+  max-height: min(100%, 85dvh);
+}
+.subagent-transcript-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subagent-transcript-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subagent-transcript-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  background: var(--surface, transparent);
+}
+.subagent-transcript-entry.role-assistant {
+  border-left-color: var(--b);
+}
+.subagent-transcript-entry.role-tool {
+  border-left-color: var(--dim);
+  color: var(--dim);
+}
+.subagent-transcript-role {
+  font-size: 0.65625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.subagent-transcript-text {
+  margin: 0;
+  font: inherit;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.subagent-transcript-cut,
+.subagent-transcript-status {
+  font-size: 0.75rem;
+  color: var(--dim);
+}
+.subagent-transcript-more {
+  align-self: center;
+  min-height: 36px;
+}
+@media (max-width: 640px) {
+  .subagent-transcript-modal {
+    width: 100%;
+    max-width: none;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+}
 /* Row 6 (issue #428) — background-task chips, same flex-row/chip shape as
    .session-subagents-line above, minus the click/expand affordance (a
    background task has no file/tool-failure counters to reveal — see

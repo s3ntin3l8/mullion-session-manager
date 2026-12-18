@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 import type { BackgroundTask, SubagentInfo } from "../api/index.js";
+import { Presence } from "../ui/Presence.js";
+import { SubagentTranscript } from "./SubagentTranscript.js";
 import { formatRelativeAge } from "../relativeTime.js";
 import { STORAGE_KEYS, readJSON, writeJSON } from "../lib/persistedState.js";
 import {
@@ -78,6 +80,7 @@ function SubagentChip({ sessionId, subagent }: SubagentChipProps) {
     });
   }, [sessionId, subagent.agentId]);
 
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
   const label = subagent.agentType ?? subagent.agentId.slice(0, 8);
   const live = isSubagentLive(subagent);
   const ageLabel = formatRelativeAge(
@@ -109,8 +112,34 @@ function SubagentChip({ sessionId, subagent }: SubagentChipProps) {
             {subagent.toolFailures > 0 &&
               ` · ${subagent.toolFailures} tool failure${subagent.toolFailures === 1 ? "" : "s"}`}
           </span>
+          {subagent.hasTranscript === true && (
+            <button
+              type="button"
+              className="session-subagent-view-conversation"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTranscriptOpen(true);
+              }}
+            >
+              View conversation
+            </button>
+          )}
         </div>
       )}
+      {/* React bubbles a click inside the dialog up the component tree to the
+        session row, which would select the session; contents keeps this
+        wrapper out of the layout. */}
+      <div style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
+        <Presence when={transcriptOpen}>
+          <SubagentTranscript
+            sessionId={sessionId}
+            agentId={subagent.agentId}
+            label={label}
+            live={live}
+            onClose={() => setTranscriptOpen(false)}
+          />
+        </Presence>
+      </div>
     </>
   );
 }

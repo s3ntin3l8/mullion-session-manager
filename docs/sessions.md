@@ -221,6 +221,25 @@ other, and the "Confirm before kill" setting does not skip the confirm step):
 With no live children there is a single kill control and the request carries no
 `cascade`.
 
+## Reading a subagent's conversation
+
+A Claude Code session's subagents show as chips under its row. Expanding a chip
+shows the final message and the file and tool-failure counts; when the subagent
+reported a transcript (`hasTranscript` on the subagent record, #3996) it also
+offers **View conversation**. That opens a read-only dialog over
+`GET /api/sessions/:id/subagents/:agentId/transcript` with the user, assistant and
+tool entries in order. The text of every entry is shown as text, never as HTML.
+
+- **Load more** reads the next page from the last `nextSeq`.
+- **Refresh** (a running subagent only) reads whatever was written since. If the
+  transcript file changed underneath the cursor (a resume or a compaction), the
+  view starts over from the top instead of mixing two conversations.
+- It has loading, empty and error states (with **Try again**); a failure on a later
+  page keeps what was already read.
+- Escape, the backdrop and Close dismiss it, and focus goes back to the control
+  that opened it. On a phone it fills the screen. It cannot send input to the
+  subagent.
+
 ## Surviving a restart, and a reboot
 
 A session is a `dtach` master inside a transient `systemd --user` scope, so it
