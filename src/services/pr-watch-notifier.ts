@@ -111,11 +111,15 @@ interface Item {
 interface Pending {
   messageId: string;
   items: Map<string, Item>;
+  /** `lastWakeAt` before this message was queued, put back if the message is retracted. */
+  previousWakeAt: number | undefined;
 }
 
 export interface PrWatchNotifier {
   stop(): void;
   notePr(input: PrWatchInput): Promise<void>;
+  /** The watch was turned off: drop a wake-up that is still queued and its spacing. */
+  cancelWatch(sessionId: number): void;
 }
 
 const notifiers = new WeakMap<object, PrWatchNotifier>();
@@ -124,6 +128,11 @@ const notifiers = new WeakMap<object, PrWatchNotifier>();
 export async function notePrTransitions(app: FastifyInstance, input: PrWatchInput): Promise<void> {
   if (input.transitions.length === 0) return;
   await notifiers.get(app.pty)?.notePr(input);
+}
+
+/** Called when a session's watch is switched off. No-op without a notifier. */
+export function cancelPrWatch(app: FastifyInstance, sessionId: number): void {
+  notifiers.get(app.pty)?.cancelWatch(sessionId);
 }
 
 export function prUrl(owner: string, repo: string, number: number): string {
@@ -286,8 +295,10 @@ export function startPrWatchNotifier(
       if (p.items.size === 0) {
         deps.queue.cancel(p.messageId);
         pending.delete(sessionId);
-        // Nothing reached the agent, so the wake-up and its spacing are given back.
-        lastWakeAt.delete(sessionId);
+        // Nothing reached the agent, so the wake-up and its spacing are given back: the
+        // anchor goes back to the previous (delivered) wake, not away.
+        if (p.previousWakeAt === undefined) lastWakeAt.delete(sessionId);
+        else remember(lastWakeAt, sessionId, p.previousWakeAt);
         setWatch(sessionId, { watchPrWakes: Math.max(0, current.watchPrWakes - 1) });
       } else if (
         !deps.queue.update(p.messageId, renderPrWatch(p.items.values(), { ended: null }))
@@ -296,6 +307,8 @@ export function startPrWatchNotifier(
       }
     }
     if (add.length === 0) return;
+    // The refund above changed the count: work from the row as it is now.
+    const fresh = row(sessionId) ?? current;
 
     if (p) {
       const before = new Map(p.items);
@@ -309,7 +322,7 @@ export function startPrWatchNotifier(
       p.items = before;
     }
 
-    const wakes = current.watchPrWakes + 1;
+    const wakes = fresh.watchPrWakes + 1;
     const items = new Map(add.map((i) => [`${i.number}:${i.kind}`, i] as const));
     const ended = endedOf(items) ?? (wakes >= MAX_WATCH_WAKES ? "cap" : null);
     const previous = lastWakeAt.get(sessionId);
@@ -327,7 +340,7 @@ export function startPrWatchNotifier(
       return;
     }
     remember(lastWakeAt, sessionId, now());
-    pending.set(sessionId, { messageId: queued.id, items });
+    pending.set(sessionId, { messageId: queued.id, items, previousWakeAt: previous });
     setWatch(sessionId, { watchPrWakes: wakes, ...(ended ? { watchPr: false } : {}) });
   };
 
@@ -336,6 +349,12 @@ export function startPrWatchNotifier(
       stopped = true;
       pending.clear();
       notifiers.delete(app.pty);
+    },
+    cancelWatch(sessionId) {
+      const p = pending.get(sessionId);
+      pending.delete(sessionId);
+      lastWakeAt.delete(sessionId);
+      if (p && deps.queue.get(p.messageId)?.status === "queued") deps.queue.cancel(p.messageId);
     },
     async notePr(input) {
       if (stopped) return;

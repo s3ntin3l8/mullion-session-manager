@@ -555,7 +555,9 @@ it when the pull request on its branch changes, so it need not poll by hand.
 - **How it arrives:** one `system` message in the durable message queue, typed in
   once the session is idle. Transitions that arrive while it is still queued are
   folded into it, and a check that goes green again before delivery takes its
-  own "CI failed" back out (a message left empty is cancelled).
+  own "CI failed" back out (a message left empty is cancelled, and its wake-up
+  and the spacing of the previous wake are given back). Turning the watch off
+  cancels a wake-up that is still queued.
 - **What it contains:** only values Mullion generates: PR number, `owner/repo`,
   what happened, counts (new comments, unresolved threads) and the PR's URL. It
   never carries a PR title, branch name, check name, review verdict or comment

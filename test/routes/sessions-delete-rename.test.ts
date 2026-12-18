@@ -248,6 +248,24 @@ describe("sessions route: deleting and renaming a session", () => {
     expect(rows.filter((s) => s.name === "docker-stack:demo")).toHaveLength(1);
   });
 
+  it("leaves watchPr untouched when the same PATCH's rename 409s (#3982)", async () => {
+    const { app, projectId } = await setup();
+    expect((await createDockStack(app, projectId)).statusCode).toBe(201);
+    const other = await createSession(app, projectId, {
+      command: "docker compose logs -f api",
+      kind: "dock",
+      name: "docker-logs:api",
+    });
+    const otherId = other.json().id as number;
+    const res = await PATCH(app, `/api/sessions/${otherId}`, {
+      name: "docker-stack:demo",
+      watchPr: true,
+    });
+    expect(res.statusCode).toBe(409);
+    const row = app.db.select().from(sessions).where(eq(sessions.id, otherId)).get();
+    expect(row?.watchPr).toBe(false);
+  });
+
   // Same collision, but the second session isn't `kind: "dock"` at all —
   // the index's own WHERE clause only ever matches a dock session, so this
   // must succeed as an ordinary rename; the catch must not over-trigger on

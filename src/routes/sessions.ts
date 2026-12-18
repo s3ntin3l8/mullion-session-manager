@@ -1,4 +1,5 @@
 import { paletteSchema } from "./terminal-palette.js";
+import { cancelPrWatch } from "../services/pr-watch-notifier.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
 import path from "node:path";
 import {
@@ -1452,23 +1453,22 @@ export async function sessionsRoute(app: FastifyInstance) {
       if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid session id");
 
       const { name, watchPr } = request.body;
-      if (watchPr !== undefined) {
-        // #3982 — a Task Master session's own loop handles its PR.
-        const result = setSessionWatchPr(app.db, sessionId, watchPr);
-        if (result === "missing") return reply.notFound();
-        if (result === "task") {
-          return reply.conflict("A Task Master session cannot watch its pull request");
-        }
-      }
       let updated: ReturnType<typeof renameSessionRow>;
+      let watchResult = "ok" as ReturnType<typeof setSessionWatchPr>;
       try {
-        // renameSessionRow pins the title against live OSC title updates
-        // (issue #69) — only an explicit rename through this route does; a
-        // launch-time name pattern (CommandPalette) never does.
-        updated =
-          name === undefined
-            ? getSessionRow(app.db, sessionId)
-            : renameSessionRow(app.db, sessionId, name);
+        // One transaction: a rename that 409s must not leave the watch flag changed.
+        app.db.transaction((tx) => {
+          // #3982 — a Task Master session's own loop handles its PR.
+          if (watchPr !== undefined) watchResult = setSessionWatchPr(tx, sessionId, watchPr);
+          if (watchResult !== "ok") return;
+          // renameSessionRow pins the title against live OSC title updates
+          // (issue #69) — only an explicit rename through this route does; a
+          // launch-time name pattern (CommandPalette) never does.
+          updated =
+            name === undefined
+              ? getSessionRow(tx, sessionId)
+              : renameSessionRow(tx, sessionId, name);
+        });
       } catch (err) {
         // Issue #1255 — this route wasn't in scope for #1223's DB-level
         // guard (sessions_stack_identity_unique, schema.ts), so a rename
@@ -1483,6 +1483,11 @@ export async function sessionsRoute(app: FastifyInstance) {
         }
         throw err;
       }
+      if (watchResult === "missing") return reply.notFound();
+      if (watchResult === "task") {
+        return reply.conflict("A Task Master session cannot watch its pull request");
+      }
+      if (watchPr === false) cancelPrWatch(app, sessionId);
       if (!updated) return reply.notFound();
       const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
       // Issue #1722 / roadmap 8.8 — the SESSION's host, not its project's

@@ -198,6 +198,47 @@ describe("PR watch notifier (#3982)", () => {
     expect(t.typed).toHaveLength(2);
   });
 
+  it("keeps the spacing anchor of the delivered wake when a queued failure is retracted", async () => {
+    const t = make();
+    const s = t.addSession();
+    t.hold.on = false;
+    await t.note([ev("pr_ci_failed")]);
+    await t.queue.tick();
+    expect(t.typed).toHaveLength(1);
+    t.hold.on = true;
+    await t.note([ev("pr_ci_failed")]); // queued, not before +gap
+    await t.note([ev("pr_ci_passed")]); // retracted
+    expect(t.row(s.id).watchPrWakes).toBe(1);
+    t.hold.on = false;
+    t.clock.now += 5_000;
+    await t.note([ev("pr_ci_failed")]);
+    await t.queue.tick();
+    expect(t.typed).toHaveLength(1); // still held back by the first wake's gap
+    t.clock.now += MIN_WAKE_GAP_MS;
+    await t.queue.tick();
+    expect(t.typed).toHaveLength(2);
+  });
+
+  it("counts a wake from the refunded count when a pass and another transition arrive together", async () => {
+    const t = make();
+    const s = t.addSession();
+    await t.note([ev("pr_ci_failed")]);
+    expect(t.row(s.id).watchPrWakes).toBe(1);
+    await t.note([ev("pr_ci_passed"), ev("pr_conflicts")]);
+    expect(t.row(s.id).watchPrWakes).toBe(1);
+  });
+
+  it("cancelWatch drops a queued wake-up so turning the watch off delivers nothing", async () => {
+    const t = make();
+    const s = t.addSession();
+    await t.note([ev("pr_ci_failed")]);
+    t.db.update(sessions).set({ watchPr: false }).where(eq(sessions.id, s.id)).run();
+    t.notifier.cancelWatch(s.id);
+    await t.release();
+    expect(t.typed).toEqual([]);
+    t.notifier.cancelWatch(s.id); // nothing pending: harmless
+  });
+
   it("ends the watch on merge, with a message that says so", async () => {
     const t = make();
     const s = t.addSession();

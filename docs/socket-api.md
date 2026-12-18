@@ -805,7 +805,7 @@ that was already being typed when the primary died (`delivering`) is **refused**
 the restart and never typed a second time. Finished messages are forgotten an hour later (at most
 500 are kept). The queue also carries `human` and `system` messages, a `notBefore` time, `cancelled`
 status and per-source caps (8 waiting per target per source; 7 days maximum TTL for them, 60 minutes
-for agents); the only producer today is `sessions.message`, so those are not reachable from a socket. Each message is audited: a `sessions.message` log line, and `message_sent` /
+for agents); `sessions.message` is the only producer a socket can reach; the PR watch notifier (`docs/github-integration.md`) is the other, and uses `system`, `notBefore` and `cancelled` internally. Each message is audited: a `sessions.message` log line, and `message_sent` /
 `message_received` events on the two sessions' event history (for sessions this primary hosts).
 Works the same from a session on an agent host, through the control relay, and to a target on one.
 
