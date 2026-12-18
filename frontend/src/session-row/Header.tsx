@@ -8,6 +8,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   GitBranchIcon,
+  KillIcon,
   RenameIcon,
 } from "../ui/icons.js";
 import { TextInput } from "../ui/primitives.js";
@@ -91,6 +92,9 @@ export interface HeaderProps {
   // name for both would be exactly the kind of one-character-diff trap this
   // split is supposed to make easier to review, not harder.
   onConfirmEnd: () => void;
+  // The second kill control, offered only while the session has live children:
+  // end it and them together (`?cascade=kill`).
+  onConfirmEndWithChildren: () => void;
   // "Reveal in Git" — opens the right sidebar's Source Control view on this
   // session's branch. Absent → no menu item.
   onRevealInGit?: () => void;
@@ -120,6 +124,7 @@ export function Header({
   isMuted,
   onToggleMute,
   onConfirmEnd,
+  onConfirmEndWithChildren,
   onRevealInGit,
 }: HeaderProps) {
   const [renaming, setRenaming] = useState(false);
@@ -309,6 +314,15 @@ export function Header({
             >
               <CloseIcon size={11} />
             </ConfirmButton>
+            {childCount > 0 && (
+              <ConfirmButton
+                title={`End this session and its ${childCount} running child session${childCount === 1 ? "" : "s"}`}
+                onConfirm={onConfirmEndWithChildren}
+                allowDoubleClickConfirm
+              >
+                <KillIcon size={11} />
+              </ConfirmButton>
+            )}
           </span>
         )}
       </div>{" "}

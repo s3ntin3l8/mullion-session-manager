@@ -289,8 +289,18 @@ describe("seedDemo sessions", () => {
       "Document the cookie lifetime",
       "Add a health endpoint",
       "Fix flaky login test",
+      "Split the auth refactor",
+      "Refactor token storage",
+      "Refactor login form",
       "Dark mode palette",
     ]);
+    // The stub answers every create with id 1, which is the parent's id.
+    for (const name of ["Refactor token storage", "Refactor login form"]) {
+      expect(sessions.find((b) => b.name === name)!.parentSessionId).toBe(1);
+    }
+    expect(
+      sessions.find((b) => b.name === "Split the auth refactor")!.parentSessionId,
+    ).toBeUndefined();
     const script = (name: string) =>
       readFileSync(String(sessions.find((b) => b.name === name)!.command), "utf8");
     expect(script("Document the cookie lifetime")).toContain("claude-code Notification");

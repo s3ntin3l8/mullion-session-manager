@@ -333,7 +333,7 @@ describe("kill session cascade confirmation (issue #196 5.6)", () => {
     const props = makeProps();
     render(<PaneTab {...props} />);
     await openOverflowMenu(user);
-    const killItem = screen.getByText("Kill session (1 child will detach)");
+    const killItem = screen.getByText("Kill this session only (1 child keeps running)");
     await user.click(killItem);
     expect(props.api.close).not.toHaveBeenCalled();
     expect(screen.getByText("Click again to kill")).toBeInTheDocument();
@@ -350,7 +350,9 @@ describe("kill session cascade confirmation (issue #196 5.6)", () => {
     const user = userEvent.setup();
     render(<PaneTab {...makeProps()} />);
     await openOverflowMenu(user);
-    expect(screen.getByText("Kill session (2 children will detach)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Kill this session only (2 children keep running)"),
+    ).toBeInTheDocument();
   });
 });
 

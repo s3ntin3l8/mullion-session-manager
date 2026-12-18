@@ -355,4 +355,50 @@ describe("UnifiedBoard ad-hoc session lane", () => {
     expect(onOpenSession).toHaveBeenCalledWith(sessions[0]);
     expect(openSessionInWorkspace).not.toHaveBeenCalled();
   });
+  it("ends a parent together with its children from the lane card, passing the cascade through", async () => {
+    sessions = [
+      makeSession({ id: 1, projectId: 1, command: "parent-one", status: "active" }),
+      makeSession({
+        id: 2,
+        projectId: 1,
+        command: "child-one",
+        parentSessionId: 1,
+        status: "active",
+      }),
+    ];
+    const onSessionEnded = vi.fn();
+    const user = userEvent.setup();
+    renderExpanded(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={onSessionEnded} />);
+
+    const both = screen.getByTitle("End this session and its 1 running child session");
+    await user.click(both);
+    expect(deleteSession).not.toHaveBeenCalled();
+    await user.click(both);
+
+    expect(deleteSession).toHaveBeenCalledWith(1, "kill");
+    await vi.waitFor(() => expect(onSessionEnded).toHaveBeenCalledWith(sessions[0]));
+  });
+
+  it("ends only the parent from the lane card with no cascade argument", async () => {
+    sessions = [
+      makeSession({ id: 1, projectId: 1, command: "parent-one", status: "active" }),
+      makeSession({
+        id: 2,
+        projectId: 1,
+        command: "child-one",
+        parentSessionId: 1,
+        status: "active",
+      }),
+    ];
+    const user = userEvent.setup();
+    renderExpanded(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+
+    const only = screen.getByTitle(
+      "End this session — 1 running child session will keep running independently",
+    );
+    await user.click(only);
+    await user.click(only);
+
+    expect(deleteSession).toHaveBeenCalledWith(1);
+  });
 });

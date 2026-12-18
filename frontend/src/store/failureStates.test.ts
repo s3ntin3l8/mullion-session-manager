@@ -178,6 +178,18 @@ describe("post-mutation re-sync failures are not mutation failures", () => {
     await expect(useDashboardStore.getState().deleteSession(12)).resolves.toBeUndefined();
   });
 
+  it("deleteSession forwards the kill cascade to the DELETE request", async () => {
+    const { fetchMock } = mockFetch({
+      "DELETE /api/sessions/:id": () => jsonResponse(204),
+      "GET /api/sessions": () => jsonResponse(200, []),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    resetStore({ sessions: [SESSION] });
+    await useDashboardStore.getState().deleteSession(12, "kill");
+    const deleteCall = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE");
+    expect(String(deleteCall?.[0])).toContain("/api/sessions/12?cascade=kill");
+  });
+
   it("promoteSession still resolves with its session when the re-sync fails", async () => {
     const promoted = { ...SESSION, id: 99, name: "promoted" } as unknown as Session;
     vi.stubGlobal(

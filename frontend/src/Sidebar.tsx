@@ -1137,11 +1137,13 @@ function sessionEndHandlers(
   onOpenSession: (session: Session) => void,
 ) {
   return {
-    onEnd: () =>
-      useDashboardStore
-        .getState()
-        .deleteSession(session.id)
-        .then(() => onSessionEnded(session)),
+    onEnd: (cascade?: "kill") => {
+      const { deleteSession } = useDashboardStore.getState();
+      // No second argument for the plain end: the server's default (detach).
+      return (cascade ? deleteSession(session.id, cascade) : deleteSession(session.id)).then(() =>
+        onSessionEnded(session),
+      );
+    },
     onPromoted: (newSession: Session) => {
       onSessionEnded(session);
       onOpenSession(newSession);

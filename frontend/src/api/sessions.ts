@@ -133,7 +133,13 @@ export const sessionsApi = {
       body: JSON.stringify({ name }),
     }),
 
-  deleteSession: (id: number) => request<void>(`/api/sessions/${id}`, { method: "DELETE" }),
+  // `cascade` is the server's `?cascade=` choice for a session with live
+  // children: "kill" ends them with it, "detach" (the server's default, and
+  // what an omitted argument sends) leaves them running.
+  deleteSession: (id: number, cascade?: "kill" | "detach") =>
+    request<void>(`/api/sessions/${id}${cascade ? `?cascade=${cascade}` : ""}`, {
+      method: "DELETE",
+    }),
 
   // Issue #271, option 2 — "promote an existing session": creates a
   // worktree, moves work into a new session there, and kills the source.
