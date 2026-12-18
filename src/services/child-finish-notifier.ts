@@ -64,6 +64,9 @@ interface WakeItem {
 interface PendingWake {
   messageId: string;
   items: Map<number, WakeItem>;
+  /** `items` changed while the message was being delivered; the queued text is stale. If the
+   * delivery retries (the message returns to `queued`), the text is re-rendered. */
+  dirty?: boolean;
 }
 
 /** What a returned `sessions.wait` told the parent about a child. */
@@ -201,15 +204,50 @@ export function startChildFinishNotifier(
     return queued?.id ?? null;
   };
 
+  /** A wake whose message is still open (`queued`, or `delivering` and possibly retried). */
+  const isOpen = (w: PendingWake): boolean => {
+    const status = deps.queue.get(w.messageId)?.status;
+    return status === "queued" || status === "delivering";
+  };
+
+  /** Brings a stale queued wake (see `dirty`) up to date; true once nothing is stale. */
+  const reconcile = (w: PendingWake): boolean => {
+    if (!w.dirty) return true;
+    const status = deps.queue.get(w.messageId)?.status;
+    if (status !== "queued") return status !== "delivering";
+    if (w.items.size === 0) deps.queue.cancel(w.messageId);
+    else if (!deps.queue.update(w.messageId, renderChildWake(w.items.values()))) return false;
+    w.dirty = false;
+    return true;
+  };
+
+  const reconcileAll = (): void => {
+    for (const [parentId, wakes] of pending) {
+      const kept = wakes.filter((w) => {
+        reconcile(w);
+        return isOpen(w);
+      });
+      if (kept.length === 0) pending.delete(parentId);
+      else pending.set(parentId, kept);
+    }
+  };
+
   const addToWake = (parentId: number, item: WakeItem): void => {
-    // Every wake still queued for this parent; one already being delivered is no longer ours to edit.
-    const wakes = (pending.get(parentId) ?? []).filter(
-      (w) => deps.queue.get(w.messageId)?.status === "queued",
-    );
+    // A wake that reached a final status is gone; one being delivered stays tracked, since a
+    // retried delivery puts it back in line (and it is then still editable).
+    const wakes = (pending.get(parentId) ?? []).filter((w) => {
+      reconcile(w);
+      return isOpen(w);
+    });
     pending.set(parentId, wakes);
     const target =
-      wakes.find((w) => w.items.has(item.childId)) ??
-      wakes.find((w) => w.items.size < MAX_CHILDREN_PER_WAKE);
+      wakes.find(
+        (w) => w.items.has(item.childId) && deps.queue.get(w.messageId)?.status === "queued",
+      ) ??
+      wakes.find(
+        (w) =>
+          w.items.size < MAX_CHILDREN_PER_WAKE && deps.queue.get(w.messageId)?.status === "queued",
+      );
     if (target) {
       const had = target.items.get(item.childId);
       target.items.set(item.childId, item);
@@ -218,10 +256,6 @@ export function startChildFinishNotifier(
       if (deps.queue.update(target.messageId, renderChildWake(target.items.values()))) return;
       if (had) target.items.set(item.childId, had);
       else target.items.delete(item.childId);
-      pending.set(
-        parentId,
-        wakes.filter((w) => w !== target),
-      );
     }
     const items = new Map([[item.childId, item]]);
     const messageId = enqueueWake(parentId, items);
@@ -237,17 +271,10 @@ export function startChildFinishNotifier(
     for (const [parentId, wakes] of pending) {
       const kept: PendingWake[] = [];
       for (const wake of wakes) {
-        if (!wake.items.delete(childId)) {
-          kept.push(wake);
-          continue;
-        }
-        if (deps.queue.get(wake.messageId)?.status !== "queued") continue;
-        if (wake.items.size === 0) {
-          deps.queue.cancel(wake.messageId);
-        } else if (deps.queue.update(wake.messageId, renderChildWake(wake.items.values()))) {
-          kept.push(wake);
-        }
-        // else: started delivering between the check and the update; nothing left to edit.
+        if (wake.items.delete(childId)) wake.dirty = true;
+        // A final wake is done with; a delivering one is kept dirty until it settles.
+        reconcile(wake);
+        if (isOpen(wake)) kept.push(wake);
       }
       if (kept.length === 0) pending.delete(parentId);
       else pending.set(parentId, kept);
@@ -379,7 +406,10 @@ export function startChildFinishNotifier(
       unsubscribeRemote = undefined;
     }
   };
-  const syncTimer = setInterval(syncRemote, REMOTE_SYNC_MS);
+  const syncTimer = setInterval(() => {
+    syncRemote();
+    reconcileAll();
+  }, REMOTE_SYNC_MS);
   syncTimer.unref();
   syncRemote();
 

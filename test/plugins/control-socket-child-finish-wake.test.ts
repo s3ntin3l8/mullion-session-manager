@@ -30,7 +30,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 );
 
 const { buildApp } = await import("../../src/app.js");
-const { sessions } = await import("../../src/db/schema.js");
+const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const { capChildText, renderChildWake, CHILD_WAKE_MAX_BYTES } =
@@ -269,6 +269,33 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       expect(all).not.toContain(`Child session ${kids[0]!.childId} (`);
       expect(all).toContain(`Child session ${kids[1]!.childId} (`);
       expect(all).toContain(`Child session ${kids[8]!.childId} (`);
+      socket.destroy();
+    });
+
+    it("a wake whose delivery retries stays editable: a wait on its child still removes it", async () => {
+      const f = await family();
+      f.busy();
+      const a = await f.spawnChild();
+      const b = await f.spawnChild();
+      endTurn(a.session, "from A");
+      await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
+      const wakeId = f.queued()[0]!.id;
+      const setStatus = (status: "queued" | "delivering") =>
+        app!.db.update(sessionMessages).set({ status }).where(eq(sessionMessages.id, wakeId)).run();
+      // The queue claimed the wake and its delivery is in flight (it will retry) ...
+      setStatus("delivering");
+      endTurn(b.session, "from B");
+      await waitUntil(() => f.queued().length === 1 && f.queued()[0]!.id !== wakeId, 8_000);
+      // ... then the retry puts it back in line.
+      setStatus("queued");
+      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      await ask(socket, "sessions.wait", { sessionId: a.childId, timeoutMs: 5000 });
+      const text = f
+        .queued()
+        .map((m) => m.text)
+        .join("\n");
+      expect(text).not.toContain(`Child session ${a.childId} (`);
+      expect(text).toContain(`Child session ${b.childId} (`);
       socket.destroy();
     });
 
