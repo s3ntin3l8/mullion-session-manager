@@ -1,5 +1,9 @@
 import { finalMessageFields } from "../services/wait-final-message.js";
-import { noteChildResultReturned, noteMessageRetried } from "../services/child-finish-notifier.js";
+import {
+  noteChildGateReturned,
+  noteChildResultReturned,
+  noteMessageRetried,
+} from "../services/child-finish-notifier.js";
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -396,6 +400,13 @@ export async function runWait(
           waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
         });
       }
+    }
+    // #3972 — likewise for a child that is blocked on a human: the parent has been told.
+    if ("timedOut" in rest && rest.timedOut === false && rest.severity === "blocked") {
+      noteChildGateReturned(app, Number(id), {
+        status: rest.status,
+        waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
+      });
     }
     return {
       ok: true,

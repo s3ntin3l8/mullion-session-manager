@@ -449,7 +449,8 @@ export interface AppSettings {
     autoOpenChildPanels: boolean;
     // Issue #3971 — wake a parent session (queue a system message) when a child
     // finishes its turn or exits, so a parent that ended its turn instead of
-    // blocking in sessions.wait still learns the result. Default on.
+    // blocking in sessions.wait still learns the result. Issue #3972 — also when a
+    // child is blocked on a human (a gate, plan approval or question). Default on.
     notifyParentOnChildFinish: boolean;
     // Ask the human (MCP elicitation, a dialog in the agent's own terminal)
     // before an agent's Mullion MCP tool does something irreversible:
