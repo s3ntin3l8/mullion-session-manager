@@ -7,6 +7,8 @@ import {
   TASK_STATUSES,
 } from "../services/demo-fixtures.js";
 import { getProjectRow } from "../services/session-host.js";
+import { addHtmlItem } from "../services/session-html-items.js";
+import { DEMO_HTML_ITEM } from "../services/demo-html-item.js";
 
 // Demo-only fixture routes. The demo instance (scripts/demo/) needs tasks in
 // states the REST API refuses to create — POST /api/tasks only makes
@@ -195,4 +197,29 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
     const host = insertDemoRemoteHost(app);
     return reply.code(201).send({ host: { id: host.id, name: host.name } });
   });
+
+  // One `show_html` item (a static SVG chart) for a session, so the
+  // "html-pane" scene has something to open. Fixed content: the body only
+  // names the session.
+  app.post<{ Body: { sessionId: number } }>(
+    "/api/demo/fixtures/html-item",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["sessionId"],
+          additionalProperties: false,
+          properties: { sessionId: { type: "integer", minimum: 1 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const item = await addHtmlItem(
+        app.pty.sessionsDir,
+        String(request.body.sessionId),
+        DEMO_HTML_ITEM,
+      );
+      return reply.code(201).send({ item });
+    },
+  );
 }

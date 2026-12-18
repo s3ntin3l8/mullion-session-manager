@@ -7,6 +7,7 @@ import { sessionSocketPath } from "./scope/dtach.js";
 import { stateFilePath } from "./session-state-file.js";
 import { hookTokenPath } from "./hook-token.js";
 import { ptyHostTokenPath } from "./pty-host-token.js";
+import { removeSessionHtmlItems } from "./session-html-items.js";
 import { sessionAgentGuidePath } from "./agent-guide.js";
 import { sessionBriefingPath } from "./project-briefing.js";
 import { sessionWorkflowConventionsPath } from "./workflow-conventions.js";
@@ -92,6 +93,8 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
     // The pty-host session token (Windows, #1728) — the backend's stop()
     // removes it too; this covers a session whose stop never ran.
     fsPromises.unlink(ptyHostTokenPath(sessionsDir, id)),
+    // `show_html` items (not in the orphan sweep: see session-html-items.ts).
+    removeSessionHtmlItems(sessionsDir, id),
   ]);
 }
 

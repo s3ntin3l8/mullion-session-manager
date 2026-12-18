@@ -69,6 +69,30 @@ describe("MullionClient (issue #271)", () => {
         expect(calls).toBe(2);
       });
 
+      it("showHtml retries with MULLION_SESSION_ID after the direct attempt 400s", async () => {
+        let calls = 0;
+        const socketPath = await startControlServer((msg, socket) => {
+          expect(msg.op).toBe("sessions.show_html");
+          calls += 1;
+          if (calls === 1) {
+            socket.write(
+              `${JSON.stringify({ id: msg.id, ok: false, status: 400, error: "'sessionId' is required" })}\n`,
+            );
+            return;
+          }
+          expect(msg.body).toEqual({ title: "T", html: "<b/>", sessionId: "42" });
+          socket.write(
+            `${JSON.stringify({ id: msg.id, ok: true, status: 200, result: { id: 1 } })}\n`,
+          );
+        });
+        const client = new MullionClient({
+          MULLION_SOCKET_PATH: socketPath,
+          MULLION_SESSION_ID: "42",
+        });
+        await client.showHtml("T", "<b/>");
+        expect(calls).toBe(2);
+      });
+
       it("getScrollback does not retry when the direct attempt already succeeds", async () => {
         const socketPath = await startControlServer((msg, socket) => {
           expect(msg.body).toEqual({});

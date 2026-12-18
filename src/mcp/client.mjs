@@ -643,6 +643,23 @@ export class MullionClient {
     }
   }
 
+  /** Shows static HTML in a dashboard pane for the calling session
+   * (`sessions.show_html`; always the caller's own session). */
+  async showHtml(title, html) {
+    try {
+      return await this.controlRequest("sessions.show_html", { title, html });
+    } catch (err) {
+      if (!isMissingIdError(err, "'sessionId' is required") || this.ownSessionId === undefined) {
+        throw err;
+      }
+      return this.controlRequest("sessions.show_html", {
+        title,
+        html,
+        sessionId: this.ownSessionId,
+      });
+    }
+  }
+
   /** Issue #3977 — models the primary host's CLIs can spawn a child with. */
   async listSpawnModels(agent) {
     const body = {};

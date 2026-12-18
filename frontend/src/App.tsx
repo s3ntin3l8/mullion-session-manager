@@ -36,6 +36,7 @@ import { SettingsLoadingFallback } from "./SettingsLoadingFallback.js";
 import { Dock } from "./Dock.js";
 import { GridIcon, RefreshIcon, ServerRackIcon, WarningTriangleIcon } from "./ui/icons.js";
 import { ToastHost } from "./ui/ToastHost.js";
+import { HtmlItemsHost } from "./HtmlItemsHost.js";
 import {
   useDashboardStore,
   LIVE_REFRESH_INTERVAL_MS,
@@ -1427,6 +1428,7 @@ export function App() {
       {/* The app-wide toast host. Mounted here, at the top of the tree, so
           every surface's failure has somewhere to land — including ones
           rendered inside a modal or a panel further down. */}
+      <HtmlItemsHost dockviewApi={dockviewApi} layout={layout} />
       <ToastHost />
       {/* The top bar is the phone's only (#3009). From 700px its controls
           live on the left rail below: the board toggle is the mode switch,

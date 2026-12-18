@@ -30,6 +30,7 @@ vi.mock("node:fs", async (importOriginal) => {
 const fsMock = await import("node:fs");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
+const { addHtmlItem } = await import("../../src/services/session-html-items.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { createSessionRecord, killSession } =
   await import("../../src/services/session-lifecycle.js");
@@ -84,6 +85,21 @@ describe("session-lifecycle (kill + create)", () => {
     expect(res).toMatchObject({ id: row.id, status: "killed" });
     expect(statusOf(app, row.id)).toBe("killed");
     expect(backend.terminate).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("removes a dismissed exited session's show_html items", async () => {
+    const { app, projectId } = await setup();
+    const row = app.db
+      .insert(sessions)
+      .values({ projectId, command: "bash", status: "exited" })
+      .returning()
+      .get();
+    await addHtmlItem(app.pty.sessionsDir, String(row.id), { title: "T", html: "<b/>" });
+    const dir = path.join(app.pty.sessionsDir, `${row.id}.show-html`);
+    expect(fs.existsSync(dir)).toBe(true);
+    await killSession(app, row.id);
+    expect(fs.existsSync(dir)).toBe(false);
     await app.close();
   });
 

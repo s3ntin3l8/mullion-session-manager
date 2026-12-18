@@ -974,6 +974,30 @@
       }
     },
     {
+      "name": "html-pane",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "waitFor": ".html-item-chip"
+        },
+        {
+          "click": ".html-item-chip button >> nth=0"
+        },
+        {
+          "waitFor": "iframe[title=\"Login attempts per minute\"]"
+        },
+        {
+          "wait": 600
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "devices-empty",
       "path": "/",
       "tags": ["check", "audit"],
