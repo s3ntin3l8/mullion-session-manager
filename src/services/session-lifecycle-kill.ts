@@ -131,10 +131,6 @@ export async function killSession(
     return dismissed ?? row;
   }
 
-  // `show_html` items live on the primary even for a remote-host session, so
-  // the host's own terminate() never removes them.
-  await removeSessionHtmlItems(app.pty.sessionsDir, String(sessionId));
-
   try {
     await resolveBackend(app, hostId).terminate(String(sessionId));
   } catch (err) {
@@ -152,6 +148,11 @@ export async function killSession(
       "session terminate: host call failed, marking killed anyway",
     );
   }
+
+  // `show_html` items live on the primary even for a remote-host session, so
+  // the host's own terminate() never removes them. After terminate(), so the
+  // kill is not delayed by file I/O.
+  await removeSessionHtmlItems(app.pty.sessionsDir, String(sessionId));
 
   // #182 — "session close kills associated browser instances."
   closeSessionBrowserBindings(app, sessionId);
