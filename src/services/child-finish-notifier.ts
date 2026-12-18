@@ -39,6 +39,7 @@ const EXIT_CONFIRM_MS = 90_000;
 const EXIT_POLL_MS = 1_000;
 /** How often the remote-event subscription is re-evaluated. */
 const REMOTE_SYNC_MS = 3_000;
+const RECONCILE_MS = 1_000;
 
 export type ChildOutcome = "finished" | "exited";
 
@@ -84,6 +85,8 @@ export interface ChildFinishNotifier {
   /** The child was killed: whatever is queued about it is moot. */
   childKilled(childId: number): void;
   markKilledByParent(childIds: number[]): void;
+  /** The queue put `messageId` back in line after a failed delivery: refresh a stale wake now. */
+  messageRetried(messageId: string): void;
 }
 
 // Keyed by the PtyManager, not the Fastify instance: a route handler's `app` is an
@@ -117,6 +120,11 @@ export function noteChildResultReturned(
  * scope, or a `cascade=kill`): the parent knows they are gone, so no wake follows. */
 export function markChildrenKilledByParent(app: FastifyInstance, childIds: number[]): void {
   notifiers.get(app.pty)?.markKilledByParent(childIds);
+}
+
+/** Called by the queue when a delivery was retried, before the message can be claimed again. */
+export function noteMessageRetried(app: FastifyInstance, messageId: string): void {
+  notifiers.get(app.pty)?.messageRetried(messageId);
 }
 
 /** Called when a session is killed. No-op without a notifier. */
@@ -406,10 +414,11 @@ export function startChildFinishNotifier(
       unsubscribeRemote = undefined;
     }
   };
-  const syncTimer = setInterval(() => {
-    syncRemote();
-    reconcileAll();
-  }, REMOTE_SYNC_MS);
+  const syncTimer = setInterval(syncRemote, REMOTE_SYNC_MS);
+  // Backstop for a dirty wake that settles without a retry (its delivery is final or it
+  // expired); a retry is handled at once by `messageRetried`. Independent of the sync cadence.
+  const reconcileTimer = setInterval(reconcileAll, RECONCILE_MS);
+  reconcileTimer.unref();
   syncTimer.unref();
   syncRemote();
 
@@ -418,6 +427,7 @@ export function startChildFinishNotifier(
       stopped = true;
       unsubscribeLocal();
       clearInterval(syncTimer);
+      clearInterval(reconcileTimer);
       unsubscribeRemote?.();
       unsubscribeRemote = undefined;
       pending.clear();
@@ -436,6 +446,11 @@ export function startChildFinishNotifier(
       if (!isKilledByParent(childId)) return;
       returned.delete(childId);
       dropChild(childId);
+    },
+    messageRetried(messageId) {
+      for (const wakes of pending.values()) {
+        for (const w of wakes) if (w.messageId === messageId) reconcile(w);
+      }
     },
     markKilledByParent(childIds) {
       for (const id of childIds) remember(killedByParent, id, Date.now() + STALE_EVENT_MS);

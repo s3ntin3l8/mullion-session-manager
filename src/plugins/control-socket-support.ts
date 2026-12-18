@@ -1,5 +1,5 @@
 import { finalMessageFields } from "../services/wait-final-message.js";
-import { noteChildResultReturned } from "../services/child-finish-notifier.js";
+import { noteChildResultReturned, noteMessageRetried } from "../services/child-finish-notifier.js";
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -550,6 +550,7 @@ export function messageState(app: FastifyInstance): MessageState {
   const queue = new SessionMessageQueue({
     db: app.db,
     onError: (err) => app.log.error({ err }, "session message queue tick failed"),
+    onRetry: (message) => noteMessageRetried(app, message.id),
     // Re-decided at delivery time: consent can be revoked, the sender can die, the
     // target can finish or start a turn in the meantime.
     check: async (message): Promise<TargetReadiness> => {

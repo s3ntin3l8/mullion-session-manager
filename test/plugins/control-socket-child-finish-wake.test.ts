@@ -14,6 +14,7 @@ import {
   DEBOUNCED_WAIT_MS,
   TEST_TOKEN,
 } from "../helpers/control-socket.js";
+import { noteMessageRetried } from "../../src/services/child-finish-notifier.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -286,10 +287,12 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       setStatus("delivering");
       endTurn(b.session, "from B");
       await waitUntil(() => f.queued().length === 1 && f.queued()[0]!.id !== wakeId, 8_000);
-      // ... then the retry puts it back in line.
-      setStatus("queued");
       const socket = await sessionScopeSocket(app!, f.parent.hookToken);
       await ask(socket, "sessions.wait", { sessionId: a.childId, timeoutMs: 5000 });
+      // ... then the retry puts it back in line; the queue tells the notifier before any
+      // later tick can claim it, so the text is already rewritten.
+      setStatus("queued");
+      noteMessageRetried(app!, wakeId);
       const text = f
         .queued()
         .map((m) => m.text)
