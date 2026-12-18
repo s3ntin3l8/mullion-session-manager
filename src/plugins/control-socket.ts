@@ -22,6 +22,7 @@ import { resolveSessionHostId } from "../services/session-live-info.js";
 import type { ConnectionState, ReplyPayload, Scope } from "./control-socket-core.js";
 import { messageState, messageStates, readDerivedStatus } from "./control-socket-support.js";
 import { startChildFinishNotifier } from "../services/child-finish-notifier.js";
+import { startPrWatchNotifier } from "../services/pr-watch-notifier.js";
 import { OPS } from "./control-socket-ops.js";
 
 // The op table and its authoring helpers moved to control-socket-ops.ts, the
@@ -567,14 +568,21 @@ export const controlSocketPlugin = fp(async (app: FastifyInstance) => {
     readChild: (id) => readDerivedStatus(app, id),
   });
 
+  // Issue #3982 — tell a session that asked to watch its pull request when it changes.
+  const prWatchNotifier = startPrWatchNotifier(app, { queue: messageState(app).queue });
+
   // Before the PtyManager's own onClose kills every session: those exits are not news.
-  app.addHook("preClose", async () => childNotifier.stop());
+  app.addHook("preClose", async () => {
+    childNotifier.stop();
+    prWatchNotifier.stop();
+  });
 
   app.addHook("onClose", async () => {
     // Issue #2270 — the queue is created on first use (the app may already be listening
     // by then, when hooks can no longer be added), so it is stopped here.
     messageStates.get(app)?.queue.stop();
     childNotifier.stop();
+    prWatchNotifier.stop();
     for (const socket of openSockets) {
       // Issue #2271 — tell the peer WHY it is being dropped: this is the
       // id-less fatal frame the clients already fail every pending request

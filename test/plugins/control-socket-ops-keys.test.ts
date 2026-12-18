@@ -93,6 +93,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "sessions.transcript",
   "sessions.wait",
   "sessions.wait_for_output",
+  "sessions.watch_pr",
   "tasks.archive",
   "tasks.close",
   "tasks.get",

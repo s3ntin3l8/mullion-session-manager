@@ -3,6 +3,8 @@ import type { getDb } from "../db/client.js";
 import { projects, sessions } from "../db/schema.js";
 
 type Db = ReturnType<typeof getDb>;
+/** A database or an open transaction on it (the writes a route batches). */
+type DbOrTx = Pick<Db, "select" | "update">;
 
 export type SessionRow = typeof sessions.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
@@ -14,7 +16,7 @@ export interface SessionListFilter {
   parentSessionId?: number;
 }
 
-export function getSessionRow(db: Db, id: number): SessionRow | undefined {
+export function getSessionRow(db: DbOrTx, id: number): SessionRow | undefined {
   const [row] = db.select().from(sessions).where(eq(sessions.id, id)).all();
   return row;
 }
@@ -62,7 +64,7 @@ export function getSessionModels(
  * UNIQUE violation (sessions_stack_identity_unique) propagates for the caller
  * to map to a 409.
  */
-export function renameSessionRow(db: Db, id: number, name: string): SessionRow | undefined {
+export function renameSessionRow(db: DbOrTx, id: number, name: string): SessionRow | undefined {
   const updated = db
     .update(sessions)
     .set({ name, nameLocked: true })
@@ -70,6 +72,31 @@ export function renameSessionRow(db: Db, id: number, name: string): SessionRow |
     .returning()
     .all();
   return updated[0];
+}
+
+/**
+ * #3982 — turns a session's pull-request watch on or off. Turning it on (from off) starts a
+ * fresh count of wake-ups. A Task Master session (its own loop handles the PR) cannot watch.
+ */
+export function setSessionWatchPr(
+  db: DbOrTx,
+  id: number,
+  enabled: boolean,
+): "ok" | "missing" | "task" {
+  const row = db
+    .select({ taskId: sessions.taskId, watchPr: sessions.watchPr })
+    .from(sessions)
+    .where(eq(sessions.id, id))
+    .get();
+  if (!row) return "missing";
+  if (row.taskId !== null) return enabled ? "task" : "ok";
+  // Already on: leave the count alone, or a session could reset its own cap.
+  if (enabled && row.watchPr) return "ok";
+  db.update(sessions)
+    .set(enabled ? { watchPr: true, watchPrWakes: 0 } : { watchPr: false })
+    .where(eq(sessions.id, id))
+    .run();
+  return "ok";
 }
 
 /** Records an attach (the "last attached" timestamp). */

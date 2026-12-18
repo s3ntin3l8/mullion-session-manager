@@ -850,6 +850,14 @@ export const sessions = sqliteTable(
     // deleted, and the sweep reads a missing task as "no task links this
     // session". NULL for every manual session and for rows predating the column.
     taskId: integer("task_id"),
+    // #3982 — the session asked to be told when its pull request needs it (CI failed,
+    // conflicts, a review, new comments, merged or closed). Set by the session itself
+    // (`sessions.watch_pr`) or through PATCH /api/sessions/:id; the poller's
+    // `services/pr-watch-notifier.ts` reads it. Never set on a Task Master session
+    // (its own loop handles that). `watchPrWakes` counts the wake-ups queued since
+    // the watch was last turned on, so the cap survives a restart.
+    watchPr: integer("watch_pr", { mode: "boolean" }).notNull().default(false),
+    watchPrWakes: integer("watch_pr_wakes").notNull().default(0),
     // Set by the reconciler (and only there) when it flips a row to "exited"
     // because the HOST REBOOTED under the session — its persisted host boot id
     // differs from the current one — rather than the program ending on its own.

@@ -535,6 +535,43 @@ with no `required_pull_request_reviews` rule on the target branch, a
 reviewer App's `APPROVE` still posts but satisfies nothing, and a task never
 reaches `mergeable_state: "blocked"` for review reasons in the first place.
 
+## Watching a pull request from a session (#3982)
+
+Only Task Master tasks are sent back to work by a red check or a review. An
+ordinary session can ask for the same: turn on its **watch**, and Mullion tells
+it when the pull request on its branch changes, so it need not poll by hand.
+
+- **Turn it on** from the session itself: the `watch_pull_request` MCP tool
+  (`{enabled: true}`), `mullion session watch-pr on|off`, or the control-socket
+  op `sessions.watch_pr`. These act on the calling session only. Anything with
+  the dashboard's credentials can also `PATCH /api/sessions/:id` with
+  `{"watchPr": true}`; the flag comes back as `watchPr` in the session row.
+  A Task Master session cannot watch (409): its own loop handles its PR.
+- **What wakes it:** the poller's transitions for the PR whose head branch the
+  session has checked out: CI failed, merge conflicts, a review submitted, new
+  comments, merged, closed. A merge or close that nobody saw through the poll is
+  still found, because a PR that vanishes from the open list is looked up. Local
+  and remote-host sessions both work (a remote one's branch is read on its host).
+- **How it arrives:** one `system` message in the durable message queue, typed in
+  once the session is idle. Transitions that arrive while it is still queued are
+  folded into it, and a check that goes green again before delivery takes its
+  own "CI failed" back out (a message left empty is cancelled, and its wake-up
+  and the spacing of the previous wake are given back). Turning the watch off
+  cancels a wake-up that is still queued.
+- **What it contains:** only values Mullion generates: PR number, `owner/repo`,
+  what happened, counts (new comments, unresolved threads) and the PR's URL. It
+  never carries a PR title, branch name, check name, review verdict or comment
+  text, so nothing a third party wrote reaches the agent's prompt; it tells the
+  agent to read the details with `gh`.
+- **Limits:** a new wake-up is not tried earlier than 2 minutes after the
+  previous one (a flapping check is coalesced rather than answered each time), at
+  most 10 wake-ups per watch (the 10th message says the watch is over), and a
+  merge or close ends the watch with a final message. Turning the watch on again
+  starts a fresh count; turning it on while it is on does not.
+- **No browser needed:** the poller runs from the server and a webhook marks the
+  repo dirty whether or not a dashboard is open, so a watched PR is followed
+  with no browser open.
+
 ## Webhook delivery
 
 Once connected, the backend polls GitHub for repo status. Enabling webhooks

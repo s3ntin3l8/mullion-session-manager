@@ -16,6 +16,8 @@ import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { sessions } from "../../src/db/schema.js";
+import type * as PrWatchNotifierModule from "../../src/services/pr-watch-notifier.js";
+import { cancelPrWatch } from "../../src/services/pr-watch-notifier.js";
 import {
   CONTROL_SOCKET_VIA_HEADER,
   CONTROL_SOCKET_VIA_TOKEN,
@@ -43,6 +45,12 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // calls would otherwise hang; see mockSpawnModule's and opencodeTransferMock's
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
+
+// Pass-through spy: lets a test see that turning the watch off cancels a queued wake (#3982).
+vi.mock("../../src/services/pr-watch-notifier.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof PrWatchNotifierModule>();
+  return { ...actual, cancelPrWatch: vi.fn(actual.cancelPrWatch) };
+});
 
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
@@ -246,6 +254,34 @@ describe("sessions route: deleting and renaming a session", () => {
     expect(otherRow?.name).toBe("docker-logs:api");
     expect(otherRow?.nameLocked).toBe(false);
     expect(rows.filter((s) => s.name === "docker-stack:demo")).toHaveLength(1);
+  });
+
+  it("leaves watchPr untouched when the same PATCH's rename 409s (#3982)", async () => {
+    const { app, projectId } = await setup();
+    expect((await createDockStack(app, projectId)).statusCode).toBe(201);
+    const other = await createSession(app, projectId, {
+      command: "docker compose logs -f api",
+      kind: "dock",
+      name: "docker-logs:api",
+    });
+    const otherId = other.json().id as number;
+    const res = await PATCH(app, `/api/sessions/${otherId}`, {
+      name: "docker-stack:demo",
+      watchPr: true,
+    });
+    expect(res.statusCode).toBe(409);
+    const row = app.db.select().from(sessions).where(eq(sessions.id, otherId)).get();
+    expect(row?.watchPr).toBe(false);
+  });
+
+  it("cancels a queued PR-watch wake only when the PATCH turns the watch off (#3982)", async () => {
+    const { app, projectId } = await setup();
+    const id = (await createSession(app, projectId)).json().id as number;
+    vi.mocked(cancelPrWatch).mockClear();
+    expect((await PATCH(app, `/api/sessions/${id}`, { watchPr: true })).statusCode).toBe(200);
+    expect(cancelPrWatch).not.toHaveBeenCalled();
+    expect((await PATCH(app, `/api/sessions/${id}`, { watchPr: false })).statusCode).toBe(200);
+    expect(cancelPrWatch).toHaveBeenCalledWith(expect.anything(), id);
   });
 
   // Same collision, but the second session isn't `kind: "dock"` at all —

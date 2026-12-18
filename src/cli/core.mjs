@@ -146,7 +146,7 @@ export const COMMANDS = {
 export const USAGE = `Usage: mullion <command> [args] [flags]
 
 Commands:
-  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
+  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|watch-pr|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
   session logs <id> [--text]   terminal output only: for a full-screen agent CLI (Claude Code,
                                Codex) it keeps no history, so use "session transcript <id>"
                                to read what the agent did or said
