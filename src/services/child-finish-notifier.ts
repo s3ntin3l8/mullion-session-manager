@@ -102,6 +102,8 @@ interface GateWake {
   status: string;
   /** The hook gate id of a `review_gate`, which names the gate a resolution event ends. */
   gateId: string | null;
+  /** The `seq` of the event that started this gate: an end event only ends older gates. */
+  seq: number;
 }
 
 /** What a returned `sessions.wait` told the parent about a child. */
@@ -243,11 +245,15 @@ export function renderGateWake(item: {
   const head =
     `Child session ${item.childId} (${quoteName(item.name)}) is ` +
     `${GATE_STATUS_LABEL[item.status] ?? "waiting for a human"}.`;
+  // Only the blocking review gate has a Mullion timer; the other states wait for a human.
+  const lapse =
+    item.status === "awaiting_review_gate"
+      ? ", and an unanswered gate lapses after about 5 minutes, when the child falls back to " +
+        "its own prompt"
+      : "";
   const tail =
     "You cannot answer this: a human has to, in Mullion's notification bell or in the " +
-    "child's terminal. Do not try to answer it for them. The child stays blocked until then, " +
-    "and an unanswered gate lapses after about 5 minutes, when the child falls back to its " +
-    "own prompt.";
+    `child's terminal. Do not try to answer it for them. The child stays blocked until then${lapse}.`;
   if (item.summary === null) return `${head} ${tail}`;
   const body = sanitizePromptText(item.summary)
     .split("\n")
@@ -536,15 +542,25 @@ export function startChildFinishNotifier(
     const receivedAt = Date.now();
     const childId = event.sessionId;
     // The end of a gate or question needs no setting: a queued wake about it is moot.
+    // A replayed end event (the remote events WS replays its buffer on reconnect) must not
+    // cancel a wake for a later gate: only a gate that started before the event is ended by it.
     if (event.kind === "review_gate" && event.payload.state !== "waiting") {
+      if (Date.now() - event.ts > STALE_EVENT_MS) return;
       const gateId = event.payload.gateId;
       cancelGateWakes(
-        (w) => w.childId === childId && w.status === "awaiting_review_gate" && w.gateId === gateId,
+        (w) =>
+          w.childId === childId &&
+          w.status === "awaiting_review_gate" &&
+          w.gateId === gateId &&
+          w.seq < event.seq,
       );
       return;
     }
     if (event.kind === "question" && event.payload.state === "finished") {
-      cancelGateWakes((w) => w.childId === childId && w.status === "awaiting_question");
+      if (Date.now() - event.ts > STALE_EVENT_MS) return;
+      cancelGateWakes(
+        (w) => w.childId === childId && w.status === "awaiting_question" && w.seq < event.seq,
+      );
       return;
     }
     const gate = classifyGate(event);
@@ -562,7 +578,8 @@ export function startChildFinishNotifier(
     // One message per gate or question: a repeat of one already queued is not news.
     for (const w of gateWakes.values()) {
       if (w.childId === childId && w.status === gate.status && w.gateId === gate.gateId) {
-        if (deps.queue.get(w.messageId)?.status === "queued") return;
+        const st = deps.queue.get(w.messageId)?.status;
+        if (st === "queued" || st === "delivering") return;
       }
     }
     if (gateAlreadyReturned(childId, gate.status, receivedAt)) return;
@@ -603,6 +620,7 @@ export function startChildFinishNotifier(
       parentId,
       status: gate.status,
       gateId: gate.gateId,
+      seq: event.seq,
     });
     if (gateWakes.size > MAX_TRACKED) gateWakes.delete(gateWakes.keys().next().value as string);
   };

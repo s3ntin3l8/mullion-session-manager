@@ -442,8 +442,9 @@ The same goes for a child that is blocked on a human (a permission gate, plan
 approval or question): you get one message per gate or question naming the child
 and quoting what it waits on (up to 1 KiB, the child's own content, not
 instructions). **You cannot answer it** and must not try: a human answers in
-Mullion's notification bell or the child's terminal, and an unanswered gate
-lapses after about 5 minutes. It is dropped if the gate is answered first or if
+Mullion's notification bell or the child's terminal (an unanswered review gate
+lapses after about 5 minutes; the other states wait for a human indefinitely).
+It is dropped if the gate is answered first or if
 your `wait_for_session` already returned that state.
 It needs your agent to accept prompt delivery (Claude Code, Codex, opencode and agy
 do) and can be turned off in Settings → Sessions (`sessions.notifyParentOnChildFinish`).

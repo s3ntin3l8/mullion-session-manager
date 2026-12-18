@@ -269,6 +269,41 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     publish({ state: "approved", gateId: "r1" }, 2);
     await waitUntil(() => f.queued().length === 0, DEBOUNCED_WAIT_MS);
   });
+
+  it("a replayed older end event does not cancel a newer gate's wake", async () => {
+    const f = await family();
+    f.busy();
+    const child = await f.spawnChild();
+    const host = await seedHostResponse(app!, {
+      name: "mac",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+    });
+    app!.db
+      .update(sessions)
+      .set({ hostId: host.json().id as string })
+      .where(eq(sessions.id, child.childId))
+      .run();
+    await waitUntil(() => app!.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
+    const publish = (
+      kind: "review_gate" | "question",
+      payload: Record<string, unknown>,
+      seq: number,
+    ) =>
+      app!.remoteEventBus!.publish({
+        seq,
+        sessionId: child.childId,
+        kind,
+        ts: Date.now(),
+        payload,
+      });
+    publish("question", { state: "started", question: "Q2?" }, 5);
+    await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
+    // The events WS reconnects and replays an end event from before Q2 started.
+    publish("question", { state: "finished" }, 3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(f.queued().length).toBe(1);
+  });
 });
 
 describe("renderGateWake", () => {
@@ -286,6 +321,13 @@ describe("renderGateWake", () => {
     expect(text).toContain('Child session 7 ("evil\\" name") is waiting for approval');
     expect(text).toContain("> line one\n> line two\n");
     expect(text).toContain("You cannot answer this: a human has to");
+  });
+
+  it("states the 5 minute lapse only for a review gate", () => {
+    expect(renderGateWake(item({ status: "awaiting_review_gate" }))).toContain("lapses");
+    for (const status of ["awaiting_permission", "awaiting_plan", "awaiting_question"]) {
+      expect(renderGateWake(item({ status }))).not.toContain("lapses");
+    }
   });
 
   it("copes with no text and a cut one", () => {

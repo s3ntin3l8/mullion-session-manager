@@ -120,7 +120,8 @@ treatment, one message per gate or question: it names the child, the status and
 up to 1 KiB of the gate or question text (quoted, labelled as the child's own
 content), and says the parent cannot answer it: a human must, in the
 notification bell or the child's terminal. The message is cancelled if the gate
-is answered or lapses (about 5 minutes) before it is delivered, or if a
+is answered or lapses (a review gate after about 5 minutes; the other states
+have no timer) before it is delivered, or if a
 `sessions.wait` by the parent already returned that state. Answering stays with
 the human; agy has no permission hook, so it never raises a gate.
 
