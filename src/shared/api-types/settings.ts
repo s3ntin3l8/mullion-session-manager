@@ -447,6 +447,10 @@ export interface AppSettings {
     // still appears in the sidebar unconditionally regardless of this flag;
     // this only gates whether its PANEL auto-opens.
     autoOpenChildPanels: boolean;
+    // Issue #3971 — wake a parent session (queue a system message) when a child
+    // finishes its turn or exits, so a parent that ended its turn instead of
+    // blocking in sessions.wait still learns the result. Default on.
+    notifyParentOnChildFinish: boolean;
     // Ask the human (MCP elicitation, a dialog in the agent's own terminal)
     // before an agent's Mullion MCP tool does something irreversible:
     // kill_child_session, a whole-list or remove set_dock_config, and at full

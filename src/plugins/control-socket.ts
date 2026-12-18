@@ -20,7 +20,8 @@ import { eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { resolveSessionHostId } from "../services/session-live-info.js";
 import type { ConnectionState, ReplyPayload, Scope } from "./control-socket-core.js";
-import { messageState, messageStates } from "./control-socket-support.js";
+import { messageState, messageStates, readDerivedStatus } from "./control-socket-support.js";
+import { startChildFinishNotifier } from "../services/child-finish-notifier.js";
 import { OPS } from "./control-socket-ops.js";
 
 // The op table and its authoring helpers moved to control-socket-ops.ts, the
@@ -560,11 +561,20 @@ export const controlSocketPlugin = fp(async (app: FastifyInstance) => {
   // restart are delivered (and a half-delivered one refused) without waiting for the
   // first `sessions.message` of this run.
   messageState(app);
+  // Issue #3971 — wake a parent when a child finishes or exits.
+  const childNotifier = startChildFinishNotifier(app, {
+    queue: messageState(app).queue,
+    readChild: (id) => readDerivedStatus(app, id),
+  });
+
+  // Before the PtyManager's own onClose kills every session: those exits are not news.
+  app.addHook("preClose", async () => childNotifier.stop());
 
   app.addHook("onClose", async () => {
     // Issue #2270 — the queue is created on first use (the app may already be listening
     // by then, when hooks can no longer be added), so it is stopped here.
     messageStates.get(app)?.queue.stop();
+    childNotifier.stop();
     for (const socket of openSockets) {
       // Issue #2271 — tell the peer WHY it is being dropped: this is the
       // id-less fatal frame the clients already fail every pending request

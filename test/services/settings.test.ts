@@ -689,6 +689,27 @@ describe("DEFAULT_SETTINGS.sessions.autoOpenChildPanels", () => {
   });
 });
 
+// Issue #3971 — wake a parent when a child finishes; on unless the user turns it off.
+describe("DEFAULT_SETTINGS.sessions.notifyParentOnChildFinish", () => {
+  it("defaults to true", () => {
+    expect(DEFAULT_SETTINGS.sessions.notifyParentOnChildFinish).toBe(true);
+  });
+
+  it("can be turned off via mergeSettings", () => {
+    expect(
+      mergeSettings({ sessions: { notifyParentOnChildFinish: false } }).sessions
+        .notifyParentOnChildFinish,
+    ).toBe(false);
+  });
+
+  it("ignores a type-mismatched patch value", () => {
+    expect(
+      mergeSettings({ sessions: { notifyParentOnChildFinish: "no" } }).sessions
+        .notifyParentOnChildFinish,
+    ).toBe(true);
+  });
+});
+
 // MCP elicitation confirm for destructive Mullion tools: default on, and a
 // stored row that predates the key reads as on (deep-merged with defaults).
 describe("DEFAULT_SETTINGS.sessions.confirmDestructiveMcpTools", () => {

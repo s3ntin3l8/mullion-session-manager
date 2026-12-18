@@ -1,4 +1,5 @@
 import { finalMessageFields } from "../services/wait-final-message.js";
+import { noteChildResultReturned } from "../services/child-finish-notifier.js";
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -227,7 +228,10 @@ export function parseWaitBody(
 /** A session's derived status via the SAME REST path GET /api/sessions/:id
  * serves (so the derivation — and remote-host proxying — can't drift), or
  * null if it doesn't exist. Throws on any other failure. */
-async function readDerivedStatus(app: FastifyInstance, id: string): Promise<WaitSnapshot | null> {
+export async function readDerivedStatus(
+  app: FastifyInstance,
+  id: string,
+): Promise<WaitSnapshot | null> {
   const res = await injectAndShape(app, {
     method: "GET",
     url: `/api/sessions/${enc(id)}`,
@@ -384,6 +388,15 @@ export async function runWait(
       "timedOut" in rest && rest.timedOut === false
         ? finalMessageFields(rest.severity, lastAssistantMessage)
         : {};
+    // #3971 — the parent now has this child's result: no wake about it.
+    if ("timedOut" in rest && rest.timedOut === false) {
+      if (rest.severity === "done" || rest.severity === "gone") {
+        noteChildResultReturned(app, Number(id), {
+          gone: rest.severity === "gone",
+          waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
+        });
+      }
+    }
     return {
       ok: true,
       status: 200,
