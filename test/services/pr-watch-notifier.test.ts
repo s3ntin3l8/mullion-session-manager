@@ -239,6 +239,29 @@ describe("PR watch notifier (#3982)", () => {
     t.notifier.cancelWatch(s.id); // nothing pending: harmless
   });
 
+  it("cancelWatch also drops a queued wake the notifier no longer tracks (restart), not other system messages", async () => {
+    const t = make();
+    const s = t.addSession();
+    await t.note([ev("pr_ci_failed")]);
+    const other = t.queue.enqueue({
+      source: "system",
+      fromSessionId: null,
+      targetSessionId: s.id,
+      text: "A child session finished.",
+      ttlMs: 60_000,
+    })!;
+    // A fresh notifier has an empty `pending` map, as after a restart.
+    t.notifier.stop();
+    const reborn = startPrWatchNotifier(t.app, { queue: t.queue, now: () => t.clock.now });
+    reborn.cancelWatch(s.id);
+    expect(t.queue.queuedFor(s.id).map((m) => m.id)).toEqual([other.id]);
+    await t.release();
+    await t.queue.tick(); // the enqueue's own background pass may have been the one release joined
+    expect(t.typed).toHaveLength(1);
+    expect(t.typed[0]).toContain("A child session finished.");
+    reborn.stop();
+  });
+
   it("ends the watch on merge, with a message that says so", async () => {
     const t = make();
     const s = t.addSession();
