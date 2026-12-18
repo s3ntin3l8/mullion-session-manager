@@ -1651,12 +1651,27 @@
   min-height: 36px;
 }
 @media (max-width: 699.98px) {
+  /* The dialog is portaled to document.body, outside .app[data-tier="phone"],
+     so mobile.css's descendant backdrop rules do not reach it: restate them. */
+  .create-modal-backdrop.subagent-transcript-backdrop {
+    padding: 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
   .create-modal.subagent-transcript-modal {
     width: 100%;
     max-width: none;
-    max-height: 100dvh;
-    border-radius: 0;
+    max-height: 100%;
   }
+}
+.create-modal-cancel[aria-disabled="true"],
+.create-modal-cancel[aria-disabled="true"]:hover {
+  opacity: 0.6;
+  cursor: default;
+  color: var(--muted);
+  border-color: var(--border);
 }
 /* Row 6 (issue #428) — background-task chips, same flex-row/chip shape as
    .session-subagents-line above, minus the click/expand affordance (a

@@ -112,7 +112,10 @@ export function SubagentTranscript({
       title={`${label} — conversation`}
       ariaLabel={`${label} conversation`}
       // Portaled out of .cmux-root by the chip, so it carries the theme itself.
-      backdropClassName={themeClassName(theme, "create-modal-backdrop")}
+      backdropClassName={themeClassName(
+        theme,
+        "create-modal-backdrop subagent-transcript-backdrop",
+      )}
       modalClassName="create-modal subagent-transcript-modal"
       bodyClassName="create-modal-body subagent-transcript-body"
       footer={
