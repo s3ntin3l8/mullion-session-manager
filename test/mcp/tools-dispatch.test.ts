@@ -66,6 +66,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   write_project_file: { args: { path: "a.txt", content: "x" }, reaches: "op:files.write" },
   list_project_files: { args: {}, reaches: "op:files.list" },
   search_project_files: { args: { query: "read" }, reaches: "op:files.search" },
+  watch_pull_request: { args: { enabled: true }, reaches: "op:sessions.watch_pr" },
   get_scrollback: { args: {}, reaches: "op:sessions.scrollback" },
   get_session_transcript: { args: {}, reaches: "op:sessions.transcript" },
   push_task_branch: { args: {}, reaches: "op:tasks.push" },

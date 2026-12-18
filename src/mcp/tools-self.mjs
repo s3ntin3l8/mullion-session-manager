@@ -122,7 +122,32 @@ const showHtml = {
   },
 };
 
-/** The tools a session uses on itself, in the order the server advertises them. */
-const SELF_TOOLS = [promoteToWorktree, reportStatus, showHtml];
+const watchPullRequest = {
+  name: "watch_pull_request",
+  description:
+    "Ask Mullion to wake THIS session when its pull request needs you, so you need not poll: " +
+    "CI failed, merge conflicts, a review was submitted, new comments, merged or closed. Applies " +
+    "to the PR whose head branch this session has checked out. Each wake-up is one queued " +
+    "message that names the PR number, repository, what changed (with counts) and its URL; it " +
+    "never contains the PR's title, branch, check names, review or comment text, so run `gh` to " +
+    "read the details. Changes that arrive while a message is still queued are folded into it. " +
+    "The watch turns itself off on merge or close, and after 10 wake-ups (the last message says " +
+    "so). Not available to Task Master task sessions. Only affects the calling session.",
+  inputSchema: {
+    type: "object",
+    required: ["enabled"],
+    properties: {
+      enabled: { type: "boolean", description: "true to start watching, false to stop." },
+    },
+  },
+  async handler(args, client) {
+    if (typeof args?.enabled !== "boolean") throw new Error("enabled must be true or false");
+    await client.watchPullRequest(args.enabled);
+    return JSON.stringify({ watching: args.enabled });
+  },
+};
 
-export { promoteToWorktree, reportStatus, showHtml, SELF_TOOLS };
+/** The tools a session uses on itself, in the order the server advertises them. */
+const SELF_TOOLS = [promoteToWorktree, reportStatus, showHtml, watchPullRequest];
+
+export { promoteToWorktree, reportStatus, showHtml, watchPullRequest, SELF_TOOLS };

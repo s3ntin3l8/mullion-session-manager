@@ -16,6 +16,7 @@ import { hostOps } from "./control-socket-ops-host.js";
 import { modelOps } from "./control-socket-ops-models.js";
 import { interruptOps } from "./control-socket-ops-interrupt.js";
 import { htmlOps } from "./control-socket-ops-html.js";
+import { watchOps } from "./control-socket-ops-watch.js";
 
 export { routeOp, pinned, unscoped, owned, type DeclaredResolver } from "./control-socket-core.js";
 
@@ -39,4 +40,5 @@ export const OPS: Record<string, OpSpec> = {
   ...modelOps,
   ...interruptOps,
   ...htmlOps,
+  ...watchOps,
 };

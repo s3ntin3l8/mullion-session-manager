@@ -72,6 +72,27 @@ export function renameSessionRow(db: Db, id: number, name: string): SessionRow |
   return updated[0];
 }
 
+/**
+ * #3982 — turns a session's pull-request watch on or off. Turning it on (from off) starts a
+ * fresh count of wake-ups. A Task Master session (its own loop handles the PR) cannot watch.
+ */
+export function setSessionWatchPr(db: Db, id: number, enabled: boolean): "ok" | "missing" | "task" {
+  const row = db
+    .select({ taskId: sessions.taskId, watchPr: sessions.watchPr })
+    .from(sessions)
+    .where(eq(sessions.id, id))
+    .get();
+  if (!row) return "missing";
+  if (row.taskId !== null) return enabled ? "task" : "ok";
+  // Already on: leave the count alone, or a session could reset its own cap.
+  if (enabled && row.watchPr) return "ok";
+  db.update(sessions)
+    .set(enabled ? { watchPr: true, watchPrWakes: 0 } : { watchPr: false })
+    .where(eq(sessions.id, id))
+    .run();
+  return "ok";
+}
+
 /** Records an attach (the "last attached" timestamp). */
 export function touchSessionAttached(db: Db, id: number): void {
   db.update(sessions).set({ lastAttachedAt: new Date() }).where(eq(sessions.id, id)).run();

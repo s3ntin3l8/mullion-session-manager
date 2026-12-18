@@ -67,6 +67,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "promote_to_worktree",
       "report_status",
       "show_html",
+      "watch_pull_request",
       "use_browser",
       "browser_action",
       "list_devices",

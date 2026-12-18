@@ -765,6 +765,11 @@ export class MullionClient {
     return this.controlRequest("sessions.kill", { sessionId });
   }
 
+  /** Turns the pull-request watch on or off for THIS session (sessions.watch_pr, #3982). */
+  async watchPullRequest(enabled) {
+    return this.controlRequest("sessions.watch_pr", { enabled });
+  }
+
   /** Cancels a child's current turn (sessions.interrupt); the session stays alive. */
   async interruptChildSession(sessionId) {
     return this.controlRequest("sessions.interrupt", { sessionId });

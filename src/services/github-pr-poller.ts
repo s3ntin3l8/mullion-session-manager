@@ -25,6 +25,11 @@ import {
   sessionIdsOnBranch,
   type ProjectSession,
 } from "./pr-session-events.js";
+import {
+  notePrTransitions,
+  watchTransitionsOf,
+  type WatchTransition,
+} from "./pr-watch-notifier.js";
 import { broadcastToProject } from "./github-ws-broadcast.js";
 import { resolveGitHubPoll, toActivityIntervals } from "./runtime-config.js";
 import { getStoredSettings } from "./settings.js";
@@ -269,6 +274,27 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   ): Promise<void> {
     const branchOf = createProbeMemo((s) => checkoutBranch(s.cwd));
     const metas = lastPrMeta.get(repoKey);
+    // #3982 — sessions that asked to watch their PR hear of it through the message queue.
+    // A failure here must not cost the bell events their delivery.
+    const watchPr = async (
+      number: number,
+      headBranch: string | undefined,
+      transitions: WatchTransition[],
+    ): Promise<void> => {
+      try {
+        await notePrTransitions(app, {
+          projectIds,
+          owner,
+          repo,
+          number,
+          headBranch,
+          transitions,
+          localBranchOf: checkoutBranch,
+        });
+      } catch (err) {
+        app.log.warn({ err, owner, repo, number }, "[github-pr-poller] pr watch notify failed");
+      }
+    };
     // Per-PR work is independent (a closed PR costs a merge lookup), so run it
     // side by side; the caller doesn't await this at all.
     const results = await Promise.allSettled(
@@ -279,13 +305,19 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
         let url = meta?.htmlUrl ?? "";
         if (change.kind === "closed") {
           const state = await getPullRequestMergeState(token, owner, repo, change.number);
-          if (!state?.merged) return;
+          // Closed unmerged emits no bell event, but a watching session still has to hear
+          // it (and turn its watch off). A failed lookup reads as "closed" too.
+          if (!state?.merged) {
+            await watchPr(change.number, meta?.headBranch, [{ kind: "closed" }]);
+            return;
+          }
           merged = true;
           title = state.title || title;
           url = state.htmlUrl || url;
         }
         const events = derivePrEvents(change, { number: change.number, title, url }, merged);
         if (events.length === 0) return;
+        await watchPr(change.number, meta?.headBranch, watchTransitionsOf(events));
         for (const projectId of projectIds) {
           for (const id of await sessionsForPr(
             projectId,

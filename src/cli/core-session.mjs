@@ -346,6 +346,14 @@ const sessionCommands = {
     const result = await client.request("sessions.kill", body);
     return { json: result };
   },
+  // #3982 — this session asks to be woken when its pull request changes.
+  async "watch-pr"(client, args) {
+    const state = args[0];
+    if (state !== "on" && state !== "off")
+      throw new CliUsageError("usage: session watch-pr on|off");
+    const result = await client.request("sessions.watch_pr", { enabled: state === "on" });
+    return { json: result };
+  },
   // Cancels a CHILD's current turn (sessions.interrupt); the session stays alive.
   async interrupt(client, args, opts) {
     const id = requireOne([args[0] ?? opts.session], "session id");
