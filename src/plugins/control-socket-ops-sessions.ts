@@ -3,6 +3,7 @@
  * `control-socket-ops.ts` spreads `sessionOps` back into `OPS`.
  */
 import { resolveAndAttach } from "../routes/terminal.js";
+import { SPAWN_REQUEST_ID_MAX, spawnRequestLedger } from "../services/spawn-request-ledger.js";
 import { SocketChannel } from "../services/socket-channel.js";
 import { and, eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -20,7 +21,7 @@ import {
   resolveOwnedSessionId,
   resolveParentSessionId,
 } from "../services/control-session-authority.js";
-import type { OpSpec } from "./control-socket-core.js";
+import type { OpSpec, ReplyPayload } from "./control-socket-core.js";
 import {
   STREAM_UNAVAILABLE,
   bad,
@@ -532,10 +533,21 @@ export const sessionOps: Record<string, OpSpec> = {
         // Issue #2110 — read below; never forwarded (the forwarded projectId is
         // the resolved target, set explicitly).
         project: projectRef,
+        // Issue #3976 — the idempotency key; read below, never forwarded.
+        requestId,
         worktree: _worktree,
         worktreeRefresh: _worktreeRefresh,
         ...fullRest
       } = body ?? {};
+      if (
+        requestId !== undefined &&
+        (typeof requestId !== "string" ||
+          requestId.length < 1 ||
+          requestId.length > SPAWN_REQUEST_ID_MAX)
+      ) {
+        reply(bad(400, `'requestId' must be a string of 1-${SPAWN_REQUEST_ID_MAX} characters`));
+        return;
+      }
       // Issue #2110 — a coordinator names the project to spawn into. Staying
       // in the parent's own project (by its numeric id) needs no permission; any OTHER project
       // needs the parent's project to be a coordinator. createSessionRecord's
@@ -644,13 +656,38 @@ export const sessionOps: Record<string, OpSpec> = {
         },
         "sessions.spawn_child",
       );
-      reply(
-        await injectAndShape(app, {
+      const create = async (): Promise<ReplyPayload> => {
+        const created = await injectAndShape(app, {
           method: "POST",
           url: "/api/sessions",
           headers: jsonHeaders(app),
           payload: JSON.stringify(payload),
-        }),
+        });
+        // The MCP/CLI clients surface only the text of a failure, so name the
+        // kept session in it (#3976).
+        return !created.ok && created.sessionId !== undefined
+          ? { ...created, error: `${created.error} (session ${created.sessionId})` }
+          : created;
+      };
+      if (requestId === undefined) {
+        reply(await create());
+        return;
+      }
+      const outcome = await spawnRequestLedger(app).run(
+        parent.id,
+        requestId as string,
+        { command: rest.command, initialPrompt: rest.seedPrompt },
+        create,
+      );
+      reply(
+        outcome.kind === "mismatch"
+          ? {
+              ok: false,
+              status: 409,
+              error:
+                "this requestId was already used with a different command or initialPrompt; use a new requestId",
+            }
+          : outcome.reply,
       );
     },
   },

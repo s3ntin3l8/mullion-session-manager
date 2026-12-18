@@ -37,7 +37,10 @@ const spawnChildSession = {
     "session's project is a coordinator (list_spawn_targets). It works from inside a " +
     "normal agent session (session scope) — it does not require full scope. Your own " +
     "project's dock (start_dock_session/stop_dock_session) is session-reachable too. A hard cap on " +
-    "live children per parent applies (settings.sessions.maxChildSessionsPerParent).",
+    "live children per parent applies (settings.sessions.maxChildSessionsPerParent). " +
+    "ALWAYS set 'requestId' to a fresh unique string and REUSE the same one if you retry " +
+    "after an error or a dropped connection: the retry then returns the first child " +
+    "(reused: true) instead of creating a second one running the same task.",
   inputSchema: {
     type: "object",
     required: ["command"],
@@ -161,6 +164,19 @@ const spawnChildSession = {
           "ANTHROPIC_DEFAULT_HAIKU_MODEL, which the haiku alias itself resolves to. " +
           "Ignored for any other command.",
       },
+      requestId: {
+        type: "string",
+        minLength: 1,
+        maxLength: 128,
+        description:
+          "Idempotency key for this spawn (1-128 chars). Retrying with the same requestId " +
+          "within 10 minutes returns the first child's result with reused: true and creates " +
+          "nothing; a retry that arrives while the first is still creating waits for it. A " +
+          "failed spawn is not remembered. If the first spawn's outcome was unknown, the " +
+          "retry returns that outcome with its sessionId, not a new child. The same id with " +
+          "a different command or initialPrompt is rejected (409). Held in memory only: " +
+          "lost on a server restart.",
+      },
       open: {
         type: "string",
         enum: ["right", "below"],
@@ -191,6 +207,7 @@ const spawnChildSession = {
       model: args?.model,
       smallModel: args?.smallModel,
       open: args?.open,
+      requestId: args?.requestId,
     });
     return JSON.stringify(result);
   },

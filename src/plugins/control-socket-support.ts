@@ -50,6 +50,9 @@ export const SESSION_SPAWN_CHILD_FIELDS: readonly string[] = [
   "targetHostId",
   "targetPlatform",
   "isolate",
+  // Listed for parity with the op's accepted fields; sessions.spawn_child
+  // reads and strips it (the idempotency key, #3976) before this filter runs.
+  "requestId",
 ];
 
 /**

@@ -381,6 +381,12 @@ inside the project directory — or be another registered git worktree of the
 project's own repo (`git worktree list`), e.g. a sibling `repo-pr408` checkout.
 Any other outside path is rejected (400 `cwd-outside-project`).
 
+**Retrying safely.** Pass a `requestId` (`--request-id`; 1-128 characters, one per
+spawn) and reuse the same one when you retry after a dropped connection: within
+10 minutes the first child's result comes back with `reused: true` and nothing new is
+created, and a spawn whose outcome was unknown (503) replays with its `sessionId`.
+The same id with a different `command` or `initialPrompt` is a 409.
+
 **Spawning in another project (a coordinator).** If your project is a _coordinator_ —
 a human turned on "This project coordinates" in Edit project, off by default — you may
 start a child in a different project: `mullion project targets` (MCP

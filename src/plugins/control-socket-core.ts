@@ -63,6 +63,10 @@ export interface ReplyPayload {
   status?: number;
   result?: unknown;
   error?: string;
+  /** An `outcome-unknown` create names the session it kept (#3976). */
+  sessionId?: number;
+  /** A replayed `sessions.spawn_child` answer (#3976). */
+  reused?: boolean;
 }
 
 export interface OpContext {
@@ -225,7 +229,16 @@ export async function injectAndShape(
       typeof (parsed as { message?: unknown }).message === "string"
         ? (parsed as { message: string }).message
         : res.payload;
-    return { ok: false, status: res.statusCode, error: message };
+    const sessionId =
+      typeof parsed === "object" && parsed !== null
+        ? (parsed as { sessionId?: unknown }).sessionId
+        : undefined;
+    return {
+      ok: false,
+      status: res.statusCode,
+      error: message,
+      ...(typeof sessionId === "number" ? { sessionId } : {}),
+    };
   }
   return { ok: true, status: res.statusCode, result: parsed };
 }
