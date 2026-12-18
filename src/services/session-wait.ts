@@ -32,6 +32,10 @@ export interface WaitSnapshot {
   status: SessionStatus;
   severity: SessionSeverity;
   detail: string | null;
+  /** The child's last assistant message, when the reader has one. Not used by
+   * the wait itself; the control-socket op turns it into the result's
+   * final-message fields (services/wait-final-message.ts). */
+  lastAssistantMessage?: string | null;
 }
 
 export interface WaitDeps {

@@ -352,14 +352,15 @@ export interface SessionInfo {
    * fields. In-memory only. */
   errorDetail: string | null;
   /** The most recent Stop/progress hook's `lastAssistantMessage`, if the
-   * adapter forwarded one — kept across turns (not cleared on the next
-   * "thinking"/"generating" progress message) so a poll landing between
-   * turns still has something to show. In-memory only. */
+   * adapter forwarded one. Cleared when a new turn begins (turn_start, an
+   * agent prompt, a human submit, or non-done progress after a turn end) so
+   * it never describes an earlier turn; it survives the "thinking"/
+   * "generating" messages within the turn that produced it. In-memory only. */
   lastAssistantMessage: string | null;
   /** Issue: sidebar now-line — the model's current in-progress (or, absent
-   * one, pending) todo item, kept across turns the same way
-   * lastAssistantMessage above is (not cleared until the next `todo` message
-   * says otherwise) so a poll landing mid-task still has something to show.
+   * one, pending) todo item, kept across turns (unlike
+   * lastAssistantMessage above, which a new turn clears) and not cleared
+   * until the next `todo` message says otherwise so a poll landing mid-task still has something to show.
    * Cleared unconditionally once the latest `todo` message reports a
    * terminal status (completed/cancelled) — content-agnostic, same "no todo
    * beats stale todo" rule as eventDescriptions.ts's sessionContextMap,

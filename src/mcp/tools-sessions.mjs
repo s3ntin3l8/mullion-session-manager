@@ -290,7 +290,10 @@ function waitForSessionDescription(host) {
   return (
     "Block (server-side) until a child session you spawned needs attention — finished its turn, " +
     "is waiting on a permission/plan/question, hit an error, or exited — or until the timeout. " +
-    "Returns {status, severity, detail, timedOut, eventSeq}. Prefer this to polling " +
+    "Returns {status, severity, detail, timedOut, eventSeq}; when the child is done or gone it " +
+    "also returns lastAssistantMessage (its final message, up to 8 KiB) and truncated, so a " +
+    "short answer needs no get_session_transcript read (read the transcript only if truncated " +
+    "is true or the field is absent). Prefer this to polling " +
     `list_child_sessions. ${waitDefaultNote(host)} Pass the previous result's eventSeq as afterSeq ` +
     "to ignore a status you've already seen. Session scope may only wait on its own children."
   );

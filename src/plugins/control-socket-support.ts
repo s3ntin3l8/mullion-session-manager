@@ -1,3 +1,4 @@
+import { finalMessageFields } from "../services/wait-final-message.js";
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -240,11 +241,13 @@ async function readDerivedStatus(app: FastifyInstance, id: string): Promise<Wait
     sessionStatus: SessionStatus;
     sessionStatusSeverity: SessionSeverity;
     sessionStatusDetail: string | null;
+    lastAssistantMessage?: string | null;
   };
   return {
     status: row.sessionStatus,
     severity: row.sessionStatusSeverity,
     detail: row.sessionStatusDetail ?? null,
+    lastAssistantMessage: row.lastAssistantMessage ?? null,
   };
 }
 
@@ -287,6 +290,7 @@ async function readRemoteSession(
       status: view.sessionStatus,
       severity: view.sessionStatusSeverity,
       detail: view.sessionStatusDetail ?? null,
+      lastAssistantMessage: view.lastAssistantMessage ?? null,
     },
     eventSeqHead: live.info?.eventSeqHead,
     turnInFlight: live.info?.agentTurnInFlight === true,
@@ -372,11 +376,20 @@ export async function runWait(
     // turn. Tell the caller, so it can cross-check with `wait_for_output`.
     const guardDisabled =
       extra.expectGuard === true && remote && (opts.afterSeq === undefined || !headSeen);
+    // The child's answer rides along on a done/gone match (never on a timeout).
+    const { lastAssistantMessage, ...rest } = result as typeof result & {
+      lastAssistantMessage?: string | null;
+    };
+    const finalMessage =
+      "timedOut" in rest && rest.timedOut === false
+        ? finalMessageFields(rest.severity, lastAssistantMessage)
+        : {};
     return {
       ok: true,
       status: 200,
       result: {
-        ...result,
+        ...rest,
+        ...finalMessage,
         eventSeq: resultSeq(),
         ...(guardDisabled ? { guardDisabled: true } : {}),
       },
