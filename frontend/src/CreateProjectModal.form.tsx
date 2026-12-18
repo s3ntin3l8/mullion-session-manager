@@ -323,6 +323,10 @@ export function useCreateProjectModalForm({
   // git-init the user asked for as part of that failed — a non-blocking
   // notice, not a rejected submit.
   const [gitInitFailed, setGitInitFailed] = useState(false);
+  const [gitInitSkipped, setGitInitSkipped] = useState(false);
+  const [namePathProbe, setNamePathProbe] = useState<{ path: string; exists: boolean } | null>(
+    null,
+  );
   // Hermes review, PR #477 — a failed fetch used to leave both dropdowns
   // silently showing only "Use global default"/"None" with no indication
   // anything went wrong, and (independently) a saved defaultAgent that
@@ -493,6 +497,30 @@ export function useCreateProjectModalForm({
     applyPath(slug ? `${base}/${slug}` : base);
   };
 
+  const nameMade = !isEdit && fromName(path, initialPath, isEdit || pathEdited, hostId);
+  const namePathExists = nameMade && namePathProbe?.path === path && namePathProbe.exists;
+  useEffect(() => {
+    if (!nameMade) return;
+    const slash = path.lastIndexOf("/");
+    const parent = slash > 0 ? path.slice(0, slash) : "/";
+    const segment = path.slice(slash + 1);
+    let cancelled = false;
+    api
+      .listDirectories(parent)
+      .then((listing) => {
+        if (cancelled) return;
+        setNamePathProbe({
+          path,
+          exists: (listing?.directories ?? []).some((entry) => entry.name === segment),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setNamePathProbe({ path, exists: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nameMade, path]);
   const browseHostId = isEdit ? projectHostId : hostId;
   const browse = () => setPickerPath(path.trim() || projectRoot?.trim() || "~");
   const closePicker = () => {
@@ -689,6 +717,14 @@ export function useCreateProjectModalForm({
         setGitInitFailed(true);
         return;
       }
+      // The folder was already there, so the server did not run git init
+      // (it only inits a directory this request created). Say so instead of
+      // closing as if the checkbox had worked.
+      if (createDir && gitInit && result && result.dirCreated === false) {
+        setSubmitting(false);
+        setGitInitSkipped(true);
+        return;
+      }
       // Reset before onClose rather than relying on the parent to unmount
       // this component synchronously — it usually does, but nothing here
       // should depend on that to avoid a stuck disabled button.
@@ -785,6 +821,7 @@ export function useCreateProjectModalForm({
     flagPlatforms,
     gitInit,
     gitInitFailed,
+    gitInitSkipped,
     globalDefaultReviewAgent,
     handleNameInput,
     handlePathInput,
@@ -795,15 +832,19 @@ export function useCreateProjectModalForm({
     hostSuggestions,
     hosts,
     initialHostCwds,
+    initialPath,
     isEdit,
     launchersLoadError,
     maxAutoReturnRounds,
     mergeOnApprove,
     name,
+    nameMade,
+    namePathExists,
     namePlaceholder,
     optionsWithCurrentValue,
     otherProjects,
     path,
+    pathEdited,
     pathInputRef,
     pickerPath,
     placement,
