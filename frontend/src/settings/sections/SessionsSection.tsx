@@ -126,10 +126,11 @@ export function SessionsSection() {
         />
       </Row>
       <Row
-        label="Tell the parent when a child finishes"
+        label="Tell the parent when a child finishes or needs a human"
         desc={
           "When a child session finishes its turn or exits, send its parent a message with the" +
-          " child's final answer, once the parent is idle. A parent that already waited for the" +
+          " child's final answer, or when the child is waiting for an approval or an answer that only" +
+          " a human can give, once the parent is idle. A parent that already waited for the" +
           " child, or killed it, is not told."
         }
       >

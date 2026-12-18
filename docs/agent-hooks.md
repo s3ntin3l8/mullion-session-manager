@@ -1683,6 +1683,17 @@ its plugin opens a non-blocking `review_gate` beside opencode's own permission
 dock and answers it through `ctx.permission.reply` — see the OpenCode
 section's "Gating" paragraph (issue #1594).
 
+**The parent of a gated child is told, but cannot answer (issue #3972).** When a
+child session's gate (or plan approval, or question) is waiting, Mullion queues
+one `system` message for its parent: the child, the status, and up to 1 KiB of
+the gate prompt or question quoted as the child's own content. It states that a
+human must answer, in the notification bell or the child's terminal. The queued
+message is cancelled when the gate resolves (`approved`, `denied` or `lapsed`) or
+the question finishes, when the child leaves the blocked state, or when a
+`sessions.wait` by the parent already returned it. It follows the same
+`sessions.notifyParentOnChildFinish` setting as the finish message. agy has no
+permission hook, so it raises no gate.
+
 **Fall-through, not fail-closed, when nobody answers.** This is the load-bearing
 difference from the old gate: a real human decision is always "approved" or
 "denied", but every OTHER outcome — no reply within the timeout, a dropped

@@ -114,11 +114,22 @@ already got the result (a `sessions.wait` on that child returned `done` or
 `gone`), when the parent killed the child (or a cascade kill of the parent did), when the
 parent is gone, or when its agent has no prompt framing (a plain shell, say).
 
-- **Settings → Sessions → Tell the parent when a child finishes**
-  (`sessions.notifyParentOnChildFinish`, default **on**). Off sends nothing.
+A child that is waiting for a human (status `awaiting_review_gate`,
+`awaiting_permission`, `awaiting_plan` or `awaiting_question`) gets the same
+treatment, one message per gate or question: it names the child, the status and
+up to 1 KiB of the gate or question text (quoted, labelled as the child's own
+content), and says the parent cannot answer it: a human must, in the
+notification bell or the child's terminal. The message is cancelled if the gate
+is answered or lapses (a review gate after about 5 minutes; the other states
+have no timer) before it is delivered, or if a
+`sessions.wait` by the parent already returned that state. Answering stays with
+the human; agy has no permission hook, so it never raises a gate.
 
-Events that happen while the server is down are not replayed, and a child's
-permission requests and questions are not part of this.
+- **Settings → Sessions → Tell the parent when a child finishes or needs a human**
+  (`sessions.notifyParentOnChildFinish`, default **on**). Off sends nothing, for
+  either kind of message.
+
+Events that happen while the server is down are not replayed.
 
 ### Setup recipe for new worktrees and clones
 

@@ -644,7 +644,7 @@ describe("Settings -> Sessions -> Auto-open child session panels", () => {
   });
 });
 
-describe("Settings -> Sessions -> Tell the parent when a child finishes", () => {
+describe("Settings -> Sessions -> Tell the parent when a child finishes or needs a human", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -677,7 +677,7 @@ describe("Settings -> Sessions -> Tell the parent when a child finishes", () => 
   it("is on by default and PATCHes false when toggled off", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="sessions" />);
-    const row = await screen.findByText("Tell the parent when a child finishes");
+    const row = await screen.findByText("Tell the parent when a child finishes or needs a human");
     const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
     expect(toggle).toHaveAttribute("aria-pressed", "true");
 
