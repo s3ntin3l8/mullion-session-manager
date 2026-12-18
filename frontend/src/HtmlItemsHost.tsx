@@ -68,7 +68,9 @@ export function HtmlItemsHost({
       style={{
         position: "fixed",
         left: 12,
-        bottom: 12,
+        // The phone tier's bottom mode bar is the app's last flex child; sit above it
+        // (the var already includes the safe-area inset) so it keeps its taps.
+        bottom: layout.tier === "phone" ? "calc(var(--phone-mode-bar-h, 61px) + 12px)" : 12,
         zIndex: 40,
         display: "flex",
         flexDirection: "column",

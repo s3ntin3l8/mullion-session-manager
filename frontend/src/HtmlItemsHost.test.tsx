@@ -77,4 +77,17 @@ describe("HtmlItemsHost", () => {
     await waitFor(() => expect(screen.queryByTestId("html-items-host")).toBeNull());
     expect(dv.raw.addPanel).not.toHaveBeenCalled();
   });
+
+  it("sits above the phone mode bar on the phone tier only", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse(200, [row(7, 4)]))),
+    );
+    const phone = render(<HtmlItemsHost dockviewApi={null} layout={{ tier: "phone" }} />);
+    const host = await screen.findByTestId("html-items-host");
+    expect(host.style.bottom).toContain("--phone-mode-bar-h");
+    phone.unmount();
+    render(<HtmlItemsHost dockviewApi={null} layout={{ tier: "desktop" }} />);
+    expect((await screen.findByTestId("html-items-host")).style.bottom).toBe("12px");
+  });
 });
