@@ -31,6 +31,7 @@ function makeQueue(over: {
   deliver?: (m: QueuedMessage) => Promise<DeliverOutcome>;
   onChange?: (m: QueuedMessage) => void;
   onError?: (err: unknown) => void;
+  onRetry?: (m: QueuedMessage) => void;
 }) {
   const clock = over.clock ?? { now: 1_000_000 };
   const queue = new SessionMessageQueue({
@@ -39,6 +40,7 @@ function makeQueue(over: {
     deliver: over.deliver ?? (async () => ({ ok: true })),
     onChange: over.onChange,
     onError: over.onError,
+    onRetry: over.onRetry,
     now: () => clock.now,
     tickMs: 10,
   });
@@ -61,6 +63,18 @@ describe("SessionMessageQueue (#2270)", () => {
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ id: message.id, status: "delivered" }),
     );
+    queue.stop();
+  });
+
+  it("calls onRetry, with the message back in line, when a delivery asks to be retried", async () => {
+    const seen: string[] = [];
+    const { queue } = makeQueue({
+      deliver: async () => ({ ok: false, reason: "busy", retry: true }),
+      onRetry: (m) => seen.push(queue.get(m.id)!.status),
+    });
+    send(queue);
+    await queue.tick();
+    expect(seen).toEqual(["queued"]);
     queue.stop();
   });
 

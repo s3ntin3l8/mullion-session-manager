@@ -60,6 +60,7 @@ import {
   runWait,
 } from "./control-socket-support.js";
 import { waitOutputFor, onSession, onOwnedSession } from "./control-socket-ops-support.js";
+import { markChildrenKilledByParent } from "../services/child-finish-notifier.js";
 
 export const sessionOps: Record<string, OpSpec> = {
   // Phase 4 (#187) — single-session inspect. Reachable at session scope
@@ -709,6 +710,8 @@ export const sessionOps: Record<string, OpSpec> = {
         return bad(400, "'cascade' must be 'detach' or 'kill'");
       }
       const query = cascade !== undefined ? { cascade } : undefined;
+      // #3971 — a parent killing its own child already knows it is gone.
+      if (conn.scope === "session") markChildrenKilledByParent(app, [Number(target.id)]);
       return { method: "DELETE", url: buildQueryUrl(`/api/sessions/${enc(target.id)}`, query) };
     }),
   ),

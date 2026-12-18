@@ -125,6 +125,19 @@ export function SessionsSection() {
           onChange={(v) => updateSettings({ sessions: { autoOpenChildPanels: v } })}
         />
       </Row>
+      <Row
+        label="Tell the parent when a child finishes"
+        desc={
+          "When a child session finishes its turn or exits, send its parent a message with the" +
+          " child's final answer, once the parent is idle. A parent that already waited for the" +
+          " child, or killed it, is not told."
+        }
+      >
+        <Toggle
+          on={s.notifyParentOnChildFinish}
+          onChange={(v) => updateSettings({ sessions: { notifyParentOnChildFinish: v } })}
+        />
+      </Row>
       <div style={{ padding: "6px 0 12px" }}>
         <div style={{ fontSize: "0.84375rem", fontWeight: 500 }}>Git identity for sessions</div>
         <div style={{ fontSize: "0.75rem", color: "var(--muted)", margin: "3px 0 8px" }}>

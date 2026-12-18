@@ -53,6 +53,9 @@ export interface MessageQueueDeps {
   deliver: (message: QueuedMessage) => Promise<DeliverOutcome>;
   /** Called whenever a message reaches a final status (audit, wakes waiters). */
   onChange?: (message: QueuedMessage) => void;
+  /** Called synchronously when a failed delivery put a message back in line, before any
+   * later tick can claim it again (a chance to edit its text first). */
+  onRetry?: (message: QueuedMessage) => void;
   /** Called when a background tick fails (a database error); never rethrown. */
   onError?: (err: unknown) => void;
   now?: () => number;
@@ -325,6 +328,11 @@ export class SessionMessageQueue {
         .set({ status: "queued" })
         .where(and(eq(sessionMessages.id, message.id), eq(sessionMessages.status, "delivering")))
         .run();
+      try {
+        this.deps.onRetry?.(current);
+      } catch (err) {
+        this.deps.onError?.(err);
+      }
     } else this.finish(current, "refused", outcome.reason, "delivering");
   }
 

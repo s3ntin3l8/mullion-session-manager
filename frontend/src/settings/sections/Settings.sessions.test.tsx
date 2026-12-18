@@ -644,6 +644,57 @@ describe("Settings -> Sessions -> Auto-open child session panels", () => {
   });
 });
 
+describe("Settings -> Sessions -> Tell the parent when a child finishes", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/settings" && method === "PATCH") {
+        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+      }
+      if (url === "/api/bundle-sync/status" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse(200, {
+            enabled: true,
+            bundleHash: "stub-hash",
+            manifestPath: "/home/user/.mullion/sync-manifest.json",
+            clis: [],
+          }),
+        );
+      }
+      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is on by default and PATCHes false when toggled off", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+    const row = await screen.findByText("Tell the parent when a child finishes");
+    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(toggle);
+
+    expect(useDashboardStore.getState().settings.sessions.notifyParentOnChildFinish).toBe(false);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ sessions: { notifyParentOnChildFinish: false } }),
+      }),
+    );
+  });
+});
+
 describe("Settings -> Sessions -> Agents ask before irreversible actions", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 

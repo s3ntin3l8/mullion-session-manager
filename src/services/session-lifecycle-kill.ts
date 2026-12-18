@@ -9,6 +9,7 @@ import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { dropPendingOpensForSession } from "./workspace-pending-opens.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { removeSessionHtmlItems } from "./session-html-items.js";
+import { markChildrenKilledByParent, noteChildKilled } from "./child-finish-notifier.js";
 
 // Shared by DELETE /api/sessions/:id and POST /api/sessions/:id/promote (the
 // latter kills the source session after the new worktree session is up).
@@ -50,6 +51,11 @@ export async function killSession(
       .from(sessions)
       .where(and(eq(sessions.parentSessionId, sessionId), eq(sessions.status, "active")))
       .all();
+    // #3971 — the parent knows these are gone: no wake about them.
+    markChildrenKilledByParent(
+      app,
+      liveChildren.map((child) => child.id),
+    );
     // Issue #1525 — listed once above, then stopped concurrently: each
     // child's terminate is an independent host round trip, so awaiting them
     // one by one made a cascade cost N sequential round trips.
@@ -112,6 +118,8 @@ export async function killSession(
     .where(and(eq(sessions.id, sessionId), eq(sessions.status, "active")))
     .returning()
     .all();
+  // #3971 — nothing queued about this child is news any more.
+  if (updated) noteChildKilled(app, sessionId);
   if (!updated) {
     // An explicit kill of an already-"exited" session is a dismissal: the
     // UI only removes a row / closes its panel once it reads "killed", so

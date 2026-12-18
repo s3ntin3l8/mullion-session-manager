@@ -102,6 +102,24 @@ host: it is gone when the session ends. Mullion's own salvage commit of an
 agent's uncommitted work uses the same identity. It does not cover GitHub
 credentials or commit signing.
 
+### Telling a parent when its child finishes
+
+When a child session ends a turn or exits, Mullion queues one message for its
+parent (a `system` message in the durable message queue) and types it in once
+the parent is idle. It names the child (id and name), the outcome, and up to 2
+KiB of the child's final message, quoted line by line and labelled as the
+child's own output, not an instruction. Children that finish while a wake is
+still queued are added to that one message. Nothing is sent when the parent
+already got the result (a `sessions.wait` on that child returned `done` or
+`gone`), when the parent killed the child (or a cascade kill of the parent did), when the
+parent is gone, or when its agent has no prompt framing (a plain shell, say).
+
+- **Settings → Sessions → Tell the parent when a child finishes**
+  (`sessions.notifyParentOnChildFinish`, default **on**). Off sends nothing.
+
+Events that happen while the server is down are not replayed, and a child's
+permission requests and questions are not part of this.
+
 ### Setup recipe for new worktrees and clones
 
 A fresh worktree starts without `node_modules`, and a freshly cloned host has no
