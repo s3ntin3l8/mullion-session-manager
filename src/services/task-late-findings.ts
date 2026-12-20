@@ -375,10 +375,14 @@ async function flagExhaustedInconclusiveReviews(app: FastifyInstance): Promise<v
  * `review-inconclusive` flag with its announce stamp (the review has now
  * concluded, or was re-run).
  */
-export function staleReviewFlagPatch(task: {
-  needsHumanReason: string | null;
-}):
-  | { needsHumanReason: null; ciHoldNote: null; autoReturnCapAnnouncedAt?: null }
+export function staleReviewFlagPatch(task: { needsHumanReason: string | null }):
+  | {
+      needsHumanReason: null;
+      ciHoldNote: null;
+      ciFailureKind: null;
+      ciFailureCause: null;
+      autoReturnCapAnnouncedAt?: null;
+    }
   | Record<string, never> {
   if (task.needsHumanReason === "review-post-failed") return { ...CLEARED_NEEDS_HUMAN };
   if (task.needsHumanReason === "review-inconclusive") {

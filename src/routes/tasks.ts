@@ -244,18 +244,41 @@ function withAutoReturnCapped<
     reviewPostPending: string | null;
     status: string;
     mergeError: string | null;
+    ciFailureKind: string | null;
+    ciManualRerunHeadSha: string | null;
+    lastReviewedHeadSha: string | null;
   },
 >(
   row: T,
   installCap: number,
-): Omit<T, "projectMaxAutoReturnRounds" | "reviewPostPending"> & {
+): Omit<
+  T,
+  | "projectMaxAutoReturnRounds"
+  | "reviewPostPending"
+  | "ciManualRerunHeadSha"
+  | "lastReviewedHeadSha"
+> & {
+  /** The parked red check was a timeout or infrastructure failure and the one re-run is unspent / spent. */
+  ciRerun: "offered" | "requested" | null;
   autoReturnCapped: boolean;
   /** "Merge anyway" is offered: only named non-required checks hold the merge. */
   mergeOverridable: boolean;
 } & ReturnType<typeof mergeHuman.reviewPostFlags> {
-  const { projectMaxAutoReturnRounds, reviewPostPending, ...rest } = row;
+  const {
+    projectMaxAutoReturnRounds,
+    reviewPostPending,
+    ciManualRerunHeadSha,
+    lastReviewedHeadSha,
+    ...rest
+  } = row;
   return {
     ...rest,
+    ciRerun:
+      row.status === "reviewing" && row.ciFailureKind !== null
+        ? ciManualRerunHeadSha !== null && ciManualRerunHeadSha === lastReviewedHeadSha
+          ? "requested"
+          : "offered"
+        : null,
     ...mergeHuman.reviewPostFlags(reviewPostPending),
     mergeOverridable: isMergeOverridable(row),
     autoReturnCapped:

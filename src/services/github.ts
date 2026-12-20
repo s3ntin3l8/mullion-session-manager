@@ -1564,3 +1564,9 @@ export async function getPullRequestMergeState(
     return null;
   }
 }
+
+/** The Actions job id in a check's `details_url` (`.../actions/runs/<run>/job/<job>`). */
+export function actionsJobIdFromCheckUrl(url: string | undefined): number | undefined {
+  const m = url?.match(/\/actions\/runs\/\d+(?:\/attempts\/\d+)?\/job\/(\d+)(?:[/?#]|$)/);
+  return m ? Number(m[1]) : undefined;
+}

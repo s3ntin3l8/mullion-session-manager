@@ -1,3 +1,4 @@
+import { RerunFailedJobsButton } from "./RerunFailedJobsButton.js";
 import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SessionTimeline } from "../SessionTimeline.js";
 import { TaskActions } from "../TaskActions.js";
@@ -320,8 +321,11 @@ export function TaskDetailView({
 
       {task.status === "reviewing" && capAnnounced && isCiHoldReason(task.needsHumanReason) && (
         <HumanCallout testId="ci-hold-needs-human">
-          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
+          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote, "full", task.ciFailureCause)}`}
           <div>{ciHoldHint(task.needsHumanReason)}</div>
+          {task.ciRerun && (
+            <RerunFailedJobsButton taskId={task.id} requested={task.ciRerun === "requested"} />
+          )}
           {task.needsHumanReason === "code-scanning-alerts" && alertsUrl && (
             <a className="sb-link" href={alertsUrl} target="_blank" rel="noreferrer">
               Open this PR's alerts

@@ -511,6 +511,7 @@ export interface TasksSlice {
   // lastReviewVerdict === "inconclusive", the operator-facing counterpart
   // to #1346's automatic rearm sweep.
   reReviewTask: (id: number) => Promise<Task>;
+  rerunFailedJobsTask: (id: number) => Promise<void>;
   // #488 — connects the single /ws/tasks channel once (App.tsx's mount
   // effect, alongside startEventsStream), triggering a debounced
   // refreshTasks() on every live transition event. Not a data channel like

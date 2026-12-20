@@ -220,3 +220,14 @@ describe("code-scanning-alerts", () => {
     expect(codeScanningAlertsUrl(null)).toBeNull();
   });
 });
+
+describe("needsHumanText with a log-derived cause", () => {
+  it("replaces the generic CI text, with the check on the short form", () => {
+    const cause = "CI timed out in internal/httpapi, likely a flake";
+    expect(needsHumanText("ci-still-red", "test-backend", "full", cause)).toBe(cause);
+    expect(needsHumanText("ci-still-red", "test-backend", "short", cause)).toBe(
+      `${cause} (test-backend)`,
+    );
+    expect(needsHumanText("code-scanning-alerts", "CodeQL", "full", cause)).not.toBe(cause);
+  });
+});

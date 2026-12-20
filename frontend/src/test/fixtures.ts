@@ -204,6 +204,9 @@ export const TASK_DERIVED_DEFAULTS = {
   nudgeLimit: 2,
   lastNudgedAt: null,
   ciHoldNote: null,
+  ciFailureKind: null,
+  ciFailureCause: null,
+  ciRerun: null,
   mergeOverridable: false,
   proposalState: null,
 } as const;

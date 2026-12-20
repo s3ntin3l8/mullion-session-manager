@@ -105,7 +105,13 @@ export function needsHumanText(
   note?: string | null,
   /** "short": a CI-hold note becomes `(name)` / `(N checks)` — the board card. */
   form: "full" | "short" = "full",
+  /** The log-derived cause of a parked red check ("CI timed out in x, likely a flake"); replaces the generic text. */
+  cause?: string | null,
 ): string {
+  if (cause && isCiHoldReason(reason) && reason !== "code-scanning-alerts") {
+    const summary = form === "short" ? ciHoldNoteSummary(note) : null;
+    return `${cause}${summary ? ` (${summary})` : ""}`;
+  }
   if (form === "short" && isCiHoldReason(reason)) {
     const summary = ciHoldNoteSummary(note);
     return `${needsHumanText(reason)}${summary ? ` (${summary})` : ""}`;

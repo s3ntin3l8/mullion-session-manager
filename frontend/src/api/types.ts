@@ -1588,6 +1588,12 @@ export interface Task {
   // The failing check names (and, for "ci-unfixable", the worker's sanitised
   // reason) behind the four CI-hold reasons above. Null otherwise.
   ciHoldNote: string | null;
+  // The red check's log said timeout or infrastructure (`ciFailureCause` is the
+  // card sentence); null for a real failure. `ciRerun` is the Re-run failed jobs
+  // action: offered, or already requested for this head. Null otherwise.
+  ciFailureKind: "timeout" | "infrastructure" | null;
+  ciFailureCause: string | null;
+  ciRerun: "offered" | "requested" | null;
   // "Merge anyway" is offered: a done task whose merge is held only by named
   // non-required checks (derived server-side from mergeError).
   mergeOverridable: boolean;

@@ -82,6 +82,8 @@ export type MergeRecordedPatch = ReturnType<typeof mergeRecordedSet<{ archivedAt
 export const CLEARED_NEEDS_HUMAN = {
   needsHumanReason: null,
   ciHoldNote: null,
+  ciFailureKind: null,
+  ciFailureCause: null,
 } as const;
 
 /** The `.set()` fields that clear a merge error and its merge-tied reason. A

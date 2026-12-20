@@ -44,7 +44,12 @@ export type PrCheckRuns = { ok: true; runs: CheckRunResult[] } | { ok: false; de
  * line that cannot say which one it was is a log line nobody can act on.
  */
 export type PrCheckRunsSource =
-  "unstable-merge" | "blocked-merge" | "red-ci-return" | "approval-gate" | "park-release";
+  | "unstable-merge"
+  | "blocked-merge"
+  | "red-ci-return"
+  | "approval-gate"
+  | "park-release"
+  | "manual-rerun";
 
 /** Once per task per hour — see the header. */
 const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);
