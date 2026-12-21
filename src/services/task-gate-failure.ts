@@ -1,3 +1,4 @@
+import { parseBlockedBy } from "./task-dependencies.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import type { projects, sessions } from "../db/schema.js";
@@ -342,6 +343,54 @@ export async function failReviewingGate(
   if (task.worktreePath) {
     await removeFailedTaskWorktree(app, task, project, workerHostId, "the no-commits gate failure");
   }
+}
+
+const ERROR_DETAIL_MAX_CHARS = 48;
+const MAX_GRACE_MIN = 1440;
+const GITHUB_UNREACHABLE_MARKER = "Could not reach GitHub";
+
+/**
+ * Formats the failure reason when `checkReviewingGate` sees no commits past
+ * `baseSha`. A transient GitHub transport failure recorded on the task or as
+ * the session's `api_error` is reported as an infrastructure failure; a plain
+ * no-commits turn keeps the existing wording (including rate-limit/blocker notes).
+ */
+export function formatNoCommitsFailureReason(
+  task: typeof tasks.$inferSelect,
+  info: SessionInfo | null,
+): string {
+  const rawDetail = info?.errorState === "api_error" ? info.errorDetail : null;
+  const ghMatched = task.githubSyncError?.includes(GITHUB_UNREACHABLE_MARKER)
+    ? task.githubSyncError
+    : rawDetail?.includes(GITHUB_UNREACHABLE_MARKER)
+      ? rawDetail
+      : null;
+  if (ghMatched !== null) {
+    const truncatedGh =
+      ghMatched.length <= ERROR_DETAIL_MAX_CHARS
+        ? ghMatched
+        : `${ghMatched.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
+    return `infrastructure failure: ${truncatedGh} (no commits on ${task.branchName})`;
+  }
+  const truncatedDetail =
+    rawDetail === null
+      ? null
+      : rawDetail.length <= ERROR_DETAIL_MAX_CHARS
+        ? rawDetail
+        : `${rawDetail.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
+  const detail = truncatedDetail !== null ? ` (${truncatedDetail})` : "";
+  const liveRateLimit = info?.errorState === "api_error" && info?.errorDetail === "rate_limit";
+  const persistedRateLimit =
+    task.lastRateLimitAt !== null &&
+    Date.now() - task.lastRateLimitAt.getTime() < MAX_GRACE_MIN * 60_000;
+  const rateLimitPrefix =
+    liveRateLimit || persistedRateLimit ? "rate_limit quota exhausted — " : "";
+  const openBlockers = (parseBlockedBy(task.blockedBy) ?? []).filter((b) => b.number > 0);
+  const blockedNote =
+    openBlockers.length > 0
+      ? ` — blocked by ${openBlockers.map((b) => `#${b.number}`).join(", ")}`
+      : "";
+  return `${rateLimitPrefix}agent ended its turn with no commits on ${task.branchName}${detail}${blockedNote}`;
 }
 
 /**

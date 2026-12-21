@@ -13,6 +13,31 @@ const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
 
+// Two retries (three attempts total) survive a brief DNS blip, TCP reset, or
+// single 5s timeout without turning a dead GitHub outage into a long stall
+// (worst-case ~15s of timeouts plus short jittered backoff).
+export const GITHUB_FETCH_MAX_RETRIES = 2;
+// Base exponential backoff: 250ms then 500ms (+ equal jitter) spreads
+// concurrent callers after a transient hiccup while keeping each retry quick.
+export const GITHUB_FETCH_RETRY_BASE_MS = 250;
+// Cap backoff so raising GITHUB_FETCH_MAX_RETRIES later cannot introduce
+// unexpectedly long sleeps inside a single request.
+export const GITHUB_FETCH_RETRY_MAX_MS = 2_000;
+
+/**
+ * Equal-jitter exponential backoff for retry attempt `attempt` (0-indexed).
+ * Keeping a 50% floor avoids near-zero tight retries while the random half
+ * spreads concurrent workers that timed out together.
+ */
+export function githubRetryDelayMs(attempt: number): number {
+  const exp = Math.min(GITHUB_FETCH_RETRY_MAX_MS, GITHUB_FETCH_RETRY_BASE_MS * 2 ** attempt);
+  return Math.round(exp * 0.5 + Math.random() * exp * 0.5);
+}
+
+export function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 // The one place the GitHub API host lives (github-write.ts and
 // github-pr-reviews.ts read it too). Operator config only — set once at boot
 // from MULLION_GITHUB_API_URL (plugins/github-api-base.ts) so the demo
@@ -217,20 +242,30 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
     );
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${githubApiBaseUrl}${path}`, {
-      ...init,
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": USER_AGENT,
-        ...init.headers,
-      },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (err) {
+  let res: Response | undefined;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= GITHUB_FETCH_MAX_RETRIES; attempt++) {
+    try {
+      res = await fetch(`${githubApiBaseUrl}${path}`, {
+        ...init,
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": USER_AGENT,
+          ...init.headers,
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < GITHUB_FETCH_MAX_RETRIES) {
+        await sleepMs(githubRetryDelayMs(attempt));
+      }
+    }
+  }
+  if (!res) {
     throw new GitHubApiError(
-      `Could not reach GitHub: ${err instanceof Error ? err.message : String(err)}`,
+      `Could not reach GitHub: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
       0,
     );
   }

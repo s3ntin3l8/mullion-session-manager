@@ -1,5 +1,6 @@
 import { checkWorkerStarted, clearStoppedWorkerWarnings } from "./task-worker-start.js";
 import { failActiveTaskWithDiagnostics } from "./task-active-failure.js";
+import { formatNoCommitsFailureReason } from "./task-gate-failure.js";
 import { eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -27,7 +28,6 @@ import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
 import { nudgeStalledWorker } from "./task-nudge.js";
-import { parseBlockedBy } from "./task-dependencies.js";
 import { retryPendingReviewPosts } from "./task-review-post.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
 export { resetMergeBackoff } from "./task-merge-backoff.js";
@@ -131,64 +131,10 @@ export async function checkReviewingGate(
     return decideDirtyWorktree(app, task, info, statusResult.value.status, new Date());
   }
 
-  // Best-effort enrichment only — errorState is TTL-backed and often
-  // already cleared by the time a human has resumed and re-finished the
-  // session, so this is omitted rather than guessed at when stale.
-  //
-  // Truncated (independent review, PR #726) — errorDetail is unbounded
-  // agent-controlled free text (the stop_failure hook payload), and
-  // failureReason is posted verbatim to a public GitHub issue comment
-  // (task-github-sync.ts). Every other place this kind of detail reaches a
-  // human trims it to the same length (session-status.ts's own
-  // STATUS_DETAIL_MAX_CHARS) — this path shouldn't be the one exception.
-  const ERROR_DETAIL_MAX_CHARS = 48;
-  const rawDetail = info?.errorState === "api_error" ? info.errorDetail : null;
-  const truncatedDetail =
-    rawDetail === null
-      ? null
-      : rawDetail.length <= ERROR_DETAIL_MAX_CHARS
-        ? rawDetail
-        : `${rawDetail.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
-  const detail = truncatedDetail !== null ? ` (${truncatedDetail})` : "";
-  // #1015 follow-up — explicit "rate_limit" prefix so a post-grace failure
-  // can be distinguished from the generic "agent ended with no commits" case
-  // in the GitHub issue comment. Two conditions trigger the prefix:
-  //   1. The session's live `errorDetail` is still `"rate_limit"` (the
-  //      common case, when the TTL hasn't cleared it yet).
-  //   2. The task row's `lastRateLimitAt` is recent (Hermes review, PR
-  //      #1027 round 2 — a long grace may have outlived the session's
-  //      error-state TTL clearing, in which case `info` alone is no
-  //      longer evidence of the rate_limit, but the durable column is).
-  // Deliberately only the exact "rate_limit" label — every other
-  // api_error classification ("overloaded", "auth …", free-text
-  // detail) reads as a different class of failure and doesn't get the
-  // prefix.
-  const liveRateLimit = info?.errorState === "api_error" && info?.errorDetail === "rate_limit";
-  // The graceMinutes isn't passed in here (checkReviewingGate doesn't
-  // resolve it); use the same cap as the env default — if
-  // `lastRateLimitAt` is older than the documented 1440-min ceiling,
-  // it can't be a still-active grace signal regardless of operator
-  // config. Conservative: a slightly-stale signal could pass this
-  // check and add the prefix, but the prefix is informational, not
-  // behavior-changing, and the human-visible failure reason is the
-  // operator's signal to manually Retry.
-  const MAX_GRACE_MIN = 1440;
-  const persistedRateLimit =
-    task.lastRateLimitAt !== null &&
-    Date.now() - task.lastRateLimitAt.getTime() < MAX_GRACE_MIN * 60_000;
-  const rateLimitPrefix =
-    liveRateLimit || persistedRateLimit ? "rate_limit quota exhausted — " : "";
-  // #2364 — an open blocker is the likelier cause of an empty turn: the
-  // worker found what it depends on missing. Name it rather than hide it.
-  const openBlockers = (parseBlockedBy(task.blockedBy) ?? []).filter((b) => b.number > 0);
-  const blockedNote =
-    openBlockers.length > 0
-      ? ` — blocked by ${openBlockers.map((b) => `#${b.number}`).join(", ")}`
-      : "";
-  return {
-    ok: false,
-    failureReason: `${rateLimitPrefix}agent ended its turn with no commits on ${task.branchName}${detail}${blockedNote}`,
-  };
+  // Format the failure reason (including infrastructure-failure classification
+  // for transient GitHub timeouts) in task-gate-failure.ts to keep this file
+  // under its line-count ratchet ceiling.
+  return { ok: false, failureReason: formatNoCommitsFailureReason(task, info) };
 }
 
 /**

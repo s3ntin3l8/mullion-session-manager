@@ -95,6 +95,20 @@ describe("github-device-flow service", () => {
     fetchMock.mockResolvedValue(jsonResponse(400, { error: "bad request" }));
     const app = await buildTestApp();
     await expect(startDeviceFlow(app)).rejects.toThrow(DeviceFlowError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it("retries startDeviceFlow once after a timeout and succeeds", async () => {
+    fetchMock
+      .mockRejectedValueOnce(
+        new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+      )
+      .mockResolvedValueOnce(jsonResponse(200, DEVICE_CODE_RESPONSE));
+    const app = await buildTestApp();
+    const summary = await startDeviceFlow(app);
+    expect(summary.status).toBe("pending");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     await app.close();
   });
 

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   classifyRateLimit,
+  GITHUB_FETCH_MAX_RETRIES,
   githubApiFetch,
   GitHubApiError,
   GitHubRateLimitError,
@@ -117,14 +118,44 @@ describe("github-fetch service", () => {
     });
 
     it("still maps a raw network failure to GitHubApiError(msg, 0), unaffected by the rate-limit budget", async () => {
-      fetchMock.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      vi.useFakeTimers();
       try {
-        await githubApiFetch("/repos/o/r");
-        expect.unreachable();
-      } catch (err) {
-        expect(err).toBeInstanceOf(GitHubApiError);
-        expect((err as GitHubApiError).statusCode).toBe(0);
+        fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
+        const promise = githubApiFetch("/repos/o/r");
+        const settled = expect(promise).rejects.toSatisfy(
+          (err: unknown) => err instanceof GitHubApiError && err.statusCode === 0,
+        );
+        await vi.runAllTimersAsync();
+        await settled;
+        expect(fetchMock).toHaveBeenCalledTimes(GITHUB_FETCH_MAX_RETRIES + 1);
+      } finally {
+        vi.useRealTimers();
       }
+    });
+
+    it("retries a timed-out request and returns the subsequent success", async () => {
+      vi.useFakeTimers();
+      try {
+        fetchMock
+          .mockRejectedValueOnce(
+            new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+          )
+          .mockResolvedValueOnce(textResponse(200, "ok"));
+        const promise = githubApiFetch("/repos/o/r");
+        await vi.runAllTimersAsync();
+        const res = await promise;
+        expect(res.status).toBe(200);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not retry a 4xx HTTP response", async () => {
+      fetchMock.mockResolvedValueOnce(textResponse(404, "not found"));
+      const res = await githubApiFetch("/repos/o/r");
+      expect(res.status).toBe(404);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -193,4 +193,42 @@ describe("checkReviewingGate — the failure reason (issue #2505)", () => {
     expect(reason).toContain("rate_limit quota exhausted");
     await app.close();
   });
+
+  it("reports an infrastructure failure when githubSyncError recorded a GitHub timeout", async () => {
+    const { app, task, project } = await setup();
+    const ghError = "Could not reach GitHub: The operation was aborted due to timeout";
+
+    const gate = await checkReviewingGate(
+      app,
+      { ...task, githubSyncError: ghError },
+      project,
+      sessionInfo("idle", null),
+      "local",
+    );
+
+    expect(gate.ok).toBe(false);
+    const reason = (gate as { failureReason: string }).failureReason;
+    expect(reason).toMatch(/^infrastructure failure:/);
+    expect(reason).toContain("Could not reach GitHub");
+    await app.close();
+  });
+
+  it("reports an infrastructure failure when the session errorDetail recorded a GitHub timeout", async () => {
+    const { app, task, project } = await setup();
+    const ghError = "Could not reach GitHub: ECONNRESET";
+
+    const gate = await checkReviewingGate(
+      app,
+      task,
+      project,
+      sessionInfo("api_error", ghError),
+      "local",
+    );
+
+    expect(gate.ok).toBe(false);
+    const reason = (gate as { failureReason: string }).failureReason;
+    expect(reason).toMatch(/^infrastructure failure:/);
+    expect(reason).toContain(ghError);
+    await app.close();
+  });
 });
