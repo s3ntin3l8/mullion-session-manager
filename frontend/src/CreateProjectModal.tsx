@@ -13,7 +13,8 @@ export function CreateProjectModal({
   ...rest
 }: CreateProjectModalProps) {
   const form = useCreateProjectModalForm({ onClose, ...rest });
-  const { submitting, isEdit, coarseAtOpen, pathInputRef, gitInitFailed, confirm } = form;
+  const { submitting, isEdit, coarseAtOpen, pathInputRef, gitInitFailed, gitInitSkipped, confirm } =
+    form;
 
   return (
     <Modal
@@ -41,7 +42,7 @@ export function CreateProjectModal({
               ? "Already-open sessions keep their current directory until restarted."
               : "Mullion will scan for launchers & tasks after adding."}
           </span>
-          {gitInitFailed ? (
+          {gitInitFailed || gitInitSkipped ? (
             <button className="create-modal-submit" onClick={onClose}>
               Close
             </button>

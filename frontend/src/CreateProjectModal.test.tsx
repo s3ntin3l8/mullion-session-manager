@@ -980,12 +980,10 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     // backend skipped git init entirely) — distinct from "attempted and
     // failed", which only ever happens when dirCreated is also true.
     const onClose = vi.fn();
-    const onCreate = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new ApiError("Directory /new does not exist.", 400, "PROJECT_DIR_MISSING"),
-      )
-      .mockResolvedValueOnce({ dirCreated: false, gitInitialized: false });
+    const err = new ApiError("Directory /new does not exist.", 400, "PROJECT_DIR_MISSING");
+    const onCreate = vi.fn();
+    onCreate.mockRejectedValueOnce(err);
+    onCreate.mockResolvedValueOnce({ dirCreated: false, gitInitialized: false });
     const user = userEvent.setup();
     render(<CreateProjectModal onClose={onClose} onCreate={onCreate} initialPath="/new" />);
 
@@ -993,8 +991,9 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     await user.click(await screen.findByRole("checkbox", { name: /initialize a git repository/i }));
     await user.click(screen.getByRole("button", { name: "Create folder and add project" }));
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(await screen.findByText(/already existed/i)).toBeInTheDocument();
     expect(screen.queryByText(/git init.*failed/i)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("disables the submit button while the request is in flight", async () => {

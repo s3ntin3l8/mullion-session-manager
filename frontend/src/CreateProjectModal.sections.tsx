@@ -343,11 +343,14 @@ function CreateProjectModalPathFields({
   errorRef,
   gitInit,
   gitInitFailed,
+  gitInitSkipped,
   handleNameInput,
   handlePathInput,
   hostId,
   isEdit,
   name,
+  nameMade,
+  namePathExists,
   namePlaceholder,
   path,
   pathInputRef,
@@ -374,6 +377,13 @@ function CreateProjectModalPathFields({
           <BrowseButton remote={browseHostId !== LOCAL_HOST_ID} onClick={browse} />
         </span>
       </label>
+
+      {nameMade && !namePathExists && (
+        <label className="create-modal-dir-confirm-checkbox">
+          <input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} />
+          Initialize a git repository
+        </label>
+      )}
 
       {pickerPath !== null && (
         <FolderPicker
@@ -442,6 +452,11 @@ function CreateProjectModalPathFields({
         <span className="create-modal-field-hint error">
           {isEdit ? "Project updated" : "Project added"}, but `git init` failed — you can initialize
           it manually later.
+        </span>
+      )}
+      {gitInitSkipped && (
+        <span className="create-modal-field-hint error">
+          Project added. The folder already existed, so a git repository was not initialized.
         </span>
       )}
 

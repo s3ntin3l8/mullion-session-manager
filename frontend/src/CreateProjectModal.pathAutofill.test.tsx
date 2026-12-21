@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateProjectModal } from "./CreateProjectModal.js";
 import { api, ApiError } from "./api/index.js";
@@ -35,6 +35,12 @@ beforeEach(() => {
   vi.mocked(api.listProjects).mockReset();
   vi.mocked(api.listDirectories).mockReset();
   vi.mocked(api.getProject).mockReset();
+  vi.mocked(api.listDirectories).mockResolvedValue({
+    path: "/base",
+    parent: "/",
+    directories: [],
+    truncated: false,
+  });
   // Default answers, so a test that renders the modal without caring about
   // one of these fetches still has a promise to await (the hook calls
   // .then() on whatever the fetcher returns).
@@ -129,6 +135,103 @@ describe("CreateProjectModal — the Display name fills the path (issue #2901)",
     expect(onCreate).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: "/base/launcher", createDir: true }),
     );
+  });
+
+  it("sends gitInit when the name-generated path's checkbox is checked (issue #3905)", async () => {
+    const onCreate = vi.fn().mockResolvedValue({ dirCreated: true, gitInitialized: true });
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    await user.click(await screen.findByRole("checkbox", { name: "Initialize a git repository" }));
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: "/base/launcher", createDir: true, gitInit: true }),
+    );
+  });
+
+  it("sends gitInit false when the name-generated checkbox is left unchecked", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    expect(
+      await screen.findByRole("checkbox", { name: "Initialize a git repository" }),
+    ).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+
+    expect(onCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ createDir: true, gitInit: false }),
+    );
+  });
+
+  it("hides the git init checkbox for a remote host and for a path the user typed", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        hosts={hosts}
+        onClose={vi.fn()}
+        onCreate={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await user.type(fieldInput("Display name"), "launcher");
+    pickDropdownOption(fieldSelect("Host"), "mac-1");
+    expect(screen.queryByRole("checkbox", { name: "Initialize a git repository" })).toBeNull();
+    unmount();
+
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await user.type(fieldInput("Display name"), "launcher");
+    await user.clear(pathField());
+    await user.type(pathField(), "/already/there");
+    expect(screen.queryByRole("checkbox", { name: "Initialize a git repository" })).toBeNull();
+  });
+
+  it("hides the git init checkbox when the name-generated folder already exists", async () => {
+    vi.mocked(api.listDirectories).mockResolvedValue({
+      path: "/base",
+      parent: "/",
+      directories: [{ name: "launcher", path: "/base/launcher" }],
+      truncated: false,
+    });
+    const user = userEvent.setup();
+    render(
+      <CreateProjectModal
+        mode="create"
+        initialPath="/base"
+        onClose={vi.fn()}
+        onCreate={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await user.type(fieldInput("Display name"), "launcher");
+    await waitFor(() => {
+      expect(screen.queryByRole("checkbox", { name: "Initialize a git repository" })).toBeNull();
+    });
   });
 
   it("never creates a folder for a path the user typed", async () => {

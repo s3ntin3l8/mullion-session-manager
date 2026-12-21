@@ -13,7 +13,7 @@
     "frontend/src/panelUtils.test.ts": 870,
     "frontend/src/Sidebar.test.tsx": 784,
     "frontend/src/FileEditorPanel.test.tsx": 842,
-    "frontend/src/CreateProjectModal.test.tsx": 900,
+    "frontend/src/CreateProjectModal.test.tsx": 899,
     "frontend/src/github/PrDetailView.test.tsx": 494,
     "frontend/src/BrowserPanel.test.tsx": 763,
     "frontend/src/settings/sections/Settings.devices.test.tsx": 579,
