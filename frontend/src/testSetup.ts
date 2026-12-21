@@ -72,10 +72,12 @@ afterEach(() => {
   __resetDockAutoAttachStateForTests();
 });
 
-// jsdom provides no window.matchMedia at all, unlike every real browser
-// target this app ships to — a real gap in the test environment, not
-// something worth guarding against in production code the way an actually
-// absent browser API would be. A plain assignment (not vi.stubGlobal, whose
+// Before jsdom 31.1.0, jsdom provided no window.matchMedia at all; starting in
+// 31.1.0 it implements matchMedia against its default 1024x768 viewport, which
+// matches the rails-halves/tablet band ("(min-width: 800px) and (max-width:
+// 1099.98px)") instead of desktop. Install a deterministic all-false default
+// unconditionally so every test starts in the desktop band regardless of jsdom
+// version or default viewport size. A plain assignment (not vi.stubGlobal, whose
 // whole point is a per-test stub that vi.unstubAllGlobals() reverts) so this
 // default survives every individual test's own unstubAllGlobals() call for
 // the rest of a file's run — confirmed necessary: a component left with a
@@ -85,17 +87,19 @@ afterEach(() => {
 // already unstubbed its local matchMedia override, and previously crashed
 // with "window.matchMedia is not a function" when that happened. Individual
 // tests that need `matches: true` still layer their own vi.stubGlobal on
-// top, which correctly reverts back to this default, not to undefined.
+// top, which correctly reverts back to this default, not to undefined or
+// jsdom's 1024x768 implementation.
 //
 // addListener/addEventListener are deliberate no-ops (independent code
-// review, PR #615): this default exists to stop a stray render from
-// crashing, not to simulate a live-updating media query. A future test that
-// renders App.tsx and expects its isMobile state to actually flip on a
-// simulated breakpoint change (App.tsx's own matchMedia(...).addEventListener
-// ("change", ...) subscription) needs its own vi.stubGlobal("matchMedia", ...)
-// with a real listener registry — this default will otherwise silently
-// report "desktop forever" instead of erroring, rather than failing loudly.
-if (typeof window !== "undefined" && !window.matchMedia) {
+// review, PR #615): this default exists to provide a deterministic desktop
+// baseline and stop a stray render from crashing, not to simulate a
+// live-updating media query. A future test that renders App.tsx and expects
+// its isMobile state to actually flip on a simulated breakpoint change
+// (App.tsx's own matchMedia(...).addEventListener("change", ...) subscription)
+// needs its own vi.stubGlobal("matchMedia", ...) with a real listener registry
+// — this default will otherwise silently report "desktop forever" instead of
+// erroring, rather than failing loudly.
+if (typeof window !== "undefined") {
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
