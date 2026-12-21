@@ -275,6 +275,8 @@ Required status checks for merge:
 - `analyze / Analyze (javascript-typescript)` (CodeQL is mandatory)
 - `dependency-review / dependency-review` (licence/vulnerability check on
   dependency changes; #1913)
+- `File length / File length` (the shared `filelength` ratchet: no file over
+  1200 code lines, baseline in `.filelength-baseline.json`)
 
 `dependency-review` is safe to require: `dependency-review.yml` runs on
 every pull request to `main` with no paths filter, finishes in seconds, and
