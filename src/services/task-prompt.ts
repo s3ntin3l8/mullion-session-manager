@@ -1788,7 +1788,7 @@ export interface RebaseConflictInfo {
  * known, the rule for a generated file, and the migration-number check. A
  * conflict is always resolved by rebasing, never by merging the base branch in.
  */
-function rebaseConflictHints(conflicts?: RebaseConflictInfo): string {
+function rebaseConflictHints(baseRef: string, conflicts?: RebaseConflictInfo): string {
   const listed = conflicts?.paths ?? [];
   const generated = conflicts?.generated ?? [];
   const paths =
@@ -1808,7 +1808,7 @@ function rebaseConflictHints(conflicts?: RebaseConflictInfo): string {
     'Any file whose header says "Code generated" is generated output: resolve its source, ' +
     "regenerate it with the repo's generator, and do not hand-merge it.\n\n" +
     "After the rebase, check for duplicate numeric prefixes in migration directories: " +
-    "`git ls-tree --name-only origin/<base> <migrations dir>/` against the same on your branch " +
+    `\`git ls-tree --name-only origin/${baseRef} <migrations dir>/\` against the same on your branch ` +
     "(and `git ls-tree --name-only HEAD <migrations dir>/`). If your branch's migration number " +
     "is now taken on the base, renumber your migration(s) past the base's highest.\n\n" +
     "Never merge the base branch into this branch: always rebase, so history stays linear and " +
@@ -1850,16 +1850,18 @@ export function buildRebasePrompt(
   const instructions =
     `Your pull request for ${opts.branchName} has a merge conflict with ${opts.baseRef} that is ` +
     "blocking it from being merged.\n\n" +
-    `Rebase onto the latest ${opts.baseRef} and resolve every conflict.\n\n` +
+    `Run \`git fetch origin\` first. If \`origin/${opts.branchName}\` has commits you lack, rebase ` +
+    `onto that first so the push does not drop them, then rebase onto the latest ` +
+    `\`origin/${opts.baseRef}\` and resolve every conflict.\n\n` +
     "Generated files are not merged by hand. If a conflicted file is generated (a lockfile, a " +
     "secrets or import-boundary baseline, a snapshot, a timing table such as a shard-durations " +
     `file), take ${opts.baseRef}'s copy (during a rebase, \`git checkout --ours <file>\` is the ` +
     "base branch's side) and then regenerate it with the command the repo's AGENTS.md, " +
     "CONTRIBUTING.md or the file's own header names, instead of editing conflict markers by " +
-    "hand. If no regeneration command is documented, say so in your final message and resolve " +
-    "it by hand. Before finishing, confirm no conflict markers remain: " +
+    "hand. If no regeneration command is documented, say so in your final message and end your " +
+    "turn without hand-merging the generated output. Before finishing, confirm no conflict markers remain: " +
     "`git grep -nE '^(<<<<<<<|>>>>>>>)'`.\n\n" +
-    `${rebaseConflictHints(opts.conflicts)}\n\n` +
+    `${rebaseConflictHints(opts.baseRef, opts.conflicts)}\n\n` +
     "Then, after any regeneration, re-run the repo's own " +
     "verification gate (the same one the instructions above point at) — a conflict resolution " +
     "that isn't re-verified can silently break something the original change got right.\n\n" +
@@ -1962,10 +1964,12 @@ export function buildMergeConflictPrompt(
     opts.branchName +
     "` has commits you " +
     "lack, rebase onto that first) and resolve every conflict.\n\n" +
-    `${rebaseConflictHints(opts.conflicts)}\n\n` +
+    `${rebaseConflictHints(opts.baseRef, opts.conflicts)}\n\n` +
     "Confirm no conflict markers remain " +
     "(`git grep -nE '^(<<<<<<<|>>>>>>>)'`), re-run the repo's own verification gate, and commit " +
     "everything. Then finish your turn as usual: Mullion pushes your commits and the review runs " +
-    "on the result. Do not switch to or create another branch.";
+    "on the result. Do not switch to or create another branch: a rebase replays this branch's own " +
+    'commits, so it does not conflict with the "do not switch, rebase onto, or create another ' +
+    'branch" rule above (that rule is about branch identity, not this operation).';
   return `${preamble}${SECTION_BREAK}${instructions}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }

@@ -872,7 +872,7 @@ reviewing` transition itself — `task-reconciler.ts`'s
   (it cannot run: no worktree, no seed-capable agent, a failed spawn) or the
   project does not auto-rebase, `returnConflictingPrToWorker` sends the task back to its
   worker through `autoReturnTask` with `reason: "conflict"` and a prompt
-  (`buildMergeConflictPrompt`) to merge `origin/<base>`, resolve the conflicts
+  (`buildMergeConflictPrompt`) to rebase onto `origin/<base>`, resolve the conflicts
   and finish its turn (Mullion pushes as for any auto-return). That return spends
   no `autoReturnRounds` round, carries no approval and does not touch
   `inconclusiveReviewRearmCount`. It has no cap of its own, so it happens at most

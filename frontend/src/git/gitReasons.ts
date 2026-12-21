@@ -150,6 +150,7 @@ export function branchOpReasonMessage(
   reason: GitBranchOpReason | undefined,
   detail?: string,
   conflicts?: readonly string[],
+  generated?: readonly string[],
 ): string {
   switch (reason) {
     case undefined:
@@ -190,7 +191,11 @@ export function branchOpReasonMessage(
       const more = files.length > 5 ? ` and ${files.length - 5} more` : "";
       return `Rebase${detail ? ` onto ${detail}` : ""} conflicts${
         shown ? ` in ${shown}${more}` : ""
-      } — aborted, nothing changed.`;
+      } — rebase aborted.${
+        generated && generated.length > 0
+          ? ` Generated, do not hand-merge: ${generated.join(", ")} — resolve the source and regenerate.`
+          : ""
+      }`;
     }
     case "sessions-active":
       return `${reasonMessage(reason, detail)} It works in this checkout — stop it first.`;

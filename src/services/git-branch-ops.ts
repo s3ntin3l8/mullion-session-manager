@@ -231,9 +231,6 @@ export async function rebaseBranch(cwd: string, onto?: string): Promise<GitBranc
   return onTarget.ok ? { ok: true, detail: target } : onTarget;
 }
 
-/** How many leading bytes of a file are searched for the generated-code marker. */
-const GENERATED_MARKER_SCAN_BYTES = 2048;
-
 /**
  * Which of the conflicted `paths` are generated output: a file whose head
  * contains "Code generated" (Go's `// Code generated ... DO NOT EDIT.` and the
@@ -241,15 +238,17 @@ const GENERATED_MARKER_SCAN_BYTES = 2048;
  * aborted rebase left no conflict markers behind. A text merge of those cannot
  * succeed: the source is resolved and the file regenerated.
  */
-async function generatedPaths(cwd: string, paths: string[]): Promise<string[]> {
+async function generatedPaths(cwd: string, paths: string[], onto: string): Promise<string[]> {
   const found: string[] = [];
   for (const file of paths) {
-    const blob = await runGit(cwd, ["show", `HEAD:${file}`]);
-    if (
-      blob.code === 0 &&
-      blob.stdout.slice(0, GENERATED_MARKER_SCAN_BYTES).includes("Code generated")
-    ) {
-      found.push(file);
+    // Either side may have deleted the file (a delete/modify conflict), so
+    // look at the branch's copy and the rebase target's.
+    for (const rev of ["HEAD", onto]) {
+      const blob = await runGit(cwd, ["show", `${rev}:${file}`]);
+      if (blob.code === 0 && blob.stdout.includes("Code generated")) {
+        found.push(file);
+        break;
+      }
     }
   }
   return found;
@@ -276,7 +275,7 @@ async function rebaseOnto(cwd: string, onto: string): Promise<GitBranchOpResult>
   }
   if (conflicts.length > 0) {
     const listed = conflicts.slice(0, 50);
-    const generated = await generatedPaths(cwd, listed);
+    const generated = await generatedPaths(cwd, listed, onto);
     return {
       ok: false,
       reason: "conflicts",
