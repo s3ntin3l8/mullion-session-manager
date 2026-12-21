@@ -15,6 +15,7 @@ describe("resolveTaskMaster", () => {
     expect(resolved).toEqual({
       enabled: false,
       autoClaimPaused: false,
+      autoAdoptRebasedRemote: false,
       maxConcurrent: 2,
       budgetMinutes: 120,
       progressCommentMinutes: 15,
@@ -84,6 +85,15 @@ describe("resolveTaskMaster", () => {
     expect(
       resolveTaskMaster({ ...DEFAULT_SETTINGS.taskMaster, autoClaimPaused: true }, ENV_DEFAULTS)
         .autoClaimPaused,
+    ).toBe(true);
+  });
+
+  it("passes autoAdoptRebasedRemote through unconditionally — it has no sentinel/inherit concept", () => {
+    expect(
+      resolveTaskMaster(
+        { ...DEFAULT_SETTINGS.taskMaster, autoAdoptRebasedRemote: true },
+        ENV_DEFAULTS,
+      ).autoAdoptRebasedRemote,
     ).toBe(true);
   });
 

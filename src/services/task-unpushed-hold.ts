@@ -6,10 +6,17 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, like, or } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { ComparedPush } from "./git-push.js";
-import { adoptHostRemoteHead, inspectHostHeadDivergence } from "./host-git.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import {
+  adoptHostRemoteHead,
+  fetchHostBranch,
+  inspectHostHeadDivergence,
+  resolveRepoRef,
+} from "./host-git.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { recordGithubSyncError } from "./task-github-sync.js";
+import { getProjectById } from "./task-store.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -78,7 +85,53 @@ export async function holdForUnpushedHead(
   now: number,
   deps: UnpushedHoldDeps,
 ): Promise<boolean> {
-  const { ahead, tip, carriesCommits, sameTree } = await worktreeAheadOfPr(app, task, prHeadSha);
+  let comparison = await worktreeAheadOfPr(app, task, prHeadSha);
+  let fetchedBranchOk: boolean | null = null;
+  const ensureBranchFetched = async (): Promise<boolean> => {
+    if (fetchedBranchOk !== null) return fetchedBranchOk;
+    if (!task.worktreePath || !task.branchName) {
+      fetchedBranchOk = false;
+      return false;
+    }
+    const hostId = resolveTaskWorkerHost(app, task);
+    const project = getProjectById(app, task.projectId);
+    const repoRef = project ? await resolveRepoRef(app, project) : null;
+    const token = repoRef ? await resolveGitHubToken(app, repoRef, "read") : null;
+    const fetched = await fetchHostBranch(
+      app,
+      hostId,
+      task.worktreePath,
+      task.branchName,
+      token ?? undefined,
+    );
+    fetchedBranchOk = fetched.ok && fetched.value.success;
+    if (!fetchedBranchOk) {
+      app.log.warn(
+        {
+          taskId: task.id,
+          branch: task.branchName,
+          error: fetched.ok ? fetched.value.error : fetched.reason,
+        },
+        "task reconcile: could not fetch remote branch before divergence check; leaving held",
+      );
+    }
+    return fetchedBranchOk;
+  };
+
+  // If the worktree tip differs from the PR head and the comparison could not
+  // tell whether it carries commits (typically because an externally rebased
+  // PR head was never fetched), fetch the PR branch and re-compare.
+  if (
+    comparison.tip !== null &&
+    comparison.tip !== prHeadSha &&
+    !comparison.carriesCommits &&
+    task.worktreePath &&
+    task.branchName &&
+    (await ensureBranchFetched())
+  ) {
+    comparison = await worktreeAheadOfPr(app, task, prHeadSha);
+  }
+  const { ahead, tip, carriesCommits, sameTree } = comparison;
   const pendingRound = and(
     eq(tasks.id, task.id),
     eq(tasks.status, "reviewing"),
@@ -112,66 +165,71 @@ export async function holdForUnpushedHead(
   const exhaustedSameTree =
     diverged && sameTree && held?.tip === tip && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES;
   if (differentTree) {
-    let divergenceJson: string | null = null;
+    let divergenceJson: string | null = task.headDivergence;
     if (task.worktreePath && task.branchName) {
       const hostId = resolveTaskWorkerHost(app, task);
-      const inspected = await inspectHostHeadDivergence(
-        app,
-        hostId,
-        task.worktreePath,
-        task.branchName,
-        prHeadSha,
-      );
-      if (inspected.ok) {
-        let info = inspected.value;
-        const autoAdopt =
-          info.canAdopt && getStoredSettings(app.db).taskMaster.autoAdoptRebasedRemote === true;
-        if (autoAdopt) {
-          const adopted = await adoptHostRemoteHead(
-            app,
-            hostId,
-            task.worktreePath,
-            task.branchName,
-            prHeadSha,
-          );
-          if (
-            adopted.ok &&
-            (adopted.value.outcome === "adopted" || adopted.value.outcome === "already-in-sync")
-          ) {
-            app.log.info(
-              { taskId: task.id, prHeadSha, tip, outcome: adopted.value.outcome },
-              "task reconcile: adopted rebased remote head automatically",
+      // Ensure the PR branch is fetched before inspecting; fail closed if not.
+      if (await ensureBranchFetched()) {
+        const inspected = await inspectHostHeadDivergence(
+          app,
+          hostId,
+          task.worktreePath,
+          task.branchName,
+          prHeadSha,
+        );
+        if (inspected.ok) {
+          let info = inspected.value;
+          const autoAdopt =
+            info.canAdopt && getStoredSettings(app.db).taskMaster.autoAdoptRebasedRemote === true;
+          if (autoAdopt) {
+            const adopted = await adoptHostRemoteHead(
+              app,
+              hostId,
+              task.worktreePath,
+              task.branchName,
+              prHeadSha,
             );
-            app.db
-              .update(tasks)
-              .set({
-                headDivergence: null,
-                ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
-                ...(isUnpushedHoldSyncError(task.githubSyncError) ? { githubSyncError: null } : {}),
-              })
-              .where(pendingRound)
-              .run();
-            state.delete(task.id);
-            return false;
+            if (
+              adopted.ok &&
+              (adopted.value.outcome === "adopted" || adopted.value.outcome === "already-in-sync")
+            ) {
+              app.log.info(
+                { taskId: task.id, prHeadSha, tip, outcome: adopted.value.outcome },
+                "task reconcile: adopted rebased remote head automatically",
+              );
+              app.db
+                .update(tasks)
+                .set({
+                  headDivergence: null,
+                  ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
+                  ...(isUnpushedHoldSyncError(task.githubSyncError)
+                    ? { githubSyncError: null }
+                    : {}),
+                })
+                .where(pendingRound)
+                .run();
+              state.delete(task.id);
+              return false;
+            }
+            if (adopted.ok && adopted.value.outcome === "refused") {
+              info = adopted.value.info;
+            } else {
+              app.log.warn(
+                {
+                  taskId: task.id,
+                  prHeadSha,
+                  error: adopted.ok
+                    ? adopted.value.outcome === "failed"
+                      ? adopted.value.error
+                      : adopted.value.outcome
+                    : adopted.reason,
+                },
+                "task reconcile: auto-adopt of rebased remote head failed; leaving held",
+              );
+            }
           }
-          if (adopted.ok && adopted.value.outcome === "refused") {
-            info = adopted.value.info;
-          } else {
-            app.log.warn(
-              {
-                taskId: task.id,
-                prHeadSha,
-                error: adopted.ok
-                  ? adopted.value.outcome === "failed"
-                    ? adopted.value.error
-                    : adopted.value.outcome
-                  : adopted.reason,
-              },
-              "task reconcile: auto-adopt of rebased remote head failed; leaving held",
-            );
-          }
+          divergenceJson = info.unknown ? task.headDivergence : JSON.stringify(info);
         }
-        divergenceJson = info.unknown ? null : JSON.stringify(info);
       }
     }
     const shouldSetReason =

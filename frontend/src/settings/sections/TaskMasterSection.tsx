@@ -77,7 +77,7 @@ export function TaskMasterSection() {
           "When a task's PR branch was rebased or amended outside the worker, automatically" +
           " reset the clean worktree to the PR head if every local commit has a patch-equivalent" +
           " commit on the remote." +
-          (resolved.enabled ? "" : " Has no effect while Task Master is off.")
+          (resolved.enabled ? "" : " Inactive while Task Master is off.")
         }
       >
         <Toggle

@@ -31,20 +31,43 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 function makeRebasedRepo(opts: { dirty?: boolean; unpushed?: boolean } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-adopt-route-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-adopt-route-"));
+  const originDir = path.join(root, "origin.git");
+  const dir = path.join(root, "worktree");
+  const otherDir = path.join(root, "other");
   const branch = "mullion/task-1-test";
-  git(dir, "init", "-b", "main");
+
+  git(root, "init", "--bare", originDir);
+  git(root, "clone", originDir, dir);
   git(dir, "config", "user.email", "test@example.com");
   git(dir, "config", "user.name", "Test User");
+  git(dir, "checkout", "-b", "main");
   fs.writeFileSync(path.join(dir, "base.txt"), "base\n");
   git(dir, "add", "base.txt");
   git(dir, "commit", "-m", "base");
+  git(dir, "push", "-u", "origin", "main");
 
   git(dir, "checkout", "-b", branch);
   fs.writeFileSync(path.join(dir, "work.txt"), "work\n");
   git(dir, "add", "work.txt");
   git(dir, "commit", "-m", "feat: work");
   const sharedSha = git(dir, "rev-parse", "HEAD");
+  git(dir, "push", "-u", "origin", branch);
+
+  // Rebase externally in a separate clone and force-push to origin so the
+  // rebased commit is NOT in the worktree's object store before adoption.
+  git(root, "clone", "-b", "main", originDir, otherDir);
+  git(otherDir, "config", "user.email", "other@example.com");
+  git(otherDir, "config", "user.name", "Other User");
+  fs.writeFileSync(path.join(otherDir, "main.txt"), "main\n");
+  git(otherDir, "add", "main.txt");
+  git(otherDir, "commit", "-m", "chore: main");
+  git(otherDir, "push", "origin", "main");
+  git(otherDir, "fetch", "origin", branch);
+  git(otherDir, "checkout", "-b", branch, `origin/${branch}`);
+  git(otherDir, "rebase", "main");
+  const prHeadSha = git(otherDir, "rev-parse", "HEAD");
+  git(otherDir, "push", "--force", "origin", branch);
 
   let unpushedSha: string | null = null;
   if (opts.unpushed) {
@@ -54,20 +77,18 @@ function makeRebasedRepo(opts: { dirty?: boolean; unpushed?: boolean } = {}) {
     unpushedSha = git(dir, "rev-parse", "HEAD");
   }
 
-  git(dir, "checkout", "main");
-  fs.writeFileSync(path.join(dir, "main.txt"), "main\n");
-  git(dir, "add", "main.txt");
-  git(dir, "commit", "-m", "chore: main");
-
-  git(dir, "checkout", "-b", "remote-pr", "main");
-  git(dir, "cherry-pick", sharedSha);
-  const prHeadSha = git(dir, "rev-parse", "HEAD");
-
-  git(dir, "checkout", branch);
   if (opts.dirty) {
     fs.writeFileSync(path.join(dir, "dirty.txt"), "dirty\n");
   }
-  return { dir, branch, prHeadSha, localTip: unpushedSha ?? sharedSha, unpushedSha };
+  return {
+    root,
+    originDir,
+    dir,
+    branch,
+    prHeadSha,
+    localTip: unpushedSha ?? sharedSha,
+    unpushedSha,
+  };
 }
 
 async function seedReviewingTask(app: FastifyInstance, dir: string, branch: string) {
@@ -114,9 +135,12 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
 
   it("adopts a rebased remote head via the API route and clears the hold", async () => {
     const repo = makeRebasedRepo();
-    dirs.push(repo.dir);
+    dirs.push(repo.root);
     const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
     vi.mocked(getPullRequestByNumber).mockResolvedValue({ headSha: repo.prHeadSha } as never);
+
+    // Confirm the rebased commit is NOT yet in the worktree's object store.
+    expect(() => git(repo.dir, "cat-file", "-e", `${repo.prHeadSha}^{commit}`)).toThrow();
 
     const res = await app.inject({
       method: "POST",
@@ -129,9 +153,33 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.prHeadSha);
   });
 
+  it("fails closed with 502 without wiping headDivergence when fetch fails", async () => {
+    const repo = makeRebasedRepo();
+    dirs.push(repo.root);
+    const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
+    const priorDivergence = JSON.stringify({ canAdopt: true });
+    app.db
+      .update(tasks)
+      .set({ headDivergence: priorDivergence })
+      .where(eq(tasks.id, task.id))
+      .run();
+    git(repo.dir, "remote", "set-url", "origin", path.join(repo.root, "missing.git"));
+    vi.mocked(getPullRequestByNumber).mockResolvedValue({ headSha: repo.prHeadSha } as never);
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${task.id}/adopt-remote-head`,
+    });
+    expect(res.statusCode).toBe(502);
+    const after = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    expect(after.headDivergence).toBe(priorDivergence);
+    expect(after.needsHumanReason).toBe("head-diverged");
+    expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.localTip);
+  });
+
   it("refuses adoption on a dirty worktree with 409", async () => {
     const repo = makeRebasedRepo({ dirty: true });
-    dirs.push(repo.dir);
+    dirs.push(repo.root);
     const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
     vi.mocked(getPullRequestByNumber).mockResolvedValue({ headSha: repo.prHeadSha } as never);
 
@@ -146,7 +194,7 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
 
   it("refuses adoption when unpushed commits exist and lists them", async () => {
     const repo = makeRebasedRepo({ unpushed: true });
-    dirs.push(repo.dir);
+    dirs.push(repo.root);
     const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
     vi.mocked(getPullRequestByNumber).mockResolvedValue({ headSha: repo.prHeadSha } as never);
 
@@ -164,14 +212,17 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
 
   it("auto-adopts in holdForUnpushedHead only when autoAdoptRebasedRemote is enabled", async () => {
     const repo = makeRebasedRepo();
-    dirs.push(repo.dir);
+    dirs.push(repo.root);
     const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
     const deps = {
       backoff: { shouldAttempt: () => false, record: () => {} },
       push: async () => null,
     };
 
-    // Setting off (default): holds and records canAdopt: true.
+    // Confirm the rebased commit is NOT yet in the worktree's object store.
+    expect(() => git(repo.dir, "cat-file", "-e", `${repo.prHeadSha}^{commit}`)).toThrow();
+
+    // Setting off (default): fetches, holds, and records canAdopt: true.
     const heldOff = await holdForUnpushedHead(app, task, repo.prHeadSha, Date.now(), deps);
     expect(heldOff).toBe(true);
     const afterOff = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;

@@ -211,7 +211,9 @@ export async function adoptRemoteHead(
   const reset = await runGit({
     cwd,
     args: ["reset", "--hard", info.prHeadSha],
+    globalArgs: GIT_STRICT_HISTORY,
     timeoutMs: GIT_TIMEOUT_MS,
+    extraEnv: GIT_STRICT_HISTORY_ENV,
   });
   if (reset.spawnError) {
     return { outcome: "failed", error: `git reset failed to start: ${reset.spawnError.message}` };

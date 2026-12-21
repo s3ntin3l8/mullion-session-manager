@@ -3,7 +3,7 @@ import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { getProjectById, getTaskById, getTaskRowById, updateTask } from "../services/task-store.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 import { getPullRequestByNumber } from "../services/github-write.js";
-import { adoptHostRemoteHead, resolveRepoRef } from "../services/host-git.js";
+import { adoptHostRemoteHead, fetchHostBranch, resolveRepoRef } from "../services/host-git.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { clearUnpushedHoldState, isUnpushedHoldSyncError } from "../services/task-unpushed-hold.js";
 
@@ -55,6 +55,32 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
       }
 
       const hostId = resolveTaskWorkerHost(app, existing);
+      // Fetch the PR branch on the owning host before inspecting/adopting so an
+      // externally rebased commit that was never fetched is in the object store.
+      const fetched = await fetchHostBranch(
+        app,
+        hostId,
+        existing.worktreePath,
+        existing.branchName,
+        token,
+      );
+      if (!fetched.ok) {
+        return reply.badGateway(
+          fetched.reason === "unsupported"
+            ? "The task's host agent does not support fetching the remote branch yet"
+            : "Could not reach the task's host to fetch the remote head",
+        );
+      }
+      if (!fetched.value.success) {
+        app.log.warn(
+          { taskId, branch: existing.branchName, error: fetched.value.error },
+          "adopt remote head: git fetch failed",
+        );
+        return reply.badGateway(
+          fetched.value.error ?? "Could not fetch the remote pull request branch",
+        );
+      }
+
       const result = await adoptHostRemoteHead(
         app,
         hostId,
@@ -73,7 +99,7 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
       if (result.value.outcome === "refused") {
         const { reason, info } = result.value;
         updateTask(app, taskId, {
-          headDivergence: info.unknown ? null : JSON.stringify(info),
+          headDivergence: info.unknown ? existing.headDivergence : JSON.stringify(info),
           ...(existing.needsHumanReason === null ? { needsHumanReason: "head-diverged" } : {}),
         });
         const message =

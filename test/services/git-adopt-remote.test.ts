@@ -174,4 +174,30 @@ describe("git-adopt-remote", () => {
     expect(info.unknown).toBe(true);
     expect(info.canAdopt).toBe(false);
   });
+
+  it("ignores refs/replace during both inspection and git reset --hard", async () => {
+    const { dir, branch } = repo;
+    const localTip = commitFile(dir, "work.txt", "line1\n", "feat: add work");
+
+    git(dir, "checkout", "main");
+    commitFile(dir, "main.txt", "upstream\n", "chore: main update");
+    git(dir, "checkout", "-b", "remote-pr", "main");
+    git(dir, "cherry-pick", localTip);
+    const prHeadSha = git(dir, "rev-parse", "HEAD");
+
+    // Create a replacement commit with different content and point replace ref at prHeadSha.
+    git(dir, "checkout", "-b", "decoy", "main");
+    const decoySha = commitFile(dir, "decoy.txt", "malicious\n", "decoy");
+    git(dir, "replace", prHeadSha, decoySha);
+
+    git(dir, "checkout", branch);
+    const adopted = await adoptRemoteHead(dir, branch, prHeadSha);
+    expect(adopted).toEqual({
+      outcome: "adopted",
+      previousTip: localTip,
+      newHead: prHeadSha,
+    });
+    expect(fs.existsSync(path.join(dir, "work.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "decoy.txt"))).toBe(false);
+  });
 });

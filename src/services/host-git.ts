@@ -31,6 +31,7 @@ import { parseGitRemote, parseRemoteUrl, type GitHubRepoRef } from "./git-remote
 import { cloneCheckout, type CloneResult } from "./git-clone.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getFileDiff } from "./git-diff.js";
+import { runGitFetchBranch } from "./git-fetch.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import {
   clearStalePreviewWorktree,
@@ -457,6 +458,26 @@ export async function inspectHostHeadDivergence(
     return { ok: true, value: await inspectHeadDivergence(cwd, branch, prHeadSha) };
   }
   return viaGit(app, hostId, (client) => client.git.inspectHeadDivergence(cwd, branch, prHeadSha));
+}
+
+/**
+ * Fetch a single branch from `origin` into `refs/remotes/origin/<branch>` on
+ * whichever host owns `cwd` (force-updating so an externally rebased PR head
+ * lands in the worktree's object store before patch-identity inspection).
+ */
+export async function fetchHostBranch(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+  token?: string,
+): Promise<
+  HostGitResult<{ success: boolean; error?: string; skipped?: boolean; timedOut?: boolean }>
+> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await runGitFetchBranch(cwd, branch, token) };
+  }
+  return viaGit(app, hostId, (client) => client.git.fetchBranch(cwd, branch, token));
 }
 
 /**
