@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.mocked(api.getHostSuggestions).mockReset();
   vi.mocked(api.listProjects).mockReset();
   vi.mocked(api.listDirectories).mockReset();
-  vi.mocked(api.listDirectories).mockReset();
+  vi.mocked(api.getProject).mockReset();
   vi.mocked(api.listDirectories).mockResolvedValue({
     path: "/base",
     parent: "/",

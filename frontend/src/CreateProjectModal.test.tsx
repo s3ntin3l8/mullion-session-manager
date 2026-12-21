@@ -980,12 +980,10 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     // backend skipped git init entirely) — distinct from "attempted and
     // failed", which only ever happens when dirCreated is also true.
     const onClose = vi.fn();
-    const onCreate = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new ApiError("Directory /new does not exist.", 400, "PROJECT_DIR_MISSING"),
-      )
-      .mockResolvedValueOnce({ dirCreated: false, gitInitialized: false });
+    const err = new ApiError("Directory /new does not exist.", 400, "PROJECT_DIR_MISSING");
+    const onCreate = vi.fn();
+    onCreate.mockRejectedValueOnce(err);
+    onCreate.mockResolvedValueOnce({ dirCreated: false, gitInitialized: false });
     const user = userEvent.setup();
     render(<CreateProjectModal onClose={onClose} onCreate={onCreate} initialPath="/new" />);
 
