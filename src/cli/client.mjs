@@ -56,7 +56,13 @@ export const DOCK_START_TIMEOUT_MS = 32 * 60_000;
  * so the socket request timeout must outlast it or the caller errors out while
  * the session is still created behind its back. */
 export const CHECKOUT_WAIT_MAX_MS = 10 * 60_000;
-export const CHECKOUT_WAIT_SOCKET_TIMEOUT_MS = CHECKOUT_WAIT_MAX_MS + WAIT_SOCKET_SLACK_MS;
+/** The server checks its deadline only before sleeping, so after the last
+ * pre-deadline check it still sleeps one full poll tick (CHECKOUT_POLL_MAX_MS,
+ * pinned equal by the same test), then does one more GET and the re-submitted
+ * create. The slack must cover the tick plus that final round trip. */
+export const CHECKOUT_POLL_MAX_MS = 15_000;
+export const CHECKOUT_WAIT_SOCKET_TIMEOUT_MS =
+  CHECKOUT_WAIT_MAX_MS + CHECKOUT_POLL_MAX_MS + WAIT_SOCKET_SLACK_MS;
 
 /** Discovery order from the plan: an explicit override, then the sibling of
  * the hook socket in this process's own SESSIONS_DIR (set for every spawned

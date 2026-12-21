@@ -25,7 +25,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 );
 
 const { buildApp } = await import("../../src/app.js");
-const { checkoutWaitClock, CHECKOUT_WAIT_MAX_MS } =
+const { checkoutWaitClock, CHECKOUT_WAIT_MAX_MS, POLL_MAX_MS } =
   await import("../../src/plugins/control-socket-checkout-wait.js");
 const { sessions } = await import("../../src/db/schema.js");
 
@@ -173,6 +173,9 @@ describe("client socket timeout outlasts the server-side checkout wait", () => {
   it("pins the client constant to CHECKOUT_WAIT_MAX_MS", async () => {
     const client = await import("../../src/cli/client.mjs");
     expect(client.CHECKOUT_WAIT_MAX_MS).toBe(CHECKOUT_WAIT_MAX_MS);
-    expect(client.CHECKOUT_WAIT_SOCKET_TIMEOUT_MS).toBeGreaterThan(CHECKOUT_WAIT_MAX_MS);
+    expect(client.CHECKOUT_POLL_MAX_MS).toBe(POLL_MAX_MS);
+    expect(client.CHECKOUT_WAIT_SOCKET_TIMEOUT_MS).toBeGreaterThanOrEqual(
+      CHECKOUT_WAIT_MAX_MS + POLL_MAX_MS + client.WAIT_SOCKET_SLACK_MS,
+    );
   });
 });

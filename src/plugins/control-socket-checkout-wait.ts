@@ -11,7 +11,7 @@ import type { ReplyPayload } from "./control-socket-core.js";
  * launcher waits 15 minutes; an agent's tool call should give up sooner). */
 export const CHECKOUT_WAIT_MAX_MS = 10 * 60_000;
 const POLL_FIRST_MS = 2_000;
-const POLL_MAX_MS = 15_000;
+export const POLL_MAX_MS = 15_000;
 
 /** Time source; replaced in tests so a 10-minute deadline needs no real wait. */
 export const checkoutWaitClock = {
