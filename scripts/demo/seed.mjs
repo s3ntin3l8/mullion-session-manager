@@ -713,6 +713,26 @@ export async function seedDemo({
           mergeError: "required check failing on main",
           completedAt: ago(200),
         },
+        {
+          // Approved, PR open, merge requested and not yet landed: the task
+          // sidebar's merge-pending actions (tasks-merge-pending scene).
+          title: "Tighten the session cookie flags",
+          status: "done",
+          issueNumber: 12,
+          htmlUrl: issueUrl("aurora-web", 12),
+          prNumber: 19,
+          prUrl: prUrl("aurora-web", 19),
+          branchName: "fix/cookie-flags",
+          agent: "claude",
+          claimedAt: ago(400),
+          startedAt: ago(395),
+          completedAt: ago(30),
+          mergeRequestedAt: ago(25),
+          // The fake GitHub has no PR 19, so the merge sweep records this very
+          // error on its first pass; seeding it keeps the scene from racing it.
+          mergeError:
+            'Merge attempt failed: GitHub API error (HTTP 404) for GET /repos/acme/aurora-web/pulls/19: {"message":"Not Found"}',
+        },
       ],
     }),
   });
