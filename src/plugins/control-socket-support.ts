@@ -10,6 +10,10 @@ import { projects, sessions } from "../db/schema.js";
 import { crossProjectAllowed, messageAllowed } from "../services/cross-project.js";
 import { humanTypedRecently } from "../services/human-typing.js";
 import {
+  cancelAutoResumeIfStale,
+  noteAutoResumeDelivered,
+} from "../services/rate-limit-auto-resume.js";
+import {
   SessionMessageQueue,
   frameMessage,
   WindowRateLimiter,
@@ -586,6 +590,11 @@ export function messageState(app: FastifyInstance): MessageState {
       if (message.source === "human" && humanTypedRecently(app, String(message.targetSessionId))) {
         return { state: "wait" };
       }
+      // A rate-limit auto-resume (#3985) is cancelled if the setting was turned off, the
+      // session ended or became a task session, or the human typed after it was scheduled.
+      if (cancelAutoResumeIfStale(app, queue, message)) {
+        return { state: "wait" };
+      }
       const refusal = await refuseIfBlockedOrGone(app, String(message.targetSessionId), {
         refuseBusy: true,
       });
@@ -627,6 +636,7 @@ export function messageState(app: FastifyInstance): MessageState {
       // before Enter): the text may still sit in the target's input box, so typing it
       // again on a retry would double it. That one is final.
       let typedBeforeRefusal = false;
+      let autoResumeCancelled = false;
       const delivery = await deliverPrompt(app, id, {
         text,
         submit: true,
@@ -636,6 +646,19 @@ export function messageState(app: FastifyInstance): MessageState {
           // typed yet at this stage, so it is a plain retry.
           if (stage === "before" && message.source === "human" && humanTypedRecently(app, id)) {
             return { status: 409, error: "agent_busy: the human is typing in this terminal" };
+          }
+          // A rate-limit auto-resume (#3985) must also abort if the human typed or the
+          // setting was turned off between the queue check and typing/Enter.
+          if (cancelAutoResumeIfStale(app, queue, message)) {
+            autoResumeCancelled = true;
+            if (stage !== "before") typedBeforeRefusal = true;
+            return {
+              status: 409,
+              error:
+                stage === "before"
+                  ? "auto-resume cancelled"
+                  : `auto-resume cancelled (${TYPED_NOT_SUBMITTED_NOTE})`,
+            };
           }
           const refusal = await refuseIfBlockedOrGone(
             app,
@@ -657,10 +680,14 @@ export function messageState(app: FastifyInstance): MessageState {
         : {
             ok: false,
             reason: delivery.error,
-            retry: !typedBeforeRefusal && isBusyOrBlocked(delivery.error),
+            retry: !typedBeforeRefusal && !autoResumeCancelled && isBusyOrBlocked(delivery.error),
+            ...(autoResumeCancelled ? { cancelled: true } : {}),
           };
     },
-    onChange: (message) => auditMessage(app, message),
+    onChange: (message) => {
+      auditMessage(app, message);
+      noteAutoResumeDelivered(app, message);
+    },
   });
   const state = { queue, limiter: new WindowRateLimiter(MESSAGES_PER_MINUTE, 60_000) };
   messageStates.set(app, state);

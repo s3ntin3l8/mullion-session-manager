@@ -858,6 +858,10 @@ export const sessions = sqliteTable(
     // the watch was last turned on, so the cap survives a restart.
     watchPr: integer("watch_pr", { mode: "boolean" }).notNull().default(false),
     watchPrWakes: integer("watch_pr_wakes").notNull().default(0),
+    // #3985 — consecutive automatic usage-limit resumes delivered for this session
+    // with no completed turn (or human input) in between. Stopped at 3; persisted so
+    // the cap survives a restart and the message queue's 1-hour finished-row pruning.
+    autoResumeAttempts: integer("auto_resume_attempts").notNull().default(0),
     // Set by the reconciler (and only there) when it flips a row to "exited"
     // because the HOST REBOOTED under the session — its persisted host boot id
     // differs from the current one — rather than the program ending on its own.

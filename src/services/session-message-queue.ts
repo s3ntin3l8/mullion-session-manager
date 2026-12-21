@@ -45,7 +45,8 @@ export interface QueuedMessage {
 export type TargetReadiness =
   { state: "ready" } | { state: "wait" } | { state: "refuse"; reason: string };
 
-export type DeliverOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean };
+export type DeliverOutcome =
+  { ok: true } | { ok: false; reason: string; retry?: boolean; cancelled?: boolean };
 
 export interface MessageQueueDeps {
   db: ReturnType<typeof getDb>;
@@ -345,7 +346,14 @@ export class SessionMessageQueue {
       } catch (err) {
         this.deps.onError?.(err);
       }
-    } else this.finish(current, "refused", outcome.reason, "delivering");
+    } else {
+      this.finish(
+        current,
+        outcome.cancelled ? "cancelled" : "refused",
+        outcome.reason,
+        "delivering",
+      );
+    }
   }
 
   /** Moves a message from `from` to a final status; returns it, or undefined when it was

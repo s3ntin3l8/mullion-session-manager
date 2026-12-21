@@ -35,6 +35,10 @@ const { buildApp } = await import("../../src/app.js");
 const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
+const { messageState } = await import("../../src/plugins/control-socket-support.js");
+const { AUTO_RESUME_PROMPT } = await import("../../src/services/rate-limit-auto-resume.js");
+const { settings } = await import("../../src/db/schema.js");
+const { DEFAULT_SETTINGS } = await import("../../src/services/settings.js");
 
 describe("parent→child ops: sessions.prompt", () => {
   let app: Awaited<ReturnType<typeof buildApp>> | null = null;
@@ -741,6 +745,55 @@ describe("parent→child ops: sessions.prompt", () => {
       await waitUntil(() => frames.some((f) => f.id === 5));
       expect(frames.find((f) => f.id === 5)).toMatchObject({ ok: false, status: 429 });
       expect(pty.writeSpy).not.toHaveBeenCalled();
+      socket.destroy();
+    });
+
+    it("cancels a delivering auto-resume without typing if human input lands before deliverPrompt (#3985)", async () => {
+      app = await buildApp();
+      await app.ready();
+      app.db
+        .insert(settings)
+        .values({
+          id: 1,
+          data: JSON.stringify({
+            ...DEFAULT_SETTINGS,
+            sessions: { ...DEFAULT_SETTINGS.sessions, autoResumeAfterRateLimit: true },
+          }),
+        })
+        .onConflictDoUpdate({
+          target: settings.id,
+          set: {
+            data: JSON.stringify({
+              ...DEFAULT_SETTINGS,
+              sessions: { ...DEFAULT_SETTINGS.sessions, autoResumeAfterRateLimit: true },
+            }),
+          },
+        })
+        .run();
+      const { childId, pty, socket } = await agentChild();
+      const session = app.pty.get(String(childId))!;
+      pty.writeSpy.mockClear();
+      let reads = 0;
+      const stamped = Date.now() + 10_000;
+      Object.defineProperty(session, "lastGenuineUserInputAt", {
+        configurable: true,
+        get: () => (++reads === 1 ? null : stamped),
+      });
+      const { queue } = messageState(app);
+      const msg = queue.enqueue({
+        source: "system",
+        fromSessionId: null,
+        targetSessionId: childId,
+        text: AUTO_RESUME_PROMPT,
+        ttlMs: 60_000,
+      });
+      if (!msg) throw new Error("expected auto-resume message to be enqueued");
+      await waitUntil(
+        () => queue.get(msg.id)?.status !== "queued" && queue.get(msg.id)?.status !== "delivering",
+      );
+      expect(pty.writeSpy).not.toHaveBeenCalled();
+      expect(queue.get(msg.id)?.status).toBe("cancelled");
+      expect(queue.get(msg.id)?.reason).toBe("auto-resume cancelled");
       socket.destroy();
     });
   });

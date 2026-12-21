@@ -695,6 +695,47 @@ describe("Settings -> Sessions -> Tell the parent when a child finishes or needs
   });
 });
 
+describe("Settings -> Sessions -> Continue a session after a usage limit resets", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/settings" && method === "PATCH") {
+        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+      }
+      return Promise.resolve(jsonResponse(200, {}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is off by default and PATCHes true when toggled on", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+    const row = await screen.findByText("Continue a session after a usage limit resets");
+    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(toggle);
+
+    expect(useDashboardStore.getState().settings.sessions.autoResumeAfterRateLimit).toBe(true);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ sessions: { autoResumeAfterRateLimit: true } }),
+      }),
+    );
+  });
+});
+
 describe("Settings -> Sessions -> Agents ask before irreversible actions", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
