@@ -3,6 +3,7 @@ import { api, ApiError } from "../api/index.js";
 import type { SetupStatus } from "../api/index.js";
 import { Modal } from "./Modal.js";
 import { Presence } from "./Presence.js";
+import { ThemedPortal } from "./ThemedPortal.js";
 
 // Issue #2245 — the badge a session (its tab) and its task card show while the
 // project's setup recipe runs in the session's fresh worktree, and after it.
@@ -42,8 +43,15 @@ export function SetupBadge({
       >
         {LABELS[status]}
       </button>
+      {/* Portal the modal to document.body so a clipped/hidden tab-strip
+          overlay wrapper (e.g. .pane-tab-setup-portal) or dockview's stacking
+          context never hides or traps the open dialog. */}
       <Presence when={open}>
-        <SetupLogModal sessionId={sessionId} status={status} onClose={() => setOpen(false)} />
+        <ThemedPortal>
+          <span onClick={(e) => e.stopPropagation()}>
+            <SetupLogModal sessionId={sessionId} status={status} onClose={() => setOpen(false)} />
+          </span>
+        </ThemedPortal>
       </Presence>
     </>
   );

@@ -6,6 +6,7 @@ import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { PaneTab } from "./PaneTab.js";
 import type { TerminalPaneParams } from "./TerminalPane.js";
 import type { Session } from "./api/index.js";
+import { expectNoNestedInteractive } from "./test/a11y.js";
 
 vi.mock("./panelUtils.js", () => ({
   openTimelinePanel: vi.fn(),
@@ -116,7 +117,7 @@ function renderInHeader(props = makeProps()) {
   return render(
     <div className="dv-tabs-and-actions-container">
       <div className="dv-tabs-container" role="tablist">
-        <div className="dv-tab" role="tab" aria-label="claude code">
+        <div className="dv-tab" role="tab" tabIndex={0} aria-label="claude code">
           <PaneTab {...props} />
         </div>
       </div>
@@ -351,9 +352,11 @@ describe("portaled SetupBadge (#4122)", () => {
     const portal = container.querySelector<HTMLElement>(".pane-tab-setup-portal")!;
     const badgeButton = screen.getByRole("button", { name: "setup failed, view the setup log" });
 
+    const tablist = screen.getByRole("tablist");
     expect(tab).toHaveAttribute("aria-labelledby", leading.id);
+    expectNoNestedInteractive(tablist);
     expect(tab.querySelectorAll("button")).toHaveLength(0);
-    expect(screen.getByRole("tablist").querySelectorAll("button")).toHaveLength(0);
+    expect(tablist.querySelectorAll("button")).toHaveLength(0);
     expect(slot).toHaveTextContent("setup failed");
     expect(portal.closest('[role="tab"], [role="tablist"]')).toBeNull();
     expect(portal).toContainElement(badgeButton);
@@ -362,10 +365,9 @@ describe("portaled SetupBadge (#4122)", () => {
     badgeButton.focus();
     expect(badgeButton).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => {
-      expect(screen.getByRole("dialog")).toBeInTheDocument();
-    });
+    const dialog = await waitFor(() => screen.getByRole("dialog"));
     expect(getSessionSetupLog).toHaveBeenCalledWith(session.id);
+    expect(portal).not.toContainElement(dialog);
 
     // Closing the modal restores focus to the portaled button.
     await userEvent.keyboard("{Escape}");
@@ -374,12 +376,19 @@ describe("portaled SetupBadge (#4122)", () => {
     });
     expect(badgeButton).toHaveFocus();
 
-    // Mouse click also opens the modal.
+    // Mouse click also opens the modal, and it stays outside the portal even
+    // when the badge slot is clipped and hidden.
     await userEvent.click(badgeButton);
-    await waitFor(() => {
-      expect(screen.getByRole("dialog")).toBeInTheDocument();
-    });
+    const reopened = await waitFor(() => screen.getByRole("dialog"));
     expect(getSessionSetupLog).toHaveBeenCalledTimes(2);
+    expect(portal).not.toContainElement(reopened);
+    mockSetupRects(250, 80, 245);
+    act(() => activeChangeHandler?.({ isActive: true }));
+    await waitFor(() => {
+      expect(portal.style.visibility).toBe("hidden");
+      expect(portal.style.pointerEvents).toBe("none");
+    });
+    expect(reopened).toBeVisible();
   });
 
   it("positions over the slot, clamps to .pane-tab-leading, and hides when clipped", async () => {
