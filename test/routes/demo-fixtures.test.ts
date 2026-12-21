@@ -64,11 +64,33 @@ describe("demo fixture routes", () => {
             status: "in_progress",
             workflowChange: '{"sha":"abc","files":[".github/workflows/ci.yml"]}',
           },
+          {
+            title: "CI timeout",
+            status: "reviewing",
+            prNumber: 17,
+            autoReturnCapAnnouncedAt: startedAt,
+            needsHumanReason: "ci-still-red",
+            ciHoldNote: "test-backend",
+            ciFailureKind: "timeout",
+            ciFailureCause: "CI timed out in test-backend, likely a flake",
+            lastReviewedHeadSha: "sha-1",
+          },
+          {
+            title: "CI timeout rerun requested",
+            status: "reviewing",
+            prNumber: 18,
+            autoReturnCapAnnouncedAt: startedAt,
+            needsHumanReason: "ci-still-red",
+            ciFailureKind: "timeout",
+            ciFailureCause: "CI timed out in test-backend, likely a flake",
+            lastReviewedHeadSha: "sha-1",
+            ciManualRerunHeadSha: "sha-1",
+          },
         ],
       },
     });
     expect(res.statusCode).toBe(201);
-    expect(res.json().tasks).toHaveLength(4);
+    expect(res.json().tasks).toHaveLength(6);
 
     // Through the real board route, so derived fields come out too.
     const board = (await app.inject({ method: "GET", url: "/api/tasks" })).json();
@@ -80,6 +102,14 @@ describe("demo fixture routes", () => {
     expect(byTitle["Held"].workflowChange).toBe(
       '{"sha":"abc","files":[".github/workflows/ci.yml"]}',
     );
+    expect(byTitle["CI timeout"]).toMatchObject({
+      needsHumanReason: "ci-still-red",
+      ciFailureKind: "timeout",
+      ciFailureCause: "CI timed out in test-backend, likely a flake",
+      ciRerun: "offered",
+    });
+    expect(new Date(byTitle["CI timeout"].autoReturnCapAnnouncedAt).toISOString()).toBe(startedAt);
+    expect(byTitle["CI timeout rerun requested"].ciRerun).toBe("requested");
     await app.close();
   });
 
