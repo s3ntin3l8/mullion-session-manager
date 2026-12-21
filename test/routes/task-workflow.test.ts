@@ -105,11 +105,11 @@ describe("workflow-change approval routes", () => {
     const diff = (app: TestApp, id: number, sha: string) =>
       GET(app, `/api/tasks/${id}/workflow-diff?sha=${sha}`);
 
-    function commit(wt: string, file: string, body: string): string {
+    function commit(wt: string, file: string, body: string, msg = file): string {
       fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
       fs.writeFileSync(path.join(wt, file), body);
       git(wt, ["add", "-A"]);
-      git(wt, ["commit", "-m", file, "--no-verify"]);
+      git(wt, ["commit", "-m", msg, "--no-verify"]);
       return gitOutput(wt, ["rev-parse", "HEAD"]).trim();
     }
 
@@ -187,9 +187,10 @@ describe("workflow-change approval routes", () => {
 
     it("excludes a workflow change already present on the base branch", async () => {
       const { app, task, wt, held } = await appWithHeldTask();
-      // Main independently carries the exact same workflow file content.
+      // Main independently carries the exact same workflow file content in a distinct commit.
       git(wt, ["checkout", "-q", "main"]);
-      const mainSha = commit(wt, FILE, "name: held\n");
+      const mainSha = commit(wt, FILE, "name: held\n", "main: add ci.yml");
+      expect(mainSha).not.toBe(held);
       git(wt, ["update-ref", "refs/remotes/origin/main", mainSha]);
       git(wt, ["checkout", "-q", "mullion/task-wf"]);
 

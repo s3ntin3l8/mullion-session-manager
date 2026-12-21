@@ -27,6 +27,7 @@ import {
   getUpstreamWorkflowFiles,
 } from "./git-diff.js";
 import {
+  listWorkflowFilesDifferingFromBase,
   workflowChangeStillMatches,
   workflowDiffAt,
   type WorkflowDiff,
@@ -113,6 +114,15 @@ async function listWorkflowFiles(
     if (base === null) return "no-base";
     const stats = await getDiffStats(cwd, base, { fresh: true });
     if (!stats?.workflowFiles) return "host";
+    // Filter out workflow files whose content at HEAD is already identical to
+    // the default branch tip (e.g. cherry-picked or merged independently).
+    let workflowFiles = stats.workflowFiles;
+    if (workflowFiles.length > 0) {
+      const differing = await listWorkflowFilesDifferingFromBase(cwd, base, "HEAD");
+      if (differing === null) return "host";
+      const differingSet = new Set(differing);
+      workflowFiles = workflowFiles.filter((f) => differingSet.has(f));
+    }
     // A failed fetch leaves today's behaviour: the cached ref is not trusted
     // to say the default branch changed workflows, so no rebase is proposed.
     // GitHub's refusal is the new-branch check: a branch already on origin is
@@ -120,12 +130,12 @@ async function listWorkflowFiles(
     // An unanswerable branch check (`null`) proposes nothing, like a failed fetch.
     const upstream =
       fetched &&
-      stats.workflowFiles.length === 0 &&
+      workflowFiles.length === 0 &&
       (!branch || (await branchExistsOnOrigin(cwd, branch)) === false)
         ? await getUpstreamWorkflowFiles(cwd, base)
         : null;
     return {
-      files: stats.workflowFiles,
+      files: workflowFiles,
       upstream: upstream === null ? null : { base, files: upstream },
     };
   }
