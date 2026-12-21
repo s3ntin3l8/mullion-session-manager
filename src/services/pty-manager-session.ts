@@ -785,7 +785,7 @@ export class SessionRuntime {
   // automated terminal-protocol replies routed through the same browser->pty
   // channel — see USER_INPUT_ECHO_MS's docstring). Used by toInfo()'s timing
   // fall-through to tell keystroke echo apart from autonomous output.
-  protected lastUserInputAt: number | null = null;
+  lastUserInputAt: number | null = null;
   // B9 — WS->PTY backpressure. Bytes written to ptyProcess.write() within
   // the current WRITE_BACKPRESSURE_WINDOW_MS window; reset to 0 whenever a
   // write() call lands outside that window. See write()'s own doc comment

@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { crossProjectAllowed, messageAllowed } from "../services/cross-project.js";
+import { humanTypedRecently } from "../services/human-typing.js";
 import {
   SessionMessageQueue,
   frameMessage,
@@ -577,6 +578,10 @@ export function messageState(app: FastifyInstance): MessageState {
           return { state: "refuse", reason: "the sender is no longer active" };
         }
       }
+      // A human's queued prompt waits out their own typing in that terminal (#3978).
+      if (message.source === "human" && humanTypedRecently(app, String(message.targetSessionId))) {
+        return { state: "wait" };
+      }
       const refusal = await refuseIfBlockedOrGone(app, String(message.targetSessionId), {
         refuseBusy: true,
       });
@@ -612,6 +617,11 @@ export function messageState(app: FastifyInstance): MessageState {
         submit: true,
         notRunning: NOT_LOCAL_MESSAGE,
         check: async (stage) => {
+          // The human may have started typing since the queue's own check; nothing is
+          // typed yet at this stage, so it is a plain retry.
+          if (stage === "before" && message.source === "human" && humanTypedRecently(app, id)) {
+            return { status: 409, error: "agent_busy: the human is typing in this terminal" };
+          }
           const refusal = await refuseIfBlockedOrGone(
             app,
             id,

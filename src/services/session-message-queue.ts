@@ -175,6 +175,18 @@ export class SessionMessageQueue {
     return row ? toMessage(row) : undefined;
   }
 
+  /** Every message for a target still on record, oldest first: the waiting ones and the
+   * finished ones not yet pruned (any source). */
+  listFor(targetSessionId: number): QueuedMessage[] {
+    return this.db
+      .select()
+      .from(sessionMessages)
+      .where(eq(sessionMessages.targetSessionId, targetSessionId))
+      .orderBy(asc(sessionMessages.createdAt), asc(sql`rowid`))
+      .all()
+      .map(toMessage);
+  }
+
   queuedFor(targetSessionId: number): QueuedMessage[] {
     return this.db
       .select()
@@ -437,7 +449,8 @@ export function provenanceLabel(projectName: string): string {
 }
 
 /**
- * The text typed into the target: a provenance header, the body with EVERY line quoted
+ * The text typed into the target. A human's own message is typed as written, with no
+ * frame (it is not another session speaking). Every other source gets: a provenance header, the body with EVERY line quoted
  * (`> `), and an end line naming the sender. Quoting is what keeps a body from forging a
  * second "Message from session ..." header or an end line: whatever it contains, only
  * these lines start without the quote. Line breaks of every kind are normalised before
@@ -446,16 +459,12 @@ export function provenanceLabel(projectName: string): string {
 export function frameMessage(
   message: Pick<QueuedMessage, "source" | "fromSessionId" | "fromLabel" | "text">,
 ): string {
+  if (message.source === "human") return sanitizePromptText(message.text);
   const body = sanitizePromptText(message.text)
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
-  const who =
-    message.fromSessionId === null
-      ? message.source === "human"
-        ? "the user"
-        : "Mullion"
-      : `session ${message.fromSessionId}`;
+  const who = message.fromSessionId === null ? "Mullion" : `session ${message.fromSessionId}`;
   const from = `${who}${message.fromLabel ? ` (${message.fromLabel})` : ""}`;
   return `Message from ${from}:\n${body}\n(end of message from ${who})`;
 }
