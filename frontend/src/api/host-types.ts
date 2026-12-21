@@ -138,6 +138,8 @@ export interface Host {
   // only); "burst" hosts stay out of automatic placement. Required for the
   // same reason as `drained`: the column is notNull with a default.
   role: HostRole;
+  // Issue #4016 — cap on Task Master workers on this host; null/absent = no limit.
+  maxConcurrentTasks?: number | null;
 }
 
 // Issue #1726 / roadmap 8.12 — the placement PREVIEW: "where would a new

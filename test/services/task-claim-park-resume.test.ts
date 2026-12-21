@@ -206,6 +206,40 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(row.suggestionsSeedPrompt).toBe(seed);
   });
 
+  // Issue #4016 — re-entering in_progress takes a host slot again, so the
+  // round must record the host (a NULL would run uncounted against its cap).
+  it("an auto-return round holds a host slot, and a rolled-back one gives it up", async () => {
+    const ctx = await setup("auto-return-slot");
+    expect(ctx.load().workerHostId).toBeNull();
+    expect(
+      (
+        await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
+          reason: "review",
+          seedPrompt: "REVIEW FEEDBACK: fix it",
+        })
+      ).ok,
+    ).toBe(true);
+    expect(ctx.load()).toMatchObject({ status: "in_progress", workerHostId: "local" });
+
+    // A round whose re-seed fails rolls back to reviewing, which holds no slot.
+    ctx.app.db
+      .update(tasks)
+      .set({ status: "reviewing", workerHostId: null, autoReturnRounds: 0 })
+      .where(eq(tasks.id, ctx.id))
+      .run();
+    // No worktree on the row handed in: the re-seed has nowhere to spawn.
+    const noWorktree = { ...ctx.load(), worktreePath: null };
+    expect(
+      (
+        await autoReturnTask(ctx.app, noWorktree, ctx.project, {
+          reason: "review",
+          seedPrompt: "REVIEW FEEDBACK: again",
+        })
+      ).ok,
+    ).toBe(false);
+    expect(ctx.load()).toMatchObject({ status: "reviewing", workerHostId: null });
+  });
+
   it("a park during a review-feedback round resumes with that round's findings", async () => {
     const ctx = await setup("park-review");
     const seed = "REVIEW FEEDBACK: fix the null check";

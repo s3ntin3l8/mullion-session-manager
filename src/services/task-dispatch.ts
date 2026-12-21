@@ -223,6 +223,14 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       // not this task's fault, and no room left either way.
       return;
     }
+    if (outcome.reason === "host-cap") {
+      // Issue #4016 — the task's host is at its per-host worker limit. Unlike
+      // the global cap this does NOT end the sweep: `continue`, so one full
+      // host never blocks a later task that fits another host. It is a
+      // capacity wait — no backoff and no give-up clock (the hold cleared
+      // `dispatchFailingSince`), and it applies to a queued retry too.
+      continue;
+    }
     if (outcome.reason === "codex-trust-held") {
       // Issue #3341 — waiting for local Codex `/hooks` trust. `continue`,
       // never `return`: it holds no slot and must not delay a later task.

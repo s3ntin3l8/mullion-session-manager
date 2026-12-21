@@ -241,13 +241,27 @@ export async function decideRetryHost(
   }
 
   // (2) Another eligible host that satisfies the requirement.
-  const candidate = await findReplacementHost(app, {
+  let candidate = await findReplacementHost(app, {
     project,
     requirement,
     requiredAgent: opts.requiredAgent,
     originalHostId,
     launchNeeds,
   });
+  // Issue #4016 — a replacement with a free worker slot beats one that is full
+  // (callers pass `respectTaskSlots` for exactly that). When EVERY otherwise
+  // eligible replacement is full, fall back to the unscreened choice: the
+  // reservation then holds the retry there as a capacity wait, which never
+  // counts toward the 6h give-up, instead of ending it as an ordinary wait.
+  if (candidate === null && launchNeeds.respectTaskSlots === true) {
+    candidate = await findReplacementHost(app, {
+      project,
+      requirement,
+      requiredAgent: opts.requiredAgent,
+      originalHostId,
+      launchNeeds: { ...launchNeeds, respectTaskSlots: false },
+    });
+  }
 
   const origin = await branchOnOrigin(app, project, task.branchName ?? "");
   // Issue #3232 — the give-up exemption is a STANDING fact about the wait,

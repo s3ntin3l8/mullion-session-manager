@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { TASK_STATUSES, type TaskStatus } from "../db/schema.js";
+import { and, eq, isNotNull, ne } from "drizzle-orm";
+import { TASK_STATUSES, tasks, type TaskStatus } from "../db/schema.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
 export { TASK_STATUSES, type TaskStatus };
@@ -126,6 +127,24 @@ export function recordTaskTransition(
     { taskId: params.taskId, from: params.from, to: params.to, via: params.via, ...params.context },
     "task transition",
   );
+  // Issue #4016 — leaving `in_progress` frees the host slot the task held
+  // (`tasks.workerHostId`). Guarded on the row NOT being in_progress again, so a
+  // transition recorded late can never wipe the slot of a newer spell. The
+  // per-host count only reads in_progress rows, so a row that leaves by a path
+  // that skips this call still frees its slot; this keeps the column honest.
+  if (params.from === "in_progress" && params.to !== "in_progress") {
+    app.db
+      .update(tasks)
+      .set({ workerHostId: null })
+      .where(
+        and(
+          eq(tasks.id, params.taskId),
+          ne(tasks.status, "in_progress"),
+          isNotNull(tasks.workerHostId),
+        ),
+      )
+      .run();
+  }
   broadcastTaskEvent({
     taskId: params.taskId,
     projectId: params.projectId,

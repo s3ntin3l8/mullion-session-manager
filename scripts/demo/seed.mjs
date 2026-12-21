@@ -586,9 +586,21 @@ export async function seedDemo({
   // session, worktree or task placement ever targets it. Against the merge
   // base's app (visual-kit's base render) the route may not exist yet; a 404
   // there only means a single-host demo.
-  await api("/api/demo/fixtures/hosts", { method: "POST", body: "{}" }).catch((err) => {
-    if (!String(err).includes("-> 404")) throw err;
-  });
+  const fixtureHost = await api("/api/demo/fixtures/hosts", { method: "POST", body: "{}" }).catch(
+    (err) => {
+      if (!String(err).includes("-> 404")) throw err;
+      return null;
+    },
+  );
+  // Issue #4016 — give "mac-mini" a per-host task worker cap, so the
+  // settings-hosts scene shows one host with a limit and one ("This machine")
+  // without. Best effort: the merge base's app has no such field and refuses it.
+  if (fixtureHost?.host?.id) {
+    await api(`/api/hosts/${encodeURIComponent(fixtureHost.host.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ maxConcurrentTasks: 2 }),
+    }).catch(() => {});
+  }
 
   // Task Master board. Backlog/ready tasks are plain REST creates. Every
   // other status is a real lifecycle transition that spins up a worker

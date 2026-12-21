@@ -50,6 +50,8 @@ export const hostsApi = {
       name: string;
       drained: boolean;
       role: HostEditableRole;
+      // Issue #4016 — per-host Task Master worker cap; null = no limit.
+      maxConcurrentTasks: number | null;
     }>,
   ) =>
     request<Host>(`/api/hosts/${encodeURIComponent(id)}`, {
