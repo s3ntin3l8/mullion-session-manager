@@ -25,3 +25,10 @@ export function formatRelativeUntil(epochMs: number): string {
   if (deltaHour < 24) return `in ${deltaHour}h`;
   return `in ${Math.round(deltaHour / 24)}d`;
 }
+
+// Local wall-clock HH:MM for an absolute deadline (e.g. a scheduled
+// automatic retry). Kept here so absolute formatters have one shared home.
+export function formatClockTime(epochMs: number): string {
+  const d = new Date(epochMs);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}

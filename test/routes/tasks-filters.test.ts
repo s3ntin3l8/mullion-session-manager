@@ -7,6 +7,7 @@ import {
   createTaskProject,
 } from "../helpers/tasks-routes-harness.js";
 import { tasks, sessions } from "../../src/db/schema.js";
+import { INCONCLUSIVE_REVIEW_REARM_GRACE_MS } from "../../src/services/task-late-findings.js";
 import { GET, PATCH, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
@@ -418,5 +419,43 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         expect(res.json()).toMatchObject({ prTitleFallback: c.want });
       });
     }
+  });
+
+  describe("inconclusiveRetryAt", () => {
+    it("returns lastReviewVerdictAt + grace for a first inconclusive run and null for an approved task", async () => {
+      const app = await buildTestApp();
+      const projectId = await createTaskProject(app, "/tmp/inconclusive-retry", "inc-retry-p");
+      const verdictAt = new Date("2026-12-21T01:00:00.000Z");
+      const inconclusive = insertTask(app, {
+        projectId,
+        title: "inconclusive run",
+        status: "reviewing",
+        reviewRunId: "run_inc",
+        reviewRunIngestedId: "run_inc",
+        lastReviewVerdict: "inconclusive",
+        lastReviewVerdictAt: verdictAt,
+        inconclusiveReviewRearmCount: 0,
+        autoReturnRounds: 0,
+      });
+      const approved = insertTask(app, {
+        projectId,
+        title: "approved run",
+        status: "reviewing",
+        reviewRunId: "run_ok",
+        reviewRunIngestedId: "run_ok",
+        lastReviewVerdict: "clean",
+        lastReviewVerdictAt: verdictAt,
+      });
+
+      const list = (await GET(app, "/api/tasks")).json() as Array<{
+        id: number;
+        inconclusiveRetryAt: string | null;
+      }>;
+      const expected = new Date(
+        verdictAt.getTime() + INCONCLUSIVE_REVIEW_REARM_GRACE_MS,
+      ).toISOString();
+      expect(list.find((t) => t.id === inconclusive.id)?.inconclusiveRetryAt).toBe(expected);
+      expect(list.find((t) => t.id === approved.id)?.inconclusiveRetryAt).toBeNull();
+    });
   });
 });
