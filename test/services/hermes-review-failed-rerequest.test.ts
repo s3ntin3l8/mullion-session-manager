@@ -163,4 +163,59 @@ describe("re-requesting a review after a failed run", () => {
     await requestHermesReview(app, head);
     await expect(requestHermesReview(app, head)).rejects.toBeInstanceOf(ReviewCooldownError);
   });
+
+  it("closes the failed run's open marker once the new run has its own", async () => {
+    dispatch = async (init) =>
+      (init.headers as Record<string, string>)["Idempotency-Key"].includes("#run_first")
+        ? accepted("run_again")
+        : accepted("run_first");
+    runStatus = "failed";
+    const withMarker = { ...PR, markerWriteToken: "app-token" };
+    await requestHermesReview(app, withMarker); // writes marker 4242 for run_first
+    const inner = fetchMock.getMockImplementation() as (
+      url: string,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      String(url).endsWith("/check-runs/4242") && init?.method === "PATCH"
+        ? Promise.resolve(new Response("{}", { status: 200 }))
+        : inner(url, init),
+    );
+    const again = await requestHermesReview(app, withMarker);
+    expect(again.runId).toBe("run_again");
+    const patches = fetchMock.mock.calls.filter(
+      ([u, i]) => String(u).endsWith("/check-runs/4242") && i?.method === "PATCH",
+    );
+    expect(patches).toHaveLength(1);
+    expect(JSON.parse(patches[0][1].body as string)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+  });
+
+  it("keys a retry after a completed run under that run, so the base key's body cannot conflict", async () => {
+    applySettingsPatch(app, {
+      reviewRelay: {
+        ...DEFAULT_SETTINGS.reviewRelay,
+        provider: "hermes",
+        apiUrl: API,
+        model: "hermes-agent",
+        promptRepo: "acme/.github",
+        promptPath: "review.md",
+        cooldownMinutes: 0,
+      },
+    });
+    dispatch = async (init) =>
+      (init.headers as Record<string, string>)["Idempotency-Key"].includes("#run_first")
+        ? accepted("run_again")
+        : accepted("run_first");
+    runStatus = "completed";
+    await requestHermesReview(app, PR);
+    const again = await requestHermesReview(app, PR);
+    expect(again.runId).toBe("run_again");
+    expect(keys()).toEqual([
+      "hermes-review:acme/widgets#7@..abc1234",
+      "hermes-review:acme/widgets#7@..abc1234#run_first",
+    ]);
+  });
 });
