@@ -12,6 +12,9 @@ export type DispatchTaskOutcome =
       reason:
         | "not-queued"
         | "cap"
+        // Issue #4016 — the chosen host is at its per-host worker limit; the
+        // task stays `claimed` with a capacity wait on it (`hostId`, `limit`).
+        | "host-cap"
         | "worktree-failed"
         | "spawn-failed"
         | "placement-refused"
@@ -25,8 +28,10 @@ export type DispatchTaskOutcome =
         // stays `claimed` until the user approves Mullion's hooks in codex.
         | "codex-trust-held";
       detail?: string;
-      /** Only set for "cap" — the concurrency limit that was hit. */
+      /** Only set for "cap" and "host-cap" — the concurrency limit that was hit. */
       limit?: number;
+      /** Only set for "host-cap" — the host that is full. */
+      hostId?: string;
     };
 
 // Issue #2569 — what every Task Master worker launch needs of its host: a
@@ -35,4 +40,7 @@ export type DispatchTaskOutcome =
 export const TASK_LAUNCH_NEEDS = {
   requiredOperations: ["sessions", "git-worktrees"],
   requiredLaunchOptions: ["initialPrompt", "taskId"],
+  // Issue #4016 — a task worker counts against its host's worker cap, so
+  // placement steers around a full host. (Manual sessions pass no such flag.)
+  respectTaskSlots: true,
 } as const;

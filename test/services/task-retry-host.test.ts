@@ -453,6 +453,108 @@ describe("decideRetryHost — where a retry runs (#3194)", () => {
     }
   });
 
+  // Issue #4016 — a replacement with a free worker slot beats a full one, and
+  // when every replacement is full the retry still lands on one (the
+  // reservation then holds it as a capacity wait).
+  describe("per-host task slots (#4016)", () => {
+    async function setupTwoReplacements(name: string, fullHosts: "one" | "both") {
+      const { app, mac, linux, project, task } = await setup(name, {
+        origin: "yes",
+        originalOnline: false,
+      });
+      const other = await addHost(app, `${name}-linux2`, "linux");
+      app.db
+        .update(projects)
+        .set({
+          hostCwds: JSON.stringify({ [mac]: MAC_CWD, [linux]: LINUX_CWD, [other]: LINUX_CWD }),
+        })
+        .where(eq(projects.id, project.id))
+        .run();
+      const fill = (hostId: string) => {
+        app.db.update(hosts).set({ maxConcurrentTasks: 1 }).where(eq(hosts.id, hostId)).run();
+        app.db
+          .insert(tasks)
+          .values({
+            projectId: project.id,
+            title: "occupies a slot",
+            status: "in_progress",
+            workerHostId: hostId,
+          })
+          .run();
+      };
+      fill(linux);
+      if (fullHosts === "both") fill(other);
+      const fresh = app.db.select().from(projects).where(eq(projects.id, project.id)).get()!;
+      return { app, mac, linux, other, project: fresh, task };
+    }
+
+    it("re-places onto the replacement that has a free slot, not the full one", async () => {
+      const { app, mac, other, project, task } = await setupTwoReplacements("slots-free", "one");
+      try {
+        const decision = await decideRetryHost(app, {
+          task,
+          project,
+          requirement: null,
+          requiredAgent: ["claude"],
+          originalHostId: mac,
+          launchNeeds: { respectTaskSlots: true },
+        });
+        expect(decision.kind).toBe("replace");
+        expect(decision.kind === "replace" && decision.hostId).toBe(other);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("still re-places onto a full replacement when every replacement is full", async () => {
+      const { app, mac, linux, other, project, task } = await setupTwoReplacements(
+        "slots-full",
+        "both",
+      );
+      try {
+        const decision = await decideRetryHost(app, {
+          task,
+          project,
+          requirement: null,
+          requiredAgent: ["claude"],
+          originalHostId: mac,
+          launchNeeds: { respectTaskSlots: true },
+        });
+        expect(decision.kind).toBe("replace");
+        expect([linux, other]).toContain(decision.kind === "replace" ? decision.hostId : "");
+      } finally {
+        await app.close();
+      }
+    });
+
+    it("resumes on the original host even when it is at its task limit", async () => {
+      const { app, mac, project, task } = await setup("slots-original", { origin: "yes" });
+      try {
+        app.db.update(hosts).set({ maxConcurrentTasks: 1 }).where(eq(hosts.id, mac)).run();
+        app.db
+          .insert(tasks)
+          .values({
+            projectId: project.id,
+            title: "occupies a slot",
+            status: "in_progress",
+            workerHostId: mac,
+          })
+          .run();
+        const decision = await decideRetryHost(app, {
+          task,
+          project,
+          requirement: null,
+          requiredAgent: ["claude"],
+          originalHostId: mac,
+          launchNeeds: { respectTaskSlots: true },
+        });
+        expect(decision).toEqual({ kind: "resume", hostId: mac });
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
   it("branchOnOrigin cannot confirm an empty branch name", async () => {
     const { app, project } = await setup("host-empty-branch", { origin: "yes" });
     try {

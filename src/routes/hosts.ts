@@ -64,6 +64,8 @@ interface UpdateHostBody {
   drained?: boolean;
   // Issue #2239 — worker | burst. "main" is the primary's, fixed.
   role?: HostEditableRole;
+  // Issue #4016 — cap on Task Master workers on this host; null = no limit.
+  maxConcurrentTasks?: number | null;
 }
 
 // Issue #3619 — the answer to a PATCH whose only field is the removed address.
@@ -73,7 +75,8 @@ export const HOST_ADDRESS_REMOVED =
 
 // The answer to a PATCH left with nothing to set: an unknown field (a typo for
 // `drained`, say) is stripped by the schema before the handler sees it.
-export const HOST_NOTHING_TO_UPDATE = "nothing to update: send name, drained or role";
+export const HOST_NOTHING_TO_UPDATE =
+  "nothing to update: send name, drained, role or maxConcurrentTasks";
 
 // Issue #3617 — the answer to a PATCH that still sends a per-host token.
 export const PER_HOST_TOKEN_REMOVED =
@@ -100,6 +103,10 @@ const updateHostSchema = {
       // Issue #2239 — "main" is deliberately not settable: there is one
       // primary, and it is `local`.
       role: { type: "string", enum: [...HOST_EDITABLE_ROLES] },
+      // Issue #4016 — a per-host cap on Task Master workers (>= 1), or null
+      // for "no limit". Declared untyped on purpose: Fastify's ajv coerces
+      // typed scalars ("2" -> 2, true -> 1), so the handler checks the raw value.
+      maxConcurrentTasks: {},
     },
   },
 };
@@ -302,6 +309,14 @@ export async function hostsRoute(app: FastifyInstance) {
       if (request.body.token !== undefined) {
         return reply.badRequest(PER_HOST_TOKEN_REMOVED);
       }
+      const cap: unknown = request.body.maxConcurrentTasks;
+      if (
+        cap !== undefined &&
+        cap !== null &&
+        !(typeof cap === "number" && Number.isInteger(cap) && cap >= 1)
+      ) {
+        return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
+      }
       // Issue #3619 — drop the removed address; with nothing left to set the
       // update would otherwise fail inside drizzle (`No values to set`, a 500).
       // Name the address only when the body really carried one.
@@ -320,7 +335,8 @@ export async function hostsRoute(app: FastifyInstance) {
       // renaming the primary is exactly the edit this host refuses.
       if (id === LOCAL_HOST_ID) {
         const keys = Object.keys(body);
-        if (keys.length !== 1 || keys[0] !== "drained") {
+        // Issue #4016 — the primary can also be capped like any other host.
+        if (keys.some((key) => key !== "drained" && key !== "maxConcurrentTasks")) {
           return reply.badRequest("the local host cannot be edited");
         }
       }

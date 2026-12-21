@@ -299,3 +299,43 @@ describe("TaskActions Send back on an approved task", () => {
     expect(await screen.findByText(/auto-rebase is running/)).toBeInTheDocument();
   });
 });
+
+describe("TaskActions on an approved task whose merge is pending", () => {
+  const pendingTask = makeTask({
+    id: 22,
+    status: "done",
+    prNumber: 4114,
+    prUrl: "https://github.com/o/r/pull/4114",
+    mergedAt: null,
+    mergeRequestedAt: "2026-12-01T10:00:00.000Z",
+    mergeError: null,
+  });
+
+  it("groups every button in one row under one status block with a single hint", () => {
+    render(<TaskActions task={pendingTask} />);
+    const retry = screen.getByRole("button", { name: "Retry merge" });
+    const sendBack = screen.getByRole("button", { name: "Send back" });
+    const archive = screen.getByRole("button", { name: "Archive" });
+    const row = retry.parentElement as HTMLElement;
+    expect(row).toHaveClass("task-detail-actions");
+    expect(sendBack.parentElement).toBe(row);
+    expect(archive.parentElement).toBe(row);
+
+    // One message for one situation, in a block that holds no button.
+    const status = row.querySelector(".task-detail-actions-status") as HTMLElement;
+    expect(status.querySelector("button")).toBeNull();
+    expect(row.querySelectorAll(".task-detail-hint")).toHaveLength(1);
+    expect(status).toHaveTextContent("PR open — needs merge.");
+    expect(status).toHaveTextContent("Merge pending — landing once the branch is up to date");
+    expect(screen.getByRole("link", { name: "PR #4114" })).toBeInTheDocument();
+    // The status block comes before the buttons.
+    expect(status.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows a recorded merge error once, as an error below the hint", () => {
+    render(<TaskActions task={{ ...pendingTask, mergeError: "PR is blocked" }} />);
+    expect(screen.getAllByText(/PR is blocked/)).toHaveLength(1);
+    expect(screen.getByText("PR is blocked")).toHaveClass("task-detail-error");
+    expect(screen.queryByText(/Merge pending/)).not.toBeInTheDocument();
+  });
+});

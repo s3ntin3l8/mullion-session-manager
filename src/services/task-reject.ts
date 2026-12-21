@@ -16,6 +16,7 @@
 // with no agent attached. The spawn-or-not mechanics are shared with that
 // auto-return via reseedTaskIfSessionExited (task-reseed.ts), so the paths
 // can't drift apart.
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { sessions, tasks as tasksTable } from "../db/schema.js";
@@ -114,6 +115,12 @@ export async function beginRejectSpell(
     task.id,
     {
       status: "in_progress",
+      // Issue #4016 — re-entering in_progress takes a host slot again.
+      workerHostId: resolveTaskWorkerHost(
+        app,
+        task,
+        project ? { hostId: project.hostId } : undefined,
+      ),
       failureReason: feedback,
       // Same reasoning as dispatchQueuedRetry's own reservation (task-claim.ts):
       // this is a bounded continuation of already-approved scope, not a

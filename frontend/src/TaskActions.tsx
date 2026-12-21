@@ -614,38 +614,71 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
     );
   }
 
+  // One situation, one message: the "needs merge" line carries the reason (or,
+  // for a request the sweep is working, what it is waiting for) and the PR link.
+  // A recorded mergeError is shown once below, as the error it is.
+  const awaitingReason = task.mergeError
+    ? null
+    : pending
+      ? "Merge pending — landing once the branch is up to date and checks are green"
+      : awaitingMergeReason(task, mergeOnApprove);
+  const hasStatus =
+    merged ||
+    awaiting ||
+    (task.releaseRequestedAt !== null && !task.releaseError) ||
+    disabledHint !== null;
+
   return (
     <div className="task-detail-actions">
-      {merged && (
-        <span className="task-detail-hint">
-          <strong>PR merged.</strong>{" "}
-          {task.prUrl && (
-            <a href={task.prUrl} target="_blank" rel="noreferrer">
-              PR #{task.prNumber}
-            </a>
+      {/* The hints and status text are one block above the buttons, which share
+          a single wrapping row below it. */}
+      {hasStatus && (
+        <div className="task-detail-actions-status">
+          {merged && (
+            <span className="task-detail-hint">
+              <strong>PR merged.</strong>{" "}
+              {task.prUrl && (
+                <a href={task.prUrl} target="_blank" rel="noreferrer">
+                  PR #{task.prNumber}
+                </a>
+              )}
+            </span>
           )}
-        </span>
-      )}
-      {awaiting && unconfirmed && (
-        <span className="task-detail-hint task-detail-awaiting-merge">
-          <strong>Merge status could not be confirmed.</strong> GitHub did not answer in time, so
-          the PR may already be merged — checking again shortly.{" "}
-          {task.prUrl && (
-            <a href={task.prUrl} target="_blank" rel="noreferrer">
-              PR #{task.prNumber}
-            </a>
+          {awaiting && unconfirmed && (
+            <span className="task-detail-hint task-detail-awaiting-merge">
+              <strong>Merge status could not be confirmed.</strong> GitHub did not answer in time,
+              so the PR may already be merged — checking again shortly.{" "}
+              {task.prUrl && (
+                <a href={task.prUrl} target="_blank" rel="noreferrer">
+                  PR #{task.prNumber}
+                </a>
+              )}
+            </span>
           )}
-        </span>
-      )}
-      {awaiting && !unconfirmed && (
-        <span className="task-detail-hint task-detail-awaiting-merge">
-          <strong>PR open — needs merge.</strong> {awaitingMergeReason(task, mergeOnApprove)}.{" "}
-          {task.prUrl && (
-            <a href={task.prUrl} target="_blank" rel="noreferrer">
-              PR #{task.prNumber}
-            </a>
+          {awaiting && !unconfirmed && (
+            <span className="task-detail-hint task-detail-awaiting-merge">
+              <strong>PR open — needs merge.</strong>
+              {awaitingReason !== null && <> {awaitingReason}.</>}{" "}
+              {task.prUrl && (
+                <a href={task.prUrl} target="_blank" rel="noreferrer">
+                  PR #{task.prNumber}
+                </a>
+              )}
+            </span>
           )}
-        </span>
+          {/* #744 — releaseRequestedAt is only ever set AFTER this task's own PR
+              has merged (task-reconciler.ts's attemptMerge, case "clean"), so it
+              and mergeRequestedAt/mergeError are never both "pending" at once
+              for the same task — no button here, the autorelease sweep is
+              project-wide and unattended, same as this project's autoTagRelease
+              toggle implies. */}
+          {task.releaseRequestedAt !== null && !task.releaseError && (
+            <span className="task-detail-hint">
+              Release pending — batching with any other recently landed tasks before merging.
+            </span>
+          )}
+          {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
+        </div>
       )}
       {!merged && (
         <button
@@ -696,29 +729,13 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
           Merge anyway
         </button>
       )}
-      {pending && !task.mergeError && !merged && (
-        <span className="task-detail-hint">
-          Merge pending — landing once the branch is up to date and checks are green.
-        </span>
-      )}
+      {/* The trailing button joins the row; the errors take the lines below it. */}
+      {trailing}
       {task.mergeError && !merged && !unconfirmed && (
         <span className="task-detail-error">{task.mergeError}</span>
       )}
-      {/* #744 — releaseRequestedAt is only ever set AFTER this task's own PR
-          has merged (task-reconciler.ts's attemptMerge, case "clean"), so it
-          and mergeRequestedAt/mergeError above are never both "pending" at
-          once for the same task — no button here, the autorelease sweep is
-          project-wide and unattended, same as this project's autoTagRelease
-          toggle implies. */}
-      {task.releaseRequestedAt !== null && !task.releaseError && (
-        <span className="task-detail-hint">
-          Release pending — batching with any other recently landed tasks before merging.
-        </span>
-      )}
       {task.releaseError && <span className="task-detail-error">{task.releaseError}</span>}
-      {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
       {error && <span className="task-detail-error">{error}</span>}
-      {trailing}
     </div>
   );
 }
