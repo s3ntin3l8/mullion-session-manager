@@ -35,6 +35,7 @@ import {
 } from "../services/task-model-patch.js";
 import { stopHermesRunQuietly } from "../services/hermes-task-review.js";
 import { resolveMaxAutoReturnRounds } from "../services/task-reconciler.js";
+import { inconclusiveRetryDueAt } from "../services/task-late-findings.js";
 import { taskConfigEditRefusal } from "../services/task-config-edit.js";
 import {
   deleteTaskBranch,
@@ -247,30 +248,46 @@ function withAutoReturnCapped<
     ciFailureKind: string | null;
     ciManualRerunHeadSha: string | null;
     lastReviewedHeadSha: string | null;
+    lastReviewVerdict: string | null;
+    lastReviewVerdictAt: Date | null;
+    reviewSessionId: number | null;
+    reviewFindingsIngestedSessionId: number | null;
+    reviewRunId: string | null;
+    reviewRunIngestedId: string | null;
+    autoReturnCapAnnouncedAt: Date | null;
+    inconclusiveReviewRearmCount: number;
   },
 >(
   row: T,
-  installCap: number,
+  taskMaster: { enabled: boolean; maxAutoReturnRounds: number },
 ): Omit<
   T,
   | "projectMaxAutoReturnRounds"
   | "reviewPostPending"
   | "ciManualRerunHeadSha"
   | "lastReviewedHeadSha"
+  | "lastReviewVerdictAt"
+  | "inconclusiveReviewRearmCount"
 > & {
   /** The parked red check was a timeout or infrastructure failure and the one re-run is unspent / spent. */
   ciRerun: "offered" | "requested" | null;
   autoReturnCapped: boolean;
   /** "Merge anyway" is offered: only named non-required checks hold the merge. */
   mergeOverridable: boolean;
+  /** ISO timestamp when an inconclusive review will be re-armed automatically, or null. */
+  inconclusiveRetryAt: string | null;
 } & ReturnType<typeof mergeHuman.reviewPostFlags> {
   const {
     projectMaxAutoReturnRounds,
     reviewPostPending,
     ciManualRerunHeadSha,
     lastReviewedHeadSha,
+    lastReviewVerdictAt: _lastReviewVerdictAt,
+    inconclusiveReviewRearmCount: _inconclusiveReviewRearmCount,
     ...rest
   } = row;
+  const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
+  const retryDueAt = inconclusiveRetryDueAt(row, project, taskMaster);
   return {
     ...rest,
     ciRerun:
@@ -282,8 +299,8 @@ function withAutoReturnCapped<
     ...mergeHuman.reviewPostFlags(reviewPostPending),
     mergeOverridable: isMergeOverridable(row),
     autoReturnCapped:
-      row.autoReturnRounds >=
-      resolveMaxAutoReturnRounds({ maxAutoReturnRounds: projectMaxAutoReturnRounds }, installCap),
+      row.autoReturnRounds >= resolveMaxAutoReturnRounds(project, taskMaster.maxAutoReturnRounds),
+    inconclusiveRetryAt: retryDueAt ? retryDueAt.toISOString() : null,
   };
 }
 
@@ -317,13 +334,12 @@ export async function tasksRoute(app: FastifyInstance) {
         archived: request.query.archived,
       });
       const taskMaster = resolveTaskMasterConfig(app);
-      const installCap = taskMaster.maxAutoReturnRounds;
       const taskMasterEnabled = taskMaster.enabled;
       return rows.map((row) =>
         withBlockedState(
           withApprovalState(
             app,
-            withAutoReturnCapped(withTaskDerived(app, row), installCap),
+            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
             taskMasterEnabled,
           ),
         ),
@@ -343,7 +359,7 @@ export async function tasksRoute(app: FastifyInstance) {
       ? withBlockedState(
           withApprovalState(
             app,
-            withAutoReturnCapped(withTaskDerived(app, row), taskMaster.maxAutoReturnRounds),
+            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
             taskMaster.enabled,
           ),
         )

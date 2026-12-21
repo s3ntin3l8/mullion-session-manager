@@ -112,3 +112,50 @@ it("shows the diverged head hold on the reviewing card", () => {
   );
   expect(screen.queryByText("Waiting for the review to start")).toBeNull();
 });
+
+describe("automatic retry notice for a first inconclusive review", () => {
+  it("renders 'retrying automatically at' for a future inconclusiveRetryAt", () => {
+    const future = new Date(Date.now() + 30 * 60_000).toISOString();
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        lastReviewVerdict: "inconclusive",
+        inconclusiveRetryAt: future,
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const notice = screen.getByTestId("inconclusive-retry-notice");
+    expect(notice).toHaveTextContent(/No verdict — retrying automatically at \d{2}:\d{2}/);
+    expect(notice).not.toHaveClass("task-card-review-round-capped");
+  });
+
+  it("renders 'shortly' for a past inconclusiveRetryAt", () => {
+    const past = new Date(Date.now() - 5 * 60_000).toISOString();
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        lastReviewVerdict: "inconclusive",
+        inconclusiveRetryAt: past,
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.getByTestId("inconclusive-retry-notice")).toHaveTextContent(
+      "No verdict — retrying automatically shortly",
+    );
+  });
+
+  it("renders neither when inconclusiveRetryAt is null", () => {
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        lastReviewVerdict: "inconclusive",
+        inconclusiveRetryAt: null,
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.queryByTestId("inconclusive-retry-notice")).toBeNull();
+  });
+});

@@ -12,6 +12,7 @@ import { BlockedIcon, BotIcon, ClockIcon, GitHubIcon, WarningTriangleIcon } from
 import { formatRelativeAge } from "../relativeTime.js";
 import {
   approvalStateText,
+  inconclusiveRetryText,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
@@ -662,6 +663,20 @@ export function TaskCard({
           {needsHumanText(task.needsHumanReason)}, needs a human
         </div>
       )}
+      {task.status === "reviewing" &&
+        task.needsHumanReason !== "review-inconclusive" &&
+        (() => {
+          const retryText = inconclusiveRetryText(task.inconclusiveRetryAt);
+          return retryText ? (
+            <div
+              className="task-card-review-round"
+              role="status"
+              data-testid="inconclusive-retry-notice"
+            >
+              {retryText}
+            </div>
+          ) : null;
+        })()}
       {task.status === "reviewing" &&
         task.autoReturnRounds > 0 &&
         !task.approvalState &&

@@ -181,14 +181,56 @@ export async function ingestLateFindings(
 // stalls would otherwise never become "capped and announced" either, and so
 // never picked up by that sweep. This is the sole automatic recovery path
 // for exactly that case.
-const INCONCLUSIVE_REVIEW_REARM_GRACE_MS = 60 * 60_000;
+export const INCONCLUSIVE_REVIEW_REARM_GRACE_MS = 60 * 60_000;
 
 // See `tasks.inconclusiveReviewRearmCount`'s own doc comment (schema.ts) for
 // why this can't reuse `autoReturnRounds`/`resolveMaxAutoReturnRounds` as its
 // bound. Deliberately small and fixed, not project-configurable like the
 // round cap — this sweep exists to survive one bad adapter tick, not to
 // negotiate indefinitely with a genuinely broken reviewer.
-const MAX_AUTOMATIC_INCONCLUSIVE_REARMS = 1;
+export const MAX_AUTOMATIC_INCONCLUSIVE_REARMS = 1;
+
+export interface InconclusiveRetryTask {
+  status: string;
+  lastReviewVerdict: string | null;
+  lastReviewVerdictAt: Date | null;
+  reviewSessionId: number | null;
+  reviewFindingsIngestedSessionId: number | null;
+  reviewRunId: string | null;
+  reviewRunIngestedId: string | null;
+  autoReturnCapAnnouncedAt: Date | null;
+  inconclusiveReviewRearmCount: number;
+  autoReturnRounds: number;
+}
+
+/** When an inconclusive review will be re-armed automatically, or `null` when
+ * it will not be. Shared by `reannounceInconclusiveReviewsAfterGrace` and the
+ * API task serializer so the two cannot drift apart. */
+export function inconclusiveRetryDueAt(
+  task: InconclusiveRetryTask,
+  project: { maxAutoReturnRounds: number | null },
+  taskMasterConfig: { enabled: boolean; maxAutoReturnRounds: number },
+): Date | null {
+  if (!taskMasterConfig.enabled) return null;
+  if (task.status !== "reviewing" || task.lastReviewVerdict !== "inconclusive") return null;
+  if (task.lastReviewVerdictAt === null) return null;
+  // Mirrors the sweep query's pair check: either the session handle or the
+  // external run handle must be complete (handle AND ingested marker).
+  const sessionIngested =
+    task.reviewSessionId !== null && task.reviewFindingsIngestedSessionId !== null;
+  const runIngested =
+    typeof task.reviewRunId === "string" && typeof task.reviewRunIngestedId === "string";
+  if (!sessionIngested && !runIngested) return null;
+  if (task.autoReturnCapAnnouncedAt !== null) return null;
+  if (task.inconclusiveReviewRearmCount >= MAX_AUTOMATIC_INCONCLUSIVE_REARMS) return null;
+  if (
+    task.autoReturnRounds >=
+    resolveMaxAutoReturnRounds(project, taskMasterConfig.maxAutoReturnRounds)
+  ) {
+    return null;
+  }
+  return new Date(task.lastReviewVerdictAt.getTime() + INCONCLUSIVE_REVIEW_REARM_GRACE_MS);
+}
 
 export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstance): Promise<void> {
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
@@ -226,17 +268,8 @@ export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstan
 
   for (const { task, project } of rows) {
     if (!hasReviewHandle(task)) continue; // guaranteed by the query above
-    if (task.lastReviewVerdictAt === null) continue;
-    if (now - task.lastReviewVerdictAt.getTime() < INCONCLUSIVE_REVIEW_REARM_GRACE_MS) continue;
-    // Defensive, independent of the query's own isNull(autoReturnCapAnnouncedAt)
-    // filter above — the round budget is the scope's own second signal for
-    // "still has life left," worth checking directly rather than trusting a
-    // single derived flag.
-    if (
-      task.autoReturnRounds >=
-      resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds)
-    )
-      continue;
+    const dueAt = inconclusiveRetryDueAt(task, project, resolvedTaskMaster);
+    if (dueAt === null || now < dueAt.getTime()) continue;
 
     // Whichever handle the stalled review has — one of the two is null.
     const staleReviewSessionId = task.reviewSessionId;

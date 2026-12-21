@@ -90,6 +90,9 @@ const TASK_ROW_COLUMNS = {
   // Every read of `task.lastReviewVerdict` was `undefined` at runtime while
   // typechecking as `string | null`.
   lastReviewVerdict: tasks.lastReviewVerdict,
+  // Read only to derive `inconclusiveRetryAt` (withAutoReturnCapped strips both).
+  lastReviewVerdictAt: tasks.lastReviewVerdictAt,
+  inconclusiveReviewRearmCount: tasks.inconclusiveReviewRearmCount,
   // #3348 — a turn-capped Hermes review. Read only to derive `approvalState`
   // (withApprovalState strips it). Without this entry GET /api/tasks passes
   // `undefined` and still reports `auto-pending` for a review the sweep will

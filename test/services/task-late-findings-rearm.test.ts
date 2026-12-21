@@ -21,6 +21,11 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const {
+  INCONCLUSIVE_REVIEW_REARM_GRACE_MS,
+  MAX_AUTOMATIC_INCONCLUSIVE_REARMS,
+  inconclusiveRetryDueAt,
+} = await import("../../src/services/task-late-findings.js");
 const { DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-auto-return-rounds.js");
 const { tasks } = await import("../../src/db/schema.js");
@@ -281,6 +286,56 @@ describe("reconcileTasks — review round cap and re-arm", () => {
 
         expect(row.needsHumanReason).toBeNull();
       });
+    });
+
+    it("re-arms exactly when inconclusiveRetryDueAt is at or before now", async () => {
+      const verdictAt = new Date(Date.now() - INCONCLUSIVE_REVIEW_REARM_GRACE_MS);
+      const row = await stalledAfterTick({
+        lastReviewVerdictAt: verdictAt,
+        reviewSessionId: null,
+        reviewFindingsIngestedSessionId: null,
+        reviewRunId: "run_exact",
+        reviewRunIngestedId: "run_exact",
+      });
+      expect(row.reviewRunId).toBeNull();
+      expect(row.inconclusiveReviewRearmCount).toBe(1);
+    });
+  });
+
+  describe("inconclusiveRetryDueAt", () => {
+    const verdictAt = new Date("2026-12-21T01:00:00.000Z");
+    const baseTask = {
+      status: "reviewing",
+      lastReviewVerdict: "inconclusive",
+      lastReviewVerdictAt: verdictAt,
+      reviewSessionId: null,
+      reviewFindingsIngestedSessionId: null,
+      reviewRunId: "run_1",
+      reviewRunIngestedId: "run_1",
+      autoReturnCapAnnouncedAt: null,
+      inconclusiveReviewRearmCount: 0,
+      autoReturnRounds: 0,
+    };
+    const project = { maxAutoReturnRounds: null };
+    const enabled = { enabled: true, maxAutoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS };
+
+    it("returns lastReviewVerdictAt + 60 min for a first inconclusive Hermes-run review", () => {
+      const due = inconclusiveRetryDueAt(baseTask, project, enabled);
+      expect(due?.getTime()).toBe(verdictAt.getTime() + INCONCLUSIVE_REVIEW_REARM_GRACE_MS);
+    });
+
+    it.each([
+      [
+        "inconclusiveReviewRearmCount is at the max",
+        { inconclusiveReviewRearmCount: MAX_AUTOMATIC_INCONCLUSIVE_REARMS },
+        enabled,
+      ],
+      ["the cap is announced", { autoReturnCapAnnouncedAt: verdictAt }, enabled],
+      ["the verdict is not inconclusive", { lastReviewVerdict: "clean" }, enabled],
+      ["the run is not ingested yet", { reviewRunIngestedId: null }, enabled],
+      ["Task Master is disabled", {}, { ...enabled, enabled: false }],
+    ])("returns null when %s", (_label, overrides, config) => {
+      expect(inconclusiveRetryDueAt({ ...baseTask, ...overrides }, project, config)).toBeNull();
     });
   });
 });

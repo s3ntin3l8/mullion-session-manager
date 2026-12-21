@@ -296,6 +296,20 @@ describe("TaskDetailView needs a human", () => {
       /the review ended without a verdict twice/,
     );
   });
+
+  it("shows the automatic retry notice with the Re-review hint", () => {
+    const future = new Date(Date.now() + 30 * 60_000).toISOString();
+    const t = task({
+      status: "reviewing",
+      lastReviewVerdict: "inconclusive",
+      inconclusiveRetryAt: future,
+    });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(screen.getByTestId("inconclusive-retry-notice")).toHaveTextContent(
+      /No verdict — retrying automatically at \d{2}:\d{2} or press Re-review to retry now/,
+    );
+  });
 });
 
 describe("TaskDetailView review findings", () => {

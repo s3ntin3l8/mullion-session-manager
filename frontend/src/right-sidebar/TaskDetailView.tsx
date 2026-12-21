@@ -19,6 +19,7 @@ import { parseReviewRounds } from "../lib/reviewRounds.js";
 import {
   ciHoldHint,
   codeScanningAlertsUrl,
+  inconclusiveRetryText,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
@@ -482,6 +483,15 @@ export function TaskDetailView({
       )}
 
       <WorkflowChangeApproval task={task} />
+
+      {(() => {
+        const retryText = inconclusiveRetryText(task.inconclusiveRetryAt, { detail: true });
+        return retryText ? (
+          <div className="sc-callout" role="status" data-testid="inconclusive-retry-notice">
+            {retryText}
+          </div>
+        ) : null;
+      })()}
 
       <div className="sb-actions-block">
         <TaskActions task={task} confirmApprove />

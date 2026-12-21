@@ -1538,6 +1538,10 @@ export interface Task {
   // mid-round) or capped (parked in "reviewing" for a human) — TaskCard/
   // TaskDetail's round badge must distinguish the two.
   autoReturnCapped: boolean;
+  // ISO timestamp when an inconclusive review will be re-armed automatically,
+  // derived server-side from the sweep's own predicate (task-late-findings.ts);
+  // null when no automatic retry is scheduled.
+  inconclusiveRetryAt: string | null;
   // The round's review post has not landed on GitHub yet (a transient failure,
   // retried by the reconciler); auto-approve and merge wait for it.
   reviewPostPending?: boolean;

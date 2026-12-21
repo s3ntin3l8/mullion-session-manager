@@ -195,6 +195,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     autoReturnRounds: 0,
     lastAutoReturnReason: null,
     autoReturnCapped: false,
+    inconclusiveRetryAt: null,
     approvalState: null,
     reviewPhase: null,
     reReviewAt: null,
