@@ -1602,6 +1602,9 @@ export interface Task {
   ciFailureKind: "timeout" | "infrastructure" | null;
   ciFailureCause: string | null;
   ciRerun: "offered" | "requested" | null;
+  // JSON `HeadDivergenceInfo` when parked on `head-diverged`. Optional so
+  // partial task fixtures that predate the column still type-check.
+  headDivergence?: string | null;
   // "Merge anyway" is offered: a done task whose merge is held only by named
   // non-required checks (derived server-side from mergeError).
   mergeOverridable: boolean;

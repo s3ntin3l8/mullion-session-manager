@@ -1425,6 +1425,10 @@ export const tasks = sqliteTable(
     // The head a human's "Re-run failed jobs" was spent on: one request per head
     // (claimed before the GitHub call), a new head reads as unspent.
     ciManualRerunHeadSha: text("ci_manual_rerun_head_sha"),
+    // JSON `HeadDivergenceInfo` written when review dispatch parks a task on
+    // `head-diverged` (patch-identity check via `git cherry`). Cleared when the
+    // heads match or the remote head is adopted.
+    headDivergence: text("head_divergence"),
     // The PR head a human chose "Merge anyway" on while only NON-required checks
     // were red. `attemptMerge`'s `unstable` arm merges only while this equals the
     // PR's current head, so a later push voids it. Never read by the `blocked`

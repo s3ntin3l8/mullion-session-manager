@@ -213,6 +213,9 @@ export const tasksApi = {
   // inconclusiveReviewRearmCount bound.
   reReviewTask: (id: number) => request<Task>(`/api/tasks/${id}/re-review`, { method: "POST" }),
 
+  adoptRemoteHead: (id: number) =>
+    request<Task>(`/api/tasks/${id}/adopt-remote-head`, { method: "POST" }),
+
   // #2998 — read-only rule/snippet/past-dismissal detail for the code-scanning
   // alert(s) a done task's PR is blocked on. 404 unless the task is
   // `blocked-threads` with a stored alert number.

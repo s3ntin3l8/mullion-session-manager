@@ -12,6 +12,7 @@ import {
   getUpstreamWorkflowFiles,
   branchExistsOnOrigin,
 } from "../services/git-diff.js";
+import { adoptRemoteHead, inspectHeadDivergence } from "../services/git-adopt-remote.js";
 import {
   listWorkflowFilesDifferingFromBase,
   workflowChangeStillMatches,
@@ -34,7 +35,7 @@ import {
   isPlainBranchName,
 } from "../services/git-refs.js";
 import { headContainsFetchedBase } from "../services/task-rebase-ancestry.js";
-import { runGitFetch } from "../services/git-fetch.js";
+import { runGitFetch, runGitFetchBranch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
@@ -471,12 +472,15 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // { success, error? } rather than throwing on git-level failures, so the
   // primary can distinguish "fetch ran and succeeded" from "fetch ran but
   // the remote was unreachable" from "host unreachable" (a 5xx from request()).
-  app.get<{ Querystring: { cwd?: string } }>(
+  app.get<{ Querystring: { cwd?: string; branch?: string } }>(
     "/internal/git-fetch",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd } = request.query;
+      const { cwd, branch } = request.query;
       if (!cwd) return reply.badRequest("cwd query param is required");
+      if (branch !== undefined && !isPlainBranchName(branch)) {
+        return reply.badRequest("branch query param must be a plain branch name");
+      }
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       // Optional read token for a private repo: a header on the signed
@@ -499,7 +503,9 @@ export function registerGitRoutes(app: FastifyInstance): void {
       }
       markCloneBusy(LOCAL_HOST_ID, resolvedCwd);
       try {
-        return await runGitFetch(resolvedCwd, token);
+        return branch !== undefined
+          ? await runGitFetchBranch(resolvedCwd, branch, token)
+          : await runGitFetch(resolvedCwd, token);
       } finally {
         releaseClone(LOCAL_HOST_ID, resolvedCwd);
       }
@@ -647,6 +653,34 @@ export function registerGitRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return compareBranchToCommit(resolvedCwd, branch, sha);
+    },
+  );
+
+  app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string } }>(
+    "/internal/git-head-divergence",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, sha } = request.query;
+      if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd, a branch and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return inspectHeadDivergence(resolvedCwd, branch, sha);
+    },
+  );
+
+  app.post<{ Body: { cwd?: string; branch?: string; sha?: string } }>(
+    "/internal/git-adopt-remote",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, sha } = request.body ?? {};
+      if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd, a branch and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return adoptRemoteHead(resolvedCwd, branch, sha);
     },
   );
 

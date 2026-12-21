@@ -72,6 +72,21 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Auto-adopt rebased remote head"
+        desc={
+          "When a task's PR branch was rebased or amended outside the worker, automatically" +
+          " reset the clean worktree to the PR head if every local commit has a patch-equivalent" +
+          " commit on the remote." +
+          (resolved.enabled ? "" : " Inactive while Task Master is off.")
+        }
+      >
+        <Toggle
+          on={tm.autoAdoptRebasedRemote === true}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { autoAdoptRebasedRemote: v } })}
+        />
+      </Row>
+      <Row
         label="Max concurrent claims"
         desc={`The most tasks that can run at the same time. Claimed tasks wait until a slot frees up. Server default: ${env.maxConcurrent}.`}
       >

@@ -23,6 +23,7 @@ import { describeTaskHost } from "../lib/hostBadge.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
 import { isPlainClick, openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { parseWorkflowChange, visibleTaskSyncError } from "../workflowChange.js";
+import { formatLocalOnlyCommit, parseHeadDivergence } from "../headDivergence.js";
 import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
@@ -293,6 +294,8 @@ export function TaskCard({
   // strip only says WHAT is needed; a click anywhere on the card (the strip
   // included) opens that task detail.
   const workflowHold = parseWorkflowChange(task.workflowChange);
+  const headDivergence =
+    task.reviewPhase === "head-diverged" ? parseHeadDivergence(task.headDivergence) : null;
   const syncError = visibleTaskSyncError(task);
   // (The strip below is role="status", not this card's usual role="img" +
   // aria-label badge: it has real visible text, and a polite live-region
@@ -607,6 +610,21 @@ export function TaskCard({
           role="status"
         >
           {phaseText}
+          {headDivergence && headDivergence.canAdopt && (
+            <div className="task-card-review-round-detail">
+              Rebased on remote — open to adopt remote head
+            </div>
+          )}
+          {headDivergence && !headDivergence.canAdopt && headDivergence.dirty && (
+            <div className="task-card-review-round-detail">Worktree has uncommitted changes</div>
+          )}
+          {headDivergence &&
+            !headDivergence.canAdopt &&
+            headDivergence.localOnlyCommits.length > 0 && (
+              <div className="task-card-review-round-detail">
+                Local-only: {headDivergence.localOnlyCommits.map(formatLocalOnlyCommit).join(", ")}
+              </div>
+            )}
         </div>
       )}
       {/* D5 — "sent back to the worker" is the single most useful fact

@@ -48,6 +48,7 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/git-branch-pull",
   "/internal/git-push",
   "/internal/git-push-compared",
+  "/internal/git-adopt-remote",
   "/internal/git-clone",
   "/internal/write-files",
   "/internal/project-files/write",

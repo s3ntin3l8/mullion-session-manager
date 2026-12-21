@@ -35,6 +35,7 @@ export function resolveTaskMaster(
   return {
     enabled: taskMaster.enabled === "inherit" ? envDefaults.enabled : taskMaster.enabled === "on",
     autoClaimPaused: taskMaster.autoClaimPaused,
+    autoAdoptRebasedRemote: taskMaster.autoAdoptRebasedRemote,
     workerStartTimeoutMinutes: taskMaster.workerStartTimeoutMinutes ?? 10,
     maxConcurrent:
       taskMaster.maxConcurrent === -1 ? envDefaults.maxConcurrent : taskMaster.maxConcurrent,

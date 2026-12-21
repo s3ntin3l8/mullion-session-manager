@@ -55,6 +55,7 @@ const TEXT_COLUMNS = [
   // What the red check's log said (timeout / infrastructure) and the sentence for the card.
   "ciFailureKind",
   "ciFailureCause",
+  "headDivergence",
   // The held workflow change: JSON `{ sha, files }`, as task-workflow-gate.ts
   // writes it. Lets a scene show the sidebar's approval panel (#3108).
   "workflowChange",

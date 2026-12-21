@@ -10,6 +10,7 @@ import { MergeBlockedThreadsDetail } from "../MergeBlockedThreadsDetail.js";
 import { canDeleteTask } from "../lib/canDeleteTask.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
 import { WorkflowChangeApproval } from "../WorkflowChangeApproval.js";
+import { HeadDivergenceAction } from "../HeadDivergenceAction.js";
 import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
@@ -403,9 +404,7 @@ export function TaskDetailView({
                 <dt>Phase</dt>
                 <dd>
                   {phaseText}
-                  {task.reviewPhase === "head-diverged" && (
-                    <div>Reconcile the worktree branch with the pull request to resume review.</div>
-                  )}
+                  {task.reviewPhase === "head-diverged" && <HeadDivergenceAction task={task} />}
                 </dd>
               </>
             )}

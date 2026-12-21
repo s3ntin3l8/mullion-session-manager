@@ -903,7 +903,19 @@ reviewing` transition itself — `task-reconciler.ts`'s
   the PR SHA from the comparison and pushes that comparison's worktree SHA,
   so a concurrent human push wins and a newer local commit cannot slip in.
   A diverged tip whose tree differs or cannot be read stays held and shows
-  `needsHumanReason: "head-diverged"`. A tip that is behind the PR, an
+  `needsHumanReason: "head-diverged"`. When divergence is detected,
+  `inspectHeadDivergence` (`src/services/git-adopt-remote.ts`) compares local
+  commits against the PR head by patch identity (`git cherry`), failing closed
+  for merge commits, commits `git cherry` omits (such as empty commits), dirty
+  worktrees, detached HEADs, or in-progress git operations, and records the
+  result in `tasks.headDivergence`. When the worktree is clean and every local
+  commit is patch-equivalent to one on the remote, the detail drawer offers
+  **Adopt remote head** (`POST /api/tasks/:id/adopt-remote-head`), which
+  re-verifies patch equivalence and cleanliness before running
+  `git reset --hard <prHeadSha>` and clearing the hold so the next reconcile
+  tick re-evaluates CI and review from the new head. With
+  `settings.taskMaster.autoAdoptRebasedRemote` enabled, `holdForUnpushedHead`
+  performs the same safe adoption automatically. A tip that is behind the PR, an
   unreadable tip, or a PR commit absent from the checkout still reviews the
   PR head. Older agents retain their existing HEAD-log comparison.
   After `UNPUSHED_HEAD_MAX_PUSHES` (3) refused pushes for a tip, the card

@@ -1,6 +1,7 @@
 import type { CloneResult } from "./git-clone.js";
 import type { GitBranchOpResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
@@ -100,6 +101,12 @@ const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
 const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 13 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
+// inspectHeadDivergence runs up to 12 sequential 10s git calls (two
+// resolveCommitSha, symbolic-ref, operationInProgress's rebase + three
+// rev-parse probes, status, two rev-lists, cherry and log), plus headroom.
+const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 12 * 10_000 + 15_000;
+// inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
+const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 13 * 10_000 + 15_000;
 
 // Issue #345 — a dock-preview worktree's checkout/force-remove/sync
 // (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
@@ -546,6 +553,17 @@ export function createGitClient({ request }: GitClientDeps) {
         : request(url, undefined, GIT_FETCH_REQUEST_TIMEOUT_MS);
     },
 
+    fetchBranch(
+      cwd: string,
+      branch: string,
+      token?: string,
+    ): Promise<{ success: boolean; error?: string; skipped?: boolean; timedOut?: boolean }> {
+      const url = `/internal/git-fetch${q(cwd)}&branch=${encodeURIComponent(branch)}`;
+      return token
+        ? request(url, { headers: { "x-mullion-git-token": token } }, GIT_FETCH_REQUEST_TIMEOUT_MS)
+        : request(url, undefined, GIT_FETCH_REQUEST_TIMEOUT_MS);
+    },
+
     /** Issue #1851 — the READ-ONLY clone health check on this agent's
      * filesystem. Returns the doctor's CloneHealth shape. Its own timeout:
      * the agent-side check runs `git fsck`, which has a 30s budget of its
@@ -661,6 +679,22 @@ export function createGitClient({ request }: GitClientDeps) {
         `/internal/git-compare-branch${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
         undefined,
         GIT_COMPARE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    inspectHeadDivergence(cwd: string, branch: string, sha: string): Promise<HeadDivergenceInfo> {
+      return request(
+        `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
+        undefined,
+        GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    adoptRemoteHead(cwd: string, branch: string, sha: string): Promise<AdoptRemoteHeadResult> {
+      return request(
+        "/internal/git-adopt-remote",
+        jsonPost({ cwd, branch, sha }),
+        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
       );
     },
 

@@ -205,6 +205,12 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       void get().refreshTasks();
     },
 
+    adoptRemoteHead: async (id) => {
+      const task = await api.adoptRemoteHead(id);
+      void get().refreshTasks();
+      return task;
+    },
+
     rejectTask: async (id, feedback) => {
       const task = await api.rejectTask(id, feedback);
       // A reject can re-seed a fresh session in the same worktree
