@@ -15,6 +15,7 @@ import {
   REMOTE_WAIT_CHUNK_MS,
   resolveWaitStartOffset,
 } from "../services/session-prompt.js";
+import { deriveSessionStatus, defaultDeriveStatusInfo } from "../services/session-status.js";
 import { deliverInterrupt } from "../services/session-interrupt.js";
 import {
   rememberSessionBrowserTarget,
@@ -678,6 +679,21 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         text: request.body.text,
         submit: request.body.submit,
         notRunning: "the session is not running on its host",
+        // A second gate on THIS host: a dialog may have appeared since the primary read
+        // the status, so a prompt must not answer it (before typing, and before Enter).
+        check: async (stage) => {
+          const derived = deriveSessionStatus({
+            dbStatus: "active",
+            info: defaultDeriveStatusInfo(app.pty.get(request.params.id)?.toInfo()),
+          });
+          if (derived.severity === "blocked") {
+            return {
+              status: 409,
+              error: `agent_blocked: the session is ${derived.status} — typing would answer its dialog; resolve that first${stage === "before" ? "" : " — the text was typed but NOT submitted and may still be in its input box"}`,
+            };
+          }
+          return null;
+        },
       });
       if (!delivery.ok) {
         reply.code(422);

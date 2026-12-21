@@ -452,6 +452,27 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.close();
     });
 
+    it("refuses with 422 {status: 409} and types nothing while a permission dialog is open", async () => {
+      const app = await buildApp();
+      const pty = await spawn(app, "9206", "claude");
+      app.pty
+        .get("9206")!
+        .emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf x" });
+      const res = await app.inject({
+        method: "POST",
+        url: "/internal/sessions/9206/prompt",
+        headers: agentAuth(app),
+        payload: { text: "must not be typed", submit: true },
+      });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().status).toBe(409);
+      expect(res.json().error).toMatch(/^agent_blocked/);
+      expect(pty.writeSpy.mock.calls.map((c) => String(c[0])).join("")).not.toContain(
+        "must not be typed",
+      );
+      await app.close();
+    });
+
     it("types without submitting when submit is false", async () => {
       const app = await buildApp();
       const pty = await spawn(app, "9202", "claude");

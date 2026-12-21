@@ -786,6 +786,10 @@ export class SessionRuntime {
   // channel — see USER_INPUT_ECHO_MS's docstring). Used by toInfo()'s timing
   // fall-through to tell keystroke echo apart from autonomous output.
   lastUserInputAt: number | null = null;
+  // Ms-epoch of the last write() that passed isGenuineUserInput — a real keystroke,
+  // paste or decline, never an automated terminal-protocol reply (OSC colour answers,
+  // DEC 997 theme pushes). The "is a human typing here" signal for queued prompts.
+  lastGenuineUserInputAt: number | null = null;
   // B9 — WS->PTY backpressure. Bytes written to ptyProcess.write() within
   // the current WRITE_BACKPRESSURE_WINDOW_MS window; reset to 0 whenever a
   // write() call lands outside that window. See write()'s own doc comment
@@ -2075,6 +2079,7 @@ export class SessionRuntime {
     // "userInput" cases).
     //
     if (isGenuineUserInput(data)) {
+      this.lastGenuineUserInputAt = Date.now();
       // EXCEPT the attention-clearing itself while gateState === "waiting"
       // (concurrent-gates investigation, live session 566 on branchDAM): a
       // genuine keystroke here is only "authoritative" for THIS gate if

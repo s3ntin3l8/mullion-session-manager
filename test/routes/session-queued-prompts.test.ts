@@ -118,15 +118,31 @@ describe("queued prompts for a session (#3978)", () => {
   it("waits while the human has typed in that terminal in the last 10 s", async () => {
     const s = await session();
     s.idle();
-    s.live.lastUserInputAt = Date.now() - (HUMAN_TYPING_QUIET_MS - 5_000);
+    s.live.lastGenuineUserInputAt = Date.now() - (HUMAN_TYPING_QUIET_MS - 5_000);
     await s.post({ text: "queued behind typing" });
     await s.tick();
     expect(writes(s.pty).join("")).not.toContain("queued behind typing");
     expect((await s.list())[0]!.status).toBe("queued");
 
-    s.live.lastUserInputAt = Date.now() - (HUMAN_TYPING_QUIET_MS + 1_000);
+    s.live.lastGenuineUserInputAt = Date.now() - (HUMAN_TYPING_QUIET_MS + 1_000);
     await s.tick();
     await waitUntil(() => writes(s.pty).some((w) => w.includes("queued behind typing")));
+  });
+
+  it("an automated terminal-protocol write does not hold a prompt as human typing", async () => {
+    const s = await session();
+    s.idle();
+    s.live.write("\u001b]11;rgb:0000/0000/0000\u001b\\");
+    expect(s.live.lastGenuineUserInputAt).toBeNull();
+    await s.post({ text: "after a theme push" });
+    await s.tick();
+    await waitUntil(() => writes(s.pty).some((w) => w.includes("after a theme push")));
+  });
+
+  it("a genuine keystroke stamps the typing signal", async () => {
+    const s = await session();
+    s.live.write("h");
+    expect(s.live.lastGenuineUserInputAt).not.toBeNull();
   });
 
   it("never types over a permission dialog", async () => {

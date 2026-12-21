@@ -604,7 +604,13 @@ export function messageState(app: FastifyInstance): MessageState {
         const outcome = await resolveBackend(app, hostId).prompt(id, { text, submit: true });
         return outcome.ok
           ? { ok: true }
-          : { ok: false, reason: outcome.error, retry: isBusyOrBlocked(outcome.error) };
+          : {
+              ok: false,
+              reason: outcome.error,
+              // The agent host refuses after typing, before Enter, with this note: the
+              // text may still sit in the input box, so a retry would double it.
+              retry: isBusyOrBlocked(outcome.error) && !outcome.error?.includes("NOT submitted"),
+            };
       }
       const unverifiable = await adoptLocalChild(app, id);
       if (unverifiable) return { ok: false, reason: UNVERIFIABLE_MESSAGE, retry: true };

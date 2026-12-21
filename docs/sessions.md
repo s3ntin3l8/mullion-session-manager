@@ -269,9 +269,13 @@ does not lose it.
   or a dashboard login. A session's own hook token is not accepted, and no control
   socket op forwards to these routes, so a session cannot use them. There is no
   sending session, so no cross-project consent applies.
-- **Remote sessions.** Delivery reaches a session on another host, but the 10 s typing
-  quiet period is only observed for a session on the primary (the stamp lives on the
-  host that owns the terminal).
+- **Typing quiet period.** Only genuine keystrokes count (`isGenuineUserInput`): the
+  automated terminal-protocol writes on the same channel (colour-query replies, theme
+  pushes) do not hold a prompt back.
+- **Remote sessions.** Delivery reaches a session on another host, and that host
+  re-checks for a permission/plan/question dialog before typing and before Enter. The 10 s
+  typing quiet period is only observed for a session on the primary (the stamp lives on
+  the host that owns the terminal).
 
 ## Surviving a restart, and a reboot
 
