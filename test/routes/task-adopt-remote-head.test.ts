@@ -219,21 +219,54 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
     // Confirm the rebased commit is NOT yet in the worktree's object store.
     expect(() => git(repo.dir, "cat-file", "-e", `${repo.prHeadSha}^{commit}`)).toThrow();
 
-    // Setting off (default): fetches, holds, and records canAdopt: true.
+    // Setting off (default): fetches once to resolve the missing PR head, holds,
+    // and inspects without a second fetch.
+    vi.mocked(resolveRepoRef).mockClear();
     const heldOff = await holdForUnpushedHead(app, task, repo.prHeadSha, Date.now(), deps);
     expect(heldOff).toBe(true);
+    expect(resolveRepoRef).toHaveBeenCalledTimes(1);
     const afterOff = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
     expect(afterOff.needsHumanReason).toBe("head-diverged");
     expect(JSON.parse(afterOff.headDivergence!).canAdopt).toBe(true);
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.localTip);
 
-    // Setting on: adopts automatically, clears hold, and returns false to proceed with review.
+    // Subsequent tick while parked does not fetch again since prHeadSha is already local.
+    vi.mocked(resolveRepoRef).mockClear();
+    const heldAgain = await holdForUnpushedHead(app, afterOff, repo.prHeadSha, Date.now(), deps);
+    expect(heldAgain).toBe(true);
+    expect(resolveRepoRef).not.toHaveBeenCalled();
+
+    // Setting on: adopts automatically without fetching, clears hold, and returns false.
     applySettingsPatch(app, { taskMaster: { enabled: "on", autoAdoptRebasedRemote: true } });
+    vi.mocked(resolveRepoRef).mockClear();
     const heldOn = await holdForUnpushedHead(app, afterOff, repo.prHeadSha, Date.now(), deps);
     expect(heldOn).toBe(false);
+    expect(resolveRepoRef).not.toHaveBeenCalled();
     const afterOn = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
     expect(afterOn.needsHumanReason).toBeNull();
     expect(afterOn.headDivergence).toBeNull();
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.prHeadSha);
+  });
+
+  it("warns only once per task and prHeadSha when the pre-check fetch fails", async () => {
+    const repo = makeRebasedRepo();
+    dirs.push(repo.root);
+    const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
+    git(repo.dir, "remote", "set-url", "origin", path.join(repo.root, "missing.git"));
+    const warnSpy = vi.spyOn(app.log, "warn");
+    const deps = {
+      backoff: { shouldAttempt: () => false, record: () => {} },
+      push: async () => null,
+    };
+
+    await holdForUnpushedHead(app, task, repo.prHeadSha, Date.now(), deps);
+    await holdForUnpushedHead(app, task, repo.prHeadSha, Date.now() + 30_000, deps);
+
+    const fetchWarnings = warnSpy.mock.calls.filter(
+      (call) =>
+        call[1] ===
+        "task reconcile: could not fetch remote branch before divergence check; leaving held",
+    );
+    expect(fetchWarnings).toHaveLength(1);
   });
 });

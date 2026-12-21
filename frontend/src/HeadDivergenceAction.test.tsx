@@ -80,4 +80,55 @@ describe("HeadDivergenceAction", () => {
       screen.getByText("Reconcile the worktree branch with the pull request to resume review."),
     ).toBeInTheDocument();
   });
+
+  it("describes an ancestor local tip without saying 0 commits matched by patch", () => {
+    const task = makeTask({
+      id: 10,
+      status: "reviewing",
+      needsHumanReason: "head-diverged",
+      reviewPhase: "head-diverged",
+      headDivergence: JSON.stringify({
+        prHeadSha: "a".repeat(40),
+        localTip: "b".repeat(40),
+        dirty: false,
+        detachedOrBusy: false,
+        localOnlyCommits: [],
+        matchedCount: 0,
+        unknown: false,
+        canAdopt: true,
+      }),
+    });
+
+    render(<HeadDivergenceAction task={task} />);
+    expect(
+      screen.getByText(
+        "The remote PR head (aaaaaaa) is ahead of the local branch and contains every local commit.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Adopt remote head" })).toBeEnabled();
+  });
+
+  it("shows a fallback sentence when canAdopt is false with no specific reason", () => {
+    const task = makeTask({
+      id: 11,
+      status: "reviewing",
+      needsHumanReason: "head-diverged",
+      reviewPhase: "head-diverged",
+      headDivergence: JSON.stringify({
+        prHeadSha: "a".repeat(40),
+        localTip: "b".repeat(40),
+        dirty: false,
+        detachedOrBusy: false,
+        localOnlyCommits: [],
+        matchedCount: 0,
+        unknown: false,
+        canAdopt: false,
+      }),
+    });
+
+    render(<HeadDivergenceAction task={task} />);
+    expect(
+      screen.getByText("Reconcile the worktree branch with the pull request to resume review."),
+    ).toBeInTheDocument();
+  });
 });

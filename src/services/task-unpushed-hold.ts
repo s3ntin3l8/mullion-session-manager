@@ -38,6 +38,9 @@ const state = new Map<
     notedPush: boolean;
   }
 >();
+// Bounded per-task memo of the prHeadSha whose fetch failure was already warned about,
+// so an offline host or expired token logs on transition/head change instead of every tick.
+const fetchFailureLogged = new Map<number, string>();
 
 /** FIFO-bounded insert: past `max`, the oldest key makes room for a new one. */
 export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
@@ -64,6 +67,7 @@ const LEGACY_DIVERGED_ERROR_PREFIX = "The worktree head ";
 /** Drop the per-task push retry ledger entry after a manual remote-head adoption. */
 export function clearUnpushedHoldState(taskId: number): void {
   state.delete(taskId);
+  fetchFailureLogged.delete(taskId);
 }
 
 /** True when `githubSyncError` is a hold message owned by this module. */
@@ -105,7 +109,10 @@ export async function holdForUnpushedHead(
       token ?? undefined,
     );
     fetchedBranchOk = fetched.ok && fetched.value.success;
-    if (!fetchedBranchOk) {
+    if (fetchedBranchOk) {
+      fetchFailureLogged.delete(task.id);
+    } else if (fetchFailureLogged.get(task.id) !== prHeadSha) {
+      setBounded(fetchFailureLogged, task.id, prHeadSha, MAX_ENTRIES);
       app.log.warn(
         {
           taskId: task.id,
@@ -140,6 +147,7 @@ export async function holdForUnpushedHead(
     task.reviewingAt === null ? isNull(tasks.reviewingAt) : eq(tasks.reviewingAt, task.reviewingAt),
   );
   if (tip === prHeadSha) {
+    fetchFailureLogged.delete(task.id);
     // Matching commits resolve these specific holds, even if a human pushed.
     // Other GitHub write failures need their own successful write to clear.
     app.db
@@ -168,68 +176,66 @@ export async function holdForUnpushedHead(
     let divergenceJson: string | null = task.headDivergence;
     if (task.worktreePath && task.branchName) {
       const hostId = resolveTaskWorkerHost(app, task);
-      // Ensure the PR branch is fetched before inspecting; fail closed if not.
-      if (await ensureBranchFetched()) {
-        const inspected = await inspectHostHeadDivergence(
-          app,
-          hostId,
-          task.worktreePath,
-          task.branchName,
-          prHeadSha,
-        );
-        if (inspected.ok) {
-          let info = inspected.value;
-          const autoAdopt =
-            info.canAdopt && getStoredSettings(app.db).taskMaster.autoAdoptRebasedRemote === true;
-          if (autoAdopt) {
-            const adopted = await adoptHostRemoteHead(
-              app,
-              hostId,
-              task.worktreePath,
-              task.branchName,
-              prHeadSha,
+      // `differentTree` already implies `prHeadSha` resolved locally in
+      // `worktreeAheadOfPr` (after the optional fetch above), so inspect
+      // directly instead of re-fetching on every reconcile tick.
+      const inspected = await inspectHostHeadDivergence(
+        app,
+        hostId,
+        task.worktreePath,
+        task.branchName,
+        prHeadSha,
+      );
+      if (inspected.ok) {
+        let info = inspected.value;
+        const autoAdopt =
+          info.canAdopt && getStoredSettings(app.db).taskMaster.autoAdoptRebasedRemote === true;
+        if (autoAdopt) {
+          const adopted = await adoptHostRemoteHead(
+            app,
+            hostId,
+            task.worktreePath,
+            task.branchName,
+            prHeadSha,
+          );
+          if (
+            adopted.ok &&
+            (adopted.value.outcome === "adopted" || adopted.value.outcome === "already-in-sync")
+          ) {
+            app.log.info(
+              { taskId: task.id, prHeadSha, tip, outcome: adopted.value.outcome },
+              "task reconcile: adopted rebased remote head automatically",
             );
-            if (
-              adopted.ok &&
-              (adopted.value.outcome === "adopted" || adopted.value.outcome === "already-in-sync")
-            ) {
-              app.log.info(
-                { taskId: task.id, prHeadSha, tip, outcome: adopted.value.outcome },
-                "task reconcile: adopted rebased remote head automatically",
-              );
-              app.db
-                .update(tasks)
-                .set({
-                  headDivergence: null,
-                  ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
-                  ...(isUnpushedHoldSyncError(task.githubSyncError)
-                    ? { githubSyncError: null }
-                    : {}),
-                })
-                .where(pendingRound)
-                .run();
-              state.delete(task.id);
-              return false;
-            }
-            if (adopted.ok && adopted.value.outcome === "refused") {
-              info = adopted.value.info;
-            } else {
-              app.log.warn(
-                {
-                  taskId: task.id,
-                  prHeadSha,
-                  error: adopted.ok
-                    ? adopted.value.outcome === "failed"
-                      ? adopted.value.error
-                      : adopted.value.outcome
-                    : adopted.reason,
-                },
-                "task reconcile: auto-adopt of rebased remote head failed; leaving held",
-              );
-            }
+            app.db
+              .update(tasks)
+              .set({
+                headDivergence: null,
+                ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
+                ...(isUnpushedHoldSyncError(task.githubSyncError) ? { githubSyncError: null } : {}),
+              })
+              .where(pendingRound)
+              .run();
+            clearUnpushedHoldState(task.id);
+            return false;
           }
-          divergenceJson = info.unknown ? task.headDivergence : JSON.stringify(info);
+          if (adopted.ok && adopted.value.outcome === "refused") {
+            info = adopted.value.info;
+          } else {
+            app.log.warn(
+              {
+                taskId: task.id,
+                prHeadSha,
+                error: adopted.ok
+                  ? adopted.value.outcome === "failed"
+                    ? adopted.value.error
+                    : adopted.value.outcome
+                  : adopted.reason,
+              },
+              "task reconcile: auto-adopt of rebased remote head failed; leaving held",
+            );
+          }
         }
+        divergenceJson = info.unknown ? task.headDivergence : JSON.stringify(info);
       }
     }
     const shouldSetReason =

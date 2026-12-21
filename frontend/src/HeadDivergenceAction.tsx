@@ -20,8 +20,9 @@ export function HeadDivergenceAction({ task }: { task: Task }) {
       {info.canAdopt && (
         <>
           <div>
-            The remote PR head ({info.prHeadSha.slice(0, 7)}) contains all {info.matchedCount} local
-            commit{info.matchedCount === 1 ? "" : "s"} by patch.
+            {info.matchedCount === 0
+              ? `The remote PR head (${info.prHeadSha.slice(0, 7)}) is ahead of the local branch and contains every local commit.`
+              : `The remote PR head (${info.prHeadSha.slice(0, 7)}) contains all ${info.matchedCount} local commit${info.matchedCount === 1 ? "" : "s"} by patch.`}
           </div>
           <div className="task-detail-actions">
             <button
@@ -67,6 +68,9 @@ export function HeadDivergenceAction({ task }: { task: Task }) {
                 ))}
               </ul>
             </div>
+          )}
+          {!info.dirty && !info.detachedOrBusy && info.localOnlyCommits.length === 0 && (
+            <div>Reconcile the worktree branch with the pull request to resume review.</div>
           )}
         </div>
       )}

@@ -167,12 +167,9 @@ export async function inspectHeadDivergence(
   const localOnlyCommits = await readCommitSubjects(cwd, localOnlyShas);
   const matchedCount = matchedShas.size;
   const totalCount = mergeShas.length + nonMergeShas.length;
-  const canAdopt =
-    !dirty &&
-    !busy &&
-    localOnlyCommits.length === 0 &&
-    totalCount > 0 &&
-    matchedCount === totalCount;
+  // When totalCount is 0, `remoteCommit..tip` is empty (tip is strictly behind
+  // `remoteCommit`), so every local commit is already contained by ancestry.
+  const canAdopt = !dirty && !busy && localOnlyCommits.length === 0 && matchedCount === totalCount;
 
   return {
     prHeadSha: remoteCommit,

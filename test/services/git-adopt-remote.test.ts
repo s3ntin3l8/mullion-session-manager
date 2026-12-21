@@ -199,4 +199,31 @@ describe("git-adopt-remote", () => {
     expect(fs.existsSync(path.join(dir, "work.txt"))).toBe(true);
     expect(fs.existsSync(path.join(dir, "decoy.txt"))).toBe(false);
   });
+
+  it("adopts when the local tip is strictly behind the remote head (ancestor)", async () => {
+    const { dir, branch } = repo;
+    const localTip = commitFile(dir, "work.txt", "line1\n", "feat: add work");
+
+    git(dir, "checkout", "-b", "remote-pr", localTip);
+    const prHeadSha = commitFile(dir, "remote.txt", "line2\n", "feat: remote commit");
+    git(dir, "checkout", branch);
+
+    const info = await inspectHeadDivergence(dir, branch, prHeadSha);
+    expect(info).toMatchObject({
+      dirty: false,
+      detachedOrBusy: false,
+      localOnlyCommits: [],
+      matchedCount: 0,
+      unknown: false,
+      canAdopt: true,
+    });
+
+    const adopted = await adoptRemoteHead(dir, branch, prHeadSha);
+    expect(adopted).toEqual({
+      outcome: "adopted",
+      previousTip: localTip,
+      newHead: prHeadSha,
+    });
+    expect(git(dir, "rev-parse", "HEAD")).toBe(prHeadSha);
+  });
 });
