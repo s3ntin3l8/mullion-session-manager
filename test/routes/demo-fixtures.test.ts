@@ -59,6 +59,7 @@ describe("demo fixture routes", () => {
             reviewRunIngestedId: "r1",
           },
           { title: "Failed", status: "failed", failureReason: "out of budget" },
+          { title: "Merge pending", status: "done", prNumber: 16, mergeRequestedAt: startedAt },
           {
             title: "Held",
             status: "in_progress",
@@ -90,13 +91,14 @@ describe("demo fixture routes", () => {
       },
     });
     expect(res.statusCode).toBe(201);
-    expect(res.json().tasks).toHaveLength(6);
+    expect(res.json().tasks).toHaveLength(7);
 
     // Through the real board route, so derived fields come out too.
     const board = (await app.inject({ method: "GET", url: "/api/tasks" })).json();
     const byTitle = Object.fromEntries(board.map((t: { title: string }) => [t.title, t]));
     expect(byTitle["Running"]).toMatchObject({ status: "in_progress", prNumber: 12 });
     expect(new Date(byTitle["Running"].startedAt).toISOString()).toBe(startedAt);
+    expect(new Date(byTitle["Merge pending"].mergeRequestedAt).toISOString()).toBe(startedAt);
     expect(byTitle["Failed"]).toMatchObject({ status: "failed", failureReason: "out of budget" });
     expect(byTitle["Awaiting approval"].approvalState).toBe("awaiting-human");
     expect(byTitle["Held"].workflowChange).toBe(
@@ -125,6 +127,7 @@ describe("demo fixture routes", () => {
       });
     expect((await post({ startedAt: "not-a-date" })).statusCode).toBe(400);
     expect((await post({ needsHumanReason: "typo" })).statusCode).toBe(400);
+    expect((await post({ mergeRequestedAt: "not-a-date" })).statusCode).toBe(400);
     expect((await post({ startedAt: "2026-01-02T03:04:05Z" })).statusCode).toBe(201);
     await app.close();
   });
