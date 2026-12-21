@@ -244,7 +244,7 @@ export function QueuedPromptsModal({
           : "This session has ended — new prompts cannot be queued."
       }
       initialFocusRef={canQueue ? composerRef : closeBtnRef}
-      modalClassName="queue-prompt-modal"
+      modalClassName="create-modal queue-prompt-modal"
       footer={
         <>
           <span className="create-modal-footer-hint">Ctrl/⌘+Enter to queue</span>

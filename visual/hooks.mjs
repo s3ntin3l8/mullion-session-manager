@@ -228,22 +228,33 @@ async function stubQueuedPrompts(context) {
     (url) => url.pathname === "/api/sessions",
     async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
-      const response = await route.fetch();
-      const sessions = await response.json();
+      let response;
+      let sessions;
+      try {
+        response = await route.fetch();
+        sessions = await response.json();
+      } catch {
+        // The context can close while a background /api/sessions poll is in flight.
+        return route.abort().catch(() => {});
+      }
       const patched = sessions.map((s) =>
         typeof s.command === "string" &&
         (s.command.includes("fake-agent.sh") || s.command.includes("mobile-demo.sh"))
-          ? { ...s, hookEmits: ["stop", "notification", "session_start"] }
+          ? {
+              ...s,
+              hookEmits: ["stop", "notification", "session_start"],
+              canQueuePrompts: true,
+            }
           : s,
       );
-      return route.fulfill({ response, json: patched });
+      return route.fulfill({ response, json: patched }).catch(() => {});
     },
   );
   await context.route(
     (url) => /^\/api\/sessions\/\d+\/queued-prompts$/.test(url.pathname),
     (route) =>
       route.request().method() === "GET"
-        ? route.fulfill({ json: QUEUED_PROMPTS_STUB })
+        ? route.fulfill({ json: QUEUED_PROMPTS_STUB }).catch(() => {})
         : route.fallback(),
   );
 }

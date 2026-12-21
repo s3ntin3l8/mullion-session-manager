@@ -1415,7 +1415,7 @@
           "wait": 400
         },
         {
-          "click": "button[aria-label=\"More actions\"] >> nth=0"
+          "click": ".mobile-tab-btn[aria-label=\"More actions\"] >> nth=0"
         },
         {
           "click": "role=menuitem[name=/Queue prompt/]"
