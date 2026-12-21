@@ -6,7 +6,10 @@ import {
   clearUpdateCheckCacheForTests,
   CACHE_TTL_MS,
 } from "../../src/services/update-checker.js";
-import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
+import {
+  resetGitHubRateLimitForTests,
+  GITHUB_FETCH_MAX_RETRIES,
+} from "../../src/services/github-fetch.js";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -487,12 +490,17 @@ describe("resolveReleaseByTag", () => {
     });
 
     it("caches a network failure briefly and does not refetch within the cooldown", async () => {
-      fetchMock.mockRejectedValueOnce(new Error("boom"));
+      vi.useFakeTimers();
+      fetchMock.mockRejectedValue(new Error("boom"));
 
-      await expect(resolveReleaseByTag("owner/repo", "0.1.5")).rejects.toThrow(UpdateCheckError);
+      const first = expect(resolveReleaseByTag("owner/repo", "0.1.5")).rejects.toThrow(
+        UpdateCheckError,
+      );
+      await vi.runAllTimersAsync();
+      await first;
       await expect(resolveReleaseByTag("owner/repo", "0.1.5")).rejects.toThrow(UpdateCheckError);
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(GITHUB_FETCH_MAX_RETRIES + 1);
     });
 
     it("caches a non-404 GitHub error response briefly too", async () => {

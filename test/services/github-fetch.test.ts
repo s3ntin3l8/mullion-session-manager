@@ -157,5 +157,19 @@ describe("github-fetch service", () => {
       expect(res.status).toBe(404);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
+
+    it("does not retry a non-idempotent POST or PATCH request on network error", async () => {
+      fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+      await expect(githubApiFetch("/repos/o/r/hooks", { method: "POST" })).rejects.toBeInstanceOf(
+        GitHubApiError,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      fetchMock.mockClear();
+      await expect(
+        githubApiFetch("/repos/o/r/hooks/1", { method: "PATCH" }),
+      ).rejects.toBeInstanceOf(GitHubApiError);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

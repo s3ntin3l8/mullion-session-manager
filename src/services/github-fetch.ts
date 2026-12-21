@@ -17,6 +17,10 @@ const USER_AGENT = "mullion-session-manager";
 // single 5s timeout without turning a dead GitHub outage into a long stall
 // (worst-case ~15s of timeouts plus short jittered backoff).
 export const GITHUB_FETCH_MAX_RETRIES = 2;
+// Only safe/idempotent HTTP methods are retried on timeout/network failure so
+// a lost response after GitHub accepted a POST/PATCH cannot duplicate a write
+// (comment, label, webhook, or installation token mint).
+export const IDEMPOTENT_GITHUB_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE"]);
 // Base exponential backoff: 250ms then 500ms (+ equal jitter) spreads
 // concurrent callers after a transient hiccup while keeping each retry quick.
 export const GITHUB_FETCH_RETRY_BASE_MS = 250;
@@ -242,9 +246,12 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
     );
   }
 
+  const maxRetries = IDEMPOTENT_GITHUB_METHODS.has((init.method ?? "GET").toUpperCase())
+    ? GITHUB_FETCH_MAX_RETRIES
+    : 0;
   let res: Response | undefined;
   let lastErr: unknown;
-  for (let attempt = 0; attempt <= GITHUB_FETCH_MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       // CodeQL's js/file-access-to-http flags the fetch below (alert #581):
       // callers pass paths/bodies derived from local repo metadata (e.g.
@@ -267,7 +274,7 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
       break;
     } catch (err) {
       lastErr = err;
-      if (attempt < GITHUB_FETCH_MAX_RETRIES) {
+      if (attempt < maxRetries) {
         await sleepMs(githubRetryDelayMs(attempt));
       }
     }
