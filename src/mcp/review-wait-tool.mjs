@@ -102,7 +102,9 @@ const REQUEST_REVIEW_DESCRIPTION =
   "message if the relay isn't configured in Mullion's Settings → Integrations or no PR " +
   "exists yet. A commit that has ALREADY been reviewed is refused (409): there is nothing " +
   "new to review, so push a new commit to ask for another round, or dismiss that review " +
-  "first. A session working an ACTIVE Task Master task is refused (409) for that task's own " +
+  "first. A commit whose review is still queued or running is refused too (wait for it); " +
+  "but when the last run on the commit failed, was cancelled or was interrupted without " +
+  "posting a review, ask again — no empty commit is needed. A session working an ACTIVE Task Master task is refused (409) for that task's own " +
   "PR: Task Master runs the task's review. Use this for a re-review after pushing fixes to a " +
   "changes-requested review; a newly opened PR is reviewed automatically. A PR the review bot " +
   "already APPROVED is refused (409) too — apply its suggestions and push; see `force`. The result may carry a `marker` object: `written: false` means the in-flight " +

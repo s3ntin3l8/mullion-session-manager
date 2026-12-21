@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { createReviewMarkerCheckRun, listCommitCheckRuns } from "./github-write.js";
+import {
+  completeReviewMarkerCheckRun,
+  createReviewMarkerCheckRun,
+  listCommitCheckRuns,
+} from "./github-write.js";
 import {
   getConfiguredAppId,
   markerUnavailableMessage,
@@ -17,6 +21,7 @@ import {
   checkHealth,
   getRun,
   isGone,
+  isFailedWithoutReview,
   isTerminal,
   postRun,
   resolveHermesConfig,
@@ -310,6 +315,68 @@ async function findLiveMarkerRun(
   }
 }
 
+/**
+ * The run for this very head that ended without a review: `failed`,
+ * `cancelled` or `interrupted`. Such a run blocks nothing — it posted no
+ * review, so a new request for the head is legitimate (a provider outage is the
+ * usual cause) and must not be throttled by the cooldown the failed run
+ * started, nor collide with the body Hermes holds under its key.
+ *
+ * Two sources, like `findLiveRun`/`findLiveMarkerRun`: the run this Mullion
+ * tracks, then the run behind the head's newest ledger marker (a run the
+ * repository's workflow dispatched, an adopted run, or a record lost in a
+ * restart), whose status is read from Hermes. `staleCheckRunId` is the failed
+ * run's still-open marker, closed once the new run has its own.
+ *
+ * Runs after `findLiveRun`, which has just refreshed the record's status. A
+ * `completed` run is returned with `failed: false`: it may have landed a review
+ * (the landed check, the empty range, decides that), so the cooldown still
+ * applies, but its run id still keys the retry — Hermes holds the base key for
+ * that run's body and would answer a different body with a conflict.
+ */
+async function failedRunForHead(
+  app: FastifyInstance,
+  target: RelayTarget,
+  root: string,
+  key: string,
+): Promise<{ runId: string; failed: boolean; staleCheckRunId?: number } | null> {
+  if (target.kind !== "pull_request" || !target.headSha) return null;
+  const record = getRunForTarget(target.kind, target.owner, target.repo, target.number);
+  if (
+    record &&
+    !record.adopted &&
+    record.headSha.toLowerCase() === target.headSha.toLowerCase() &&
+    isTerminal(record.lastRunStatus ?? "")
+  ) {
+    const failed = isFailedWithoutReview(record.lastRunStatus);
+    return {
+      runId: record.runId,
+      failed,
+      staleCheckRunId: failed ? record.markerCheckRunId : undefined,
+    };
+  }
+  if (!target.githubToken) return null;
+  const marker = await findHeadMarkerRun(app, {
+    owner: target.owner,
+    repo: target.repo,
+    headSha: target.headSha,
+    readToken: target.githubToken,
+  });
+  if (!marker) return null;
+  try {
+    const { status } = await getRun({ root, key }, marker.runId);
+    if (!isTerminal(status)) return null;
+    const failed = isFailedWithoutReview(status);
+    return {
+      runId: marker.runId,
+      failed,
+      staleCheckRunId: failed && marker.open ? marker.checkRunId : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** What a dispatched relay run returns. */
 export interface RelayResult {
   runId: string;
@@ -364,8 +431,11 @@ export async function requestRelay(
 
   const cooldownKey = cooldownKeyFor(target);
   sweepCooldown(Date.now(), cooldownMinutes * 60_000);
+  const failed = await failedRunForHead(app, target, root, key);
+  const retryAfterRunId = failed?.runId;
   const last = lastRequested.get(cooldownKey);
-  if (last !== undefined) {
+  // A failed run is not a review: the cooldown it started does not apply.
+  if (last !== undefined && !failed?.failed) {
     const remainingMs = cooldownMinutes * 60_000 - (Date.now() - last);
     if (remainingMs > 0) {
       throw new ReviewCooldownError(
@@ -428,6 +498,10 @@ export async function requestRelay(
       ? `-task-${createHash("sha256").update(target.taskReview.staleRunId).digest("hex").slice(0, 16)}`
       : "";
     let idempotencyKey = rangeKey + taskSuffix;
+    // The head's last run failed: go straight to the key under it. The base key
+    // holds the failed run's body, and a request whose body differs (another
+    // model or session) would be refused as a conflict instead of retried.
+    if (retryAfterRunId) idempotencyKey = `${idempotencyKey}#${retryAfterRunId}`;
     // One Hermes session per pull request, so the review rounds of a PR
     // continue the same conversation (the reviewer remembers the earlier
     // rounds) while different PRs stay independent.
@@ -639,6 +713,21 @@ export async function requestRelay(
       marker,
       hermesSessionId: sessionId,
     });
+    // The failed run's marker would stay pending until the sweep closes it:
+    // close it now that the new run has its own.
+    if (failed?.staleCheckRunId !== undefined && target.markerWriteToken && !run.replayed) {
+      try {
+        await completeReviewMarkerCheckRun(
+          target.markerWriteToken,
+          owner,
+          repo,
+          failed.staleCheckRunId,
+          "failure",
+        );
+      } catch (err) {
+        app.log.warn({ err, owner, repo }, "could not close the failed run's marker");
+      }
+    }
     return {
       runId: run.runId,
       status: run.status,

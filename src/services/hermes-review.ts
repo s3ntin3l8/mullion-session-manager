@@ -12,6 +12,7 @@ import {
   checkHealth,
   getRun,
   hermesFetch,
+  isFailedWithoutReview,
   isGone,
   isTerminal,
   readBounded,
@@ -369,7 +370,7 @@ export function orphanMarkerConclusion(
  */
 export function markerConclusionForRunStatus(status: string): "success" | "failure" | null {
   if (status === "completed") return "success";
-  if (status === "failed" || status === "cancelled" || status === "interrupted") return "failure";
+  if (isFailedWithoutReview(status)) return "failure";
   return null;
 }
 

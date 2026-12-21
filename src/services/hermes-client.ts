@@ -130,6 +130,14 @@ export function isTerminal(status: string): boolean {
   return TERMINAL_RUN_STATUSES.has(status);
 }
 
+/**
+ * A run that ended without a review: it failed, was cancelled or was
+ * interrupted. "completed" is not here — it may have landed one.
+ */
+export function isFailedWithoutReview(status: string | undefined): boolean {
+  return status === "failed" || status === "cancelled" || status === "interrupted";
+}
+
 export function isGone(status: string): boolean {
   return GONE_RUN_STATUSES.has(status);
 }
