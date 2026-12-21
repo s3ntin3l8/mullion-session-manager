@@ -105,10 +105,13 @@ export async function githubRequest<T>(
       // are encodeURIComponent'd into the path, and the API base is operator
       // config set once at boot (github-fetch.ts), never request-derived.
       //
-      // The dismissal is anchored to the file the code lives in, so moving this
-      // function re-fires it — see the dismissed alerts on github-write.ts for
-      // the history, and github-app.ts's own note for the same finding on its
-      // request.
+      // The dismissal is anchored to the file and location the code lives in,
+      // so moving this function or wrapping `fetch` in the retry loop re-fires
+      // it (alerts #582 on the URL, #583 on `body`) — see the dismissed alerts
+      // on github-write.ts for the history, and github-app.ts's /
+      // github-fetch.ts's own notes for the same finding on their requests.
+      // This repo's codeql.yml has no SARIF dismissal step, so GHAS dismissal
+      // happens via the Security tab/API rather than an inline suppression.
       res = await fetch(`${githubApiBase()}${path}`, {
         method,
         headers,

@@ -246,6 +246,15 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   let lastErr: unknown;
   for (let attempt = 0; attempt <= GITHUB_FETCH_MAX_RETRIES; attempt++) {
     try {
+      // CodeQL's js/file-access-to-http flags the fetch below (alert #581):
+      // callers pass paths/bodies derived from local repo metadata (e.g.
+      // `.git/config` owner/repo). That is the intended shape of a GitHub
+      // integration — `githubApiBaseUrl` is operator config set once at boot
+      // (never request-derived), and callers validate/encode their repo refs
+      // (see github-request.ts and github-app.ts for the same won't-fix note).
+      // Wrapping `fetch` in the retry loop re-anchored the alert; this repo's
+      // codeql.yml has no SARIF dismissal step, so GHAS dismissal happens via
+      // the Security tab/API rather than an inline suppression.
       res = await fetch(`${githubApiBaseUrl}${path}`, {
         ...init,
         headers: {
