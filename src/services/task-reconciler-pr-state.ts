@@ -19,6 +19,7 @@ import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
+import { clearStaleNeedsHumanReasons } from "./task-stale-needs-human.js";
 
 /**
  * #2103 — just the PR's lifecycle (state, merged, merge time): one REST call,
@@ -80,6 +81,7 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   // #2140 — forget closed-PR grace windows of tasks that left `reviewing`.
   pruneClosedPrGrace(app);
   if (skipSweepIfGitHubRateLimited(app, "processReviewingPrState")) return;
+  await clearStaleNeedsHumanReasons(app);
   // A task waiting out a closed-PR grace window is read here whatever its
   // project's autoApprove: the auto-approve sweep skips some of its tasks
   // (a held review post), and a `closed` webhook only starts the window.

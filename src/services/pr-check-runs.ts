@@ -51,7 +51,8 @@ export type PrCheckRunsSource =
   | "red-ci-return"
   | "approval-gate"
   | "park-release"
-  | "manual-rerun";
+  | "manual-rerun"
+  | "stale-reason-clear";
 
 /** Once per task per hour — see the header. */
 const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);
