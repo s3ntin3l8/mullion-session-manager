@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `head_divergence` text;

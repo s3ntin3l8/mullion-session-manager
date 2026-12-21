@@ -90,6 +90,9 @@ const TASK_ROW_COLUMNS = {
   ciFailureCause: tasks.ciFailureCause,
   ciManualRerunHeadSha: tasks.ciManualRerunHeadSha,
   lastReviewedHeadSha: tasks.lastReviewedHeadSha,
+  // JSON `HeadDivergenceInfo` when parked on `head-diverged`; without this
+  // entry the UI cannot offer "Adopt remote head" or name local-only commits.
+  headDivergence: tasks.headDivergence,
   // Task 258971's investigation: declared on the frontend Task type
   // (api/types.ts) but never selected here — the same TASK_ROW_COLUMNS
   // silent-drop that bit #816/#818 (see that PR's own doc comment above).

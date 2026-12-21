@@ -12,6 +12,7 @@ import {
   getUpstreamWorkflowFiles,
   branchExistsOnOrigin,
 } from "../services/git-diff.js";
+import { adoptRemoteHead, inspectHeadDivergence } from "../services/git-adopt-remote.js";
 import {
   listWorkflowFilesDifferingFromBase,
   workflowChangeStillMatches,
@@ -647,6 +648,34 @@ export function registerGitRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return compareBranchToCommit(resolvedCwd, branch, sha);
+    },
+  );
+
+  app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string } }>(
+    "/internal/git-head-divergence",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, sha } = request.query;
+      if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd, a branch and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return inspectHeadDivergence(resolvedCwd, branch, sha);
+    },
+  );
+
+  app.post<{ Body: { cwd?: string; branch?: string; sha?: string } }>(
+    "/internal/git-adopt-remote",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch, sha } = request.body ?? {};
+      if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd, a branch and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return adoptRemoteHead(resolvedCwd, branch, sha);
     },
   );
 

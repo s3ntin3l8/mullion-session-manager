@@ -6,6 +6,9 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, like, or } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { ComparedPush } from "./git-push.js";
+import { adoptHostRemoteHead, inspectHostHeadDivergence } from "./host-git.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { getStoredSettings } from "./settings.js";
 import { recordGithubSyncError } from "./task-github-sync.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
@@ -51,6 +54,21 @@ export interface UnpushedHoldDeps {
 const PUSH_HOLD_ERROR_PREFIX = "The branch's latest commits could not be pushed after ";
 const LEGACY_DIVERGED_ERROR_PREFIX = "The worktree head ";
 
+/** Drop the per-task push retry ledger entry after a manual remote-head adoption. */
+export function clearUnpushedHoldState(taskId: number): void {
+  state.delete(taskId);
+}
+
+/** True when `githubSyncError` is a hold message owned by this module. */
+export function isUnpushedHoldSyncError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.startsWith(PUSH_HOLD_ERROR_PREFIX) ||
+    (error.startsWith(LEGACY_DIVERGED_ERROR_PREFIX) &&
+      error.includes("so the push was not retried."))
+  );
+}
+
 /** Hold dispatch while unpublished commits remain. Retry a fast-forward or
  * an exact tree match, leasing the latter against the PR head we compared. */
 export async function holdForUnpushedHead(
@@ -73,7 +91,7 @@ export async function holdForUnpushedHead(
     // Other GitHub write failures need their own successful write to clear.
     app.db
       .update(tasks)
-      .set({ githubSyncError: null })
+      .set({ githubSyncError: null, headDivergence: null })
       .where(
         and(
           pendingRound,
@@ -93,11 +111,86 @@ export async function holdForUnpushedHead(
   const differentTree = diverged && !sameTree;
   const exhaustedSameTree =
     diverged && sameTree && held?.tip === tip && held.pushes >= UNPUSHED_HEAD_MAX_PUSHES;
-  if (differentTree || exhaustedSameTree) {
-    if (task.needsHumanReason !== "head-diverged") {
+  if (differentTree) {
+    let divergenceJson: string | null = null;
+    if (task.worktreePath && task.branchName) {
+      const hostId = resolveTaskWorkerHost(app, task);
+      const inspected = await inspectHostHeadDivergence(
+        app,
+        hostId,
+        task.worktreePath,
+        task.branchName,
+        prHeadSha,
+      );
+      if (inspected.ok) {
+        let info = inspected.value;
+        const autoAdopt =
+          info.canAdopt && getStoredSettings(app.db).taskMaster.autoAdoptRebasedRemote === true;
+        if (autoAdopt) {
+          const adopted = await adoptHostRemoteHead(
+            app,
+            hostId,
+            task.worktreePath,
+            task.branchName,
+            prHeadSha,
+          );
+          if (
+            adopted.ok &&
+            (adopted.value.outcome === "adopted" || adopted.value.outcome === "already-in-sync")
+          ) {
+            app.log.info(
+              { taskId: task.id, prHeadSha, tip, outcome: adopted.value.outcome },
+              "task reconcile: adopted rebased remote head automatically",
+            );
+            app.db
+              .update(tasks)
+              .set({
+                headDivergence: null,
+                ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
+                ...(isUnpushedHoldSyncError(task.githubSyncError) ? { githubSyncError: null } : {}),
+              })
+              .where(pendingRound)
+              .run();
+            state.delete(task.id);
+            return false;
+          }
+          if (adopted.ok && adopted.value.outcome === "refused") {
+            info = adopted.value.info;
+          } else {
+            app.log.warn(
+              {
+                taskId: task.id,
+                prHeadSha,
+                error: adopted.ok
+                  ? adopted.value.outcome === "failed"
+                    ? adopted.value.error
+                    : adopted.value.outcome
+                  : adopted.reason,
+              },
+              "task reconcile: auto-adopt of rebased remote head failed; leaving held",
+            );
+          }
+        }
+        divergenceJson = info.unknown ? null : JSON.stringify(info);
+      }
+    }
+    const shouldSetReason =
+      task.needsHumanReason === null || task.needsHumanReason === "head-diverged";
+    if (shouldSetReason || task.headDivergence !== divergenceJson) {
       app.db
         .update(tasks)
-        .set({ needsHumanReason: "head-diverged" })
+        .set({
+          headDivergence: divergenceJson,
+          ...(shouldSetReason ? { needsHumanReason: "head-diverged" } : {}),
+        })
+        .where(pendingRound)
+        .run();
+    }
+  } else if (exhaustedSameTree) {
+    if (task.needsHumanReason !== "head-diverged" || task.headDivergence !== null) {
+      app.db
+        .update(tasks)
+        .set({ needsHumanReason: "head-diverged", headDivergence: null })
         .where(
           and(
             pendingRound,
@@ -106,11 +199,14 @@ export async function holdForUnpushedHead(
         )
         .run();
     }
-  } else if (task.needsHumanReason === "head-diverged") {
+  } else if (task.needsHumanReason === "head-diverged" || task.headDivergence !== null) {
     app.db
       .update(tasks)
-      .set({ needsHumanReason: null })
-      .where(and(pendingRound, eq(tasks.needsHumanReason, "head-diverged")))
+      .set({
+        headDivergence: null,
+        ...(task.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
+      })
+      .where(pendingRound)
       .run();
   }
   if (differentTree || tip === null || !carriesCommits) {

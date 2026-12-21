@@ -1,6 +1,7 @@
 import type { CloneResult } from "./git-clone.js";
 import type { GitBranchOpResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
@@ -662,6 +663,18 @@ export function createGitClient({ request }: GitClientDeps) {
         undefined,
         GIT_COMPARE_REQUEST_TIMEOUT_MS,
       );
+    },
+
+    inspectHeadDivergence(cwd: string, branch: string, sha: string): Promise<HeadDivergenceInfo> {
+      return request(
+        `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
+        undefined,
+        GIT_COMPARE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    adoptRemoteHead(cwd: string, branch: string, sha: string): Promise<AdoptRemoteHeadResult> {
+      return request("/internal/git-adopt-remote", jsonPost({ cwd, branch, sha }));
     },
 
     /** Issue #2135 — mirrors /internal/git-worktree/tip-state (worktree-tip-state.ts's

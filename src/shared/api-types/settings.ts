@@ -48,6 +48,7 @@ export type ReviewPhase =
 export interface ResolvedTaskMasterConfig {
   enabled: boolean;
   autoClaimPaused: boolean;
+  autoAdoptRebasedRemote: boolean;
   maxConcurrent: number;
   budgetMinutes: number;
   workerStartTimeoutMinutes: number;
@@ -66,6 +67,24 @@ export interface ResolvedTaskMasterConfig {
 export interface WorkflowChange {
   sha: string;
   files: string[];
+}
+
+/** A commit on the task's local branch that has no patch-equivalent commit on the PR head. */
+export interface LocalOnlyCommit {
+  sha: string;
+  subject: string;
+}
+
+/** What `tasks.headDivergence` holds while a task is parked on `head-diverged`. */
+export interface HeadDivergenceInfo {
+  prHeadSha: string;
+  localTip: string;
+  dirty: boolean;
+  detachedOrBusy: boolean;
+  localOnlyCommits: LocalOnlyCommit[];
+  matchedCount: number;
+  unknown: boolean;
+  canAdopt: boolean;
 }
 
 export interface AppSettings {
@@ -734,6 +753,7 @@ export interface AppSettings {
   };
   taskMaster: {
     autoClaimPaused: boolean;
+    autoAdoptRebasedRemote: boolean;
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
     // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
     // not sentinel-overridden.

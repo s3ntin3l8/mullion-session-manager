@@ -315,6 +315,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   taskMaster: {
     autoClaimPaused: false,
+    autoAdoptRebasedRemote: false,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,

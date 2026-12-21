@@ -317,6 +317,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   taskMaster: {
     autoClaimPaused: false,
+    autoAdoptRebasedRemote: false,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -729,6 +730,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     },
     taskMaster: {
       ...settings.taskMaster,
+      autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       enabled:
         settings.taskMaster.enabled === "inherit" ||
         settings.taskMaster.enabled === "on" ||

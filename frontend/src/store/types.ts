@@ -491,6 +491,7 @@ export interface TasksSlice {
   mergeTask: (id: number, opts?: { overrideNonRequiredChecks?: boolean }) => Promise<Task>;
   approveWorkflowChange: (id: number, sha: string) => Promise<void>;
   dismissWorkflowChange: (id: number) => Promise<void>;
+  adoptRemoteHead: (id: number) => Promise<Task>;
   // reviewing -> in_progress: optional feedback, re-seeds the worker if its
   // session already exited.
   rejectTask: (id: number, feedback?: string) => Promise<Task>;
