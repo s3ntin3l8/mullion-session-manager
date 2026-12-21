@@ -92,7 +92,7 @@ describe("readSessionLiveInfo", () => {
     const { withLiveStatus } = await import("../../src/services/session-live-info.js");
     const view = await withLiveStatus(
       { ...app, config: {}, browser: undefined } as unknown as FastifyInstance,
-      { id: 7, projectId: 1, status: "active", env: null } as never,
+      { id: 7, projectId: 1, status: "active", command: "claude", env: null } as never,
       30_000,
       "mac",
     );
@@ -126,7 +126,7 @@ describe("readSessionLiveInfo", () => {
     const { withLiveStatus } = await import("../../src/services/session-live-info.js");
     const view = await withLiveStatus(
       { ...app, config: {}, browser: undefined } as unknown as FastifyInstance,
-      { id: 7, projectId: 1, status: "active", env: null } as never,
+      { id: 7, projectId: 1, status: "active", command: "claude", env: null } as never,
       30_000,
       "mac",
     );

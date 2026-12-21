@@ -8,6 +8,8 @@ import type { QueuedPrompt } from "../api/index.js";
 const counts = new Map<number, number>();
 const fetchedAt = new Map<number, number>();
 const inFlight = new Map<number, Promise<number>>();
+const subscriberCounts = new Map<number, number>();
+const pollTimers = new Map<number, ReturnType<typeof setInterval>>();
 const listeners = new Set<() => void>();
 
 // Avoid re-fetching the same session repeatedly when multiple views mount
@@ -36,12 +38,28 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+function syncPollTimer(sessionId: number): void {
+  const active = (subscriberCounts.get(sessionId) ?? 0) > 0 && (counts.get(sessionId) ?? 0) > 0;
+  const existing = pollTimers.get(sessionId);
+  if (active && existing === undefined) {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      void refreshQueuedPromptCount(sessionId, { force: true });
+    }, WAITING_POLL_MS);
+    pollTimers.set(sessionId, timer);
+  } else if (!active && existing !== undefined) {
+    clearInterval(existing);
+    pollTimers.delete(sessionId);
+  }
+}
+
 export function setQueuedPromptCount(sessionId: number, count: number): void {
   const prev = counts.get(sessionId);
   fetchedAt.set(sessionId, Date.now());
   if (prev === count) return;
   if (count <= 0) counts.delete(sessionId);
   else counts.set(sessionId, count);
+  syncPollTimer(sessionId);
   emit();
 }
 
@@ -54,9 +72,10 @@ export function refreshQueuedPromptCount(
   sessionId: number,
   opts?: { force?: boolean },
 ): Promise<number> {
+  // Always join an in-flight request — `force` only bypasses the stale window.
+  const existing = inFlight.get(sessionId);
+  if (existing) return existing;
   if (!opts?.force) {
-    const existing = inFlight.get(sessionId);
-    if (existing) return existing;
     const last = fetchedAt.get(sessionId);
     if (last !== undefined && Date.now() - last < FETCH_STALE_MS) {
       return Promise.resolve(counts.get(sessionId) ?? 0);
@@ -87,22 +106,24 @@ export function useQueuedPromptCount(sessionId: number | undefined, enabled: boo
 
   useEffect(() => {
     if (!enabled || sessionId === undefined) return;
+    subscriberCounts.set(sessionId, (subscriberCounts.get(sessionId) ?? 0) + 1);
+    syncPollTimer(sessionId);
     void refreshQueuedPromptCount(sessionId);
+    return () => {
+      const next = (subscriberCounts.get(sessionId) ?? 1) - 1;
+      if (next <= 0) subscriberCounts.delete(sessionId);
+      else subscriberCounts.set(sessionId, next);
+      syncPollTimer(sessionId);
+    };
   }, [enabled, sessionId]);
-
-  useEffect(() => {
-    if (!enabled || sessionId === undefined || count <= 0) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      void refreshQueuedPromptCount(sessionId, { force: true });
-    }, WAITING_POLL_MS);
-    return () => clearInterval(timer);
-  }, [enabled, sessionId, count]);
 
   return count;
 }
 
 export function __resetQueuedPromptCountsForTests(): void {
+  for (const timer of pollTimers.values()) clearInterval(timer);
+  pollTimers.clear();
+  subscriberCounts.clear();
   counts.clear();
   fetchedAt.clear();
   inFlight.clear();

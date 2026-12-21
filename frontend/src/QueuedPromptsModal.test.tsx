@@ -119,6 +119,7 @@ describe("QueuedPromptsModal", () => {
     await user.keyboard("{Escape}");
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("Initial text")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit prompt" })).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Edit prompt" }));
     const editBox2 = screen.getByRole("textbox", { name: "Edit queued prompt" });
@@ -128,6 +129,7 @@ describe("QueuedPromptsModal", () => {
 
     expect(await screen.findByText("Updated text")).toBeInTheDocument();
     expect(api.updateQueuedPrompt).toHaveBeenCalledWith(BASE_SESSION.id, "m1", "Updated text");
+    expect(screen.getByRole("button", { name: "Edit prompt" })).toHaveFocus();
   });
 
   it("deletes a queued item and clears the waiting count", async () => {
@@ -145,6 +147,30 @@ describe("QueuedPromptsModal", () => {
     await waitFor(() => expect(screen.queryByText("Remove me")).not.toBeInTheDocument());
     expect(api.deleteQueuedPrompt).toHaveBeenCalledWith(BASE_SESSION.id, "m1");
     expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(0);
+    expect(screen.getByPlaceholderText("Write a follow-up prompt…")).toHaveFocus();
+  });
+
+  it("keeps a prompt queued while the initial list fetch is still in flight", async () => {
+    const user = userEvent.setup();
+    let resolveList!: (val: { messages: QueuedPrompt[] }) => void;
+    vi.mocked(api.listQueuedPrompts).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    vi.mocked(api.queuePrompt).mockResolvedValueOnce(makePrompt({ id: "new", text: "New item" }));
+
+    render(<QueuedPromptsModal session={BASE_SESSION} onClose={vi.fn()} />);
+
+    const composer = screen.getByPlaceholderText("Write a follow-up prompt…");
+    await user.type(composer, "New item");
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(await screen.findByText("New item")).toBeInTheDocument();
+
+    resolveList({ messages: [makePrompt({ id: "old", text: "Old item" })] });
+    expect(await screen.findByText("Old item")).toBeInTheDocument();
+    expect(screen.getByText("New item")).toBeInTheDocument();
+    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
   });
 
   it("shows API errors and disables composer when session is ended", async () => {

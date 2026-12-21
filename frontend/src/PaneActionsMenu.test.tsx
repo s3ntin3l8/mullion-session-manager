@@ -585,7 +585,21 @@ describe("PaneActionsMenu", () => {
     expect(screen.queryByRole("menuitem", { name: "Queue prompt…" })).not.toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    session = { ...BASE_SESSION, hookEmits: ["stop"] };
+    session = { ...BASE_SESSION, hookEmits: ["stop"], canQueuePrompts: false };
+    rerender(
+      <PaneActionsMenu
+        api={makeApi()}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    expect(screen.queryByRole("menuitem", { name: "Queue prompt…" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    session = { ...BASE_SESSION, hookEmits: ["stop"], canQueuePrompts: true };
     rerender(
       <PaneActionsMenu
         api={makeApi()}

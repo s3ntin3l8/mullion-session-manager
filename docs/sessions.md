@@ -244,7 +244,7 @@ tool entries in order. The text of every entry is shown as text, never as HTML.
 
 In the dashboard, an agent session's `⋯` actions menu (desktop tab, phone session bar,
 and fold half header) offers **Queue prompt…** (hidden for plain shells and agents
-without hook support). It opens a multi-line composer (`Ctrl`/`⌘`+`Enter` submits) that
+without prompt-delivery support). It opens a multi-line composer (`Ctrl`/`⌘`+`Enter` submits) that
 also lists waiting items (with edit and delete, plus a future `notBefore` time when
 set) and recent items (showing any refusal or expiry reason). While items wait, the
 desktop tab shows a queued count badge and the menu trigger shows a dot; the menu item

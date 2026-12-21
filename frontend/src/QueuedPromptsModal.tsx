@@ -37,6 +37,12 @@ export function QueuedPromptsModal({
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const editRef = useRef<HTMLTextAreaElement>(null);
+  const editBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const focusAfterActionRef = useRef<
+    { kind: "edit-btn"; id: string } | { kind: "composer" } | null
+  >(null);
+  const mutationSeqRef = useRef(0);
+  const hasMutatedRef = useRef(false);
   const [messages, setMessages] = useState<QueuedPrompt[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
@@ -49,20 +55,25 @@ export function QueuedPromptsModal({
 
   const canQueue = session.status === "active";
 
-  const applyMessages = useCallback(
-    (next: QueuedPrompt[]) => {
-      setMessages(next);
-      setNow(Date.now());
-      setQueuedPromptCount(session.id, countWaitingPrompts(next));
-    },
-    [session.id],
-  );
+  const touchNow = useCallback(() => {
+    setNow(Date.now());
+  }, []);
+
+  // Keep the shared session badge count in sync without calling external store
+  // subscribers inside a React setState updater.
+  useEffect(() => {
+    if (loading && !hasMutatedRef.current) return;
+    setQueuedPromptCount(session.id, countWaitingPrompts(messages));
+  }, [session.id, messages, loading]);
 
   const reload = useCallback(() => {
+    const seq = mutationSeqRef.current;
     void api
       .listQueuedPrompts(session.id)
       .then(({ messages: list }) => {
-        applyMessages(list);
+        if (seq !== mutationSeqRef.current) return;
+        setMessages(list);
+        setNow(Date.now());
         setError(null);
       })
       .catch((err: unknown) => {
@@ -71,15 +82,26 @@ export function QueuedPromptsModal({
       .finally(() => {
         setLoading(false);
       });
-  }, [session.id, applyMessages]);
+  }, [session.id]);
 
   useEffect(() => {
     let cancelled = false;
+    const seq = mutationSeqRef.current;
     api
       .listQueuedPrompts(session.id)
       .then(({ messages: list }) => {
         if (cancelled) return;
-        applyMessages(list);
+        // If a mutation settled while this initial GET was in flight, merge
+        // server rows with any locally added items rather than clobbering them.
+        if (seq !== mutationSeqRef.current) {
+          setMessages((prev) => {
+            const seen = new Set(list.map((m) => m.id));
+            return [...list, ...prev.filter((m) => !seen.has(m.id))];
+          });
+        } else {
+          setMessages(list);
+        }
+        setNow(Date.now());
         setError(null);
       })
       .catch((err: unknown) => {
@@ -92,13 +114,27 @@ export function QueuedPromptsModal({
     return () => {
       cancelled = true;
     };
-  }, [session.id, applyMessages]);
+  }, [session.id]);
 
   useEffect(() => {
     if (editingId) {
       editRef.current?.focus();
     }
   }, [editingId]);
+
+  useEffect(() => {
+    const target = focusAfterActionRef.current;
+    if (!target) return;
+    focusAfterActionRef.current = null;
+    if (target.kind === "edit-btn") {
+      const btn = editBtnRefs.current.get(target.id);
+      if (btn) {
+        btn.focus();
+        return;
+      }
+    }
+    composerRef.current?.focus();
+  }, [editingId, messages]);
 
   const submitPrompt = async () => {
     const text = draft.trim();
@@ -107,8 +143,11 @@ export function QueuedPromptsModal({
     setError(null);
     try {
       const created = await api.queuePrompt(session.id, draft);
+      mutationSeqRef.current += 1;
+      hasMutatedRef.current = true;
       setDraft("");
-      applyMessages([...messages, created]);
+      setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+      touchNow();
       composerRef.current?.focus();
     } catch (err) {
       setError(describeError(err));
@@ -124,6 +163,9 @@ export function QueuedPromptsModal({
   };
 
   const cancelEdit = () => {
+    focusAfterActionRef.current = editingId
+      ? { kind: "edit-btn", id: editingId }
+      : { kind: "composer" };
     setEditingId(null);
     setEditDraft("");
   };
@@ -134,9 +176,13 @@ export function QueuedPromptsModal({
     setError(null);
     try {
       const updated = await api.updateQueuedPrompt(session.id, item.id, editDraft);
+      mutationSeqRef.current += 1;
+      hasMutatedRef.current = true;
+      focusAfterActionRef.current = { kind: "edit-btn", id: updated.id };
       setEditingId(null);
       setEditDraft("");
-      applyMessages(messages.map((m) => (m.id === updated.id ? updated : m)));
+      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      touchNow();
     } catch (err) {
       setError(describeError(err));
       reload();
@@ -151,8 +197,15 @@ export function QueuedPromptsModal({
     setError(null);
     try {
       await api.deleteQueuedPrompt(session.id, item.id);
-      if (editingId === item.id) cancelEdit();
-      applyMessages(messages.filter((m) => m.id !== item.id));
+      mutationSeqRef.current += 1;
+      hasMutatedRef.current = true;
+      focusAfterActionRef.current = { kind: "composer" };
+      if (editingId === item.id) {
+        setEditingId(null);
+        setEditDraft("");
+      }
+      setMessages((prev) => prev.filter((m) => m.id !== item.id));
+      touchNow();
     } catch (err) {
       setError(describeError(err));
       reload();
@@ -224,7 +277,7 @@ export function QueuedPromptsModal({
           <span className="create-modal-field-label">Waiting</span>
           <span className="queue-prompt-count">{waiting.length}</span>
         </div>
-        {loading ? (
+        {loading && waiting.length === 0 ? (
           <p className="queue-prompt-empty">Loading…</p>
         ) : waiting.length === 0 ? (
           <p className="queue-prompt-empty">No prompts waiting.</p>
@@ -256,6 +309,10 @@ export function QueuedPromptsModal({
                     {item.status === "queued" && !editing && (
                       <span className="queue-prompt-item-actions">
                         <button
+                          ref={(el) => {
+                            if (el) editBtnRefs.current.set(item.id, el);
+                            else editBtnRefs.current.delete(item.id);
+                          }}
                           type="button"
                           className="queue-prompt-icon-btn"
                           aria-label="Edit prompt"

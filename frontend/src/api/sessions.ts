@@ -173,10 +173,10 @@ export const sessionsApi = {
   listQueuedPrompts: (id: number) =>
     request<{ messages: QueuedPrompt[] }>(`/api/sessions/${id}/queued-prompts`),
 
-  queuePrompt: (id: number, text: string, ttlSeconds?: number) =>
+  queuePrompt: (id: number, text: string) =>
     request<QueuedPrompt>(`/api/sessions/${id}/queued-prompts`, {
       method: "POST",
-      body: JSON.stringify(ttlSeconds !== undefined ? { text, ttlSeconds } : { text }),
+      body: JSON.stringify({ text }),
     }),
 
   updateQueuedPrompt: (id: number, messageId: string, text: string) =>

@@ -31,6 +31,7 @@ import {
 import { liveChildCount } from "./sidebarHierarchy.js";
 import { PromoteDialog } from "./PromoteDialog.js";
 import { QueuedPromptsModal } from "./QueuedPromptsModal.js";
+import { ThemedPortal } from "./ui/ThemedPortal.js";
 import { useQueuedPromptCount } from "./lib/queuedPromptCounts.js";
 import { useFocusTrap } from "./hooks/useFocusTrap.js";
 import { usePresence } from "./hooks/usePresence.js";
@@ -154,7 +155,7 @@ export function PaneActionsMenu({
   const [repositionTick, setRepositionTick] = useState(0);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
-  const canQueuePrompts = Boolean(session && session.hookEmits.length > 0);
+  const canQueuePrompts = Boolean(session?.canQueuePrompts);
   const queuedCount = useQueuedPromptCount(sessionId, canQueuePrompts);
   // Which kill choice is armed: with live children there are two, each armed
   // (and confirmed) on its own so a click meant for one never fires the other.
@@ -781,25 +782,33 @@ export function PaneActionsMenu({
         </BottomSheet>
       )}
       <Presence when={Boolean(queueOpen && session)}>
-        {queueOpen && session && (
-          <QueuedPromptsModal session={session} onClose={() => setQueueOpen(false)} />
-        )}
+        <ThemedPortal>
+          <span onClick={(e) => e.stopPropagation()}>
+            {queueOpen && session && (
+              <QueuedPromptsModal session={session} onClose={() => setQueueOpen(false)} />
+            )}
+          </span>
+        </ThemedPortal>
       </Presence>
       <Presence when={Boolean(promoteOpen && session && project)}>
-        {promoteOpen && session && project && (
-          <PromoteDialog
-            session={session}
-            project={project}
-            onClose={() => setPromoteOpen(false)}
-            onPromoted={(newSession) => {
-              // This pane's own session is the one that just got killed by
-              // promote — close it, then open/focus the replacement, so the
-              // pane visibly hands off rather than just going dead.
-              api.close();
-              openOrFocusSessionPanel(containerApi, newSession, layout, projects);
-            }}
-          />
-        )}
+        <ThemedPortal>
+          <span onClick={(e) => e.stopPropagation()}>
+            {promoteOpen && session && project && (
+              <PromoteDialog
+                session={session}
+                project={project}
+                onClose={() => setPromoteOpen(false)}
+                onPromoted={(newSession) => {
+                  // This pane's own session is the one that just got killed by
+                  // promote — close it, then open/focus the replacement, so the
+                  // pane visibly hands off rather than just going dead.
+                  api.close();
+                  openOrFocusSessionPanel(containerApi, newSession, layout, projects);
+                }}
+              />
+            )}
+          </span>
+        </ThemedPortal>
       </Presence>
     </>
   );

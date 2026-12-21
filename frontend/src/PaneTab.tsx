@@ -116,7 +116,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     dismissedEventKeys,
   );
   const unreadCount = muted ? 0 : rawUnreadCount;
-  const canQueuePrompts = Boolean(session && session.hookEmits.length > 0);
+  const canQueuePrompts = Boolean(session?.canQueuePrompts);
   const queuedCount = useQueuedPromptCount(sessionId, canQueuePrompts);
 
   // #98 item 1 — tab-group underline accent. dockview 7.0.2's own
