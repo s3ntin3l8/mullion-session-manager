@@ -327,6 +327,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     skipPermissions: "inherit",
     trustedLogins: [],
     reviewCiWaitMinutes: 15,
+    reviewProviderAutoRetry: false,
     // The review loop now ends on an approval, not on exhausting a budget, so
     // the cap is only a backstop against a loop that never converges.
     maxAutoReturnRounds: 10,
@@ -800,6 +801,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 240,
         fallback: DEFAULT_SETTINGS.taskMaster.reviewCiWaitMinutes,
       }),
+      reviewProviderAutoRetry: settings.taskMaster.reviewProviderAutoRetry,
       // 0 is a real value (unlimited), so it must survive untouched.
       maxAutoReturnRounds: safeNumber(settings.taskMaster.maxAutoReturnRounds, {
         min: 0,

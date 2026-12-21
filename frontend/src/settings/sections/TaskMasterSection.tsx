@@ -222,6 +222,16 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Retry after a review rate limit"
+        desc="When the review provider is rate-limited, request the review again once, shortly after the reset time its message names. A limit that is still active is retried at most once per reset window. Off: the task waits for a manual Retry review."
+      >
+        <Toggle
+          on={tm.reviewProviderAutoRetry}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { reviewProviderAutoRetry: v } })}
+        />
+      </Row>
+      <Row
         label="Automatic fix-up rounds"
         desc="How many times a task may be sent back to its worker automatically — a review that requested changes, a red CI check, or an unresolved PR comment. An approved review's suggestions are applied once and never count. 0 means unlimited; a project can set its own."
       >

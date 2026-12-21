@@ -38,6 +38,7 @@ export function resolveTaskMaster(
         ? envDefaults.skipPermissions
         : taskMaster.skipPermissions === "on",
     reviewCiWaitMinutes: taskMaster.reviewCiWaitMinutes,
+    reviewProviderAutoRetry: taskMaster.reviewProviderAutoRetry,
     maxAutoReturnRounds: taskMaster.maxAutoReturnRounds,
   };
 }
