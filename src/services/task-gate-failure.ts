@@ -1,12 +1,15 @@
+import { parseBlockedBy } from "./task-dependencies.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import type { projects, sessions } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
-import { commitHostWipChanges, resolveHostGitStatus } from "./host-git.js";
+import { commitHostWipChanges, resolveHostBranches, resolveHostGitStatus } from "./host-git.js";
 import { resolveGitIdentity } from "./git-identity.js";
 import { getStoredSettings } from "./settings.js";
 import { killSession } from "./session-lifecycle.js";
 import { removeCheckoutIfClean } from "./checkout-removal.js";
+import type { RemoveIfCleanResult } from "./git-worktree.js";
+import { deleteTaskBranch } from "./task-branch-delete.js";
 import { resolveCleanupTarget } from "./task-cleanup.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { SessionBackend } from "./session-backend.js";
@@ -28,15 +31,25 @@ import {
 /** Upper bound on the diagnostics read before a worker is killed. */
 export const KILL_DIAGNOSTICS_TIMEOUT_MS = 5_000;
 
-/** Git status for a failure snapshot. A missing worktree was never asked
- * (`not-collected`); a read that failed or returned nothing is `unreachable`.
- * Never throws — diagnostics must not block the failure they describe. */
+/** Git status for a failure snapshot, plus HEAD's hash when readable so the
+ * no-commits infrastructure-failure path can verify the branch really sits at
+ * `baseSha` rather than trusting the wording alone (a rate-limited seeded round
+ * compares against `roundStartHeadSha`, #3807). A missing worktree was never
+ * asked (`not-collected`); a read that failed or returned nothing is
+ * `unreachable`. Never throws — diagnostics must not block the failure they
+ * describe. */
 async function readDiagnosticGitStatus(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
-): Promise<Pick<DiagnosticParts, "gitStatus" | "gitStatusUnavailableReason">> {
+): Promise<{
+  diag: Pick<DiagnosticParts, "gitStatus" | "gitStatusUnavailableReason">;
+  headHash: string | null;
+}> {
   if (!task.worktreePath) {
-    return { gitStatus: null, gitStatusUnavailableReason: "not-collected" };
+    return {
+      diag: { gitStatus: null, gitStatusUnavailableReason: "not-collected" },
+      headHash: null,
+    };
   }
   try {
     const status = await resolveHostGitStatus(
@@ -46,9 +59,12 @@ async function readDiagnosticGitStatus(
     );
     if (status.ok && status.value.status) {
       return {
-        gitStatus: {
-          files: status.value.status.files.map((f) => ({ path: f.path, status: f.status })),
+        diag: {
+          gitStatus: {
+            files: status.value.status.files.map((f) => ({ path: f.path, status: f.status })),
+          },
         },
+        headHash: status.value.status.hash,
       };
     }
     // `unsupported` is an old agent, `busy` is a full channel, and a path that
@@ -69,7 +85,10 @@ async function readDiagnosticGitStatus(
       "task reconcile: git status unavailable for failure diagnostics",
     );
   }
-  return { gitStatus: null, gitStatusUnavailableReason: "unreachable" };
+  return {
+    diag: { gitStatus: null, gitStatusUnavailableReason: "unreachable" },
+    headHash: null,
+  };
 }
 
 /**
@@ -121,7 +140,7 @@ export async function killDiags(
       remaining <= 0
         ? unreachable
         : await Promise.race([
-            gitPromise,
+            gitPromise.then((res) => res.diag),
             new Promise<typeof unreachable>((resolve) => {
               timer = setTimeout(() => resolve(unreachable), remaining);
             }),
@@ -146,16 +165,16 @@ export async function removeFailedTaskWorktree(
   project: typeof projects.$inferSelect,
   hostId: string,
   after: string,
-): Promise<void> {
-  if (!task.worktreePath) return;
+): Promise<RemoveIfCleanResult | null> {
+  if (!task.worktreePath) return null;
   // Issue #3193 — the worktree is on the worker's host, so the project root
   // passed as the parent cwd must be that host's path (`projects.hostCwds`),
   // not the primary's `project.cwd`. When the project has no path on that
   // host there is nothing to remove — skip with a warning rather than send a
   // path the agent there will reject (as retryTask already does).
   const target = resolveCleanupTarget(app, task, project, hostId);
-  if (!target) return;
-  await removeCheckoutIfClean(app, {
+  if (!target) return null;
+  return removeCheckoutIfClean(app, {
     projectId: project.id,
     hostId: target.hostId,
     worktreePath: task.worktreePath,
@@ -165,6 +184,7 @@ export async function removeFailedTaskWorktree(
       { err, taskId: task.id, worktreePath: task.worktreePath },
       `task reconcile: removeWorktreeIfClean threw after ${after}`,
     );
+    return null;
   });
 }
 
@@ -243,8 +263,11 @@ export async function failReviewingGate(
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: failure diagnostics collection failed");
   }
-  Object.assign(parts, await readDiagnosticGitStatus(app, task));
+  const { diag: gitDiag, headHash } = await readDiagnosticGitStatus(app, task);
+  Object.assign(parts, gitDiag);
 
+  let salvagedWip = false;
+  let salvageFailed = false;
   if (task.worktreePath) {
     // Issue #1724 — the worktree is on the WORKER's host, so the commit
     // happens there too.
@@ -280,9 +303,11 @@ export async function failReviewingGate(
         "task reconcile: WIP salvage commit failed",
       );
       parts.salvage = `failed (${commitResult.value.error})`;
+      salvageFailed = true;
     } else if (commitResult.value.committed) {
       app.log.info({ taskId: task.id }, "task reconcile: committed a WIP salvage commit");
       parts.salvage = "committed a WIP commit";
+      salvagedWip = true;
     } else {
       parts.salvage = "nothing to commit";
     }
@@ -299,9 +324,33 @@ export async function failReviewingGate(
     app.log.warn({ err, taskId: task.id }, "task reconcile: failure diagnostics formatting failed");
   }
 
+  // An infrastructure failure with no commits past `baseSha` (verified from
+  // HEAD, not just the wording — a rate-limited seeded round compares against
+  // `roundStartHeadSha`, #3807), no PR, and no salvage commit/error takes the
+  // branchless-failed path in enqueueRetry (reset to `ready`), mirroring
+  // placement-refusal's clear (docs/tasks-internals.md). Wait to clear
+  // branchName/worktreePath until the worktree AND its empty branch ref are
+  // actually gone, so a preserved ref never makes clearOrphanedTaskWorktree
+  // refuse the next claim as a stale branch.
+  const atBaseSha = Boolean(task.baseSha && headHash && task.baseSha.startsWith(headHash));
+  const shouldClearEmptyBranch =
+    failureReason.startsWith(INFRASTRUCTURE_FAILURE_PREFIX) &&
+    !salvagedWip &&
+    !salvageFailed &&
+    !task.prNumber &&
+    Boolean(task.worktreePath) &&
+    Boolean(task.branchName) &&
+    atBaseSha;
+
   const updated = app.db
     .update(tasks)
-    .set({ status: "failed", failureReason, failureDiagnostics, completedAt: now, ...extraFields })
+    .set({
+      status: "failed",
+      failureReason,
+      failureDiagnostics,
+      completedAt: now,
+      ...extraFields,
+    })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, fromStatus)))
     .run();
   if (updated.changes === 0) return;
@@ -326,22 +375,154 @@ export async function failReviewingGate(
       "task reconcile: failed to kill session after the no-commits gate failure",
     );
   });
-  await syncTaskTransition(
-    app,
-    {
-      ...task,
-      ...extraFields,
-      status: "failed",
-      failureReason,
-      failureDiagnostics,
-      completedAt: now,
-    },
-    project,
-    "failed",
-  );
-  if (task.worktreePath) {
-    await removeFailedTaskWorktree(app, task, project, workerHostId, "the no-commits gate failure");
+  // Re-read status right before every destructive step so a Retry clicked
+  // during killSession or cleanup never loses its worktree/branch, and run
+  // syncTaskTransition after cleanup so a retrying GitHub call cannot hold
+  // the retry-visible failed window open for ~15s.
+  const stillFailed = () =>
+    app.db.select({ status: tasks.status }).from(tasks).where(eq(tasks.id, task.id)).get()
+      ?.status === "failed";
+
+  if (stillFailed()) {
+    const removeResult = task.worktreePath
+      ? await removeFailedTaskWorktree(
+          app,
+          task,
+          project,
+          workerHostId,
+          "the no-commits gate failure",
+        )
+      : null;
+    if (
+      shouldClearEmptyBranch &&
+      task.branchName &&
+      task.baseSha &&
+      (removeResult?.removed || removeResult?.reason === "not-a-repo") &&
+      stillFailed()
+    ) {
+      const target = resolveCleanupTarget(app, task, project, workerHostId);
+      if (target) {
+        const branchesRes = await resolveHostBranches(app, target.hostId, target.cwdOnHost).catch(
+          (err) => {
+            app.log.warn(
+              { err, taskId: task.id, branchName: task.branchName },
+              "task reconcile: could not inspect branch tip after infrastructure failure",
+            );
+            return null;
+          },
+        );
+        const branchEntry = branchesRes?.ok
+          ? branchesRes.value.find((b) => b.name === task.branchName)
+          : undefined;
+        if (!branchesRes?.ok) {
+          app.log.warn(
+            { taskId: task.id, branchName: task.branchName, baseSha: task.baseSha },
+            "task reconcile: could not verify branch tip after infrastructure failure — keeping branch reference for retry",
+          );
+        } else if (!branchEntry) {
+          if (stillFailed()) {
+            app.db
+              .update(tasks)
+              .set({ branchName: null, worktreePath: null })
+              .where(and(eq(tasks.id, task.id), eq(tasks.status, "failed")))
+              .run();
+          }
+        } else if (branchEntry.sha !== task.baseSha) {
+          app.log.warn(
+            {
+              taskId: task.id,
+              branchName: task.branchName,
+              branchTip: branchEntry.sha,
+              baseSha: task.baseSha,
+            },
+            "task reconcile: branch tip is not confirmed at baseSha after infrastructure failure — keeping branch reference for retry",
+          );
+        } else if (stillFailed()) {
+          const deleted = await deleteTaskBranch(
+            app,
+            { hostId: target.hostId, cwd: target.cwdOnHost },
+            task.branchName,
+          );
+          if (deleted.deleted || deleted.reason === "no-such-branch") {
+            app.db
+              .update(tasks)
+              .set({ branchName: null, worktreePath: null })
+              .where(and(eq(tasks.id, task.id), eq(tasks.status, "failed")))
+              .run();
+          } else {
+            app.log.warn(
+              { taskId: task.id, branchName: task.branchName, reason: deleted.reason },
+              "task reconcile: could not delete empty branch after infrastructure failure — keeping branch reference for retry",
+            );
+          }
+        }
+      }
+    }
   }
+  if (stillFailed()) {
+    await syncTaskTransition(
+      app,
+      {
+        ...task,
+        ...extraFields,
+        status: "failed",
+        failureReason,
+        failureDiagnostics,
+        completedAt: now,
+      },
+      project,
+      "failed",
+    );
+  }
+}
+
+const ERROR_DETAIL_MAX_CHARS = 48;
+const MAX_GRACE_MIN = 1440;
+const GITHUB_UNREACHABLE_MARKER = "Could not reach GitHub";
+export const INFRASTRUCTURE_FAILURE_PREFIX = "infrastructure failure:";
+
+/**
+ * Formats the failure reason when `checkReviewingGate` sees no commits past
+ * `baseSha`. A transient GitHub transport failure recorded on the task or as
+ * the session's `api_error` is reported as an infrastructure failure; a plain
+ * no-commits turn keeps the existing wording (including rate-limit/blocker notes).
+ */
+export function formatNoCommitsFailureReason(
+  task: typeof tasks.$inferSelect,
+  info: SessionInfo | null,
+): string {
+  const rawDetail = info?.errorState === "api_error" ? info.errorDetail : null;
+  const ghMatched = task.githubSyncError?.includes(GITHUB_UNREACHABLE_MARKER)
+    ? task.githubSyncError
+    : rawDetail?.includes(GITHUB_UNREACHABLE_MARKER)
+      ? rawDetail
+      : null;
+  if (ghMatched !== null) {
+    const truncatedGh =
+      ghMatched.length <= ERROR_DETAIL_MAX_CHARS
+        ? ghMatched
+        : `${ghMatched.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
+    return `${INFRASTRUCTURE_FAILURE_PREFIX} ${truncatedGh} (no commits on ${task.branchName})`;
+  }
+  const truncatedDetail =
+    rawDetail === null
+      ? null
+      : rawDetail.length <= ERROR_DETAIL_MAX_CHARS
+        ? rawDetail
+        : `${rawDetail.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
+  const detail = truncatedDetail !== null ? ` (${truncatedDetail})` : "";
+  const liveRateLimit = info?.errorState === "api_error" && info?.errorDetail === "rate_limit";
+  const persistedRateLimit =
+    task.lastRateLimitAt !== null &&
+    Date.now() - task.lastRateLimitAt.getTime() < MAX_GRACE_MIN * 60_000;
+  const rateLimitPrefix =
+    liveRateLimit || persistedRateLimit ? "rate_limit quota exhausted — " : "";
+  const openBlockers = (parseBlockedBy(task.blockedBy) ?? []).filter((b) => b.number > 0);
+  const blockedNote =
+    openBlockers.length > 0
+      ? ` — blocked by ${openBlockers.map((b) => `#${b.number}`).join(", ")}`
+      : "";
+  return `${rateLimitPrefix}agent ended its turn with no commits on ${task.branchName}${detail}${blockedNote}`;
 }
 
 /**

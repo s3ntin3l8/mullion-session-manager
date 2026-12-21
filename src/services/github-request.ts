@@ -37,6 +37,10 @@ import {
   isGitHubRateLimited,
   githubRateLimitRemainingMs,
   GitHubRateLimitError,
+  GITHUB_FETCH_MAX_RETRIES,
+  IDEMPOTENT_GITHUB_METHODS,
+  githubRetryDelayMs,
+  sleepMs,
 } from "./github-fetch.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -89,30 +93,46 @@ export async function githubRequest<T>(
   };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
-  let res: Response;
-  try {
-    // CodeQL's js/file-access-to-http fires on the fetch below: `owner`/
-    // `repo` trace back to a project's `.git/config` (file data) and reach an
-    // outbound request. That is the intended, expected shape of a GitHub
-    // integration — the same shape github.ts's own request functions guard
-    // against — and it is dismissed as won't-fix on this request: the
-    // sanitizer runs right here (validateGitHubRepoRef, above), the owner/repo
-    // are encodeURIComponent'd into the path, and the API base is operator
-    // config set once at boot (github-fetch.ts), never request-derived.
-    //
-    // The dismissal is anchored to the file the code lives in, so moving this
-    // function re-fires it — see the dismissed alerts on github-write.ts for
-    // the history, and github-app.ts's own note for the same finding on its
-    // request.
-    res = await fetch(`${githubApiBase()}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (err) {
+  const maxRetries = IDEMPOTENT_GITHUB_METHODS.has(method.toUpperCase())
+    ? GITHUB_FETCH_MAX_RETRIES
+    : 0;
+  let res: Response | undefined;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      // CodeQL's js/file-access-to-http fires on the fetch below: `owner`/
+      // `repo` trace back to a project's `.git/config` (file data) and reach an
+      // outbound request. That is the intended, expected shape of a GitHub
+      // integration — the same shape github.ts's own request functions guard
+      // against — and it is dismissed as won't-fix on this request: the
+      // sanitizer runs right here (validateGitHubRepoRef, above), the owner/repo
+      // are encodeURIComponent'd into the path, and the API base is operator
+      // config set once at boot (github-fetch.ts), never request-derived.
+      //
+      // The dismissal is anchored to the file and location the code lives in,
+      // so moving this function or wrapping `fetch` in the retry loop re-fires
+      // it (alerts #582 on the URL, #583 on `body`) — see the dismissed alerts
+      // on github-write.ts for the history, and github-app.ts's /
+      // github-fetch.ts's own notes for the same finding on their requests.
+      // This repo's codeql.yml has no SARIF dismissal step, so GHAS dismissal
+      // happens via the Security tab/API rather than an inline suppression.
+      res = await fetch(`${githubApiBase()}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        await sleepMs(githubRetryDelayMs(attempt));
+      }
+    }
+  }
+  if (!res) {
     throw new GitHubApiError(
-      `Could not reach GitHub: ${err instanceof Error ? err.message : String(err)}`,
+      `Could not reach GitHub: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
       0,
     );
   }

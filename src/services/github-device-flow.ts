@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { setOAuthToken } from "./github-integration.js";
+import { GITHUB_FETCH_MAX_RETRIES, githubRetryDelayMs, sleepMs } from "./github-fetch.js";
 import type { DeviceFlowStatus, DeviceFlowSummary } from "../shared/types.js";
 export type { DeviceFlowStatus, DeviceFlowSummary } from "../shared/types.js";
 
@@ -71,21 +72,31 @@ export async function startDeviceFlow(app: FastifyInstance): Promise<DeviceFlowS
     throw new DeviceFlowError("Device flow is not configured (GITHUB_OAUTH_CLIENT_ID is unset)");
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${GITHUB_WEB_BASE}/login/device/code`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": USER_AGENT,
-      },
-      body: new URLSearchParams({ client_id: clientId, scope: DEVICE_FLOW_SCOPE }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (err) {
+  let res: Response | undefined;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= GITHUB_FETCH_MAX_RETRIES; attempt++) {
+    try {
+      res = await fetch(`${GITHUB_WEB_BASE}/login/device/code`, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": USER_AGENT,
+        },
+        body: new URLSearchParams({ client_id: clientId, scope: DEVICE_FLOW_SCOPE }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < GITHUB_FETCH_MAX_RETRIES) {
+        await sleepMs(githubRetryDelayMs(attempt));
+      }
+    }
+  }
+  if (!res) {
     throw new DeviceFlowError(
-      `Could not reach GitHub to start device flow: ${err instanceof Error ? err.message : String(err)}`,
+      `Could not reach GitHub to start device flow: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
     );
   }
   if (!res.ok) {
