@@ -40,14 +40,22 @@ function withSessionId(body, opts) {
  * browserCommands loop in core-browser.mjs),
  * same as getScrollback/spawnChildSession's own "id already supplied, skip
  * the whole fallback" shape in mcp/client.mjs. */
-async function requestOwnSessionFallback(client, op, body, io, missingIdMessage, buildRetryBody) {
+async function requestOwnSessionFallback(
+  client,
+  op,
+  body,
+  io,
+  missingIdMessage,
+  buildRetryBody,
+  reqOpts,
+) {
   try {
-    return await client.request(op, body);
+    return await client.request(op, body, ...(reqOpts ? [reqOpts] : []));
   } catch (err) {
     if (!isMissingIdError(err, missingIdMessage)) throw err;
     const ownId = resolveOwnSessionId(io.env);
     if (ownId === undefined) throw err;
-    return client.request(op, buildRetryBody(ownId));
+    return client.request(op, buildRetryBody(ownId), ...(reqOpts ? [reqOpts] : []));
   }
 }
 /** #1570 — the project counterpart of requestOwnSessionFallback, for an op

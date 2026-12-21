@@ -21,6 +21,11 @@ import {
   resolveOwnedSessionId,
   resolveParentSessionId,
 } from "../services/control-session-authority.js";
+import { createWhenCheckoutReady } from "./control-socket-checkout-wait.js";
+import {
+  CONTROL_SOCKET_VIA_HEADER,
+  CONTROL_SOCKET_VIA_TOKEN,
+} from "../services/internal-request.js";
 import type { OpSpec, ReplyPayload } from "./control-socket-core.js";
 import {
   STREAM_UNAVAILABLE,
@@ -477,11 +482,23 @@ export const sessionOps: Record<string, OpSpec> = {
   // Full scope only (deliberately, not just because REST requires a
   // projectId a session-scoped connection wouldn't have handy) — an agent
   // inside a session has no business spawning an unrelated one.
-  "sessions.create": routeOp(["full"], ({ body }) => ({
-    method: "POST",
-    url: "/api/sessions",
-    payload: json(body),
-  })),
+  "sessions.create": {
+    scopes: ["full"],
+    handler: async ({ app, reply, body }) => {
+      // A first create on a host with no checkout answers 202 and makes no
+      // session; wait for the clone and re-submit rather than hand that back.
+      reply(
+        await createWhenCheckoutReady(app, () =>
+          injectAndShape(app, {
+            method: "POST",
+            url: "/api/sessions",
+            headers: { ...jsonHeaders(app), [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN },
+            payload: JSON.stringify(body),
+          }),
+        ),
+      );
+    },
+  },
   // Phase 5 (Track B, issue #193 5.3b) — the narrow, session-scoped path to
   // a REAL child session (own PTY, own dtach socket), as opposed to
   // sessions.create's full-scope-only restriction above ("an agent inside a
@@ -658,12 +675,14 @@ export const sessionOps: Record<string, OpSpec> = {
         "sessions.spawn_child",
       );
       const create = async (): Promise<ReplyPayload> => {
-        const created = await injectAndShape(app, {
-          method: "POST",
-          url: "/api/sessions",
-          headers: jsonHeaders(app),
-          payload: JSON.stringify(payload),
-        });
+        const created = await createWhenCheckoutReady(app, () =>
+          injectAndShape(app, {
+            method: "POST",
+            url: "/api/sessions",
+            headers: { ...jsonHeaders(app), [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN },
+            payload: JSON.stringify(payload),
+          }),
+        );
         // The MCP/CLI clients surface only the text of a failure, so name the
         // kept session in it (#3976).
         return !created.ok && created.sessionId !== undefined

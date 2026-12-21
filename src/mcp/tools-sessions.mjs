@@ -38,6 +38,9 @@ const spawnChildSession = {
     "normal agent session (session scope) — it does not require full scope. Your own " +
     "project's dock (start_dock_session/stop_dock_session) is session-reachable too. A hard cap on " +
     "live children per parent applies (settings.sessions.maxChildSessionsPerParent). " +
+    "The first spawn on a host with no checkout of the project yet takes longer (up to ~10 " +
+    "minutes) while the checkout is prepared; the call still returns the session, with a " +
+    "'note' saying so. If it times out, retry the same call with the same 'requestId'. " +
     "ALWAYS set 'requestId' to a fresh unique string and REUSE the same one if you retry " +
     "after an error or a dropped connection: the retry then returns the first child " +
     "(reused: true) instead of creating a second one running the same task.",

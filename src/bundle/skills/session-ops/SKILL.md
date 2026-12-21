@@ -43,7 +43,11 @@ gets its own fresh worktree on that host and should commit and push its
 branch for you to fetch — with `git push -u origin <branch>`: Mullion removes
 the worktree directory itself when the child ends, once the branch is pushed
 (it has an upstream) or merged and the tree is clean; the branch stays. A target is a hard requirement — if no eligible host
-has the project you get a 409, not a silent fallback. `session wait`, `children`,
+has the project you get a 409, not a silent fallback. If the project has no checkout on
+the chosen host yet, the first spawn there takes longer (up to about 10 minutes) while Mullion
+clones it; the call still returns the session, with a `note` saying the checkout was prepared first.
+A failed clone is an error naming the host; a clone still running at the deadline is an error to
+retry with the same `requestId`. `session wait`, `children`,
 `logs`, `kill`, `interrupt_child_session` (CLI `session interrupt`: cancels its current turn, Claude Code/Codex only), `prompt_session` (CLI `session prompt`) and `wait_for_output` (CLI
 `session wait-output`) work on a remote child, including `prompt_session` with
 `wait: true` (the wait polls the child's host about once a second). You can also

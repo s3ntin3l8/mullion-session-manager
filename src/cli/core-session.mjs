@@ -6,7 +6,11 @@
 // text, exit codes) is what this split protects, and core.mjs re-exports the
 // public surface so the existing imports keep working.
 
-import { WAIT_DEFAULT_TIMEOUT_MS, WAIT_SOCKET_SLACK_MS } from "./client.mjs";
+import {
+  CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
+  WAIT_DEFAULT_TIMEOUT_MS,
+  WAIT_SOCKET_SLACK_MS,
+} from "./client.mjs";
 import { CliUsageError, readAll, requestOwnSessionFallback, requireOne } from "./core-common.mjs";
 import { extractFlags, parseWaitFlags } from "./core-flags.mjs";
 import { runSessionExec } from "./core-session-exec.mjs";
@@ -324,7 +328,9 @@ const sessionCommands = {
     if (flags.cwd !== undefined) body.cwd = flags.cwd;
     if (flags.kind !== undefined) body.kind = flags.kind;
     if (flags["skip-permissions"] === true) body.skipPermissions = true;
-    const result = await client.request("sessions.create", body);
+    const result = await client.request("sessions.create", body, {
+      timeoutMs: CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
+    });
     return { json: result };
   },
   async kill(client, args, opts) {
@@ -388,7 +394,9 @@ const sessionCommands = {
       body.open = flags.open;
     }
     if (parentId !== undefined) {
-      const result = await client.request("sessions.spawn_child", body);
+      const result = await client.request("sessions.spawn_child", body, {
+        timeoutMs: CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
+      });
       return { json: result };
     }
     const result = await requestOwnSessionFallback(
@@ -398,6 +406,7 @@ const sessionCommands = {
       io,
       "'parentSessionId' is required",
       (ownId) => ({ ...body, parentSessionId: ownId }),
+      { timeoutMs: CHECKOUT_WAIT_SOCKET_TIMEOUT_MS },
     );
     return { json: result };
   },

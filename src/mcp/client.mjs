@@ -1,6 +1,7 @@
 import net from "node:net";
 import { browserActionTimeoutMs } from "../cli/browser-protocol.mjs";
 import {
+  CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
   DOCK_START_TIMEOUT_MS,
   MullionSocketClient,
   WAIT_DEFAULT_TIMEOUT_MS,
@@ -605,7 +606,11 @@ export class MullionClient {
     if (open !== undefined) body.open = open;
     if (requestId !== undefined) body.requestId = requestId;
     try {
-      return await this.controlRequest("sessions.spawn_child", body);
+      return await this.controlRequest(
+        "sessions.spawn_child",
+        body,
+        CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
+      );
     } catch (err) {
       if (
         parentSessionId !== undefined ||
@@ -614,10 +619,11 @@ export class MullionClient {
       ) {
         throw err;
       }
-      return this.controlRequest("sessions.spawn_child", {
-        ...body,
-        parentSessionId: this.ownSessionId,
-      });
+      return this.controlRequest(
+        "sessions.spawn_child",
+        { ...body, parentSessionId: this.ownSessionId },
+        CHECKOUT_WAIT_SOCKET_TIMEOUT_MS,
+      );
     }
   }
 
