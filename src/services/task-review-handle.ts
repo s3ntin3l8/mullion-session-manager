@@ -35,6 +35,8 @@ export const CLEARED_REVIEW_RUN = {
   reviewRunDispatchedAt: null,
   reviewRunHeadSha: null,
   reviewRunIngestedId: null,
+  // #4096 — the rate-limit hold is scoped to a run, so it goes with the run.
+  reviewProviderLimitedRunId: null,
 } as const;
 
 /** Does the task have a review at all — spawned or dispatched and not cleared

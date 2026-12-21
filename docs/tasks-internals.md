@@ -1477,6 +1477,32 @@ has no fresh id per round the way a session does. Two reconcile passes drive it:
   after dispatch is stopped and recorded inconclusive. The outcome finishes
   through the same `ingestReviewOutcome` a session review ends in (round
   comment, posted PR review, auto-return, suggestions round, auto-approve).
+- **A provider rate limit is an outage, not a review** (#4096). A run that ends
+  `failed` with no parseable findings and whose own `error` (never the reply —
+  a review of a rate-limit fix quotes the words) carries an explicit marker
+  (`HTTP 429`, "usage limit reached/exceeded", "rate limit", "too many
+  requests"; `classifyProviderLimit`, `review-provider-limit.ts`) is **held**, not
+  ingested: `reviewProviderLimitedRunId` records the run (the hold is active
+  while it equals `reviewRunId`), `reviewProviderResetAt` the reset time the
+  message names ("resets in 10h 47m" is preferred, else "resets at 01:00" in the
+  server's timezone; null when there is none). No verdict, round comment or PR
+  review is written, `autoReturnRounds` and `inconclusiveReviewRearmCount` are
+  untouched, and the worker is not woken. `processHermesRuns` no longer polls
+  the held run. The API derives `reviewProviderLimit: { resetAt } | null`, which
+  the card shows as "Review provider rate-limited, resets 01:00" and in place of
+  "review in flight". A human **Retry review** (`POST /api/tasks/:id/re-review`)
+  clears the held run for a fresh dispatch. With
+  `settings.taskMaster.reviewProviderAutoRetry` on (default off),
+  `retryProviderLimitedReviews` (the top of `processHermesDispatch`) does the
+  same once the reset time plus two minutes has passed, **at most once per reset
+  window**: `reviewProviderRetriedResetAt` records the window spent, and a later
+  429 only earns another attempt with a strictly later reset time. A limit with
+  no reset time is never retried automatically. The retry only clears the held
+  run (compare-and-set on it still being the task's current one) and stamps a
+  fresh `reviewingAt` — part of the dispatch idempotency key, so Hermes does not
+  replay the failed run; the dispatch itself goes through the normal claim slot,
+  so it cannot queue a second run behind one in flight. `review_status` on the
+  relay still reports such a run as `stuck: dead_run`.
 
 The UI never reads the id: a run has no session to open, so the card and task detail
 show a "Hermes review" badge (running while `reviewRunIngestedId` differs from

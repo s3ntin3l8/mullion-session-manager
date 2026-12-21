@@ -27,6 +27,7 @@ import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
+import { reviewProviderLimitText } from "./reviewProviderLimit.js";
 import {
   isQuotaExhausted,
   quotaExhaustedText,
@@ -263,8 +264,10 @@ export function TaskCard({
   // gave up) never ran, so it is never in flight.
   const runState = reviewRunState(task);
   const hasReviewRun = runState !== null;
+  const providerLimited = task.status === "reviewing" && !!task.reviewProviderLimit;
   const reviewInFlight =
     task.status === "reviewing" &&
+    !providerLimited &&
     ((task.reviewSessionId !== null &&
       task.reviewFindingsIngestedSessionId !== task.reviewSessionId) ||
       runState === "running");
@@ -703,6 +706,11 @@ export function TaskCard({
             {task.githubSyncError ? ` — ${task.githubSyncError}` : ""}
           </div>
         )}
+      {providerLimited && task.reviewProviderLimit && (
+        <div className="task-card-review-round" role="status">
+          {reviewProviderLimitText(task.reviewProviderLimit)}
+        </div>
+      )}
       {task.reviewPostPending && (
         <div className="task-card-review-round" role="status">
           Review waiting to be posted to GitHub
@@ -731,7 +739,7 @@ export function TaskCard({
         >
           {runState === "unsent"
             ? "Hermes review · could not be sent"
-            : `Hermes review · ${runState}`}
+            : `Hermes review · ${providerLimited ? "rate-limited" : runState}`}
         </span>
       )}
       {task.status === "ready" && !taskMasterEnabled && (

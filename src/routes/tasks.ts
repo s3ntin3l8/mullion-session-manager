@@ -62,6 +62,7 @@ import { killSession } from "../services/session-lifecycle.js";
 
 import { KNOWN_AGENTS } from "../services/agent-detect.js";
 import { HERMES_REVIEW_AGENT, hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
+import { isReviewProviderLimited } from "../services/review-provider-limit.js";
 
 // A review agent is a CLI, "hermes" (the external reviewer, #2369 — not a CLI,
 // so not in KNOWN_AGENTS), or "none"; null falls through to the next tier.
@@ -243,6 +244,8 @@ function withAutoReturnCapped<
     autoReturnRounds: number;
     projectMaxAutoReturnRounds: number | null;
     reviewPostPending: string | null;
+    reviewProviderLimitedRunId: string | null;
+    reviewProviderResetAt: Date | null;
     status: string;
     mergeError: string | null;
     ciFailureKind: string | null;
@@ -268,10 +271,14 @@ function withAutoReturnCapped<
   | "lastReviewedHeadSha"
   | "lastReviewVerdictAt"
   | "inconclusiveReviewRearmCount"
+  | "reviewProviderLimitedRunId"
+  | "reviewProviderResetAt"
 > & {
   /** The parked red check was a timeout or infrastructure failure and the one re-run is unspent / spent. */
   ciRerun: "offered" | "requested" | null;
   autoReturnCapped: boolean;
+  /** #4096 — the review provider is rate-limited; `resetAt` is null when its message named no time. */
+  reviewProviderLimit: { resetAt: Date | null } | null;
   /** "Merge anyway" is offered: only named non-required checks hold the merge. */
   mergeOverridable: boolean;
   /** ISO timestamp when an inconclusive review will be re-armed automatically, or null. */
@@ -284,6 +291,8 @@ function withAutoReturnCapped<
     lastReviewedHeadSha,
     lastReviewVerdictAt: _lastReviewVerdictAt,
     inconclusiveReviewRearmCount: _inconclusiveReviewRearmCount,
+    reviewProviderLimitedRunId: _limitedRunId,
+    reviewProviderResetAt,
     ...rest
   } = row;
   const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
@@ -296,6 +305,7 @@ function withAutoReturnCapped<
           ? "requested"
           : "offered"
         : null,
+    reviewProviderLimit: isReviewProviderLimited(row) ? { resetAt: reviewProviderResetAt } : null,
     ...mergeHuman.reviewPostFlags(reviewPostPending),
     mergeOverridable: isMergeOverridable(row),
     autoReturnCapped:

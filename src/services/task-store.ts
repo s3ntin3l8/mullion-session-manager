@@ -1,3 +1,4 @@
+import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { TASK_MODEL_COLUMNS } from "./task-model-patch.js";
@@ -54,6 +55,11 @@ const TASK_ROW_COLUMNS = {
   reviewRunId: tasks.reviewRunId,
   reviewRunIngestedId: tasks.reviewRunIngestedId,
   reviewRunDispatchedAt: tasks.reviewRunDispatchedAt,
+  // #4096 — the provider's rate limit holds the review while the limited run
+  // is still the task's own; `withAutoReturnCapped` turns the pair into
+  // `reviewProviderLimit` and strips them.
+  reviewProviderLimitedRunId: tasks.reviewProviderLimitedRunId,
+  reviewProviderResetAt: tasks.reviewProviderResetAt,
   reviewFindings: tasks.reviewFindings,
   // How many auto-rebases the task has been through (the drawer says so).
   // `rebaseStartedAt`, which `reviewPhase`/`reReviewAt` are derived from, is
@@ -504,6 +510,38 @@ export function findTaskBlockerStateByIssue(
     .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, issueNumber)))
     .all();
   return task;
+}
+
+/**
+ * #4096 — clears a review run the provider's rate limit ended, so the next tick
+ * dispatches a fresh one. A compare-and-set on the held run still being the
+ * task's; `reviewProviderRetriedResetAt` is deliberately left alone (it only
+ * records what the automatic retry spent). The new `reviewingAt` is part of the
+ * dispatch's idempotency key: without it Hermes would replay the failed run.
+ */
+export function retryProviderLimitedReview(
+  app: FastifyInstance,
+  taskId: number,
+  heldRunId: string,
+): TaskRow | undefined {
+  const [updated] = app.db
+    .update(tasks)
+    .set({
+      ...CLEARED_REVIEW_RUN,
+      reviewSpawnClaimedAt: null,
+      reviewingAt: new Date(),
+    })
+    .where(
+      and(
+        eq(tasks.id, taskId),
+        eq(tasks.status, "reviewing"),
+        eq(tasks.reviewRunId, heldRunId),
+        eq(tasks.reviewProviderLimitedRunId, heldRunId),
+      ),
+    )
+    .returning()
+    .all();
+  return updated;
 }
 
 /**

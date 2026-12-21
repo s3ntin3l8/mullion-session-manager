@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import {
   getTaskById,
   rearmStaleReview,
+  retryProviderLimitedReview,
   updateTask,
   type getProjectById,
   type TASK_STATUSES,
@@ -20,6 +21,7 @@ import { readLiveWorkerState } from "../services/task-reseed.js";
 import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
 import { CLEARED_REVIEW_RUN, hasReviewHandle } from "../services/task-review-handle.js";
+import { isReviewProviderLimited } from "../services/review-provider-limit.js";
 
 export function registerTaskReviewRoutes(
   app: FastifyInstance,
@@ -318,6 +320,15 @@ export function registerTaskReviewRoutes(
     // "reviewing", or has no finished review to re-run, gets a 409.
     if (existing.status !== "reviewing") {
       return reply.conflict(`Cannot re-review a task in status "${existing.status}"`);
+    }
+    // #4096 — a review the provider's rate limit cut short has no verdict and
+    // no ingested run, so none of the checks below apply. Retrying it is just
+    // clearing the held run; the next tick dispatches a fresh one (the fresh
+    // `reviewingAt` keeps Hermes from replaying the failed run). Costs no round.
+    if (isReviewProviderLimited(existing)) {
+      const retried = retryProviderLimitedReview(app, taskId, existing.reviewRunId!);
+      if (!retried) return reply.conflict("Task's review state changed before this ran");
+      return retried;
     }
     // Any FINISHED review can be re-run, not just an inconclusive one: a
     // changes-requested verdict the human disagrees with, or one made against a

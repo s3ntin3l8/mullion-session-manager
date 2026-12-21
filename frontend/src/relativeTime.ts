@@ -32,3 +32,13 @@ export function formatClockTime(epochMs: number): string {
   const d = new Date(epochMs);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
+
+// An ABSOLUTE point in time for a deadline ("resets 01:00"): the local clock
+// time, with the weekday when it is not today. Lives here because the timestamp
+// guard allows locale-dependent Date formatting only in this module.
+export function formatDeadlineTime(epochMs: number, now: Date = new Date()): string {
+  const at = new Date(epochMs);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (at.toDateString() === now.toDateString()) return time;
+  return `${at.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}

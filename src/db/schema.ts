@@ -1291,6 +1291,19 @@ export const tasks = sqliteTable(
     reviewRunDispatchedAt: integer("review_run_dispatched_at", { mode: "timestamp" }),
     reviewRunHeadSha: text("review_run_head_sha"),
     reviewRunIngestedId: text("review_run_ingested_id"),
+    // #4096 — a review run that ended because the review provider is rate-limited
+    // (an outage, not a verdict). `reviewProviderLimitedRunId` names the run;
+    // the limit is active only while it equals `reviewRunId`, so a fresh run
+    // (or a cleared handle) supersedes it without a separate reset.
+    // `reviewProviderResetAt` is the reset time the provider's message carried
+    // (null when it carried none). `reviewProviderRetriedResetAt` is the reset
+    // time of the window the automatic retry already spent its one attempt on:
+    // a retry fires only for a reset strictly later than it.
+    reviewProviderLimitedRunId: text("review_provider_limited_run_id"),
+    reviewProviderResetAt: integer("review_provider_reset_at", { mode: "timestamp" }),
+    reviewProviderRetriedResetAt: integer("review_provider_retried_reset_at", {
+      mode: "timestamp",
+    }),
     // Task 259314's investigation (issue #1038) — the moment the machine
     // genuinely stopped acting on this task's own initiative, as opposed to
     // autoReturnRounds merely reaching the resolved cap. The two are NOT the

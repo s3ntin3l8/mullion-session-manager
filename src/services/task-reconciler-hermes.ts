@@ -26,6 +26,8 @@ import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import { getPullRequestByNumber } from "./github-write.js";
+import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
+import { classifyProviderLimit, providerRetryDue } from "./review-provider-limit.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
@@ -92,6 +94,57 @@ async function ingestHermesInconclusive(
 }
 
 /**
+ * #4096 — the opt-in automatic retry of a review the provider's rate limit cut
+ * short. Due when the setting is on, the limit's reset time is known and past
+ * (plus a margin) and no attempt was spent on that reset window yet. It only
+ * clears the run handle, with a fresh `reviewingAt` so Hermes does not replay
+ * the failed run under the old idempotency key; `processHermesDispatch`'s own
+ * claim slot then starts the run, so this can never queue a second one behind
+ * a run in flight (the CAS requires the limited run to still be the task's).
+ */
+async function retryProviderLimitedReviews(app: FastifyInstance, now: number): Promise<void> {
+  if (!resolveTaskMasterConfig(app).reviewProviderAutoRetry) return;
+  const rows = app.db
+    .select({ task: tasks })
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.status, "reviewing"),
+        isNotNull(tasks.reviewRunId),
+        eq(tasks.reviewProviderLimitedRunId, tasks.reviewRunId),
+      ),
+    )
+    .all();
+  for (const { task } of rows) {
+    const runId = task.reviewRunId;
+    if (runId === null || !providerRetryDue(task, now)) continue;
+    const cleared = app.db
+      .update(tasks)
+      .set({
+        ...CLEARED_REVIEW_RUN,
+        reviewProviderRetriedResetAt: task.reviewProviderResetAt,
+        reviewSpawnClaimedAt: null,
+        reviewingAt: new Date(now),
+      })
+      .where(
+        and(
+          eq(tasks.id, task.id),
+          eq(tasks.status, "reviewing"),
+          eq(tasks.reviewRunId, runId),
+          eq(tasks.reviewProviderLimitedRunId, runId),
+        ),
+      )
+      .run();
+    if (cleared.changes > 0) {
+      app.log.info(
+        { taskId: task.id, runId },
+        "task reconcile: review provider rate limit has reset — retrying the review once",
+      );
+    }
+  }
+}
+
+/**
  * Starts the review run for every `reviewing` task whose reviewer resolves to
  * Hermes and which has none yet. Awaited AFTER `processPendingReviewSpawns`
  * (same CI wait, same rebase hold-back, same claim slot), so a task that
@@ -101,6 +154,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
   if (!resolvedTaskMaster.enabled) return;
   const now = Date.now();
+  await retryProviderLimitedReviews(app, now);
   const rows = app.db
     .select({ task: tasks, project: projects })
     .from(tasks)
@@ -383,6 +437,8 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
       const { task } = row;
       const runId = task.reviewRunId;
       if (runId === null || isUnsentRunId(runId)) return;
+      // A run the provider's rate limit already ended: waiting for the reset.
+      if (task.reviewProviderLimitedRunId === runId) return;
       const dispatchedMs = task.reviewRunDispatchedAt?.getTime() ?? now;
       const overdue = now - dispatchedMs >= HERMES_RUN_MAX_MS;
       try {
@@ -419,6 +475,36 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
         const { parsed, reason } = parseTerminalReply(poll, {
           ignorePrevious: task.lastReviewVerdict === "approved-with-suggestions",
         });
+        // #4096 — a provider rate limit is an outage, not a review: no verdict,
+        // no round comment and no return to the worker. Hold the run instead.
+        const limit = parsed === null ? classifyProviderLimit(poll, new Date(now)) : null;
+        if (limit !== null) {
+          const held = app.db
+            .update(tasks)
+            .set({
+              reviewProviderLimitedRunId: runId,
+              reviewProviderResetAt: limit.resetAt,
+            })
+            .where(
+              and(
+                eq(tasks.id, task.id),
+                eq(tasks.status, "reviewing"),
+                eq(tasks.reviewRunId, runId),
+                or(
+                  isNull(tasks.reviewRunIngestedId),
+                  ne(tasks.reviewRunIngestedId, tasks.reviewRunId),
+                ),
+              ),
+            )
+            .run();
+          if (held.changes > 0) {
+            app.log.warn(
+              { taskId: task.id, runId, resetAt: limit.resetAt?.toISOString() ?? null },
+              "task reconcile: the review provider is rate-limited — review held, not ingested",
+            );
+          }
+          return;
+        }
         await ingestReviewOutcome(app, {
           ...row,
           parsed,
