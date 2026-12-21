@@ -116,44 +116,18 @@ function orderModelIds(modelIds: string[], modelOrder: unknown): string[] {
 }
 
 /**
- * Matches a whitelist entry against a model.
- *
- * A stock mcode install lists BARE model ids in `whitelist`
- * (`["MiniMax-M3", "MiniMax-M3.1-Flash"]` — verified against the host's own
- * `~/.minimax/config.yaml`). But a whitelist is a filter we do not own, and a
- * filter we cannot interpret must not silently empty the catalog: an entry
- * could equally be a full `provider/model` id, or a glob. All three shapes
- * are therefore accepted, and the caller IGNORES a whitelist that matches
- * nothing at all rather than serving an empty list.
- */
-function whitelistEntryMatches(entry: string, providerId: string, modelId: string): boolean {
-  if (entry === modelId) return true;
-  if (entry === `${providerId}/${modelId}`) return true;
-  // A glob, with `*` as the only wildcard. Everything else is literal, so
-  // the pattern is anchored and the rest is regex-escaped.
-  if (!entry.includes("*")) return false;
-  const pattern = entry
-    .split("*")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  const re = new RegExp(`^${pattern}$`);
-  return re.test(modelId) || re.test(`${providerId}/${modelId}`);
-}
-
-/**
  * What a parse found that the caller may want to report.
  *
- * A `whitelist` is a filter Mullion does not own, so an entry that matches no
- * model makes the whole whitelist uninterpretable — and an uninterpretable
- * filter must not empty the picker (see parseMcodeModelCatalog). That is the
- * right behaviour, but it is also what a TYPO'd or not-yet-populated
- * whitelist looks like, so the dropped entries are reported rather than
- * swallowed: the picker then offers models mcode itself would refuse, and the
- * operator needs to be able to see why.
+ * mcode 0.8.9's own model availability helper (`At` / `ai`) reads
+ * `provider.<id>.models` and orders by `model_order` without consulting
+ * `provider.<id>.whitelist`. Mullion therefore does not filter models by
+ * `whitelist` either (otherwise a model present in `models` and `model_order`
+ * such as `minimax/DeepSeek-Flash` is dropped when the whitelist lags behind).
+ * Any non-empty `whitelist` is recorded here for visibility.
  */
 export interface McodeCatalogDiagnostics {
-  /** Providers whose whitelist matched nothing, and the entries that were
-   * dropped. */
+  /** Providers whose non-empty whitelist was ignored (not used for filtering),
+   * and the entries it contained. */
   ignoredWhitelists: Array<{ providerId: string; entries: string[] }>;
   /** Ids the launch path's allowlist refused, and the provider they came
    * from. An id the launch path would drop is invisible in the picker — the
@@ -169,11 +143,12 @@ export interface McodeCatalogDiagnostics {
  * document that is not a mapping, and a document with no providers all yield
  * `[]`.
  *
- * A provider's `whitelist` restricts which of its models are selectable. It is
- * honoured only when it actually matches something: a whitelist in a shape
- * this service does not understand would otherwise filter out every model and
- * leave the picker empty, which is worse than not applying it at all. The
- * dropped entries are recorded in `diagnostics` when one is supplied.
+ * A provider's `whitelist` is NOT applied as a filter: mcode 0.8.9's own
+ * picker and model-availability checks read `models` and `model_order`
+ * directly without consulting `whitelist` (on stock installs `whitelist` can
+ * lag behind `models`, e.g. omitting `DeepSeek-Flash`). Non-empty `whitelist`
+ * entries are recorded in `diagnostics.ignoredWhitelists` when `diagnostics`
+ * is supplied.
  */
 export function parseMcodeModelCatalog(
   yamlText: string,
@@ -208,21 +183,14 @@ export function parseMcodeModelCatalog(
     const entries = Array.isArray(whitelist)
       ? whitelist.filter((value): value is string => typeof value === "string")
       : [];
-    const allowed = entries.filter((entry) =>
-      modelIds.some((modelId) => whitelistEntryMatches(entry, providerId, modelId)),
-    );
-    // A whitelist that matches nothing is in a shape we do not understand, so
-    // it is not applied — an empty catalog is a worse answer than an
-    // unrestricted one. The dropped entries are reported so a typo'd or
-    // not-yet-populated whitelist is diagnosable.
-    const restricted = allowed.length > 0;
-    if (!restricted && entries.length > 0) {
+    // mcode's own model listing (`At` / `ai`) ignores `provider.whitelist`,
+    // so Mullion relies on `models` and `model_order` too and only records the
+    // ignored whitelist entries in diagnostics.
+    if (entries.length > 0) {
       diagnostics?.ignoredWhitelists.push({ providerId, entries });
     }
 
     for (const modelId of modelIds) {
-      if (restricted && !allowed.some((entry) => whitelistEntryMatches(entry, providerId, modelId)))
-        continue;
       const id = `${providerId}/${modelId}`;
       // The same allowlist the launch path applies, so a value the picker
       // offers is never one `resolveCliModel` would later drop at spawn time.
@@ -347,10 +315,9 @@ export async function listMcodeModels(opts: McodeModelCatalogOptions = {}): Prom
       };
       const models = parseMcodeModelCatalog(read.text, diagnostics);
       for (const ignored of diagnostics.ignoredWhitelists) {
-        // A whitelist that matched nothing was dropped (see
-        // parseMcodeModelCatalog) — which is also what a typo'd or
-        // not-yet-populated whitelist looks like, so say which one it was.
-        console.debug("[mcode-models] ignored a whitelist that matched no model", {
+        // Provider whitelists are ignored because mcode does not filter models
+        // by them (see parseMcodeModelCatalog); record them for visibility.
+        console.debug("[mcode-models] ignored provider whitelist", {
           providerId: ignored.providerId,
           entries: ignored.entries,
         });

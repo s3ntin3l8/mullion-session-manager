@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildApp } from "../../src/app.js";
 import {
   listMcodeModels,
   parseMcodeModelCatalog,
@@ -98,83 +99,63 @@ provider:
     ]);
   });
 
-  it("restricts the catalog to the provider's whitelist", () => {
+  // mcode 0.8.9's own model availability helper (`At` / `ai`) reads `models`
+  // and `model_order` without consulting `whitelist`, so a stale whitelist
+  // must not drop models like DeepSeek-Flash.
+  it("ignores the provider's whitelist and keeps DeepSeek-Flash in model_order", () => {
     const config = `
-provider:
-  minimax:
-    models:
-      Allowed: {}
-      Blocked: {}
-    whitelist:
-      - Allowed
-`;
-    expect(parseMcodeModelCatalog(config)).toEqual(["minimax/Allowed"]);
-  });
-
-  // A whitelist is a filter Mullion does not own. A stock install lists BARE
-  // model ids (verified against the host's own config.yaml), but a full
-  // `provider/model` id or a glob must not silently filter out everything.
-  it("accepts a whitelist entry that is a full provider/model id", () => {
-    const config = `
-provider:
-  minimax:
-    models:
-      Allowed: {}
-      Blocked: {}
-    whitelist:
-      - minimax/Allowed
-`;
-    expect(parseMcodeModelCatalog(config)).toEqual(["minimax/Allowed"]);
-  });
-
-  it("accepts a whitelist entry that is a glob", () => {
-    const config = `
+defaultModel: minimax/DeepSeek-Flash
 provider:
   minimax:
     models:
       MiniMax-M3: {}
       MiniMax-M3.1-Flash: {}
-      Something-Else: {}
+      MiniMax-M4: {}
+      DeepSeek-Flash: {}
+    model_order:
+      - MiniMax-M4
+      - DeepSeek-Flash
+      - MiniMax-M3.1-Flash
+      - MiniMax-M3
     whitelist:
-      - "MiniMax-*"
+      - MiniMax-M4
+      - MiniMax-M3
+      - MiniMax-M3.1-Flash
 `;
-    expect(parseMcodeModelCatalog(config)).toEqual([
-      "minimax/MiniMax-M3",
+    const diagnostics = { ignoredWhitelists: [], rejectedIds: [] };
+    expect(parseMcodeModelCatalog(config, diagnostics)).toEqual([
+      "minimax/MiniMax-M4",
+      "minimax/DeepSeek-Flash",
       "minimax/MiniMax-M3.1-Flash",
+      "minimax/MiniMax-M3",
+    ]);
+    expect(diagnostics.ignoredWhitelists).toEqual([
+      { providerId: "minimax", entries: ["MiniMax-M4", "MiniMax-M3", "MiniMax-M3.1-Flash"] },
     ]);
   });
 
-  it("IGNORES a whitelist that matches nothing, rather than emptying the catalog", () => {
-    // The failure mode this guards: a whitelist in a shape this service does
-    // not understand would filter out every model, leaving the picker empty —
-    // worse than not applying it at all.
+  it("ignores a whitelist with full ids, globs, or unknown entries and reports it", () => {
     const config = `
 provider:
   minimax:
     models:
       Allowed: {}
+      Other: {}
     whitelist:
+      - minimax/Allowed
+      - "MiniMax-*"
       - "some-shape-we-do-not-understand"
 `;
-    expect(parseMcodeModelCatalog(config)).toEqual(["minimax/Allowed"]);
-  });
-
-  it("REPORTS a whitelist it had to ignore", () => {
-    // The same situation is also what a typo'd or not-yet-populated
-    // whitelist looks like, so the dropped entries must be reportable.
-    const config = `
-provider:
-  minimax:
-    models:
-      Allowed: {}
-    whitelist:
-      - "MiniMax-M4"
-      - "MiniMax-M5"
-`;
     const diagnostics = { ignoredWhitelists: [], rejectedIds: [] };
-    expect(parseMcodeModelCatalog(config, diagnostics)).toEqual(["minimax/Allowed"]);
+    expect(parseMcodeModelCatalog(config, diagnostics)).toEqual([
+      "minimax/Allowed",
+      "minimax/Other",
+    ]);
     expect(diagnostics.ignoredWhitelists).toEqual([
-      { providerId: "minimax", entries: ["MiniMax-M4", "MiniMax-M5"] },
+      {
+        providerId: "minimax",
+        entries: ["minimax/Allowed", "MiniMax-*", "some-shape-we-do-not-understand"],
+      },
     ]);
   });
 
@@ -383,5 +364,44 @@ provider:
     ]);
     expect(a).toEqual(["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]);
     expect(b).toEqual(["other/Only-Here"]);
+  });
+
+  it("returns minimax/DeepSeek-Flash from GET /api/mcode/models even when absent from whitelist", async () => {
+    const dir = dataDir(`
+defaultModel: minimax/DeepSeek-Flash
+provider:
+  minimax:
+    models:
+      MiniMax-M3: {}
+      MiniMax-M3.1-Flash: {}
+      MiniMax-M4: {}
+      DeepSeek-Flash: {}
+    model_order:
+      - MiniMax-M4
+      - DeepSeek-Flash
+      - MiniMax-M3.1-Flash
+      - MiniMax-M3
+    whitelist:
+      - MiniMax-M4
+      - MiniMax-M3
+      - MiniMax-M3.1-Flash
+`);
+    const prev = process.env.MINIMAX_DATA_DIR;
+    process.env.MINIMAX_DATA_DIR = dir;
+    const app = await buildApp();
+    try {
+      const response = await app.inject({ method: "GET", url: "/api/mcode/models" });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual([
+        "minimax/MiniMax-M4",
+        "minimax/DeepSeek-Flash",
+        "minimax/MiniMax-M3.1-Flash",
+        "minimax/MiniMax-M3",
+      ]);
+    } finally {
+      await app.close();
+      if (prev === undefined) delete process.env.MINIMAX_DATA_DIR;
+      else process.env.MINIMAX_DATA_DIR = prev;
+    }
   });
 });
