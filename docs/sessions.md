@@ -287,8 +287,10 @@ When **Settings → Sessions → Continue a session after a usage limit resets**
 `notBefore` set to one minute after the reset.
 
 - At most one pending auto-resume prompt exists per session at a time.
-- If the failure carries no reset time (soft limit, mcode, opencode) or the reset is
-  more than 7 days ahead, nothing is queued.
+- If the failure event itself carries no reset time (soft limit, mcode, opencode),
+  Mullion falls back to the session's recent `stop_failure` history (so a reset-less
+  failure after an earlier hard limit with a future reset may still reuse that reset);
+  if neither has a future reset within 7 days, nothing is queued.
 - It is cancelled if the session makes progress, receives genuine human input, or
   exits before delivery, or if the setting is turned off.
 - Delivery uses the durable message queue, so it survives a server restart and never

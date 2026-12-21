@@ -136,7 +136,8 @@ Events that happen while the server is down are not replayed.
 - **Settings → Sessions → Continue a session after a usage limit resets**
   (`sessions.autoResumeAfterRateLimit`, default **off**). When on, a local non-task
   agent session that hits a `rate_limit` failure with a future reset (up to 7 days
-  away) gets one queued system prompt one minute after the reset. Cancelled if the
+  away; if the event itself carries no reset, recent `stop_failure` history is checked
+  as a fallback) gets one queued system prompt one minute after the reset. Cancelled if the
   session makes progress, receives human input, or exits. Stops after 3 consecutive
   automatic continues with no completed turn.
 

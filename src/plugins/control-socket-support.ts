@@ -636,6 +636,7 @@ export function messageState(app: FastifyInstance): MessageState {
       // before Enter): the text may still sit in the target's input box, so typing it
       // again on a retry would double it. That one is final.
       let typedBeforeRefusal = false;
+      let autoResumeCancelled = false;
       const delivery = await deliverPrompt(app, id, {
         text,
         submit: true,
@@ -649,6 +650,7 @@ export function messageState(app: FastifyInstance): MessageState {
           // A rate-limit auto-resume (#3985) must also abort if the human typed or the
           // setting was turned off between the queue check and typing/Enter.
           if (cancelAutoResumeIfStale(app, queue, message)) {
+            autoResumeCancelled = true;
             if (stage !== "before") typedBeforeRefusal = true;
             return {
               status: 409,
@@ -678,7 +680,8 @@ export function messageState(app: FastifyInstance): MessageState {
         : {
             ok: false,
             reason: delivery.error,
-            retry: !typedBeforeRefusal && isBusyOrBlocked(delivery.error),
+            retry: !typedBeforeRefusal && !autoResumeCancelled && isBusyOrBlocked(delivery.error),
+            ...(autoResumeCancelled ? { cancelled: true } : {}),
           };
     },
     onChange: (message) => {

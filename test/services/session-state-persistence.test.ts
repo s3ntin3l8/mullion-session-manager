@@ -460,4 +460,14 @@ describe("applyStoredState", () => {
       expect(r.attention.turnEndPingSent).toBe(true);
     });
   });
+
+  it("restores lastGenuineUserInputAt when present and finite", () => {
+    const r = makeRig();
+    const setLastGenuineUserInputAt = vi.fn();
+    r.host.setLastGenuineUserInputAt = setLastGenuineUserInputAt;
+    applyStoredState(r.host, fullState({ lastGenuineUserInputAt: 456 }), FILE);
+    expect(setLastGenuineUserInputAt).toHaveBeenCalledWith(456);
+    applyStoredState(r.host, fullState({ lastGenuineUserInputAt: null }), FILE);
+    expect(setLastGenuineUserInputAt).toHaveBeenCalledTimes(1);
+  });
 });

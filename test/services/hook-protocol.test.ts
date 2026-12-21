@@ -743,6 +743,22 @@ describe("parseHookMessage", () => {
       );
       expect(result.ok).toBe(false);
     });
+
+    it("carries terminatedByError through the wire and rejects non-booleans", () => {
+      expect(
+        parseHookMessage(
+          JSON.stringify({ kind: "progress", phase: "done", terminatedByError: true }),
+        ),
+      ).toEqual({
+        ok: true,
+        message: { kind: "progress", phase: "done", terminatedByError: true },
+      });
+      expect(
+        parseHookMessage(
+          JSON.stringify({ kind: "progress", phase: "done", terminatedByError: "yes" }),
+        ).ok,
+      ).toBe(false);
+    });
   });
 
   describe("turn_start", () => {

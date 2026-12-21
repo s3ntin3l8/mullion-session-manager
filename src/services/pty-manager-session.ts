@@ -1109,6 +1109,9 @@ export class SessionRuntime {
       setAgentSessionId: (id) => {
         this._agentSessionId = id;
       },
+      setLastGenuineUserInputAt: (at) => {
+        this.lastGenuineUserInputAt = at;
+      },
     };
   }
 
@@ -1195,6 +1198,9 @@ export class SessionRuntime {
       // a Mullion restart keeps being watched for provider rate limits.
       codexTranscriptPath: this.codexTranscriptPath,
       codexTranscriptHome: this.codexTranscriptHome,
+      // Issue #3985 — persisted so a draft typed without Enter still cancels a
+      // queued rate-limit auto-resume after a Mullion restart.
+      lastGenuineUserInputAt: this.lastGenuineUserInputAt,
       // What a restore after a host reboot needs — see StoredStateFields.
       ...restoreStateFields(this._agentSessionId),
     };
@@ -2080,6 +2086,7 @@ export class SessionRuntime {
     //
     if (isGenuineUserInput(data)) {
       this.lastGenuineUserInputAt = Date.now();
+      this.stateFile.schedule();
       // EXCEPT the attention-clearing itself while gateState === "waiting"
       // (concurrent-gates investigation, live session 566 on branchDAM): a
       // genuine keystroke here is only "authoritative" for THIS gate if

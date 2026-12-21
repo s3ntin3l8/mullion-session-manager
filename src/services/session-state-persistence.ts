@@ -114,6 +114,13 @@ export type StoredStateFields = Pick<
   // does not overwrite the persisted id with an in-memory null before the next
   // hook re-reports it. Optional: older files lack it.
   agentSessionId?: string | null;
+  // Issue #3985 — when the human last typed genuine input in this terminal.
+  // Deliberately NOT part of `Pick<SessionInfo, ...>` above (internal guard
+  // input, not UI-facing session state — same posture as `termModes`).
+  // Persisted so a draft typed without Enter (which changes no latch and
+  // emits no `status_change`) still cancels a pending rate-limit auto-resume
+  // after a Mullion restart. Optional: older state files lack it.
+  lastGenuineUserInputAt?: number | null;
   // The host boot this file was last written under (host-boot-id.ts). A
   // session whose process is gone, with a stored value that differs from the
   // host's current one, was killed by a reboot rather than exiting on its own.
@@ -173,6 +180,8 @@ export interface StoredStateHost {
   setTurnPromptSource?(source: string | null): void;
   /** Restore the agent CLI's own conversation id (StoredStateFields.agentSessionId). */
   setAgentSessionId?(id: string): void;
+  /** Issue #3985 — restore when the human last typed genuine input. */
+  setLastGenuineUserInputAt?(at: number): void;
 }
 
 export interface ApplyStoredStateOptions {
@@ -289,6 +298,11 @@ export function applyStoredState(
   // mid-loop advance this exists to prevent.
   if (typeof s.turnPromptSource === "string") {
     host.setTurnPromptSource?.(s.turnPromptSource);
+  }
+  // Issue #3985 — restore the last genuine human input timestamp so a draft
+  // typed without Enter before a restart still cancels a pending auto-resume.
+  if (typeof s.lastGenuineUserInputAt === "number" && Number.isFinite(s.lastGenuineUserInputAt)) {
+    host.setLastGenuineUserInputAt?.(s.lastGenuineUserInputAt);
   }
   // The agent's own conversation id, restored from the state file only (a fresh
   // Session object after a Mullion restart, reattaching to the SAME live
