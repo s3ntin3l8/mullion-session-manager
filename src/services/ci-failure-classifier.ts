@@ -7,7 +7,7 @@
 // Pure: no I/O. The log is untrusted text; anything quoted from it is cut to a
 // tight character class and a length cap before it reaches the card.
 
-export type CiFailureKind = "timeout" | "infrastructure" | "failure";
+type CiFailureKind = "timeout" | "infrastructure" | "failure";
 
 export interface CiFailureClassification {
   kind: CiFailureKind;

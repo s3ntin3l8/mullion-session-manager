@@ -3193,7 +3193,16 @@ red check is not an Actions run at all, it parks the task through
 `parkRedCiForHuman`: `needsHumanReason: "ci-still-red"` plus
 `autoReturnCapAnnouncedAt`, the check names in `ciHoldNote`, and one PR comment
 naming the checks (and, from GitHub's `mergeable_state`, whether any is required:
-`unstable` means none is, `blocked` means one is). A human push moves the head,
+`unstable` means none is, `blocked` means one is). Parking also reads
+the failed job's last 200 log lines (`ci-failure-diagnosis.ts`, classified by
+`ci-failure-classifier.ts`; at most three checks per park) and stores
+`ciFailureKind` (`timeout` | `infrastructure`) and `ciFailureCause` on the task;
+a real failure leaves both null. A kind set offers the human **Re-run failed
+jobs** (`POST /api/tasks/:id/rerun-failed-jobs`, `task-ci-manual-rerun.ts`): the
+head is claimed in `ciManualRerunHeadSha` by a CAS before the GitHub call, so
+each head is re-run at most once, and the claim is given back only when GitHub
+could not be asked. It never runs automatically and leaves the park in place. A
+human push moves the head,
 and `reannounceCappedTasksAfterHumanPush` re-arms the task. A re-run that passes
 lifts the park instead: `releaseGreenRedCiPark` (called in `attemptAutoApprove`,
 ahead of the verdict gates) clears a `ci-unfixable`, `ci-still-red` or

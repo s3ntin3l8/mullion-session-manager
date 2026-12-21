@@ -109,8 +109,14 @@ export function needsHumanText(
   cause?: string | null,
 ): string {
   if (cause && isCiHoldReason(reason) && reason !== "code-scanning-alerts") {
-    const summary = form === "short" ? ciHoldNoteSummary(note) : null;
-    return `${cause}${summary ? ` (${summary})` : ""}`;
+    // The short form keeps the card to the cause; the full form (task detail) also
+    // carries the whole note, so a worker's `ci-unfixable` reason and every failing
+    // check name stay readable.
+    if (form === "short") {
+      const summary = ciHoldNoteSummary(note);
+      return `${cause}${summary ? ` (${summary})` : ""}`;
+    }
+    return note ? `${cause} — ${note}` : cause;
   }
   if (form === "short" && isCiHoldReason(reason)) {
     const summary = ciHoldNoteSummary(note);

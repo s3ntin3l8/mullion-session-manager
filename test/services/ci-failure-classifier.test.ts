@@ -6,7 +6,8 @@ vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getJobLogs: mockGetJobLogs,
 }));
-const { diagnoseRedChecks } = await import("../../src/services/ci-failure-diagnosis.js");
+const { diagnoseRedChecks, CI_LOG_TAIL_LINES } =
+  await import("../../src/services/ci-failure-diagnosis.js");
 
 const TIMEOUT_LOG = [
   "2026-12-01T10:00:00.1Z === RUN   TestServer",
@@ -65,7 +66,7 @@ describe("diagnoseRedChecks", () => {
       kind: "timeout",
       cause: "CI timed out in internal/httpapi, likely a flake",
     });
-    expect(mockGetJobLogs).toHaveBeenCalledWith("tok", "o", "r", 7, 200);
+    expect(mockGetJobLogs).toHaveBeenCalledWith("tok", "o", "r", 7, CI_LOG_TAIL_LINES);
   });
 
   it("claims a flake only when every check is one", async () => {
