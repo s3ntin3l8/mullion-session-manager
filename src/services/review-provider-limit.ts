@@ -12,7 +12,7 @@ export const PROVIDER_RETRY_MARGIN_MS = 2 * 60_000;
 // wording. A failed review with any other error is a crashed run, never an outage.
 const LIMIT_MARKERS: readonly RegExp[] = [
   /\bHTTP[\s/]*429\b/i,
-  /\busage limit (?:reached|exceeded|hit)\b/i,
+  /\busage limit (?:has been |was )?(?:reached|exceeded|hit)\b/i,
   /\brate[\s-]?limit(?:ed| exceeded| reached)?\b/i,
   /\btoo many requests\b/i,
 ];
@@ -44,7 +44,9 @@ export function parseProviderResetAt(message: string, now: Date): Date | null {
 
   const at = [...message.matchAll(/\bresets?\s+(?:at\s+)?[^\n.;]*/gi)].pop();
   if (!at) return null;
-  const parsed = parseClaudeCodeResetTime(at[0], now);
+  // "resets at 01:00 UTC" -> the parenthesized zone the shared parser reads.
+  const text = at[0].replace(/\s+(UTC|GMT)\s*$/i, " (UTC)");
+  const parsed = parseClaudeCodeResetTime(text, now);
   return parsed !== null && parsed.getTime() > now.getTime() ? parsed : null;
 }
 

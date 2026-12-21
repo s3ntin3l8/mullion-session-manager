@@ -230,6 +230,19 @@ describe("TaskDetailView review reviewer", () => {
     expect(row.textContent).toContain("Hermes · running");
     expect(row.textContent).not.toContain("reviewer: none");
   });
+  it("says why the review stopped when the provider is rate-limited", () => {
+    const t = task({
+      status: "reviewing",
+      reviewRunId: "r1",
+      reviewRunIngestedId: null,
+      reviewProviderLimit: { resetAt: null },
+    } as never);
+    setTasks([t]);
+    renderDetail(t.id);
+    const row = sessionsRow(screen.getByTestId("task-detail-view"));
+    expect(row.textContent).toContain("Hermes · Review provider rate-limited");
+    expect(row.textContent).not.toContain("Hermes · running");
+  });
   it("says finished and not sent for the other run states", () => {
     const fin = task({ status: "reviewing", reviewRunId: "r", reviewRunIngestedId: "r" } as never);
     setTasks([fin]);

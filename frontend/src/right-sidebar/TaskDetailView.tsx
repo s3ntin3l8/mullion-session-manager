@@ -15,6 +15,7 @@ import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
+import { reviewProviderLimitText } from "../unified-board/reviewProviderLimit.js";
 import { parseReviewRounds } from "../lib/reviewRounds.js";
 import {
   ciHoldHint,
@@ -229,6 +230,7 @@ export function TaskDetailView({
   const reviewer =
     task.reviewSessionId !== null ? sessions.find((s) => s.id === task.reviewSessionId) : undefined;
   const runState = reviewRunState(task);
+  const providerLimit = task.status === "reviewing" ? task.reviewProviderLimit : null;
   const rounds = parseReviewRounds(task.reviewFindings);
   const phaseText = reviewPhaseText(
     task.reviewPhase,
@@ -420,7 +422,7 @@ export function TaskDetailView({
               <SessionPill role="worker" session={worker} ended={task.sessionId !== null} />
               {task.reviewSessionId === null && runState !== null ? (
                 <StatusChip
-                  tone={runState === "unsent" ? "warn" : "info"}
+                  tone={runState === "unsent" || providerLimit ? "warn" : "info"}
                   onClick={task.prNumber !== null ? openPr : undefined}
                   title={
                     task.prNumber !== null
@@ -428,7 +430,8 @@ export function TaskDetailView({
                       : "External review (Hermes)"
                   }
                 >
-                  Hermes · {HERMES_LABEL[runState]}
+                  Hermes ·{" "}
+                  {providerLimit ? reviewProviderLimitText(providerLimit) : HERMES_LABEL[runState]}
                 </StatusChip>
               ) : (
                 <SessionPill

@@ -13,6 +13,7 @@ describe("classifyProviderLimit", () => {
     for (const error of [
       "HTTP 429: slow down",
       "Provider said: usage limit reached (weekly)",
+      "The usage limit has been reached (weekly, resets in 10h 47m)",
       "rate limit exceeded for this key",
       "Too Many Requests",
     ]) {
@@ -42,6 +43,13 @@ describe("parseProviderResetAt", () => {
     const at = parseProviderResetAt("HTTP 429. Limit resets at 01:00", NOW)!;
     expect(at.getHours()).toBe(1);
     expect(at.getTime()).toBeGreaterThan(NOW.getTime());
+  });
+
+  it("reads a trailing UTC/GMT zone", () => {
+    const at = parseProviderResetAt("HTTP 429. Limit resets at 01:00 UTC", NOW)!;
+    expect(at.getUTCHours()).toBe(1);
+    expect(at.getTime()).toBeGreaterThan(NOW.getTime());
+    expect(parseProviderResetAt("Limit resets at 01:00 GMT", NOW)!.getUTCHours()).toBe(1);
   });
 
   it("returns null when the message names no usable time", () => {
