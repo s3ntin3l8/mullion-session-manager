@@ -128,14 +128,17 @@ the human; agy has no permission hook, so it never raises a gate.
 - **Settings → Sessions → Tell the parent when a child finishes or needs a human**
   (`sessions.notifyParentOnChildFinish`, default **on**). Off sends nothing, for
   either kind of message.
+
+Events that happen while the server is down are not replayed.
+
+### Continue a session after a usage limit resets
+
 - **Settings → Sessions → Continue a session after a usage limit resets**
-  (`sessions.autoResumeAfterRateLimit`, default **off**). When on, a non-task
+  (`sessions.autoResumeAfterRateLimit`, default **off**). When on, a local non-task
   agent session that hits a `rate_limit` failure with a future reset (up to 7 days
   away) gets one queued system prompt one minute after the reset. Cancelled if the
   session makes progress, receives human input, or exits. Stops after 3 consecutive
   automatic continues with no completed turn.
-
-Events that happen while the server is down are not replayed.
 
 ### Setup recipe for new worktrees and clones
 

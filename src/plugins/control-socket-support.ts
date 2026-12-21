@@ -646,6 +646,18 @@ export function messageState(app: FastifyInstance): MessageState {
           if (stage === "before" && message.source === "human" && humanTypedRecently(app, id)) {
             return { status: 409, error: "agent_busy: the human is typing in this terminal" };
           }
+          // A rate-limit auto-resume (#3985) must also abort if the human typed or the
+          // setting was turned off between the queue check and typing/Enter.
+          if (cancelAutoResumeIfStale(app, queue, message)) {
+            if (stage !== "before") typedBeforeRefusal = true;
+            return {
+              status: 409,
+              error:
+                stage === "before"
+                  ? "auto-resume cancelled"
+                  : `auto-resume cancelled (${TYPED_NOT_SUBMITTED_NOTE})`,
+            };
+          }
           const refusal = await refuseIfBlockedOrGone(
             app,
             id,

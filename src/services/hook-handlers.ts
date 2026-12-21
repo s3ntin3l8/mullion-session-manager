@@ -392,6 +392,9 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       if (progress.detail !== undefined) {
         extras.detail = progress.detail;
       }
+      if (progress.phase === "done" && !progress.terminatedByError) {
+        extras.turnCompleted = true;
+      }
       ctx.emitEvent("status_change", extras);
       // "done" is the agent's own authoritative "my turn is over" signal
       // (Claude Code's Stop hook, opencode's session.idle, codex/agy's

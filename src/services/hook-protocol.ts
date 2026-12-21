@@ -46,6 +46,12 @@ export interface ProgressHookMessage {
    * not be read as "there is a wakeup coming".
    */
   wakeupsPending?: boolean;
+  /**
+   * True when this `progress: done` came from an error-terminated Stop hook
+   * (agy bundles `progress: done` ahead of `stop_failure` for the same turn).
+   * Lets listeners distinguish a real completed turn from an error stop.
+   */
+  terminatedByError?: boolean;
 }
 
 export interface FileChangeHookMessage {
@@ -732,6 +738,15 @@ function validateProgress(payload: Record<string, unknown>): ParseHookMessageRes
       };
     }
     result.wakeupsPending = payload.wakeupsPending;
+  }
+  if (payload.terminatedByError !== undefined) {
+    if (typeof payload.terminatedByError !== "boolean") {
+      return {
+        ok: false,
+        error: "progress requires 'terminatedByError' to be a boolean when present",
+      };
+    }
+    result.terminatedByError = payload.terminatedByError;
   }
   return { ok: true, message: result };
 }

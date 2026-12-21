@@ -388,4 +388,40 @@ describe("rate-limit auto-resume (#3985)", () => {
     });
     expect(ctx.getQueue().queuedFor(s.id)).toHaveLength(1);
   });
+
+  it("does not reset attempts or cancel pending on git_branch, cwd_changed, or error-terminated Stop", async () => {
+    ctx = setup(true);
+    const s = ctx.addSession();
+
+    for (let i = 1; i <= AUTO_RESUME_MAX_ATTEMPTS; i++) {
+      // agy bundles progress: done (terminatedByError: true) ahead of stop_failure.
+      ctx.fireHook(s.id, "progress", { phase: "done", terminatedByError: true });
+      ctx.fireStopFailure(s.id, {
+        error: "rate_limit",
+        errorType: "rate_limit",
+        errorDetails: "Resets in 1h",
+      });
+      expect(ctx.getQueue().queuedFor(s.id)).toHaveLength(1);
+
+      // Non-turn status_change { phase: "done" } hooks must neither cancel nor reset.
+      ctx.fireHook(s.id, "git_branch", { branch: "feat/test" });
+      ctx.fireHook(s.id, "cwd_changed", { cwd: "/work/other" });
+      expect(ctx.getQueue().queuedFor(s.id)).toHaveLength(1);
+
+      await ctx.getQueue().tick(); // let enqueue()'s background tick finish before advancing clock
+      ctx.clock.now += 3_600_000 + AUTO_RESUME_BUFFER_MS + 1;
+      await ctx.getQueue().tick();
+      expect(ctx.row(s.id).autoResumeAttempts).toBe(i);
+    }
+
+    // 4th agy error-terminated Stop must still be blocked by the 3-strike limit.
+    ctx.fireHook(s.id, "progress", { phase: "done", terminatedByError: true });
+    ctx.fireStopFailure(s.id, {
+      error: "rate_limit",
+      errorType: "rate_limit",
+      errorDetails: "Resets in 1h",
+    });
+    expect(ctx.row(s.id).autoResumeAttempts).toBe(AUTO_RESUME_MAX_ATTEMPTS);
+    expect(ctx.getQueue().queuedFor(s.id)).toHaveLength(0);
+  });
 });

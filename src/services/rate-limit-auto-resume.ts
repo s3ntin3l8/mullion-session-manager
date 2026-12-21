@@ -42,7 +42,7 @@ export const AUTO_RESUME_MAX_ATTEMPTS = 3;
 /** How long the message may wait for the target to become ready once `notBefore` arrives. */
 export const AUTO_RESUME_TTL_MS = 2 * 60 * 60_000;
 
-export function isAutoResumeMessage(
+function isAutoResumeMessage(
   message: Pick<QueuedMessage, "source" | "fromSessionId" | "text">,
 ): boolean {
   return (
@@ -195,7 +195,11 @@ export function startRateLimitAutoResume(
       if (event.kind === "status_change") {
         const phase = event.payload.phase;
         const reason = event.payload.reason;
-        if (phase === "done") {
+        // Only a real completed turn (progress: done without terminatedByError)
+        // resets the consecutive-resume streak; git_branch/cwd_changed also emit
+        // status_change { phase: "done" }, and agy bundles progress: done ahead
+        // of stop_failure on error stops.
+        if (event.payload.turnCompleted === true) {
           cancelPending(queue, event.sessionId);
           resetAttempts(app, event.sessionId);
           return;

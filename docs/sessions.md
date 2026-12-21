@@ -272,6 +272,10 @@ does not lose it.
 - **Typing quiet period.** Only genuine keystrokes count (`isGenuineUserInput`): the
   automated terminal-protocol writes on the same channel (colour-query replies, theme
   pushes) do not hold a prompt back.
+- **Remote sessions.** Delivery reaches a session on another host, and that host
+  re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
+  typing quiet period is only observed for a session on the primary (the stamp lives on
+  the host that owns the terminal).
 
 ### Automatic continue after a usage limit resets
 
@@ -293,10 +297,9 @@ When **Settings → Sessions → Continue a session after a usage limit resets**
   human input) in between, Mullion stops scheduling for that session. The counter is
   stored on `sessions.auto_resume_attempts`, so it survives restarts and queue pruning.
 - Task Master sessions are excluded (Task Master manages its own park/resume loop).
-- **Remote sessions.** Delivery reaches a session on another host, and that host
-  re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
-  typing quiet period is only observed for a session on the primary (the stamp lives on
-  the host that owns the terminal).
+- **Local sessions only.** Scheduling listens on the primary's control-socket plugin
+  and checks the primary's local PTY map, so sessions hosted on a remote agent host do
+  not schedule automatic continues.
 
 ## Surviving a restart, and a reboot
 
