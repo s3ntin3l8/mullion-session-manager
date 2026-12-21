@@ -178,6 +178,37 @@ provider:
     ]);
   });
 
+  it("skips models with enabled: false and custom providers with enabled: false", () => {
+    const config = `
+provider:
+  minimax:
+    models:
+      Enabled-Model: {}
+      Implicit-Enabled:
+        name: "no enabled field"
+      Disabled-Model:
+        enabled: false
+    model_order:
+      - Disabled-Model
+      - Enabled-Model
+custom_provider:
+  disabled-gw:
+    enabled: false
+    models:
+      Should-Skip: {}
+  active-gw:
+    models:
+      Active-Model: {}
+      Disabled-Custom-Model:
+        enabled: false
+`;
+    expect(parseMcodeModelCatalog(config)).toEqual([
+      "minimax/Enabled-Model",
+      "minimax/Implicit-Enabled",
+      "active-gw/Active-Model",
+    ]);
+  });
+
   it("reads the custom_provider subtree too", () => {
     const config = `
 custom_provider:

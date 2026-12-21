@@ -87,6 +87,15 @@ function providerSubtrees(root: Record<string, unknown>): Array<[string, unknown
     const subtree = root[key];
     if (!subtree || typeof subtree !== "object" || Array.isArray(subtree)) continue;
     for (const [providerId, provider] of Object.entries(subtree as Record<string, unknown>)) {
+      if (
+        key === "custom_provider" &&
+        provider &&
+        typeof provider === "object" &&
+        !Array.isArray(provider) &&
+        (provider as Record<string, unknown>).enabled === false
+      ) {
+        continue;
+      }
       out.push([providerId, provider]);
     }
   }
@@ -175,7 +184,20 @@ export function parseMcodeModelCatalog(
     if (!modelMap || typeof modelMap !== "object" || Array.isArray(modelMap)) continue;
 
     const modelIds = orderModelIds(
-      Object.keys(modelMap).filter((id) => id.trim().length > 0),
+      Object.entries(modelMap)
+        .filter(([id, entry]) => {
+          if (id.trim().length === 0) return false;
+          if (
+            entry &&
+            typeof entry === "object" &&
+            !Array.isArray(entry) &&
+            (entry as Record<string, unknown>).enabled === false
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .map(([id]) => id),
       provider.model_order,
     );
 
