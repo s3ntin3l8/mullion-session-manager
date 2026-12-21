@@ -44,6 +44,10 @@ import {
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
+// Only safe/idempotent HTTP methods are retried on timeout/network failure so
+// a lost response after GitHub accepted a POST/PATCH cannot duplicate a comment
+// or label write or fail PR creation with 422.
+const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE"]);
 
 /**
  * A write rejected with 403/404 almost always means the connected token
@@ -92,9 +96,10 @@ export async function githubRequest<T>(
   };
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
+  const maxRetries = IDEMPOTENT_METHODS.has(method.toUpperCase()) ? GITHUB_FETCH_MAX_RETRIES : 0;
   let res: Response | undefined;
   let lastErr: unknown;
-  for (let attempt = 0; attempt <= GITHUB_FETCH_MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       // CodeQL's js/file-access-to-http fires on the fetch below: `owner`/
       // `repo` trace back to a project's `.git/config` (file data) and reach an
@@ -121,7 +126,7 @@ export async function githubRequest<T>(
       break;
     } catch (err) {
       lastErr = err;
-      if (attempt < GITHUB_FETCH_MAX_RETRIES) {
+      if (attempt < maxRetries) {
         await sleepMs(githubRetryDelayMs(attempt));
       }
     }

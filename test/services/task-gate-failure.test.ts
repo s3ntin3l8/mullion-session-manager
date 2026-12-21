@@ -47,6 +47,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { failReviewingGate } = await import("../../src/services/task-gate-failure.js");
+const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { projects, sessions, tasks, sessionEvents } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -234,6 +235,70 @@ describe("failReviewingGate — failure diagnostics", () => {
     await run();
 
     expect(row().failureDiagnostics!.length).toBeLessThanOrEqual(4000);
+    await app.close();
+  });
+
+  it("clears branch/worktree on an infrastructure failure with no WIP commit so enqueueRetry resets to ready", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [], hash: "0000000" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: The operation was aborte… (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(row()).toMatchObject({
+      status: "failed",
+      branchName: null,
+      worktreePath: null,
+    });
+    expect(await enqueueRetry(app, task.id)).toEqual({ ok: true });
+    expect(row()).toMatchObject({
+      status: "ready",
+      resumeQueued: false,
+      failureReason: null,
+    });
+    await app.close();
+  });
+
+  it("preserves branch/worktree on an infrastructure failure when a WIP salvage commit was created", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [{ path: "a.ts", status: "M" }], hash: "0000000" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(row()).toMatchObject({
+      status: "failed",
+      branchName: "mullion/task-999",
+      worktreePath: "/tmp/mullion-task-worktree",
+    });
     await app.close();
   });
 });

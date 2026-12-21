@@ -81,6 +81,16 @@ describe("githubRequest transient failure retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("does not retry a timed-out non-idempotent POST", async () => {
+    fetchMock.mockRejectedValueOnce(
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    );
+    await expect(
+      githubRequest("tok", "owner", "repo", "POST", "/issues/42/comments", { body: "hi" }),
+    ).rejects.toThrow(/Could not reach GitHub/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("throws GitHubApiError(0) after exhausting retries on persistent timeouts", async () => {
     vi.useFakeTimers();
     try {

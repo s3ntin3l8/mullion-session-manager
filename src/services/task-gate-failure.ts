@@ -246,6 +246,8 @@ export async function failReviewingGate(
   }
   Object.assign(parts, await readDiagnosticGitStatus(app, task));
 
+  let salvagedWip = false;
+  let salvageFailed = false;
   if (task.worktreePath) {
     // Issue #1724 — the worktree is on the WORKER's host, so the commit
     // happens there too.
@@ -281,9 +283,11 @@ export async function failReviewingGate(
         "task reconcile: WIP salvage commit failed",
       );
       parts.salvage = `failed (${commitResult.value.error})`;
+      salvageFailed = true;
     } else if (commitResult.value.committed) {
       app.log.info({ taskId: task.id }, "task reconcile: committed a WIP salvage commit");
       parts.salvage = "committed a WIP commit";
+      salvagedWip = true;
     } else {
       parts.salvage = "nothing to commit";
     }
@@ -300,9 +304,23 @@ export async function failReviewingGate(
     app.log.warn({ err, taskId: task.id }, "task reconcile: failure diagnostics formatting failed");
   }
 
+  // An infrastructure failure with no commits and no salvage commit/error takes
+  // the branchless-failed path in enqueueRetry (reset to `ready`), mirroring
+  // placement-refusal's clear (docs/tasks-internals.md).
+  const clearBranch =
+    failureReason.startsWith(INFRASTRUCTURE_FAILURE_PREFIX) && !salvagedWip && !salvageFailed;
+  const branchClear = clearBranch ? { branchName: null, worktreePath: null } : {};
+
   const updated = app.db
     .update(tasks)
-    .set({ status: "failed", failureReason, failureDiagnostics, completedAt: now, ...extraFields })
+    .set({
+      status: "failed",
+      failureReason,
+      failureDiagnostics,
+      completedAt: now,
+      ...branchClear,
+      ...extraFields,
+    })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, fromStatus)))
     .run();
   if (updated.changes === 0) return;
@@ -331,6 +349,7 @@ export async function failReviewingGate(
     app,
     {
       ...task,
+      ...branchClear,
       ...extraFields,
       status: "failed",
       failureReason,
@@ -348,6 +367,7 @@ export async function failReviewingGate(
 const ERROR_DETAIL_MAX_CHARS = 48;
 const MAX_GRACE_MIN = 1440;
 const GITHUB_UNREACHABLE_MARKER = "Could not reach GitHub";
+export const INFRASTRUCTURE_FAILURE_PREFIX = "infrastructure failure:";
 
 /**
  * Formats the failure reason when `checkReviewingGate` sees no commits past
@@ -370,7 +390,7 @@ export function formatNoCommitsFailureReason(
       ghMatched.length <= ERROR_DETAIL_MAX_CHARS
         ? ghMatched
         : `${ghMatched.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
-    return `infrastructure failure: ${truncatedGh} (no commits on ${task.branchName})`;
+    return `${INFRASTRUCTURE_FAILURE_PREFIX} ${truncatedGh} (no commits on ${task.branchName})`;
   }
   const truncatedDetail =
     rawDetail === null
