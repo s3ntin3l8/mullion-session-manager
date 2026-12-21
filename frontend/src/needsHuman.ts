@@ -1,4 +1,4 @@
-import { formatRelativeUntil } from "./relativeTime.js";
+import { formatClockTime, formatRelativeUntil } from "./relativeTime.js";
 import type { ApprovalState, ReviewPhase } from "../../src/shared/types.js";
 export type { ApprovalState } from "../../src/shared/types.js";
 
@@ -264,11 +264,6 @@ export function safeGithubUrl(url: string | null | undefined): string | null {
   return url && /^https:\/\/github\.com\//.test(url) ? url : null;
 }
 
-function formatLocalTime(epochMs: number): string {
-  const d = new Date(epochMs);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 /** Informational text while an inconclusive review waits for its automatic
  * re-arm; null when no retry is scheduled. A past timestamp reads as "shortly"
  * so the UI never promises a time that has already passed. */
@@ -283,6 +278,6 @@ export function inconclusiveRetryText(
   const base =
     epochMs <= now
       ? "No verdict — retrying automatically shortly"
-      : `No verdict — retrying automatically at ${formatLocalTime(epochMs)}`;
+      : `No verdict — retrying automatically at ${formatClockTime(epochMs)}`;
   return options.detail ? `${base} or press Re-review to retry now` : base;
 }

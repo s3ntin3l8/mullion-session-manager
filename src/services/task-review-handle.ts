@@ -45,6 +45,17 @@ export function hasReviewHandle(
   return row.reviewSessionId !== null || typeof row.reviewRunId === "string";
 }
 
+/** Does either review handle pair (session OR external run) have both its
+ * handle and its ingest marker non-null? Unlike `hasIngestedCurrentReview`,
+ * this does not require the marker to equal the handle — it mirrors the SQL
+ * `isNotNull` pair filter used by the inconclusive re-arm sweep. */
+export function hasCompleteReviewHandlePair(row: ReviewHandleRow): boolean {
+  const sessionPair = row.reviewSessionId !== null && row.reviewFindingsIngestedSessionId !== null;
+  const runPair =
+    typeof row.reviewRunId === "string" && typeof row.reviewRunIngestedId === "string";
+  return sessionPair || runPair;
+}
+
 /** The current external review run's id, if its verdict was ingested. */
 export function getIngestedCurrentRunId(
   row: Pick<ReviewHandleRow, "reviewRunId" | "reviewRunIngestedId">,

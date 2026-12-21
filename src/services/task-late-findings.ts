@@ -4,7 +4,11 @@ import type { FastifyInstance } from "fastify";
 import { projects, tasks, type sessions } from "../db/schema.js";
 import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { killSession } from "./session-lifecycle.js";
-import { CLEARED_REVIEW_RUN, hasReviewHandle } from "./task-review-handle.js";
+import {
+  CLEARED_REVIEW_RUN,
+  hasCompleteReviewHandlePair,
+  hasReviewHandle,
+} from "./task-review-handle.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -214,13 +218,7 @@ export function inconclusiveRetryDueAt(
   if (!taskMasterConfig.enabled) return null;
   if (task.status !== "reviewing" || task.lastReviewVerdict !== "inconclusive") return null;
   if (task.lastReviewVerdictAt === null) return null;
-  // Mirrors the sweep query's pair check: either the session handle or the
-  // external run handle must be complete (handle AND ingested marker).
-  const sessionIngested =
-    task.reviewSessionId !== null && task.reviewFindingsIngestedSessionId !== null;
-  const runIngested =
-    typeof task.reviewRunId === "string" && typeof task.reviewRunIngestedId === "string";
-  if (!sessionIngested && !runIngested) return null;
+  if (!hasCompleteReviewHandlePair(task)) return null;
   if (task.autoReturnCapAnnouncedAt !== null) return null;
   if (task.inconclusiveReviewRearmCount >= MAX_AUTOMATIC_INCONCLUSIVE_REARMS) return null;
   if (
