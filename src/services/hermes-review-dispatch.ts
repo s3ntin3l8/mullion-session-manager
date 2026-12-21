@@ -310,6 +310,29 @@ async function findLiveMarkerRun(
   }
 }
 
+/**
+ * The run this Mullion dispatched for this very head that ended without a
+ * review: `failed`, `cancelled` or `interrupted`. Such a run blocks nothing —
+ * it posted no review, so a new request for the head is legitimate (a provider
+ * outage is the usual cause) and must not be throttled by the cooldown the
+ * failed run started, nor collide with the body Hermes holds under its key.
+ *
+ * Runs after `findLiveRun`, which has just refreshed the record's status. A
+ * `completed` run is not here: it may have landed a review, and the landed
+ * check (the empty range) and the replay chain already decide that case.
+ */
+function failedRunForHead(target: RelayTarget): string | null {
+  if (target.kind !== "pull_request" || !target.headSha) return null;
+  const record = getRunForTarget(target.kind, target.owner, target.repo, target.number);
+  if (!record || record.adopted || record.headSha.toLowerCase() !== target.headSha.toLowerCase()) {
+    return null;
+  }
+  const status = record.lastRunStatus;
+  return status === "failed" || status === "cancelled" || status === "interrupted"
+    ? record.runId
+    : null;
+}
+
 /** What a dispatched relay run returns. */
 export interface RelayResult {
   runId: string;
@@ -364,8 +387,10 @@ export async function requestRelay(
 
   const cooldownKey = cooldownKeyFor(target);
   sweepCooldown(Date.now(), cooldownMinutes * 60_000);
+  const failedRunId = failedRunForHead(target);
   const last = lastRequested.get(cooldownKey);
-  if (last !== undefined) {
+  // A failed run is not a review: the cooldown it started does not apply.
+  if (last !== undefined && !failedRunId) {
     const remainingMs = cooldownMinutes * 60_000 - (Date.now() - last);
     if (remainingMs > 0) {
       throw new ReviewCooldownError(
@@ -428,6 +453,10 @@ export async function requestRelay(
       ? `-task-${createHash("sha256").update(target.taskReview.staleRunId).digest("hex").slice(0, 16)}`
       : "";
     let idempotencyKey = rangeKey + taskSuffix;
+    // The head's last run failed: go straight to the key under it. The base key
+    // holds the failed run's body, and a request whose body differs (another
+    // model or session) would be refused as a conflict instead of retried.
+    if (failedRunId) idempotencyKey = `${idempotencyKey}#${failedRunId}`;
     // One Hermes session per pull request, so the review rounds of a PR
     // continue the same conversation (the reviewer remembers the earlier
     // rounds) while different PRs stay independent.

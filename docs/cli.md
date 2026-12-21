@@ -574,7 +574,10 @@ review`) asks about _that_ repository's PR with no flags. `--repo
   the review already in flight — wait for it, or stop it deliberately with
   `review stop <runId>`. A request for a commit that has **already been
   reviewed** is refused the same way: there is nothing new to review, so push
-  a new commit to ask for another round (or dismiss that review first). "Already
+  a new commit to ask for another round (or dismiss that review first). A run
+  that ended `failed`, `cancelled` or `interrupted` without posting a review is
+  not a review: ask again for the same head (the cooldown does not apply) and
+  no empty commit is needed. "Already
   reviewed" means the head holds the content of the last commit the reviewer
   demonstrably reviewed — read from the ledger marker (the check run named by
   `reviewRelay.ledgerName`, default `Hermes review`), not from the
