@@ -60,6 +60,7 @@ Before pushing, run the full lint/typecheck/test/format gate.
 
 How this repo applies the conventions above — facts and commands, not rules.
 
+- **File size:** no tracked `.ts`, `.tsx`, `.js`, `.mjs`, `.sql` (etc.) file, tests included, may pass 1200 code lines (blank and comment-only lines excluded). The shared [`filelength`](https://github.com/s3ntin3l8/filelength) tool enforces it as the `File length` CI job and the `filelength` pre-commit hook; files already over are recorded in `.filelength-baseline.json` (empty today) and may only shrink, so new code goes in a sibling file and a baseline entry is never raised. `.filelength.json` excludes `drizzle/` and the worktree directories. Install a release binary, or `go run github.com/s3ntin3l8/filelength/cmd/filelength@v0.3.0 -update` after a split.
 - **Worktrees:** `make wt name=<slug>` creates `.wt/<slug>` off the latest
   `origin/main`, copies in what the main checkout's `.worktreeinclude` lists
   (the gitignored `.env` the dev server needs to boot), and runs `npm ci` in

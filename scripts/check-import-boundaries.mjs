@@ -34,8 +34,7 @@
 //
 // Two violations, both measured over the same production source set
 // (src/ and frontend/src/ — the same roots, and the same worktree
-// exclusions, as scripts/audit-loc.mjs and scripts/check-max-file-lines.mjs
-// use; see scripts/lib/audit-loc-core.mjs, which this script imports
+// exclusions, as scripts/audit-loc.mjs uses; see scripts/lib/audit-loc-core.mjs, which this script imports
 // rather than re-declaring):
 //
 //   - a LAYERING INVERSION: an edge from a service to a route or a
