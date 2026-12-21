@@ -18,9 +18,11 @@ const USER_AGENT = "mullion-session-manager";
 // (worst-case ~15s of timeouts plus short jittered backoff).
 export const GITHUB_FETCH_MAX_RETRIES = 2;
 // Only safe/idempotent HTTP methods are retried on timeout/network failure so
-// a lost response after GitHub accepted a POST/PATCH cannot duplicate a write
-// (comment, label, webhook, or installation token mint).
-export const IDEMPOTENT_GITHUB_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE"]);
+// a lost response after GitHub accepted a POST/PATCH/PUT cannot duplicate a
+// write (comment, label, webhook, installation token mint) or turn a
+// non-repeatable state transition (PUT /pulls/:n/merge,
+// PUT /pulls/:n/update-branch) into a spurious 405/422 error.
+export const IDEMPOTENT_GITHUB_METHODS = new Set(["GET", "HEAD", "DELETE"]);
 // Base exponential backoff: 250ms then 500ms (+ equal jitter) spreads
 // concurrent callers after a transient hiccup while keeping each retry quick.
 export const GITHUB_FETCH_RETRY_BASE_MS = 250;

@@ -9,15 +9,30 @@ import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 
-const { mockResolveHostGitStatus, mockCommitHostWipChanges } = vi.hoisted(() => ({
+const {
+  mockResolveHostGitStatus,
+  mockCommitHostWipChanges,
+  mockRemoveCheckoutIfClean,
+  mockDeleteTaskBranch,
+} = vi.hoisted(() => ({
   mockResolveHostGitStatus: vi.fn(),
   mockCommitHostWipChanges: vi.fn(),
+  mockRemoveCheckoutIfClean: vi.fn(),
+  mockDeleteTaskBranch: vi.fn(),
 }));
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveHostGitStatus: mockResolveHostGitStatus,
   commitHostWipChanges: mockCommitHostWipChanges,
+}));
+vi.mock("../../src/services/checkout-removal.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  removeCheckoutIfClean: mockRemoveCheckoutIfClean,
+}));
+vi.mock("../../src/services/task-branch-delete.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  deleteTaskBranch: mockDeleteTaskBranch,
 }));
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -66,6 +81,10 @@ describe("failReviewingGate — failure diagnostics", () => {
   beforeEach(() => {
     mockResolveHostGitStatus.mockReset();
     mockCommitHostWipChanges.mockReset();
+    mockRemoveCheckoutIfClean.mockReset();
+    mockRemoveCheckoutIfClean.mockResolvedValue({ removed: true });
+    mockDeleteTaskBranch.mockReset();
+    mockDeleteTaskBranch.mockResolvedValue({ deleted: true });
   });
 
   async function setup(scrollback: () => Promise<Buffer>) {
@@ -93,6 +112,7 @@ describe("failReviewingGate — failure diagnostics", () => {
         claimedAt,
         worktreePath: "/tmp/mullion-task-worktree",
         branchName: "mullion/task-999",
+        baseSha: "0000000000000000000000000000000000000000",
         agentCommand: "agy",
         model: "gemini-3.8-flash-medium",
       })
@@ -238,7 +258,7 @@ describe("failReviewingGate — failure diagnostics", () => {
     await app.close();
   });
 
-  it("clears branch/worktree on an infrastructure failure with no WIP commit so enqueueRetry resets to ready", async () => {
+  it("deletes empty branch and clears branch/worktree on an infrastructure failure at baseSha so enqueueRetry resets to ready", async () => {
     const { app, row, task, session, project, backend } = await setup(async () =>
       Buffer.from("tail"),
     );
@@ -259,6 +279,12 @@ describe("failReviewingGate — failure diagnostics", () => {
       new Date(),
     );
 
+    expect(mockRemoveCheckoutIfClean).toHaveBeenCalledTimes(1);
+    expect(mockDeleteTaskBranch).toHaveBeenCalledWith(
+      app,
+      expect.objectContaining({ hostId: project.hostId }),
+      "mullion/task-999",
+    );
     expect(row()).toMatchObject({
       status: "failed",
       branchName: null,
@@ -269,6 +295,67 @@ describe("failReviewingGate — failure diagnostics", () => {
       status: "ready",
       resumeQueued: false,
       failureReason: null,
+    });
+    await app.close();
+  });
+
+  it("preserves branch/worktree on an infrastructure failure when HEAD is ahead of baseSha (seeded round)", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [], hash: "1111111" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(mockDeleteTaskBranch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({
+      status: "failed",
+      branchName: "mullion/task-999",
+      worktreePath: "/tmp/mullion-task-worktree",
+    });
+    await app.close();
+  });
+
+  it("preserves branch/worktree on an infrastructure failure when deleting the empty branch fails", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [], hash: "0000000" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+    mockDeleteTaskBranch.mockResolvedValue({ deleted: false, reason: "delete-failed" });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(mockDeleteTaskBranch).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({
+      status: "failed",
+      branchName: "mullion/task-999",
+      worktreePath: "/tmp/mullion-task-worktree",
     });
     await app.close();
   });
@@ -294,6 +381,7 @@ describe("failReviewingGate — failure diagnostics", () => {
       new Date(),
     );
 
+    expect(mockDeleteTaskBranch).not.toHaveBeenCalled();
     expect(row()).toMatchObject({
       status: "failed",
       branchName: "mullion/task-999",

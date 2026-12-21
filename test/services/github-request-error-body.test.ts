@@ -91,6 +91,16 @@ describe("githubRequest transient failure retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("does not retry a timed-out PUT (merge/update-branch are non-repeatable transitions)", async () => {
+    fetchMock.mockRejectedValueOnce(
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    );
+    await expect(
+      githubRequest("tok", "owner", "repo", "PUT", "/pulls/42/merge", { sha: "abc" }),
+    ).rejects.toThrow(/Could not reach GitHub/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("throws GitHubApiError(0) after exhausting retries on persistent timeouts", async () => {
     vi.useFakeTimers();
     try {
