@@ -102,6 +102,37 @@ describe("re-requesting a review after a failed run", () => {
     });
   });
 
+  it("re-requests when only the head's ledger marker knows the failed run (no tracked record)", async () => {
+    // A run the repository's workflow dispatched (or a record lost in a
+    // restart): Hermes still holds it under the base key with another body.
+    const marker = {
+      id: 99,
+      name: DEFAULT_SETTINGS.reviewRelay.ledgerName,
+      external_id: "run_old",
+      status: "completed",
+      conclusion: "failure",
+      started_at: "2026-12-21T00:00:00Z",
+    };
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      routeHermesFetch(url, init, {
+        health: async () => new Response("ok", { status: 200 }),
+        dispatch: async (i) =>
+          (i.headers as Record<string, string>)["Idempotency-Key"].endsWith("#run_old")
+            ? accepted("run_new")
+            : new Response("{}", { status: 409 }),
+        runEndpoint: async () =>
+          new Response(JSON.stringify({ run_id: "run_old", status: "failed" }), { status: 200 }),
+        promptResponse: async () => new Response("REVIEW PROMPT BODY", { status: 200 }),
+        checkRuns: async () =>
+          new Response(JSON.stringify({ check_runs: [marker] }), { status: 200 }),
+        createCheckRun: async () => new Response(JSON.stringify({ id: 4242 }), { status: 201 }),
+      }),
+    );
+    const res = await requestHermesReview(app, { ...PR, githubToken: "gh-token" });
+    expect(res.runId).toBe("run_new");
+    expect(keys()).toEqual(["hermes-review:acme/widgets#7@..abc1234#run_old"]);
+  });
+
   it("still refuses while the run is queued or running, with the run id", async () => {
     for (const status of ["queued", "running"]) {
       resetHermesReviewState();

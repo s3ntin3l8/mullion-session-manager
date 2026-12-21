@@ -1,6 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { createReviewMarkerCheckRun, listCommitCheckRuns } from "./github-write.js";
+import {
+  completeReviewMarkerCheckRun,
+  createReviewMarkerCheckRun,
+  listCommitCheckRuns,
+} from "./github-write.js";
 import {
   getConfiguredAppId,
   markerUnavailableMessage,
@@ -17,6 +21,7 @@ import {
   checkHealth,
   getRun,
   isGone,
+  isFailedWithoutReview,
   isTerminal,
   postRun,
   resolveHermesConfig,
@@ -311,26 +316,53 @@ async function findLiveMarkerRun(
 }
 
 /**
- * The run this Mullion dispatched for this very head that ended without a
- * review: `failed`, `cancelled` or `interrupted`. Such a run blocks nothing —
- * it posted no review, so a new request for the head is legitimate (a provider
- * outage is the usual cause) and must not be throttled by the cooldown the
- * failed run started, nor collide with the body Hermes holds under its key.
+ * The run for this very head that ended without a review: `failed`,
+ * `cancelled` or `interrupted`. Such a run blocks nothing — it posted no
+ * review, so a new request for the head is legitimate (a provider outage is the
+ * usual cause) and must not be throttled by the cooldown the failed run
+ * started, nor collide with the body Hermes holds under its key.
+ *
+ * Two sources, like `findLiveRun`/`findLiveMarkerRun`: the run this Mullion
+ * tracks, then the run behind the head's newest ledger marker (a run the
+ * repository's workflow dispatched, an adopted run, or a record lost in a
+ * restart), whose status is read from Hermes. `staleCheckRunId` is the failed
+ * run's still-open marker, closed once the new run has its own.
  *
  * Runs after `findLiveRun`, which has just refreshed the record's status. A
  * `completed` run is not here: it may have landed a review, and the landed
  * check (the empty range) and the replay chain already decide that case.
  */
-function failedRunForHead(target: RelayTarget): string | null {
+async function failedRunForHead(
+  app: FastifyInstance,
+  target: RelayTarget,
+  root: string,
+  key: string,
+): Promise<{ runId: string; staleCheckRunId?: number } | null> {
   if (target.kind !== "pull_request" || !target.headSha) return null;
   const record = getRunForTarget(target.kind, target.owner, target.repo, target.number);
-  if (!record || record.adopted || record.headSha.toLowerCase() !== target.headSha.toLowerCase()) {
+  if (
+    record &&
+    !record.adopted &&
+    record.headSha.toLowerCase() === target.headSha.toLowerCase() &&
+    isFailedWithoutReview(record.lastRunStatus)
+  ) {
+    return { runId: record.runId, staleCheckRunId: record.markerCheckRunId };
+  }
+  if (!target.githubToken) return null;
+  const marker = await findHeadMarkerRun(app, {
+    owner: target.owner,
+    repo: target.repo,
+    headSha: target.headSha,
+    readToken: target.githubToken,
+  });
+  if (!marker) return null;
+  try {
+    const { status } = await getRun({ root, key }, marker.runId);
+    if (!isFailedWithoutReview(status)) return null;
+    return { runId: marker.runId, staleCheckRunId: marker.open ? marker.checkRunId : undefined };
+  } catch {
     return null;
   }
-  const status = record.lastRunStatus;
-  return status === "failed" || status === "cancelled" || status === "interrupted"
-    ? record.runId
-    : null;
 }
 
 /** What a dispatched relay run returns. */
@@ -387,7 +419,8 @@ export async function requestRelay(
 
   const cooldownKey = cooldownKeyFor(target);
   sweepCooldown(Date.now(), cooldownMinutes * 60_000);
-  const failedRunId = failedRunForHead(target);
+  const failed = await failedRunForHead(app, target, root, key);
+  const failedRunId = failed?.runId;
   const last = lastRequested.get(cooldownKey);
   // A failed run is not a review: the cooldown it started does not apply.
   if (last !== undefined && !failedRunId) {
@@ -668,6 +701,21 @@ export async function requestRelay(
       marker,
       hermesSessionId: sessionId,
     });
+    // The failed run's marker would stay pending until the sweep closes it:
+    // close it now that the new run has its own.
+    if (failed?.staleCheckRunId !== undefined && target.markerWriteToken && !run.replayed) {
+      try {
+        await completeReviewMarkerCheckRun(
+          target.markerWriteToken,
+          owner,
+          repo,
+          failed.staleCheckRunId,
+          "failure",
+        );
+      } catch (err) {
+        app.log.warn({ err, owner, repo }, "could not close the failed run's marker");
+      }
+    }
     return {
       runId: run.runId,
       status: run.status,
