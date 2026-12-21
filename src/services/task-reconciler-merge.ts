@@ -257,6 +257,8 @@ async function attemptMerge(
         // attempting the merge in this same pass — checks must re-run
         // against the new head first. Can ping-pong if main moves faster
         // than CI resolves; the backoff above bounds how often this repeats.
+        // NOTE: GitHub's update-branch MERGES the base into the PR branch. This
+        // dormant strict-protection path is the one remaining merge (follow-up issue).
         await updatePullRequestBranch(
           token,
           repoRef.owner,

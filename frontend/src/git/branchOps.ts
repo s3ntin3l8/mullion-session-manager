@@ -30,7 +30,12 @@ export async function runBranchOp(
   if (!result.ok) {
     return {
       ok: false,
-      message: branchOpReasonMessage(result.reason, result.detail, result.conflicts),
+      message: branchOpReasonMessage(
+        result.reason,
+        result.detail,
+        result.conflicts,
+        result.generated,
+      ),
       reason: result.reason,
     };
   }

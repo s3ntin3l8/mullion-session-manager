@@ -157,6 +157,9 @@ export interface GitBranchOpResult {
   detail?: string;
   /** `conflicts` only: the files the aborted rebase stopped on. */
   conflicts?: string[];
+  /** `conflicts` only: the conflicted files that are generated output (a head
+   * containing "Code generated") — resolve the source and regenerate. */
+  generated?: string[];
 }
 
 // ---------------------------------------------------------------------------

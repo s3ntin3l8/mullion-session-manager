@@ -81,7 +81,7 @@ describe("branchOpReasonMessage copy", () => {
     "operation-in-progress": /stopped mid-way/i,
     "no-base": /Nothing to rebase onto/i,
     "already-up-to-date": /Already up to date/i,
-    conflicts: /conflicts — aborted/i,
+    conflicts: /conflicts — rebase aborted/i,
     failed: /operation failed/i,
     "no-upstream": /No upstream tracking branch/i,
     "not-fast-forward": /cannot fast-forward/i,
@@ -105,7 +105,13 @@ describe("branchOpReasonMessage copy", () => {
   it("names the conflicting files, capped, and the rebase target", () => {
     const files = ["a", "b", "c", "d", "e", "f", "g"];
     expect(branchOpReasonMessage("conflicts", "origin/main", files)).toBe(
-      "Rebase onto origin/main conflicts in a, b, c, d, e and 2 more — aborted, nothing changed.",
+      "Rebase onto origin/main conflicts in a, b, c, d, e and 2 more — rebase aborted.",
+    );
+  });
+
+  it("tells the user to regenerate a conflicted generated file", () => {
+    expect(branchOpReasonMessage("conflicts", "origin/main", ["q.sql.go"], ["q.sql.go"])).toBe(
+      "Rebase onto origin/main conflicts in q.sql.go — rebase aborted. Generated, do not hand-merge: q.sql.go — resolve the source and regenerate.",
     );
   });
 

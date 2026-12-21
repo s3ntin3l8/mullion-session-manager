@@ -462,7 +462,7 @@ describe("Branches", () => {
       within(rowOf("main")).getByRole("button", { name: /click again to confirm/ }),
     );
     expect(
-      await screen.findByText(/onto origin\/main conflicts in src\/a\.ts — aborted/),
+      await screen.findByText(/onto origin\/main conflicts in src\/a\.ts — rebase aborted/),
     ).toBeInTheDocument();
     expect(m.rebaseProjectGitBranch).toHaveBeenCalledWith(1);
   });

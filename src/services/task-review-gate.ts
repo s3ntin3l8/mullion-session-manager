@@ -292,7 +292,7 @@ function isParkedForHuman(task: typeof tasks.$inferSelect): boolean {
 }
 
 /**
- * Sends a conflicting PR back to its worker with a prompt to merge the base and
+ * Sends a conflicting PR back to its worker with a prompt to rebase onto the base and
  * resolve the conflicts (the `conflict` auto-return: spends no review round,
  * is not an inconclusive re-arm). Done at most once in a row: a worker that was
  * already sent back for a conflict and left it conflicting (or lost the race to

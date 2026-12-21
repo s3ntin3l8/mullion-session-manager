@@ -29,7 +29,7 @@ import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { REVIEW_POST_FAILED_MARKER } from "./task-merge-human.js";
-import { buildRebasePrompt, taskCommitTitlePath } from "./task-prompt.js";
+import { buildRebasePrompt, taskCommitTitlePath, type RebaseConflictInfo } from "./task-prompt.js";
 import {
   MAX_RAPID_REBASE_ABORTS,
   MAX_REBASE_OUTRUNS,
@@ -465,7 +465,7 @@ export async function attemptAutoRebase(
   baseRef: string,
   // The caller already judged the previous attempt this tick (settleRapidRebaseExit),
   // so judging it again would cost a second liveStatus call.
-  opts: { alreadySettled?: boolean } = {},
+  opts: { alreadySettled?: boolean; conflicts?: RebaseConflictInfo } = {},
 ): Promise<RebaseOutcome> {
   if (!project.autoApprove) {
     recordMergeError(app, task.id, "Conflicts with main — needs manual resolution");
@@ -738,6 +738,7 @@ export async function attemptAutoRebase(
     budgetMinutes: taskMasterConfig.budgetMinutes,
     commitTitlePath,
     baseRef,
+    conflicts: opts.conflicts,
     agentCommand: task.agentCommand,
     delegation: resolveWorkerDelegation(app, task.agentCommand, task),
   });

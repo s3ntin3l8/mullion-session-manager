@@ -213,8 +213,17 @@ does is skip the _warning_, not the _action_.
   - the branch moved to another checkout between the session check and the
     update (`failed`, try again), or another git operation holds the clone
     (`busy`).
-- **Checkout, create and rebase refusals** (#1672). None of these has a
-  `force`: each refuses, and leaves the checkout exactly as it was, when
+- **Rebase and the remote head.** A rebase of a branch whose `origin/<branch>`
+  has commits the checkout lacks first replays the local commits onto that
+  head, then onto the target, never merging. A result without
+  `already-up-to-date` can therefore mean the branch moved onto the remote head
+  only. If the second step then conflicts, that conflict is aborted but the
+  first step is kept, so the branch is not exactly as it was. A conflict lists
+  its `conflicts`, and `generated` names those whose header says "Code
+  generated": resolve the source and regenerate, never hand-merge.
+- **Checkout, create and rebase refusals** (#1672). None of these guards has a
+  `force`: each refuses, and leaves the checkout exactly as it was (a rebase
+  that conflicts is the one exception: see "Rebase and the remote head"), when
   - the tree has uncommitted changes, untracked files included
     (`dirty-tree`), or a merge/rebase/cherry-pick is stopped mid-way
     (`operation-in-progress`) — a branch create without "Switch to it" is
