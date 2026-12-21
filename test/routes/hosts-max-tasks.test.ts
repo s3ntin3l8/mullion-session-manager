@@ -49,7 +49,7 @@ describe("PATCH /api/hosts/:id maxConcurrentTasks (#4016)", () => {
   it("refuses 0, negative and non-integer values", async () => {
     const app = await buildApp();
     const { id } = (await seedHostResponse(app, { name: "strict", token: "t" })).json();
-    for (const bad of [0, -1, 1.5, "two", []]) {
+    for (const bad of [0, -1, 1.5, "two", "2", true, false, []]) {
       const res = await patch(app, id, { maxConcurrentTasks: bad });
       expect(res.statusCode).toBe(400);
     }

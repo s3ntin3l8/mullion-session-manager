@@ -207,10 +207,10 @@ export async function dispatchQueuedRetry(
     requirement,
     requiredAgent,
     originalHostId,
-    // Issue #4016 — a replacement host is NOT screened for a free worker
-    // slot: the reservation below is the authority, and a full host holds the
-    // retry there (as a capacity wait) rather than ending it.
-    launchNeeds: { ...TASK_LAUNCH_NEEDS, respectTaskSlots: false },
+    // Issue #4016 — a replacement host with a free worker slot is preferred;
+    // when every one is full, decideRetryHost falls back to a full one and the
+    // reservation below holds the retry there as a capacity wait.
+    launchNeeds: TASK_LAUNCH_NEEDS,
   });
 
   if (decision.kind === "wait") {

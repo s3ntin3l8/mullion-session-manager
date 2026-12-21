@@ -599,7 +599,7 @@ export function mergeProjects(
             // own either.
             supersededAt: now,
             failureReason: clash.failureReason ?? replacedByMergeReason(t.id, from),
-            ...(clash.status !== "done" ? { status: "failed" as const } : {}),
+            ...(clash.status !== "done" ? { status: "failed" as const, workerHostId: null } : {}),
           })
           .where(eq(tasks.id, clash.id))
           .run();

@@ -104,8 +104,9 @@ const updateHostSchema = {
       // primary, and it is `local`.
       role: { type: "string", enum: [...HOST_EDITABLE_ROLES] },
       // Issue #4016 — a per-host cap on Task Master workers (>= 1), or null
-      // for "no limit". Not coerced: "2" and 1.5 are refused with a 400.
-      maxConcurrentTasks: { type: ["integer", "null"], minimum: 1 },
+      // for "no limit". Declared untyped on purpose: Fastify's ajv coerces
+      // typed scalars ("2" -> 2, true -> 1), so the handler checks the raw value.
+      maxConcurrentTasks: {},
     },
   },
 };
@@ -307,6 +308,14 @@ export async function hostsRoute(app: FastifyInstance) {
       const { id } = request.params;
       if (request.body.token !== undefined) {
         return reply.badRequest(PER_HOST_TOKEN_REMOVED);
+      }
+      const cap: unknown = request.body.maxConcurrentTasks;
+      if (
+        cap !== undefined &&
+        cap !== null &&
+        !(typeof cap === "number" && Number.isInteger(cap) && cap >= 1)
+      ) {
+        return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
       }
       // Issue #3619 — drop the removed address; with nothing left to set the
       // update would otherwise fail inside drizzle (`No values to set`, a 500).

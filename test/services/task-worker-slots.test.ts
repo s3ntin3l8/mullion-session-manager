@@ -189,7 +189,7 @@ describe("per-host task worker cap (#4016)", () => {
     expect(row(app, second).dispatchHeld).toBe(true);
 
     // The running task leaves in_progress: the slot frees, the next sweep starts the waiter.
-    app.db.update(tasks).set({ status: "review" }).where(eq(tasks.id, first)).run();
+    app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, first)).run();
     recordTaskTransition(app, {
       taskId: first,
       projectId: project.id,
