@@ -15,8 +15,10 @@
 // edit unchallenged. So anything this module cannot positively verify as free
 // of workflow changes is `unverified` and waits, rather than reading as clear.
 import type { FastifyInstance } from "fastify";
-import { eq } from "drizzle-orm";
-import { tasks } from "../db/schema.js";
+import { eq, isNotNull, and } from "drizzle-orm";
+import { projects, tasks } from "../db/schema.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { createRetryBackoff } from "./task-retry-backoff.js";
 import {
   getDiffStats,
   getDefaultBaseRef,
@@ -25,6 +27,7 @@ import {
   getUpstreamWorkflowFiles,
 } from "./git-diff.js";
 import {
+  listWorkflowFilesDifferingFromBase,
   workflowChangeStillMatches,
   workflowDiffAt,
   type WorkflowDiff,
@@ -111,6 +114,17 @@ async function listWorkflowFiles(
     if (base === null) return "no-base";
     const stats = await getDiffStats(cwd, base, { fresh: true });
     if (!stats?.workflowFiles) return "host";
+    // Filter out workflow files whose content at HEAD is already identical to
+    // the freshly fetched default branch tip (e.g. cherry-picked or merged
+    // independently). Skip when fetch failed so a stale cached ref can only
+    // preserve a hold, never clear one.
+    let workflowFiles = stats.workflowFiles;
+    if (fetched && workflowFiles.length > 0) {
+      const differing = await listWorkflowFilesDifferingFromBase(cwd, base, "HEAD");
+      if (differing === null) return "host";
+      const differingSet = new Set(differing);
+      workflowFiles = workflowFiles.filter((f) => differingSet.has(f));
+    }
     // A failed fetch leaves today's behaviour: the cached ref is not trusted
     // to say the default branch changed workflows, so no rebase is proposed.
     // GitHub's refusal is the new-branch check: a branch already on origin is
@@ -118,12 +132,12 @@ async function listWorkflowFiles(
     // An unanswerable branch check (`null`) proposes nothing, like a failed fetch.
     const upstream =
       fetched &&
-      stats.workflowFiles.length === 0 &&
+      workflowFiles.length === 0 &&
       (!branch || (await branchExistsOnOrigin(cwd, branch)) === false)
         ? await getUpstreamWorkflowFiles(cwd, base)
         : null;
     return {
-      files: stats.workflowFiles,
+      files: workflowFiles,
       upstream: upstream === null ? null : { base, files: upstream },
     };
   }
@@ -158,6 +172,17 @@ async function listWorkflowFiles(
       return baseResolved === false ? "no-base" : "host";
     }
     if (!stats?.workflowFiles) return "host";
+    // Older host agents return an unfiltered merge-base workflow list that may
+    // include files already identical on the default branch. Only trust a
+    // non-empty list when the agent advertises `workflowFilesAgainstBase` (or
+    // when fetch failed, where the pre-filter list is intentionally kept).
+    if (
+      res.fetched !== false &&
+      stats.workflowFiles.length > 0 &&
+      res.workflowFilesAgainstBase !== true
+    ) {
+      return "host";
+    }
     // An agent that predates `branch` never answers `branchOnOrigin`: with a
     // branch to check, only an explicit `false` lets its delta count.
     const upstream =
@@ -345,11 +370,14 @@ export async function approveWorkflowChange(
   }
   if (gate.kind === "approved") {
     clearWorkflowHold(app, task);
+    if (gate.sha !== expectedSha) {
+      return { ok: false, reason: "stale", change: { sha: gate.sha, files: [] } };
+    }
     return { ok: true, sha: gate.sha };
   }
   const { change } = gate;
   if (change.sha === "") return { ok: false, reason: "unreadable", change };
-  if (change.sha !== expectedSha) {
+  if (change.sha !== expectedSha || (held.sha !== "" && held.sha !== change.sha)) {
     // Deliberately not announced: this is the operator's own approval click
     // finding the branch moved, so they are already looking at it (the push
     // path, task-promote.ts's holdWorkflowChange, announces a new hold).
@@ -362,4 +390,67 @@ export async function approveWorkflowChange(
     .where(eq(tasks.id, task.id))
     .run();
   return { ok: true, sha: change.sha };
+}
+
+const MAX_HELD_WORKFLOW_CHECKS_PER_SWEEP = 20;
+const SAME_HEAD_RECHECK_TTL_MS = 60_000;
+const heldWorkflowRecheckBackoff = createRetryBackoff<number>({
+  ttlMs: SAME_HEAD_RECHECK_TTL_MS,
+  maxTtlMs: SAME_HEAD_RECHECK_TTL_MS,
+  maxEntries: 500,
+});
+
+/** Re-checks held workflow approvals on every reconciler tick: whenever the
+ * branch head has moved (commit, push, rebase) it re-evaluates immediately
+ * against the freshly fetched default branch; for an unchanged head it
+ * re-checks on a flat 60 s interval in case the default branch moved. Clears
+ * the hold when the branch no longer edits `.github/workflows/` (or is already
+ * approved), updates it to the new head when it still edits workflows, and
+ * leaves it untouched when verification is `unverified`. */
+export async function reconcileHeldWorkflowChanges(app: FastifyInstance): Promise<void> {
+  const rows = app.db
+    .select({ task: tasks, project: projects })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(and(isNotNull(tasks.workflowChange), isNotNull(tasks.worktreePath)))
+    .all();
+  if (rows.length === 0) return;
+
+  const byHost = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const hostId = resolveTaskWorkerHost(app, row.task, row.project);
+    const group = byHost.get(hostId) ?? [];
+    group.push(row);
+    byHost.set(hostId, group);
+  }
+
+  const now = Date.now();
+  let checked = 0;
+  await Promise.all(
+    [...byHost.entries()].map(async ([hostId, hostRows]) => {
+      for (const { task } of hostRows) {
+        if (checked >= MAX_HELD_WORKFLOW_CHECKS_PER_SWEEP) return;
+        const held = parseWorkflowChange(task.workflowChange);
+        if (!held) {
+          clearWorkflowHold(app, task);
+          continue;
+        }
+        const headSha = task.worktreePath
+          ? await resolveHeadSha(app, task.worktreePath, hostId)
+          : null;
+        const headChanged = headSha !== null && headSha !== held.sha;
+        if (!headChanged && !heldWorkflowRecheckBackoff.shouldAttempt(task.id, now)) continue;
+        checked++;
+        heldWorkflowRecheckBackoff.record(task.id, now);
+
+        const gate = await evaluateWorkflowGate(app, task, hostId);
+        if (gate.kind === "clear" || gate.kind === "behind-workflows" || gate.kind === "approved") {
+          clearWorkflowHold(app, task);
+          heldWorkflowRecheckBackoff.clear(task.id);
+        } else if (gate.kind === "held" && gate.change.sha !== held.sha) {
+          recordWorkflowHold(app, task.id, gate.change);
+        }
+      }
+    }),
+  );
 }

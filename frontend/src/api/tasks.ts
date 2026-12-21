@@ -156,6 +156,10 @@ export const tasksApi = {
       method: "POST",
       body: JSON.stringify({ sha }),
     }),
+  dismissWorkflowChange: (id: number) =>
+    request<{ ok: true }>(`/api/tasks/${id}/dismiss-workflow-change`, {
+      method: "POST",
+    }),
 
   // reviewing -> in_progress: posts optional feedback, re-seeds a fresh
   // session in the same worktree if the worker's own session already exited.

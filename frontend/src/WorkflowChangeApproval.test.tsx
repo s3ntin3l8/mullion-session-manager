@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { WorkflowChangeApproval } from "./WorkflowChangeApproval.js";
 import { api, ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
+import { useDashboardStore } from "./store/index.js";
 
 const sha = "a".repeat(40);
 const task = {
@@ -64,5 +65,13 @@ describe("WorkflowChangeApproval diff", () => {
     render(<WorkflowChangeApproval task={task} />);
     toggle();
     expect(await screen.findByText("host unreachable")).toBeTruthy();
+  });
+
+  it("lets the operator dismiss the held workflow change", async () => {
+    const dismiss = vi.spyOn(api, "dismissWorkflowChange").mockResolvedValue({ ok: true });
+    useDashboardStore.setState({ taskMasterEnabled: true });
+    render(<WorkflowChangeApproval task={task} />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(dismiss).toHaveBeenCalledWith(7);
   });
 });

@@ -428,6 +428,122 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     expect(pushed).not.toHaveProperty("upstreamWorkflowFiles");
     // `fetch` needs a fresh AUTO read; anything else ignores it.
     expect((await get("&base=AUTO&fetch=1")).json()).not.toHaveProperty("fetched");
+    expect((await get("&base=AUTO&fetch=1")).json()).not.toHaveProperty("workflowFilesAgainstBase");
+    expect(fetched.workflowFilesAgainstBase).toBe(true);
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it("base=AUTO&fetch=1 excludes workflow files identical to the freshly fetched default branch", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-diff-filter-root-"));
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
+    const remote = path.join(repoRoot, "remote.git");
+    const seed = path.join(repoRoot, "seed");
+    const cwd = path.join(repoRoot, "real-repo");
+    fs.mkdirSync(remote);
+    run(remote, "init", "--bare", "-b", "main");
+    fs.mkdirSync(seed);
+    run(seed, "init", "-b", "main");
+    fs.writeFileSync(path.join(seed, "a.txt"), "one\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "initial", "--no-verify");
+    run(seed, "remote", "add", "origin", remote);
+    run(seed, "push", "origin", "main");
+    run(repoRoot, "clone", remote, cwd);
+    run(cwd, "checkout", "-b", "mullion/task-1");
+    fs.mkdirSync(path.join(cwd, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".github", "workflows", "ci.yml"), "# same\n");
+    run(cwd, "add", "-A");
+    const branchSha = (() => {
+      run(cwd, "commit", "-m", "branch: same workflow", "--no-verify");
+      return run(cwd, "rev-parse", "HEAD");
+    })();
+
+    // Main independently carries the exact same workflow file content.
+    fs.mkdirSync(path.join(seed, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(seed, ".github", "workflows", "ci.yml"), "# same\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "main: same workflow", "--no-verify");
+    const mainSha = run(seed, "rev-parse", "HEAD");
+    expect(mainSha).not.toBe(branchSha);
+    run(seed, "push", "origin", "main");
+
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = repoRoot;
+    const app = await buildApp();
+    const get = (qs: string) =>
+      app.inject({
+        method: "GET",
+        url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}${qs}`,
+        headers: agentAuth(app),
+      });
+
+    const body = (await get("&base=AUTO&fresh=1&fetch=1")).json();
+    expect(body).toMatchObject({
+      fetched: true,
+      strictHistory: true,
+      workflowFilesAgainstBase: true,
+      stats: { workflowFiles: [] },
+    });
+
+    process.env.PROJECTS_ROOTS = previousRoots;
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it("base=AUTO&fetch=1 keeps the unfiltered workflowFiles list when fetch fails", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "internal-git-diff-fetch-fail-root-"));
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString().trim();
+    const remote = path.join(repoRoot, "remote.git");
+    const seed = path.join(repoRoot, "seed");
+    const cwd = path.join(repoRoot, "real-repo");
+    fs.mkdirSync(remote);
+    run(remote, "init", "--bare", "-b", "main");
+    fs.mkdirSync(seed);
+    run(seed, "init", "-b", "main");
+    fs.writeFileSync(path.join(seed, "a.txt"), "one\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "initial", "--no-verify");
+    run(seed, "remote", "add", "origin", remote);
+    run(seed, "push", "origin", "main");
+    run(repoRoot, "clone", remote, cwd);
+    run(cwd, "checkout", "-b", "mullion/task-1");
+    fs.mkdirSync(path.join(cwd, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, ".github", "workflows", "ci.yml"), "# same\n");
+    run(cwd, "add", "-A");
+    run(cwd, "commit", "-m", "branch: same workflow", "--no-verify");
+
+    // Seed caches the identical workflow on origin/main, then origin disappears
+    // so fetch fails and the cached ref must not be allowed to clear the hold.
+    fs.mkdirSync(path.join(seed, ".github", "workflows"), { recursive: true });
+    fs.writeFileSync(path.join(seed, ".github", "workflows", "ci.yml"), "# same\n");
+    run(seed, "add", "-A");
+    run(seed, "commit", "-m", "main: same workflow", "--no-verify");
+    run(seed, "push", "origin", "main");
+    run(cwd, "fetch", "origin");
+    fs.rmSync(remote, { recursive: true, force: true });
+
+    const previousRoots = process.env.PROJECTS_ROOTS;
+    process.env.PROJECTS_ROOTS = repoRoot;
+    const app = await buildApp();
+    const res = await app.inject({
+      method: "GET",
+      url: `/internal/git-diff?cwd=${encodeURIComponent(cwd)}&base=AUTO&fresh=1&fetch=1`,
+      headers: agentAuth(app),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      fetched: false,
+      baseResolved: true,
+      strictHistory: true,
+      stats: { workflowFiles: [".github/workflows/ci.yml"] },
+    });
 
     process.env.PROJECTS_ROOTS = previousRoots;
     fs.rmSync(repoRoot, { recursive: true, force: true });

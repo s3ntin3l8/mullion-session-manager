@@ -110,6 +110,41 @@ export async function workflowChangeStillMatches(
 }
 
 /**
+ * Workflow files that differ between `base` and `headRev` (two-dot diff,
+ * comparing the actual trees rather than the merge-base). Returns null on any
+ * git failure so callers fail closed instead of treating unreadable as empty.
+ */
+export async function listWorkflowFilesDifferingFromBase(
+  cwd: string,
+  base: string,
+  headRev: string,
+): Promise<string[] | null> {
+  const diffVsBase = await runGit({
+    cwd,
+    args: [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--no-renames",
+      "-O/dev/null",
+      "--name-only",
+      "-z",
+      base,
+      headRev,
+      "--",
+      WORKFLOW_DIR,
+    ],
+    globalArgs: GIT_STRICT_HISTORY,
+    extraEnv: GIT_STRICT_HISTORY_ENV,
+    capture: "stdout",
+    timeoutMs: STRICT_GIT_TIMEOUT_MS,
+  });
+  if (diffVsBase.code !== 0 || diffVsBase.timedOut || diffVsBase.spawnError) return null;
+  return diffVsBase.stdout.split("\0").filter(Boolean);
+}
+
+/**
  * The branch's `.github/workflows` patch against the default base at `headSha`
  * (the commit an approval is bound to, never whatever HEAD is by now). `""`
  * when that commit differs from its merge-base in no workflow file; null when
@@ -121,9 +156,27 @@ export async function workflowChangeStillMatches(
  * external or textconv drivers, and every file is shown as text.
  */
 export async function workflowDiffAt(cwd: string, headSha: string): Promise<WorkflowDiff | null> {
-  await fetchOriginForGate(cwd);
-  const base = getDefaultBaseRef(cwd, { fresh: true });
-  if (base === null) return null;
+  const fetched = await fetchOriginForGate(cwd);
+  if (!fetched) return null;
+  const baseRef = getDefaultBaseRef(cwd, { fresh: true });
+  if (baseRef === null) return null;
+  // Resolve the base once so both git calls below compare against the exact
+  // same commit object.
+  const base = (
+    await gitStrict(cwd, ["rev-parse", "--verify", "-q", `${baseRef}^{commit}`])
+  )?.trim();
+  if (!base) return null;
+  // Exclude workflow files whose content at `headSha` is already identical to
+  // the freshly fetched default branch: if main already carries the same edit
+  // (e.g. cherry-picked or merged independently), it must not appear in the
+  // held patch even though the merge-base predates it. This exclusion is
+  // intentionally file-granular: if base also edited a different line in the
+  // same file, the file remains in the merge-base patch so nothing is hidden.
+  const differingFiles = await listWorkflowFilesDifferingFromBase(cwd, base, headSha);
+  if (differingFiles === null) return null;
+  if (differingFiles.length === 0) {
+    return { patch: "", truncated: false };
+  }
   const out = await runGit({
     cwd,
     args: [
@@ -142,7 +195,7 @@ export async function workflowDiffAt(cwd: string, headSha: string): Promise<Work
       "--dst-prefix=b/",
       `${base}...${headSha}`,
       "--",
-      WORKFLOW_DIR,
+      ...differingFiles,
     ],
     globalArgs: GIT_STRICT_HISTORY,
     extraEnv: GIT_STRICT_HISTORY_ENV,

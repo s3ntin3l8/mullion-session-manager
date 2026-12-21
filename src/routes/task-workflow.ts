@@ -3,6 +3,7 @@
 import type { FastifyInstance } from "fastify";
 import {
   approveWorkflowChange,
+  clearWorkflowHold,
   parseWorkflowChange,
   readWorkflowDiff,
 } from "../services/task-workflow-gate.js";
@@ -91,6 +92,30 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       resetAutoApproveBackoff(taskId);
       resetDraftPrRetryBackoff(taskId);
       return { ok: true, sha: result.sha };
+    },
+  );
+
+  // Explicit operator dismissal of a held workflow-change card: clears
+  // `tasks.workflowChange` without approving the commit or minting any
+  // elevated token.
+  app.post<{ Params: { id: string } }>(
+    "/api/tasks/:id/dismiss-workflow-change",
+    async (request, reply) => {
+      if (!resolveTaskMasterConfig(app).enabled) {
+        return reply.forbidden(
+          "Task Master is disabled (deploy-time default or a Settings → Task Master override)",
+        );
+      }
+      const taskId = Number(request.params.id);
+      if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
+      const existing = getTaskById(app, taskId);
+      if (!existing) return reply.notFound();
+      const held = parseWorkflowChange(existing.workflowChange);
+      if (!held) {
+        return reply.conflict("No workflow change is waiting for approval on this task");
+      }
+      clearWorkflowHold(app, existing);
+      return { ok: true };
     },
   );
 }

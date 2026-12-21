@@ -83,10 +83,11 @@ describe("workflow-change approval routes", () => {
         .where(eq(tasks.id, task.id))
         .run();
 
-      // A sha other than the current head is refused as stale.
+      // A sha other than the current head is refused as stale and leaves workflowApprovedSha unset.
       const stale = await post(app, task.id, { sha: SHA });
       expect(stale.statusCode).toBe(409);
       expect(stale.json()).toMatchObject({ code: "workflow-change-stale" });
+      expect((await readTaskRow(app, task.id)).workflowApprovedSha).toBeNull();
 
       const ok = await post(app, task.id, { sha: head });
       expect(ok.statusCode).toBe(200);
@@ -104,11 +105,11 @@ describe("workflow-change approval routes", () => {
     const diff = (app: TestApp, id: number, sha: string) =>
       GET(app, `/api/tasks/${id}/workflow-diff?sha=${sha}`);
 
-    function commit(wt: string, file: string, body: string): string {
+    function commit(wt: string, file: string, body: string, msg = file): string {
       fs.mkdirSync(path.dirname(path.join(wt, file)), { recursive: true });
       fs.writeFileSync(path.join(wt, file), body);
       git(wt, ["add", "-A"]);
-      git(wt, ["commit", "-m", file, "--no-verify"]);
+      git(wt, ["commit", "-m", msg, "--no-verify"]);
       return gitOutput(wt, ["rev-parse", "HEAD"]).trim();
     }
 
@@ -182,6 +183,44 @@ describe("workflow-change approval routes", () => {
       expect((await diff(app, task.id, "a".repeat(40))).statusCode).toBe(409);
       expect((await diff(app, 999999, "a".repeat(40))).statusCode).toBe(404);
       fs.rmSync(wt, { recursive: true, force: true });
+    });
+
+    it("excludes a workflow change already present on the base branch", async () => {
+      const { app, task, wt, held } = await appWithHeldTask();
+      // Main independently carries the exact same workflow file content in a distinct commit.
+      git(wt, ["checkout", "-q", "main"]);
+      const mainSha = commit(wt, FILE, "name: held\n", "main: add ci.yml");
+      expect(mainSha).not.toBe(held);
+      git(wt, ["update-ref", "refs/remotes/origin/main", mainSha]);
+      git(wt, ["checkout", "-q", "mullion/task-wf"]);
+
+      const res = await diff(app, task.id, held);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ patch: "", truncated: false });
+      fs.rmSync(wt, { recursive: true, force: true });
+    });
+  });
+
+  describe("POST /api/tasks/:id/dismiss-workflow-change", () => {
+    const dismiss = (app: TestApp, id: number) =>
+      POST(app, `/api/tasks/${id}/dismiss-workflow-change`, {});
+
+    it("clears the hold without approving the commit, and 409s when nothing is held", async () => {
+      const { app, task } = await appWithReviewingTask();
+      expect((await dismiss(app, task.id)).statusCode).toBe(409);
+
+      app.db
+        .update(tasks)
+        .set({ workflowChange: JSON.stringify({ sha: "b".repeat(40), files: ["ci.yml"] }) })
+        .where(eq(tasks.id, task.id))
+        .run();
+
+      const res = await dismiss(app, task.id);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ ok: true });
+      const row = await readTaskRow(app, task.id);
+      expect(row.workflowChange).toBeNull();
+      expect(row.workflowApprovedSha).toBeNull();
     });
   });
 });
