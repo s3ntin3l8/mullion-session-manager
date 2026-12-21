@@ -82,9 +82,32 @@
   position: absolute;
   z-index: 5;
 }
+/* Reserve the setup badge's exact footprint and label text inside
+   .pane-tab-leading (for aria-labelledby and flex shrinking) while the
+   interactive SetupBadge button is portaled out of dockview's role="tab" /
+   role="tablist" into .dv-tabs-and-actions-container. */
+.pane-tab-leading .pane-tab-setup-slot {
+  color: transparent;
+  border-color: transparent;
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.pane-tab-setup-portal {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+}
+.pane-tab-setup-portal .setup-badge {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Anchor the portaled tab actions without creating a stacking context (same
    rationale as the attention-ring rule below). */
-.cmux-root .dv-tabs-and-actions-container:has(.pane-tab-actions-portal) {
+.cmux-root .dv-tabs-and-actions-container:has(.pane-tab-actions-portal, .pane-tab-setup-portal) {
   position: relative;
 }
 /* #3122 — "added here while you were away": a pane a fold or phone open

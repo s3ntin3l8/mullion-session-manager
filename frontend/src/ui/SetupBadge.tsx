@@ -15,6 +15,10 @@ const LABELS: Record<SetupStatus, string> = {
   timeout: "setup timed out",
 };
 
+export function SetupBadgeLabel({ status }: { status: SetupStatus }) {
+  return LABELS[status];
+}
+
 export function SetupBadge({
   sessionId,
   status,
