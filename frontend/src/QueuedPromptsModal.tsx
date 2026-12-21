@@ -45,6 +45,7 @@ export function QueuedPromptsModal({
   const mutationSeqRef = useRef(0);
   const hasMutatedRef = useRef(false);
   const deletedIdsRef = useRef<Set<string>>(new Set());
+  const updatedRowsRef = useRef<Map<string, QueuedPrompt>>(new Map());
   const [messages, setMessages] = useState<QueuedPrompt[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
@@ -94,10 +95,13 @@ export function QueuedPromptsModal({
       .then(({ messages: list }) => {
         if (cancelled) return;
         // If a mutation settled while this initial GET was in flight, filter
-        // out locally deleted ids and merge server rows with any locally
-        // added items rather than clobbering them or resurrecting deletes.
+        // out locally deleted ids, keep locally edited rows, and merge server
+        // rows with any locally added items rather than clobbering them or
+        // resurrecting deletes.
         if (seq !== mutationSeqRef.current) {
-          const filtered = list.filter((m) => !deletedIdsRef.current.has(m.id));
+          const filtered = list
+            .filter((m) => !deletedIdsRef.current.has(m.id))
+            .map((m) => updatedRowsRef.current.get(m.id) ?? m);
           setMessages((prev) => {
             const seen = new Set(filtered.map((m) => m.id));
             return [...filtered, ...prev.filter((m) => !seen.has(m.id))];
@@ -187,6 +191,7 @@ export function QueuedPromptsModal({
       const updated = await api.updateQueuedPrompt(session.id, item.id, editDraft);
       mutationSeqRef.current += 1;
       hasMutatedRef.current = true;
+      updatedRowsRef.current.set(updated.id, updated);
       focusAfterActionRef.current = { kind: "edit-btn", id: updated.id };
       setEditingId(null);
       setEditDraft("");
@@ -209,6 +214,7 @@ export function QueuedPromptsModal({
       mutationSeqRef.current += 1;
       hasMutatedRef.current = true;
       deletedIdsRef.current.add(item.id);
+      updatedRowsRef.current.delete(item.id);
       focusAfterActionRef.current = { kind: "composer" };
       if (editingId === item.id) {
         setEditingId(null);
@@ -237,7 +243,7 @@ export function QueuedPromptsModal({
           ? "Sent as soon as this session is idle and ready."
           : "This session has ended — new prompts cannot be queued."
       }
-      initialFocusRef={composerRef}
+      initialFocusRef={canQueue ? composerRef : closeBtnRef}
       modalClassName="queue-prompt-modal"
       footer={
         <>

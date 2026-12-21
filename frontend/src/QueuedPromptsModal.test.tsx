@@ -219,6 +219,58 @@ describe("QueuedPromptsModal", () => {
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
   });
 
+  it("does not overwrite a prompt edited while the initial list fetch is still in flight", async () => {
+    const user = userEvent.setup();
+    let resolveList!: (val: { messages: QueuedPrompt[] }) => void;
+    vi.mocked(api.listQueuedPrompts).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    const created = makePrompt({ id: "new", text: "New item" });
+    const updated = makePrompt({ id: "new", text: "Edited text" });
+    vi.mocked(api.queuePrompt).mockResolvedValueOnce(created);
+    vi.mocked(api.updateQueuedPrompt).mockResolvedValueOnce(updated);
+
+    render(<QueuedPromptsModal session={BASE_SESSION} onClose={vi.fn()} />);
+
+    const composer = screen.getByPlaceholderText("Write a follow-up prompt…");
+    await user.type(composer, "New item");
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(await screen.findByText("New item")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit prompt" }));
+    const editBox = screen.getByRole("textbox", { name: "Edit queued prompt" });
+    await user.clear(editBox);
+    await user.type(editBox, "Edited text");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Edited text")).toBeInTheDocument();
+
+    // Simulate the initial GET returning a snapshot taken between POST and PATCH.
+    resolveList({ messages: [makePrompt({ id: "old", text: "Old item" }), created] });
+    expect(await screen.findByText("Old item")).toBeInTheDocument();
+    expect(screen.getByText("Edited text")).toBeInTheDocument();
+    expect(screen.queryByText("New item")).not.toBeInTheDocument();
+    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
+  });
+
+  it("focuses Close when opening the modal on an ended session", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    vi.mocked(api.listQueuedPrompts).mockResolvedValue({
+      messages: [makePrompt({ id: "m1", text: "Leftover prompt" })],
+    });
+
+    render(
+      <QueuedPromptsModal session={{ ...BASE_SESSION, status: "killed" }} onClose={onClose} />,
+    );
+    await screen.findByText("Leftover prompt");
+
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("shows API errors and disables composer when session is ended", async () => {
     const user = userEvent.setup();
     vi.mocked(api.listQueuedPrompts).mockResolvedValue({ messages: [] });
