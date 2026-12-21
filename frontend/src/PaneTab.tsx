@@ -5,13 +5,14 @@ import type { TerminalPaneParams } from "./TerminalPane.js";
 import { useDashboardStore } from "./store/index.js";
 import { resolveAgentLogo } from "./cliLogos.js";
 import { formatBranchLabel } from "./paneTitle.js";
-import { BellIcon, CheckIcon, CloseIcon, HostsIcon } from "./ui/icons.js";
+import { BellIcon, CheckIcon, CloseIcon, HostsIcon, MessageIcon } from "./ui/icons.js";
 import { unreadEventSummary } from "./eventDescriptions.js";
 import { formatStatusLabel, STATUS_PRESENTATION } from "./sessionStatus.js";
 import { LOCAL_HOST_ID } from "../../src/shared/constants.js";
 import { describeHostBadge, projectSpansHosts, selectRemoteHost } from "./lib/hostBadge.js";
 import { HostStatusLabel } from "./HostStatusLabel.js";
 import { PaneActionsMenu } from "./PaneActionsMenu.js";
+import { useQueuedPromptCount } from "./lib/queuedPromptCounts.js";
 import { panelSessionId } from "./panelUtils.js";
 import { describeError } from "./lib/describeError.js";
 import { sameCwd } from "./lib/sameCwd.js";
@@ -115,6 +116,8 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     dismissedEventKeys,
   );
   const unreadCount = muted ? 0 : rawUnreadCount;
+  const canQueuePrompts = Boolean(session && session.hookEmits.length > 0);
+  const queuedCount = useQueuedPromptCount(sessionId, canQueuePrompts);
 
   // #98 item 1 — tab-group underline accent. dockview 7.0.2's own
   // `tabGroupAccent`/`--dv-tab-group-color` (what the issue's proposed code
@@ -528,6 +531,15 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
                 modifier (terminal.css) shrink the pill to a bare dot around
                 the icon — the tooltip above still carries the actual count. */}
             {!tight && unreadCount}
+          </span>
+        )}
+        {queuedCount > 0 && (
+          <span
+            className={`pane-tab-unread-badge pane-tab-queue-badge${tight ? " compact" : ""}`}
+            title={`${queuedCount} queued prompt${queuedCount === 1 ? "" : "s"}`}
+          >
+            <MessageIcon size={9} />
+            {!tight && queuedCount}
           </span>
         )}
         {/* #3122 — the dot above says "new" to the eye; this says it to a

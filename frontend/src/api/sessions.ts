@@ -36,6 +36,24 @@ export interface SubagentTranscriptPage {
   file: string;
 }
 
+// Issue #3979 — rows from GET/POST/PATCH/DELETE /api/sessions/:id/queued-prompts (#3978).
+export type QueuedPromptStatus =
+  "queued" | "delivering" | "delivered" | "expired" | "refused" | "cancelled";
+
+export type QueuedPromptSource = "agent" | "human" | "system";
+
+export interface QueuedPrompt {
+  id: string;
+  source: QueuedPromptSource;
+  text: string;
+  status: QueuedPromptStatus;
+  reason?: string;
+  createdAt: number;
+  expiresAt: number;
+  notBefore?: number;
+  finishedAt?: number;
+}
+
 export const sessionsApi = {
   // `status` (perf audit finding A6) lets a caller ask for only e.g. "active"
   // sessions instead of always getting the full list — prod's own
@@ -150,6 +168,27 @@ export const sessionsApi = {
     request<SubagentTranscriptPage>(
       `/api/sessions/${id}/subagents/${encodeURIComponent(agentId)}/transcript?afterSeq=${afterSeq}&limit=${limit}`,
     ),
+
+  // Issue #3979 — queued follow-up prompts (#3978).
+  listQueuedPrompts: (id: number) =>
+    request<{ messages: QueuedPrompt[] }>(`/api/sessions/${id}/queued-prompts`),
+
+  queuePrompt: (id: number, text: string, ttlSeconds?: number) =>
+    request<QueuedPrompt>(`/api/sessions/${id}/queued-prompts`, {
+      method: "POST",
+      body: JSON.stringify(ttlSeconds !== undefined ? { text, ttlSeconds } : { text }),
+    }),
+
+  updateQueuedPrompt: (id: number, messageId: string, text: string) =>
+    request<QueuedPrompt>(`/api/sessions/${id}/queued-prompts/${encodeURIComponent(messageId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
+
+  deleteQueuedPrompt: (id: number, messageId: string) =>
+    request<void>(`/api/sessions/${id}/queued-prompts/${encodeURIComponent(messageId)}`, {
+      method: "DELETE",
+    }),
 
   renameSession: (id: number, name: string) =>
     request<Session>(`/api/sessions/${id}`, {

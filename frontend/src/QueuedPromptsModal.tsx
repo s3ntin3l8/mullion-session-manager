@@ -1,0 +1,360 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api/index.js";
+import type { QueuedPrompt, Session } from "./api/index.js";
+import { describeError } from "./lib/describeError.js";
+import { countWaitingPrompts, setQueuedPromptCount } from "./lib/queuedPromptCounts.js";
+import { formatDeadlineTime } from "./relativeTime.js";
+import { Modal } from "./ui/Modal.js";
+import { ClockIcon, MessageIcon, RenameIcon, TrashIcon, WarningTriangleIcon } from "./ui/icons.js";
+
+function isWaiting(status: QueuedPrompt["status"]): boolean {
+  return status === "queued" || status === "delivering";
+}
+
+function statusLabel(status: QueuedPrompt["status"]): string {
+  switch (status) {
+    case "queued":
+      return "Queued";
+    case "delivering":
+      return "Delivering";
+    case "delivered":
+      return "Delivered";
+    case "expired":
+      return "Expired";
+    case "refused":
+      return "Refused";
+    case "cancelled":
+      return "Cancelled";
+  }
+}
+
+export function QueuedPromptsModal({
+  session,
+  onClose,
+}: {
+  session: Session;
+  onClose: () => void;
+}) {
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+  const [messages, setMessages] = useState<QueuedPrompt[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  const canQueue = session.status === "active";
+
+  const applyMessages = useCallback(
+    (next: QueuedPrompt[]) => {
+      setMessages(next);
+      setNow(Date.now());
+      setQueuedPromptCount(session.id, countWaitingPrompts(next));
+    },
+    [session.id],
+  );
+
+  const reload = useCallback(() => {
+    void api
+      .listQueuedPrompts(session.id)
+      .then(({ messages: list }) => {
+        applyMessages(list);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(describeError(err));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+  }, [session.id, applyMessages]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listQueuedPrompts(session.id)
+      .then(({ messages: list }) => {
+        if (cancelled) return;
+        applyMessages(list);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(describeError(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.id, applyMessages]);
+
+  useEffect(() => {
+    if (editingId) {
+      editRef.current?.focus();
+    }
+  }, [editingId]);
+
+  const submitPrompt = async () => {
+    const text = draft.trim();
+    if (!text || !canQueue || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const created = await api.queuePrompt(session.id, draft);
+      setDraft("");
+      applyMessages([...messages, created]);
+      composerRef.current?.focus();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const beginEdit = (item: QueuedPrompt) => {
+    setError(null);
+    setEditingId(item.id);
+    setEditDraft(item.text);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft("");
+  };
+
+  const saveEdit = async (item: QueuedPrompt) => {
+    if (!editDraft.trim() || busyId !== null) return;
+    setBusyId(item.id);
+    setError(null);
+    try {
+      const updated = await api.updateQueuedPrompt(session.id, item.id, editDraft);
+      setEditingId(null);
+      setEditDraft("");
+      applyMessages(messages.map((m) => (m.id === updated.id ? updated : m)));
+    } catch (err) {
+      setError(describeError(err));
+      reload();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const removeItem = async (item: QueuedPrompt) => {
+    if (busyId !== null) return;
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await api.deleteQueuedPrompt(session.id, item.id);
+      if (editingId === item.id) cancelEdit();
+      applyMessages(messages.filter((m) => m.id !== item.id));
+    } catch (err) {
+      setError(describeError(err));
+      reload();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const waiting = messages.filter((m) => isWaiting(m.status));
+  const recent = messages.filter((m) => !isWaiting(m.status));
+
+  return (
+    <Modal
+      onClose={onClose}
+      icon={<MessageIcon size={16} />}
+      title="Queue prompt"
+      subtitle={
+        canQueue
+          ? "Sent as soon as this session is idle and ready."
+          : "This session has ended — new prompts cannot be queued."
+      }
+      initialFocusRef={composerRef}
+      modalClassName="queue-prompt-modal"
+      footer={
+        <>
+          <span className="create-modal-footer-hint">Ctrl/⌘+Enter to queue</span>
+          <button type="button" className="create-modal-cancel" onClick={onClose}>
+            Close
+          </button>
+          <button
+            type="button"
+            className="create-modal-submit"
+            disabled={!canQueue || submitting || draft.trim().length === 0}
+            onClick={() => void submitPrompt()}
+          >
+            {submitting ? "Queueing…" : "Queue"}
+          </button>
+        </>
+      }
+    >
+      <label className="create-modal-field">
+        <span className="create-modal-field-label">Prompt</span>
+        <textarea
+          ref={composerRef}
+          className="create-modal-textarea queue-prompt-textarea"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              void submitPrompt();
+            }
+          }}
+          placeholder="Write a follow-up prompt…"
+          rows={3}
+          disabled={!canQueue || submitting}
+        />
+      </label>
+
+      {error && (
+        <div className="queue-prompt-error" role="alert">
+          <WarningTriangleIcon size={14} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <div className="queue-prompt-section">
+        <div className="queue-prompt-section-header">
+          <span className="create-modal-field-label">Waiting</span>
+          <span className="queue-prompt-count">{waiting.length}</span>
+        </div>
+        {loading ? (
+          <p className="queue-prompt-empty">Loading…</p>
+        ) : waiting.length === 0 ? (
+          <p className="queue-prompt-empty">No prompts waiting.</p>
+        ) : (
+          <ul className="queue-prompt-list" aria-label="Waiting prompts">
+            {waiting.map((item) => {
+              const editing = editingId === item.id;
+              const busy = busyId === item.id;
+              const futureNotBefore =
+                item.notBefore !== undefined && item.notBefore > now ? item.notBefore : null;
+              return (
+                <li key={item.id} className="queue-prompt-item">
+                  <div className="queue-prompt-item-meta">
+                    <span className={`queue-prompt-status queue-prompt-status--${item.status}`}>
+                      {statusLabel(item.status)}
+                    </span>
+                    {item.source !== "human" && (
+                      <span className="queue-prompt-source">{item.source}</span>
+                    )}
+                    {futureNotBefore !== null && (
+                      <span
+                        className="queue-prompt-not-before"
+                        title={formatDeadlineTime(futureNotBefore, new Date(now))}
+                      >
+                        <ClockIcon size={11} />
+                        <span>After {formatDeadlineTime(futureNotBefore, new Date(now))}</span>
+                      </span>
+                    )}
+                    {item.status === "queued" && !editing && (
+                      <span className="queue-prompt-item-actions">
+                        <button
+                          type="button"
+                          className="queue-prompt-icon-btn"
+                          aria-label="Edit prompt"
+                          title="Edit"
+                          disabled={busy}
+                          onClick={() => beginEdit(item)}
+                        >
+                          <RenameIcon size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="queue-prompt-icon-btn danger"
+                          aria-label="Delete prompt"
+                          title="Delete"
+                          disabled={busy}
+                          onClick={() => void removeItem(item)}
+                        >
+                          <TrashIcon size={13} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  {editing ? (
+                    <div className="queue-prompt-edit">
+                      <textarea
+                        ref={editRef}
+                        className="create-modal-textarea queue-prompt-textarea"
+                        aria-label="Edit queued prompt"
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.stopPropagation();
+                            cancelEdit();
+                          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            void saveEdit(item);
+                          }
+                        }}
+                        rows={3}
+                        disabled={busy}
+                      />
+                      <div className="queue-prompt-edit-actions">
+                        <button
+                          type="button"
+                          className="create-modal-cancel"
+                          onClick={cancelEdit}
+                          disabled={busy}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="create-modal-submit"
+                          disabled={busy || editDraft.trim().length === 0}
+                          onClick={() => void saveEdit(item)}
+                        >
+                          {busy ? "Saving…" : "Save"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="queue-prompt-text">{item.text}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {recent.length > 0 && (
+        <div className="queue-prompt-section">
+          <div className="queue-prompt-section-header">
+            <span className="create-modal-field-label">Recent</span>
+            <span className="queue-prompt-count">{recent.length}</span>
+          </div>
+          <ul className="queue-prompt-list" aria-label="Recent prompts">
+            {recent.map((item) => {
+              const showReason =
+                (item.status === "refused" || item.status === "expired") && Boolean(item.reason);
+              return (
+                <li key={item.id} className={`queue-prompt-item queue-prompt-item--${item.status}`}>
+                  <div className="queue-prompt-item-meta">
+                    <span className={`queue-prompt-status queue-prompt-status--${item.status}`}>
+                      {statusLabel(item.status)}
+                    </span>
+                    {item.source !== "human" && (
+                      <span className="queue-prompt-source">{item.source}</span>
+                    )}
+                  </div>
+                  <p className="queue-prompt-text queue-prompt-text--recent">{item.text}</p>
+                  {showReason && <p className="queue-prompt-reason">{item.reason}</p>}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </Modal>
+  );
+}

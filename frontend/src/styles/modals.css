@@ -2104,3 +2104,204 @@ summary.space-row {
 .sim-picker-selected:empty {
   margin-top: -8px;
 }
+
+/* Queued prompts composer & list (#3979). */
+.queue-prompt-modal {
+  max-width: min(520px, calc(100vw - 24px));
+}
+
+.queue-prompt-textarea {
+  min-height: 72px;
+  resize: vertical;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.queue-prompt-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--r) 12%, transparent);
+  color: var(--r);
+  font-size: 0.78125rem;
+  line-height: 1.4;
+}
+
+.queue-prompt-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-prompt-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.queue-prompt-count {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--elev);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  line-height: 1.5;
+}
+
+.queue-prompt-empty {
+  margin: 0;
+  font-size: 0.78125rem;
+  color: var(--dim);
+}
+
+.queue-prompt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.queue-prompt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--elev);
+}
+
+.queue-prompt-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.queue-prompt-status {
+  font-size: 0.65625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--pane-hd);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.queue-prompt-status--queued,
+.queue-prompt-status--delivering {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.queue-prompt-status--refused,
+.queue-prompt-status--expired {
+  color: var(--r);
+  border-color: color-mix(in srgb, var(--r) 40%, var(--border));
+}
+
+.queue-prompt-source {
+  font-size: 0.6875rem;
+  color: var(--muted);
+  background: var(--pane-hd);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+.queue-prompt-not-before {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.71875rem;
+  color: var(--muted);
+}
+
+.queue-prompt-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.queue-prompt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.queue-prompt-icon-btn:hover:not(:disabled),
+.queue-prompt-icon-btn:focus-visible:not(:disabled) {
+  background: var(--pane-hd);
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.queue-prompt-icon-btn.danger:hover:not(:disabled),
+.queue-prompt-icon-btn.danger:focus-visible:not(:disabled) {
+  color: var(--r);
+}
+
+.queue-prompt-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.queue-prompt-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.queue-prompt-text--recent {
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.queue-prompt-reason {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--r);
+}
+
+.queue-prompt-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.queue-prompt-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+  .queue-prompt-icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
