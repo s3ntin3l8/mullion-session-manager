@@ -36,6 +36,7 @@ function heldOnStrictAgent(): void {
   mockResolveGitDiffStats.mockResolvedValue({
     isRepo: true,
     strictHistory: true,
+    workflowFilesAgainstBase: true,
     stats: { workflowFiles: [".github/workflows/ci.yml"] },
     baseResolved: true,
   });
@@ -76,6 +77,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
       strictHistory: true,
+      workflowFilesAgainstBase: true,
       stats: { workflowFiles: [".github/workflows/ci.yml"] },
     });
     expect(await evaluateWorkflowGate({} as never, task, "remote-1")).toMatchObject({
@@ -88,6 +90,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
       strictHistory: true,
+      workflowFilesAgainstBase: true,
       stats: { workflowFiles: [] },
       baseResolved: true,
     });
@@ -98,6 +101,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
     mockResolveGitDiffStats.mockResolvedValue({
       isRepo: true,
       strictHistory: true,
+      workflowFilesAgainstBase: true,
       stats: { workflowFiles: [".github/workflows/ci.yml"] },
       baseResolved: true,
     });
@@ -105,6 +109,35 @@ describe("evaluateWorkflowGate on a remote host", () => {
       kind: "held",
       change: { sha: "a".repeat(40), files: [".github/workflows/ci.yml"] },
     });
+  });
+
+  it("reads a non-empty listing from an agent without workflowFilesAgainstBase as unverified", async () => {
+    mockResolveGitDiffStats.mockResolvedValue({
+      isRepo: true,
+      strictHistory: true,
+      fetched: true,
+      stats: { workflowFiles: [".github/workflows/ci.yml"] },
+      baseResolved: true,
+    });
+    const gate = await evaluateWorkflowGate({} as never, task, "remote-1");
+    expect(gate.kind).toBe("unverified");
+    expect((gate as { detail: string }).detail).toContain("update the host agent");
+  });
+
+  it("still holds a non-empty listing when fetch failed even without workflowFilesAgainstBase", async () => {
+    const warn = vi.fn();
+    mockResolveGitDiffStats.mockResolvedValue({
+      isRepo: true,
+      strictHistory: true,
+      fetched: false,
+      stats: { workflowFiles: [".github/workflows/ci.yml"] },
+      baseResolved: true,
+    });
+    expect(await evaluateWorkflowGate({ log: { warn } } as never, task, "remote-1")).toEqual({
+      kind: "held",
+      change: { sha: "a".repeat(40), files: [".github/workflows/ci.yml"] },
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("is unverified with the host-specific detail when the host cannot answer", async () => {
@@ -271,6 +304,7 @@ describe("evaluateWorkflowGate on a remote host", () => {
       mockResolveGitDiffStats.mockResolvedValue({
         isRepo: true,
         strictHistory: true,
+        workflowFilesAgainstBase: true,
         stats: { workflowFiles: [".github/workflows/own.yml"] },
         baseResolved: true,
         baseRef: "origin/main",

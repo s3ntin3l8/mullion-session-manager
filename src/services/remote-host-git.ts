@@ -424,6 +424,10 @@ export function createGitClient({ request }: GitClientDeps) {
       stats: GitDiffStats | null;
       baseResolved?: boolean;
       strictHistory?: boolean;
+      /** Only with `opts.fetch`, from an agent that filters out workflow files
+       * already identical to the freshly fetched default branch tip. Absent
+       * from an older agent. */
+      workflowFilesAgainstBase?: boolean;
       /** Only with `opts.fetch`, from an agent that supports it: whether the
        * agent's `git fetch origin` succeeded. Absent from an older agent. */
       fetched?: boolean;

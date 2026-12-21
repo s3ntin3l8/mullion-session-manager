@@ -453,7 +453,16 @@ describe("task-workflow-gate", () => {
 
   describe("reconcileHeldWorkflowChanges", () => {
     it("clears a hold and refuses approval when main already carries the same workflow content without rebasing", async () => {
+      // Configure a real bare origin so fetchOriginForGate succeeds and the
+      // base-identical exclusion runs against the freshly fetched default ref.
+      const remote = fs.mkdtempSync(path.join(os.tmpdir(), "task-workflow-gate-same-remote-"));
+      git(remote, ["init", "--bare", "-b", "main"]);
+      git(worktree, ["remote", "add", "origin", remote]);
+      git(worktree, ["push", "origin", "main"]);
+
       const wfHead = commitFile(".github/workflows/ci.yml", "# comment\n");
+      // Existing PR branch already on origin: GitHub does not treat it as behind-workflows.
+      git(worktree, ["push", "origin", "mullion/task-1-gate"]);
       const task = insertTask();
       recordWorkflowHold(app, task.id, { sha: wfHead, files: [".github/workflows/ci.yml"] });
 
@@ -461,7 +470,7 @@ describe("task-workflow-gate", () => {
       git(worktree, ["checkout", "-q", "main"]);
       const mainSha = commitFile(".github/workflows/ci.yml", "# comment\n", "main: same comment");
       expect(mainSha).not.toBe(wfHead);
-      git(worktree, ["update-ref", "refs/remotes/origin/main", mainSha]);
+      git(worktree, ["push", "origin", "main"]);
       git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
       clearGitDiffStatsCacheForTests();
 
@@ -476,6 +485,27 @@ describe("task-workflow-gate", () => {
       recordWorkflowHold(app, task.id, { sha: wfHead, files: [".github/workflows/ci.yml"] });
       await reconcileHeldWorkflowChanges(app);
       expect(reload(task.id).workflowChange).toBeNull();
+    });
+
+    it("keeps a hold when fetching origin fails even if the cached base ref matches HEAD", async () => {
+      const wfHead = commitFile(".github/workflows/ci.yml", "# comment\n");
+      const task = insertTask();
+      recordWorkflowHold(app, task.id, { sha: wfHead, files: [".github/workflows/ci.yml"] });
+
+      // Point origin at a missing path so fetchOriginForGate returns false;
+      // the cached origin/main ref must not clear the hold.
+      git(worktree, ["remote", "add", "origin", path.join(worktree, "missing-remote.git")]);
+      git(worktree, ["checkout", "-q", "main"]);
+      const mainSha = commitFile(".github/workflows/ci.yml", "# comment\n", "main: same comment");
+      expect(mainSha).not.toBe(wfHead);
+      git(worktree, ["update-ref", "refs/remotes/origin/main", mainSha]);
+      git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
+      clearGitDiffStatsCacheForTests();
+
+      expect(await evaluateWorkflowGate(app, reload(task.id), "local")).toEqual({
+        kind: "held",
+        change: { sha: wfHead, files: [".github/workflows/ci.yml"] },
+      });
     });
 
     it("clears a hold once the branch is rebased so it no longer edits workflows", async () => {

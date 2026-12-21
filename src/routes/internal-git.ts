@@ -12,7 +12,11 @@ import {
   getUpstreamWorkflowFiles,
   branchExistsOnOrigin,
 } from "../services/git-diff.js";
-import { workflowChangeStillMatches, workflowDiffAt } from "../services/git-workflow-approval.js";
+import {
+  listWorkflowFilesDifferingFromBase,
+  workflowChangeStillMatches,
+  workflowDiffAt,
+} from "../services/git-workflow-approval.js";
 import {
   getCommitDetail,
   getCommitFileDiff,
@@ -186,7 +190,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
     const autoBase =
       base === "AUTO" ? getDefaultBaseRef(resolvedCwd, { fresh: fresh === "1" }) : null;
     const effectiveBase = base === "AUTO" ? (autoBase ?? undefined) : base;
-    const stats = await getDiffStats(resolvedCwd, effectiveBase, { fresh: fresh === "1" });
+    const rawStats = await getDiffStats(resolvedCwd, effectiveBase, { fresh: fresh === "1" });
     // `AUTO` that resolves to nothing falls back to `git diff HEAD`, which is
     // empty on a clean tree whatever the branch holds. `baseResolved` lets a
     // caller (the workflow gate) tell that apart from a verified-empty diff.
@@ -195,7 +199,32 @@ export function registerGitRoutes(app: FastifyInstance): void {
     // gate may trust its file list. Derived from the same condition as that
     // mode, never sent for a cached read; an older agent omits it.
     const strict = fresh === "1" ? { strictHistory: true as const } : {};
-    if (base !== "AUTO") return { isRepo: true, stats, ...strict };
+    if (base !== "AUTO") return { isRepo: true, stats: rawStats, ...strict };
+    // Filter out workflow files whose content at HEAD is already identical to
+    // the freshly fetched default branch tip (e.g. cherry-picked or merged
+    // independently). Skip when fetch failed so a stale cached ref can only
+    // preserve a hold, never clear one. Fail to stats: null if the comparison
+    // cannot be read so the primary treats it as unverified rather than clear.
+    let stats = rawStats;
+    if (wantsFetch && fetched === true && autoBase !== null && rawStats?.workflowFiles?.length) {
+      const differing = await listWorkflowFilesDifferingFromBase(resolvedCwd, autoBase, "HEAD");
+      if (differing === null) {
+        return {
+          isRepo: true,
+          stats: null,
+          baseResolved: true,
+          ...strict,
+          fetched,
+          baseRef: autoBase,
+          workflowFilesAgainstBase: true,
+        };
+      }
+      const differingSet = new Set(differing);
+      stats = {
+        ...rawStats,
+        workflowFiles: rawStats.workflowFiles.filter((f) => differingSet.has(f)),
+      };
+    }
     // A branch with no workflow edits of its own may still be refused by
     // GitHub when it is behind a default branch that changed workflows;
     // report that delta so the primary can rebase it. Only asked for (and
@@ -219,7 +248,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
       stats,
       baseResolved: autoBase !== null,
       ...strict,
-      ...(wantsFetch ? { fetched, baseRef: autoBase } : {}),
+      ...(wantsFetch ? { fetched, baseRef: autoBase, workflowFilesAgainstBase: true } : {}),
       ...(typeof branchOnOrigin === "boolean" ? { branchOnOrigin } : {}),
       ...(upstream !== null ? { upstreamWorkflowFiles: upstream } : {}),
     };

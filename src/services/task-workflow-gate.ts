@@ -115,9 +115,11 @@ async function listWorkflowFiles(
     const stats = await getDiffStats(cwd, base, { fresh: true });
     if (!stats?.workflowFiles) return "host";
     // Filter out workflow files whose content at HEAD is already identical to
-    // the default branch tip (e.g. cherry-picked or merged independently).
+    // the freshly fetched default branch tip (e.g. cherry-picked or merged
+    // independently). Skip when fetch failed so a stale cached ref can only
+    // preserve a hold, never clear one.
     let workflowFiles = stats.workflowFiles;
-    if (workflowFiles.length > 0) {
+    if (fetched && workflowFiles.length > 0) {
       const differing = await listWorkflowFilesDifferingFromBase(cwd, base, "HEAD");
       if (differing === null) return "host";
       const differingSet = new Set(differing);
@@ -170,6 +172,17 @@ async function listWorkflowFiles(
       return baseResolved === false ? "no-base" : "host";
     }
     if (!stats?.workflowFiles) return "host";
+    // Older host agents return an unfiltered merge-base workflow list that may
+    // include files already identical on the default branch. Only trust a
+    // non-empty list when the agent advertises `workflowFilesAgainstBase` (or
+    // when fetch failed, where the pre-filter list is intentionally kept).
+    if (
+      res.fetched !== false &&
+      stats.workflowFiles.length > 0 &&
+      res.workflowFilesAgainstBase !== true
+    ) {
+      return "host";
+    }
     // An agent that predates `branch` never answers `branchOnOrigin`: with a
     // branch to check, only an explicit `false` lets its delta count.
     const upstream =
