@@ -12,6 +12,7 @@ import {
   GridIcon,
   KillIcon,
   ListIcon,
+  MessageIcon,
   OverflowIcon,
   RenameIcon,
   BotIcon,
@@ -29,6 +30,9 @@ import {
 } from "./panelUtils.js";
 import { liveChildCount } from "./sidebarHierarchy.js";
 import { PromoteDialog } from "./PromoteDialog.js";
+import { QueuedPromptsModal } from "./QueuedPromptsModal.js";
+import { ThemedPortal } from "./ui/ThemedPortal.js";
+import { useQueuedPromptCount } from "./lib/queuedPromptCounts.js";
 import { useFocusTrap } from "./hooks/useFocusTrap.js";
 import { usePresence } from "./hooks/usePresence.js";
 import { useVisualViewportChange, visibleViewport } from "./hooks/useVisualViewportChange.js";
@@ -150,6 +154,9 @@ export function PaneActionsMenu({
   // after a reposition (issue #1399), not only when the menu first opens.
   const [repositionTick, setRepositionTick] = useState(0);
   const [promoteOpen, setPromoteOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const canQueuePrompts = Boolean(session?.canQueuePrompts);
+  const queuedCount = useQueuedPromptCount(sessionId, canQueuePrompts);
   // Which kill choice is armed: with live children there are two, each armed
   // (and confirmed) on its own so a click meant for one never fires the other.
   const [killArmed, setKillArmed] = useState<KillChoice | null>(null);
@@ -600,6 +607,17 @@ export function PaneActionsMenu({
           <span style={{ flex: 1 }}>Open browser</span>
         </button>
       )}
+      {canQueuePrompts && (
+        <button
+          className="pane-tab-overflow-item"
+          role="menuitem"
+          onClick={() => closeMenuAfterAction(() => setQueueOpen(true))}
+        >
+          <MessageIcon size={14} style={{ color: "var(--muted)" }} />
+          <span style={{ flex: 1 }}>Queue prompt…</span>
+          {queuedCount > 0 && <span className="pane-tab-overflow-hint">{queuedCount}</span>}
+        </button>
+      )}
       {session && project && (
         <button
           className="pane-tab-overflow-item"
@@ -708,6 +726,7 @@ export function PaneActionsMenu({
         }}
       >
         <OverflowIcon size={16} />
+        {queuedCount > 0 && <span className="pane-tab-actions-queue-dot" aria-hidden="true" />}
       </button>
       {!coarse &&
         overflowPresent &&
@@ -762,21 +781,34 @@ export function PaneActionsMenu({
           </div>
         </BottomSheet>
       )}
+      <Presence when={Boolean(queueOpen && session)}>
+        <ThemedPortal>
+          <span onClick={(e) => e.stopPropagation()}>
+            {queueOpen && session && (
+              <QueuedPromptsModal session={session} onClose={() => setQueueOpen(false)} />
+            )}
+          </span>
+        </ThemedPortal>
+      </Presence>
       <Presence when={Boolean(promoteOpen && session && project)}>
-        {promoteOpen && session && project && (
-          <PromoteDialog
-            session={session}
-            project={project}
-            onClose={() => setPromoteOpen(false)}
-            onPromoted={(newSession) => {
-              // This pane's own session is the one that just got killed by
-              // promote — close it, then open/focus the replacement, so the
-              // pane visibly hands off rather than just going dead.
-              api.close();
-              openOrFocusSessionPanel(containerApi, newSession, layout, projects);
-            }}
-          />
-        )}
+        <ThemedPortal>
+          <span onClick={(e) => e.stopPropagation()}>
+            {promoteOpen && session && project && (
+              <PromoteDialog
+                session={session}
+                project={project}
+                onClose={() => setPromoteOpen(false)}
+                onPromoted={(newSession) => {
+                  // This pane's own session is the one that just got killed by
+                  // promote — close it, then open/focus the replacement, so the
+                  // pane visibly hands off rather than just going dead.
+                  api.close();
+                  openOrFocusSessionPanel(containerApi, newSession, layout, projects);
+                }}
+              />
+            )}
+          </span>
+        </ThemedPortal>
       </Presence>
     </>
   );

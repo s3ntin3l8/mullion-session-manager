@@ -191,8 +191,79 @@ async function stubSubagentTranscript(context) {
   );
 }
 
+const QUEUED_PROMPTS_STUB = {
+  messages: [
+    {
+      id: "demo-q1",
+      source: "human",
+      text: "After the refactor finishes, run the targeted test suite and summarize any failures.",
+      status: "queued",
+      createdAt: Date.parse("2026-10-01T08:55:00Z"),
+      expiresAt: Date.parse("2026-10-02T08:55:00Z"),
+    },
+    {
+      id: "demo-q2",
+      source: "system",
+      text: "CI passed on PR #142 — ready for a final check.",
+      status: "queued",
+      createdAt: Date.parse("2026-10-01T08:56:00Z"),
+      expiresAt: Date.parse("2026-10-02T08:56:00Z"),
+      notBefore: Date.parse("2026-10-01T09:15:00Z"),
+    },
+    {
+      id: "demo-q3",
+      source: "human",
+      text: "Double-check the migration rollback path.",
+      status: "refused",
+      reason: "Session exited before the prompt could be delivered",
+      createdAt: Date.parse("2026-10-01T08:30:00Z"),
+      expiresAt: Date.parse("2026-10-02T08:30:00Z"),
+      finishedAt: Date.parse("2026-10-01T08:35:00Z"),
+    },
+  ],
+};
+
+async function stubQueuedPrompts(context) {
+  await context.route(
+    (url) => url.pathname === "/api/sessions",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      let response;
+      let sessions;
+      try {
+        response = await route.fetch();
+        sessions = await response.json();
+      } catch {
+        // The context can close while a background /api/sessions poll is in flight.
+        return route.abort().catch(() => {});
+      }
+      const patched = sessions.map((s) =>
+        typeof s.command === "string" &&
+        (s.command.includes("fake-agent.sh") || s.command.includes("mobile-demo.sh"))
+          ? {
+              ...s,
+              hookEmits: ["stop", "notification", "session_start"],
+              canQueuePrompts: true,
+            }
+          : s,
+      );
+      return route.fulfill({ response, json: patched }).catch(() => {});
+    },
+  );
+  await context.route(
+    (url) => /^\/api\/sessions\/\d+\/queued-prompts$/.test(url.pathname),
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: QUEUED_PROMPTS_STUB }).catch(() => {})
+        : route.fallback(),
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "subagent-transcript") await stubSubagentTranscript(context);
+  if (scene.name === "prompt-queue" || scene.name === "prompt-queue-phone") {
+    await stubQueuedPrompts(context);
+  }
   const stubs = STUBBED_GETS[scene.name];
   if (stubs) {
     await page.route(

@@ -59,6 +59,7 @@ describe("App two halves", () => {
       command: "bash",
       status: "active",
       attention: false,
+      hookEmits: [] as string[],
     }) as Session;
 
   beforeEach(() => {

@@ -281,7 +281,13 @@ export type { BrowserDestination, BrowserDestinations } from "../../../src/share
 
 export { ApiError, AuthExpiredError, RateLimitedError } from "./client.js";
 
-export type { SubagentTranscriptEntry, SubagentTranscriptPage } from "./sessions.js";
+export type {
+  SubagentTranscriptEntry,
+  SubagentTranscriptPage,
+  QueuedPromptStatus,
+  QueuedPromptSource,
+  QueuedPrompt,
+} from "./sessions.js";
 
 export { normalizeAgentId } from "./system.js";
 export { DEFAULT_SETTINGS, DEFAULT_VOICE_CHORD } from "./settings.js";

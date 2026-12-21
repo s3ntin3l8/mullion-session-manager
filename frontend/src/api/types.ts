@@ -757,6 +757,9 @@ export interface Session {
    * launch from the same adapter.matches() call that decides whether to wire
    * hooks. Mirrors pty-manager.ts's SessionInfo.hookEmits 1:1. */
   hookEmits: string[];
+  /** True when the session's agent supports prompt framing/delivery — the same
+   * check POST /api/sessions/:id/queued-prompts performs (#3979). */
+  canQueuePrompts?: boolean;
   /** Issue #404 — the port most recently detected in this (non-dock)
    * session's scrollback and not yet accepted or dismissed, or null when
    * nothing is currently pending. Mirrors pty-manager.ts's SessionInfo.

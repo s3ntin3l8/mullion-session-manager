@@ -403,7 +403,21 @@
   width: 15px;
   justify-content: center;
 }
+.pane-tab-queue-badge {
+  background: var(--badge-dim);
+}
+.pane-tab-actions-queue-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  pointer-events: none;
+}
 .pane-tab-btn {
+  position: relative;
   width: 24px;
   height: 24px;
   padding: 0;

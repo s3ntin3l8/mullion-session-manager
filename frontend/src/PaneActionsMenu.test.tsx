@@ -51,6 +51,7 @@ vi.mock("./panelUtils.js", () => ({
 vi.mock("./api/index.js", () => ({
   api: {
     getProjectGitBranches: vi.fn(),
+    listQueuedPrompts: vi.fn().mockResolvedValue({ messages: [] }),
   },
 }));
 
@@ -566,6 +567,52 @@ describe("PaneActionsMenu", () => {
       expect(screen.queryByText("Open browser")).not.toBeInTheDocument();
       expect(screen.queryByText("Promote to worktree…")).not.toBeInTheDocument();
     });
+  });
+
+  it("opens the QueuedPromptsModal for agent sessions and hides the item for plain shells", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <PaneActionsMenu
+        api={makeApi()}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+
+    await user.click(screen.getByTitle("More…"));
+    expect(screen.queryByRole("menuitem", { name: "Queue prompt…" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    session = { ...BASE_SESSION, hookEmits: ["stop"], canQueuePrompts: false };
+    rerender(
+      <PaneActionsMenu
+        api={makeApi()}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    expect(screen.queryByRole("menuitem", { name: "Queue prompt…" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    session = { ...BASE_SESSION, hookEmits: ["stop"], canQueuePrompts: true };
+    rerender(
+      <PaneActionsMenu
+        api={makeApi()}
+        params={{ sessionId: session.id }}
+        containerApi={CONTAINER_API}
+        onRename={vi.fn()}
+        triggerClassName="pane-tab-btn"
+      />,
+    );
+
+    await user.click(screen.getByTitle("More…"));
+    await user.click(screen.getByRole("menuitem", { name: "Queue prompt…" }));
+    expect(await screen.findByRole("dialog", { name: "Queue prompt" })).toBeInTheDocument();
   });
 
   // Real HTTP call inside PromoteDialog's own effect — not this component's

@@ -92,7 +92,7 @@ describe("readSessionLiveInfo", () => {
     const { withLiveStatus } = await import("../../src/services/session-live-info.js");
     const view = await withLiveStatus(
       { ...app, config: {}, browser: undefined } as unknown as FastifyInstance,
-      { id: 7, projectId: 1, status: "active", env: null } as never,
+      { id: 7, projectId: 1, status: "active", command: "claude", env: null } as never,
       30_000,
       "mac",
     );
@@ -126,11 +126,37 @@ describe("readSessionLiveInfo", () => {
     const { withLiveStatus } = await import("../../src/services/session-live-info.js");
     const view = await withLiveStatus(
       { ...app, config: {}, browser: undefined } as unknown as FastifyInstance,
-      { id: 7, projectId: 1, status: "active", env: null } as never,
+      { id: 7, projectId: 1, status: "active", command: "claude", env: null } as never,
       30_000,
       "mac",
     );
     expect(view.sessionStatus).toBe("suspended");
     expect(view.sessionStatusDetail).toBe("host busy — may still be running");
+  });
+});
+
+describe("withLiveInfo canQueuePrompts", () => {
+  it("matches getAdapterPromptFraming for claude, mcode (with hooks), and bash", async () => {
+    const { withLiveInfo } = await import("../../src/services/session-live-info.js");
+    const { getAdapterPromptFraming } = await import("../../src/services/hook-adapters/index.js");
+    const fakeApp = { ...app, config: {}, browser: undefined } as unknown as FastifyInstance;
+    const cases: Array<{ command: string; hookEmits: string[]; expected: boolean }> = [
+      { command: "claude", hookEmits: ["stop"], expected: true },
+      { command: "mcode", hookEmits: ["stop"], expected: false },
+      { command: "bash", hookEmits: [], expected: false },
+    ];
+
+    for (const { command, hookEmits, expected } of cases) {
+      const view = withLiveInfo(
+        fakeApp,
+        { id: 7, projectId: 1, status: "active", command, env: null } as never,
+        { alive: true, hookEmits } as never,
+        "local",
+      );
+      expect(view.canQueuePrompts, command).toBe(expected);
+      expect(view.canQueuePrompts, command).toBe(
+        getAdapterPromptFraming(command, "x", { bracketedPaste: false }) !== null,
+      );
+    }
   });
 });
