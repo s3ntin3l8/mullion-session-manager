@@ -924,7 +924,9 @@ reviewing` transition itself — `task-reconciler.ts`'s
   other needs-human reason is set. Workflow approval refusals do not
   count, and approving resets the backoff. Once the heads
   match, the next dispatch clears any stale head-hold text and reviews that
-  commit.
+  commit. `clearStaleNeedsHumanReasons` (`task-stale-needs-human.ts`, called
+  from `processReviewingPrState`) also clears a stale `head-diverged` reason
+  when the local tip matches the PR head.
 
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/
@@ -1324,7 +1326,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   redacted screen. An unreadable or empty screen keeps the generic reason.
 - **Merge-tied reasons.** `tasks.needsHumanReason` also takes
   `rebase-exhausted` (the merge path's `recordMergeError` in
-  `task-reconciler.ts` hit `MAX_REBASE_ATTEMPTS` with the PR still dirty) and
+  `task-reconciler.ts` hit `MAX_REBASE_ATTEMPTS` with the PR still dirty;
+  `clearStaleNeedsHumanReasons` in `task-stale-needs-human.ts` clears it once
+  the PR is mergeable and no longer dirty/computing) and
   `blocked-threads` (the merge is blocked on unresolved conversations whose
   authors are not Mullion's reviewer logins, i.e. not what
   `resolveMullionOwnThreadsIfClean` can resolve). It also records
@@ -3243,11 +3247,13 @@ could not be asked. It never runs automatically and leaves the park in place. A
 human push moves the head,
 and `reannounceCappedTasksAfterHumanPush` re-arms the task. A re-run that passes
 lifts the park instead: `releaseGreenRedCiPark` (called in `attemptAutoApprove`,
-ahead of the verdict gates) clears a `ci-unfixable`, `ci-still-red` or
-`code-scanning-alerts` park once the Actions aggregate is `success` (or an
-answered `null`) and the latest run of every check name on the parked head
-(`lastReviewedHeadSha`) has finished passing (`isPassingCheckConclusion`; pending
-or cancelled is not an answer yet). It resets `ciRerunCount`, since the green
+ahead of the verdict gates) and `clearStaleNeedsHumanReasons`
+(`task-stale-needs-human.ts`, covering `ci-unfixable`, `ci-still-red`,
+`ci-cancelled` and `code-scanning-alerts` across projects) clear a park once
+the Actions aggregate is `success` (or an answered `null`) and the latest run
+of every check name on the parked head (`lastReviewedHeadSha`) has finished
+passing (`isPassingCheckConclusion`; pending or cancelled is not an answer
+yet). It resets `ciRerunCount`, since the green
 head disproves the "re-runs did not clear it" premise, and the inconclusive-review
 re-arm and auto-approve see the task again. Legacy commit statuses are invisible
 here, as they are to the whole red-CI path; a red one then holds the merge on

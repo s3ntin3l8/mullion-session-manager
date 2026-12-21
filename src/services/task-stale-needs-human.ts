@@ -8,7 +8,12 @@
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { isPassingCheckConclusion, isRedCheckConclusion, latestCheckRunsByName } from "./github.js";
+import {
+  computeCiStatus,
+  fetchRunsForHeadChecked,
+  isPassingCheckConclusion,
+  latestCheckRunsByName,
+} from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
@@ -24,7 +29,12 @@ import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
 
-const CI_FAILED_REASONS = ["ci-unfixable", "ci-still-red", "ci-cancelled"] as const;
+const CI_FAILED_REASONS = [
+  "ci-unfixable",
+  "ci-still-red",
+  "ci-cancelled",
+  "code-scanning-alerts",
+] as const;
 type CiFailedReason = (typeof CI_FAILED_REASONS)[number];
 
 const STALE_CHECKABLE_REASONS = [
@@ -34,6 +44,18 @@ const STALE_CHECKABLE_REASONS = [
 ] as const;
 
 type StaleCheckableReason = (typeof STALE_CHECKABLE_REASONS)[number];
+
+// Match the sibling `processReviewingPrState` sweep: long-parked holds wait
+// for a human indefinitely, so throttle per task and cap per sweep to avoid
+// burning the install-wide GitHub budget.
+const STALE_CHECK_INTERVAL_MS = 10 * 60_000;
+const MAX_STALE_CHECKS_PER_SWEEP = 10;
+const staleCheckedAt = new Map<number, number>();
+
+/** Test-only reset for the per-task throttle map. */
+export function resetStaleNeedsHumanChecksForTests(): void {
+  staleCheckedAt.clear();
+}
 
 function isCiFailedReason(reason: string): reason is CiFailedReason {
   return (CI_FAILED_REASONS as readonly string[]).includes(reason);
@@ -46,6 +68,7 @@ function clearReason(
   headSha: string,
   detail: string,
 ): boolean {
+  const ciHold = isCiFailedReason(reason);
   const patch =
     reason === "rebase-exhausted"
       ? {
@@ -54,16 +77,22 @@ function clearReason(
           mergeBlockedThreads: null,
           mergeOverrideHeadSha: null,
         }
-      : isCiFailedReason(reason)
+      : ciHold
         ? { autoReturnCapAnnouncedAt: null, ciRerunCount: 0, ...CLEARED_NEEDS_HUMAN }
         : { needsHumanReason: null };
+
+  const conditions = [eq(tasks.id, task.id), eq(tasks.needsHumanReason, reason)];
+  if (ciHold) {
+    conditions.push(eq(tasks.lastReviewedHeadSha, headSha));
+  }
 
   const updated = app.db
     .update(tasks)
     .set(patch)
-    .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, reason)))
+    .where(and(...conditions))
     .run();
   if (updated.changes === 0) return false;
+  staleCheckedAt.delete(task.id);
 
   app.log.info(
     {
@@ -120,17 +149,30 @@ async function checkAndClearTask(
     return;
   }
 
+  // Leave a CI park stamped on an older head to `reannounceCappedTasksAfterHumanPush`.
+  if (task.lastReviewedHeadSha !== pr.headSha) return;
+
+  // Match `releaseGreenRedCiPark`: read the Actions workflow-run aggregate
+  // first so a workflow-only failure (no red check run) keeps the hold, and
+  // require every latest check run to have completed passing so a pending
+  // re-run or cancelled run does not lift the park only to re-park next tick.
+  const { ok: runsAnswered, runs } = await fetchRunsForHeadChecked(
+    token,
+    repoRef.owner,
+    repoRef.repo,
+    pr.headSha,
+  );
+  if (!runsAnswered) return;
+  const status = computeCiStatus(runs);
+  if (status !== "success" && status !== null) return;
+
   const read = await readPrCheckRuns(app, task, token, repoRef, pr.headSha, "stale-reason-clear");
   if (!read.ok) return;
   const checkRuns = latestCheckRunsByName(read.runs);
   if (checkRuns.length === 0) return;
 
-  const cleared =
-    reason === "ci-cancelled"
-      ? checkRuns.every((c) => c.conclusion === null || isPassingCheckConclusion(c.conclusion))
-      : checkRuns.every((c) => !isRedCheckConclusion(c.conclusion));
-  if (cleared) {
-    clearReason(app, task, reason, pr.headSha, "failing check re-ran and is pending or green");
+  if (checkRuns.every((c) => isPassingCheckConclusion(c.conclusion))) {
+    clearReason(app, task, reason, pr.headSha, "all latest checks passed on parked head");
   }
 }
 
@@ -153,8 +195,20 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
     )
     .all();
 
+  const live = new Set(rows.map((r) => r.task.id));
+  for (const id of staleCheckedAt.keys()) {
+    if (!live.has(id)) staleCheckedAt.delete(id);
+  }
+
+  const now = Date.now();
+  let checked = 0;
   for (const { task, project } of rows) {
+    if (checked >= MAX_STALE_CHECKS_PER_SWEEP) return;
     if (isGitHubRateLimited()) return;
+    const last = staleCheckedAt.get(task.id);
+    if (last !== undefined && now - last < STALE_CHECK_INTERVAL_MS) continue;
+    checked++;
+    staleCheckedAt.set(task.id, now);
     const reason = task.needsHumanReason as StaleCheckableReason;
     try {
       await checkAndClearTask(app, task, project, reason);

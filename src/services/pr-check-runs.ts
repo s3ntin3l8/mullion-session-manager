@@ -17,9 +17,10 @@
 // only from a list it actually read), the red-CI return (which stands down on
 // an unanswered lookup, exactly as it stood down on the old empty-list
 // answer), auto-approve's CI gate (which holds the approval on one), the
-// red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one)
-// and the manual re-run (`task-ci-manual-rerun.ts`, which refuses on one rather
-// than re-running a head it could not read).
+// red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one),
+// the manual re-run (`task-ci-manual-rerun.ts`, which refuses on one rather
+// than re-running a head it could not read), and `stale-reason-clear` (which
+// leaves a stale needs-human reason alone on one).
 //
 // The warning is throttled the same way — once per task per hour — because
 // this runs on every sweep tick (30s by default) and an unstable PR that

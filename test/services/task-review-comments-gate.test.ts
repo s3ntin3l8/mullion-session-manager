@@ -124,14 +124,14 @@ describe("incomplete review comments", () => {
       worktreePath: "/tmp",
       agentCommand: "claude",
     });
-    await setTask(app, taskId, { mergeError: "parked", needsHumanReason: "rebase-exhausted" });
+    await setTask(app, taskId, { mergeError: "parked", needsHumanReason: "blocked-threads" });
     arrange(true);
 
     await reconcileTasks(app);
 
     expect(await getTask(app, taskId)).toMatchObject({
       mergeError: "parked",
-      needsHumanReason: "rebase-exhausted",
+      needsHumanReason: "blocked-threads",
     });
     await app.close();
   });

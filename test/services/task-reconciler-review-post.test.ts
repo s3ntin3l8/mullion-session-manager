@@ -227,7 +227,7 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
   });
 
-  for (const reason of ["cap", "rebase-exhausted", "blocked-threads"] as const) {
+  for (const reason of ["cap", "blocked-threads"] as const) {
     it(`a permanent failure on a task carrying ${reason} is neither auto-approved nor merged`, async () => {
       const { app, read, set } = await setup(`p-post-hold-${reason}`);
       set({ needsHumanReason: reason });
