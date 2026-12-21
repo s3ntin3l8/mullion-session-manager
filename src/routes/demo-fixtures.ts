@@ -32,6 +32,8 @@ const TIMESTAMP_COLUMNS = [
   "archivedAt",
   "lastReviewVerdictAt",
   "lastNudgedAt",
+  // Set when the machine has stopped (needs-human banner and CI-hold card).
+  "autoReturnCapAnnouncedAt",
 ] as const;
 
 const TEXT_COLUMNS = [
@@ -55,6 +57,10 @@ const TEXT_COLUMNS = [
   // What the red check's log said (timeout / infrastructure) and the sentence for the card.
   "ciFailureKind",
   "ciFailureCause",
+  // Together with ciFailureKind, these drive `ciRerun` ("offered" vs "requested")
+  // on the task detail view's "Re-run failed jobs" button.
+  "lastReviewedHeadSha",
+  "ciManualRerunHeadSha",
   "headDivergence",
   // The held workflow change: JSON `{ sha, files }`, as task-workflow-gate.ts
   // writes it. Lets a scene show the sidebar's approval panel (#3108).

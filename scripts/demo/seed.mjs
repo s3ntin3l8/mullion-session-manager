@@ -674,6 +674,14 @@ export async function seedDemo({
           claimedAt: ago(70),
           startedAt: ago(65),
           reviewingAt: ago(10),
+          // Parked on a timed-out CI check so the tasks-detail scene exercises
+          // the cause text and the "Re-run failed jobs" button (#4093, #4103).
+          autoReturnCapAnnouncedAt: ago(5),
+          needsHumanReason: "ci-still-red",
+          ciHoldNote: "test-backend",
+          ciFailureKind: "timeout",
+          ciFailureCause: "CI timed out in test-backend, likely a flake",
+          lastReviewedHeadSha: "0123456789abcdef0123456789abcdef01234567", // pragma: allowlist secret
         },
         {
           title: "Fix focus loss in the login form",

@@ -393,7 +393,7 @@
           "waitFor": "text=need you"
         },
         {
-          "click": ".tasks-sidebar-view .sb-row-title >> nth=0"
+          "click": ".tasks-sidebar-view .sb-row-title:has-text(\"Cache the session lookup\")"
         },
         {
           "waitFor": "[data-testid=\"task-detail-view\"]"
