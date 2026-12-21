@@ -22,6 +22,10 @@ import {
   resolveParentSessionId,
 } from "../services/control-session-authority.js";
 import { createWhenCheckoutReady } from "./control-socket-checkout-wait.js";
+import {
+  CONTROL_SOCKET_VIA_HEADER,
+  CONTROL_SOCKET_VIA_TOKEN,
+} from "../services/internal-request.js";
 import type { OpSpec, ReplyPayload } from "./control-socket-core.js";
 import {
   STREAM_UNAVAILABLE,
@@ -488,7 +492,7 @@ export const sessionOps: Record<string, OpSpec> = {
           injectAndShape(app, {
             method: "POST",
             url: "/api/sessions",
-            headers: jsonHeaders(app),
+            headers: { ...jsonHeaders(app), [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN },
             payload: JSON.stringify(body),
           }),
         ),
@@ -675,7 +679,7 @@ export const sessionOps: Record<string, OpSpec> = {
           injectAndShape(app, {
             method: "POST",
             url: "/api/sessions",
-            headers: jsonHeaders(app),
+            headers: { ...jsonHeaders(app), [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN },
             payload: JSON.stringify(payload),
           }),
         );

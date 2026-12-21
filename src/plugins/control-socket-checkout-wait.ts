@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { getHostRow } from "../services/host-registry.js";
+import {
+  CONTROL_SOCKET_VIA_HEADER,
+  CONTROL_SOCKET_VIA_TOKEN,
+} from "../services/internal-request.js";
 import { buildAuthHeaders, injectAndShape } from "./control-socket-core.js";
 import type { ReplyPayload } from "./control-socket-core.js";
 
@@ -81,7 +85,10 @@ export async function createWhenCheckoutReady(
       const status = await injectAndShape(app, {
         method: "GET",
         url: `/api/projects/${projectId}/host-checkouts/${encodeURIComponent(hostId)}/materialize`,
-        headers: buildAuthHeaders(app),
+        headers: {
+          ...buildAuthHeaders(app),
+          [CONTROL_SOCKET_VIA_HEADER]: CONTROL_SOCKET_VIA_TOKEN,
+        },
       });
       if (!status.ok) return status;
       const job = status.result as { state?: string; detail?: string };

@@ -144,21 +144,29 @@ describe("runCommand", () => {
           { client: fakeClient({ request }), io: fakeIo() },
         );
         expect(code).toBe(0);
-        expect(request).toHaveBeenCalledWith("sessions.spawn_child", {
-          command: "claude",
-          parentSessionId: "3",
-          targetPlatform: "darwin",
-          isolate: true,
-        });
+        expect(request).toHaveBeenCalledWith(
+          "sessions.spawn_child",
+          {
+            command: "claude",
+            parentSessionId: "3",
+            targetPlatform: "darwin",
+            isolate: true,
+          },
+          { timeoutMs: expect.any(Number) },
+        );
         await runCommand(
           ["session", "spawn-child", "--command", "claude", "--parent", "3", "--host", "mac-1"],
           { client: fakeClient({ request }), io: fakeIo() },
         );
-        expect(request).toHaveBeenLastCalledWith("sessions.spawn_child", {
-          command: "claude",
-          parentSessionId: "3",
-          targetHostId: "mac-1",
-        });
+        expect(request).toHaveBeenLastCalledWith(
+          "sessions.spawn_child",
+          {
+            command: "claude",
+            parentSessionId: "3",
+            targetHostId: "mac-1",
+          },
+          { timeoutMs: expect.any(Number) },
+        );
       });
 
       it("session spawn-child sends --project as `project` (#2110)", async () => {
@@ -168,11 +176,15 @@ describe("runCommand", () => {
           { client: fakeClient({ request }), io: fakeIo() },
         );
         expect(code).toBe(0);
-        expect(request).toHaveBeenCalledWith("sessions.spawn_child", {
-          command: "claude",
-          parentSessionId: "3",
-          project: "runway",
-        });
+        expect(request).toHaveBeenCalledWith(
+          "sessions.spawn_child",
+          {
+            command: "claude",
+            parentSessionId: "3",
+            project: "runway",
+          },
+          { timeoutMs: expect.any(Number) },
+        );
       });
 
       it("session spawn-child sends --open and rejects other values (#1624)", async () => {
@@ -182,11 +194,15 @@ describe("runCommand", () => {
           { client: fakeClient({ request }), io: fakeIo() },
         );
         expect(code).toBe(0);
-        expect(request).toHaveBeenCalledWith("sessions.spawn_child", {
-          command: "bash",
-          parentSessionId: "3",
-          open: "below",
-        });
+        expect(request).toHaveBeenCalledWith(
+          "sessions.spawn_child",
+          {
+            command: "bash",
+            parentSessionId: "3",
+            open: "below",
+          },
+          { timeoutMs: expect.any(Number) },
+        );
         expect(
           await runCommand(
             ["session", "spawn-child", "--command", "bash", "--parent", "3", "--open", "left"],
@@ -204,10 +220,14 @@ describe("runCommand", () => {
           io,
         });
         expect(client.request).toHaveBeenCalledTimes(1);
-        expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", {
-          command: "bash",
-          parentSessionId: "9",
-        });
+        expect(client.request).toHaveBeenCalledWith(
+          "sessions.spawn_child",
+          {
+            command: "bash",
+            parentSessionId: "9",
+          },
+          { timeoutMs: expect.any(Number) },
+        );
       });
     });
 
@@ -235,12 +255,16 @@ describe("runCommand", () => {
         ],
         { client, io },
       );
-      expect(client.request).toHaveBeenCalledWith("sessions.create", {
-        projectId: "1",
-        command: "bash",
-        kind: "dock",
-        skipPermissions: true,
-      });
+      expect(client.request).toHaveBeenCalledWith(
+        "sessions.create",
+        {
+          projectId: "1",
+          command: "bash",
+          kind: "dock",
+          skipPermissions: true,
+        },
+        { timeoutMs: expect.any(Number) },
+      );
     });
 
     it("session kill requires an id", async () => {
@@ -469,10 +493,14 @@ describe("runCommand", () => {
         client,
         io,
       });
-      expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", {
-        command: "claude",
-        parentSessionId: "9",
-      });
+      expect(client.request).toHaveBeenCalledWith(
+        "sessions.spawn_child",
+        {
+          command: "claude",
+          parentSessionId: "9",
+        },
+        { timeoutMs: expect.any(Number) },
+      );
     });
 
     it("session spawn-child falls back to --session for the parent when --parent is omitted", async () => {
@@ -482,18 +510,26 @@ describe("runCommand", () => {
         ["session", "spawn-child", "--command", "bash", "--session", "4", "--name", "child"],
         { client, io },
       );
-      expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", {
-        command: "bash",
-        parentSessionId: "4",
-        name: "child",
-      });
+      expect(client.request).toHaveBeenCalledWith(
+        "sessions.spawn_child",
+        {
+          command: "bash",
+          parentSessionId: "4",
+          name: "child",
+        },
+        { timeoutMs: expect.any(Number) },
+      );
     });
 
     it("session spawn-child omits parentSessionId entirely when neither --parent nor --session is given", async () => {
       const client = fakeClient();
       const io = fakeIo();
       await runCommand(["session", "spawn-child", "--command", "bash"], { client, io });
-      expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", { command: "bash" });
+      expect(client.request).toHaveBeenCalledWith(
+        "sessions.spawn_child",
+        { command: "bash" },
+        { timeoutMs: expect.any(Number) },
+      );
     });
 
     // Root-cause fix for the opencode `command`-embedded-prompt trap. Sent
@@ -507,10 +543,14 @@ describe("runCommand", () => {
         ["session", "spawn-child", "--command", "opencode", "--initial-prompt", "do the thing"],
         { client, io },
       );
-      expect(client.request).toHaveBeenCalledWith("sessions.spawn_child", {
-        command: "opencode",
-        seedPrompt: "do the thing",
-      });
+      expect(client.request).toHaveBeenCalledWith(
+        "sessions.spawn_child",
+        {
+          command: "opencode",
+          seedPrompt: "do the thing",
+        },
+        { timeoutMs: expect.any(Number) },
+      );
     });
 
     it("session rename: two positionals, or one positional name with --session for the id", async () => {

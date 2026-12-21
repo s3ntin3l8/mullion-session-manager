@@ -26,10 +26,14 @@ describe("runSessionExec", () => {
     );
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(client.request).toHaveBeenCalledWith("sessions.create", {
-      projectId: 1,
-      command: "bash",
-    });
+    expect(client.request).toHaveBeenCalledWith(
+      "sessions.create",
+      {
+        projectId: 1,
+        command: "bash",
+      },
+      { timeoutMs: expect.any(Number) },
+    );
     expect(client.openStream).toHaveBeenCalledWith("sessions.attach", {
       sessionId: 42,
       cols: 80,

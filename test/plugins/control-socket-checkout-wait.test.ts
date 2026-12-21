@@ -166,3 +166,13 @@ describe("control-socket create waits for a new host's checkout", () => {
     socket.destroy();
   });
 });
+
+// The socket clients must wait longer than the server does, or a slow clone
+// makes the caller time out while the session is created behind its back.
+describe("client socket timeout outlasts the server-side checkout wait", () => {
+  it("pins the client constant to CHECKOUT_WAIT_MAX_MS", async () => {
+    const client = await import("../../src/cli/client.mjs");
+    expect(client.CHECKOUT_WAIT_MAX_MS).toBe(CHECKOUT_WAIT_MAX_MS);
+    expect(client.CHECKOUT_WAIT_SOCKET_TIMEOUT_MS).toBeGreaterThan(CHECKOUT_WAIT_MAX_MS);
+  });
+});

@@ -50,6 +50,13 @@ export const WAIT_SOCKET_SLACK_MS = 15_000;
  * timeout (15 min) for another run in the same directory, then up to one more
  * for its own. */
 export const DOCK_START_TIMEOUT_MS = 32 * 60_000;
+/** sessions.create / sessions.spawn_child wait server-side for a clone on a
+ * host with no checkout (src/plugins/control-socket-checkout-wait.ts's
+ * CHECKOUT_WAIT_MAX_MS, pinned equal by test/plugins/control-socket-checkout-wait.test.ts),
+ * so the socket request timeout must outlast it or the caller errors out while
+ * the session is still created behind its back. */
+export const CHECKOUT_WAIT_MAX_MS = 10 * 60_000;
+export const CHECKOUT_WAIT_SOCKET_TIMEOUT_MS = CHECKOUT_WAIT_MAX_MS + WAIT_SOCKET_SLACK_MS;
 
 /** Discovery order from the plan: an explicit override, then the sibling of
  * the hook socket in this process's own SESSIONS_DIR (set for every spawned

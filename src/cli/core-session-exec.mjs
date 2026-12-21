@@ -6,6 +6,8 @@
 // text, exit codes) is what this split protects, and core.mjs re-exports the
 // public surface so the existing imports keep working.
 
+import { CHECKOUT_WAIT_SOCKET_TIMEOUT_MS } from "./client.mjs";
+
 // ---------------------------------------------------------------------------
 // session exec — the raw-mode/SIGWINCH plumbing is injected as `io` so this
 // stays unit-testable with fakes; mullion.mjs wires `io` to the real
@@ -14,7 +16,11 @@
 // ---------------------------------------------------------------------------
 
 export async function runSessionExec(client, { projectId, command, cols, rows, killOnExit }, io) {
-  const session = await client.request("sessions.create", { projectId, command });
+  const session = await client.request(
+    "sessions.create",
+    { projectId, command },
+    { timeoutMs: CHECKOUT_WAIT_SOCKET_TIMEOUT_MS },
+  );
   const sessionId = session.id;
   const stream = await client.openStream("sessions.attach", { sessionId, cols, rows });
   // Surfaces a failed attach (unknown/killed session, a multi-host proxy
