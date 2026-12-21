@@ -70,6 +70,23 @@
   align-items: center;
   gap: 8px;
 }
+/* Empty spacer reserving the exact footprint of the two 24px buttons + 8px gap
+   inside .pane-tab while the real .pane-tab-actions cluster is portaled out of
+   dockview's role="tab" / role="tablist" into .dv-tabs-and-actions-container. */
+.pane-tab-actions-slot {
+  width: 56px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.pane-tab-actions-portal {
+  position: absolute;
+  z-index: 5;
+}
+/* Anchor the portaled tab actions without creating a stacking context (same
+   rationale as the attention-ring rule below). */
+.cmux-root .dv-tabs-and-actions-container:has(.pane-tab-actions-portal) {
+  position: relative;
+}
 /* #3122 — "added here while you were away": a pane a fold or phone open
    added in the background. Blue (--b), not the theme accent: --accent-solid
    is the same green as the attention ring (--ring, identical in the light
