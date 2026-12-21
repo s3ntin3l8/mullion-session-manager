@@ -281,7 +281,8 @@ individual issue, only a repository):
   installation.
 - **dispatch** (#744) — Actions: write, Metadata — used for the
   release-please "Run" trigger (`POST .../actions/workflows/:id/dispatches`)
-  and for Task Master re-running a red check's failed Actions jobs
+  and for Task Master re-running a red check's failed Actions jobs (its own
+  retries and a human's **Re-run failed jobs** button)
   (`POST .../actions/runs/:id/rerun-failed-jobs`, `rerunFailedJobs`). Both need
   `actions: write`, a permission none of the other sets grants. An install that
   has not accepted it 403s the re-run, which Task Master reads as a refusal and

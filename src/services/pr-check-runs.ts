@@ -11,13 +11,15 @@
 // This is the same shape as the Workflow Runs path's `runsAnswered` flag
 // (the `warnUnstableRunsUnreadable` helper in task-reconciler.ts): the
 // lookup says whether GitHub answered, and the CALLER decides what an
-// unanswered lookup means. Five callers share it — the unstable-PR path
+// unanswered lookup means. Six callers share it — the unstable-PR path
 // (which holds the PR either way and only changes what the operator is
 // told), the blocked-PR path (#2971, which names a stuck non-Actions status
 // only from a list it actually read), the red-CI return (which stands down on
 // an unanswered lookup, exactly as it stood down on the old empty-list
-// answer), auto-approve's CI gate (which holds the approval on one) and the
-// red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one).
+// answer), auto-approve's CI gate (which holds the approval on one), the
+// red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one)
+// and the manual re-run (`task-ci-manual-rerun.ts`, which refuses on one rather
+// than re-running a head it could not read).
 //
 // The warning is throttled the same way — once per task per hour — because
 // this runs on every sweep tick (30s by default) and an unstable PR that
@@ -44,7 +46,12 @@ export type PrCheckRuns = { ok: true; runs: CheckRunResult[] } | { ok: false; de
  * line that cannot say which one it was is a log line nobody can act on.
  */
 export type PrCheckRunsSource =
-  "unstable-merge" | "blocked-merge" | "red-ci-return" | "approval-gate" | "park-release";
+  | "unstable-merge"
+  | "blocked-merge"
+  | "red-ci-return"
+  | "approval-gate"
+  | "park-release"
+  | "manual-rerun";
 
 /** Once per task per hour — see the header. */
 const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);

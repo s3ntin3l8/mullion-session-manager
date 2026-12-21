@@ -200,6 +200,25 @@ describe("red CI on a head the worker was already returned for", () => {
     );
   });
 
+  it("names a timed-out check on the park, and leaves a real failure's note generic", async () => {
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "test-backend", conclusion: "timed_out", url: runUrl(4242) },
+    ]);
+    const { row } = await afterTick({ ciReturnHeadSha: HEAD_SHA, ciRerunCount: 2 });
+
+    expect(row.needsHumanReason).toBe("ci-still-red");
+    expect(row.ciFailureKind).toBe("timeout");
+    expect(row.ciFailureCause).toBe("CI timed out in test-backend, likely a flake");
+  });
+
+  it("parks a real failure with no cause", async () => {
+    const { row } = await afterTick({ ciReturnHeadSha: HEAD_SHA, ciRerunCount: 2 });
+
+    expect(row.needsHumanReason).toBe("ci-still-red");
+    expect(row.ciFailureKind).toBeNull();
+    expect(row.ciFailureCause).toBeNull();
+  });
+
   it("parks without a rerun once the per-head rerun budget is spent", async () => {
     const { row } = await afterTick({ ciReturnHeadSha: HEAD_SHA, ciRerunCount: 2 });
 

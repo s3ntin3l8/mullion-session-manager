@@ -129,6 +129,17 @@ describe("merge blocked-thread detail", () => {
 });
 
 describe("the red-CI hold reasons", () => {
+  it("keeps the whole note beside a log-derived cause in the full form only", () => {
+    const cause = "CI timed out in internal/httpapi, likely a flake";
+    expect(
+      needsHumanText("ci-unfixable", "dependency-audit — no patched release", "full", cause),
+    ).toBe(`${cause} — dependency-audit — no patched release`);
+    expect(needsHumanText("ci-still-red", null, "full", cause)).toBe(cause);
+    expect(needsHumanText("ci-still-red", "codecov/patch", "short", cause)).toBe(
+      `${cause} (codecov/patch)`,
+    );
+  });
+
   it("names the check and, for an unfixable one, the worker's reason", () => {
     expect(needsHumanText("ci-unfixable", "dependency-audit — no patched release")).toBe(
       "a CI check can't be fixed from this PR: dependency-audit — no patched release",
@@ -218,5 +229,18 @@ describe("code-scanning-alerts", () => {
     );
     expect(codeScanningAlertsUrl("https://example.com/o/r/pull/7")).toBeNull();
     expect(codeScanningAlertsUrl(null)).toBeNull();
+  });
+});
+
+describe("needsHumanText with a log-derived cause", () => {
+  it("replaces the generic CI text, keeping the check beside the cause on both forms", () => {
+    const cause = "CI timed out in internal/httpapi, likely a flake";
+    expect(needsHumanText("ci-still-red", "test-backend", "full", cause)).toBe(
+      `${cause} — test-backend`,
+    );
+    expect(needsHumanText("ci-still-red", "test-backend", "short", cause)).toBe(
+      `${cause} (test-backend)`,
+    );
+    expect(needsHumanText("code-scanning-alerts", "CodeQL", "full", cause)).not.toBe(cause);
   });
 });

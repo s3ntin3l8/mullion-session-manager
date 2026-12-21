@@ -649,7 +649,8 @@ export function TaskCard({
           data-testid="ci-hold-needs-human"
           title={task.ciHoldNote || undefined}
         >
-          {needsHumanText(task.needsHumanReason, task.ciHoldNote, "short")}, needs a human
+          {needsHumanText(task.needsHumanReason, task.ciHoldNote, "short", task.ciFailureCause)},
+          needs a human
         </div>
       )}
       {task.status === "reviewing" && task.needsHumanReason === "review-inconclusive" && (

@@ -101,6 +101,60 @@ describe("TaskDetailView needs a human", () => {
     expect(line).toHaveTextContent('use "Merge anyway"');
   });
 
+  it("shows the log's cause and a Re-run failed jobs button for a timed-out check", async () => {
+    const rerun = vi.fn().mockResolvedValue(undefined);
+    const t = task({
+      ...parked,
+      needsHumanReason: "ci-still-red",
+      ciHoldNote: "test-backend",
+      ciFailureKind: "timeout",
+      ciFailureCause: "CI timed out in internal/httpapi, likely a flake",
+      ciRerun: "offered",
+    });
+    setTasks([t], { rerunFailedJobsTask: rerun });
+    renderDetail(t.id);
+    expect(screen.getByTestId("ci-hold-needs-human")).toHaveTextContent(
+      "Needs a human: CI timed out in internal/httpapi, likely a flake",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Re-run failed jobs" }));
+    expect(rerun).toHaveBeenCalledWith(t.id);
+  });
+
+  it("disables the button once the re-run was requested, and offers none for a real failure", () => {
+    const requested = task({
+      ...parked,
+      needsHumanReason: "ci-still-red",
+      ciFailureKind: "timeout",
+      ciFailureCause: "CI timed out, likely a flake",
+      ciRerun: "requested",
+    });
+    setTasks([requested]);
+    const { unmount } = renderDetail(requested.id);
+    expect(screen.getByRole("button", { name: "Re-run requested" })).toBeDisabled();
+    unmount();
+
+    const real = task({ ...parked, needsHumanReason: "ci-still-red", ciHoldNote: "lint" });
+    setTasks([real]);
+    renderDetail(real.id);
+    expect(screen.queryByTestId("rerun-failed-jobs")).toBeNull();
+  });
+
+  it("shows a refused re-run's message", async () => {
+    const { ApiError } = await import("../api/index.js");
+    const rerun = vi.fn().mockRejectedValue(new ApiError("already re-run for this commit", 409));
+    const t = task({
+      ...parked,
+      needsHumanReason: "ci-still-red",
+      ciFailureKind: "infrastructure",
+      ciFailureCause: "CI hit an infrastructure problem, likely a flake",
+      ciRerun: "offered",
+    });
+    setTasks([t], { rerunFailedJobsTask: rerun });
+    renderDetail(t.id);
+    await userEvent.click(screen.getByRole("button", { name: "Re-run failed jobs" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already re-run for this commit");
+  });
+
   it("uses the cancelled-check hint for ci-cancelled", () => {
     const t = task({
       ...parked,

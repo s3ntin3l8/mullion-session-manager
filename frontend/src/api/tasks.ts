@@ -137,6 +137,13 @@ export const tasksApi = {
       { method: "POST" },
     ),
 
+  // "Re-run failed jobs" on a task parked for a timed-out / flaky check: one
+  // request per head, refused (409) after that. Never automatic.
+  rerunFailedJobsTask: (id: number) =>
+    request<{ rerun: boolean; runs: number }>(`/api/tasks/${id}/rerun-failed-jobs`, {
+      method: "POST",
+    }),
+
   // Operator approval for a held `.github/workflows/` change. `sha` is the
   // head commit the drawer showed; the server refuses (409
   // `workflow-change-stale`) if the branch has moved since.

@@ -5,6 +5,7 @@ import type { projects } from "../db/schema.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { rerunFailedJobs } from "./github-write.js";
+import { diagnoseRedChecks } from "./ci-failure-diagnosis.js";
 import {
   actionsRunIdFromCheckUrl,
   isPassingCheckConclusion,
@@ -162,6 +163,48 @@ export async function holdCodeScanningAlerts(
 }
 
 /**
+ * After the park is taken (so a tick that loses the park CAS never re-reads the
+ * logs): say on the card when every red check was a timeout or an infrastructure
+ * failure. Guarded on the park still being this one. A failed or slow log read
+ * only leaves the generic text; it never undoes the park.
+ */
+async function recordFlakeCause(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  park: {
+    reason: "ci-unfixable" | "ci-still-red" | "ci-cancelled" | "code-scanning-alerts";
+    headSha: string;
+    repoRef?: GitHubRepoRef;
+    redChecks: { name: string; conclusion?: string | null; url?: string }[];
+  },
+): Promise<void> {
+  if (park.reason === "code-scanning-alerts" || !park.repoRef) return;
+  try {
+    const token = await resolveGitHubToken(app, park.repoRef, "read");
+    if (!token) return;
+    const diagnosed = await diagnoseRedChecks(token, park.repoRef, park.redChecks);
+    if (!diagnosed) return;
+    app.db
+      .update(tasks)
+      .set({ ciFailureKind: diagnosed.kind, ciFailureCause: diagnosed.cause })
+      .where(
+        and(
+          eq(tasks.id, task.id),
+          eq(tasks.status, "reviewing"),
+          eq(tasks.needsHumanReason, park.reason),
+          eq(tasks.lastReviewedHeadSha, park.headSha),
+        ),
+      )
+      .run();
+  } catch (err) {
+    app.log.warn(
+      { err, taskId: task.id },
+      "task reconcile: could not classify the red check's log",
+    );
+  }
+}
+
+/**
  * Park a task whose red check no further automatic step will clear, for a human.
  * `ci-unfixable`: the worker said so. `ci-still-red`: it pushed nothing and the
  * reruns did not clear it. `ci-cancelled`: a check's latest run was cancelled
@@ -179,7 +222,9 @@ async function parkRedCiForHuman(
   park: {
     reason: "ci-unfixable" | "ci-still-red" | "ci-cancelled" | "code-scanning-alerts";
     headSha: string;
-    redChecks: { name: string }[];
+    redChecks: { name: string; conclusion?: string | null; url?: string }[];
+    /** Read for the failed jobs' logs; with it a timeout or infrastructure failure is named. */
+    repoRef?: GitHubRepoRef;
     mergeableState?: string;
     workflowOnly?: boolean;
     workerReason?: string;
@@ -200,6 +245,8 @@ async function parkRedCiForHuman(
       autoReturnCapAnnouncedAt: new Date(),
       needsHumanReason: park.reason,
       ciHoldNote: detail ? `${names} — ${detail}` : names,
+      ciFailureKind: null,
+      ciFailureCause: null,
       lastReviewedHeadSha: park.headSha,
     })
     .where(
@@ -214,6 +261,7 @@ async function parkRedCiForHuman(
     .run();
   if (parked.changes === 0) return;
   ciRerunRequestedAt.delete(task.id);
+  await recordFlakeCause(app, task, park);
   app.log.warn(
     {
       taskId: task.id,
@@ -286,7 +334,7 @@ export async function holdRedCiWithoutProgress(
     /** The named failures are workflow runs with no red check runs to rerun. */
     workflowOnly?: boolean;
   },
-  redChecks: { name: string }[],
+  redChecks: { name: string; conclusion?: string | null; url?: string }[],
 ): Promise<true> {
   // Already parked (by this arm or the cap): nothing more to say or do.
   if (task.autoReturnCapAnnouncedAt !== null) return true;
@@ -303,6 +351,7 @@ export async function holdRedCiWithoutProgress(
       reason: "ci-unfixable",
       headSha: current.headSha,
       redChecks,
+      repoRef: current.repoRef,
       mergeableState: current.mergeableState,
       workflowOnly: current.workflowOnly,
       workerReason: sanitiseCiUnfixableReason(declared),
@@ -370,6 +419,7 @@ export async function holdRedCiWithoutProgress(
     reason: "ci-still-red",
     headSha: current.headSha,
     redChecks,
+    repoRef: current.repoRef,
     mergeableState: current.mergeableState,
     workflowOnly: current.workflowOnly,
   });
@@ -404,7 +454,7 @@ export async function holdCancelledCi(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: { headSha: string; repoRef: GitHubRepoRef; mergeableState?: string },
-  cancelledChecks: { name: string; url?: string }[],
+  cancelledChecks: { name: string; url?: string; conclusion?: string | null }[],
 ): Promise<void> {
   // A code-scanning park does not own a cancelled check beside it: without its
   // re-run that park could never lift. (The park CAS below is then a no-op.)
@@ -482,7 +532,8 @@ export async function holdCancelledCi(
   await parkRedCiForHuman(app, task, project, {
     reason: "ci-cancelled",
     headSha: current.headSha,
-    redChecks: cancelledChecks,
+    redChecks: cancelledChecks.map((c) => ({ ...c, conclusion: "cancelled" })),
+    repoRef: current.repoRef,
     mergeableState: current.mergeableState,
     // An accepted re-run of this head is what spent an attempt.
     rerunAttempted: spent > 0,

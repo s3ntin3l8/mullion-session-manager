@@ -1403,6 +1403,15 @@ export const tasks = sqliteTable(
     // the run that owns it did not clear it; `ciHoldNote` names the checks.
     // `code-scanning-alerts`'s note names the checks and their output titles.
     ciHoldNote: text("ci_hold_note"),
+    // What the red check's log says it was (`ci-failure-classifier.ts`): `timeout`
+    // or `infrastructure`, with the sentence for the card in `ciFailureCause`. Set
+    // by the same park that writes `ciHoldNote`, cleared with it; null for a real
+    // failure, which keeps the generic text.
+    ciFailureKind: text("ci_failure_kind", { enum: ["timeout", "infrastructure"] }),
+    ciFailureCause: text("ci_failure_cause"),
+    // The head a human's "Re-run failed jobs" was spent on: one request per head
+    // (claimed before the GitHub call), a new head reads as unspent.
+    ciManualRerunHeadSha: text("ci_manual_rerun_head_sha"),
     // The PR head a human chose "Merge anyway" on while only NON-required checks
     // were red. `attemptMerge`'s `unstable` arm merges only while this equals the
     // PR's current head, so a later push voids it. Never read by the `blocked`

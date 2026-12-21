@@ -52,6 +52,9 @@ const TEXT_COLUMNS = [
   "needsHumanReason",
   // The note behind the two CI-hold reasons (check names and the worker's reason).
   "ciHoldNote",
+  // What the red check's log said (timeout / infrastructure) and the sentence for the card.
+  "ciFailureKind",
+  "ciFailureCause",
   // The held workflow change: JSON `{ sha, files }`, as task-workflow-gate.ts
   // writes it. Lets a scene show the sidebar's approval panel (#3108).
   "workflowChange",

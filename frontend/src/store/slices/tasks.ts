@@ -253,6 +253,11 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       return task;
     },
 
+    rerunFailedJobsTask: async (id) => {
+      await api.rerunFailedJobsTask(id);
+      void get().refreshTasks();
+    },
+
     startTasksStream: () => {
       // Debounced refetch, not payload-driven patching — refreshTasks()
       // already has queue-once-more semantics (tasksRefreshQueued, above)

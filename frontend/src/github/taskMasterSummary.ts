@@ -53,7 +53,10 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   // A parked red CI check names itself even while an approval is held (that is when
   // it happens), so it comes before the approval line.
   if (isCiHoldReason(t.needsHumanReason) && t.autoReturnCapAnnouncedAt) {
-    return { reason: needsHumanText(t.needsHumanReason, t.ciHoldNote), kind: "stopped" };
+    return {
+      reason: needsHumanText(t.needsHumanReason, t.ciHoldNote, "full", t.ciFailureCause),
+      kind: "stopped",
+    };
   }
   if (t.approvalState === "awaiting-human") {
     return { reason: approvalStateText(t.approvalState, t.autoReturnRounds), kind: "review" };
@@ -62,7 +65,10 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }
   if (t.autoReturnCapped) {
-    return { reason: needsHumanText(t.needsHumanReason, t.ciHoldNote), kind: "stopped" };
+    return {
+      reason: needsHumanText(t.needsHumanReason, t.ciHoldNote, "full", t.ciFailureCause),
+      kind: "stopped",
+    };
   }
   if (t.mergeError) return { reason: `merge failed: ${t.mergeError}`, kind: "failed" };
   if (t.releaseError) return { reason: `release failed: ${t.releaseError}`, kind: "failed" };

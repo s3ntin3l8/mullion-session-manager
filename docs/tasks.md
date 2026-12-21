@@ -775,6 +775,14 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   re-arms the task. The simplest way out of a flake: re-run the failed check on
   GitHub. Once every check on that commit passes, the park lifts on its own and
   the task carries on (re-review if its review was cut short, then auto-approve).
+  When a red check's failed-job log (last 200 lines) reads as a timeout
+  (`panic: test timed out`, a cancelled run) or an infrastructure failure
+  (network, runner), the card says so ("CI timed out in internal/httpapi, likely a
+  flake") instead of the generic text, and the task detail offers **Re-run failed
+  jobs**. It calls GitHub's rerun-failed-jobs endpoint once per head commit and
+  never runs on its own; a real test/lint/build failure keeps the generic text and
+  no button. The cause is the park-time log's finding and is not re-read after a
+  re-run.
 - `code-scanning-alerts` — code scanning (the `CodeQL` check, or another SARIF
   tool's) is red on the PR, and nothing else is. The card names the check and the
   task detail links the PR's open alerts. The worker is not sent back: it cannot
@@ -788,7 +796,8 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   commit while a cancelled check is required), and re-running its Actions run
   (up to twice) did not clear it, or GitHub refused the re-run, or the check is
   not an Actions run of the repository.
-  Re-run the check on GitHub: the task approves itself once it passes. Pushing a
+  Re-run the check on GitHub (or with **Re-run failed jobs** when the card names
+  a timeout): the task approves itself once it passes. Pushing a
   new commit also re-arms the task.
 - `review-inconclusive` — both review attempts (the first and the automatic
   re-run) ended without a verdict. Click **Retry review**, use `mullion review`
