@@ -4,17 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { adoptRemoteHead, inspectHeadDivergence } from "../../src/services/git-adopt-remote.js";
+import { gitEnv } from "../../src/services/git-env.js";
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: gitEnv() }).trim();
 }
 
 function makeRepo(): { dir: string; branch: string; baseSha: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-adopt-remote-"));
   const branch = "feature";
   git(dir, "init", "-b", "main");
-  git(dir, "config", "user.email", "test@example.com");
-  git(dir, "config", "user.name", "Test User");
   fs.writeFileSync(path.join(dir, "base.txt"), "base\n");
   git(dir, "add", "base.txt");
   git(dir, "commit", "-m", "base");

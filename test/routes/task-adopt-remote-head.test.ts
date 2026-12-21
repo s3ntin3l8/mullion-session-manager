@@ -11,6 +11,7 @@ import { holdForUnpushedHead } from "../../src/services/task-unpushed-hold.js";
 import { getPullRequestByNumber } from "../../src/services/github-write.js";
 import { resolveGitHubToken } from "../../src/services/github-integration.js";
 import { resolveRepoRef } from "../../src/services/host-git.js";
+import { gitEnv } from "../../src/services/git-env.js";
 import { eq } from "drizzle-orm";
 
 vi.mock("../../src/services/github-write.js", async (importOriginal) => {
@@ -27,7 +28,7 @@ vi.mock("../../src/services/host-git.js", async (importOriginal) => {
 });
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: gitEnv() }).trim();
 }
 
 function makeRebasedRepo(opts: { dirty?: boolean; unpushed?: boolean } = {}) {
@@ -39,8 +40,6 @@ function makeRebasedRepo(opts: { dirty?: boolean; unpushed?: boolean } = {}) {
 
   git(root, "init", "--bare", originDir);
   git(root, "clone", originDir, dir);
-  git(dir, "config", "user.email", "test@example.com");
-  git(dir, "config", "user.name", "Test User");
   git(dir, "checkout", "-b", "main");
   fs.writeFileSync(path.join(dir, "base.txt"), "base\n");
   git(dir, "add", "base.txt");
@@ -57,8 +56,6 @@ function makeRebasedRepo(opts: { dirty?: boolean; unpushed?: boolean } = {}) {
   // Rebase externally in a separate clone and force-push to origin so the
   // rebased commit is NOT in the worktree's object store before adoption.
   git(root, "clone", "-b", "main", originDir, otherDir);
-  git(otherDir, "config", "user.email", "other@example.com");
-  git(otherDir, "config", "user.name", "Other User");
   fs.writeFileSync(path.join(otherDir, "main.txt"), "main\n");
   git(otherDir, "add", "main.txt");
   git(otherDir, "commit", "-m", "chore: main");
