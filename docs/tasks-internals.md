@@ -3007,8 +3007,8 @@ once **all** of the following hold:
    re-arms the task, exactly as for `ci-still-red`. A human who re-runs the
    check by hand instead needs no push: the sweep still evaluates the parked
    task, and once the latest check passes the gate approves it, lifting the
-   park first (`releaseCancelledCiPark`), since approving does not clear a
-   review-loop reason.
+   park first (`clearStaleNeedsHumanReasons` or `releaseCancelledCiPark`), since
+   approving does not clear a review-loop reason.
 
 5. **The PR's `mergeable` field reads exactly `true` (`#1334`)** —
    `mergeable === null` ("unknown," GitHub still computing after a push) is
