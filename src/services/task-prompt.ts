@@ -1776,6 +1776,46 @@ export function buildSuggestionsPrompt(
   return `${preamble}${SECTION_BREAK}${body}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }
 
+/** The files a mechanical rebase stopped on, as the prompt reports them. */
+export interface RebaseConflictInfo {
+  paths: string[];
+  /** The subset that is generated output (a head containing "Code generated"). */
+  generated?: string[];
+}
+
+/**
+ * The rebase hints both conflict prompts share: the conflicted paths when
+ * known, the rule for a generated file, and the migration-number check. A
+ * conflict is always resolved by rebasing, never by merging the base branch in.
+ */
+function rebaseConflictHints(conflicts?: RebaseConflictInfo): string {
+  const listed = conflicts?.paths ?? [];
+  const generated = conflicts?.generated ?? [];
+  const paths =
+    listed.length > 0
+      ? `The rebase stopped on: ${listed.map((p) => `\`${p}\``).join(", ")}.\n\n`
+      : "";
+  const generatedNote =
+    generated.length > 0
+      ? `These conflicted files are generated ("Code generated" in their header): ${generated
+          .map((p) => `\`${p}\``)
+          .join(", ")}. Do not hand-merge them: resolve the source they are generated from, ` +
+        "then regenerate them with the repo's generator.\n\n"
+      : "";
+  return (
+    paths +
+    generatedNote +
+    'Any file whose header says "Code generated" is generated output: resolve its source, ' +
+    "regenerate it with the repo's generator, and do not hand-merge it.\n\n" +
+    "After the rebase, check for duplicate numeric prefixes in migration directories: " +
+    "`git ls-tree --name-only origin/<base> <migrations dir>/` against the same on your branch " +
+    "(and `git ls-tree --name-only HEAD <migrations dir>/`). If your branch's migration number " +
+    "is now taken on the base, renumber your migration(s) past the base's highest.\n\n" +
+    "Never merge the base branch into this branch: always rebase, so history stays linear and " +
+    "the diff holds only this task's own changes."
+  );
+}
+
 /**
  * The auto-rebase worker's prompt (`task-reconciler.ts`'s `attemptAutoRebase`,
  * #758) — sent when a `done` task's PR has a real conflict with its base
@@ -1803,7 +1843,9 @@ export function buildSuggestionsPrompt(
  *   approved. Ending the turn only signals THIS rebase attempt is over, not
  *   a lifecycle transition.
  */
-export function buildRebasePrompt(opts: WorkerPreambleOptions & { baseRef: string }): string {
+export function buildRebasePrompt(
+  opts: WorkerPreambleOptions & { baseRef: string; conflicts?: RebaseConflictInfo },
+): string {
   const preamble = buildTaskMasterPreamble(opts);
   const instructions =
     `Your pull request for ${opts.branchName} has a merge conflict with ${opts.baseRef} that is ` +
@@ -1817,6 +1859,7 @@ export function buildRebasePrompt(opts: WorkerPreambleOptions & { baseRef: strin
     "hand. If no regeneration command is documented, say so in your final message and resolve " +
     "it by hand. Before finishing, confirm no conflict markers remain: " +
     "`git grep -nE '^(<<<<<<<|>>>>>>>)'`.\n\n" +
+    `${rebaseConflictHints(opts.conflicts)}\n\n` +
     "Then, after any regeneration, re-run the repo's own " +
     "verification gate (the same one the instructions above point at) — a conflict resolution " +
     "that isn't re-verified can silently break something the original change got right.\n\n" +
@@ -1899,21 +1942,28 @@ export function buildPrReviewCommentsPrompt(
  * The merge-conflict auto-return's prompt (`returnConflictingPrToWorker`,
  * task-reconciler.ts) — the PR conflicts with its base and auto-rebase could
  * not (or may not) resolve it, so the worker does it, as a human did by hand
- * for #3277. It asks for a MERGE of the base, not a rebase: Mullion pushes at
- * the end of the turn like any other auto-return round, and a merge commit
- * lands as a plain fast-forward where a rebase would need a force push.
+ * for #3277. It asks for a REBASE onto the base, never a merge: a merge commit
+ * pulls the base's own changes (workflow files included) into the PR's diff.
+ * The push at the end of the turn is a force-with-lease of the rebased branch.
  */
 export function buildMergeConflictPrompt(
-  opts: WorkerPreambleOptions & { baseRef: string; reason: string },
+  opts: WorkerPreambleOptions & {
+    baseRef: string;
+    reason: string;
+    conflicts?: RebaseConflictInfo;
+  },
 ): string {
   const preamble = buildTaskMasterPreamble(opts);
   const instructions =
     `Your pull request for ${opts.branchName} conflicts with ${opts.baseRef}, so GitHub cannot ` +
     `merge it and runs no checks on it. ${opts.reason}\n\n` +
-    `Run \`git fetch origin\`, then merge \`origin/${opts.baseRef}\` into ${opts.branchName} ` +
-    "(`git merge`, or rebase if you prefer) and resolve every conflict. A generated file (a lockfile, " +
-    "a baseline, a snapshot) is not merged by hand: take the base's copy and regenerate it with the " +
-    "command the repo's AGENTS.md or CONTRIBUTING.md names. Confirm no conflict markers remain " +
+    `Run \`git fetch origin\`, then rebase ${opts.branchName} onto \`origin/${opts.baseRef}\` ` +
+    "(`git rebase`, never `git merge`; if `origin/" +
+    opts.branchName +
+    "` has commits you " +
+    "lack, rebase onto that first) and resolve every conflict.\n\n" +
+    `${rebaseConflictHints(opts.conflicts)}\n\n` +
+    "Confirm no conflict markers remain " +
     "(`git grep -nE '^(<<<<<<<|>>>>>>>)'`), re-run the repo's own verification gate, and commit " +
     "everything. Then finish your turn as usual: Mullion pushes your commits and the review runs " +
     "on the result. Do not switch to or create another branch.";

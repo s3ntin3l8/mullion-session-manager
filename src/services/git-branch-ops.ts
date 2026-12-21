@@ -207,13 +207,64 @@ export async function rebaseBranch(cwd: string, onto?: string): Promise<GitBranc
   if (!target) return { ok: false, reason: "no-base" };
   if (!(await refExists(cwd, target))) return { ok: false, reason: "no-such-ref", detail: target };
 
+  // The remote task branch may carry commits this checkout lacks (a push from
+  // another host, a fix a human added). Replay the local commits onto that head
+  // first, so the force-with-lease push that follows does not drop them and the
+  // heads are never left diverged. A rebase, never a merge.
+  const remoteHead = `origin/${state.branch}`;
+  let movedOntoRemote = false;
+  if (target !== remoteHead && (await refExists(cwd, `refs/remotes/${remoteHead}`))) {
+    const remoteMerged = await runGit(cwd, ["merge-base", "--is-ancestor", remoteHead, "HEAD"]);
+    if (remoteMerged.code !== 0) {
+      const onRemote = await rebaseOnto(cwd, remoteHead);
+      if (!onRemote.ok) return onRemote;
+      movedOntoRemote = true;
+    }
+  }
   const upToDate = await runGit(cwd, ["merge-base", "--is-ancestor", target, "HEAD"]);
-  if (upToDate.code === 0) return { ok: true, reason: "already-up-to-date", detail: target };
+  if (upToDate.code === 0) {
+    return movedOntoRemote
+      ? { ok: true, detail: target }
+      : { ok: true, reason: "already-up-to-date", detail: target };
+  }
+  const onTarget = await rebaseOnto(cwd, target);
+  return onTarget.ok ? { ok: true, detail: target } : onTarget;
+}
 
+/** How many leading bytes of a file are searched for the generated-code marker. */
+const GENERATED_MARKER_SCAN_BYTES = 2048;
+
+/**
+ * Which of the conflicted `paths` are generated output: a file whose head
+ * contains "Code generated" (Go's `// Code generated ... DO NOT EDIT.` and the
+ * same convention elsewhere), read from the checked-in version since the
+ * aborted rebase left no conflict markers behind. A text merge of those cannot
+ * succeed: the source is resolved and the file regenerated.
+ */
+async function generatedPaths(cwd: string, paths: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const file of paths) {
+    const blob = await runGit(cwd, ["show", `HEAD:${file}`]);
+    if (
+      blob.code === 0 &&
+      blob.stdout.slice(0, GENERATED_MARKER_SCAN_BYTES).includes("Code generated")
+    ) {
+      found.push(file);
+    }
+  }
+  return found;
+}
+
+/**
+ * One `git rebase <onto>`: a conflict (or any other stop) is aborted so the
+ * checkout is never left mid-rebase, and the conflicting files come back with
+ * the refusal.
+ */
+async function rebaseOnto(cwd: string, onto: string): Promise<GitBranchOpResult> {
   // `core.editor=true`: a rebase that wants a message (it never should
   // non-interactively) must not hang on an editor the host cannot show.
-  const res = await runGit(cwd, ["-c", "core.editor=true", "rebase", target], REBASE_TIMEOUT_MS);
-  if (res.code === 0) return { ok: true, detail: target };
+  const res = await runGit(cwd, ["-c", "core.editor=true", "rebase", onto], REBASE_TIMEOUT_MS);
+  if (res.code === 0) return { ok: true, detail: onto };
 
   const conflicted = await runGit(cwd, ["diff", "--name-only", "--diff-filter=U"]);
   const conflicts = conflicted.stdout.split("\n").filter((f) => f.length > 0);
@@ -224,7 +275,15 @@ export async function rebaseBranch(cwd: string, onto?: string): Promise<GitBranc
     return failed(aborted, "git rebase --abort failed — the checkout is mid-rebase");
   }
   if (conflicts.length > 0) {
-    return { ok: false, reason: "conflicts", detail: target, conflicts: conflicts.slice(0, 50) };
+    const listed = conflicts.slice(0, 50);
+    const generated = await generatedPaths(cwd, listed);
+    return {
+      ok: false,
+      reason: "conflicts",
+      detail: onto,
+      conflicts: listed,
+      ...(generated.length > 0 ? { generated } : {}),
+    };
   }
   return failed(res, "git rebase failed");
 }

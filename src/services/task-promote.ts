@@ -213,15 +213,22 @@ async function rebaseBehindWorkflows(
     return { ok: false, outcome: { ok: false, reason: "push-failed", detail } };
   }
   if (!result.ok) {
+    const generatedNote = result.generated?.length
+      ? `; ${result.generated.slice(0, 5).join(", ")} ${result.generated.length === 1 ? "is" : "are"} generated: resolve the source and regenerate, do not hand-merge`
+      : "";
     const why =
       result.reason === "conflicts"
-        ? `rebasing onto ${behind.base} conflicts${result.conflicts?.length ? ` in ${result.conflicts.slice(0, 5).join(", ")}` : ""}`
+        ? `rebasing onto ${result.detail ?? behind.base} conflicts${result.conflicts?.length ? ` in ${result.conflicts.slice(0, 5).join(", ")}` : ""}${generatedNote}`
         : `the rebase onto ${behind.base} could not run (${result.reason})`;
     // attemptAutoRebase only accepts a task that is not in a worker round; the
     // worker's own in_progress push keeps the plain rebase-needed detail.
     if (project.autoApprove && (task.status === "done" || task.status === "reviewing")) {
       try {
-        await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""));
+        await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""), {
+          conflicts: result.conflicts?.length
+            ? { paths: result.conflicts, generated: result.generated }
+            : undefined,
+        });
       } catch (err) {
         app.log.warn({ err, taskId: task.id }, "task promote: auto-rebase hand-off failed");
       }
