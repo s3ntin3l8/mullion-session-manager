@@ -472,6 +472,10 @@ export interface AppSettings {
     // finishes its turn or exits, so a parent that ended its turn instead of
     // blocking in sessions.wait still learns the result. Issue #3972 — also when a
     // child is blocked on a human (a gate, plan approval or question). Default on.
+    // #3985 — after a `rate_limit` stop_failure with a future reset (<= 7 days),
+    // queue a system prompt to continue a non-task session one minute after the
+    // reset. Off by default; stops after 3 consecutive resumes with no completed turn.
+    autoResumeAfterRateLimit: boolean;
     notifyParentOnChildFinish: boolean;
     // Ask the human (MCP elicitation, a dialog in the agent's own terminal)
     // before an agent's Mullion MCP tool does something irreversible:

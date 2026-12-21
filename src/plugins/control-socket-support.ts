@@ -10,6 +10,10 @@ import { projects, sessions } from "../db/schema.js";
 import { crossProjectAllowed, messageAllowed } from "../services/cross-project.js";
 import { humanTypedRecently } from "../services/human-typing.js";
 import {
+  cancelAutoResumeIfStale,
+  noteAutoResumeDelivered,
+} from "../services/rate-limit-auto-resume.js";
+import {
   SessionMessageQueue,
   frameMessage,
   WindowRateLimiter,
@@ -586,6 +590,11 @@ export function messageState(app: FastifyInstance): MessageState {
       if (message.source === "human" && humanTypedRecently(app, String(message.targetSessionId))) {
         return { state: "wait" };
       }
+      // A rate-limit auto-resume (#3985) is cancelled if the setting was turned off, the
+      // session ended or became a task session, or the human typed after it was scheduled.
+      if (cancelAutoResumeIfStale(app, queue, message)) {
+        return { state: "wait" };
+      }
       const refusal = await refuseIfBlockedOrGone(app, String(message.targetSessionId), {
         refuseBusy: true,
       });
@@ -660,7 +669,10 @@ export function messageState(app: FastifyInstance): MessageState {
             retry: !typedBeforeRefusal && isBusyOrBlocked(delivery.error),
           };
     },
-    onChange: (message) => auditMessage(app, message),
+    onChange: (message) => {
+      auditMessage(app, message);
+      noteAutoResumeDelivered(app, message);
+    },
   });
   const state = { queue, limiter: new WindowRateLimiter(MESSAGES_PER_MINUTE, 60_000) };
   messageStates.set(app, state);

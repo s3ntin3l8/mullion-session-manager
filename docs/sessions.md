@@ -272,6 +272,27 @@ does not lose it.
 - **Typing quiet period.** Only genuine keystrokes count (`isGenuineUserInput`): the
   automated terminal-protocol writes on the same channel (colour-query replies, theme
   pushes) do not hold a prompt back.
+
+### Automatic continue after a usage limit resets
+
+When **Settings → Sessions → Continue a session after a usage limit resets**
+(`sessions.autoResumeAfterRateLimit`, default **off**) is turned on, an interactive
+(non-task) session that records a `rate_limit` `stop_failure` with a future reset time
+(parsed by `services/rate-limit-reset.ts`, at most 7 days ahead) gets one queued
+`system` prompt (`"The usage limit has reset. Continue where you left off."`) with
+`notBefore` set to one minute after the reset.
+
+- At most one pending auto-resume prompt exists per session at a time.
+- If the failure carries no reset time (soft limit, mcode, opencode) or the reset is
+  more than 7 days ahead, nothing is queued.
+- It is cancelled if the session makes progress, receives genuine human input, or
+  exits before delivery, or if the setting is turned off.
+- Delivery uses the durable message queue, so it survives a server restart and never
+  types into an approval dialog or over recent human input.
+- After 3 consecutive automatic continues delivered with no completed turn (or genuine
+  human input) in between, Mullion stops scheduling for that session. The counter is
+  stored on `sessions.auto_resume_attempts`, so it survives restarts and queue pruning.
+- Task Master sessions are excluded (Task Master manages its own park/resume loop).
 - **Remote sessions.** Delivery reaches a session on another host, and that host
   re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
   typing quiet period is only observed for a session on the primary (the stamp lives on

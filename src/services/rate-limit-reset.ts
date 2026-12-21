@@ -33,7 +33,7 @@ const CLASSIFICATION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
  * (`codex-rate-limit.ts`) and agy put the sentence in `error` itself, and a
  * human sentence is not a classification token.
  */
-function readStopFailureMessage(payload: unknown): string | null {
+export function readStopFailureMessage(payload: unknown): string | null {
   if (typeof payload !== "object" || payload === null) return null;
   const { error, errorDetails } = payload as { error?: unknown; errorDetails?: unknown };
   const detail = typeof errorDetails === "string" && errorDetails ? errorDetails : null;
@@ -110,7 +110,11 @@ export interface RateLimitResetRead {
  * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
  * that (task-auto-rebase.ts).
  */
-export function readRateLimitReset(app: FastifyInstance, sessionId: number): RateLimitResetRead {
+export function readRateLimitReset(
+  app: FastifyInstance,
+  sessionId: number,
+  now: number = Date.now(),
+): RateLimitResetRead {
   // Walk newest-first for the newest event that actually states a reset. A
   // synthesized soft-limit event (#3806) is reset-less and can be written
   // after the hard-limit event that named the reset, so returning only the
@@ -127,7 +131,6 @@ export function readRateLimitReset(app: FastifyInstance, sessionId: number): Rat
     break;
   }
   if (reset === null) reset = readRolloutReset(app, sessionId);
-  const now = Date.now();
   const ahead = reset !== null && reset.getTime() > now;
   // `expired` describes the session's latest event only. An older event's
   // reset may have passed while the newest one (a reset-less soft-limit or
@@ -139,7 +142,7 @@ export function readRateLimitReset(app: FastifyInstance, sessionId: number): Rat
 }
 
 /** The reset a single event states, anchored to the event's own timestamp. */
-function parseStopFailureReset(failure: StopFailureEvent): Date | null {
+export function parseStopFailureReset(failure: StopFailureEvent): Date | null {
   if (failure.message === null) return null;
   const at = new Date(failure.at);
   return (

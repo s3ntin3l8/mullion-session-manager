@@ -139,6 +139,20 @@ export function SessionsSection() {
           onChange={(v) => updateSettings({ sessions: { notifyParentOnChildFinish: v } })}
         />
       </Row>
+      <Row
+        label="Continue a session after a usage limit resets"
+        desc={
+          "When a non-task session hits a usage limit with a known reset time (up to 7 days away)," +
+          " queue a system prompt to continue one minute after the reset. Cancelled if the session" +
+          " makes progress, receives your input, or exits. Stops after 3 consecutive continues with" +
+          " no completed turn."
+        }
+      >
+        <Toggle
+          on={s.autoResumeAfterRateLimit}
+          onChange={(v) => updateSettings({ sessions: { autoResumeAfterRateLimit: v } })}
+        />
+      </Row>
       <div style={{ padding: "6px 0 12px" }}>
         <div style={{ fontSize: "0.84375rem", fontWeight: 500 }}>Git identity for sessions</div>
         <div style={{ fontSize: "0.75rem", color: "var(--muted)", margin: "3px 0 8px" }}>
