@@ -240,6 +240,43 @@ tool entries in order. The text of every entry is shown as text, never as HTML.
   that opened it. On a phone-width screen it fills the screen. It cannot send input to the
   subagent.
 
+## Queueing a prompt for a session
+
+`POST /api/sessions/:id/queued-prompts` hands text to a session that may be busy; it
+rides the durable message queue (`session_messages`, `source: "human"`), so a restart
+does not lose it.
+
+| Request                                     | Does                                                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `POST …/queued-prompts {text, ttlSeconds?}` | Queues it (`202`, the row). `ttlSeconds` is 1 s to 7 days; the default is 24 h.                                         |
+| `GET …/queued-prompts`                      | Every waiting and recently finished row for the session, any source: `source`, `text`, `status`, `notBefore`, `reason`. |
+| `PATCH …/queued-prompts/:messageId {text}`  | Replaces the text of a row still `queued` (`409` once it is being typed or finished).                                   |
+| `DELETE …/queued-prompts/:messageId`        | Cancels a row still `queued` (`204`; `409` otherwise).                                                                  |
+
+- **When it is typed.** An idle session gets it at once. A busy one, or one on a
+  permission or question dialog, gets it when it is next ready: delivery is
+  re-checked before the text is typed and again before Enter, so it never answers a
+  dialog. It is also held while the human has typed in that session's terminal in the
+  last 10 s, so it cannot merge with half-typed input. A prompt that outlives its TTL
+  ends `expired`.
+- **How it is typed.** As written, with no "Message from session N" frame (that frame
+  is for another session's messages). The limit is `MAX_PROMPT_BYTES` (32 KiB, `413`);
+  text that is only control characters is `400`.
+- **Refusals.** `404` unknown session (or a prompt that is not that session's), `409`
+  a session that is gone, `501` an agent with no prompt framing (a shell, `gemini`),
+  `429` too many prompts already waiting for it.
+- **Who may call it.** The same credentials as the rest of `/api`: the deployment token
+  or a dashboard login. A session's own hook token is not accepted, and no control
+  socket op forwards to these routes, so a session cannot use them. There is no
+  sending session, so no cross-project consent applies.
+- **Typing quiet period.** Only genuine keystrokes count (`isGenuineUserInput`): the
+  automated terminal-protocol writes on the same channel (colour-query replies, theme
+  pushes) do not hold a prompt back.
+- **Remote sessions.** Delivery reaches a session on another host, and that host
+  re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
+  typing quiet period is only observed for a session on the primary (the stamp lives on
+  the host that owns the terminal).
+
 ## Surviving a restart, and a reboot
 
 A session is a `dtach` master inside a transient `systemd --user` scope, so it

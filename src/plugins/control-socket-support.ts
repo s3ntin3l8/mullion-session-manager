@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { crossProjectAllowed, messageAllowed } from "../services/cross-project.js";
+import { humanTypedRecently } from "../services/human-typing.js";
 import {
   SessionMessageQueue,
   frameMessage,
@@ -25,7 +26,11 @@ import {
 } from "../services/session-wait.js";
 import { LOCAL_HOST_ID, listHosts } from "../services/host-registry.js";
 import { resolveBackend } from "../services/session-backend.js";
-import { deliverPrompt } from "../services/session-prompt.js";
+import {
+  deliverPrompt,
+  TYPED_NOT_SUBMITTED_NOTE,
+  TYPED_NOT_SUBMITTED_PREFIX,
+} from "../services/session-prompt.js";
 import { adoptSurvivingSession } from "../services/session-adopt.js";
 import {
   readSessionLiveInfo,
@@ -577,6 +582,10 @@ export function messageState(app: FastifyInstance): MessageState {
           return { state: "refuse", reason: "the sender is no longer active" };
         }
       }
+      // A human's queued prompt waits out their own typing in that terminal (#3978).
+      if (message.source === "human" && humanTypedRecently(app, String(message.targetSessionId))) {
+        return { state: "wait" };
+      }
       const refusal = await refuseIfBlockedOrGone(app, String(message.targetSessionId), {
         refuseBusy: true,
       });
@@ -599,7 +608,18 @@ export function messageState(app: FastifyInstance): MessageState {
         const outcome = await resolveBackend(app, hostId).prompt(id, { text, submit: true });
         return outcome.ok
           ? { ok: true }
-          : { ok: false, reason: outcome.error, retry: isBusyOrBlocked(outcome.error) };
+          : {
+              ok: false,
+              reason: outcome.error,
+              // The agent host refuses after typing, before Enter: the text may still sit
+              // in the input box, so a retry would double it. A current agent uses a
+              // prefix isBusyOrBlocked does not match (so an OLD primary treats it as final
+              // too); the note check covers an older agent's `agent_blocked ... NOT submitted`.
+              retry:
+                isBusyOrBlocked(outcome.error) &&
+                !outcome.error?.startsWith(TYPED_NOT_SUBMITTED_PREFIX) &&
+                !outcome.error?.includes(TYPED_NOT_SUBMITTED_NOTE),
+            };
       }
       const unverifiable = await adoptLocalChild(app, id);
       if (unverifiable) return { ok: false, reason: UNVERIFIABLE_MESSAGE, retry: true };
@@ -612,13 +632,18 @@ export function messageState(app: FastifyInstance): MessageState {
         submit: true,
         notRunning: NOT_LOCAL_MESSAGE,
         check: async (stage) => {
+          // The human may have started typing since the queue's own check; nothing is
+          // typed yet at this stage, so it is a plain retry.
+          if (stage === "before" && message.source === "human" && humanTypedRecently(app, id)) {
+            return { status: 409, error: "agent_busy: the human is typing in this terminal" };
+          }
           const refusal = await refuseIfBlockedOrGone(
             app,
             id,
             stage === "before"
               ? { refuseBusy: true }
               : {
-                  note: " — the text was typed but NOT submitted and may still be in its input box",
+                  note: TYPED_NOT_SUBMITTED_NOTE,
                 },
           );
           if (refusal && !refusal.ok && stage !== "before") typedBeforeRefusal = true;

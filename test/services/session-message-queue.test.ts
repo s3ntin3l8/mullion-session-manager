@@ -398,9 +398,9 @@ describe("durable queue (#3969)", () => {
     queue.stop();
   });
 
-  it("frames a message with no sending session by its source", () => {
+  it("frames a message with no sending session by its source, a human's not at all", () => {
     expect(frameMessage({ source: "human", fromSessionId: null, fromLabel: "", text: "hi" })).toBe(
-      "Message from the user:\n> hi\n(end of message from the user)",
+      "hi",
     );
     expect(
       frameMessage({ source: "system", fromSessionId: null, fromLabel: "", text: "hi" }),

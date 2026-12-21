@@ -19,6 +19,17 @@ import type { OutputWaitResult } from "./output-wait.js";
  * subscription open (see SessionBackend.waitOutput). */
 export const REMOTE_WAIT_CHUNK_MS = 60_000;
 
+/** Appended to a refusal that lands AFTER the text was typed but BEFORE Enter: the text
+ * may still sit in the target's input box, so retrying would type it twice. */
+export const TYPED_NOT_SUBMITTED_NOTE =
+  " — the text was typed but NOT submitted and may still be in its input box";
+
+/** Error prefix of that refusal when an agent host reports it over `/internal/.../prompt`.
+ * Deliberately NOT `agent_blocked`/`agent_busy`: a primary on a release that predates this
+ * prefix classifies `^agent_(busy|blocked)` as a retryable wait, which would requeue the
+ * message and type it a second time over the first copy. An unknown prefix is final there. */
+export const TYPED_NOT_SUBMITTED_PREFIX = "agent_typed_not_submitted:";
+
 /** A refusal, in the status-code vocabulary `sessions.prompt` replies with. */
 export interface PromptRefusal {
   status: number;
