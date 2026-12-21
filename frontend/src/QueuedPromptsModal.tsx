@@ -36,6 +36,7 @@ export function QueuedPromptsModal({
   onClose: () => void;
 }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
   const editRef = useRef<HTMLTextAreaElement>(null);
   const editBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const focusAfterActionRef = useRef<
@@ -43,6 +44,7 @@ export function QueuedPromptsModal({
   >(null);
   const mutationSeqRef = useRef(0);
   const hasMutatedRef = useRef(false);
+  const deletedIdsRef = useRef<Set<string>>(new Set());
   const [messages, setMessages] = useState<QueuedPrompt[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState("");
@@ -91,12 +93,14 @@ export function QueuedPromptsModal({
       .listQueuedPrompts(session.id)
       .then(({ messages: list }) => {
         if (cancelled) return;
-        // If a mutation settled while this initial GET was in flight, merge
-        // server rows with any locally added items rather than clobbering them.
+        // If a mutation settled while this initial GET was in flight, filter
+        // out locally deleted ids and merge server rows with any locally
+        // added items rather than clobbering them or resurrecting deletes.
         if (seq !== mutationSeqRef.current) {
+          const filtered = list.filter((m) => !deletedIdsRef.current.has(m.id));
           setMessages((prev) => {
-            const seen = new Set(list.map((m) => m.id));
-            return [...list, ...prev.filter((m) => !seen.has(m.id))];
+            const seen = new Set(filtered.map((m) => m.id));
+            return [...filtered, ...prev.filter((m) => !seen.has(m.id))];
           });
         } else {
           setMessages(list);
@@ -133,7 +137,12 @@ export function QueuedPromptsModal({
         return;
       }
     }
-    composerRef.current?.focus();
+    const composer = composerRef.current;
+    if (composer && !composer.disabled) {
+      composer.focus();
+      if (document.activeElement === composer) return;
+    }
+    closeBtnRef.current?.focus();
   }, [editingId, messages]);
 
   const submitPrompt = async () => {
@@ -199,6 +208,7 @@ export function QueuedPromptsModal({
       await api.deleteQueuedPrompt(session.id, item.id);
       mutationSeqRef.current += 1;
       hasMutatedRef.current = true;
+      deletedIdsRef.current.add(item.id);
       focusAfterActionRef.current = { kind: "composer" };
       if (editingId === item.id) {
         setEditingId(null);
@@ -232,7 +242,7 @@ export function QueuedPromptsModal({
       footer={
         <>
           <span className="create-modal-footer-hint">Ctrl/⌘+Enter to queue</span>
-          <button type="button" className="create-modal-cancel" onClick={onClose}>
+          <button ref={closeBtnRef} type="button" className="create-modal-cancel" onClick={onClose}>
             Close
           </button>
           <button

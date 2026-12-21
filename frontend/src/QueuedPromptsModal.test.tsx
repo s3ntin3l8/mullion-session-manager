@@ -173,6 +173,52 @@ describe("QueuedPromptsModal", () => {
     expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
   });
 
+  it("does not resurrect a prompt deleted while the initial list fetch is still in flight", async () => {
+    const user = userEvent.setup();
+    let resolveList!: (val: { messages: QueuedPrompt[] }) => void;
+    vi.mocked(api.listQueuedPrompts).mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+    const created = makePrompt({ id: "new", text: "New item" });
+    vi.mocked(api.queuePrompt).mockResolvedValueOnce(created);
+    vi.mocked(api.deleteQueuedPrompt).mockResolvedValueOnce(undefined);
+
+    render(<QueuedPromptsModal session={BASE_SESSION} onClose={vi.fn()} />);
+
+    const composer = screen.getByPlaceholderText("Write a follow-up prompt…");
+    await user.type(composer, "New item");
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    expect(await screen.findByText("New item")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete prompt" }));
+    await waitFor(() => expect(screen.queryByText("New item")).not.toBeInTheDocument());
+
+    // Simulate the initial GET returning a snapshot taken between POST and DELETE.
+    resolveList({ messages: [makePrompt({ id: "old", text: "Old item" }), created] });
+    expect(await screen.findByText("Old item")).toBeInTheDocument();
+    expect(screen.queryByText("New item")).not.toBeInTheDocument();
+    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1);
+  });
+
+  it("moves focus to Close when deleting a queued item in an ended session", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.listQueuedPrompts).mockResolvedValue({
+      messages: [makePrompt({ id: "m1", text: "Leftover prompt" })],
+    });
+    vi.mocked(api.deleteQueuedPrompt).mockResolvedValue(undefined);
+
+    render(
+      <QueuedPromptsModal session={{ ...BASE_SESSION, status: "killed" }} onClose={vi.fn()} />,
+    );
+    await screen.findByText("Leftover prompt");
+
+    await user.click(screen.getByRole("button", { name: "Delete prompt" }));
+    await waitFor(() => expect(screen.queryByText("Leftover prompt")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+  });
+
   it("shows API errors and disables composer when session is ended", async () => {
     const user = userEvent.setup();
     vi.mocked(api.listQueuedPrompts).mockResolvedValue({ messages: [] });
