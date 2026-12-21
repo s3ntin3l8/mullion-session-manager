@@ -68,7 +68,8 @@ function WorkflowDiff({ taskId, sha }: { taskId: number; sha: string }) {
 // approved workflow change still covers the new head (same workflows tree),
 // and otherwise refuses as stale with the fresh change to show.
 export function WorkflowChangeApproval({ task }: { task: Task }) {
-  const { taskMasterEnabled, approveWorkflowChange, refreshTasks } = useDashboardStore();
+  const { taskMasterEnabled, approveWorkflowChange, dismissWorkflowChange, refreshTasks } =
+    useDashboardStore();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDiff, setShowDiff] = useState(false);
@@ -99,6 +100,27 @@ export function WorkflowChangeApproval({ task }: { task: Task }) {
           onClick={() => setShowDiff((v) => !v)}
         >
           {showDiff ? "Hide diff" : "Show diff"}
+        </button>
+        <button
+          type="button"
+          className="notif-gate-btn"
+          disabled={submitting || !taskMasterEnabled}
+          onClick={async () => {
+            setSubmitting(true);
+            setError(null);
+            try {
+              await dismissWorkflowChange(task.id);
+            } catch (err) {
+              if (err instanceof ApiError && err.statusCode === 409) await refreshTasks();
+              setError(
+                err instanceof ApiError ? err.message : "Failed to dismiss the workflow change",
+              );
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        >
+          Dismiss
         </button>
         <button
           className="notif-gate-btn notif-gate-approve"

@@ -10,6 +10,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import type { ComparedPush } from "./git-push.js";
 import { openDraftPRForTask } from "./task-promote.js";
+import { reconcileHeldWorkflowChanges } from "./task-workflow-gate.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
 import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
 
@@ -167,6 +168,9 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
   // Same gate as the transition itself (Hermes review, PR #480) — a retry
   // is still "real GitHub state," not a passive read.
   if (!resolvedTaskMaster.enabled) return;
+  // Re-evaluate held workflow-change approvals before the rate-limit guard:
+  // clearing a stale hold only inspects git, never the GitHub REST API.
+  await reconcileHeldWorkflowChanges(app);
   if (skipSweepIfGitHubRateLimited(app, "retryStrandedDraftPRs")) return;
 
   const rows = app.db

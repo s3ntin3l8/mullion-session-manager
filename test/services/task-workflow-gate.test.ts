@@ -33,6 +33,7 @@ const {
   recordWorkflowHold,
   clearWorkflowHold,
   approveWorkflowChange,
+  reconcileHeldWorkflowChanges,
 } = await import("../../src/services/task-workflow-gate.js");
 
 function git(cwd: string, args: string[]): string {
@@ -431,6 +432,68 @@ describe("task-workflow-gate", () => {
       expect(await approveWorkflowChange(app, reload(task.id), "local", head)).toEqual({
         ok: true,
         sha: head,
+      });
+    });
+
+    it("refuses approving a stale hold whose sha is not the current head even when already approved", async () => {
+      const approved = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const moved = commitFile("src/more.ts", "more\n");
+      const task = insertTask();
+      app.db
+        .update(tasks)
+        .set({ workflowApprovedSha: approved })
+        .where(eq(tasks.id, task.id))
+        .run();
+      recordWorkflowHold(app, task.id, { sha: approved, files: [".github/workflows/ci.yml"] });
+      const result = await approveWorkflowChange(app, reload(task.id), "local", approved);
+      expect(result).toMatchObject({ ok: false, reason: "stale", change: { sha: moved } });
+      expect(reload(task.id).workflowChange).toBeNull();
+    });
+  });
+
+  describe("reconcileHeldWorkflowChanges", () => {
+    it("clears a hold once the branch is rebased so it no longer edits workflows", async () => {
+      const wfHead = commitFile(".github/workflows/ci.yml", "# comment\n");
+      const task = insertTask();
+      recordWorkflowHold(app, task.id, { sha: wfHead, files: [".github/workflows/ci.yml"] });
+
+      // Main absorbs the same workflow change; the branch is rebased onto it
+      // so the branch no longer has any workflow diff.
+      git(worktree, ["checkout", "-q", "main"]);
+      const mainSha = commitFile(".github/workflows/ci.yml", "# comment\n");
+      git(worktree, ["update-ref", "refs/remotes/origin/main", mainSha]);
+      git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
+      git(worktree, ["rebase", "-q", "origin/main"]);
+      clearGitDiffStatsCacheForTests();
+
+      await reconcileHeldWorkflowChanges(app);
+      expect(reload(task.id).workflowChange).toBeNull();
+    });
+
+    it("updates the stored hold sha when the branch moved to another commit that still edits workflows", async () => {
+      const first = commitFile(".github/workflows/ci.yml", "name: v1\n");
+      const task = insertTask();
+      recordWorkflowHold(app, task.id, { sha: first, files: [".github/workflows/ci.yml"] });
+
+      const second = commitFile(".github/workflows/ci.yml", "name: v2\n");
+      await reconcileHeldWorkflowChanges(app);
+      expect(parseWorkflowChange(reload(task.id).workflowChange)).toEqual({
+        sha: second,
+        files: [".github/workflows/ci.yml"],
+      });
+    });
+
+    it("keeps the hold when the branch state is unverified", async () => {
+      const wfHead = commitFile(".github/workflows/ci.yml", "name: ci\n");
+      const task = insertTask();
+      recordWorkflowHold(app, task.id, { sha: wfHead, files: [".github/workflows/ci.yml"] });
+      git(worktree, ["update-ref", "-d", "refs/remotes/origin/main"]);
+      clearGitDiffStatsCacheForTests();
+
+      await reconcileHeldWorkflowChanges(app);
+      expect(parseWorkflowChange(reload(task.id).workflowChange)).toEqual({
+        sha: wfHead,
+        files: [".github/workflows/ci.yml"],
       });
     });
   });
