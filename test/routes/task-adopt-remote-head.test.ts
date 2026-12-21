@@ -174,6 +174,22 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.localTip);
   });
 
+  it("refuses adoption with 409 when a review handle is attached to the task", async () => {
+    const repo = makeRebasedRepo();
+    dirs.push(repo.root);
+    const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
+    app.db.update(tasks).set({ reviewRunId: "run-123" }).where(eq(tasks.id, task.id)).run();
+    vi.mocked(getPullRequestByNumber).mockClear();
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${task.id}/adopt-remote-head`,
+    });
+    expect(res.statusCode).toBe(409);
+    expect(getPullRequestByNumber).not.toHaveBeenCalled();
+    expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.localTip);
+  });
+
   it("refuses adoption on a dirty worktree with 409", async () => {
     const repo = makeRebasedRepo({ dirty: true });
     dirs.push(repo.root);

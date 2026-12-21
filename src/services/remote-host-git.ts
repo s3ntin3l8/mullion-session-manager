@@ -101,8 +101,12 @@ const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
 const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 13 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
-// inspectHeadDivergence (up to ~7 sequential 10s git calls) plus `git reset --hard` (10s) and headroom.
-const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 85_000;
+// inspectHeadDivergence runs up to 12 sequential 10s git calls (two
+// resolveCommitSha, symbolic-ref, operationInProgress's rebase + three
+// rev-parse probes, status, two rev-lists, cherry and log), plus headroom.
+const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 12 * 10_000 + 15_000;
+// inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
+const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 13 * 10_000 + 15_000;
 
 // Issue #345 — a dock-preview worktree's checkout/force-remove/sync
 // (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
@@ -682,7 +686,7 @@ export function createGitClient({ request }: GitClientDeps) {
       return request(
         `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
         undefined,
-        GIT_COMPARE_REQUEST_TIMEOUT_MS,
+        GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS,
       );
     },
 

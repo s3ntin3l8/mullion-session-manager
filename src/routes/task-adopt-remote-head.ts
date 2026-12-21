@@ -6,6 +6,7 @@ import { getPullRequestByNumber } from "../services/github-write.js";
 import { adoptHostRemoteHead, fetchHostBranch, resolveRepoRef } from "../services/host-git.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { clearUnpushedHoldState, isUnpushedHoldSyncError } from "../services/task-unpushed-hold.js";
+import { hasReviewHandle } from "../services/task-review-handle.js";
 
 // "Adopt remote head": resets a diverged task worktree to the PR's current head
 // ONLY after re-verifying on the owning host that the worktree is clean, HEAD
@@ -32,6 +33,11 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
       }
       if (!existing.worktreePath || !existing.branchName) {
         return reply.conflict("Task has no worktree or branch to reset");
+      }
+      if (hasReviewHandle(existing)) {
+        return reply.conflict(
+          "Cannot adopt remote head while a review is attached to the current head",
+        );
       }
       const project = getProjectById(app, existing.projectId);
       if (!project) return reply.notFound("Project not found");
