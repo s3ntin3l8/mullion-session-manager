@@ -132,11 +132,27 @@ function mockRects(slotLeft: number) {
   });
 }
 
+let resizeCallback: ResizeObserverCallback | null = null;
+let observedElements: Element[] = [];
+let unobservedElements: Element[] = [];
+
 beforeEach(() => {
+  resizeCallback = null;
+  observedElements = [];
+  unobservedElements = [];
   vi.stubGlobal(
     "ResizeObserver",
-    vi.fn(function () {
-      return { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
+    vi.fn(function (cb: ResizeObserverCallback) {
+      resizeCallback = cb;
+      return {
+        observe: vi.fn((el: Element) => {
+          observedElements.push(el);
+        }),
+        unobserve: vi.fn((el: Element) => {
+          unobservedElements.push(el);
+        }),
+        disconnect: vi.fn(),
+      };
     }),
   );
 });
@@ -219,5 +235,55 @@ describe("portaled tab actions (#4083)", () => {
       g2[0].remove();
       vi.useRealTimers();
     }
+  });
+
+  it("repositions when a sibling tab changes width or tabs are added/removed", async () => {
+    mockRects(300);
+    const { container } = render(
+      <div className="dv-tabs-and-actions-container">
+        <div className="dv-tabs-container" role="tablist">
+          <div className="dv-tab sibling-tab" role="tab" aria-label="sibling" />
+          <div className="dv-tab target-tab" role="tab" aria-label="claude code">
+            <PaneTab {...makeProps()} />
+          </div>
+        </div>
+      </div>,
+    );
+    const sibling = container.querySelector<HTMLElement>(".sibling-tab")!;
+    const tablist = container.querySelector<HTMLElement>(".dv-tabs-container")!;
+    const portal = container.querySelector<HTMLElement>(".pane-tab-actions-portal")!;
+    expect(observedElements).toContain(sibling);
+    expect(portal.style.left).toBe("200px");
+
+    // Sibling grows: target tab shifts right by 40px without resizing itself.
+    mockRects(340);
+    act(() => {
+      resizeCallback?.(
+        [{ target: sibling } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+    await waitFor(() => {
+      expect(portal.style.left).toBe("240px");
+    });
+
+    // Adding a new sibling tab observes it and repositions; removing unobserves it.
+    const added = document.createElement("div");
+    added.className = "dv-tab added-tab";
+    mockRects(360);
+    act(() => {
+      tablist.insertBefore(added, sibling);
+    });
+    await waitFor(() => {
+      expect(observedElements).toContain(added);
+      expect(portal.style.left).toBe("260px");
+    });
+
+    act(() => {
+      added.remove();
+    });
+    await waitFor(() => {
+      expect(unobservedElements).toContain(added);
+    });
   });
 });

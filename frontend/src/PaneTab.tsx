@@ -275,9 +275,11 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // dockview rewrites on every title change.
   //
   // The close and actions buttons are portaled out of dockview's role="tab"
-  // and role="tablist" into .dv-tabs-and-actions-container below so axe no
-  // longer reports nested-interactive while preserving role="tablist" /
-  // role="tab" ownership and the exact visual layout.
+  // and role="tablist" into .dv-tabs-and-actions-container below so they no
+  // longer trigger axe's nested-interactive while preserving role="tablist" /
+  // role="tab" ownership and the exact visual layout. SetupBadge inside
+  // .pane-tab-leading still renders a button when setupStatus is set and is
+  // tracked separately.
   //
   // dockview builds a new .dv-tab when the panel moves to another group (or
   // floats) and moves this component's element into it without remounting
@@ -358,9 +360,37 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     const observer = new ResizeObserver(schedule);
     observer.observe(portalHost);
     const tabsList = tabRef.current?.closest<HTMLElement>(".dv-tabs-container");
+    const observedTabs = new Set<Element>();
+    let listMutationObserver: MutationObserver | null = null;
     if (tabsList) {
       observer.observe(tabsList);
       tabsList.addEventListener("scroll", schedule, { passive: true });
+      // Sibling tabs shifting inside a fixed-width .dv-tabs-container (e.g.
+      // desktop scrollbars="custom") do not resize this tab or the strip, so
+      // observe every .dv-tab in the strip and re-sync when tabs change.
+      const syncObservedTabs = () => {
+        const currentTabs = new Set(tabsList.querySelectorAll(".dv-tab"));
+        for (const tab of observedTabs) {
+          if (!currentTabs.has(tab)) {
+            observer.unobserve(tab);
+            observedTabs.delete(tab);
+          }
+        }
+        for (const tab of currentTabs) {
+          if (!observedTabs.has(tab)) {
+            observer.observe(tab);
+            observedTabs.add(tab);
+          }
+        }
+      };
+      syncObservedTabs();
+      if (typeof MutationObserver === "function") {
+        listMutationObserver = new MutationObserver(() => {
+          syncObservedTabs();
+          schedule();
+        });
+        listMutationObserver.observe(tabsList, { childList: true, subtree: true });
+      }
     }
     if (tabRef.current) observer.observe(tabRef.current);
     const disposables = [api.onDidActiveChange(schedule)];
@@ -371,6 +401,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      listMutationObserver?.disconnect();
       tabsList?.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       for (const d of disposables) d.dispose();
