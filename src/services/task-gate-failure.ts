@@ -411,12 +411,30 @@ export async function failReviewingGate(
             return null;
           },
         );
-        const branchTip = branchesRes?.ok
-          ? branchesRes.value.find((b) => b.name === task.branchName)?.sha
+        const branchEntry = branchesRes?.ok
+          ? branchesRes.value.find((b) => b.name === task.branchName)
           : undefined;
-        if (!branchTip || branchTip !== task.baseSha) {
+        if (!branchesRes?.ok) {
           app.log.warn(
-            { taskId: task.id, branchName: task.branchName, branchTip, baseSha: task.baseSha },
+            { taskId: task.id, branchName: task.branchName, baseSha: task.baseSha },
+            "task reconcile: could not verify branch tip after infrastructure failure — keeping branch reference for retry",
+          );
+        } else if (!branchEntry) {
+          if (stillFailed()) {
+            app.db
+              .update(tasks)
+              .set({ branchName: null, worktreePath: null })
+              .where(and(eq(tasks.id, task.id), eq(tasks.status, "failed")))
+              .run();
+          }
+        } else if (branchEntry.sha !== task.baseSha) {
+          app.log.warn(
+            {
+              taskId: task.id,
+              branchName: task.branchName,
+              branchTip: branchEntry.sha,
+              baseSha: task.baseSha,
+            },
             "task reconcile: branch tip is not confirmed at baseSha after infrastructure failure — keeping branch reference for retry",
           );
         } else if (stillFailed()) {
