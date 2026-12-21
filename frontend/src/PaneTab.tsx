@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SetupBadge } from "./ui/SetupBadge.js";
+import { SetupBadge, SetupBadgeLabel } from "./ui/SetupBadge.js";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import type { TerminalPaneParams } from "./TerminalPane.js";
 import { useDashboardStore } from "./store/index.js";
@@ -274,12 +274,10 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // word in that content, so it follows the mark without touching the label
   // dockview rewrites on every title change.
   //
-  // The close and actions buttons are portaled out of dockview's role="tab"
-  // and role="tablist" into .dv-tabs-and-actions-container below so they no
-  // longer trigger axe's nested-interactive while preserving role="tablist" /
-  // role="tab" ownership and the exact visual layout. SetupBadge inside
-  // .pane-tab-leading still renders a button when setupStatus is set and is
-  // tracked separately.
+  // The close, actions, and setup badge buttons are portaled out of dockview's
+  // role="tab" and role="tablist" into .dv-tabs-and-actions-container below so
+  // they no longer trigger axe's nested-interactive while preserving
+  // role="tablist" / role="tab" ownership and the exact visual layout.
   //
   // dockview builds a new .dv-tab when the panel moves to another group (or
   // floats) and moves this component's element into it without remounting
@@ -287,12 +285,15 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // changes, a frame later, once the new tab holds this content.
   const nameId = useId();
   const { api, containerApi } = props;
-  // Portal the close and actions buttons into .dv-tabs-and-actions-container
-  // (a sibling outside role="tablist" and role="tab"), overlaid on an empty
-  // spacer inside .pane-tab. Falls back to inline rendering when there is no
-  // header-row ancestor (e.g. standalone unit tests).
+  // Portal the close/actions cluster and SetupBadge button into
+  // .dv-tabs-and-actions-container (a sibling outside role="tablist" and
+  // role="tab"), overlaid on matching spacers inside .pane-tab. Falls back to
+  // inline rendering when there is no header-row ancestor (e.g. standalone
+  // unit tests).
   const actionsSlotRef = useRef<HTMLDivElement>(null);
   const portalActionsRef = useRef<HTMLDivElement>(null);
+  const setupSlotRef = useRef<HTMLSpanElement>(null);
+  const portalSetupRef = useRef<HTMLDivElement>(null);
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -325,21 +326,39 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     };
   }, [api, nameId]);
 
+  const setupStatus = session?.setupStatus ?? null;
+
   useEffect(() => {
     if (!portalHost) return;
-    const position = () => {
-      const slot = actionsSlotRef.current;
-      const node = portalActionsRef.current;
+    const positionOverlay = (
+      slot: HTMLElement | null,
+      node: HTMLElement | null,
+      clipToLeading = false,
+    ) => {
       if (!slot || !node) return;
       const hostRect = portalHost.getBoundingClientRect();
       const slotRect = slot.getBoundingClientRect();
       const listRect = slot.closest<HTMLElement>(".dv-tabs-container")?.getBoundingClientRect();
+      const leadingRect = clipToLeading
+        ? slot.closest<HTMLElement>(".pane-tab-leading")?.getBoundingClientRect()
+        : undefined;
       const clipped =
         slotRect.width === 0 ||
         slotRect.height === 0 ||
         (listRect !== undefined &&
-          (slotRect.left < listRect.left - 1 || slotRect.right > listRect.right + 1));
+          (slotRect.left < listRect.left - 1 || slotRect.right > listRect.right + 1)) ||
+        (leadingRect !== undefined &&
+          (slotRect.left < leadingRect.left - 1 || slotRect.left >= leadingRect.right - 1));
       if (clipped) {
+        node.style.visibility = "hidden";
+        node.style.pointerEvents = "none";
+        return;
+      }
+      const width =
+        leadingRect !== undefined
+          ? Math.max(0, Math.min(slotRect.right, leadingRect.right) - slotRect.left)
+          : slotRect.width;
+      if (width === 0) {
         node.style.visibility = "hidden";
         node.style.pointerEvents = "none";
         return;
@@ -348,8 +367,12 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
       node.style.pointerEvents = "";
       node.style.left = `${slotRect.left - hostRect.left}px`;
       node.style.top = `${slotRect.top - hostRect.top}px`;
-      node.style.width = `${slotRect.width}px`;
+      node.style.width = `${width}px`;
       node.style.height = `${slotRect.height}px`;
+    };
+    const position = () => {
+      positionOverlay(actionsSlotRef.current, portalActionsRef.current);
+      positionOverlay(setupSlotRef.current, portalSetupRef.current, true);
     };
     let frame = 0;
     const schedule = () => {
@@ -406,7 +429,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
       window.removeEventListener("resize", schedule);
       for (const d of disposables) d.dispose();
     };
-  }, [portalHost, api, containerApi]);
+  }, [portalHost, api, containerApi, narrow, setupStatus]);
 
   // Clears the unread badge by advancing the read cursor (store.ts's
   // markEventSeen, which updates the local lastSeenSeq and sends the "seen"
@@ -627,7 +650,26 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
           </span>
         )}
         {!narrow && badge}
-        {!narrow && session && <SetupBadge sessionId={session.id} status={session.setupStatus} />}
+        {!narrow &&
+          session &&
+          (portalHost && setupStatus ? (
+            <>
+              <span
+                ref={setupSlotRef}
+                className={`setup-badge setup-badge-${setupStatus} pane-tab-setup-slot`}
+              >
+                <SetupBadgeLabel status={setupStatus} />
+              </span>
+              {createPortal(
+                <div ref={portalSetupRef} className="pane-tab-setup-portal">
+                  <SetupBadge sessionId={session.id} status={setupStatus} />
+                </div>,
+                portalHost,
+              )}
+            </>
+          ) : (
+            <SetupBadge sessionId={session.id} status={setupStatus} />
+          ))}
         {!narrow && hostBadge && (
           <span className="pane-tab-host-badge" title={hostBadge.title}>
             <HostsIcon size={9} />
