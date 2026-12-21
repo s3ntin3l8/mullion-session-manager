@@ -172,7 +172,7 @@ describe("PtyManager", () => {
       // "done" also drives attention (issue: agentIdle) — see the dedicated
       // "progress: done" describe block below for that behavior in detail.
       expect(b.getEvents().map((e) => e.kind)).toEqual(["status_change", "attention"]);
-      expect(b.getEvents()[0].payload).toEqual({ phase: "done" });
+      expect(b.getEvents()[0].payload).toEqual({ phase: "done", turnCompleted: true });
     });
 
     it("PtyManager.emitHookEvent() is a no-op for an id it isn't tracking", () => {

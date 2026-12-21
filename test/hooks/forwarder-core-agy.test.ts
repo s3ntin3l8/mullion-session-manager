@@ -74,7 +74,7 @@ describe("mapAgyEvent (issue #253)", () => {
         fullyIdle: true,
       });
       expect(result).toEqual([
-        { kind: "progress", phase: "done", backgroundTasks: [] },
+        { kind: "progress", phase: "done", backgroundTasks: [], terminatedByError: true },
         {
           kind: "stop_failure",
           error:
@@ -102,7 +102,7 @@ describe("mapAgyEvent (issue #253)", () => {
     it("does NOT set errorType on an unrelated error — must not misclassify a normal failure as recoverable", () => {
       const result = mapAgyEvent("Stop", { terminationReason: "error", error: "boom" }) ?? [];
       expect(result).toEqual([
-        { kind: "progress", phase: "done", backgroundTasks: [] },
+        { kind: "progress", phase: "done", backgroundTasks: [], terminatedByError: true },
         { kind: "stop_failure", error: "boom", terminationReason: "error", fullyIdle: false },
       ]);
       expect(result[1]).not.toHaveProperty("errorType");
