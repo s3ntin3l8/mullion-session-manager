@@ -376,6 +376,7 @@
       "path": "/",
       "tags": ["presentation", "check", "audit"],
       "viewports": ["desktop"],
+      "serial": true,
       "steps": [
         {
           "click": "role=button[name=\"Add project\"] >> nth=-1"
@@ -393,7 +394,7 @@
           "waitFor": "text=need you"
         },
         {
-          "click": ".tasks-sidebar-view .sb-row-title:has-text(\"Cache the session lookup\")"
+          "click": ".tasks-sidebar-view .sb-row-title:has-text(\"Cache the session lookup (CI timeout)\")"
         },
         {
           "waitFor": "[data-testid=\"task-detail-view\"]"

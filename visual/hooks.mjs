@@ -259,6 +259,91 @@ async function stubQueuedPrompts(context) {
   );
 }
 
+// The tasks-detail scene's parked CI-timeout task (#4093, #4103). Putting it
+// in the shared demo seed would raise the needs-you count in every other scene,
+// so create it through the real fixture route (exercising demo-fixtures.ts's
+// allow-list on both base and head), read the backend-computed row back from
+// GET /api/tasks, remove the row immediately from the shared DB, and append it
+// to GET /api/tasks inside this scene's browser context only.
+const TASKS_DETAIL_CI_TIMEOUT_TITLE = "Cache the session lookup (CI timeout)";
+
+async function seedTasksDetailCiTimeout(context, demoUrl) {
+  const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
+  const aurora = projects.find((p) => p.name === "aurora-web");
+  if (!aurora) throw new Error("tasks-detail: could not find aurora-web project");
+
+  const createdRes = await context.request.post(`${demoUrl}/api/demo/fixtures/tasks`, {
+    data: {
+      projectId: aurora.id,
+      tasks: [
+        {
+          title: TASKS_DETAIL_CI_TIMEOUT_TITLE,
+          status: "reviewing",
+          prNumber: 19,
+          agent: "claude",
+          claimedAt: "2026-10-01T07:50:00.000Z",
+          startedAt: "2026-10-01T07:55:00.000Z",
+          reviewingAt: "2026-10-01T08:50:00.000Z",
+          autoReturnCapAnnouncedAt: "2026-10-01T08:55:00.000Z",
+          needsHumanReason: "ci-still-red",
+          ciHoldNote: "test-backend",
+          ciFailureKind: "timeout",
+          ciFailureCause: "CI timed out in test-backend, likely a flake",
+          lastReviewedHeadSha: "0123456789abcdef0123456789abcdef01234567", // pragma: allowlist secret
+        },
+      ],
+    },
+  });
+  if (!createdRes.ok()) {
+    throw new Error(`tasks-detail: fixture POST failed: HTTP ${createdRes.status()}`);
+  }
+  const {
+    tasks: [created],
+  } = await createdRes.json();
+
+  let boardRow;
+  try {
+    const tasksRes = await context.request.get(`${demoUrl}/api/tasks?projectId=${aurora.id}`);
+    if (!tasksRes.ok()) {
+      throw new Error(`tasks-detail: GET /api/tasks failed: HTTP ${tasksRes.status()}`);
+    }
+    const rows = await tasksRes.json();
+    boardRow = rows.find((t) => t.id === created.id);
+    if (!boardRow) {
+      throw new Error(`tasks-detail: created fixture task ${created.id} not found in /api/tasks`);
+    }
+  } finally {
+    // A local reviewing task cannot be deleted directly: move it to failed
+    // first, then force-delete it so no other scene sees it.
+    await context.request.post(`${demoUrl}/api/tasks/${created.id}/give-up`, { data: {} });
+    await context.request.delete(`${demoUrl}/api/tasks/${created.id}?force=true`);
+  }
+
+  await context.route(
+    (url) => url.pathname === "/api/tasks",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const reqUrl = new URL(route.request().url());
+      const projectIdParam = reqUrl.searchParams.get("projectId");
+      const statusParam = reqUrl.searchParams.get("status");
+      let response;
+      let tasks;
+      try {
+        response = await route.fetch();
+        tasks = await response.json();
+      } catch {
+        return route.abort().catch(() => {});
+      }
+      const matchesProject = !projectIdParam || Number(projectIdParam) === boardRow.projectId;
+      const matchesStatus = !statusParam || statusParam === boardRow.status;
+      if (matchesProject && matchesStatus && !tasks.some((t) => t.id === boardRow.id)) {
+        tasks = [...tasks, boardRow];
+      }
+      return route.fulfill({ response, json: tasks }).catch(() => {});
+    },
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "subagent-transcript") await stubSubagentTranscript(context);
   if (scene.name === "prompt-queue" || scene.name === "prompt-queue-phone") {
@@ -278,6 +363,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   const demoUrl = cfg.demo.url;
+  if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
   // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is
   // fixed on every page, so the other scenes are told there is nothing new.
   if (scene.name !== "html-pane") {
