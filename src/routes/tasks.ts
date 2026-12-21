@@ -244,7 +244,6 @@ function withAutoReturnCapped<
     autoReturnRounds: number;
     projectMaxAutoReturnRounds: number | null;
     reviewPostPending: string | null;
-    reviewRunId: string | null;
     reviewProviderLimitedRunId: string | null;
     reviewProviderResetAt: Date | null;
     status: string;
