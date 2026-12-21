@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import type { projects, sessions } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
-import { commitHostWipChanges, resolveHostGitStatus } from "./host-git.js";
+import { commitHostWipChanges, resolveHostBranches, resolveHostGitStatus } from "./host-git.js";
 import { resolveGitIdentity } from "./git-identity.js";
 import { getStoredSettings } from "./settings.js";
 import { killSession } from "./session-lifecycle.js";
@@ -375,53 +375,86 @@ export async function failReviewingGate(
       "task reconcile: failed to kill session after the no-commits gate failure",
     );
   });
-  await syncTaskTransition(
-    app,
-    {
-      ...task,
-      ...extraFields,
-      status: "failed",
-      failureReason,
-      failureDiagnostics,
-      completedAt: now,
-    },
-    project,
-    "failed",
-  );
-  const removeResult = task.worktreePath
-    ? await removeFailedTaskWorktree(
-        app,
-        task,
-        project,
-        workerHostId,
-        "the no-commits gate failure",
-      )
-    : null;
-  if (
-    shouldClearEmptyBranch &&
-    task.branchName &&
-    (removeResult?.removed || removeResult?.reason === "not-a-repo")
-  ) {
-    const target = resolveCleanupTarget(app, task, project, workerHostId);
-    if (target) {
-      const deleted = await deleteTaskBranch(
-        app,
-        { hostId: target.hostId, cwd: target.cwdOnHost },
-        task.branchName,
-      );
-      if (deleted.deleted || deleted.reason === "no-such-branch") {
-        app.db
-          .update(tasks)
-          .set({ branchName: null, worktreePath: null })
-          .where(and(eq(tasks.id, task.id), eq(tasks.status, "failed")))
-          .run();
-      } else {
-        app.log.warn(
-          { taskId: task.id, branchName: task.branchName, reason: deleted.reason },
-          "task reconcile: could not delete empty branch after infrastructure failure — keeping branch reference for retry",
+  // Re-read status right before every destructive step so a Retry clicked
+  // during killSession or cleanup never loses its worktree/branch, and run
+  // syncTaskTransition after cleanup so a retrying GitHub call cannot hold
+  // the retry-visible failed window open for ~15s.
+  const stillFailed = () =>
+    app.db.select({ status: tasks.status }).from(tasks).where(eq(tasks.id, task.id)).get()
+      ?.status === "failed";
+
+  if (stillFailed()) {
+    const removeResult = task.worktreePath
+      ? await removeFailedTaskWorktree(
+          app,
+          task,
+          project,
+          workerHostId,
+          "the no-commits gate failure",
+        )
+      : null;
+    if (
+      shouldClearEmptyBranch &&
+      task.branchName &&
+      task.baseSha &&
+      (removeResult?.removed || removeResult?.reason === "not-a-repo") &&
+      stillFailed()
+    ) {
+      const target = resolveCleanupTarget(app, task, project, workerHostId);
+      if (target) {
+        const branchesRes = await resolveHostBranches(app, target.hostId, target.cwdOnHost).catch(
+          (err) => {
+            app.log.warn(
+              { err, taskId: task.id, branchName: task.branchName },
+              "task reconcile: could not inspect branch tip after infrastructure failure",
+            );
+            return null;
+          },
         );
+        const branchTip = branchesRes?.ok
+          ? branchesRes.value.find((b) => b.name === task.branchName)?.sha
+          : undefined;
+        if (!branchTip || branchTip !== task.baseSha) {
+          app.log.warn(
+            { taskId: task.id, branchName: task.branchName, branchTip, baseSha: task.baseSha },
+            "task reconcile: branch tip is not confirmed at baseSha after infrastructure failure — keeping branch reference for retry",
+          );
+        } else if (stillFailed()) {
+          const deleted = await deleteTaskBranch(
+            app,
+            { hostId: target.hostId, cwd: target.cwdOnHost },
+            task.branchName,
+          );
+          if (deleted.deleted || deleted.reason === "no-such-branch") {
+            app.db
+              .update(tasks)
+              .set({ branchName: null, worktreePath: null })
+              .where(and(eq(tasks.id, task.id), eq(tasks.status, "failed")))
+              .run();
+          } else {
+            app.log.warn(
+              { taskId: task.id, branchName: task.branchName, reason: deleted.reason },
+              "task reconcile: could not delete empty branch after infrastructure failure — keeping branch reference for retry",
+            );
+          }
+        }
       }
     }
+  }
+  if (stillFailed()) {
+    await syncTaskTransition(
+      app,
+      {
+        ...task,
+        ...extraFields,
+        status: "failed",
+        failureReason,
+        failureDiagnostics,
+        completedAt: now,
+      },
+      project,
+      "failed",
+    );
   }
 }
 

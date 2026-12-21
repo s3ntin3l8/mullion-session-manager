@@ -11,19 +11,24 @@ import { EventEmitter } from "node:events";
 
 const {
   mockResolveHostGitStatus,
+  mockResolveHostBranches,
   mockCommitHostWipChanges,
   mockRemoveCheckoutIfClean,
   mockDeleteTaskBranch,
+  mockSyncTaskTransition,
 } = vi.hoisted(() => ({
   mockResolveHostGitStatus: vi.fn(),
+  mockResolveHostBranches: vi.fn(),
   mockCommitHostWipChanges: vi.fn(),
   mockRemoveCheckoutIfClean: vi.fn(),
   mockDeleteTaskBranch: vi.fn(),
+  mockSyncTaskTransition: vi.fn(),
 }));
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveHostGitStatus: mockResolveHostGitStatus,
+  resolveHostBranches: mockResolveHostBranches,
   commitHostWipChanges: mockCommitHostWipChanges,
 }));
 vi.mock("../../src/services/checkout-removal.js", async (importOriginal) => ({
@@ -33,6 +38,10 @@ vi.mock("../../src/services/checkout-removal.js", async (importOriginal) => ({
 vi.mock("../../src/services/task-branch-delete.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   deleteTaskBranch: mockDeleteTaskBranch,
+}));
+vi.mock("../../src/services/task-github-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  syncTaskTransition: mockSyncTaskTransition,
 }));
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -80,11 +89,24 @@ describe("failReviewingGate — failure diagnostics", () => {
   });
   beforeEach(() => {
     mockResolveHostGitStatus.mockReset();
+    mockResolveHostBranches.mockReset();
+    mockResolveHostBranches.mockResolvedValue({
+      ok: true,
+      value: [
+        {
+          name: "mullion/task-999",
+          isCurrent: false,
+          sha: "0000000000000000000000000000000000000000",
+        },
+      ],
+    });
     mockCommitHostWipChanges.mockReset();
     mockRemoveCheckoutIfClean.mockReset();
     mockRemoveCheckoutIfClean.mockResolvedValue({ removed: true });
     mockDeleteTaskBranch.mockReset();
     mockDeleteTaskBranch.mockResolvedValue({ deleted: true });
+    mockSyncTaskTransition.mockReset();
+    mockSyncTaskTransition.mockResolvedValue(undefined);
   });
 
   async function setup(scrollback: () => Promise<Buffer>) {
@@ -369,6 +391,127 @@ describe("failReviewingGate — failure diagnostics", () => {
       value: { isRepo: true, status: { files: [{ path: "a.ts", status: "M" }], hash: "0000000" } },
     });
     mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: true } });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(mockDeleteTaskBranch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({
+      status: "failed",
+      branchName: "mullion/task-999",
+      worktreePath: "/tmp/mullion-task-worktree",
+    });
+    await app.close();
+  });
+
+  it("runs syncTaskTransition after cleanup completes", async () => {
+    const order: string[] = [];
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [], hash: "0000000" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+    mockRemoveCheckoutIfClean.mockImplementation(async () => {
+      order.push("removeCheckoutIfClean");
+      return { removed: true };
+    });
+    mockDeleteTaskBranch.mockImplementation(async () => {
+      order.push("deleteTaskBranch");
+      return { deleted: true };
+    });
+    mockSyncTaskTransition.mockImplementation(async () => {
+      order.push("syncTaskTransition");
+    });
+
+    await failReviewingGate(
+      app,
+      task,
+      session,
+      project,
+      backend as never,
+      "in_progress",
+      "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+      new Date(),
+    );
+
+    expect(order).toEqual(["removeCheckoutIfClean", "deleteTaskBranch", "syncTaskTransition"]);
+    expect(row()).toMatchObject({ status: "failed", branchName: null, worktreePath: null });
+    await app.close();
+  });
+
+  it("skips branch deletion and sync when Retry claims the task during cleanup", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    try {
+      mockResolveHostGitStatus.mockResolvedValue({
+        ok: true,
+        value: { isRepo: true, status: { files: [], hash: "0000000" } },
+      });
+      mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+      mockRemoveCheckoutIfClean.mockImplementation(async () => {
+        expect(await enqueueRetry(app, task.id)).toEqual({ ok: true });
+        return { removed: true };
+      });
+
+      await failReviewingGate(
+        app,
+        task,
+        session,
+        project,
+        backend as never,
+        "in_progress",
+        "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
+        new Date(),
+      );
+
+      expect(mockDeleteTaskBranch).not.toHaveBeenCalled();
+      expect(mockSyncTaskTransition).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.anything(),
+        "failed",
+      );
+      expect(row()).toMatchObject({
+        status: "claimed",
+        branchName: "mullion/task-999",
+        worktreePath: "/tmp/mullion-task-worktree",
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("preserves branch/worktree when HEAD is at baseSha but the branch ref moved ahead", async () => {
+    const { app, row, task, session, project, backend } = await setup(async () =>
+      Buffer.from("tail"),
+    );
+    mockResolveHostGitStatus.mockResolvedValue({
+      ok: true,
+      value: { isRepo: true, status: { files: [], hash: "0000000" } },
+    });
+    mockCommitHostWipChanges.mockResolvedValue({ ok: true, value: { committed: false } });
+    mockResolveHostBranches.mockResolvedValue({
+      ok: true,
+      value: [
+        {
+          name: "mullion/task-999",
+          isCurrent: false,
+          sha: "1111111111111111111111111111111111111111",
+        },
+      ],
+    });
 
     await failReviewingGate(
       app,
