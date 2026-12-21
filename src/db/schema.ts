@@ -89,6 +89,11 @@ export const hosts = sqliteTable("hosts", {
   // automatic placement, still reachable by an explicit target). The
   // migration sets `local` to "main".
   role: text("role", { enum: HOST_ROLES }).notNull().default("worker"),
+  // Issue #4016 — the per-host cap on Task Master workers, ON TOP of the
+  // global `maxConcurrent` one. Null = no per-host limit (every existing row);
+  // the only valid non-null values are >= 1. Producer: PATCH /api/hosts/:id.
+  // Consumer: the dispatch reservation (task-worker-slots.ts) and placement.
+  maxConcurrentTasks: integer("max_concurrent_tasks"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}
@@ -2004,6 +2009,13 @@ export const tasks = sqliteTable(
     // auto-claim pacing (a held task is waiting for a HOST, not a slot), the
     // give-up's worktree clear, and dropping a stale hold.
     dispatchHeld: integer("dispatch_held", { mode: "boolean" }).notNull().default(false),
+    // Issue #4016 — the host whose per-host worker cap this `in_progress` task
+    // occupies. Written in the SAME transaction as the claimed -> in_progress
+    // reservation (the session row does not exist yet then, so it cannot be
+    // derived from `sessions.host_id`) and cleared whenever the task leaves
+    // `in_progress` (task-state.ts's recordTaskTransition). Null = holds no
+    // host slot (every row that predates this column).
+    workerHostId: text("worker_host_id"),
     // An issue filed by this install's own GitHub App bot is not trusted to run
     // unattended (an agent may have copied an outsider's text into it), so it is
     // ingested as `backlog` + "proposed" and only a human Approve makes it

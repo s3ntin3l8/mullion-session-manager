@@ -26,6 +26,7 @@ import { describeTarget, previewPlacement, resolveTargetHost } from "./placement
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { TASK_LAUNCH_NEEDS } from "./task-claim.js";
+import { workerSlotWaitDetail } from "./task-worker-slots.js";
 import { hostChoiceApplies } from "./task-config-edit.js";
 import { effectivePlacementRequirement } from "./task-placement-resolve.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
@@ -129,6 +130,17 @@ export function previewTaskPlacement(
     requiredAgent,
     ...TASK_LAUNCH_NEEDS,
   });
+  // Issue #4016 — every eligible host is at its worker limit: the task waits.
+  if (decision.slotsFull !== undefined) {
+    return {
+      hostId: null,
+      reason: workerSlotWaitDetail(decision.slotsFull),
+      source: "project",
+      placement: project.placement,
+      requirement: null,
+      wouldWait: true,
+    };
+  }
   if (decision.refusal !== undefined) {
     return {
       hostId: null,

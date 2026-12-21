@@ -14,6 +14,7 @@ import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protoco
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
+import { countWorkersByHost } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
 
@@ -140,6 +141,15 @@ export interface PlacementCandidate {
    * explicit legacy baseline.
    */
   protocol?: CandidateProtocol | null;
+  /** The host's display name, for the task-slot exclusion reason. Defaults to the id. */
+  hostName?: string;
+  /**
+   * Issue #4016 — the host's per-host Task Master worker cap and how many
+   * `in_progress` workers hold a slot on it. Set only for a host that HAS a
+   * limit. Advisory: the dispatch reservation re-counts inside its own
+   * transaction, because this read happens outside it.
+   */
+  taskSlots?: { used: number; limit: number };
 }
 
 /** The part of a negotiated protocol placement reads. */
@@ -207,6 +217,12 @@ export interface PlacementContext {
   requiredOperations?: readonly string[];
   /** The primary's own version, to flag a chosen agent that runs an older one. */
   primaryVersion?: string;
+  /**
+   * Issue #4016 — the placement is for a Task Master worker, so a host at its
+   * per-host worker cap is excluded. Off for everything else: a manual
+   * session is not counted against the cap, so it must not be refused by it.
+   */
+  respectTaskSlots?: boolean;
 }
 
 /** One eligible host, with the numbers the policy compared. */
@@ -259,6 +275,13 @@ export interface PlacementDecision {
    * is offline/parked/unreported), so waiting can help.
    */
   refusal?: { detail: string; transient: boolean; unreadable?: boolean };
+  /**
+   * Issue #4016 — set together with `fellBack` when every host that is
+   * otherwise eligible is excluded ONLY because it is at its task worker
+   * limit: the names of those hosts. The caller waits for a slot instead of
+   * running on the fallback host.
+   */
+  slotsFull?: string[];
 }
 
 /**
@@ -503,12 +526,23 @@ function decideHost(
   });
 
   if (eligible.length === 0) {
+    // Issue #4016 — hosts that passed every other rule and are full. When any
+    // exist, nothing else is eligible: the task waits for a slot there.
+    const full = candidates
+      .filter(
+        (candidate) =>
+          context.respectTaskSlots === true &&
+          candidate.taskSlots !== undefined &&
+          exclusionReason(candidate, context) === taskLimitReason(candidate),
+      )
+      .map((candidate) => candidate.hostName ?? candidate.hostId);
     return {
       hostId: context.pinnedHostId,
       reason: `no eligible host — fell back to the project's host ${context.pinnedHostId}`,
       considered: [],
       excluded,
       fellBack: true,
+      ...(full.length > 0 ? { slotsFull: full } : {}),
     };
   }
 
@@ -637,7 +671,20 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
   // Issue #2569 — a host KNOWN not to negotiate what the launch needs.
   const unsupported = unsupportedBy(candidate, context);
   if (unsupported !== null) return `${UNSUPPORTED_PREFIX}${unsupported} (update the host)`;
+  // Issue #4016 — last, so a host that is also offline or lacks the CLI is
+  // reported for that, and "at its limit" always means "otherwise eligible".
+  if (context.respectTaskSlots === true && candidate.taskSlots !== undefined) {
+    const { used, limit } = candidate.taskSlots;
+    if (used >= limit) return taskLimitReason(candidate);
+  }
   return null;
+}
+
+const TASK_LIMIT_MARKER = " is at its task worker limit (";
+
+function taskLimitReason(candidate: PlacementCandidate): string {
+  const { used, limit } = candidate.taskSlots!;
+  return `host ${candidate.hostName ?? candidate.hostId}${TASK_LIMIT_MARKER}${used}/${limit})`;
 }
 
 /** Marks an exclusion reason as negotiated-support, so `chooseHost` can surface it. */
@@ -789,11 +836,22 @@ function collectCandidates(
   const isGit =
     project.cwd !== undefined &&
     cachedProjectOrigin(app, { hostId: project.hostId, cwd: project.cwd }) !== null;
+  const workersByHost = countWorkersByHost(app);
   const candidates = listHosts(app).map((host) => {
     const isLocal = host.id === LOCAL_HOST_ID;
     const health = app.hostHeartbeatTracker?.getHealth(host.id);
     return {
       hostId: host.id,
+      hostName: host.name || host.id,
+      // Issue #4016 — only a host WITH a limit carries the count.
+      ...(host.maxConcurrentTasks !== null
+        ? {
+            taskSlots: {
+              used: workersByHost.get(host.id) ?? 0,
+              limit: host.maxConcurrentTasks,
+            },
+          }
+        : {}),
       isLocal,
       approved: !host.approvalPending,
       // Only "online" is eligible. The local host reads as online by
@@ -952,7 +1010,7 @@ function decide(
     primaryVersion: appVersion,
   };
   let decision = chooseHost(collected.candidates, context);
-  if (decision.fellBack && (platformFlag || capabilityFlag)) {
+  if (decision.fellBack && decision.slotsFull === undefined && (platformFlag || capabilityFlag)) {
     decision = refuseForFlags(decision, collected, context);
   }
 
@@ -977,6 +1035,8 @@ function decide(
 export interface LaunchNeeds {
   requiredLaunchOptions?: readonly string[];
   requiredOperations?: readonly string[];
+  /** Issue #4016 — a Task Master worker: a host at its worker cap is excluded. */
+  respectTaskSlots?: boolean;
 }
 
 /** The active flags in words: `project allows only darwin hosts; project requires xcode`. */
@@ -1125,6 +1185,12 @@ export type TargetPlacementResult =
       /** Only with `transient`: the fleet could not be read at all, so nothing
        * is known about any host — the caller words its hold accordingly. */
       unreadable?: boolean;
+      /**
+       * Issue #4016 — every matching host that is otherwise eligible is at its
+       * task worker limit (their names): the caller waits for a slot. Always
+       * with `transient`.
+       */
+      slotsFull?: string[];
     };
 
 /** `host <id>`, `platform <p>`, or `host <id> (platform <p>)` for a target that
@@ -1309,10 +1375,21 @@ export function resolveTargetHost(
     requiredCapabilities,
     requiredLaunchOptions: opts.requiredLaunchOptions,
     requiredOperations: opts.requiredOperations,
+    respectTaskSlots: opts.respectTaskSlots,
     primaryVersion: appVersion,
   });
   // chooseHost falls back to the pinned host when nothing is eligible; for a
   // target that is exactly the case to refuse.
+  if (decision.fellBack && decision.slotsFull !== undefined) {
+    // Issue #4016 — a full host is a wait, not a refusal, even for a task
+    // pinned to it: a slot frees when its running task finishes.
+    return {
+      ok: false,
+      detail: `no free worker slot on ${decision.slotsFull.join(", ")}`,
+      transient: true,
+      slotsFull: decision.slotsFull,
+    };
+  }
   if (decision.fellBack) {
     // Issue #2006 — a host that matches the target AND has this project's
     // path exists; it is just not eligible yet (offline, parked, no capacity
