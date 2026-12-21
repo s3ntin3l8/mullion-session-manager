@@ -1,0 +1,1 @@
+{ "limit": 1200, "exclude": ["drizzle/", ".mullion-worktrees/", ".wt/", ".claude/"] }

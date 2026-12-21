@@ -1,14 +1,13 @@
 // @ts-check
 // The line-counting core behind `scripts/audit-loc.mjs` (the code-health
-// audit's evidence generator) and `scripts/check-max-file-lines.mjs` (the
-// file-size guardrail).
+// audit's evidence generator).
 //
-// This is a separate, dependency-free module on purpose: the COUNT IS the
-// deliverable of both tools. If the two scripts counted lines differently, the
-// audit's tables and the guardrail's baseline would disagree — the report
-// would quote a number the guardrail does not enforce, and the baseline's
-// ceilings would drift from reality one comment at a time. So the counting
-// lives in ONE place and both tools import it.
+// The file-size guardrail itself is the shared `filelength` tool
+// (github.com/s3ntin3l8/filelength, run as the `File length` CI job and the
+// `filelength` pre-commit hook). Its counter is a separate implementation, so
+// the audit's tables can differ from the guardrail's numbers by a few lines
+// where a template literal holds lines that start with `//`; the guardrail
+// counts those as code, this module treats them as comments.
 //
 // Everything here is pure apart from the filesystem reads: no network, no
 // dependencies, no I/O beyond reading the files being counted.
@@ -297,41 +296,6 @@ export function areaOf(relPath) {
       : "frontend production (frontend/src/)";
   }
   return "other";
-}
-
-/**
- * Derive the production/test/tooling/other/total breakdown of a baseline's
- * `files` map (or an iterable of file paths) at read time, so the tally can
- * never desynchronise from the entries across a merge.
- *
- * @param {Record<string, number> | Iterable<string>} files
- * @returns {{ production: number, test: number, tooling: number, other: number, total: number }}
- */
-export function deriveBaselineCounts(files) {
-  const paths =
-    typeof (/** @type {any} */ (files)[Symbol.iterator]) === "function"
-      ? /** @type {Iterable<string>} */ (files)
-      : Object.keys(/** @type {Record<string, number>} */ (files));
-  let production = 0;
-  let test = 0;
-  let tooling = 0;
-  let other = 0;
-  for (const file of paths) {
-    const area = areaOf(file);
-    if (area === "backend tests (test/)" || area === "frontend tests (colocated)") {
-      test += 1;
-    } else if (area === "tooling (scripts/)") {
-      tooling += 1;
-    } else if (
-      area === "backend production (src/)" ||
-      area === "frontend production (frontend/src/)"
-    ) {
-      production += 1;
-    } else {
-      other += 1;
-    }
-  }
-  return { production, test, tooling, other, total: production + test + tooling + other };
 }
 
 /**

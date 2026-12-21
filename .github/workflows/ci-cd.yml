@@ -26,6 +26,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # File-size ratchet (github.com/s3ntin3l8/filelength): no tracked source file
+  # may pass 1200 code lines; files already over are recorded in
+  # .filelength-baseline.json and may only shrink. `strict` stays off until the
+  # PR that adopts the guard has merged (the base has no baseline to compare
+  # with); a follow-up turns it on.
+  file-length:
+    name: File length
+    permissions:
+      contents: read
+    uses: s3ntin3l8/.github/.github/workflows/file-length.yml@main
+    with:
+      version: v0.3.0
+
   test-node:
     permissions:
       contents: read
@@ -107,12 +120,11 @@ jobs:
       #
       # THIS INPUT ALSO DECIDES HOW MUCH HISTORY THE LINT JOB CHECKS OUT.
       # The shared workflow fetches with `fetch-depth: 0` only in the
-      # "changed" scope; the "all" scope fetches depth 1. The file-size
-      # ratchet (scripts/check-max-file-lines.mjs) and the test-volume
-      # guardrail (scripts/check-test-volume.mjs) both measure a change
-      # against the default branch's tip, and a depth-1 checkout has no tip
-      # to measure against -- the guardrails abstain, and the volume one runs
-      # with --strict, so every pull request in this repository would fail
+      # "changed" scope; the "all" scope fetches depth 1. The test-volume
+      # guardrail (scripts/check-test-volume.mjs) measures a change against
+      # the default branch's tip, and a depth-1 checkout has no tip to
+      # measure against -- the guardrail abstains, and it runs with
+      # --strict, so every pull request in this repository would fail
       # with an abstention instead of with a verdict. If this scope is ever
       # changed, the fetch depth has to stay at 0.
       detect-secrets-scope: "changed"
