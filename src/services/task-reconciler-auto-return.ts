@@ -221,6 +221,9 @@ export async function autoReturnTask(
     .update(tasks)
     .set({
       status: "in_progress",
+      // Issue #4016 — re-entering in_progress takes a host slot again; a NULL
+      // here would let this worker run uncounted against the host's limit.
+      workerHostId: resolveTaskWorkerHost(app, task, { hostId: project.hostId }),
       autoReturnRounds: roundAfter,
       approvalCarriedAt:
         (opts.carryApproval ?? false) || opts.reason === "suggestions" ? new Date() : null,

@@ -66,6 +66,12 @@ import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
+import {
+  holdForWorkerSlot,
+  hostSlotRefusal,
+  WORKER_SLOT_WAIT_PREFIX,
+  workerSlotWaitDetail,
+} from "./task-worker-slots.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -148,7 +154,12 @@ async function blockedHold(
     return { ok: false, reason: "blocked-held", detail };
   }
   // Gate is clear: drop a hold text left by an earlier sweep.
-  if (task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX)) {
+  // (A worker-slot wait also starts "Waiting for ", but it is not this gate's
+  // to drop — task-worker-slots.ts owns it.)
+  if (
+    task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX) &&
+    !task.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX)
+  ) {
     app.db
       .update(tasks)
       .set({ failureReason: null })
@@ -323,6 +334,14 @@ export async function dispatchClaimedTask(
     return { ok: false, reason: "placement-held", detail };
   }
 
+  // Issue #4016 — waiting for a worker slot on a full host. Unlike holdClaim it
+  // starts no give-up clock (it clears `dispatchFailingSince`): this is a
+  // capacity wait, like the global cap, not an unreachable host.
+  function holdSlotWait(detail: string): DispatchTaskOutcome {
+    holdForWorkerSlot(app, task, detail, { placementRequirement: requirementJson });
+    return { ok: false, reason: "placement-held", detail };
+  }
+
   // Issue #2240 — the worker's CLI AND the reviewer's must both be on the host
   // the task lands on (the reviewer reads the worker's worktree).
   const reviewCommand = resolveReviewAgentCommand(app, {
@@ -348,6 +367,11 @@ export async function dispatchClaimedTask(
       requiredAgent,
       ...TASK_LAUNCH_NEEDS,
     });
+    // Issue #4016 — every host the task may use is at its worker limit: a
+    // capacity wait (no 6h give-up), also for a task pinned to the host.
+    if (!targeted.ok && targeted.slotsFull !== undefined) {
+      return holdSlotWait(workerSlotWaitDetail(targeted.slotsFull));
+    }
     if (!targeted.ok && targeted.transient) {
       const requires = `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
       return holdClaim(
@@ -379,6 +403,9 @@ export async function dispatchClaimedTask(
       requiredAgent,
       ...TASK_LAUNCH_NEEDS,
     });
+    if (auto.slotsFull !== undefined) {
+      return holdSlotWait(workerSlotWaitDetail(auto.slotsFull));
+    }
     // Issue #2241 — the project's platform flag leaves no host. Same rule as a
     // directive: hold while a host that satisfies it could come online, fail
     // otherwise. (A task WITH a directive never gets here: it overrides the flags.)
@@ -432,7 +459,9 @@ export async function dispatchClaimedTask(
   if (task.failureReason === CODEX_TRUST_HOLD_DETAIL) {
     // codexTrustHold already cleared the hold columns and broadcast the event.
     failingSince = null;
-  } else if (task.dispatchHeld) {
+  } else if (task.dispatchHeld && !task.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)) {
+    // (A worker-slot wait is left for the reservation below: it either
+    // resolves it or re-holds it with the same text, writing nothing.)
     const cleared = app.db
       .update(tasks)
       .set({ failureReason: null, dispatchFailingSince: null, dispatchHeld: false })
@@ -481,8 +510,22 @@ export async function dispatchClaimedTask(
     if (inFlight.length >= maxConcurrent) {
       return { reserved: false as const, capped: true as const };
     }
+    // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
+    // still answers "cap". Counted here, in the transaction that records the
+    // slot (`workerHostId`), so two dispatches cannot both see the host free.
+    const hostFull = hostSlotRefusal(tx, placement.hostId);
+    if (hostFull !== null) return { reserved: false as const, hostFull };
     tx.update(tasks)
-      .set({ status: "in_progress", claimedAt: new Date(), startedAt: new Date() })
+      .set({
+        status: "in_progress",
+        claimedAt: new Date(),
+        startedAt: new Date(),
+        workerHostId: placement.hostId,
+        // A worker-slot wait ends with the reservation that resolves it.
+        ...(current.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)
+          ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
+          : {}),
+      })
       .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
       .run();
     return { reserved: true as const };
@@ -491,6 +534,12 @@ export async function dispatchClaimedTask(
   if (!reservation.reserved) {
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
+    }
+    if ("hostFull" in reservation && reservation.hostFull) {
+      const { hostId, limit } = reservation.hostFull;
+      const detail = workerSlotWaitDetail([hostLabel(app, hostId)]);
+      holdSlotWait(detail);
+      return { ok: false, reason: "host-cap", hostId, limit, detail };
     }
     // Lost a race with another dispatch attempt for this same task (or it
     // was deleted/edited out from under us) — not an error, just nothing
