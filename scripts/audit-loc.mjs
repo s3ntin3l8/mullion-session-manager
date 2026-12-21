@@ -12,9 +12,9 @@
 // command is always current. So this script IS the evidence, and the reports
 // quote its output.
 //
-// The counting lives in `scripts/lib/audit-loc-core.mjs`, shared with the
-// file-size guardrail (`scripts/check-max-file-lines.mjs`) — the report's
-// numbers and the guardrail's ceilings must be the same numbers.
+// The counting lives in `scripts/lib/audit-loc-core.mjs`. The file-size
+// guardrail is the separate shared `filelength` tool, so the report's numbers
+// can differ from its by a few lines (template literals holding `//` lines).
 //
 // Usage:
 //   node scripts/audit-loc.mjs [root] [--top N] [--json] [--tsv] [--churn]

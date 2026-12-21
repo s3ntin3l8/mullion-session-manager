@@ -4,7 +4,7 @@
 //
 // WHY THIS EXISTS
 //
-// `scripts/check-max-file-lines.mjs` is a PER-FILE rule, and the 2026-12
+// The file-size guardrail (the shared `filelength` tool) is a PER-FILE rule, and the 2026-12
 // code-health audit found that this is not what it appears to measure:
 //
 //   > **Splitting the test monoliths distributed them without reducing them.**
@@ -100,7 +100,7 @@
 //
 // The reference commit is the merge base with the default branch, or a merge
 // commit's second parent — which is what a pull request's CI has. See
-// `scripts/check-max-file-lines.mjs` for the same resolution.
+// `git merge-base`, which the `filelength` tool also uses for its `-base` check.
 //
 // Two states leave the guard unable to tell what this change did, and neither
 // may pass quietly:

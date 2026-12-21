@@ -16,7 +16,7 @@
 // their JSDoc instead of trusting it — a `return` slipped into a function
 // annotated as never-undefined is an error here, not a silent break in its
 // callers. This module is type-checked because the test imports it directly
-// (see `test/scripts/check-max-file-lines.test.ts`).
+// (see `test/scripts/audit-loc-core.test.ts`).
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
