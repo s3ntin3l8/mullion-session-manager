@@ -81,7 +81,7 @@ describe("branchOpReasonMessage copy", () => {
     "operation-in-progress": /stopped mid-way/i,
     "no-base": /Nothing to rebase onto/i,
     "already-up-to-date": /Already up to date/i,
-    conflicts: /conflicts — aborted/i,
+    conflicts: /conflicts — rebase aborted/i,
     failed: /operation failed/i,
     "no-upstream": /No upstream tracking branch/i,
     "not-fast-forward": /cannot fast-forward/i,
