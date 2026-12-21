@@ -233,9 +233,11 @@ describe("code-scanning-alerts", () => {
 });
 
 describe("needsHumanText with a log-derived cause", () => {
-  it("replaces the generic CI text, with the check on the short form", () => {
+  it("replaces the generic CI text, keeping the check beside the cause on both forms", () => {
     const cause = "CI timed out in internal/httpapi, likely a flake";
-    expect(needsHumanText("ci-still-red", "test-backend", "full", cause)).toBe(cause);
+    expect(needsHumanText("ci-still-red", "test-backend", "full", cause)).toBe(
+      `${cause} — test-backend`,
+    );
     expect(needsHumanText("ci-still-red", "test-backend", "short", cause)).toBe(
       `${cause} (test-backend)`,
     );
