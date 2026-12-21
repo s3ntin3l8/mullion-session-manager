@@ -28,6 +28,8 @@ const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const { MAX_PROMPT_BYTES } = await import("../../src/services/hook-adapters/shared.js");
+const { seedHostResponse } = await import("../helpers/hosts.js");
+const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { HUMAN_TYPING_QUIET_MS } = await import("../../src/services/human-typing.js");
 
 const auth = { authorization: `Bearer ${TEST_TOKEN}` };
@@ -155,6 +157,41 @@ describe("queued prompts for a session (#3978)", () => {
     expect(writes(s.pty).join("")).not.toContain("y\r");
     expect(writes(s.pty)).toEqual([]);
     expect((await s.list())[0]!.status).toBe("queued");
+  });
+
+  it("ends a remote prompt refused after typing as refused, not requeued", async () => {
+    const s = await session();
+    const hostRes = await seedHostResponse(app!, {
+      name: "mac",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+    });
+    const hostId = hostRes.json().id as string;
+    app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, s.id)).run();
+    const prompt = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      error: "agent_typed_not_submitted: the session is awaiting_permission — NOT submitted",
+    });
+    const backend = {
+      prompt,
+      waitOutput: vi.fn(),
+      liveStatus: vi.fn(async () => ({ [String(s.id)]: { alive: true } })),
+    };
+    const real = sessionBackendModule.resolveBackend;
+    vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation(((
+      a: Parameters<typeof real>[0],
+      h: string,
+    ) => (h === hostId ? backend : real(a, h))) as unknown as typeof real);
+    s.idle();
+    await s.post({ text: "typed remotely" });
+    await s.tick();
+    await waitUntil(() => prompt.mock.calls.length > 0);
+    await s.tick();
+    // One attempt only: retrying would type the text over its copy in the input box.
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect((await s.list())[0]).toMatchObject({ status: "refused" });
+    vi.restoreAllMocks();
   });
 
   it("lists prompts of any source and edits or deletes a waiting one", async () => {

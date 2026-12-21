@@ -111,8 +111,9 @@ export async function readLiveWorkerState(
  *
  * The state is read fresh right before typing, and the prompt goes through
  * the backend of the host that owns the PTY (local or remote). Unlike the
- * control socket's prompt it does not re-check between typing and Enter (the
- * backend's `prompt` has no such seam for a remote host). That leaves a
+ * control socket's prompt it does not re-check between typing and Enter on the
+ * LOCAL backend (a remote agent host does re-check, in its own
+ * `/internal/sessions/:id/prompt`). That leaves a
  * `submitDelayMs` window in which a dialog could appear and the Enter would
  * answer it; for a worker that was idle a moment ago the likelier cost is one
  * extra review round.

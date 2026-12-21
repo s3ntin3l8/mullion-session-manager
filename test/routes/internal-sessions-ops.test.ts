@@ -473,6 +473,33 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
       await app.close();
     });
 
+    it("refuses after typing, with a non-retryable prefix, when a dialog appears before Enter", async () => {
+      const app = await buildApp();
+      const pty = await spawn(app, "9207", "claude");
+      const live = app.pty.get("9207")!;
+      pty.emitData("\u001b[?2004h"); // bracketed paste on, so the body is pasted then Enter sent
+      pty.writeSpy.mockClear();
+      pty.writeSpy.mockImplementationOnce(() => {
+        live.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "rm -rf x" });
+      });
+      const res = await app.inject({
+        method: "POST",
+        url: "/internal/sessions/9207/prompt",
+        headers: agentAuth(app),
+        payload: { text: "typed then blocked", submit: true },
+      });
+      expect(res.statusCode).toBe(422);
+      expect(res.json().status).toBe(409);
+      // Not `agent_blocked`/`agent_busy`: a primary on the previous release retries those,
+      // which would type the text a second time over the copy still in the input box.
+      expect(res.json().error).toMatch(/^agent_typed_not_submitted: .*NOT submitted/);
+      expect(res.json().error).not.toMatch(/^agent_(busy|blocked)/);
+      const written = pty.writeSpy.mock.calls.map((c) => String(c[0]));
+      expect(written.join("")).toContain("typed then blocked");
+      expect(written).not.toContain("\r");
+      await app.close();
+    });
+
     it("types without submitting when submit is false", async () => {
       const app = await buildApp();
       const pty = await spawn(app, "9202", "claude");

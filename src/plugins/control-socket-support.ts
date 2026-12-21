@@ -26,7 +26,11 @@ import {
 } from "../services/session-wait.js";
 import { LOCAL_HOST_ID, listHosts } from "../services/host-registry.js";
 import { resolveBackend } from "../services/session-backend.js";
-import { deliverPrompt } from "../services/session-prompt.js";
+import {
+  deliverPrompt,
+  TYPED_NOT_SUBMITTED_NOTE,
+  TYPED_NOT_SUBMITTED_PREFIX,
+} from "../services/session-prompt.js";
 import { adoptSurvivingSession } from "../services/session-adopt.js";
 import {
   readSessionLiveInfo,
@@ -607,9 +611,14 @@ export function messageState(app: FastifyInstance): MessageState {
           : {
               ok: false,
               reason: outcome.error,
-              // The agent host refuses after typing, before Enter, with this note: the
-              // text may still sit in the input box, so a retry would double it.
-              retry: isBusyOrBlocked(outcome.error) && !outcome.error?.includes("NOT submitted"),
+              // The agent host refuses after typing, before Enter: the text may still sit
+              // in the input box, so a retry would double it. A current agent uses a
+              // prefix isBusyOrBlocked does not match (so an OLD primary treats it as final
+              // too); the note check covers an older agent's `agent_blocked ... NOT submitted`.
+              retry:
+                isBusyOrBlocked(outcome.error) &&
+                !outcome.error?.startsWith(TYPED_NOT_SUBMITTED_PREFIX) &&
+                !outcome.error?.includes(TYPED_NOT_SUBMITTED_NOTE),
             };
       }
       const unverifiable = await adoptLocalChild(app, id);
@@ -634,7 +643,7 @@ export function messageState(app: FastifyInstance): MessageState {
             stage === "before"
               ? { refuseBusy: true }
               : {
-                  note: " — the text was typed but NOT submitted and may still be in its input box",
+                  note: TYPED_NOT_SUBMITTED_NOTE,
                 },
           );
           if (refusal && !refusal.ok && stage !== "before") typedBeforeRefusal = true;
