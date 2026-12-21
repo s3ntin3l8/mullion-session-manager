@@ -302,6 +302,7 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
   } = await createdRes.json();
 
   let boardRow;
+  let cleanupError;
   try {
     const tasksRes = await context.request.get(`${demoUrl}/api/tasks?projectId=${aurora.id}`);
     if (!tasksRes.ok()) {
@@ -315,9 +316,18 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
   } finally {
     // A local reviewing task cannot be deleted directly: move it to failed
     // first, then force-delete it so no other scene sees it.
-    await context.request.post(`${demoUrl}/api/tasks/${created.id}/give-up`, { data: {} });
-    await context.request.delete(`${demoUrl}/api/tasks/${created.id}?force=true`);
+    const giveUpRes = await context.request.post(`${demoUrl}/api/tasks/${created.id}/give-up`, {
+      data: {},
+    });
+    const deleteRes = await context.request.delete(`${demoUrl}/api/tasks/${created.id}?force=true`);
+    if (!giveUpRes.ok() || !deleteRes.ok()) {
+      cleanupError = new Error(
+        `tasks-detail: cleanup failed for task ${created.id} (give-up HTTP ${giveUpRes.status()}, delete HTTP ${deleteRes.status()})`,
+      );
+      process.stderr.write(`${cleanupError.message}\n`);
+    }
   }
+  if (cleanupError) throw cleanupError;
 
   await context.route(
     (url) => url.pathname === "/api/tasks",
