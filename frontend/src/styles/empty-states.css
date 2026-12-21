@@ -725,6 +725,21 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+/* Hints and status text never sit between the buttons: a lone hint or error
+   takes a full-width line of the wrapping row, and a state with several (the
+   merge status) groups them in .task-detail-actions-status, so every button
+   shares one row of its own. */
+.task-detail-actions > .task-detail-hint,
+.task-detail-actions > .task-detail-error,
+.task-detail-actions-status {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.task-detail-actions-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 /* Separates the destructive Delete action from the transition buttons
    (Move to Ready, Claim, Approve, ...) sharing the same row, so it isn't a
    mis-click neighbour of the routine ones. */

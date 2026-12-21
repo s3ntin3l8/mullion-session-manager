@@ -6,6 +6,7 @@ import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
+import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
 import { formatRelativeUntil } from "../../relativeTime.js";
@@ -640,6 +641,12 @@ export function HostsSection() {
                   parked
                 </span>
               )}
+              {localHost && (
+                <HostMaxTaskWorkers
+                  host={localHost}
+                  onSave={(limit) => updateHost(localHost.id, { maxConcurrentTasks: limit })}
+                />
+              )}
               <SecondaryButton
                 onClick={() => localHost && toggleDrain(localHost)}
                 disabled={!localHost}
@@ -880,6 +887,11 @@ export function HostsSection() {
                         ]}
                       />
                     </span>
+                    {/* Issue #4016 — per-host cap on Task Master workers. */}
+                    <HostMaxTaskWorkers
+                      host={host}
+                      onSave={(limit) => updateHost(host.id, { maxConcurrentTasks: limit })}
+                    />
                     {/* Issue #1725 — the parked state, visible next to the
                         health: the host is up, it is just taking no new
                         work. */}

@@ -120,6 +120,8 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
     expect(seed).toContain("the widget explodes");
     expect(seed).toContain("please fix the tests");
     expect(terminate).not.toHaveBeenCalled();
+    // Issue #4016 — the re-entered worker holds its host's slot again.
+    expect((await readTaskRow(app, taskId)).workerHostId).toBe("local");
   });
 
   it("leaves a worker whose host is not answering alone, rather than failing the task", async () => {

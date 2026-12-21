@@ -64,6 +64,8 @@ export interface HostSummary {
   // Issue #2239 — what the host is for: "main" (`local` only), "worker" or
   // "burst". Burst hosts stay out of automatic placement.
   role: HostRole;
+  // Issue #4016 — the per-host cap on Task Master workers; null = no limit.
+  maxConcurrentTasks: number | null;
   // Issue #2568 — whether the host has a live machine credential (a
   // persistent identity), and whether an operator revoked it. Never the
   // credential itself.
@@ -103,6 +105,8 @@ export interface UpdateHostInput {
   drained?: boolean;
   /** Issue #2239 — "worker" or "burst"; the route refuses "main" and any role change on `local`. */
   role?: HostRole;
+  /** Issue #4016 — cap on Task Master workers on this host; null clears it. */
+  maxConcurrentTasks?: number | null;
 }
 
 export class UnknownHostError extends Error {
@@ -202,6 +206,7 @@ function toSummary(row: HostRow): HostSummary {
     platform: row.platform,
     drained: row.drained,
     role: row.role,
+    maxConcurrentTasks: row.maxConcurrentTasks,
     hasMachineIdentity: row.machineCredentialEnc !== null,
     hasLiveMachineIdentity: hasLiveMachineIdentity(row),
     machineIdentityRevoked: row.machineCredentialRevokedAt !== null,
@@ -395,6 +400,9 @@ export function updateHost(
       // session is killed, no worktree removed, no agent contacted.
       ...(input.drained !== undefined ? { drained: input.drained } : {}),
       ...(input.role !== undefined ? { role: input.role } : {}),
+      ...(input.maxConcurrentTasks !== undefined
+        ? { maxConcurrentTasks: input.maxConcurrentTasks }
+        : {}),
     })
     .where(eq(hosts.id, id))
     .returning()
