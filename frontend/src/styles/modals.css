@@ -2204,7 +2204,9 @@ summary.space-row {
 
 .queue-prompt-status--refused,
 .queue-prompt-status--expired {
-  color: var(--r);
+  /* --status-danger-fg is tuned to clear 4.5:1 on tinted/surface chips;
+     raw --r falls to 4.31:1 (dark) / 4.40:1 (light) on --pane-hd. */
+  color: var(--status-danger-fg);
   border-color: color-mix(in srgb, var(--r) 40%, var(--border));
 }
 
