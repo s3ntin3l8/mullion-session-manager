@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { SetupBadge } from "./ui/SetupBadge.js";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import type { TerminalPaneParams } from "./TerminalPane.js";
@@ -273,25 +274,37 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // word in that content, so it follows the mark without touching the label
   // dockview rewrites on every title change.
   //
-  // The close and actions buttons still sit inside dockview's role="tab"
-  // (axe's nested-interactive): dockview renders that element itself and
-  // gives a tab component no slot outside it, and its group-level header
-  // actions are one set per group, not per tab.
+  // The close and actions buttons are portaled out of dockview's role="tab"
+  // and role="tablist" into .dv-tabs-and-actions-container below so axe no
+  // longer reports nested-interactive while preserving role="tablist" /
+  // role="tab" ownership and the exact visual layout.
   //
   // dockview builds a new .dv-tab when the panel moves to another group (or
   // floats) and moves this component's element into it without remounting
   // it, so the attribute is applied again whenever the group or location
   // changes, a frame later, once the new tab holds this content.
   const nameId = useId();
-  const { api } = props;
+  const { api, containerApi } = props;
+  // Portal the close and actions buttons into .dv-tabs-and-actions-container
+  // (a sibling outside role="tablist" and role="tab"), overlaid on an empty
+  // spacer inside .pane-tab. Falls back to inline rendering when there is no
+  // header-row ancestor (e.g. standalone unit tests).
+  const actionsSlotRef = useRef<HTMLDivElement>(null);
+  const portalActionsRef = useRef<HTMLDivElement>(null);
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
+
   useEffect(() => {
     let labelled: Element | null = null;
     const apply = () => {
       const tab = tabRef.current?.closest(".dv-tab") ?? null;
-      if (tab === labelled) return;
-      labelled?.removeAttribute("aria-labelledby");
-      tab?.setAttribute("aria-labelledby", nameId);
-      labelled = tab;
+      if (tab !== labelled) {
+        labelled?.removeAttribute("aria-labelledby");
+        tab?.setAttribute("aria-labelledby", nameId);
+        labelled = tab;
+      }
+      const nextHost =
+        tabRef.current?.closest<HTMLElement>(".dv-tabs-and-actions-container") ?? null;
+      setPortalHost((prev) => (prev === nextHost ? prev : nextHost));
     };
     let frame = 0;
     const later = () => {
@@ -300,8 +313,8 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
     };
     apply();
     // Mounted before dockview put this content in its .dv-tab: try once more
-    // a frame later rather than leave the tab unnamed.
-    if (!labelled) later();
+    // a frame later rather than leave the tab unnamed or actions unportaled.
+    if (!labelled || !tabRef.current?.closest(".dv-tabs-and-actions-container")) later();
     const moved = [api.onDidGroupChange(later), api.onDidLocationChange(later)];
     return () => {
       cancelAnimationFrame(frame);
@@ -309,6 +322,60 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
       labelled?.removeAttribute("aria-labelledby");
     };
   }, [api, nameId]);
+
+  useEffect(() => {
+    if (!portalHost) return;
+    const position = () => {
+      const slot = actionsSlotRef.current;
+      const node = portalActionsRef.current;
+      if (!slot || !node) return;
+      const hostRect = portalHost.getBoundingClientRect();
+      const slotRect = slot.getBoundingClientRect();
+      const listRect = slot.closest<HTMLElement>(".dv-tabs-container")?.getBoundingClientRect();
+      const clipped =
+        slotRect.width === 0 ||
+        slotRect.height === 0 ||
+        (listRect !== undefined &&
+          (slotRect.left < listRect.left - 1 || slotRect.right > listRect.right + 1));
+      if (clipped) {
+        node.style.visibility = "hidden";
+        node.style.pointerEvents = "none";
+        return;
+      }
+      node.style.visibility = "";
+      node.style.pointerEvents = "";
+      node.style.left = `${slotRect.left - hostRect.left}px`;
+      node.style.top = `${slotRect.top - hostRect.top}px`;
+      node.style.width = `${slotRect.width}px`;
+      node.style.height = `${slotRect.height}px`;
+    };
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    };
+    position();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(portalHost);
+    const tabsList = tabRef.current?.closest<HTMLElement>(".dv-tabs-container");
+    if (tabsList) {
+      observer.observe(tabsList);
+      tabsList.addEventListener("scroll", schedule, { passive: true });
+    }
+    if (tabRef.current) observer.observe(tabRef.current);
+    const disposables = [api.onDidActiveChange(schedule)];
+    if (typeof containerApi?.onDidLayoutChange === "function") {
+      disposables.push(containerApi.onDidLayoutChange(schedule));
+    }
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      tabsList?.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      for (const d of disposables) d.dispose();
+    };
+  }, [portalHost, api, containerApi]);
 
   // Clears the unread badge by advancing the read cursor (store.ts's
   // markEventSeen, which updates the local lastSeenSeq and sends the "seen"
@@ -457,6 +524,26 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // the derived status has to follow the heartbeat.
   const remoteHost = useDashboardStore((s) => selectRemoteHost(s.hosts, session?.resolvedHostId));
 
+  const actionButtons = (
+    <>
+      <button
+        className="pane-tab-btn"
+        title="Close pane — detaches your view, session keeps running"
+        aria-label="Close pane"
+        onClick={() => props.api.close()}
+      >
+        <CloseIcon size={14} />
+      </button>
+      <PaneActionsMenu
+        api={props.api}
+        params={props.params}
+        containerApi={props.containerApi}
+        onRename={beginRename}
+        triggerClassName="pane-tab-btn"
+      />
+    </>
+  );
+
   return (
     <div
       ref={setTabRef}
@@ -546,23 +633,19 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
             screen reader, at the end of the tab's name (see nameId). */}
         {isNew && <span className="visually-hidden">, new</span>}
       </div>
-      <div className="pane-tab-actions">
-        <button
-          className="pane-tab-btn"
-          title="Close pane — detaches your view, session keeps running"
-          aria-label="Close pane"
-          onClick={() => props.api.close()}
-        >
-          <CloseIcon size={14} />
-        </button>
-        <PaneActionsMenu
-          api={props.api}
-          params={props.params}
-          containerApi={props.containerApi}
-          onRename={beginRename}
-          triggerClassName="pane-tab-btn"
-        />
-      </div>
+      {portalHost ? (
+        <>
+          <div ref={actionsSlotRef} className="pane-tab-actions-slot" aria-hidden="true" />
+          {createPortal(
+            <div ref={portalActionsRef} className="pane-tab-actions pane-tab-actions-portal">
+              {actionButtons}
+            </div>,
+            portalHost,
+          )}
+        </>
+      ) : (
+        <div className="pane-tab-actions">{actionButtons}</div>
+      )}
     </div>
   );
 }
