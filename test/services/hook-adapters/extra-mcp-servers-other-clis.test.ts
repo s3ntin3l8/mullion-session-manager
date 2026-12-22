@@ -9,6 +9,7 @@ import {
   installMcodePlugin,
   resolveMcodePluginDir,
 } from "../../../src/services/hook-adapters/mcode.js";
+import { removeAgyMcpMullionEntry } from "../../../src/services/hook-adapters/agy.js";
 import { managedRecordPath } from "../../../src/services/hook-adapters/extra-mcp-servers.js";
 import { resolveMcpServers } from "../../../src/shared/mcp-servers.js";
 import type { McpServerEntry } from "../../../src/shared/types.js";
@@ -46,7 +47,13 @@ const SERVERS: Record<string, McpServerEntry> = {
 
 let tmp: string;
 const saved: Record<string, string | undefined> = {};
-const ENV_KEYS = ["MCP_TEST_TOKEN", "XDG_CONFIG_HOME", "MINIMAX_DATA_DIR", "HOME"];
+const ENV_KEYS = [
+  "MCP_TEST_TOKEN",
+  "XDG_CONFIG_HOME",
+  "MINIMAX_DATA_DIR",
+  "HOME",
+  "OPENCODE_CONFIG",
+];
 
 beforeEach(() => {
   for (const k of ENV_KEYS) saved[k] = process.env[k];
@@ -66,14 +73,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("opencode extra MCP servers", () => {
-  const mcp = (c: HookAdapterContext) =>
-    (
-      JSON.parse(openCodeAdapter.prepareLaunch(c).envAdditions!.OPENCODE_CONFIG_CONTENT!) as {
-        mcp: Record<string, unknown>;
-      }
-    ).mcp;
+const mcp = (c: HookAdapterContext) =>
+  (
+    JSON.parse(openCodeAdapter.prepareLaunch(c).envAdditions!.OPENCODE_CONFIG_CONTENT!) as {
+      mcp: Record<string, unknown>;
+    }
+  ).mcp;
 
+describe("opencode extra MCP servers", () => {
   it("adds local and remote servers beside mullion, with ${VAR} resolved", () => {
     const m = mcp(ctx(SERVERS));
     expect(m.local).toEqual({
@@ -91,7 +98,7 @@ describe("opencode extra MCP servers", () => {
     expect(m.mullion).toBeDefined();
   });
 
-  it("changes nothing without servers, and a deleted server is gone next launch", () => {
+  it("lists only mullion without servers, and the configured servers when given", () => {
     expect(Object.keys(mcp(ctx()))).toEqual(["mullion"]);
     expect(Object.keys(mcp(ctx({ local: SERVERS.local! })))).toEqual(["local", "mullion"]);
   });
@@ -121,6 +128,35 @@ describe("opencode extra MCP servers", () => {
     const m = mcp(ctx(SERVERS));
     expect(m.remote).toBeUndefined();
     expect(m.local).toBeDefined();
+  });
+});
+
+describe("opencode user config discovery", () => {
+  const userDefines = (file: string, content: string, cwd?: string) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const m = mcp(ctx(SERVERS, cwd ? { cwd } : {}));
+    expect(m.local).toBeUndefined();
+    expect(m.remote).toBeDefined();
+  };
+  const mine = JSON.stringify({ mcp: { local: { type: "local", command: ["mine"] } } });
+
+  it("honours the global opencode.jsonc", () => {
+    userDefines(path.join(tmp, "xdg", "opencode", "opencode.jsonc"), mine);
+  });
+  it("honours an ancestor directory's opencode.json when cwd is a subdirectory", () => {
+    const sub = path.join(tmp, "proj", "a", "b");
+    userDefines(path.join(tmp, "proj", "opencode.json"), mine, sub);
+  });
+  it("honours an ancestor's .opencode/opencode.jsonc", () => {
+    const sub = path.join(tmp, "proj", "a");
+    userDefines(path.join(tmp, "proj", ".opencode", "opencode.jsonc"), mine, sub);
+  });
+  it("honours the file OPENCODE_CONFIG names", () => {
+    const file = path.join(tmp, "elsewhere", "custom.json");
+    process.env.OPENCODE_CONFIG = file;
+    userDefines(file, mine);
   });
 });
 
@@ -197,6 +233,21 @@ describe("agy extra MCP servers", () => {
     const record = readFileSync(managedRecordPath(file), "utf8");
     expect(record).not.toContain("s3cret");
     expect(Object.keys(JSON.parse(record)).sort()).toEqual(["local", "remote"]);
+  });
+
+  it("writes the file 0600 when extra servers carry env or headers", () => {
+    run(SERVERS);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("removes Mullion's entries and sidecar on remove-Mullion-content, keeping the user's", () => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const mine = { type: "stdio", command: "mine" };
+    writeFileSync(file, JSON.stringify({ mcpServers: { theirs: mine } }));
+    run(SERVERS);
+    expect(removeAgyMcpMullionEntry(file)).toBe(true);
+    expect(read()).toEqual({ theirs: mine });
+    expect(() => statSync(managedRecordPath(file))).toThrow();
   });
 
   it("never removes anything when the record is lost", () => {

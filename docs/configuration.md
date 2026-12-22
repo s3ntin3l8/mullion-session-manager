@@ -187,8 +187,8 @@ configured once instead of once per CLI.
   there is exposed to them, which Claude Code's 0600 file is not. Your own `~/.claude.json`,
   `.mcp.json` and `~/.codex/config.toml` are never edited.
 - opencode gets them in the session's `OPENCODE_CONFIG_CONTENT` (`mcp.<name>`,
-  `local` or `remote`). A name your own `opencode.json` (global, or the
-  project's) already defines is skipped with a warning, because that variable
+  `local` or `remote`). A name your own `opencode.json`/`opencode.jsonc` (global, the
+  project's or an ancestor directory's, or the file `OPENCODE_CONFIG` names) already defines is skipped with a warning, because that variable
   would otherwise shadow yours.
 - agy gets them in its own `~/.gemini/config/mcp_config.json` (a stdio entry,
   or `serverUrl` + `headers` for a URL), a file you also edit. Mullion records a
@@ -197,7 +197,8 @@ configured once instead of once per CLI.
   edited after Mullion wrote it, is never touched, and a same-named entry of
   yours wins (with a warning). A server deleted or disabled in the setting is
   removed at the next agy launch. Resolved `env`/`headers` values sit in that
-  file, as they do for any entry you add by hand.
+  file, which Mullion writes 0600. Removing Mullion content from the host also
+  removes the entries Mullion added and the sidecar.
 - mcode gets them in the `.mcp.json` of Mullion's own plugin directory (`stdio`
   or `http`), written 0600 when a server carries `env`/`headers`. A name your
   own `<dataDir>/mcp.json` defines is skipped with a warning, as is a server

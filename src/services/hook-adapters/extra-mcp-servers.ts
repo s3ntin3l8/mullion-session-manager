@@ -16,10 +16,10 @@
 // schema, which takes `type`/`command`/`args`/`env` and `type`/`url`/`headers`).
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
+import { resolveOpenCodeConfigHome } from "./opencode-skills.js";
 import { isPlainObject } from "../../shared/is-plain-object.js";
 
 export type McpEntries = Record<string, unknown>;
@@ -221,23 +221,33 @@ export function reconcileManagedServers(
 }
 
 /**
- * Names the user already defines for opencode: its global config and the
- * project's `opencode.json` (`mcp.<name>` in 1.x, `mcp.servers.<name>` in v2).
- * `OPENCODE_CONFIG_CONTENT` outranks both files, so a same-named Mullion entry
- * would shadow the user's; these names are skipped instead.
+ * Names the user already defines for opencode, from every config file opencode
+ * loads: the global dir's `opencode.json(c)`, the file `OPENCODE_CONFIG` names,
+ * and `opencode.json(c)` plus `.opencode/opencode.json(c)` in `cwd` and each
+ * ancestor (opencode walks up from a subdirectory). `mcp.<name>` in 1.x,
+ * `mcp.servers.<name>` in v2. `OPENCODE_CONFIG_CONTENT` outranks all of them
+ * and merges field by field, so a same-named Mullion entry would alter the
+ * user's; these names are skipped instead.
  */
 export function openCodeUserServerNames(cwd: string | undefined): Set<string> {
-  const xdg = process.env.XDG_CONFIG_HOME;
-  const files = [
-    path.join(
-      xdg ? path.join(xdg, "opencode") : path.join(os.homedir(), ".config", "opencode"),
-      "opencode.json",
-    ),
-    ...(cwd ? [path.join(cwd, "opencode.json"), path.join(cwd, ".opencode", "opencode.json")] : []),
-  ];
+  const files: string[] = [];
+  const home = resolveOpenCodeConfigHome();
+  for (const f of ["opencode.json", "opencode.jsonc"]) files.push(path.join(home, f));
+  if (process.env.OPENCODE_CONFIG) files.push(process.env.OPENCODE_CONFIG);
+  if (cwd) {
+    let dir = path.resolve(cwd);
+    for (;;) {
+      for (const f of ["opencode.json", "opencode.jsonc"]) {
+        files.push(path.join(dir, f), path.join(dir, ".opencode", f));
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
   const names = new Set<string>();
   for (const file of files) {
-    for (const key of ["mcp"]) for (const n of readMcpServerNames(file, key)) names.add(n);
+    for (const n of readMcpServerNames(file, "mcp")) names.add(n);
     for (const n of readNestedServerNames(file)) names.add(n);
   }
   names.delete("servers");
@@ -253,4 +263,22 @@ function readNestedServerNames(file: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Removes the entries Mullion added (those still matching their recorded hash)
+ * from a user-owned `mcpServers` object and deletes the record. Returns the
+ * remaining servers.
+ */
+export function removeManagedServers(
+  existing: Record<string, unknown>,
+  recordPath: string,
+): Record<string, unknown> {
+  const record = readRecord(recordPath);
+  const next = { ...existing };
+  for (const name of Object.keys(record)) {
+    if (Object.hasOwn(next, name) && digest(next[name]) === record[name]) delete next[name];
+  }
+  rmSync(recordPath, { force: true });
+  return next;
 }
