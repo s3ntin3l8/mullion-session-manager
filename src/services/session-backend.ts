@@ -1492,25 +1492,25 @@ export function resolveBackend(app: FastifyInstance, hostId: string): SessionBac
 
 /**
  * Issue #4009 — relays a worktree's state (HEAD + uncommitted non-ignored
- * changes) from `sourceHostId:sourceCwd` to a new Mullion-managed worktree
- * under `targetHostId:targetCwd`. Nothing is pushed to any git remote.
+ * changes) from `sourceCwd` on the source backend to a new Mullion-managed
+ * worktree under `targetCwd` on the target backend. Nothing is pushed to git.
  *
- * Backend seam awaiting the cross-host session-move caller (issue #4010);
- * no production route calls this yet.
+ * The source branch is returned separately from the branch created by import.
  */
 export async function relayWorktreeState(
-  app: FastifyInstance,
-  sourceHostId: string,
+  source: SessionBackend,
   sourceCwd: string,
-  targetHostId: string,
+  target: SessionBackend,
   targetCwd: string,
   opts: { seed?: string; branchName?: string } = {},
-): Promise<ImportWorktreeStateResult | ExportWorktreeStateResult> {
-  const source = resolveBackend(app, sourceHostId);
+): Promise<
+  | (Extract<ImportWorktreeStateResult, { ok: true }> & { sourceBranch: string | null })
+  | (Extract<ExportWorktreeStateResult, { ok: false }> & { stage: "export" })
+  | (Extract<ImportWorktreeStateResult, { ok: false }> & { stage: "import" })
+> {
   const exported = await source.exportWorktreeState(sourceCwd);
-  if (!exported.ok) return exported;
-  const target = resolveBackend(app, targetHostId);
-  return target.importWorktreeState({
+  if (!exported.ok) return { ...exported, stage: "export" };
+  const imported = await target.importWorktreeState({
     cwd: targetCwd,
     bundle: exported.bundle,
     headSha: exported.headSha,
@@ -1519,6 +1519,9 @@ export async function relayWorktreeState(
     seed: opts.seed,
     branchName: opts.branchName,
   });
+  return imported.ok
+    ? { ...imported, sourceBranch: exported.branch }
+    : { ...imported, stage: "import" };
 }
 
 // #778 — the shared fallback every `resolveSessionsDir()` caller uses. On
