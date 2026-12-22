@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.3.82](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.81...v0.3.82) (2026-12-22)
+
+
+### Features
+
+* **github:** let an ordinary session watch its pull request ([fffec48](https://github.com/s3ntin3l8/mullion-session-manager/commit/fffec484fe9e57ed9a336d84cec7f66f1c361d45))
+* **hooks:** configure extra MCP servers once for Claude Code and Codex sessions ([6d03df3](https://github.com/s3ntin3l8/mullion-session-manager/commit/6d03df390c5e0a9ca2f1829f4f594bf5ac4f6e90))
+* **sessions:** continue an interactive session when its usage limit resets ([7305060](https://github.com/s3ntin3l8/mullion-session-manager/commit/73050607770fefbc82bae8917f13801163b4ff4a))
+* **sessions:** hold queued human prompts while the human types in a remote host's terminal ([3f5e5b5](https://github.com/s3ntin3l8/mullion-session-manager/commit/3f5e5b5a6b362ab01068c9abcda3368b52c42a77))
+* **sessions:** move a worktree's state, uncommitted work included, between hosts ([2f26f56](https://github.com/s3ntin3l8/mullion-session-manager/commit/2f26f5615f94e50e674713bcba3c2313a73399bf))
+* **sessions:** notify the parent session when a child finishes or exits ([ad70924](https://github.com/s3ntin3l8/mullion-session-manager/commit/ad70924db622482c89515554d768c13870a1345e))
+* **sessions:** REST API to queue a prompt for a session ([bea81ef](https://github.com/s3ntin3l8/mullion-session-manager/commit/bea81ef1721f53e451538d6e6c6884870de684f3))
+* **sessions:** start a side session or hand a conversation to another agent CLI ([55c79d7](https://github.com/s3ntin3l8/mullion-session-manager/commit/55c79d7ef48882eae43af2748bdf7a99f29fdf38))
+* **sessions:** tell the parent when a child is waiting for approval or an answer ([c39cf0f](https://github.com/s3ntin3l8/mullion-session-manager/commit/c39cf0f6f81dc946a4ea4883d371efaf7c632e76))
+* **tasks:** adopt the remote head when a task's PR branch was rebased outside the worker ([70d4fba](https://github.com/s3ntin3l8/mullion-session-manager/commit/70d4fbafccefe5cd551664073c40b84f702fff34))
+* **tasks:** cap task workers per host on top of the global cap ([b7ea102](https://github.com/s3ntin3l8/mullion-session-manager/commit/b7ea10272b63e5fceb0837920f15ef24552c5b63))
+* **tasks:** seed a demo task parked on a timed-out CI check for the tasks-detail scene ([7bac08f](https://github.com/s3ntin3l8/mullion-session-manager/commit/7bac08f82ab23400f7a2db1bb7f44712e4f24c48))
+* **tasks:** show when an inconclusive review will be retried automatically ([a33cbb5](https://github.com/s3ntin3l8/mullion-session-manager/commit/a33cbb59ac02586cc0c42b7e1acffe07b9c73ac4))
+* **tasks:** tell CI timeouts from real failures and offer re-running failed jobs ([217c8a1](https://github.com/s3ntin3l8/mullion-session-manager/commit/217c8a1a297f82b410246d670fd861a8690ce1a1))
+* **uiux:** add "Ask in side session" and "Continue in…" to session menus ([742d484](https://github.com/s3ntin3l8/mullion-session-manager/commit/742d484459db22d458ede6061507d6a0e9939316))
+* **uiux:** add a "Watch pull request" toggle to sessions ([438223f](https://github.com/s3ntin3l8/mullion-session-manager/commit/438223f290dfe37979e46d8c415441bd77f316ec))
+* **uiux:** comment on diff lines and send the comments to an agent ([f47b7fc](https://github.com/s3ntin3l8/mullion-session-manager/commit/f47b7fc13b38a437c558dbf440ffefc555bbfb2a))
+* **uiux:** queue follow-up prompts from a session's menu ([8b85a81](https://github.com/s3ntin3l8/mullion-session-manager/commit/8b85a81594e38f86588877872a478083c98377c5))
+* **uiux:** read a subagent's conversation from its chip ([14b2d0c](https://github.com/s3ntin3l8/mullion-session-manager/commit/14b2d0c7a82d27a92560c2e3129ff1e5b6ab8b6b))
+* **uiux:** show which sessions use the most memory when the host runs low ([d64abbd](https://github.com/s3ntin3l8/mullion-session-manager/commit/d64abbd5efc91ed35ec74f3916bf0e6ed3ce6e08))
+* **uiux:** warn when the host is running low on memory ([a2c1aba](https://github.com/s3ntin3l8/mullion-session-manager/commit/a2c1aba0e7378a8d3b99fc8c537480a3bf70c70d))
+
+
+### Bug Fixes
+
+* **hooks:** offer DeepSeek-Flash from the mcode MiniMax subscription in the model dropdown ([6f7aa5a](https://github.com/s3ntin3l8/mullion-session-manager/commit/6f7aa5a174d3d475c5cd7bed70f4ce63a7e8b473))
+* **macos:** run Mullion Server.app as a fixed, prebuilt launcher that starts the real node ([869326e](https://github.com/s3ntin3l8/mullion-session-manager/commit/869326e315ac6e292cc4252cbe05e218fcef3106))
+* **projects:** offer git init when the add-project path came from the name ([#4056](https://github.com/s3ntin3l8/mullion-session-manager/issues/4056)) ([b1bd554](https://github.com/s3ntin3l8/mullion-session-manager/commit/b1bd5548830ed7e3da262a219881f12bb5aa2668))
+* **sessions:** spawn_child_session creates the session after preparing a checkout on a new host ([4614ba6](https://github.com/s3ntin3l8/mullion-session-manager/commit/4614ba622549f15339eee2c256e896cbd5a47ff7))
+* **sessions:** stop one out-of-memory kill from taking down the session or the server ([b40082b](https://github.com/s3ntin3l8/mullion-session-manager/commit/b40082b906d642e0c84357e71947cb10eee96b9c))
+* **tasks:** auto-rebase by rebasing onto a diverged remote head, never merging the default branch ([e5aa072](https://github.com/s3ntin3l8/mullion-session-manager/commit/e5aa072a5d4f7cfa42ca39769f07d6eba1fcdc47))
+* **tasks:** clear a held workflow-change approval when the branch no longer edits workflows ([e39db55](https://github.com/s3ntin3l8/mullion-session-manager/commit/e39db556a519c843553bc00ccdfc5770023067ea))
+* **tasks:** clear stale needs-a-human reasons when the PR state no longer matches ([5ff96c3](https://github.com/s3ntin3l8/mullion-session-manager/commit/5ff96c3ce175d3b9db8bc1c818ec0b9c446e5a77))
+* **tasks:** hold a queued task at dispatch when its agent's Runway quota runs out ([46c080c](https://github.com/s3ntin3l8/mullion-session-manager/commit/46c080cc23fc1c51c64bc48dd8f2efede22472c9))
+* **tasks:** let a review be requested again when the previous run on the commit failed ([268b254](https://github.com/s3ntin3l8/mullion-session-manager/commit/268b2542b0dfa17a0e3ad4f56a5dd1807702aea5))
+* **tasks:** retry transient GitHub request failures instead of failing the task ([809055c](https://github.com/s3ntin3l8/mullion-session-manager/commit/809055c1f900af8c32e5efc092f08278a4e5c512))
+* **tasks:** treat a review provider rate limit as an outage, not a stuck review ([d87a518](https://github.com/s3ntin3l8/mullion-session-manager/commit/d87a5183e6cff4ea383038302bc5f1427a20c689))
+* **tasks:** turn an unfixable red check into a fix task and resume the parked task when it lands ([5c3768c](https://github.com/s3ntin3l8/mullion-session-manager/commit/5c3768c02e25c50b58ee59a2dae5ec20891dd1d6))
+* **tasks:** update a behind task PR by rebasing, not GitHub's merge update-branch ([eb43aef](https://github.com/s3ntin3l8/mullion-session-manager/commit/eb43aef31b7fc38bfe7d1bbe2109a035192feb56))
+* **uiux:** install deterministic matchMedia default for jsdom 31.1+ ([#4128](https://github.com/s3ntin3l8/mullion-session-manager/issues/4128)) ([0e1dda8](https://github.com/s3ntin3l8/mullion-session-manager/commit/0e1dda8f0b611f5a4e3a9aa754ee6c2f32e0ac0f))
+* **uiux:** move SetupBadge button out of dockview's role=tab ([b38d4f8](https://github.com/s3ntin3l8/mullion-session-manager/commit/b38d4f8e81525f91667aab1571f95caf43b7d568))
+* **uiux:** pane tab nests interactive controls inside dockview's role=tab ([ba81c3e](https://github.com/s3ntin3l8/mullion-session-manager/commit/ba81c3ec8779d27759ca34597e09bdbc29954bf2))
+* **uiux:** point the pr-watch visual scene at the row's real title ([#4142](https://github.com/s3ntin3l8/mullion-session-manager/issues/4142)) ([67b54f0](https://github.com/s3ntin3l8/mullion-session-manager/commit/67b54f042e0b667fabb3197a46385b1cc3e819ff))
+* **uiux:** task sidebar actions and hints are scattered when a PR awaits merge ([aed2b0c](https://github.com/s3ntin3l8/mullion-session-manager/commit/aed2b0c72b1c6752f39d3dfed1a731e838862a1e))
+
 ## [0.3.81](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.80...v0.3.81) (2026-12-18)
 
 
