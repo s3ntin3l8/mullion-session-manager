@@ -7,11 +7,11 @@ import type {
   ImportWorktreeStateOptions,
   ImportWorktreeStateResult,
 } from "./git-worktree-transfer.js";
-import { GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
 import {
   bundleTooLargeError,
   isValidFullSha,
-  WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+  WORKTREE_EXPORT_TIMEOUT_MS,
+  WORKTREE_IMPORT_TIMEOUT_MS,
 } from "./git-worktree-transfer.js";
 import {
   channelDownError,
@@ -239,13 +239,13 @@ export async function readJsonResponse<T>(hostId: string, res: Response): Promis
   return (await res.json()) as T;
 }
 
-// Sized above the agent-side worst-case git budgets so the primary does not
-// abort a healthy transfer that is still within the agent's own timeout:
-// import runs `git fetch origin` (GIT_FETCH_TIMEOUT_MS = 300 s) plus several
-// local git commands (WORKTREE_GIT_COMMAND_TIMEOUT_MS = 60 s each), and export
-// sequences local git commands as well.
-export const WORKTREE_TRANSFER_TIMEOUT_MS =
-  GIT_FETCH_TIMEOUT_MS + WORKTREE_GIT_COMMAND_TIMEOUT_MS * 4;
+// Sized to cover the worst-case sequential agent-side git budgets for both
+// export and import so the primary does not abort a healthy transfer that is
+// still within the agent's own per-command timeouts.
+export const WORKTREE_TRANSFER_TIMEOUT_MS = Math.max(
+  WORKTREE_EXPORT_TIMEOUT_MS,
+  WORKTREE_IMPORT_TIMEOUT_MS,
+);
 
 function firstHeader(headers: Record<string, string | string[]>, name: string): string | undefined {
   const raw = headers[name];

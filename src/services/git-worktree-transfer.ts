@@ -48,6 +48,16 @@ const WORKTREES_EXCLUDE_PATTERN = `/${WORKTREES_DIR_NAME}/`;
 const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MAX_REF_COMPONENT_LENGTH = 200;
 export const WORKTREE_GIT_COMMAND_TIMEOUT_MS = 60_000;
+/** Sequential local git commands `exportWorktreeState` runs on the full dirty path. */
+export const WORKTREE_EXPORT_GIT_COMMAND_COUNT = 15;
+/** Sequential non-fetch git commands `importWorktreeState` runs around `git fetch origin` (including one ref probe and two temp-ref deletes). */
+export const WORKTREE_IMPORT_GIT_COMMAND_COUNT = 13;
+/** Worst-case sequential agent-side budget for exporting a worktree bundle. */
+export const WORKTREE_EXPORT_TIMEOUT_MS =
+  WORKTREE_EXPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS;
+/** Worst-case sequential agent-side budget for importing a worktree bundle. */
+export const WORKTREE_IMPORT_TIMEOUT_MS =
+  GIT_FETCH_TIMEOUT_MS + WORKTREE_IMPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS;
 
 const SNAPSHOT_IDENTITY = { name: "Mullion Snapshot", email: "mullion@localhost" };
 

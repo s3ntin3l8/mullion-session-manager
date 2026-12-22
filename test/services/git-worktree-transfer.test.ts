@@ -10,7 +10,11 @@ import {
   bundleTooLargeError,
   exportWorktreeState,
   importWorktreeState,
+  WORKTREE_EXPORT_GIT_COMMAND_COUNT,
+  WORKTREE_EXPORT_TIMEOUT_MS,
   WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+  WORKTREE_IMPORT_GIT_COMMAND_COUNT,
+  WORKTREE_IMPORT_TIMEOUT_MS,
 } from "../../src/services/git-worktree-transfer.js";
 import * as tunnel from "../../src/services/agent-channel-tunnel.js";
 import {
@@ -541,10 +545,15 @@ describe("worktree transfer over remote host channel", () => {
     vi.restoreAllMocks();
   });
 
-  it("sizes WORKTREE_TRANSFER_TIMEOUT_MS above agent-side fetch and command budgets", () => {
-    expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThan(
-      GIT_FETCH_TIMEOUT_MS + WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+  it("sizes WORKTREE_TRANSFER_TIMEOUT_MS to cover worst-case export and import budgets", () => {
+    expect(WORKTREE_EXPORT_TIMEOUT_MS).toBe(
+      WORKTREE_EXPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS,
     );
+    expect(WORKTREE_IMPORT_TIMEOUT_MS).toBe(
+      GIT_FETCH_TIMEOUT_MS + WORKTREE_IMPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+    );
+    expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThanOrEqual(WORKTREE_EXPORT_TIMEOUT_MS);
+    expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThanOrEqual(WORKTREE_IMPORT_TIMEOUT_MS);
   });
 
   it("parses export success, decoded branch, 413/422 JSON refusals, and invalid head SHA", async () => {
