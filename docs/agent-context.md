@@ -686,7 +686,7 @@ own text default of ""):
   switch of its own.
 
 Separately from these four, the **extra MCP servers** a user configures once for
-agent CLI (`mcpServers`, managed in **Settings → MCP servers** or via the settings
+every agent CLI (`mcpServers`, managed in **Settings → MCP servers** or via the settings
 API, passed to Claude Code, Codex, opencode, agy and mcode; see
 [`configuration.md`](configuration.md#extra-mcp-servers-for-every-agent-cli))
 are added next to the `mullion` server at launch. Changes apply to newly
