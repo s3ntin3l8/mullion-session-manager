@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { startThemeOf } from "./session-start-palette.js";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { bindingBrowserTarget } from "./browser-binding-target.js";
@@ -199,8 +200,11 @@ export function withLiveInfo(
     hostBusy: opts.hostBusy,
     info: live,
   });
+  const { startPalette, ...publicRow } = row;
   return {
-    ...row,
+    ...publicRow,
+    // #1339 — what a pane compares the dashboard's theme against on connect.
+    startTheme: startThemeOf(startPalette),
     ...live,
     browserUrl,
     // Issue #1727 — the session's EFFECTIVE host: its own when it has one,

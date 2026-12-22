@@ -1,4 +1,5 @@
 import { setSessionPalette } from "./terminal-query-reply.js";
+import { resolveStartPalette } from "./session-start-palette.js";
 import type { FastifyInstance } from "fastify";
 import { resolveGitIdentity } from "./git-identity.js";
 import { crossProjectAllowed } from "./cross-project.js";
@@ -376,6 +377,9 @@ async function createSessionRecordInner(
   });
   if (!dockSetup.ok) return { ok: false, reason: "setup-failed", detail: dockSetup.detail };
 
+  // #1339 — before the insert: the row records it for the session's lifetime.
+  const palette = resolveStartPalette(app, params.palette, parent.parentId);
+
   const insert = insertRow(
     app,
     params,
@@ -400,6 +404,7 @@ async function createSessionRecordInner(
       (params.taskId === undefined && rb.branch !== undefined && rb.parentCwd !== undefined
         ? { branch: rb.branch, repoCwd: rb.parentCwd }
         : undefined),
+    palette.stored,
   );
   if (!insert.ok) return insert.result;
   const created = recordSetupHint(app, insert.row, dockSetup.hint);
@@ -411,7 +416,7 @@ async function createSessionRecordInner(
   rb.sessionId = created.id;
   // Before the spawn below: the program's startup color query is answered
   // within a second of it (terminal-query-reply.ts).
-  if (params.palette) setSessionPalette(String(created.id), params.palette);
+  if (palette.answer) setSessionPalette(String(created.id), palette.answer);
 
   if (handoff && params.seedPrompt !== undefined) {
     try {
@@ -446,7 +451,7 @@ async function createSessionRecordInner(
     created.id,
     placementHost,
   );
-  spawnOpts.palette = params.palette;
+  spawnOpts.palette = palette.answer;
   const spawned = await spawnOrRollback(
     app,
     project,
@@ -555,6 +560,7 @@ function insertRow(
   placementReason?: string,
   // Issue #1964 — the worktree this session owns (see sessions.worktree_branch).
   ownedWorktree?: { branch: string; repoCwd: string },
+  startPalette?: string | null,
 ): Step<{ row: SessionRow }> {
   const {
     projectId,
@@ -590,6 +596,7 @@ function insertRow(
           // docs above). Written ONCE, here, inside the same transaction
           // that enforces the live-child cap.
           hostId,
+          ...(startPalette ? { startPalette } : {}),
           // Issue #1724 — why the session is on that host.
           ...(placementReason !== undefined ? { placementReason } : {}),
           // Issue #1964 — what Mullion has to reclaim when the session ends.

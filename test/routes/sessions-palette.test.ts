@@ -53,6 +53,37 @@ describe("POST /api/sessions palette", () => {
     expect(pty.write).toHaveBeenCalledWith("\x1b]11;rgb:2828/2c2c/3434\x07");
   });
 
+  // #1339 — a child spawned by MCP/CLI sends no palette.
+  it("answers a child without a palette from its parent's creation palette", async () => {
+    const PARENT = { foreground: "#000000", background: "#fdf6e3", cursor: "#000000" };
+    const app = await buildTestApp();
+    const projectId = await createProject(app);
+    setTerminalPalette(LIGHT);
+    const parent = await createSession(app, projectId, { palette: PARENT });
+    // Drops the parent's short-lived startup cache and moves the fallback on.
+    resetTerminalPalette();
+    setTerminalPalette(DARK);
+    const before = ptyMock.spawnedPtys.length;
+    const child = await createSession(app, projectId, { parentSessionId: parent.json().id });
+    expect(child.statusCode).toBe(201);
+    expect(child.json()).toMatchObject({ startTheme: "light" });
+    expect(child.json()).not.toHaveProperty("startPalette");
+    await waitUntil(() => ptyMock.spawnedPtys.length > before);
+    const pty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
+    pty.emitData("\x1b]11;?\x07");
+    expect(pty.write).toHaveBeenCalledWith("\x1b]11;rgb:fdfd/f6f6/e3e3\x07");
+  });
+
+  it("gives a child of a parent with no palette the process-wide one", async () => {
+    const app = await buildTestApp();
+    const projectId = await createProject(app);
+    const parent = await createSession(app, projectId, {});
+    expect(parent.json()).toMatchObject({ startTheme: null });
+    setTerminalPalette(DARK);
+    const child = await createSession(app, projectId, { parentSessionId: parent.json().id });
+    expect(child.json()).toMatchObject({ startTheme: "dark" });
+  });
+
   it("rejects a malformed palette", async () => {
     const { res } = await spawnWith({ foreground: "red" });
     expect(res.statusCode).toBe(400);

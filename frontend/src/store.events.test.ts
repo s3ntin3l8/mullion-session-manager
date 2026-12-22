@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { eventKey, useDashboardStore } from "./store/index.js";
+import { api } from "./api/index.js";
+import { setReportedPalette } from "./lib/reportedPalette.js";
 import type { NotificationEvent } from "./api/index.js";
 
 // Phase 1's notification event model (issue #166) — store.ts's `events`
@@ -217,6 +219,33 @@ describe("store /ws/events integration (issue #166)", () => {
 
 // Issue #1427 — the server-owned read cursor's two wire frames, driven
 // through the same mocked WebSocket as the block above.
+// #1339 — the backend's process-wide palette does not survive a restart.
+describe("terminal palette after a backend restart", () => {
+  afterEach(() => {
+    setReportedPalette(undefined);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("reports it again when the primary's bootId changes, and only then", () => {
+    instances = [];
+    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
+    const put = vi.spyOn(api, "putTerminalPalette").mockResolvedValue();
+    const palette = { foreground: "#111111", background: "#eeeeee", cursor: "#111111" };
+    setReportedPalette(palette);
+    const stop = useDashboardStore.getState().startEventsStream();
+    instances[0].__open();
+    const frame = (bootId: string) =>
+      instances[0].__message(JSON.stringify({ type: "cursors", bootId, cursors: {} }));
+    frame("boot-a");
+    frame("boot-a");
+    expect(put).not.toHaveBeenCalled();
+    frame("boot-b");
+    expect(put).toHaveBeenCalledWith(palette);
+    stop();
+  });
+});
+
 describe("cursors/seen frames (issue #1427)", () => {
   beforeEach(() => {
     instances = [];

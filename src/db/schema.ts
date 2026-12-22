@@ -837,6 +837,10 @@ export const sessions = sqliteTable(
     // sees the (live) child. A stale value on an old row is harmless, since
     // only newly appearing children are ever acted on.
     openHint: text("open_hint", { enum: ["right", "below"] }),
+    // #1339 — JSON-encoded TerminalPalette the session was started with
+    // (services/session-start-palette.ts). Inherited by a child spawned without
+    // one; exposed to clients only as `startTheme`. Null when none was known.
+    startPalette: text("start_palette"),
     // JSON-encoded `Record<string, string>` (issue #822) — extra env vars
     // injected into this session at spawn, on top of whatever a dock
     // control or direct API caller set at creation. Persisted (not just

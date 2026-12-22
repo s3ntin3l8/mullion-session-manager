@@ -48,6 +48,7 @@ import { droppedFiles } from "./lib/dropped-files.js";
 import { hasFileDrag, readFileDrag } from "./lib/fileDrag.js";
 import { resolveDroppedPath } from "./terminal-pane/resolve-dropped-path.js";
 import { attachMountClipboard } from "./terminal-pane/mountClipboard.js";
+import { themePushSequence, useThemeCatchUp } from "./terminal-pane/themePush.js";
 import { attachMountConnection } from "./terminal-pane/mountConnection.js";
 import { attachMountLinks } from "./terminal-pane/mountLinks.js";
 import { attachMountUploads } from "./terminal-pane/mountUploads.js";
@@ -476,6 +477,8 @@ export function TerminalPane(props: {
   // OSC color sequences on an actual dark/light toggle, not on every unrelated
   // pref update (font size, cursor blink, etc.).
   const prevThemeRef = useRef(theme);
+  // #1339 — the session id this pane has already told the theme.
+  const themeHeardRef = useRef<number | null>(null);
   // Tracks the font/color config last applied to the WebGL glyph texture
   // atlas so the settings-sync effect only wipes it (clearTextureAtlas()) on
   // an actual change to a property the atlas is keyed by (see
@@ -1776,11 +1779,8 @@ export function TerminalPane(props: {
     if (theme !== prevThemeRef.current) {
       // Read only: nothing is written to the PTY, a theme push included.
       if (!readOnlyRef.current) {
-        const dec997Notification = theme === "light" ? "\x1b[?997;2n" : "\x1b[?997;1n";
-        const oscPush =
-          `\x1b]10;${xtermTheme.foreground}\x07` +
-          `\x1b]11;${xtermTheme.background}\x07` +
-          dec997Notification;
+        const oscPush = themePushSequence(xtermTheme, theme);
+        themeHeardRef.current = props.params.sessionId;
         const ws = wsRef.current;
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(new TextEncoder().encode(oscPush));
@@ -1954,6 +1954,15 @@ export function TerminalPane(props: {
     // font-fit check above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalSettings, theme, fitRetryTick]);
+
+  // Declared after the effect above, so a theme change in the same commit wins.
+  useThemeCatchUp({
+    sessionId: props.params.sessionId,
+    open: status === "open",
+    readOnly,
+    wsRef,
+    heardRef: themeHeardRef,
+  });
 
   // U7 fix — clicking a pane's tab (or activating it via keyboard pane-
   // switching, a deep link, a push-notification open, or auto-focus-on-
