@@ -778,6 +778,15 @@ async function resolveSpawnInputs(
     params.taskId === undefined &&
     params.parentSessionId === undefined;
 
+  // The user's extra MCP servers (AppSettings.mcpServers): enabled entries
+  // only, `${VAR}` left for the launching host to resolve. Read from the
+  // stored settings here, on the primary, because an agent host has no
+  // settings database. Undefined (not `{}`) when there are none, so the spawn
+  // body of an install that does not use this is unchanged.
+  const enabledMcpServers = Object.fromEntries(
+    Object.entries(getStoredSettings(app.db).mcpServers).filter(([, entry]) => entry.enabled),
+  );
+
   // Issue #937 — the install-wide workflow-conventions text, resolved to a
   // SINGLE already-gated value: inject only when this project hasn't
   // explicitly opted out AND there's a non-empty global text. `undefined`
@@ -817,6 +826,7 @@ async function resolveSpawnInputs(
     injectProjectBriefing: resolvedInjectProjectBriefing,
     injectMullionBundle: resolvedInjectMullionBundle,
     mcpConfirm: resolvedMcpConfirm,
+    mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,
     taskId: params.taskId,
@@ -891,8 +901,14 @@ async function spawnOrRollback(
   // placement host), not the project's: 8.10 replaces this one value.
   placementHost: string,
 ): Promise<Step<{ initialPromptApplied: boolean | undefined }>> {
-  const { injectAgentGuide, injectProjectBriefing, injectMullionBundle, mcpConfirm, taskId } =
-    spawnOpts;
+  const {
+    injectAgentGuide,
+    injectProjectBriefing,
+    injectMullionBundle,
+    mcpConfirm,
+    mcpServers,
+    taskId,
+  } = spawnOpts;
   let spawnResult;
   let unsupported: string | null = null;
   try {
@@ -949,6 +965,15 @@ async function spawnOrRollback(
       app.log.warn(
         { sessionId, hostId: placementHost, applied: spawnResult.mcpConfirm },
         "mcpConfirm: remote agent did not apply it, and likely predates it — this session's destructive MCP tools will not ask for confirmation",
+      );
+    }
+    // Not a required launch option: an agent that strips `mcpServers` still
+    // launches the session, just without the extra servers. There is no echo
+    // to compare, so the host's advertised launch options say it.
+    if (mcpServers !== undefined && !hostLaunchOptions(app, placementHost).includes("mcpServers")) {
+      app.log.warn(
+        { sessionId, hostId: placementHost },
+        "mcpServers: remote agent predates this option — this session launches without the configured extra MCP servers",
       );
     }
     // Hermes review, PR #966 — same version-skew safety net for the

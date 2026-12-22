@@ -101,6 +101,12 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           injectMullionBundle: { type: "boolean" },
           // CreateSessionOptions.mcpConfirm (session-types.ts).
           mcpConfirm: { type: "boolean" },
+          // CreateSessionOptions.mcpServers (session-types.ts).
+          mcpServers: {
+            type: "object",
+            maxProperties: 32,
+            additionalProperties: { type: "object" },
+          },
           // Issue #1337 — opencode model overrides forwarded from spawn_child_session
           // MCP tool.
           model: { type: "string" },

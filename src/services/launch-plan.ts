@@ -17,6 +17,7 @@
 // so that write must already be complete by the time applyHookAdapters
 // runs. Splitting the I/O out would just move that ordering hazard onto
 // every caller instead of keeping it as one documented invariant here.
+import type { McpServerEntry } from "../shared/types.js";
 import { toolNodePath } from "./agent-exe.js";
 import os from "node:os";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -233,6 +234,8 @@ export interface LaunchPlanSession {
   /** See HookAdapterContext.mcpConfirm — passed through unchanged. Optional
    * (absent = off) so existing plan fixtures need not set it. */
   readonly mcpConfirm?: boolean;
+  /** See HookAdapterContext.mcpServers — passed through unchanged. */
+  readonly mcpServers?: Record<string, McpServerEntry>;
   readonly skipPermissions: boolean;
   readonly initialPrompt: string | undefined;
   /** Issue #678 — see HookAdapterContext.seedPrompt's own doc comment for
@@ -579,6 +582,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     injectProjectBriefing: session.injectProjectBriefing,
     injectMullionBundle: session.injectMullionBundle,
     mcpConfirm: session.mcpConfirm === true,
+    mcpServers: session.mcpServers,
     authEnabled: session.authEnabled,
     browserEnabled: session.browserEnabled,
     tmpDir: effectiveTmpDir,

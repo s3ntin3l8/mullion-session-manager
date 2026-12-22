@@ -8,6 +8,7 @@
 // index.ts's ADAPTERS list — the spawn seam itself never special-cases an
 // agent by name.
 
+import type { McpServerEntry } from "../../shared/types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
 
 export interface HookAdapterContext {
@@ -99,6 +100,13 @@ export interface HookAdapterContext {
    * (one host-wide MCP config file, last writer wins) and mcode (no per-session MCP env) never set it. Optional,
    * absent = off. */
   mcpConfirm?: boolean;
+  /** The user's extra MCP servers (`AppSettings.mcpServers`, enabled entries,
+   * `${VAR}` unresolved), added beside the `mullion` one by the claude-code and
+   * codex adapters (resolveMcpServers, shared/mcp-servers.ts, resolves them on
+   * THIS host). Never set by a session: it comes from the full-scope settings
+   * and is threaded through the spawn body like `mcpConfirm`. opencode, agy and
+   * mcode ignore it. Optional, absent = none. */
+  mcpServers?: Record<string, McpServerEntry>;
   /** This session's effective temp directory — the value that ends up in
    * the session env's `TMPDIR`/`TEMP`/`TMP`.
    *
