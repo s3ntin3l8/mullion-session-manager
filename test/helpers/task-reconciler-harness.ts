@@ -35,6 +35,7 @@ export const reconcilerMocks = {
   mockReseedTaskIfSessionExited: vi.fn(),
   mockResolveHostGitStatus: vi.fn(),
   mockCommitHostWipChanges: vi.fn(),
+  mockPushHostBranch: vi.fn(),
   mockResolveRepoRef: vi.fn(),
   mockResolveGitHubToken: vi.fn(),
   mockResolveReviewerToken: vi.fn(),
@@ -211,6 +212,7 @@ export async function mockHostGitFactory(importOriginal: ImportOriginal) {
     resolveHostGitStatus: reconcilerMocks.mockResolveHostGitStatus,
     ...repoRefMocks(reconcilerMocks.mockResolveRepoRef),
     commitHostWipChanges: reconcilerMocks.mockCommitHostWipChanges,
+    pushHostBranch: reconcilerMocks.mockPushHostBranch,
   };
 }
 
@@ -365,6 +367,9 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     reconcilerMocks.mockCommitHostWipChanges
       .mockReset()
       .mockResolvedValue({ ok: true, value: { committed: false } });
+    reconcilerMocks.mockPushHostBranch
+      .mockReset()
+      .mockResolvedValue({ ok: true, value: { ok: true } });
     reconcilerMocks.mockResolveRepoRef.mockClear();
     reconcilerMocks.mockResolveGitHubToken.mockClear();
     reconcilerMocks.mockGetPullRequestByNumber.mockClear();

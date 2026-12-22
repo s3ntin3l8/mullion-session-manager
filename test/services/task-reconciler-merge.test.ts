@@ -54,6 +54,7 @@ const { syncUnlabeledIssueToLocal, LABEL_DONE } =
 const { resetRepollLedgerForTests, REPOLL_GRACE_MS } =
   await import("../../src/services/task-merge-repoll.js");
 const taskApprove = await import("../../src/services/task-approve.js");
+const sessionBackend = await import("../../src/services/session-backend.js");
 
 const {
   mockResolveRepoRef,
@@ -69,6 +70,7 @@ const {
   mockGetPullRequestReviewDecision,
   mockResumeTaskWorktree,
   mockRemoveWorktree,
+  mockPushHostBranch,
 } = reconcilerMocks;
 
 type TaskInsert = typeof tasks.$inferInsert;
@@ -319,16 +321,164 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       });
     });
 
-    it("updates a behind branch and waits for the next tick instead of merging in the same pass", async () => {
-      const { app, taskId } = await pendingMerge({ mergeableState: "behind" });
-      mockUpdatePullRequestBranch.mockResolvedValue(undefined);
+    function spyLocalBackend(
+      app: TestApp,
+      rebaseResult: Awaited<
+        ReturnType<ReturnType<typeof sessionBackend.resolveBackend>["rebaseBranch"]>
+      >,
+    ) {
+      const backend = sessionBackend.resolveBackend(app, "local");
+      const rebaseSpy = vi.spyOn(backend, "rebaseBranch").mockResolvedValue(rebaseResult);
+      const removeSpy = vi
+        .spyOn(backend, "removeWorktreeIfClean")
+        .mockResolvedValue({ removed: true });
+      const resolveSpy = vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue(backend);
+      return {
+        rebaseSpy,
+        removeSpy,
+        restore: () => {
+          resolveSpy.mockRestore();
+          rebaseSpy.mockRestore();
+          removeSpy.mockRestore();
+        },
+      };
+    }
+
+    it("rebases a behind branch and pushes with force-with-lease instead of calling update-branch", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      const wtPath = "/tmp/.mullion-worktrees/mullion-task-9-behind";
+      mockResumeTaskWorktree.mockResolvedValue({
+        path: wtPath,
+        branch: "mullion/task-9-behind",
+      });
+      const { rebaseSpy, removeSpy, restore } = spyLocalBackend(app, {
+        ok: true,
+        detail: "origin/main",
+      });
+
+      try {
+        const row = await tick(app, taskId);
+
+        expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
+        expect(mockMergePullRequest).not.toHaveBeenCalled();
+        expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-9-behind", {
+          fromOrigin: true,
+        });
+        expect(rebaseSpy).toHaveBeenCalledWith(wtPath, "origin/main");
+        expect(mockPushHostBranch).toHaveBeenCalledWith(
+          app,
+          "local",
+          wtPath,
+          "mullion/task-9-behind",
+          "tok",
+        );
+        expect(removeSpy).toHaveBeenCalledWith(wtPath, "/tmp");
+        expect(row.mergeRequestedAt).not.toBeNull();
+        expect(row.mergeError).toContain("rebased and pushed");
+      } finally {
+        restore();
+      }
+    });
+
+    it("records a merge error when a behind branch cannot be opened for rebasing", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockResumeTaskWorktree.mockResolvedValue(null);
 
       const row = await tick(app, taskId);
 
-      expect(mockUpdatePullRequestBranch).toHaveBeenCalledWith("tok", "o", "r", 9, "sha-head");
-      expect(mockMergePullRequest).not.toHaveBeenCalled();
-      expect(row.mergeRequestedAt).not.toBeNull();
-      expect(row.mergeError).toContain("behind");
+      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
+      expect(mockPushHostBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("could not open the worktree");
+    });
+
+    it("waits when a behind branch already has an auto-rebase in progress", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      await setTask(app, taskId, { rebaseStartedAt: new Date() });
+
+      const row = await tick(app, taskId);
+
+      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
+      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("auto-rebase attempt is in progress");
+    });
+
+    it("does not push when a behind branch is already up to date locally", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      const wtPath = "/tmp/.mullion-worktrees/mullion-task-9-behind";
+      mockResumeTaskWorktree.mockResolvedValue({ path: wtPath, branch: "mullion/task-9-behind" });
+      const { removeSpy, restore } = spyLocalBackend(app, {
+        ok: true,
+        reason: "already-up-to-date",
+        detail: "origin/main",
+      });
+
+      try {
+        const row = await tick(app, taskId);
+        expect(mockPushHostBranch).not.toHaveBeenCalled();
+        expect(removeSpy).toHaveBeenCalledWith(wtPath, "/tmp");
+        expect(row.mergeError).toContain("already up to date locally");
+      } finally {
+        restore();
+      }
+    });
+
+    it("hands off a behind branch with conflicts to auto-rebase after removing its temp worktree", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      const wtPath = "/tmp/.mullion-worktrees/mullion-task-9-behind";
+      mockResumeTaskWorktree.mockResolvedValue({ path: wtPath, branch: "mullion/task-9-behind" });
+      const { removeSpy, restore } = spyLocalBackend(app, {
+        ok: false,
+        reason: "conflicts",
+        conflicts: ["src/a.ts"],
+      });
+
+      try {
+        const row = await tick(app, taskId);
+        expect(mockPushHostBranch).not.toHaveBeenCalled();
+        expect(removeSpy).toHaveBeenCalledWith(wtPath, "/tmp");
+        expect(row.mergeError).toContain("Conflicts with main");
+      } finally {
+        restore();
+      }
+    });
+
+    it("records a merge error when pushing the rebased behind branch fails", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      const wtPath = "/tmp/.mullion-worktrees/mullion-task-9-behind";
+      mockResumeTaskWorktree.mockResolvedValue({ path: wtPath, branch: "mullion/task-9-behind" });
+      mockPushHostBranch.mockResolvedValue({ ok: true, value: { ok: false, detail: "rejected" } });
+      const { restore } = spyLocalBackend(app, { ok: true, detail: "origin/main" });
+
+      try {
+        const row = await tick(app, taskId);
+        expect(row.mergeError).toContain("pushing failed (rejected)");
+      } finally {
+        restore();
+      }
     });
 
     it.each([

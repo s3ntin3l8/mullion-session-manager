@@ -114,12 +114,11 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
     expect(fs.readFileSync(path.join(result!.path, "wip.txt"), "utf8")).toBe("work2");
   });
 
-  it("refuses to resume when the local branch has commits origin does not", async () => {
+  it("rebases local commits ahead of origin onto origin/<branch> instead of refusing", async () => {
     const branch = "mullion/task-8-from-origin";
     git(clone, ["fetch", "--quiet", "origin", "main"]);
     // A local commit the origin does not have, on the branch itself — and
-    // the branch is NOT checked out anywhere, so the ONLY thing that can
-    // refuse the resume is the divergence.
+    // the branch is NOT checked out anywhere.
     git(clone, ["checkout", "-q", "-b", "local-only", "origin/main"]);
     fs.writeFileSync(path.join(clone, "local.txt"), "local");
     git(clone, ["add", "-A"]);
@@ -127,11 +126,43 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
     git(clone, ["branch", "-f", branch, "local-only"]);
     git(clone, ["checkout", "-q", "main"]);
 
-    // The local branch has diverged from origin: it cannot be moved to
-    // origin's tip, so this host cannot resume from origin at all — and the
-    // retry must not continue from the local commit instead.
+    // Local commits replay cleanly onto origin/<branch> with linear history
+    // (no two-parent merge commit).
+    const result = await resumeTaskWorktree(clone, branch, { fromOrigin: true });
+    expect(result).not.toBeNull();
+    expect(fs.readFileSync(path.join(result!.path, "wip.txt"), "utf8")).toBe("work");
+    expect(fs.readFileSync(path.join(result!.path, "local.txt"), "utf8")).toBe("local");
+    const merges = execFileSync("git", ["rev-list", "--merges", "origin/main..HEAD"], {
+      cwd: result!.path,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).trim();
+    expect(merges).toBe("");
+  });
+
+  it("refuses to resume when local commits conflict with origin/<branch>", async () => {
+    const branch = "mullion/task-8-from-origin";
+    git(clone, ["fetch", "--quiet", "origin", "main"]);
+    git(clone, ["checkout", "-q", "-b", "local-conflict", "origin/main"]);
+    fs.writeFileSync(path.join(clone, "wip.txt"), "local-conflict");
+    git(clone, ["add", "-A"]);
+    git(clone, ["commit", "-m", "conflicting local work", "--no-verify"]);
+    const localSha = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: clone,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).trim();
+    git(clone, ["branch", "-f", branch, "local-conflict"]);
+    git(clone, ["checkout", "-q", "main"]);
+
     const result = await resumeTaskWorktree(clone, branch, { fromOrigin: true });
     expect(result).toBeNull();
+    const afterSha = execFileSync("git", ["rev-parse", `refs/heads/${branch}`], {
+      cwd: clone,
+      encoding: "utf8",
+      env: gitEnv(),
+    }).trim();
+    expect(afterSha).toBe(localSha);
   });
 
   it("does not adopt a leftover checkout of the branch", async () => {

@@ -1,12 +1,14 @@
 import {
   appendFileSync,
   existsSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   type Dirent,
 } from "node:fs";
 import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { gitIdentityArgs, gitIdentityEnv, type GitIdentity } from "./git-env.js";
 import { runGitResult, type GitResult } from "./git-run.js";
@@ -1345,13 +1347,16 @@ export async function resumeTaskWorktree(
  *
  *   - the branch is missing locally → it is created at origin's tip;
  *   - the local branch is behind origin → it is fast-forwarded to origin's tip;
- *   - the local branch has commits origin does not (or has diverged) → git
- *     REFUSES the non-fast-forward and leaves the ref untouched;
+ *   - the local branch has commits origin does not (ahead or diverged) → those
+ *     local commits are rebased onto `origin/<branch>` in a temporary detached
+ *     worktree, and the local ref is updated with a compare-and-swap only if
+ *     the rebase succeeds cleanly; on a conflict the ref is left untouched and
+ *     this returns `false`;
  *   - the branch is checked out in a worktree → git REFUSES to move it;
  *   - origin does not have the branch (or there is no origin) → git fails.
  *
- * Both refusals are the point: this host cannot resume from origin, and the
- * caller has to hear so rather than continue from a stale ref.
+ * Refusing when a branch cannot be cleanly moved to (or rebased onto) origin
+ * keeps the caller from continuing from a stale ref or dropping work.
  */
 async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boolean> {
   const fetched = await runGit(cwd, [
@@ -1360,7 +1365,50 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
     "origin",
     `refs/heads/${branch}:refs/heads/${branch}`,
   ]);
-  return fetched.code === 0;
+  if (fetched.code === 0) return true;
+
+  const localRef = `refs/heads/${branch}`;
+  const remoteRef = `refs/remotes/origin/${branch}`;
+  const worktrees = await listWorktrees(cwd);
+  if (worktrees === null || worktrees.some((w) => w.branch === branch)) return false;
+
+  const oldLocal = await runGit(cwd, ["rev-parse", "--verify", "--quiet", localRef]);
+  const oldLocalSha = oldLocal.stdout.trim();
+  if (oldLocal.code !== 0 || !oldLocalSha) return false;
+
+  const fetchedRemote = await runGit(cwd, [
+    "fetch",
+    "--quiet",
+    "origin",
+    `${localRef}:${remoteRef}`,
+  ]);
+  if (fetchedRemote.code !== 0) return false;
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
+  try {
+    const added = await runGit(cwd, [
+      "worktree",
+      "add",
+      "--detach",
+      "--quiet",
+      tmpDir,
+      oldLocalSha,
+    ]);
+    if (added.code !== 0) return false;
+    const rebased = await runGit(tmpDir, ["-c", "core.editor=true", "rebase", remoteRef]);
+    if (rebased.code !== 0) {
+      await runGit(tmpDir, ["rebase", "--abort"]);
+      return false;
+    }
+    const newHead = await runGit(tmpDir, ["rev-parse", "HEAD"]);
+    const newHeadSha = newHead.stdout.trim();
+    if (newHead.code !== 0 || !newHeadSha) return false;
+    const updated = await runGit(cwd, ["update-ref", localRef, newHeadSha, oldLocalSha]);
+    return updated.code === 0;
+  } finally {
+    await runGit(cwd, ["worktree", "remove", "--force", tmpDir]);
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 /**
