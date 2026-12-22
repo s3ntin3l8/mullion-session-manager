@@ -47,9 +47,11 @@ export function beginHandoff(
   const id = `handoff-${sourceSessionId}-${randomUUID()}`;
   const branch = `mullion/${id}`;
   const settleAt = Date.now() + WORKTREE_EXPORT_TIMEOUT_MS + IMPORT_SETTLE_MS;
+  // Where the import will put it, for a cleanup that cannot list the repository.
+  const worktreePath = `${target.repoCwd}/.mullion-worktrees/${id}`;
   app.db
     .insert(sessionHandoffs)
-    .values({ id, branch, settleAt, ...target })
+    .values({ id, branch, worktreePath, settleAt, ...target })
     .run();
   busy.add(id);
   return { id, branch };
@@ -102,12 +104,20 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
     }
   }
   let listed = false;
-  // `deleteBranch` wants the repository root, which the project's path need not be.
+  // `deleteBranch` wants the repository root, which the project's path need not
+  // be: such a path lists nothing, but the attempt's own checkout does.
   let repoRoot = row.repoCwd;
   try {
-    const worktrees = await backend().listWorktrees(row.repoCwd);
+    const worktrees =
+      (await backend().listWorktrees(row.repoCwd)) ??
+      (row.worktreePath === null ? null : await backend().listWorktrees(row.worktreePath));
     listed = worktrees !== null;
-    repoRoot = worktrees?.find((w) => w.isMain)?.path ?? repoRoot;
+    const main = worktrees?.find((w) => w.isMain)?.path;
+    if (main !== undefined && main !== repoRoot) {
+      // Kept: once the checkout is gone, only this still leads to the branch.
+      repoRoot = main;
+      update(app, row.id, { repoCwd: main });
+    }
     const imported =
       findImportedWorktree(worktrees ?? [], row.id) ??
       worktrees?.find((w) => !w.isMain && w.path === row.worktreePath);
@@ -168,28 +178,33 @@ export async function abortHandoff(app: FastifyInstance, id: string): Promise<vo
   }
 }
 
-/** A launch whose response was lost: alive means it started, with its seed. */
+/**
+ * A launch whose response was lost: it started, with its seed, if it is alive,
+ * or if its host still tracks it after it ended.
+ */
 async function settleLaunch(app: FastifyInstance, row: HandoffRow, sessionId: number) {
   const key = String(sessionId);
-  let liveness;
   try {
-    liveness = (await resolveBackend(app, row.hostId).liveness([key]))[key];
+    const backend = resolveBackend(app, row.hostId);
+    const liveness = (await backend.liveness([key]))[key];
+    if (liveness === "alive") return confirm(app, row, sessionId);
+    if (liveness !== "dead" || Date.now() < row.settleAt) return;
+    // A host drops a session whose spawn failed, so one it still tracks once
+    // no spawn can be in flight did start, and its checkout may hold work.
+    const tracked = (await backend.liveStatus([key], 0, undefined, { fresh: true }))[key];
+    if (tracked) return confirm(app, row, sessionId);
   } catch (err) {
-    app.log.debug({ err, handoffId: row.id }, "handoff recovery: liveness unavailable");
+    app.log.debug({ err, handoffId: row.id }, "handoff recovery: the host is unavailable");
     return;
   }
-  if (liveness === "alive") {
-    confirm(app, row, sessionId);
-  } else if (liveness === "dead" && Date.now() >= row.settleAt) {
-    await abortHandoff(app, row.id);
-  }
+  await abortHandoff(app, row.id);
 }
 
 function confirm(app: FastifyInstance, row: HandoffRow, sessionId: number): void {
   forget(app, row.id);
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).all();
   const [project] = app.db.select().from(projects).where(eq(projects.id, row.projectId)).all();
-  app.log.info({ handoffId: row.id, sessionId }, "handoff recovery: the session is running");
+  app.log.info({ handoffId: row.id, sessionId }, "handoff recovery: the session launched");
   // The create returned before this ran (session-lifecycle.ts).
   if (session?.status === "active" && session.cwd && project) {
     startSetupRecipe(app, project, { id: sessionId, hostId: row.hostId, cwd: session.cwd });

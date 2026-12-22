@@ -42,6 +42,8 @@ const { projects, sessionHandoffs, sessions } = await import("../../src/db/schem
 const { reconcileHandoffs } = await import("../../src/services/session-handoff-recovery.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
 const { resolveAndAttach } = await import("../../src/routes/terminal.js");
+const { adoptHost } = await import("../../src/services/host-registry.js");
+const { seedHost } = await import("../helpers/hosts.js");
 const { git, removeTransferRoots, setupTransfer } = await import("../helpers/handoff-transfer.js");
 
 const tmpDb = path.join(os.tmpdir(), `session-handoff-recovery-test-${process.pid}.db`);
@@ -201,6 +203,57 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     await vi.waitFor(() => expect(fs.existsSync(`${session.cwd}/setup-marker`)).toBe(true));
     expect(t.targetBackend.removeWorktree).not.toHaveBeenCalled();
     expect(t.targetBackend.terminate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a session that started and ended before the host was reached", async () => {
+    const { t, id, row } = await loseSpawn();
+    settleNow(t.app);
+    t.targetBackend.liveStatus.mockResolvedValue({ [String(id)]: { alive: false } });
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+    expect(row()).toBeDefined();
+    expect(fs.existsSync(row()!.cwd!)).toBe(true);
+    expect(t.targetBackend.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("cleans up below the repository root, where the project path lists nothing", async () => {
+    const t = await openTransfer();
+    const before = seedOwnWorktree(t);
+    const sub = `${t.targetCwd}/sub`;
+    fs.mkdirSync(sub);
+    t.app.db
+      .update(projects)
+      .set({ hostCwds: JSON.stringify({ [t.targetHostId]: sub }) })
+      .where(eq(projects.id, t.project.id))
+      .run();
+    // As a real backend answers for a path that is not the repository root.
+    const list = t.targetBackend.listWorktrees.getMockImplementation()!;
+    t.targetBackend.listWorktrees.mockImplementation(async (cwd) =>
+      cwd === sub ? null : list(cwd),
+    );
+    t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
+    // The branch delete fails once, after the checkout has already gone.
+    t.targetBackend.deleteBranch.mockRejectedValueOnce(lost(t));
+    expect((await t.handoff()).statusCode).toBe(502);
+    expect(records(t.app)).toHaveLength(1);
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+    expect(targetGit(t)).toEqual(before);
+  });
+
+  it("follows an adopted host to its new id", async () => {
+    const t = await openTransfer();
+    t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
+    t.targetBackend.removeWorktree.mockResolvedValueOnce(false);
+    await t.handoff();
+    const { id: newId } = await seedHost(t.app, { name: "Rebuilt", token: "test2" });
+    adoptHost(
+      t.app,
+      newId,
+      t.targetHostId,
+      new Map([[newId, [{ id: t.targetHostId, reason: "hostname" }]]]),
+    );
+    expect(records(t.app)).toMatchObject([{ hostId: newId }]);
   });
 
   it("removes everything once a lost spawn is known not to have started", async () => {
