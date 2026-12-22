@@ -22,7 +22,7 @@
 #   mullion-home    absolute path to the install root (parent of releases/,
 #                   current, data/) — see deploy/install.sh
 #   node-exec-path  absolute path to the node binary running the caller
-#                   (process.execPath) — systemd --user units run with a
+#                   (toolNodePath()) — systemd --user units run with a
 #                   minimal PATH (see deploy/mullion.service's ExecStart
 #                   comment on nvm), so `npm`/`node` are not reliably on PATH
 #                   here; we derive PATH from this instead of assuming

@@ -1841,7 +1841,7 @@ read from stdin, like `pair`'s code. `wrapper refresh`:
 | 14   | `update`: the update could not be started                                                                                                                                          |
 | 15   | `agent configure`: a new primary URL on a paired agent without `--force`; pair with the new primary instead                                                                        |
 | 16   | `wrapper refresh`: the job does not run the wrapper (opted out or fallback); re-run the installer                                                                                  |
-| 17   | `wrapper refresh`: the wrapper could not be built or signed                                                                                                                        |
+| 17   | `wrapper refresh`: the wrapper could not be installed or verified                                                                                                                  |
 
 **`schemaVersion` policy.** An added field does not bump it, so a reader
 ignores fields it does not know. Removing or renaming a field, or changing

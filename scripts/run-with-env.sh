@@ -61,8 +61,9 @@ read_env_file "$MULLION_HOME/.env"
 
 # Where the server writes its own log. launchd's StandardOutPath/StandardErrorPath
 # files are only ever appended to — nothing rotates them, and one grew to
-# 835 MB. Because node is exec'd below (so launchd keeps tracking node itself),
-# there is no parent to rotate for it: the server rotates its own log instead
+# 835 MB. This script execs into the job's program below (node, or the "Mullion
+# Server.app" launcher, which does not handle logs), so nothing in front of the
+# server can rotate for it: the server rotates its own log instead
 # (src/services/log-destination.ts, scripts/rotating-log.mjs: 10 MiB, one
 # `.1` generation). It must be a DIFFERENT file from the launchd ones: a
 # rename would leave launchd's open descriptor writing into the `.1` file.
@@ -395,8 +396,10 @@ if ! preflight_native_modules; then
   fi
 fi
 
-# `exec` replaces this shell with node, so launchd's job is node's process
-# (and launchd tracks it as such). The relative `dist/server.js` resolves
+# `exec` replaces this shell, so launchd's job is the program named here (and
+# launchd tracks it as such): node itself, or in the default macOS wrapper
+# install the "Mullion Server.app" launcher, which runs node as its child,
+# forwards signals to it and exits with its status. The relative `dist/server.js` resolves
 # against the job's WorkingDirectory — the versioned-release layout's
 # `current` symlink — exactly as the systemd unit's relative ExecStart
 # resolves against its own WorkingDirectory.

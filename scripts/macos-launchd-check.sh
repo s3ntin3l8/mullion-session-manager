@@ -111,7 +111,7 @@ wrapper_report() {
     esac
     case "$out" in
       *'"signatureValid":true'*) pass "the wrapper's signature verifies (codesign --verify --strict)" ;;
-      *) fail "the wrapper's signature does not verify (codesign --verify --strict) — rebuild it with scripts/macos-app-wrapper.sh build" ;;
+      *) fail "the wrapper's signature does not verify (codesign --verify --strict) — reinstall it with scripts/macos-app-wrapper.sh build" ;;
     esac
     case "$out" in
       *'"plistPointsAtWrapper":true'*) pass "the job's MULLION_NODE_BIN runs the wrapper" ;;
