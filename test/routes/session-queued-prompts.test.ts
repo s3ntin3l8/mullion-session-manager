@@ -1,5 +1,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
+import fs from "node:fs";
+import { agentAuth, pairedAgentEnv } from "../helpers/agent-identity.js";
+import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import {
   type FakePty,
   createControlSocketPtyMock,
@@ -28,7 +31,7 @@ const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const { MAX_PROMPT_BYTES } = await import("../../src/services/hook-adapters/shared.js");
-const { seedHostResponse } = await import("../helpers/hosts.js");
+const { connectTestChannel, seedHostResponse } = await import("../helpers/hosts.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { HUMAN_TYPING_QUIET_MS } = await import("../../src/services/human-typing.js");
 
@@ -145,6 +148,81 @@ describe("queued prompts for a session (#3978)", () => {
     const s = await session();
     s.live.write("h");
     expect(s.live.lastGenuineUserInputAt).not.toBeNull();
+  });
+
+  it("holds a prompt until the remote terminal's typing quiet period elapses", async ({
+    onTestFinished,
+  }) => {
+    const primary = (app = await buildApp());
+    const { id: hostId } = (await seedHostResponse(primary, { name: "mac", token: "t" })).json();
+    const project = await primary.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: auth,
+      payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
+    });
+    const { id } = primary.db
+      .insert(sessions)
+      .values({
+        projectId: project.json().id,
+        name: "remote",
+        command: "claude",
+        cwd: "/tmp",
+        hostId,
+      })
+      .returning({ id: sessions.id })
+      .get();
+    const agentDir = uniqueSessionsDir("queued-prompts");
+    onTestFinished(() => fs.rmSync(agentDir, { recursive: true, force: true }));
+    for (const [key, value] of Object.entries({
+      ...pairedAgentEnv(agentDir),
+      MULLION_ROLE: "agent",
+      PROJECTS_ROOTS: "/tmp",
+    })) {
+      vi.stubEnv(key, value);
+    }
+    let agent;
+    try {
+      agent = await buildApp();
+      await agent.ready();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const disconnect = connectTestChannel(primary, agent, hostId);
+    try {
+      const spawned = await agent.inject({
+        method: "POST",
+        url: "/internal/sessions",
+        headers: agentAuth(agent),
+        payload: { id: String(id), cwd: "/tmp", command: "claude", cols: 80, rows: 24 },
+      });
+      expect(spawned.statusCode).toBe(201);
+      await waitUntil(() => ptyMock.spawnedPtys.length > 0);
+      const pty = ptyMock.spawnedPtys[0]!;
+      const live = agent.pty.get(String(id))!;
+      expect(primary.pty.get(String(id))).toBeUndefined();
+      live.emitHookEvent({ kind: "progress", phase: "done" });
+      live.write("h");
+      const queue = messageState(primary).queue;
+      const { id: messageId } = queue.enqueue({
+        source: "human",
+        targetSessionId: id,
+        text: "queued on remote",
+        ttlMs: 60_000,
+      })!;
+      await queue.tick();
+      expect(writes(pty)).toEqual(["h"]);
+      expect(queue.get(messageId)?.status).toBe("queued");
+
+      live.lastGenuineUserInputAt = Date.now() - HUMAN_TYPING_QUIET_MS;
+      await queue.tick();
+      expect(writes(pty).join("")).toContain("queued on remote");
+      expect(writes(pty).at(-1)).toBe("\r");
+      expect(queue.get(messageId)?.status).toBe("delivered");
+    } finally {
+      disconnect();
+      await agent.close();
+    }
   });
 
   it("never types over a permission dialog", async () => {

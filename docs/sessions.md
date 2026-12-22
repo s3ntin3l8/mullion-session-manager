@@ -281,9 +281,9 @@ does not lose it.
   automated terminal-protocol writes on the same channel (colour-query replies, theme
   pushes) do not hold a prompt back.
 - **Remote sessions.** Delivery reaches a session on another host, and that host
-  re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
-  typing quiet period is only observed for a session on the primary (the stamp lives on
-  the host that owns the terminal).
+  applies the same 10 s typing quiet period using the last keystroke in its own
+  terminal. It also re-checks for a blocking dialog (permission, plan, question,
+  review gate, ...) before typing and before Enter.
 
 ### Automatic continue after a usage limit resets
 
