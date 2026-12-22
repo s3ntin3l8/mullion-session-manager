@@ -105,7 +105,7 @@ export interface HookAdapterContext {
    * codex adapters (resolveMcpServers, shared/mcp-servers.ts, resolves them on
    * THIS host). Never set by a session: it comes from the full-scope settings
    * and is threaded through the spawn body like `mcpConfirm`. opencode, agy and
-   * mcode ignore it. Optional, absent = none. */
+   * mcode take them too (extra-mcp-servers.ts). Optional, absent = none. */
   mcpServers?: Record<string, McpServerEntry>;
   /** This session's effective temp directory — the value that ends up in
    * the session env's `TMPDIR`/`TEMP`/`TMP`.

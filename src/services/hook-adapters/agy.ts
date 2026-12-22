@@ -1,10 +1,17 @@
 import { toolNodePath } from "../agent-exe.js";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  agyExtraServers,
+  managedRecordPath,
+  reconcileManagedServers,
+  removeManagedServers,
+} from "./extra-mcp-servers.js";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import {
   resolveMcpServerPath,
+  resolveExtraMcpServers,
   shellQuote,
   buildModelFlag,
   standardPromptFraming,
@@ -346,10 +353,22 @@ function mergeAgyMcpConfig(
   const existingServers = existing.mcpServers ? { ...existing.mcpServers } : {};
   delete existingServers.mullion;
 
+  // The user's shared servers (AppSettings.mcpServers): only entries Mullion
+  // added are ever updated or removed — see reconcileManagedServers. Runs on
+  // every launch, with an empty list too, so a server deleted from the setting
+  // leaves the file.
+  const extraServers = resolveExtraMcpServers(ctx);
+  const withExtras = reconcileManagedServers(
+    existingServers,
+    agyExtraServers(extraServers),
+    managedRecordPath(mcpConfigPath),
+    (message) => console.warn(`[mcp-servers] session ${ctx.sessionId}: ${message}`),
+  );
+
   const merged: AgyMcpConfigFile = {
     ...existing,
     mcpServers: {
-      ...existingServers,
+      ...withExtras,
       mullion: {
         type: "stdio",
         command: execPath,
@@ -374,11 +393,15 @@ function mergeAgyMcpConfig(
   };
 
   mkdirSync(path.dirname(mcpConfigPath), { recursive: true });
-  writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
+  // `mode` only applies when the file is created; a pre-existing 0644 file
+  // would keep carrying the hook token (the mullion entry's env) and the
+  // resolved values of the extra servers, so always tighten it.
+  chmodSync(mcpConfigPath, 0o600);
 }
 
 /**
- * Removes ONLY the `mullion` entry from agy's own mcp_config.json, leaving
+ * Removes the `mullion` entry (and the extra MCP servers Mullion added) from agy's own mcp_config.json, leaving
  * the rest of the file (including any other MCP servers a user configured)
  * untouched — the reversal of mergeAgyMcpConfig, called by bundle-sync.ts's
  * `uninstallBundleContent` (issue #945) when a user turns
@@ -416,8 +439,15 @@ export function removeAgyMcpMullionEntry(mcpConfigPath = resolveAgyMcpConfigPath
   // applied removal with an opaque 500 is worse than leaving this one
   // legacy entry behind.
   if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return false;
-  if (!("mullion" in servers)) return false;
-  const remainingServers = { ...servers };
+  // A hand-deleted `mullion` entry must not strand the extras Mullion
+  // recorded (and their sidecar): proceed when the sidecar still exists.
+  if (!("mullion" in servers) && !existsSync(managedRecordPath(mcpConfigPath))) return false;
+  // Also the extra servers Mullion added (entries still matching their
+  // recorded hash) and the sidecar that records them; the user's own stay.
+  const remainingServers = removeManagedServers(
+    { ...servers } as Record<string, unknown>,
+    managedRecordPath(mcpConfigPath),
+  );
   delete remainingServers.mullion;
   const merged: AgyMcpConfigFile = { ...existing, mcpServers: remainingServers };
   writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`);
