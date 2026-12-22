@@ -563,6 +563,9 @@ export async function seedDemo({
     // branch; a worktree on it links the session to that PR.
     // The server cuts this branch at main's tip, so the Git panel may chip it
     // "merged" beside its open PR. Cosmetic: worktree branches are never pruned.
+    // The row's title is the worktree branch (`feat/dark-palette`), not the
+    // launch name: the name is not name-locked, so sessionDisplayTitle falls
+    // through to worktreeBranch. Scenes select this row by that title.
     { worktree: { baseRef: "main", branchName: "feat/dark-palette" } },
     {
       hookEvent: {
@@ -576,9 +579,6 @@ export async function seedDemo({
       },
     },
   );
-  // The row's title is the worktree branch (`feat/dark-palette`), not the
-  // launch name: the name is not name-locked, so sessionDisplayTitle falls
-  // through to worktreeBranch. Scenes select this row by that title.
   // Best effort: the merge base's app may not accept `watchPr` yet.
   await api(`/api/sessions/${paletteSession.id}`, {
     method: "PATCH",
