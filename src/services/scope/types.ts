@@ -36,6 +36,8 @@ export interface ScopeConstraints {
   ioWeight?: number;
   /** CPU quota as a percentage of ONE core — systemd's `CPUQuota=N%`. */
   cpuQuotaPercent?: number;
+  /** Soft memory throttle limit — systemd's `MemoryHigh=` (e.g. `"4G"`, `"75%"`). */
+  memoryHigh?: string;
 }
 
 /**

@@ -19,7 +19,7 @@
 // every caller instead of keeping it as one documented invariant here.
 import { toolNodePath } from "./agent-exe.js";
 import os from "node:os";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import type { HookMessageKind } from "./hook-protocol.js";
 import path from "node:path";
 import { buildGitConfigEnv, buildSessionEnv, foldWindowsPathEnv } from "./session-env.js";
@@ -46,6 +46,7 @@ import {
   getAvailableHostCores,
   computeTaskMasterCpuQuota,
   getHostCpuQuota,
+  getHostMemoryHigh,
 } from "./host-resources.js";
 import { sessionShell } from "./session-shell.js";
 import { isPipePath } from "../cli/ipc-path.mjs";
@@ -58,6 +59,53 @@ const WAIT_FOR_DTACH_CLIENT =
   "(deadline=$(($(/bin/date +%s) + 5)); i=0; " +
   'while [ ! -x "$0" ] && [ "$i" -lt 100 ] && [ "$(/bin/date +%s)" -lt "$deadline" ]; do ' +
   '/bin/sleep 0.05 || break; i=$((i + 1)); done); exec "$@"';
+
+/** Offset added to the server's `oom_score_adj` for session process trees. */
+export const OOM_SCORE_ADJ_OFFSET = 200;
+/** Linux maximum value for `/proc/self/oom_score_adj`. */
+export const OOM_SCORE_ADJ_MAX = 1000;
+
+/**
+ * Computes the session's target `oom_score_adj` from the server's current
+ * value (`serverScore + 200`, capped at `1000`). Returns `null` when the
+ * server score is unavailable or already at the cap.
+ */
+export function computeSessionOomScoreAdj(serverScore: number | null): number | null {
+  if (serverScore === null || !Number.isFinite(serverScore)) return null;
+  const clamped = Math.max(-1000, Math.min(OOM_SCORE_ADJ_MAX, Math.trunc(serverScore)));
+  const target = Math.min(OOM_SCORE_ADJ_MAX, clamped + OOM_SCORE_ADJ_OFFSET);
+  return target > clamped ? target : null;
+}
+
+/**
+ * Reads the current process's `/proc/self/oom_score_adj` on Linux.
+ * Returns `null` on non-Linux hosts or when procfs is unreadable.
+ */
+export function readServerOomScoreAdj(): number | null {
+  if (process.platform !== "linux") return null;
+  try {
+    const raw = readFileSync("/proc/self/oom_score_adj", "utf8").trim();
+    if (!/^-?\d+$/.test(raw)) return null;
+    return Number.parseInt(raw, 10);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds the `/bin/sh -c` wrapper script executed by dtach's master. When a
+ * target `oom_score_adj` is supplied, raises `/proc/self/oom_score_adj` in the
+ * shell process itself (inherited by `exec "$@"`) with a silent no-op fallback
+ * if procfs is missing or read-only.
+ */
+export function buildDtachWrapperScript(oomScoreAdj: number | null): string {
+  if (oomScoreAdj === null) return WAIT_FOR_DTACH_CLIENT;
+  return (
+    `if [ -w /proc/self/oom_score_adj ]; then ` +
+    `echo ${oomScoreAdj} > /proc/self/oom_score_adj 2>/dev/null || true; ` +
+    `fi; ${WAIT_FOR_DTACH_CLIENT}`
+  );
+}
 
 // Per-agent skip-permissions flag lookup. Anchored at the start of the
 // trimmed command (optionally path-qualified), same conservative "no
@@ -610,21 +658,27 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
       ? Number.parseInt(validManualQuota, 10)
       : undefined;
 
+  const rawMemoryHigh = getHostMemoryHigh();
+  const memoryHigh =
+    rawMemoryHigh && /^[1-9]\d*(?:[KMGT]|%)?$/.test(rawMemoryHigh) ? rawMemoryHigh : undefined;
+
   // Issue #1715 — platform-neutral constraint NUMBERS; the backend renders
   // them into whatever its platform offers (the systemd backend turns these
-  // into `-p CPUWeight=25 -p IOWeight=25 -p CPUQuota=300%`). A backend with
-  // no cgroup equivalent drops the ones it cannot honor.
+  // into `-p CPUWeight=25 -p IOWeight=25 -p CPUQuota=300% -p MemoryHigh=4G`).
+  // A backend with no cgroup equivalent drops the ones it cannot honor.
   const constraints: ScopeConstraints = {
     cpuWeight: isTaskSession ? 25 : 100,
     ioWeight: isTaskSession ? 25 : 100,
     ...(quotaPercent !== undefined ? { cpuQuotaPercent: quotaPercent } : {}),
+    ...(memoryHigh !== undefined ? { memoryHigh } : {}),
   };
 
   const commandArgv = [shell, "-lc", finalCommand];
+  const wrapperScript = buildDtachWrapperScript(computeSessionOomScoreAdj(readServerOomScoreAdj()));
   // Named pipes are served by pty-host, which does not use dtach's socket mode.
   const masterArgv = isPipePath(session.socketPath)
     ? commandArgv
-    : ["/bin/sh", "-c", WAIT_FOR_DTACH_CLIENT, session.socketPath, ...commandArgv];
+    : ["/bin/sh", "-c", wrapperScript, session.socketPath, ...commandArgv];
   return {
     shell,
     env: sessionEnv,

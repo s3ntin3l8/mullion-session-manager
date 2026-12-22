@@ -126,7 +126,8 @@ vi.mock("../../src/services/cgroup-inventory.js", () => ({
 }));
 
 const { getScopeBackend } = await import("../../src/services/scope/index.js");
-const { SystemdScopeBackend } = await import("../../src/services/scope/systemd.js");
+const { SystemdScopeBackend, parseSystemdVersion, setSystemdMajorVersionForTests } =
+  await import("../../src/services/scope/systemd.js");
 const { isUsableCwd, spawnScopeProcess } = await import("../../src/services/scope/spawn.js");
 const { scopeUnitName, deriveInstanceId } = await import("../../src/services/session-process.js");
 const { listScopeProcesses } = await import("../../src/services/cgroup-inventory.js");
@@ -163,9 +164,14 @@ beforeEach(() => {
   systemdRunCalls = [];
   listUnitsReply = [];
   stopCalls = [];
+  setSystemdMajorVersionForTests(255);
   for (const key of Object.keys(showReplies)) delete showReplies[key];
   vi.mocked(spawnChildProcess).mockClear();
   vi.mocked(listScopeProcesses).mockClear();
+});
+
+afterEach(() => {
+  setSystemdMajorVersionForTests(undefined);
 });
 
 describe("getScopeBackend — platform selection", () => {
@@ -218,7 +224,8 @@ describe("getScopeBackend — platform selection", () => {
 });
 
 describe("SystemdScopeBackend.start — argv shape", () => {
-  it("wraps the program in a transient scope, exactly as the pre-seam code did", async () => {
+  it("wraps the program in a transient scope with OOMPolicy=continue on systemd >= 253", async () => {
+    setSystemdMajorVersionForTests(255);
     await backend().start(spec());
     expect(systemdRunCalls).toHaveLength(1);
     expect(systemdRunCalls[0]).toEqual([
@@ -227,6 +234,8 @@ describe("SystemdScopeBackend.start — argv shape", () => {
       "--collect",
       "-u",
       `crs-session-${INSTANCE_ID}-1`,
+      "-p",
+      "OOMPolicy=continue",
       "--",
       "dtach",
       "-n",
@@ -237,9 +246,34 @@ describe("SystemdScopeBackend.start — argv shape", () => {
     ]);
   });
 
+  it("emits OOMPolicy=continue at the minimum supported version (253)", async () => {
+    setSystemdMajorVersionForTests(253);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue on older systemd (< 253) or when version is unknown", async () => {
+    setSystemdMajorVersionForTests(252);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+
+    systemdRunCalls = [];
+    setSystemdMajorVersionForTests(null);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("parses systemd major version from systemctl --version output", () => {
+    expect(parseSystemdVersion("systemd 255 (255.4-1ubuntu8.19)\n+PAM +AUDIT\n")).toBe(255);
+    expect(parseSystemdVersion("systemd 249 (249.11-0ubuntu3.12)\n")).toBe(249);
+    expect(parseSystemdVersion("not systemd output")).toBeNull();
+  });
+
   it("renders the constraints as systemd cgroup properties", async () => {
     await backend().start(
-      spec({ constraints: { cpuWeight: 25, ioWeight: 25, cpuQuotaPercent: 300 } }),
+      spec({
+        constraints: { cpuWeight: 25, ioWeight: 25, cpuQuotaPercent: 300, memoryHigh: "4G" },
+      }),
     );
     expect(systemdRunCalls[0]).toEqual([
       "--user",
@@ -248,11 +282,15 @@ describe("SystemdScopeBackend.start — argv shape", () => {
       "-u",
       `crs-session-${INSTANCE_ID}-1`,
       "-p",
+      "OOMPolicy=continue",
+      "-p",
       "CPUWeight=25",
       "-p",
       "IOWeight=25",
       "-p",
       "CPUQuota=300%",
+      "-p",
+      "MemoryHigh=4G",
       "--",
       "dtach",
       "-n",
@@ -267,6 +305,7 @@ describe("SystemdScopeBackend.start — argv shape", () => {
     await backend().start(spec({ constraints: { cpuWeight: 100 } }));
     expect(systemdRunCalls[0]).not.toContain("IOWeight=100");
     expect(systemdRunCalls[0].some((a) => a.startsWith("CPUQuota="))).toBe(false);
+    expect(systemdRunCalls[0].some((a) => a.startsWith("MemoryHigh="))).toBe(false);
   });
 
   it("uses the configured scope-name prefix in the unit name", async () => {

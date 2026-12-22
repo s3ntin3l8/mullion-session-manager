@@ -164,6 +164,13 @@ export const schema = {
       default: "",
       pattern: "^(?:[1-9]\\d*%)?$",
     },
+    // Optional cgroup v2 MemoryHigh soft throttle limit applied to session
+    // scopes (e.g. "4G", "8192M", or "75%"). Unset by default ("").
+    MULLION_SESSION_MEMORY_HIGH: {
+      type: "string",
+      default: "",
+      pattern: "^(?:[1-9]\\d*(?:[KMGT]|%)?)?$",
+    },
     // Seconds between the primary's liveness sweeps of every registered
     // remote host (issue #246 / roadmap 7.2) — a poll of each host's
     // already-unauthenticated /health route, independent of the
@@ -1139,6 +1146,7 @@ declare module "fastify" {
       MULLION_GATEWAY_LOGOUT_URL: string;
       MULLION_SESSION_SECRET: string;
       MULLION_SESSION_CPU_QUOTA: string;
+      MULLION_SESSION_MEMORY_HIGH: string;
       MULLION_OIDC_ISSUER: string;
       MULLION_OIDC_CLIENT_ID: string;
       MULLION_OIDC_CLIENT_SECRET: string;

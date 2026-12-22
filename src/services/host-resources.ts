@@ -74,6 +74,23 @@ export function getHostCpuQuota(): string | undefined {
 }
 
 /**
+ * The host's resolved session MemoryHigh soft throttle limit —
+ * MULLION_SESSION_MEMORY_HIGH (src/plugins/env.ts), e.g. "4G" or "75%".
+ * Resolved once at boot by the pty plugin (where app.config lives), matching
+ * setHostCpuQuota/getHostCpuQuota above.
+ */
+let hostMemoryHigh: string | undefined;
+
+export function setHostMemoryHigh(value: string | undefined): void {
+  hostMemoryHigh = value || undefined;
+}
+
+/** The host's session MemoryHigh override, or undefined for none. */
+export function getHostMemoryHigh(): string | undefined {
+  return hostMemoryHigh;
+}
+
+/**
  * Computes the recommended worker concurrency for greedy test/build tools
  * based on the host's core count and instantaneous 1-minute load average.
  *

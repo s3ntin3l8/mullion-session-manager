@@ -27,7 +27,7 @@ import { promisify } from "node:util";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
 import { baseSession } from "./launch-plan-fixture.js";
-import { setHostCpuQuota } from "../../src/services/host-resources.js";
+import { setHostCpuQuota, setHostMemoryHigh } from "../../src/services/host-resources.js";
 
 const callOrder: string[] = [];
 
@@ -72,7 +72,8 @@ vi.mock("../../src/services/hook-adapters/index.js", () => ({
   resolveForwarderPath: () => mockResolveForwarderPath(),
 }));
 
-const { buildLaunchPlan } = await import("../../src/services/launch-plan.js");
+const { buildLaunchPlan, buildDtachWrapperScript, computeSessionOomScoreAdj } =
+  await import("../../src/services/launch-plan.js");
 const { SERVER_ENV_KEYS } = await import("../../src/services/session-env.js");
 const { setSessionGithubAuth, clearSessionGithubAuthForTests } =
   await import("../../src/services/session-github-token.js");
@@ -924,6 +925,63 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
         process.env.MULLION_SESSION_CPU_QUOTA = prior;
       }
     }
+  });
+
+  it("leaves memoryHigh unset by default and applies it to session scopes when configured", () => {
+    expect(
+      buildLaunchPlan(baseSession({ taskId: undefined })).constraints?.memoryHigh,
+    ).toBeUndefined();
+    expect(buildLaunchPlan(baseSession({ taskId: 42 })).constraints?.memoryHigh).toBeUndefined();
+
+    setHostMemoryHigh("4G");
+    try {
+      expect(buildLaunchPlan(baseSession({ taskId: undefined })).constraints?.memoryHigh).toBe(
+        "4G",
+      );
+      expect(buildLaunchPlan(baseSession({ taskId: 42 })).constraints?.memoryHigh).toBe("4G");
+    } finally {
+      setHostMemoryHigh(undefined);
+    }
+  });
+
+  it("ignores invalid MemoryHigh formats and does not read from process.env", () => {
+    for (const invalid of ["0", "0G", "4GB", "invalid", " 4G ", "-4G"]) {
+      setHostMemoryHigh(invalid);
+      try {
+        expect(buildLaunchPlan(baseSession()).constraints?.memoryHigh).toBeUndefined();
+      } finally {
+        setHostMemoryHigh(undefined);
+      }
+    }
+    const prior = process.env.MULLION_SESSION_MEMORY_HIGH;
+    process.env.MULLION_SESSION_MEMORY_HIGH = "4G";
+    try {
+      expect(buildLaunchPlan(baseSession()).constraints?.memoryHigh).toBeUndefined();
+    } finally {
+      if (prior === undefined) {
+        delete process.env.MULLION_SESSION_MEMORY_HIGH;
+      } else {
+        process.env.MULLION_SESSION_MEMORY_HIGH = prior;
+      }
+    }
+  });
+
+  it("computes session oom_score_adj as server + 200 capped at 1000", () => {
+    expect(computeSessionOomScoreAdj(0)).toBe(200);
+    expect(computeSessionOomScoreAdj(200)).toBe(400);
+    expect(computeSessionOomScoreAdj(900)).toBe(1000);
+    expect(computeSessionOomScoreAdj(1000)).toBeNull();
+    expect(computeSessionOomScoreAdj(-500)).toBe(-300);
+    expect(computeSessionOomScoreAdj(null)).toBeNull();
+  });
+
+  it("wraps dtach master script with a no-op-safe /proc/self/oom_score_adj write", () => {
+    expect(buildDtachWrapperScript(null)).not.toContain("oom_score_adj");
+    const script = buildDtachWrapperScript(400);
+    expect(script).toContain(
+      "if [ -w /proc/self/oom_score_adj ]; then echo 400 > /proc/self/oom_score_adj 2>/dev/null || true; fi;",
+    );
+    expect(script).toContain('exec "$@"');
   });
 });
 

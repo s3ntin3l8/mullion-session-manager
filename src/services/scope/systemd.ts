@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   describeScope,
@@ -21,6 +22,58 @@ import type { ScopeBackend, ScopeConstraints, ScopeLaunchSpec, ScopeLiveness } f
  * change, once a second backend implementation exists to migrate them TO).
  */
 const DEFAULT_SCOPE_PREFIX = "crs-session";
+
+/**
+ * Minimum systemd version that supports `OOMPolicy=` on scope units
+ * (`systemd.scope` gained `OOMPolicy=` in v253; service units had it in v243).
+ */
+export const MIN_SYSTEMD_OOM_POLICY_SCOPE_VERSION = 253;
+
+const SYSTEMD_VERSION_TIMEOUT_MS = 2_000;
+
+let cachedSystemdMajorVersion: number | null | undefined;
+
+/** Parses the major version number from `systemctl --version` output. */
+export function parseSystemdVersion(output: string): number | null {
+  const match = /^systemd\s+(\d+)\b/m.exec(output);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Probes the host's systemd major version once and caches it. Uses
+ * `systemctl --version` rather than `systemd-run --version` so it never
+ * invokes the scope supervisor binary or contacts the user D-Bus session.
+ * Returns `null` on any failure/timeout (fail-safe: omit `OOMPolicy=continue`).
+ */
+export function getSystemdMajorVersion(): number | null {
+  if (cachedSystemdMajorVersion !== undefined) return cachedSystemdMajorVersion;
+  try {
+    const out = execFileSync("systemctl", ["--version"], {
+      encoding: "utf8",
+      timeout: SYSTEMD_VERSION_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    cachedSystemdMajorVersion = parseSystemdVersion(out);
+  } catch {
+    cachedSystemdMajorVersion = null;
+  }
+  return cachedSystemdMajorVersion;
+}
+
+/** Test hook to override or clear the cached systemd major version. */
+export function setSystemdMajorVersionForTests(version: number | null | undefined): void {
+  cachedSystemdMajorVersion = version;
+}
+
+function oomPolicyArgs(): string[] {
+  const version = getSystemdMajorVersion();
+  if (version !== null && version >= MIN_SYSTEMD_OOM_POLICY_SCOPE_VERSION) {
+    return ["-p", "OOMPolicy=continue"];
+  }
+  return [];
+}
 
 export interface SystemdScopeBackendOptions {
   /** This instance's absolute, resolved sessions dir. */
@@ -115,6 +168,7 @@ export class SystemdScopeBackend implements ScopeBackend {
         "--collect",
         "-u",
         unitName,
+        ...oomPolicyArgs(),
         ...constraintArgs(spec.constraints),
         "--",
         ...spec.argv,
@@ -193,6 +247,9 @@ function constraintArgs(constraints: ScopeConstraints | undefined): string[] {
   }
   if (constraints.cpuQuotaPercent !== undefined) {
     args.push("-p", `CPUQuota=${constraints.cpuQuotaPercent}%`);
+  }
+  if (constraints.memoryHigh !== undefined) {
+    args.push("-p", `MemoryHigh=${constraints.memoryHigh}`);
   }
   return args;
 }
