@@ -25,7 +25,7 @@ export interface StatsDependencies {
   loadavg: typeof os.loadavg;
   totalmem: typeof os.totalmem;
   freemem: typeof os.freemem;
-  // Only the one-argument forms the sampler calls — not the overloaded Node
+  // Only the specific signatures the sampler calls — not the overloaded Node
   // APIs, which no single-signature test double could satisfy.
   stat: (path: PathLike) => Promise<Stats>;
   statfs: (path: PathLike) => Promise<StatsFs>;

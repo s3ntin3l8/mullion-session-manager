@@ -44,7 +44,7 @@ describe("resource alert banner", () => {
   it("navigates to Server info and persists warning dismissal", async () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("warning"));
     const open = vi.fn();
-    render(<ResourceAlertBanner onOpenStorage={open} />);
+    render(<ResourceAlertBanner onOpenStorage={open} onOpenServerInfo={vi.fn()} />);
     await userEvent.click(await screen.findByText(/Low disk space/));
     expect(open).toHaveBeenCalledOnce();
     await userEvent.click(screen.getByTitle("Dismiss for 24 hours"));
@@ -55,18 +55,20 @@ describe("resource alert banner", () => {
   it("critical escalation overrides an existing warning dismissal", async () => {
     localStorage.setItem("mullion:storage-warning-dismissed-at", String(Date.now()));
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("critical"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} />);
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
     expect(await screen.findByText(/Critical disk space/)).toBeInTheDocument();
     expect(screen.queryByTitle("Dismiss for 24 hours")).not.toBeInTheDocument();
   });
 
   it("shows low memory warning with available and total and dismisses under its own key", async () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("normal", "warning"));
-    const open = vi.fn();
-    render(<ResourceAlertBanner onOpenStorage={open} />);
+    const openStorage = vi.fn();
+    const openServerInfo = vi.fn();
+    render(<ResourceAlertBanner onOpenStorage={openStorage} onOpenServerInfo={openServerInfo} />);
     const bannerText = await screen.findByText(/Low memory: 2\.5 GiB available of 32 GiB/);
     await userEvent.click(bannerText);
-    expect(open).toHaveBeenCalledOnce();
+    expect(openServerInfo).toHaveBeenCalledOnce();
+    expect(openStorage).not.toHaveBeenCalled();
     await userEvent.click(screen.getByTitle("Dismiss for 24 hours"));
     expect(screen.queryByText(/Low memory/)).not.toBeInTheDocument();
     expect(localStorage.getItem("mullion:memory-warning-dismissed-at")).not.toBeNull();
@@ -76,7 +78,7 @@ describe("resource alert banner", () => {
   it("critical memory alert overrides an existing memory warning dismissal", async () => {
     localStorage.setItem("mullion:memory-warning-dismissed-at", String(Date.now()));
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("normal", "critical"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} />);
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
     expect(
       await screen.findByText(/Critical memory: 1\.2 GiB available of 32 GiB/),
     ).toBeInTheDocument();
@@ -85,7 +87,7 @@ describe("resource alert banner", () => {
 
   it("shows disk and memory alerts together and dismisses them independently", async () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("warning", "warning"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} />);
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
     expect(await screen.findByText(/Low disk space/)).toBeInTheDocument();
     expect(screen.getByText(/Low memory/)).toBeInTheDocument();
 
@@ -102,7 +104,7 @@ describe("resource alert banner", () => {
     vi.spyOn(api, "getSystemStats")
       .mockResolvedValueOnce(stats("warning"))
       .mockResolvedValueOnce(stats("normal"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} />);
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
     await act(async () => {
       await Promise.resolve();
     });

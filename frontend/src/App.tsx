@@ -1365,7 +1365,10 @@ export function App() {
           </button>
         </div>
       )}
-      <ResourceAlertBanner onOpenStorage={() => openSettings("storage")} />
+      <ResourceAlertBanner
+        onOpenStorage={() => openSettings("storage")}
+        onOpenServerInfo={() => openSettings("server")}
+      />
       {updateCheck?.updateAvailable && updateCheck.latestVersion !== dismissedUpdateVersion && (
         <ActionBanner
           icon={<RefreshIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}

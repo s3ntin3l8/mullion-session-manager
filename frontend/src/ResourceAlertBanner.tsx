@@ -39,7 +39,13 @@ function persistDismiss(key: string, setDismissed: (value: boolean) => void) {
   setDismissed(true);
 }
 
-export function ResourceAlertBanner({ onOpenStorage }: { onOpenStorage: () => void }) {
+export function ResourceAlertBanner({
+  onOpenStorage,
+  onOpenServerInfo,
+}: {
+  onOpenStorage: () => void;
+  onOpenServerInfo: () => void;
+}) {
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [storageDismissed, setStorageDismissed] = useState(() =>
     dismissedRecently(STORAGE_DISMISS_KEY),
@@ -100,7 +106,7 @@ export function ResourceAlertBanner({ onOpenStorage }: { onOpenStorage: () => vo
           icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
           title={`${memorySeverity === "critical" ? "Critical memory" : "Low memory"}: ${formatBytes(availableMemory)} available of ${formatBytes(totalMemory)}`}
           subtext="Open server settings"
-          onOpen={onOpenStorage}
+          onOpen={onOpenServerInfo}
           onDismiss={
             memorySeverity === "warning"
               ? () => persistDismiss(MEMORY_DISMISS_KEY, setMemoryDismissed)

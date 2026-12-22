@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 // The one-line banners above the workspace (update available, Codex hooks not
-// trusted, low disk space): click anywhere to open the related settings, ×
-// to dismiss. The banner itself is not a control: a role="button" holding the
+// trusted, low disk space, low memory): click anywhere to open the related
+// settings, × to dismiss. The banner itself is not a control: a role="button" holding the
 // dismiss control fails axe's nested-interactive (#2886). Its one keyboard
 // control is a real <button> around the icon and text, the dismiss button sits
 // beside it, and the banner's own click handler keeps the rest of the strip a
