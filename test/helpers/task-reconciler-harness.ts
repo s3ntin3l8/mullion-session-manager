@@ -135,6 +135,7 @@ const passThroughImpls: {
   promoteTaskToPR?: (...args: unknown[]) => unknown;
   reseedTaskIfSessionExited?: (...args: unknown[]) => unknown;
   resolveRepoRef?: (...args: unknown[]) => unknown;
+  pushHostBranch?: (...args: unknown[]) => unknown;
   resolveGitHubToken?: (...args: unknown[]) => unknown;
   getPullRequestByNumber?: (...args: unknown[]) => unknown;
   fetchRunsForHead?: (...args: unknown[]) => unknown;
@@ -152,6 +153,9 @@ export function restorePassThroughMocks(): void {
   }
   if (passThroughImpls.resolveRepoRef) {
     reconcilerMocks.mockResolveRepoRef.mockImplementation(passThroughImpls.resolveRepoRef);
+  }
+  if (passThroughImpls.pushHostBranch) {
+    reconcilerMocks.mockPushHostBranch.mockImplementation(passThroughImpls.pushHostBranch);
   }
   if (passThroughImpls.resolveGitHubToken) {
     reconcilerMocks.mockResolveGitHubToken.mockImplementation(passThroughImpls.resolveGitHubToken);
@@ -207,6 +211,8 @@ export async function mockHostGitFactory(importOriginal: ImportOriginal) {
   const actual = await importOriginal();
   passThroughImpls.resolveRepoRef = actual.resolveRepoRef as (...args: unknown[]) => unknown;
   reconcilerMocks.mockResolveRepoRef.mockImplementation(passThroughImpls.resolveRepoRef);
+  passThroughImpls.pushHostBranch = actual.pushHostBranch as (...args: unknown[]) => unknown;
+  reconcilerMocks.mockPushHostBranch.mockImplementation(passThroughImpls.pushHostBranch);
   return {
     ...actual,
     resolveHostGitStatus: reconcilerMocks.mockResolveHostGitStatus,
@@ -367,9 +373,7 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     reconcilerMocks.mockCommitHostWipChanges
       .mockReset()
       .mockResolvedValue({ ok: true, value: { committed: false } });
-    reconcilerMocks.mockPushHostBranch
-      .mockReset()
-      .mockResolvedValue({ ok: true, value: { ok: true } });
+    reconcilerMocks.mockPushHostBranch.mockClear();
     reconcilerMocks.mockResolveRepoRef.mockClear();
     reconcilerMocks.mockResolveGitHubToken.mockClear();
     reconcilerMocks.mockGetPullRequestByNumber.mockClear();

@@ -355,6 +355,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         path: wtPath,
         branch: "mullion/task-9-behind",
       });
+      mockPushHostBranch.mockResolvedValue({ ok: true, value: { ok: true } });
       const { rebaseSpy, removeSpy, restore } = spyLocalBackend(app, {
         ok: true,
         detail: "origin/main",
