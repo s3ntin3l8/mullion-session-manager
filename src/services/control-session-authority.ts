@@ -266,6 +266,38 @@ export function resolveOwnedSessionId(
 }
 
 /**
+ * Like resolveOwnedSessionId, but for `sessions.transcript` only (issue #3990):
+ * a session created via `POST /api/sessions/:id/handoff` may additionally read
+ * its own `transcriptSourceSessionId`'s transcript (read-only, not inherited by
+ * children or subsequent handoffs, active caller only). Every other op stays on
+ * `resolveOwnedSessionId` / `resolveTargetSessionId`.
+ */
+export function resolveTranscriptSessionId(
+  app: FastifyInstance,
+  conn: AuthorityConn,
+  body: Record<string, unknown> | undefined,
+): AuthorityResult {
+  const ownedResult = resolveOwnedSessionId(app, conn, body);
+  if (ownedResult.ok || conn.scope !== "session") return ownedResult;
+  const provided = extractIdField(body, "sessionId");
+  const targetId = provided === null ? Number.NaN : Number(provided);
+  if (Number.isInteger(targetId)) {
+    const callerRow = app.db
+      .select({
+        status: sessions.status,
+        transcriptSourceSessionId: sessions.transcriptSourceSessionId,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, Number(conn.sessionId)))
+      .get();
+    if (callerRow?.status === "active" && callerRow.transcriptSourceSessionId === targetId) {
+      return { ok: true, id: String(targetId) };
+    }
+  }
+  return ownedResult;
+}
+
+/**
  * The `sessionId` filter `events.query` should apply — a QUERY rather than a
  * single-target op: full scope may omit `sessionId` entirely (meaning "every
  * session"). Session scope still can't broaden its own view: it may omit

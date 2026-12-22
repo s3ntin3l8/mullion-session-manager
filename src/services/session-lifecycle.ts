@@ -534,6 +534,7 @@ function insertRow(
     smallModel,
     open,
     taskId,
+    transcriptSourceSessionId,
   } = params;
   let inserted;
   try {
@@ -575,6 +576,8 @@ function insertRow(
           // #2804 — persist the spawning task so a sweep can find this session
           // later (the spawn-time-only `taskId` is otherwise gone after launch).
           ...(taskId !== undefined ? { taskId } : {}),
+          // #3990 — read-only transcript grant for handoff/side sessions.
+          ...(transcriptSourceSessionId !== undefined ? { transcriptSourceSessionId } : {}),
         })
         .returning()
         .all();

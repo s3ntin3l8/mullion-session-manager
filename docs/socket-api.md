@@ -408,7 +408,10 @@ differently depending on scope:
 `sessions.scrollback`, `sessions.transcript` and `events.query` at session scope may also name a
 _child_ of the connection's own session (`sessions.parent_session_id` equal to
 the pinned id), not just the session itself — so a parent can watch what it
-spawned. The relationship is read from the DB row, so an exited child stays
+spawned. `sessions.transcript` may also name the handoff's read-only source
+session (`sessions.transcript_source_session_id` equal to that id); no other
+operation on the source is allowed, and the grant is not inherited by children
+or a later handoff. The relationship is read from the DB row, so an exited child stays
 inspectable. Anything else — an unrelated session, a sibling, a nonexistent
 id — is the same `403` (never a `404`, so a session can't probe which ids
 exist). Acting on a child also requires the _caller's own_ row to still be

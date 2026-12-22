@@ -64,7 +64,12 @@ import {
   resolveSpawnTarget,
   runWait,
 } from "./control-socket-support.js";
-import { waitOutputFor, onSession, onOwnedSession } from "./control-socket-ops-support.js";
+import {
+  waitOutputFor,
+  onSession,
+  onOwnedSession,
+  onTranscriptSession,
+} from "./control-socket-ops-support.js";
 import { markChildrenKilledByParent } from "../services/child-finish-notifier.js";
 
 export const sessionOps: Record<string, OpSpec> = {
@@ -761,7 +766,7 @@ export const sessionOps: Record<string, OpSpec> = {
   // results in full instead of a one-line summary.
   "sessions.transcript": routeOp(
     ["full", "session"],
-    onOwnedSession((id, ctx) => {
+    onTranscriptSession((id, ctx) => {
       const { afterSeq, limit, tools } = ctx.body ?? {};
       if (
         afterSeq !== undefined &&

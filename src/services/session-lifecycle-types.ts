@@ -259,6 +259,11 @@ export type CreateSessionParams = CreateSessionBody & {
   //
   // NOT part of CreateSessionBody: no public route sets it.
   ownedWorktree?: { branch: string; repoCwd: string };
+  // Issue #3990 — set only by POST /api/sessions/:id/handoff. Persisted on
+  // the new row so its session-scoped control-socket token may read the
+  // source session's transcript (read-only, transcript only, not inherited).
+  // NOT part of CreateSessionBody: no public route sets it.
+  transcriptSourceSessionId?: number;
 };
 
 export type CreateSessionResult =

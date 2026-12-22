@@ -10,6 +10,7 @@ import {
   sessionRowIsActive,
   resolveTargetSessionId,
   resolveOwnedSessionId,
+  resolveTranscriptSessionId,
   resolveTargetProjectId,
 } from "../services/control-session-authority.js";
 import type { DeclaredResolver, OpContext, ReplyPayload, Route } from "./control-socket-core.js";
@@ -111,6 +112,15 @@ export const onOwnedSession = (
 ): Resolver =>
   owned((ctx) => {
     const target = resolveOwnedSessionId(ctx.app, ctx.conn, ctx.body);
+    return target.ok ? fn(target.id, ctx) : target.reply;
+  });
+
+/** Resolver wrapper: own session, one of its children, or its handoff transcript source. */
+export const onTranscriptSession = (
+  fn: (id: string, ctx: OpContext) => Route | ReplyPayload | Promise<Route | ReplyPayload>,
+): Resolver =>
+  owned((ctx) => {
+    const target = resolveTranscriptSessionId(ctx.app, ctx.conn, ctx.body);
     return target.ok ? fn(target.id, ctx) : target.reply;
   });
 
