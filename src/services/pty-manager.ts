@@ -1821,6 +1821,10 @@ export class PtyManager {
     return this.scope.listProcesses(id);
   }
 
+  async sampleSessionMemory(ids: string[]): Promise<Map<string, number>> {
+    return (await this.scope.sampleMemory?.(ids)) ?? new Map();
+  }
+
   /**
    * Issue #1265 — the TOTAL tri-state batch liveness check: every requested
    * id is always present in the result, so there's no omitted key for a

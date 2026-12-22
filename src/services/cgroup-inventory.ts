@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { runSystemctl, SYSTEMCTL_TIMEOUT_MS } from "./systemctl-runner.js";
 
@@ -211,4 +212,37 @@ export async function listScopeProcesses(
   const cgroupPath = await resolveScopeCgroupPath(unit, options);
   if (cgroupPath === null) return [];
   return readCgroupProcesses(cgroupPath, options);
+}
+
+/** Reads cgroup v2 memory charges for active scopes, including descendants. */
+export async function readScopeMemory(units: string[]): Promise<Map<string, number>> {
+  const memory = new Map<string, number>();
+  if (units.length === 0) return memory;
+
+  // One bounded systemctl call keeps process creation low on a pressured host.
+  const result = await runSystemctl(
+    ["--user", "show", "-p", "Id", "-p", "ControlGroup", "--", ...units],
+    SYSTEMCTL_TIMEOUT_MS,
+    { captureStdout: true },
+  );
+  // A scope can disappear mid-query and cause a nonzero exit even when
+  // systemctl provides usable property blocks for the surviving scopes.
+  if (result.errored || result.timedOut) return memory;
+
+  const requested = new Set(units);
+  for (const block of result.stdout.split("\n\n")) {
+    const unit = /^Id=(.+)$/m.exec(block)?.[1];
+    const group = /^ControlGroup=(\/.+)$/m.exec(block)?.[1];
+    if (!unit || !requested.has(unit) || !group || group.split("/").includes("..")) continue;
+    try {
+      const current = (
+        await fs.readFile(path.join("/sys/fs/cgroup", group, "memory.current"), "utf8")
+      ).trim();
+      const bytes = Number(current);
+      if (/^\d+$/.test(current) && Number.isSafeInteger(bytes)) memory.set(unit, bytes);
+    } catch {
+      // The scope may have exited, or its memory controller may be unavailable.
+    }
+  }
+  return memory;
 }

@@ -1,10 +1,14 @@
 import { useState } from "react";
+import type { SessionMemoryUsage } from "../../src/shared/types.js";
 import { api } from "./api/index.js";
 import type { ResourceSeverity, SystemStats } from "./api/index.js";
 import { formatBytes } from "./formatBytes.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { WarningTriangleIcon } from "./ui/icons.js";
 import { ActionBanner } from "./ActionBanner.js";
+import { ConfirmButton } from "./ui/ConfirmButton.js";
+import { useDashboardStore } from "./store/index.js";
+import { liveChildCount } from "./sidebarHierarchy.js";
 
 const POLL_MS = 60_000;
 const DISMISS_MS = 24 * 60 * 60 * 1000;
@@ -39,6 +43,59 @@ function persistDismiss(key: string, setDismissed: (value: boolean) => void) {
   setDismissed(true);
 }
 
+function SessionMemoryRow({
+  session,
+  onStopped,
+}: {
+  session: SessionMemoryUsage;
+  onStopped: (id: number) => void;
+}) {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const childCount = useDashboardStore((s) => liveChildCount(s.sessions, session.id));
+  const stopTitle = `Stop ${session.name}`;
+
+  async function stop() {
+    setStopping(true);
+    setError(null);
+    try {
+      await useDashboardStore.getState().deleteSession(session.id);
+      onStopped(session.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not stop the session");
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  return (
+    <li className="resource-alert-session">
+      <button
+        type="button"
+        className="resource-alert-session-open"
+        title={`${session.name} · ${session.projectName}`}
+        onClick={() => useDashboardStore.getState().requestOpenSession(session.id)}
+        disabled={stopping}
+      >
+        <strong>{session.name}</strong> <span>{session.projectName}</span>
+      </button>
+      <span className="resource-alert-session-size">{formatBytes(session.bytes)}</span>
+      <ConfirmButton
+        title={
+          childCount > 0 ? `${stopTitle} · Running child sessions will keep running` : stopTitle
+        }
+        armedLabel="Confirm"
+        allowDoubleClickConfirm
+        disabled={stopping}
+        onConfirm={() => void stop()}
+      >
+        {stopping ? "Stopping…" : "Stop"}
+      </ConfirmButton>
+      {error && <span role="alert">{error}</span>}
+    </li>
+  );
+}
+
 export function ResourceAlertBanner({
   onOpenStorage,
   onOpenServerInfo,
@@ -47,6 +104,7 @@ export function ResourceAlertBanner({
   onOpenServerInfo: () => void;
 }) {
   const [stats, setStats] = useState<SystemStats | null>(null);
+  const [stoppedSessionIds, setStoppedSessionIds] = useState<ReadonlySet<number>>(() => new Set());
   const [storageDismissed, setStorageDismissed] = useState(() =>
     dismissedRecently(STORAGE_DISMISS_KEY),
   );
@@ -55,10 +113,12 @@ export function ResourceAlertBanner({
   );
 
   usePolling(
-    () => {
+    (isCancelled) => {
       void api
-        .getSystemStats()
-        .then(setStats)
+        .getSystemStats(false, { sessionMemory: true })
+        .then((value) => {
+          if (!isCancelled()) setStats(value);
+        })
         .catch(() => {});
     },
     POLL_MS,
@@ -82,6 +142,13 @@ export function ResourceAlertBanner({
 
   const availableMemory = stats?.memory.availableBytes ?? stats?.memory.freeBytes ?? 0;
   const totalMemory = stats?.memory.totalBytes ?? 0;
+  // A poll started before a successful stop can still return the old row.
+  const topSessions =
+    stats?.memory.topSessions?.filter((session) => !stoppedSessionIds.has(session.id)) ?? [];
+
+  function removeStoppedSession(id: number) {
+    setStoppedSessionIds((current) => new Set(current).add(id));
+  }
 
   return (
     <>
@@ -101,19 +168,37 @@ export function ResourceAlertBanner({
         />
       )}
       {showMemory && (
-        <ActionBanner
-          className={`resource-alert ${memorySeverity}`}
-          icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
-          title={`${memorySeverity === "critical" ? "Critical memory" : "Low memory"}: ${formatBytes(availableMemory)} available of ${formatBytes(totalMemory)}`}
-          subtext="Open server settings"
-          onOpen={onOpenServerInfo}
-          onDismiss={
-            memorySeverity === "warning"
-              ? () => persistDismiss(MEMORY_DISMISS_KEY, setMemoryDismissed)
-              : undefined
-          }
-          dismissTitle="Dismiss for 24 hours"
-        />
+        <>
+          <ActionBanner
+            className={`resource-alert ${memorySeverity}`}
+            icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
+            title={`${memorySeverity === "critical" ? "Critical memory" : "Low memory"}: ${formatBytes(availableMemory)} available of ${formatBytes(totalMemory)}`}
+            subtext="Open server settings"
+            onOpen={onOpenServerInfo}
+            onDismiss={
+              memorySeverity === "warning"
+                ? () => persistDismiss(MEMORY_DISMISS_KEY, setMemoryDismissed)
+                : undefined
+            }
+            dismissTitle="Dismiss for 24 hours"
+          />
+          {topSessions.length > 0 && (
+            <section className="resource-alert-sessions" aria-label="Session memory usage">
+              <details>
+                <summary>Top sessions by memory</summary>
+                <ul>
+                  {topSessions.map((session) => (
+                    <SessionMemoryRow
+                      key={session.id}
+                      session={session}
+                      onStopped={removeStoppedSession}
+                    />
+                  ))}
+                </ul>
+              </details>
+            </section>
+          )}
+        </>
       )}
     </>
   );

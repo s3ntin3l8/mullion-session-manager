@@ -2,7 +2,7 @@
 // session-live-info.ts so execution-context.ts can resolve a session's host
 // without importing the live-info module, which sits above it.
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { parseHostCwds } from "./host-cwds.js";
@@ -141,4 +141,21 @@ export function listActiveLocalSessionEnvs(app: FastifyInstance): Array<string |
     )
     .all()
     .map((row) => row.env);
+}
+
+/** Active session candidates for a local scope probe, including local placements. */
+export function listActiveLocalSessionLabels(
+  app: FastifyInstance,
+): Array<{ id: number; name: string | null; projectName: string }> {
+  return app.db
+    .select({ id: sessions.id, name: sessions.name, projectName: projects.name })
+    .from(sessions)
+    .innerJoin(projects, eq(sessions.projectId, projects.id))
+    .where(
+      and(
+        eq(sessions.status, "active"),
+        sql`coalesce(${sessions.hostId}, ${projects.hostId}) = ${LOCAL_HOST_ID}`,
+      ),
+    )
+    .all();
 }

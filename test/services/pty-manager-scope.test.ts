@@ -212,6 +212,28 @@ describe("PtyManager", () => {
     });
   });
 
+  it("passes session IDs to the scope backend and returns its memory samples", async () => {
+    const samples = new Map([["1", 4096]]);
+    const sampleMemory = vi.fn(async () => samples);
+    const stubManager = new PtyManager({
+      sessionsDir,
+      scope: {
+        kind: "stub",
+        start: vi.fn(),
+        isAliveBatch: vi.fn(),
+        stop: vi.fn(),
+        listProcesses: vi.fn(),
+        sampleMemory,
+      },
+    });
+    try {
+      await expect(stubManager.sampleSessionMemory(["1", "2"])).resolves.toBe(samples);
+      expect(sampleMemory).toHaveBeenCalledExactlyOnceWith(["1", "2"]);
+    } finally {
+      stubManager.killAll();
+    }
+  });
+
   // Issue #1265 — the TOTAL tri-state batch primitive: every requested id
   // always present in the result. isMasterAliveState above and
   // isMasterAliveBatch below (the boolean wire adapter) are both thin reads

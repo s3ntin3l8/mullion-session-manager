@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { readScopeMemory } from "../cgroup-inventory.js";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   describeScope,
   invalidateOwnedScopesCache,
   isMasterAliveStateBatch,
+  listOwnedScopes,
   listSessionProcesses,
   scopeUnitName,
   stopScope,
@@ -227,6 +229,26 @@ export class SystemdScopeBackend implements ScopeBackend {
 
   listProcesses(id: string): Promise<CgroupProcess[]> {
     return listSessionProcesses(this.ownedDirs, this.opts.instanceId, id, this.prefix);
+  }
+
+  async sampleMemory(ids: string[]): Promise<Map<string, number>> {
+    if (ids.length === 0) return new Map();
+    const { owned } = await listOwnedScopes(this.ownedDirs, this.opts.instanceId, {
+      states: "active",
+      prefix: this.prefix,
+    });
+    const requested = new Set(ids);
+    const unitToId = new Map<string, string>();
+    for (const [id, unit] of owned) {
+      if (requested.has(id)) unitToId.set(unit, id);
+    }
+    const scopeMemory = await readScopeMemory([...unitToId.keys()]);
+    const sessionMemory = new Map<string, number>();
+    for (const [unit, bytes] of scopeMemory) {
+      const id = unitToId.get(unit);
+      if (id !== undefined) sessionMemory.set(id, bytes);
+    }
+    return sessionMemory;
   }
 }
 

@@ -177,4 +177,7 @@ export interface ScopeBackend {
    * legitimate "not supported / nothing there" answer, never an error.
    */
   listProcesses(id: string): Promise<CgroupProcess[]>;
+
+  /** Memory bytes for owned scopes among the requested ids, omitting unavailable readings. */
+  sampleMemory?(ids: string[]): Promise<Map<string, number>>;
 }
