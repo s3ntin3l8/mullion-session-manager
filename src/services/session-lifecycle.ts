@@ -328,7 +328,11 @@ async function createSessionRecordInner(
     const prepared = await prepareHandoffWorktree(app, project, handoff, placement, rb);
     if (!prepared.ok) return prepared.result;
     cwd = prepared.cwd;
-    params[handoff.promptDelivery] = prepared.seed;
+    if (handoff.promptDelivery === "initialPrompt") {
+      params.initialPrompt = prepared.seed;
+    } else {
+      params.seedPrompt = prepared.seed;
+    }
   } else {
     const prepared = await prepareWorktree(app, project, params, rb, placement);
     if (!prepared.ok) return prepared.result;
