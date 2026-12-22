@@ -1,7 +1,13 @@
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { FILE_STREAM_CONTENT_TYPE } from "../shared/constants.js";
+import { FILE_STREAM_CONTENT_TYPE, MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
+import type {
+  ExportWorktreeStateResult,
+  ImportWorktreeStateOptions,
+  ImportWorktreeStateResult,
+} from "./git-worktree-transfer.js";
+import { bundleTooLargeError, isValidFullSha } from "./git-worktree-transfer.js";
 import {
   channelDownError,
   channelFetch,
@@ -226,4 +232,139 @@ export async function readJsonResponse<T>(hostId: string, res: Response): Promis
     throw new HostUnreachableError(hostId, new Error(`HTTP ${res.status}`));
   }
   return (await res.json()) as T;
+}
+
+const WORKTREE_TRANSFER_TIMEOUT_MS = 180_000;
+
+function firstHeader(headers: Record<string, string | string[]>, name: string): string | undefined {
+  const raw = headers[name];
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+/**
+ * Exports a worktree's state (`git bundle`) from a remote agent host over its
+ * outbound channel (`GET /internal/git-worktree/export`). Returns the typed
+ * `ExportWorktreeStateResult` for application-level refusals (including 413
+ * `too-large` and 422 git errors), and throws for transport/auth failures.
+ */
+export async function exportWorktreeStateOverChannel(
+  hostId: string,
+  transport: HostTransport,
+  cwd: string,
+  timeoutMs: number = WORKTREE_TRANSFER_TIMEOUT_MS,
+): Promise<ExportWorktreeStateResult> {
+  const channel = channelOf(hostId, transport);
+  const requestTarget = `/internal/git-worktree/export?cwd=${encodeURIComponent(cwd)}`;
+  let res;
+  try {
+    res = await channelFetch(channel, {
+      method: "GET",
+      path: requestTarget,
+      timeoutMs,
+      maxResponseBytes: MAX_WORKTREE_BUNDLE_BYTES + 1024,
+    });
+  } catch (err) {
+    throw mapChannelError(hostId, err, "GET", requestTarget);
+  }
+  if (res.status === 413 || res.status === 422) {
+    try {
+      const parsed = JSON.parse(res.body.toString("utf8")) as ExportWorktreeStateResult;
+      if (parsed && parsed.ok === false) return parsed;
+    } catch {
+      // fall through to standard refusal handling
+    }
+  }
+  const refusal = refusalForStatus(hostId, res.status, () => res.body.toString("utf8"));
+  if (refusal) throw refusal;
+  const headSha = firstHeader(res.headers, "x-mullion-bundle-head") ?? "";
+  if (!isValidFullSha(headSha)) {
+    return {
+      ok: false,
+      reason: "export-failed",
+      error: "Remote host returned an invalid bundle head SHA",
+    };
+  }
+  const hasSnapshot = firstHeader(res.headers, "x-mullion-bundle-has-snapshot") === "1";
+  const rawBranch = firstHeader(res.headers, "x-mullion-bundle-branch");
+  let branch: string | null = null;
+  if (rawBranch !== undefined && rawBranch.length > 0) {
+    try {
+      branch = decodeURIComponent(rawBranch);
+    } catch {
+      branch = rawBranch;
+    }
+  }
+  if (res.body.length > MAX_WORKTREE_BUNDLE_BYTES) {
+    return {
+      ok: false,
+      reason: "too-large",
+      error: bundleTooLargeError(res.body.length, MAX_WORKTREE_BUNDLE_BYTES),
+      sizeBytes: res.body.length,
+      limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+    };
+  }
+  return {
+    ok: true,
+    bundle: res.body,
+    headSha,
+    branch,
+    hasSnapshot,
+    sizeBytes: res.body.length,
+  };
+}
+
+/**
+ * Imports a worktree state `git bundle` onto a remote agent host over its
+ * outbound channel (`POST /internal/git-worktree/import`). Refuses bundles over
+ * `MAX_WORKTREE_BUNDLE_BYTES` up front with a clear message before sending.
+ */
+export async function importWorktreeStateOverChannel(
+  hostId: string,
+  transport: HostTransport,
+  opts: ImportWorktreeStateOptions,
+  timeoutMs: number = WORKTREE_TRANSFER_TIMEOUT_MS,
+): Promise<ImportWorktreeStateResult> {
+  if (opts.bundle.length > MAX_WORKTREE_BUNDLE_BYTES) {
+    return {
+      ok: false,
+      reason: "too-large",
+      error: bundleTooLargeError(opts.bundle.length, MAX_WORKTREE_BUNDLE_BYTES),
+      sizeBytes: opts.bundle.length,
+      limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+    };
+  }
+  const channel = channelOf(hostId, transport);
+  const query = new URLSearchParams({
+    cwd: opts.cwd,
+    headSha: opts.headSha,
+    hasSnapshot: opts.hasSnapshot ? "1" : "0",
+  });
+  if (opts.branch) query.set("branch", opts.branch);
+  if (opts.seed) query.set("seed", opts.seed);
+  if (opts.branchName) query.set("branchName", opts.branchName);
+  const requestTarget = `/internal/git-worktree/import?${query.toString()}`;
+  let res;
+  try {
+    res = await channelFetch(channel, {
+      method: "POST",
+      path: requestTarget,
+      headers: { "content-type": "application/octet-stream" },
+      body: opts.bundle,
+      declaredBodyBytes: opts.bundle.length,
+      timeoutMs,
+    });
+  } catch (err) {
+    throw mapChannelError(hostId, err, "POST", requestTarget, opts.bundle);
+  }
+  if (res.status === 413) {
+    try {
+      const parsed = JSON.parse(res.body.toString("utf8")) as ImportWorktreeStateResult;
+      if (parsed && parsed.ok === false) return parsed;
+    } catch {
+      // fall through to standard refusal handling
+    }
+  }
+  const refusal = refusalForStatus(hostId, res.status, () => res.body.toString("utf8"));
+  if (refusal) throw refusal;
+  return JSON.parse(res.body.toString("utf8")) as ImportWorktreeStateResult;
 }

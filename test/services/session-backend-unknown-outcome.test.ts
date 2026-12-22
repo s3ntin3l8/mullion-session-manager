@@ -33,6 +33,7 @@ const clientMock = vi.hoisted(() => ({
     branchPull: reject,
     removeListedWorktree: reject,
     pruneWorktreeMetadata: reject,
+    importWorktreeState: reject,
   },
 }));
 
@@ -96,6 +97,16 @@ const CALLS: Call[] = [
   ["pullBranch", (b) => b.pullBranch("/x" as never, "main" as never, null as never)],
   ["removeListedWorktree", (b) => b.removeListedWorktree("/x" as never, "/w" as never)],
   ["pruneWorktreeMetadata", (b) => b.pruneWorktreeMetadata("/x" as never)],
+  [
+    "importWorktreeState",
+    (b) =>
+      b.importWorktreeState({
+        cwd: "/x",
+        bundle: Buffer.alloc(0),
+        headSha: "a".repeat(40),
+        hasSnapshot: false,
+      } as never),
+  ],
   ["deleteTaskReviewFindings", (b) => b.deleteTaskReviewFindings(1 as never, 1 as never)],
 ];
 

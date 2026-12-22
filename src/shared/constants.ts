@@ -123,6 +123,10 @@ export const UPLOAD_IMAGE_EXTENSIONS = {
 // misbehaving/malicious client from parking an arbitrarily large body on disk.
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
+// Ceiling for a worktree state git bundle (export/import between hosts). Kept
+// separate from MAX_UPLOAD_BYTES (25 MiB) so ordinary uploads keep their limit.
+export const MAX_WORKTREE_BUNDLE_BYTES = 50 * 1024 * 1024;
+
 // ---------------------------------------------------------------------------
 // routes/project-docker.ts's stackSessionName() / frontend/src/dock/dockHelpers.ts —
 // DOCKER_STACK_SESSION_NAME_PREFIX

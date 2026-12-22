@@ -57,6 +57,7 @@ const READ_ONLY_CALLS: Record<
       } as never,
     ),
   listTaskWorktreeDirs: (b) => b.listTaskWorktreeDirs("/x" as never),
+  exportWorktreeState: (b) => b.exportWorktreeState("/x" as never),
   readTaskReviewFindings: (b) => b.readTaskReviewFindings(1 as never, 1 as never),
   resolveSessionsDir: (b) => b.resolveSessionsDir(),
   readTaskCommitTitle: (b) => b.readTaskCommitTitle(1 as never),
@@ -80,6 +81,14 @@ describe("RemoteBackend read-only methods are idempotent on the wire (#2703)", (
         return {};
       },
     );
+    vi.spyOn(tunnel, "channelFetch").mockImplementation(async (_channel, req) => {
+      wire.push({
+        method: req.method,
+        path: req.path,
+        body: typeof req.body === "string" ? req.body : undefined,
+      });
+      return { status: 200, headers: {}, body: Buffer.alloc(0) };
+    });
   });
   afterEach(() => vi.restoreAllMocks());
 
