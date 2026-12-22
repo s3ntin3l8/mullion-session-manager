@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { CreateWorktreeResult } from "./git-worktree.js";
+import { findImportedWorktree } from "./git-worktree-transfer.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { CreateRollback } from "./session-create-rollback.js";
 import type { LaunchNeeds } from "./placement.js";
@@ -319,14 +320,17 @@ export async function prepareHandoffWorktree(
       result: { ok: false, reason: "handoff-source-not-a-repo", detail: "No source checkout" },
     };
   }
+  // Each import owns its own names, even if requests run concurrently or a
+  // caller retries. The seed also lets rollback find a completed import
+  // whose response was lost.
+  const importSeed = `handoff-${seedInput.sourceSessionId}-${randomUUID()}`;
   try {
     const result = await relayWorktreeState(
       resolveBackend(app, sourceHostId),
       cwd,
       resolveBackend(app, placement.hostId),
       placement.cwd,
-      // Separate concurrent imports and keep them outside the task sweeper's namespace.
-      { seed: `handoff-${seedInput.sourceSessionId}-${randomUUID()}` },
+      { seed: importSeed },
     );
     if (!result.ok) {
       return {
@@ -346,14 +350,38 @@ export async function prepareHandoffWorktree(
     rb.worktreePath = result.path;
     rb.parentCwd = placement.cwd;
     rb.branch = result.branch;
+    rb.cutWorktree = true;
     const { seed } = buildHandoffSeed({
       ...seedInput,
       sourceCheckout: { hostId: sourceHostId, branch: result.sourceBranch },
     });
     return { ok: true, cwd: result.path, seed };
   } catch (err) {
-    app.log.warn({ err, sourceHostId, targetHostId: placement.hostId }, "handoff transfer failed");
+    app.log.warn(
+      { err, sourceHostId, targetHostId: placement.hostId, importSeed },
+      "handoff transfer failed",
+    );
     const unknown = isOutcomeUnknown(err);
+    if (unknown) {
+      try {
+        const backend = resolveBackend(app, placement.hostId);
+        const imported = findImportedWorktree(
+          (await backend.listWorktrees(placement.cwd)) ?? [],
+          importSeed,
+        );
+        if (imported?.branch) {
+          rb.worktreeHostId = placement.hostId;
+          rb.parentCwd = placement.cwd;
+          rb.worktreePath = imported.path;
+          rb.branch = imported.branch;
+        }
+      } catch (cleanupErr) {
+        app.log.warn(
+          { err: cleanupErr, targetHostId: placement.hostId, importSeed },
+          "handoff rollback: could not list target worktrees",
+        );
+      }
+    }
     return {
       ok: false,
       result: {

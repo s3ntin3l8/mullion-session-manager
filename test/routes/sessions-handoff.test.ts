@@ -26,7 +26,8 @@ vi.mock("node:child_process", async (importOriginal) => {
   return {
     ...actual,
     spawn: vi.fn((command: string, args: string[], options: ChildProcess.SpawnOptions) => {
-      if (command === "git") return actual.spawn(command, args, options);
+      if (command === "git" || (command === "sh" && args[1] === "printf setup > setup-marker"))
+        return actual.spawn(command, args, options);
       const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
       ee.stdout = new EventEmitter();
       setImmediate(() => {
@@ -361,6 +362,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     };
     const targetBackend = {
       importWorktreeState: vi.fn(local.importWorktreeState.bind(local)),
+      listWorktrees: vi.fn(local.listWorktrees.bind(local)),
       removeWorktree: vi.fn(local.removeWorktree.bind(local)),
       removeWorktreeIfClean: vi.fn(local.removeWorktreeIfClean.bind(local)),
       deleteBranch: vi.fn(local.deleteBranch.bind(local)),
@@ -541,17 +543,57 @@ describe("POST /api/sessions/:id/handoff", () => {
     },
   );
 
-  it("reports an import whose response was lost without trying to launch a session", async () => {
-    const { handoff, targetBackend, projectSessions, targetHostId } = await setupTransfer();
-    targetBackend.importWorktreeState.mockRejectedValue(
-      new HostOutcomeUnknownError(targetHostId, new Error("channel closed")),
-    );
+  it.each([false, true])(
+    "checks for leftovers after an import response is lost (import completed: %s)",
+    async (completed) => {
+      const {
+        handoff,
+        targetBackend,
+        projectSessions,
+        targetHostId,
+        targetCwd,
+        source,
+        sourceBackend,
+      } = await setupTransfer();
+      const branches = git(targetCwd, "branch", "--list");
+      const worktrees = git(targetCwd, "worktree", "list", "--porcelain");
+      const realImport = targetBackend.importWorktreeState.getMockImplementation()!;
+      targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
+        if (completed) {
+          expect(await realImport(opts)).toMatchObject({ ok: true });
+        }
+        throw new HostOutcomeUnknownError(targetHostId, new Error("channel closed"));
+      });
+      const res = await handoff();
+      expect(res.statusCode, res.body).toBe(503);
+      expect(res.json().message).toContain("the worktree import MAY HAVE BEEN DELIVERED");
+      expect(targetBackend.listWorktrees).toHaveBeenCalledWith(targetCwd);
+      expect(targetBackend.removeWorktree).toHaveBeenCalledTimes(completed ? 1 : 0);
+      expect(targetBackend.spawn).not.toHaveBeenCalled();
+      expect(git(targetCwd, "branch", "--list")).toBe(branches);
+      expect(git(targetCwd, "worktree", "list", "--porcelain")).toBe(worktrees);
+      expect(projectSessions().map(({ id, status }) => ({ id, status }))).toEqual([
+        { id: source.id, status: "active" },
+      ]);
+      expect(sourceBackend.terminate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("runs the project's setup recipe in the imported checkout", async () => {
+    const { app, project, handoff, projectSessions, targetCwd, sourceCwd } =
+      await setupTransfer(true);
+    app.db
+      .update(projects)
+      .set({ setupRecipe: "printf setup > setup-marker" })
+      .where(eq(projects.id, project.id))
+      .run();
     const res = await handoff();
-    expect(res.statusCode, res.body).toBe(503);
-    expect(res.json().message).toContain("the worktree import MAY HAVE BEEN DELIVERED");
-    expect(targetBackend.importWorktreeState).toHaveBeenCalledOnce();
-    expect(targetBackend.spawn).not.toHaveBeenCalled();
-    expect(projectSessions()).toHaveLength(1);
+    expect(res.statusCode, res.body).toBe(201);
+    const targetSession = () => projectSessions().find(({ id }) => id === res.json().id)!;
+    await vi.waitFor(() => expect(targetSession().setupStatus).toBe("ok"));
+    expect(fs.readFileSync(path.join(targetSession().cwd!, "setup-marker"), "utf8")).toBe("setup");
+    expect(fs.existsSync(path.join(sourceCwd, "setup-marker"))).toBe(false);
+    expect(fs.existsSync(path.join(targetCwd, "setup-marker"))).toBe(false);
   });
 
   it("rolls back the import if the context seed cannot be stashed", async () => {

@@ -56,6 +56,8 @@ import {
 } from "./git-worktree.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import { deleteBranch, type DeleteBranchResult } from "./git-branch-delete.js";
+import { listWorktrees } from "./git-refs.js";
+import type { GitWorktreeInfo } from "./git-refs.js";
 import {
   exportWorktreeState,
   importWorktreeState,
@@ -492,6 +494,7 @@ export interface SessionBackend {
   // Issue #4009 — fetches from origin and imports a worktree state bundle into
   // a new Mullion-managed worktree on a new branch under `cwd`.
   importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult>;
+  listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null>;
   // #760 — reads a task's round-suffixed review-findings file
   // (`taskReviewFindingsPath`, task-prompt.ts) from whichever host actually
   // ran the review agent that wrote it. `processReviewingTasks`
@@ -860,6 +863,10 @@ class LocalBackend implements SessionBackend {
 
   importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult> {
     return importWorktreeState(opts);
+  }
+
+  listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
+    return listWorktrees(cwd);
   }
 
   // #760 — the resolved sessions dir (`app.pty.sessionsDir`, not
@@ -1427,6 +1434,10 @@ export class RemoteBackend implements SessionBackend {
 
   importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult> {
     return this.changedWorktrees("worktree import", this.client.git.importWorktreeState(opts));
+  }
+
+  async listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
+    return (await this.client.git.branches(cwd))?.worktrees ?? null;
   }
 
   // #760 — mirrors LocalBackend's own pair exactly, over the wire. `null`

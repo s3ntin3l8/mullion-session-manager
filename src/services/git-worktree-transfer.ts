@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
 import { gitIdentityEnv } from "./git-env.js";
+import type { GitWorktreeInfo } from "./git-refs.js";
 import { GIT_FETCH_TIMEOUT_MS, runGitResult, type GitResult } from "./git-run.js";
 import { isSafeAbsolutePath, resolveWithin } from "./safe-path.js";
 
@@ -451,6 +452,27 @@ async function refExists(cwd: string, fullRef: string): Promise<boolean> {
   return res.code === 0;
 }
 
+function defaultImportBranch(directory: string): string {
+  return `mullion/${directory}`;
+}
+
+/** Find the checkout of an import with a private seed and no branch override. */
+export function findImportedWorktree(
+  worktrees: GitWorktreeInfo[],
+  seed: string,
+): GitWorktreeInfo | undefined {
+  const baseSeed = sanitizeRefComponent(seed);
+  const matches = worktrees.filter(({ path: worktreePath, branch, isMain }) => {
+    // The paths come from Git on the target, which can run on a different OS.
+    const [directory, parent] = worktreePath.split(/[/\\]/).slice(-2).reverse();
+    if (isMain || parent !== WORKTREES_DIR_NAME || branch !== defaultImportBranch(directory))
+      return false;
+    // The picker can append a counter or a short UUID on collision.
+    return directory === baseSeed || directory.startsWith(`${baseSeed}-`);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 async function pickUniqueWorktreeTarget(
   projectRoot: string,
   baseDir: string,
@@ -464,8 +486,8 @@ async function pickUniqueWorktreeTarget(
           .split("/")
           .map((seg) => sanitizeRefComponent(seg))
           .filter((seg) => seg.length > 0)
-          .join("/") || `mullion/${baseSeed}`
-      : `mullion/${baseSeed}`;
+          .join("/") || defaultImportBranch(baseSeed)
+      : defaultImportBranch(baseSeed);
 
   for (let i = 1; i <= 50; i++) {
     const suffix = i === 1 ? "" : `-${i}`;

@@ -380,9 +380,10 @@ The new worktree carries the source commit and uncommitted changes, including
 non-ignored untracked files. The seed names the source host and branch.
 Ignored files, the CLI's native conversation history, and running processes
 stay on the source host. A failed launch rolls back the imported worktree
-and its branch. If the connection drops before the operation is confirmed,
-the API returns `503`. Check the target host before retrying. After a
-successful launch, session cleanup preserves dirty imported worktrees.
+and its branch. If the import response is lost, Mullion tries to find and
+remove that attempt's worktree and branch before returning `503`. Check the
+target host before retrying, since cleanup may also be interrupted. After
+a successful launch, session cleanup preserves dirty imported worktrees.
 
 - **Transcript source.** Reads the source session's transcript (including over a
   remote host via its backend). A source whose CLI has no transcript support returns

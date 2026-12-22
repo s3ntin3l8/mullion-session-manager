@@ -53,6 +53,7 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
       reason: "not-a-repo",
       error: "stub",
     }),
+    listWorktrees: vi.fn().mockResolvedValue(null),
     importWorktreeState: vi.fn().mockResolvedValue({
       ok: false,
       reason: "not-a-repo",

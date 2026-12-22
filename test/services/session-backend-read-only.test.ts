@@ -57,6 +57,7 @@ const READ_ONLY_CALLS: Record<
       } as never,
     ),
   listTaskWorktreeDirs: (b) => b.listTaskWorktreeDirs("/x" as never),
+  listWorktrees: (b) => b.listWorktrees("/x" as never),
   exportWorktreeState: (b) => b.exportWorktreeState("/x" as never),
   readTaskReviewFindings: (b) => b.readTaskReviewFindings(1 as never, 1 as never),
   resolveSessionsDir: (b) => b.resolveSessionsDir(),
