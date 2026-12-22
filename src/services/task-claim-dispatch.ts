@@ -59,6 +59,7 @@ import {
 import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { codexTrustHold, CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
+import { isQuotaHoldDetail, runwayQuotaHold } from "./task-runway-hold.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
@@ -154,11 +155,12 @@ async function blockedHold(
     return { ok: false, reason: "blocked-held", detail };
   }
   // Gate is clear: drop a hold text left by an earlier sweep.
-  // (A worker-slot wait also starts "Waiting for ", but it is not this gate's
-  // to drop — task-worker-slots.ts owns it.)
+  // (Worker-slot and quota waits also start "Waiting for ", but they are not
+  // this gate's to drop — task-worker-slots.ts and task-runway-hold.ts own them.)
   if (
     task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !task.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX)
+    !task.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX) &&
+    !isQuotaHoldDetail(task.failureReason)
   ) {
     app.db
       .update(tasks)
@@ -226,10 +228,6 @@ export async function dispatchClaimedTask(
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-queued" };
 
-  // Issue #2364 — before any worktree, placement or session work.
-  const held = await blockedHold(app, task, project);
-  if (held) return held;
-
   // Re-resolved here, not carried from enqueue time: task.agent/reviewAgent
   // were already persisted onto the row by enqueueTask (or predate it, for
   // an unedited task), so re-reading them now picks up any edit made while
@@ -239,6 +237,17 @@ export async function dispatchClaimedTask(
     issueBody: task.body,
     projectDefaultAgent: project.defaultAgent,
   });
+
+  // Issue #4020 — before blocker refresh, placement and slot reservation: a
+  // task whose agent's Runway quota ran out after it was queued waits without
+  // taking a concurrency slot or spending the 6 h give-up clock.
+  const quotaHeld = runwayQuotaHold(app, task, project, command);
+  if (quotaHeld) return quotaHeld;
+
+  // Issue #2364 — before any worktree, placement or session work.
+  const held = await blockedHold(app, task, project);
+  if (held) return held;
+
   const seedCapable = commandSupportsSeed(command);
 
   const branchName =
@@ -456,8 +465,8 @@ export async function dispatchClaimedTask(
   // wait toward the 6h give-up. Only a HOLD is dropped: the reason of a failed
   // attempt (an unreachable base ref, a worktree git cannot cut) is still the
   // last known truth until a dispatch succeeds.
-  if (task.failureReason === CODEX_TRUST_HOLD_DETAIL) {
-    // codexTrustHold already cleared the hold columns and broadcast the event.
+  if (task.failureReason === CODEX_TRUST_HOLD_DETAIL || isQuotaHoldDetail(task.failureReason)) {
+    // codexTrustHold / runwayQuotaHold already cleared the hold columns and broadcast the event.
     failingSince = null;
   } else if (task.dispatchHeld && !task.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)) {
     // (A worker-slot wait is left for the reservation below: it either

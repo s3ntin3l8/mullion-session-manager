@@ -1398,8 +1398,16 @@ mapping each one to its Settings key and explaining what it actually gates.
 ### Runway quota headroom
 
 When Task Master is wired to a [Runway](https://github.com/s3ntin3l8/mullion-session-manager/issues/29)
-quota tracker, the claim gate skips a task whose agent's provider is out of
-quota. `settings.runway.headroomPercent` (Settings → Runway quota → Quota
+quota tracker, the quota gate applies at both **claim** and **dispatch**: it
+skips auto-claiming a task whose agent's provider is out of quota, and if the
+provider runs out of quota while a queued task (including a queued Retry) waits
+in `claimed`, dispatch holds it there without taking a concurrency slot or
+failing it (quota waits do not count toward the 6 h dispatch give-up). Once the
+quarantine lifts, the next sweep dispatches the held task and clears its
+waiting reason. A task claimed by hand onto an already exhausted agent still
+runs: dispatch only holds a task when the quarantine began after it was queued
+(a quarantine that lifts and returns holds it again).
+`settings.runway.headroomPercent` (Settings → Runway quota → Quota
 headroom, 0-50, default `0`) keeps a margin: a card counts as exhausted at
 `pctUsed >= 100 - headroom` (or `usedValue >= limitValue × (1 - headroom/100)`),
 so with 10 an agent at 90% is no longer claimed onto. The quarantine and the

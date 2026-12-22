@@ -149,14 +149,24 @@ export function claimTargets(
   return [agent, ...named];
 }
 
+/** Details of a quarantined target returned by `quarantinedTarget`. */
+export interface QuarantinedTargetInfo {
+  target: string;
+  reason: string | null;
+  resetAt: Date | null;
+  since: Date | null;
+}
+
 /** The first of `targets` that is quarantined, with its details, or null. */
 export function quarantinedTarget(
   app: FastifyInstance,
   targets: string[],
-): { target: string; reason: string | null } | null {
+): QuarantinedTargetInfo | null {
   for (const target of targets) {
     const info = agentQuarantineInfo(app, target);
-    if (info.quarantined) return { target, reason: info.reason };
+    if (info.quarantined) {
+      return { target, reason: info.reason, resetAt: info.resetAt, since: info.since };
+    }
   }
   return null;
 }

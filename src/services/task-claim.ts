@@ -20,12 +20,11 @@ import {
   commandSupportsSeed,
   workerAgentPinned,
 } from "./task-agent-resolve.js";
-import { resolveOpenCodeModel } from "./task-model-resolve.js";
-import { commandIsOpencode } from "./hook-adapters/index.js";
 import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 export { CODEX_TRUST_HOLD_DETAIL };
 import { syncTaskTransition } from "./task-github-sync.js";
-import { claimTargets, quarantinedTarget } from "./runway-quarantine.js";
+import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
+export { resolveQuarantinedTaskTarget };
 
 export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect }
@@ -137,20 +136,7 @@ export async function enqueueTask(
   // Issue #2054 — opencode spends several providers' quota, so for it the
   // model this claim would run is resolved first and its provider
   // (`opencode/<provider>`) is checked alongside the bare agent.
-  const heldBy = quarantinedTarget(
-    app,
-    claimTargets(
-      app,
-      command,
-      commandIsOpencode(command)
-        ? resolveOpenCodeModel(app, {
-            taskModel: task.modelOverride ?? null,
-            issueBody: task.body,
-            role: "implementer",
-          })
-        : null,
-    ),
-  );
+  const heldBy = resolveQuarantinedTaskTarget(app, command, task);
   if (heldBy !== null) {
     if (opts.auto) {
       return {
