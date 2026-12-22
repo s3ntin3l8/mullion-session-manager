@@ -1,3 +1,4 @@
+import { toolNodePath } from "../agent-exe.js";
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -479,7 +480,7 @@ const CODEX_MCP_ENV_VAR_NAMES = [
 
 export function buildCodexMcpFlags(
   mcpServerPath: string,
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
 ): string {
@@ -685,7 +686,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
         withGitDir,
         buildCodexMcpFlags(
           resolveMcpServerPath(),
-          process.execPath,
+          toolNodePath(),
           ctx.browserEnabled,
           mcpConfirmOn(ctx),
         ),

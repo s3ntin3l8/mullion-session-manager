@@ -889,8 +889,8 @@ gui/$UID <plist>` + `launchctl enable`. The job is booted out first (that is
   in the message) the launcher runs `npm rebuild` for those packages under
   `$MULLION_NODE_BIN`, with a 5 minute timeout (a non-numeric or zero timeout
   is ignored and the 5 minutes apply). The default install's binary is
-  `Mullion Server.app/Contents/MacOS/mullion-node`, and that directory has
-  neither `node` nor `npm`, so the rebuild puts a `node` symlink to
+  `Mullion Server.app/Contents/MacOS/mullion-server` (the launcher below), and that
+  directory has neither `node` nor `npm`, so the rebuild puts a `node` symlink to
   `$MULLION_NODE_BIN` first on PATH; `npm` itself stays the one the job
   already finds, unless one sits beside the binary. If the node `npm` would
   run is still not `$MULLION_NODE_BIN`, the rebuild is skipped rather than
@@ -950,24 +950,38 @@ permission, and macOS shows **no** prompt for direct file access.
 
 So the installer does not run the job with Homebrew's `node` (which the
 settings list would show as "node", whose grant would cover every node script
-on the machine, and which `brew upgrade node` silently drops). It builds a
-small wrapper app around a **private copy** of node and runs that
-([#3784](https://github.com/s3ntin3l8/mullion-session-manager/issues/3784)):
+on the machine, and which `brew upgrade node` silently drops). It runs a fixed,
+prebuilt app whose executable is a tiny launcher that starts your node as a
+child
+([#3784](https://github.com/s3ntin3l8/mullion-session-manager/issues/3784),
+[#4013](https://github.com/s3ntin3l8/mullion-session-manager/issues/4013)):
 
 - **Where:** `<install root>/Mullion Server.app`, e.g.
   `~/opt/mullion/Mullion Server.app`, outside `releases/` and `current`, so an
   update leaves it, and its grant, alone. The job's `MULLION_NODE_BIN` points
-  at `Mullion Server.app/Contents/MacOS/mullion-node`; its `PATH` still holds
-  the real node's directory, so sessions find your `node` and `npm` as before.
-- **Libraries:** a node that links dylibs relative to itself (Homebrew's
-  `@rpath/libnode.N.dylib`) gets a copy of each inside the bundle
-  (`Contents/lib`), where the node's own rpath leads. Libraries named by an
-  absolute path (`/opt/homebrew/…`, `/usr/local/…`) stay where they are. This
-  needs `otool` (and, for an rpath that would leave the bundle,
-  `install_name_tool`) from the Command Line Tools.
-- **Signing:** ad hoc (`codesign --sign -`), identifier `com.mullion.server`.
-  There is no Developer ID signature, so a grant is tied to this exact copy of
-  node.
+  at `Mullion Server.app/Contents/MacOS/mullion-server`, and its
+  `MULLION_REAL_NODE` holds the node the installer found (e.g.
+  `/opt/homebrew/bin/node`, **not** resolved); its `PATH` still holds that
+  node's directory, so sessions find your `node` and `npm` as before.
+- **The launcher:** `deploy/macos/launcher.c`, compiled as a universal
+  (arm64 + x86_64) binary and committed, signed, under `deploy/macos/`; the
+  release tarball ships it as it is, and the installer **copies** it into
+  place (never builds, signs or writes into it). It runs `node` with its own
+  arguments: `$MULLION_REAL_NODE`, else `/opt/homebrew/bin/node`, else
+  `/usr/local/bin/node` (the first that is an executable file; symlinks are not
+  resolved, so a Homebrew upgrade is picked up on the next start), forwards
+  `SIGTERM`/`SIGINT`/`SIGHUP`/`SIGQUIT`, and exits with node's status. It also
+  exports the path it chose as `MULLION_TOOL_NODE`, which the hooks and the MCP
+  servers Mullion writes into sessions use instead of node's own versioned
+  Cellar path, so they keep working after `brew upgrade` and `brew cleanup`.
+- **Requirements:** `codesign` and `ditto` (both ship with macOS). No Command
+  Line Tools, no `otool`, no `sips`: nothing is built on your machine.
+- **Signing:** ad hoc, identifier `com.mullion.server`, done once when the
+  launcher was built. There is no Developer ID signature, so a grant is tied to
+  the launcher's code hash (`deploy/macos/launcher.cdhash`). That hash is the
+  same for everyone and **never changes with node, Homebrew or Mullion
+  updates**: the grant is lost only when the launcher itself changes, which
+  needs a new `launcher.c` and `scripts/macos-build-launcher.sh`.
 - **Granting it:** System Settings → Privacy & Security → Full Disk Access →
   **+**, press Cmd+Shift+G, enter the install root (e.g. `~/opt/mullion`) and
   pick `Mullion Server.app`. It is listed as **Mullion Server**. Then restart the
@@ -976,38 +990,43 @@ small wrapper app around a **private copy** of node and runs that
   `mullion-host status` then says whether it took effect
   (`Full Disk Access: granted`); a grant added while the server runs usually
   needs that restart to show.
-- **The icon:** the installer gives the bundle the Mullion logo (made with
-  `sips` and `iconutil` from `scripts/assets/mullion-server.png`), so its entry
-  can be told apart in that list and in Login Items. A wrapper built before it
-  had an icon is rebuilt **once** by the next `build` (a re-install, or
-  `mullion-host wrapper refresh`) to add it, even with an unchanged node, so
-  **grant Full Disk Access again** after that update. When the icon cannot be
-  made, the bundle is built without one, or the existing one is left as it is.
+- **The icon:** the bundle carries the Mullion logo, so its entry can be told
+  apart in that list and in Login Items. It is part of the signed bundle, made
+  once when the launcher was built.
 - **What the grant reaches:** every session Mullion spawns inherits it. That is
   how macOS attributes permissions, not something Mullion can narrow; grant it
   only if your sessions need it.
-- **After a node upgrade:** the wrapper keeps running the node (and libraries)
-  it copied until it is refreshed. Refresh it with `mullion-host wrapper refresh` (the
-  wrapper `build`, then `launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`;
-  see "Machine-level commands (`mullion-host`)") — or simply re-run
-  the installer, which does the same. A refreshed wrapper is a new binary, so
-  **grant Full Disk Access again** (remove the old "Mullion Server" entry and
-  add the bundle anew). The in-app update refuses to run while the wrapper is
-  stale (`npm ci` would build the new release's native modules for a different
-  node than the one the job runs), or missing, or no longer passes
-  `codesign --verify` (the restart would leave no running server), and says so.
-  A re-install with an unchanged node and libraries leaves an intact wrapper untouched, and
-  the grant with it (apart from the one-time icon rebuild above); a damaged one is rebuilt by the same `build`.
+- **After a node or Homebrew upgrade, or a Mullion update:** nothing to do. The
+  launcher starts whichever node is at `MULLION_REAL_NODE` on the next start,
+  and the grant stays. (An install that still has the old layout, a copy of
+  node inside the bundle, is replaced by the launcher the next time the
+  installer or `mullion-host wrapper refresh` runs: **grant Full Disk Access
+  again** that one time.)
+- **When the launcher itself changes:** a release that ships a different
+  launcher (`deploy/macos/launcher.cdhash` differs from the installed bundle's
+  cdhash; `check` reports `stale: true`) is installed by `mullion-host wrapper
+refresh` (the wrapper `build`, then `launchctl kickstart -k
+gui/$(id -u)/com.mullion.<role>`; see "Machine-level commands
+  (`mullion-host`)") or by re-running the installer. The new bundle is staged,
+  verified, checked against that cdhash and smoke-tested (`MULLION_REAL_NODE=<node>
+…/mullion-server --version` must print node's version) before it replaces the
+  old one, and **grant Full Disk Access again** (remove the old "Mullion
+  Server" entry and add the bundle anew). The in-app update only refuses to run
+  when the bundle is missing or no longer passes `codesign --verify` (the
+  restart would leave no running server), and says so; a node change or an
+  outdated launcher does not stop it. A re-install with the shipped launcher
+  already in place leaves it untouched (no copy, no re-sign), and the grant with
+  it; a damaged one is replaced by the same `build`.
 - **Checking it:** `scripts/macos-app-wrapper.sh check` (the tray reads the
   same object from `mullion-host status --json`'s `macosAppWrapper`) reports whether the bundle exists, its
-  signature verifies, the job runs it, and whether node or a copied library
-  changed since it was built. `install.json` records the install's choice under `macosAppWrapper`
+  signature verifies, the job runs it, which node the launcher will start
+  (`nodeSource`) and whether the launcher is outdated (`stale`). `install.json` records the install's choice under `macosAppWrapper`
   (`state`: `active`, `opt-out` or `fallback`).
-- **Fallback:** when the wrapper cannot be built or signed, the installer warns
+- **Fallback:** when the launcher cannot be installed or verified, the installer warns
   and the job runs node directly, as before; a host is never left without a
-  running server. A node whose bundled copy does not start, or that links a
-  library which cannot be found or placed inside the bundle, is refused the same
-  way: the job keeps the user's node and `install.json` records why. Re-running
+  running server. A launcher that does not start your node (or reports another
+  version) is refused the same way: the job keeps the user's node and
+  `install.json` records why. Re-running
   the installer tries again.
 - **Opting out:** `MULLION_MACOS_APP_WRAPPER=0 ./deploy/install.sh …` keeps the
   job on node directly (and any permission is then granted to that node).
@@ -1669,7 +1688,7 @@ install's own node, then `<home>/current/dist/cli/host.mjs`.
 | `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]`                    | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given.                                                           |
 | `mullion-host update [--json]`                                                                                          | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                                                                                  |
 | `mullion-host agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]` | Agent only. The one writer of the agent's connection settings (`MULLION_PRIMARY_URL`, `MULLION_AGENT_NAME`, `PROJECTS_ROOTS`): it validates every value first, writes only what changed in one atomic replace of the `.env` (every other line kept), then restarts the service the way `pair` does. With no option, or nothing changed, it only prints the effective values. `--projects-roots` takes the `.env`'s comma-separated list (repeatable; `""` clears it, as `--name ""` does). Changing the primary URL of a paired agent is refused (exit 15) unless `--force`: the identity belongs to the old primary, so pair with the new one instead. |
-| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle built from that node, except the one-time rebuild that adds a missing icon), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new binary: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                               |
+| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle with the shipped launcher's cdhash, whatever node), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new launcher was installed: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                                        |
 
 `deploy/install.sh`'s pairing step runs `mullion-host pair … --force
 --no-restart`. It decides "already paired" itself, with
@@ -1747,11 +1766,13 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
 --json`'s object, run for the install's own node, plus the bundle's `path`:
   `{"path": "/Users/me/opt/mullion/Mullion Server.app", "exists": true,
 "signatureValid": true, "plistPointsAtWrapper": true, "state": "active",
-"nodeSource": "/opt/homebrew/Cellar/node/26.1.0/bin/node", "currentNode":
-"/opt/homebrew/Cellar/node/26.2.0/bin/node", "stale": true}`. `state` is
+"nodeSource": "/opt/homebrew/bin/node", "currentNode":
+"/opt/homebrew/bin/node", "stale": true}`. `state` is
   `active` or `fallback` (the job runs node directly); a `fallback` the
-  installer recorded also carries a `reason` string saying why. `stale: true` means node
-  changed since the wrapper was built: run `wrapper refresh`, then grant Full
+  installer recorded also carries a `reason` string saying why. `nodeSource` is the node the launcher will
+  start (the plist's `MULLION_REAL_NODE`, or the launcher's fallback); `stale: true`
+  means the installed launcher is outdated, its cdhash not the one in
+  `deploy/macos/launcher.cdhash`: run `wrapper refresh`, then grant Full
   Disk Access again. So do `exists: false` or `signatureValid: false` on an
   `active` wrapper.
 - `updateStatus` is that same file with its age: `phase`, `updatedAt` (Unix
@@ -1797,7 +1818,7 @@ refused, not quoted, when one of the `.env`'s readers would read them
 differently: a line break, `#`, a quote at either end, surrounding whitespace,
 or a backslash outside Windows. No field takes a secret; one that ever does is
 read from stdin, like `pair`'s code. `wrapper refresh`:
-`{"schemaVersion":1,"status":"ok","exitCode":0,"path":"…/Mullion Server.app","rebuilt":true,"nodeSource":"…","nodeSha256":"…","restarted":true}`.
+`{"schemaVersion":1,"status":"ok","exitCode":0,"path":"…/Mullion Server.app","rebuilt":true,"nodeSource":"…","restarted":true}`.
 
 **Exit codes:**
 
@@ -1820,7 +1841,7 @@ read from stdin, like `pair`'s code. `wrapper refresh`:
 | 14   | `update`: the update could not be started                                                                                                                                          |
 | 15   | `agent configure`: a new primary URL on a paired agent without `--force`; pair with the new primary instead                                                                        |
 | 16   | `wrapper refresh`: the job does not run the wrapper (opted out or fallback); re-run the installer                                                                                  |
-| 17   | `wrapper refresh`: the wrapper could not be built or signed                                                                                                                        |
+| 17   | `wrapper refresh`: the wrapper could not be installed or verified                                                                                                                  |
 
 **`schemaVersion` policy.** An added field does not bump it, so a reader
 ignores fields it does not know. Removing or renaming a field, or changing

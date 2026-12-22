@@ -22,6 +22,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
@@ -105,6 +106,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const key of Object.keys(process.env)) {
     if (!(key in ORIGINAL_ENV)) delete process.env[key];
   }
@@ -207,8 +209,18 @@ describe("buildLaunchPlan — the MULLION_* injections", () => {
   });
 
   it("injects MULLION_FORWARDER_NODE from process.execPath", () => {
+    vi.stubEnv("MULLION_TOOL_NODE", "");
     const plan = buildLaunchPlan(baseSession({}));
     expect(plan.env.MULLION_FORWARDER_NODE).toBe(process.execPath);
+  });
+
+  it("MULLION_FORWARDER_NODE follows MULLION_TOOL_NODE (the macOS launcher's stable node path)", () => {
+    // Any existing file will do: process.execPath is one, and differs from the
+    // value it would otherwise get only because we point at another file.
+    const stable = fileURLToPath(import.meta.url);
+    vi.stubEnv("MULLION_TOOL_NODE", stable);
+    const plan = buildLaunchPlan(baseSession({}));
+    expect(plan.env.MULLION_FORWARDER_NODE).toBe(stable);
   });
 
   // Issue #1979 — the forwarder's off-convention `git worktree add` nudge

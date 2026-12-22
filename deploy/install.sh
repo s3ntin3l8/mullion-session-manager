@@ -1164,17 +1164,20 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
   DTACH_BIN="$(command -v dtach)"
   SERVICE_PATH="$(dirname "$DTACH_BIN"):$(dirname "$NODE_PATH"):/usr/bin:/bin:/usr/sbin:/sbin"
 
-  # The node the job runs (issue #3784): a private copy of node inside an
-  # ad-hoc signed "Mullion Server.app", so the macOS privacy permissions
-  # (Full Disk Access) list it as "Mullion Server", the grant covers this
-  # install's process tree rather than every node script, and `brew upgrade
-  # node` does not silently drop it. scripts/macos-app-wrapper.sh owns the
-  # bundle; it is idempotent, so a re-install keeps an existing grant.
-  # Everything else here (SERVICE_PATH above, install.json's `node` and
-  # `hostCli`) keeps the real $NODE_PATH, so sessions still find the user's
-  # node and npm on PATH. A wrapper that cannot be built or signed must never
-  # leave the host without a running server: the job then runs $NODE_PATH, as
-  # before. MULLION_MACOS_APP_WRAPPER=0 opts out.
+  # The node the job runs (issues #3784, #4013): a fixed, prebuilt, ad-hoc
+  # signed "Mullion Server.app" whose executable is a small launcher that
+  # starts the real node ($NODE_PATH, handed over as MULLION_REAL_NODE), so
+  # the macOS privacy permissions (Full Disk Access) list it as "Mullion
+  # Server", the grant covers this install's process tree rather than every
+  # node script, and it survives `brew upgrade node` and Mullion updates: it
+  # is lost only when the launcher itself changes. scripts/macos-app-wrapper.sh
+  # installs the shipped bundle byte for byte; it is idempotent, so a
+  # re-install keeps an existing grant. Everything else here (SERVICE_PATH
+  # above, install.json's `node` and `hostCli`) keeps the real $NODE_PATH, so
+  # sessions still find the user's node and npm on PATH. A bundle that cannot
+  # be installed or started must never leave the host without a running
+  # server: the job then runs $NODE_PATH, as before.
+  # MULLION_MACOS_APP_WRAPPER=0 opts out.
   JOB_NODE="$NODE_PATH"
   WRAPPER_PATH="$MULLION_HOME/Mullion Server.app"
   WRAPPER_JSON=""
@@ -1184,7 +1187,7 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
     echo "==> MULLION_MACOS_APP_WRAPPER=0: the job runs $NODE_PATH directly"
   elif WRAPPER_JSON="$("$SCRIPT_DIR/../scripts/macos-app-wrapper.sh" build --json --home "$MULLION_HOME" --node "$NODE_PATH")"; then
     WRAPPER_STATE="active"
-    JOB_NODE="$WRAPPER_PATH/Contents/MacOS/mullion-node"
+    JOB_NODE="$WRAPPER_PATH/Contents/MacOS/mullion-server"
     echo "==> The job runs $JOB_NODE"
   else
     WRAPPER_STATE="fallback"
@@ -1192,7 +1195,7 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
     # (no codesign, ...) already said so on stderr.
     WRAPPER_REASON="$(MULLION_WRAPPER_OUT="$WRAPPER_JSON" "$NODE_PATH" -e 'try { process.stdout.write(String(JSON.parse(process.env.MULLION_WRAPPER_OUT).reason || "")); } catch {}' 2>/dev/null || true)"
     WRAPPER_JSON=""
-    echo "WARNING: could not build or sign $WRAPPER_PATH${WRAPPER_REASON:+ ($WRAPPER_REASON)} — the job runs $NODE_PATH instead, and macOS privacy permissions (Full Disk Access) are granted to that node. Re-run this installer to try again." >&2
+    echo "WARNING: could not install or start $WRAPPER_PATH${WRAPPER_REASON:+ ($WRAPPER_REASON)} — the job runs $NODE_PATH instead, and macOS privacy permissions (Full Disk Access) are granted to that node. Re-run this installer to try again." >&2
   fi
 
   sed \
@@ -1201,6 +1204,7 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
     -e "s|CHANGEME_WORKING_DIRECTORY|$MULLION_HOME/current|" \
     -e "s|CHANGEME_HOME|$MULLION_HOME|" \
     -e "s|CHANGEME_NODE|$JOB_NODE|" \
+    -e "s|CHANGEME_REAL_NODE|$NODE_PATH|" \
     -e "s|CHANGEME_LOG_DIR|$MULLION_HOME/logs|" \
     "$PLIST_TEMPLATE" \
     > ~/Library/LaunchAgents/"$LABEL.plist"
@@ -1426,7 +1430,7 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION
     const e = process.env;
     const home = e.MULLION_JSON_HOME;
     // The macOS app wrapper (issue #3784), when this run installed a launchd
-    // job. nodeSource/nodeSha256 are what the bundle was built from; they are
+    // job. nodeSource is the node the launcher starts; it is
     // null when the job runs node directly (opt-out, fallback).
     let wrapper = null;
     if (e.MULLION_JSON_WRAPPER_STATE) {
@@ -1436,7 +1440,6 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_ROLE="$ROLE" MULLION_JSON_VERSION
         path: e.MULLION_JSON_WRAPPER_PATH,
         state: e.MULLION_JSON_WRAPPER_STATE,
         nodeSource: built.nodeSource ?? null,
-        nodeSha256: built.nodeSha256 ?? null,
         // Why the job runs node directly (fallback), for status --json.
         ...(e.MULLION_JSON_WRAPPER_REASON ? { reason: e.MULLION_JSON_WRAPPER_REASON } : {}),
       };

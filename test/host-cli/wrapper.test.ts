@@ -10,16 +10,18 @@ import { checkWrapper, refreshWrapper, type ScriptRunner } from "../../src/host-
 import {
   WRAPPER_DIR,
   WRAPPER_EXE,
-  brokenWhenBundledNode,
   writeCodesignShim,
+  writeDittoShim,
+  writeShippedLauncher,
 } from "../helpers/macos-app-wrapper-shims.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 import { makeHome, rmAll } from "./fixtures.js";
 
 // Issue #3855 — the macOS wrapper through `mullion-host`: `status --json`'s
 // macosAppWrapper and `wrapper refresh`. The real scripts/macos-app-wrapper.sh
-// runs, from the fixture release's scripts/, against a codesign shim and a
-// shell-script "node", so this runs on Linux; the job restart is stubbed.
+// runs, from the fixture release's scripts/, against codesign and ditto shims, a
+// fake shipped launcher bundle (MULLION_LAUNCHER_DIR) and a shell-script
+// "node", so this runs on Linux; the job restart is stubbed.
 
 const dirs: string[] = [];
 const SCRIPTS = fileURLToPath(new URL("../../scripts/", import.meta.url));
@@ -33,6 +35,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
   let binDir: string;
   let fakeHome: string;
   let node: string;
+  let shipped: string;
   let run: ScriptRunner;
 
   function writeNode(version: string): void {
@@ -64,7 +67,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     fs.mkdirSync(plists, { recursive: true });
     fs.writeFileSync(
       path.join(plists, "com.mullion.primary.plist"),
-      `<plist>\n<dict>\n  <key>MULLION_NODE_BIN</key>\n  <string>${path.join(home, WRAPPER_EXE)}</string>\n</dict>\n</plist>\n`,
+      `<plist>\n<dict>\n  <key>MULLION_NODE_BIN</key>\n  <string>${path.join(home, WRAPPER_EXE)}</string>\n  <key>MULLION_REAL_NODE</key>\n  <string>${node}</string>\n</dict>\n</plist>\n`,
     );
   }
 
@@ -75,6 +78,10 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     fs.mkdirSync(binDir);
     fs.mkdirSync(fakeHome);
     writeCodesignShim(binDir);
+    writeDittoShim(binDir);
+    shipped = path.join(tmp, "shipped");
+    fs.mkdirSync(shipped);
+    writeShippedLauncher(shipped);
     node = path.join(tmp, "node");
     writeNode("26.1.0");
     run = (file, args, timeout) =>
@@ -82,7 +89,10 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
         execFile(
           "bash",
           [file, ...args],
-          { timeout, env: { PATH: pinnedPath(binDir), HOME: fakeHome } },
+          {
+            timeout,
+            env: { PATH: pinnedPath(binDir), HOME: fakeHome, MULLION_LAUNCHER_DIR: shipped },
+          },
           (err, stdout, stderr) =>
             resolve({ code: err ? Number(err.code) || 1 : 0, stdout, stderr }),
         );
@@ -116,8 +126,18 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     });
     expect(formatStatus(s)).toMatch(/Wrapper: {3}active/);
 
-    // install.json's node changed since the build: stale, and status says what to do.
+    // A node upgrade is not stale: the bundle does not contain the node.
     writeNode("26.2.0");
+    const upgraded = await collectStatus(home, {
+      probe: async () => null,
+      checkLatest: offline,
+      platform: "darwin",
+      runWrapperScript: run,
+    });
+    expect(upgraded.macosAppWrapper?.stale).toBe(false);
+
+    // The release ships another launcher: stale, and status says what to do.
+    writeShippedLauncher(shipped, '# v2\nexec "$MULLION_REAL_NODE" "$@"');
     const stale = await collectStatus(home, {
       probe: async () => null,
       checkLatest: offline,
@@ -125,7 +145,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
       runWrapperScript: run,
     });
     expect(stale.macosAppWrapper?.stale).toBe(true);
-    expect(formatStatus(stale)).toMatch(/wrapper refresh/);
+    expect(formatStatus(stale)).toMatch(/launcher outdated.*wrapper refresh/);
     const moved = { ...stale.macosAppWrapper!, plistPointsAtWrapper: false };
     expect(formatStatus({ ...stale, macosAppWrapper: moved })).toMatch(/re-run the installer/);
 
@@ -146,7 +166,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     expect(await checkWrapper(layout, "darwin", run)).toBeNull();
   });
 
-  it("refresh: rebuilds after a node change and restarts; an intact bundle is left as is", async () => {
+  it("refresh: replaces an outdated launcher and restarts; an intact bundle is left as is, whatever node", async () => {
     setup("active");
     const restart = vi.fn(async () => ({ ok: true as const }));
     const first = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
@@ -154,9 +174,12 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     const again = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
     expect(again).toMatchObject({ exitCode: 0, rebuilt: false, restarted: true });
     writeNode("26.2.0");
+    const upgraded = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
+    expect(upgraded).toMatchObject({ exitCode: 0, rebuilt: false });
+    writeShippedLauncher(shipped, '# v2\nexec "$MULLION_REAL_NODE" "$@"');
     const changed = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
     expect(changed).toMatchObject({ exitCode: 0, rebuilt: true });
-    expect(restart).toHaveBeenCalledTimes(3);
+    expect(restart).toHaveBeenCalledTimes(4);
     expect(restart).toHaveBeenCalledWith("com.mullion.primary");
   });
 
@@ -187,7 +210,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     expect(noKick.error).toMatch(/launchctl said no/);
   });
 
-  it("refresh: a node that cannot run from the bundle fails the build, restarts nothing and keeps the bundle", async () => {
+  it("refresh: a launcher that does not start fails the build, restarts nothing and keeps the bundle", async () => {
     setup("active");
     const restart = vi.fn(async () => ({ ok: true as const }));
     await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
@@ -195,7 +218,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     const exe = path.join(home, WRAPPER_EXE);
     const before = fs.readFileSync(exe, "utf8");
 
-    fs.writeFileSync(node, brokenWhenBundledNode("26.2.0"));
+    writeShippedLauncher(shipped, 'echo "dyld: Library not loaded" >&2; exit 134');
     const out = await refreshWrapper(loadLayout(home, "darwin"), "darwin", { run, restart });
     expect(out).toMatchObject({ exitCode: ExitCode.WrapperBuildFailed });
     expect(out.error).toMatch(/does not start/);

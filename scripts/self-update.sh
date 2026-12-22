@@ -22,7 +22,7 @@
 #   mullion-home    absolute path to the install root (parent of releases/,
 #                   current, data/) — see deploy/install.sh
 #   node-exec-path  absolute path to the node binary running the caller
-#                   (process.execPath) — systemd --user units run with a
+#                   (toolNodePath()) — systemd --user units run with a
 #                   minimal PATH (see deploy/mullion.service's ExecStart
 #                   comment on nvm), so `npm`/`node` are not reliably on PATH
 #                   here; we derive PATH from this instead of assuming
@@ -235,39 +235,31 @@ windows_restart_task() {
     fail "could not re-register and start the scheduled task $task — the agent may be stopped: start it with 'schtasks /Run /TN $task', or re-run the installer ($RELEASE_DIR is current)"
 }
 
-# --- the macOS app wrapper (issue #3784) ---
+# --- the macOS app wrapper (issues #3784, #4013) ---
 #
-# On macOS the job runs a private copy of node inside "Mullion Server.app"
-# (scripts/macos-app-wrapper.sh). `npm ci` below builds the native modules
-# (node-pty, better-sqlite3) with the node on PATH, the real one; the job runs
-# the wrapper's copy. After a `brew upgrade node` the two differ, and the new
-# release's native modules would not load in the restarted server. Stop here,
-# before anything is downloaded, with the fix instead of a generic smoke-test
-# failure. The wrapper is NOT rebuilt automatically: a rebuild re-signs it,
-# which silently drops the Full Disk Access the user granted.
+# On macOS the job runs "Mullion Server.app" (scripts/macos-app-wrapper.sh), a
+# fixed launcher that starts the real node. A node change does not affect the
+# bundle, so there is nothing to refuse for one, and the update never touches
+# the bundle: re-signing or rewriting it would silently drop the Full Disk
+# Access the user granted. Only a bundle that cannot run stops the update here,
+# before anything is downloaded: the restart below would bring the job back on
+# a MULLION_NODE_BIN that cannot start, leaving the host without a server.
 #
-# Gated on the node this updater was handed sitting inside an .app (the
-# server's own process.execPath) or on the install recording an active
-# wrapper (`mullion-host update` hands over the install's real node instead,
-# and the restarted server would still run the stale copy). A check that
-# cannot run never blocks an update.
+# Gated on the node this updater was handed sitting inside an .app (an install
+# still in the old layout, whose server is a copy of node inside the bundle) or
+# on the install recording an active wrapper. A check that cannot run never
+# blocks an update.
 if is_darwin && [ -x "$RUNNING_SCRIPTS_DIR/macos-app-wrapper.sh" ]; then
   WRAPPER_CHECK="$("$RUNNING_SCRIPTS_DIR/macos-app-wrapper.sh" check --json --home "$MULLION_HOME" 2>/dev/null || true)"
   case "$NODE_EXEC_PATH" in
     *.app/Contents/MacOS/*) WRAPPER_IN_USE=true ;;
     *) case "$WRAPPER_CHECK" in *'"state":"active"'*) WRAPPER_IN_USE=true ;; *) WRAPPER_IN_USE=false ;; esac ;;
   esac
-  # A missing or unsigned wrapper stops the update too: the restart below
-  # would bring the job back on a MULLION_NODE_BIN that cannot run, leaving
-  # the host without a server. Only a check that answered counts.
   if [ "$WRAPPER_IN_USE" = true ] && [ -n "$WRAPPER_CHECK" ]; then
     # shellcheck disable=SC2016  # the backticks are literal: they quote a command in the message
     case "$WRAPPER_CHECK" in
       *'"exists":false'* | *'"signatureValid":false'*)
         fail 'the Mullion Server wrapper is missing or its signature does not verify; run `scripts/macos-app-wrapper.sh build`, restart the job, and grant Full Disk Access again'
-        ;;
-      *'"stale":true'*)
-        fail 'node changed since the Mullion Server wrapper was built; run `scripts/macos-app-wrapper.sh build`, restart the job, and grant Full Disk Access again'
         ;;
     esac
   fi

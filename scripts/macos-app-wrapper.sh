@@ -1,40 +1,35 @@
 #!/usr/bin/env bash
-# The "Mullion Server.app" wrapper on macOS (issue #3784).
+# The "Mullion Server.app" launcher on macOS (issues #3784, #4013).
 #
 # macOS privacy permissions (TCC: Full Disk Access and the rest) are granted
 # per RESPONSIBLE PROCESS, and for a launchd job that is the job's executable.
 # Everything the server spawns (dtach, shells, agent CLIs) inherits it. Run
 # from Homebrew's `node`, that executable is listed as "node" in System
-# Settings, a grant covers every node script on the machine, and `brew upgrade
-# node` silently drops it (an ad-hoc signed binary's grant is tied to its code
-# hash).
+# Settings, a grant covers every node script on the machine, and `brew upgrade`
+# silently drops it (an ad-hoc signed binary's grant is tied to its code hash,
+# its cdhash).
 #
-# So the installer builds a small, ad-hoc signed app bundle around a PRIVATE
-# COPY of node, and the launchd job runs that copy:
+# So the launchd job runs a FIXED, PREBUILT app bundle whose executable is a
+# tiny compiled launcher (deploy/macos/launcher.c). The launcher never changes;
+# it starts the real node as a child (posix_spawn, signals forwarded, exit
+# status passed on) and macOS attributes the child's accesses to the bundle:
 #
-#   $MULLION_HOME/Mullion Server.app/
-#     Contents/Info.plist          CFBundleName "Mullion Server", com.mullion.server,
-#                                  MullionNodeSource (the source path + SHA-256)
-#                                  and MullionNodeLibraries (the SHA-256 of each
-#                                  SOURCE dylib that was copied, not of the
-#                                  signed copy, by its path from the node's dir)
-#     Contents/MacOS/mullion-node  a copy of the resolved node binary
-#     Contents/lib/...             a copy of each dylib the node links relative
-#                                  to itself (Homebrew's libnode.N.dylib); under
-#                                  Contents/MacOS/ when its rpath leads there
+#   $MULLION_HOME/Mullion Server.app/     a byte-for-byte copy of
+#                                         <release>/deploy/macos/Mullion Server.app/
+#     Contents/MacOS/mullion-server       the launcher (universal arm64 + x86_64)
+#     Contents/Info.plist                 static: com.mullion.server
 #     Contents/Resources/mullion-server.icns
-#                                  the icon System Settings and Finder show,
-#                                  made with sips and iconutil from
-#                                  assets/mullion-server.png (beside this
-#                                  script). Optional: without it the bundle is
-#                                  built all the same.
 #
-# Only the node's own direct dependencies are looked at. One named
-# @rpath/@loader_path/@executable_path is copied to where the bundled node
-# will look for it: the node's own LC_RPATH entry, read from Contents/MacOS
-# (an rpath is added if that would leave the bundle). One named by an
-# absolute path (/opt/homebrew/..., /usr/local/...), or found through an
-# absolute rpath, stays where it is: the copy resolves it as the original does.
+# The launcher finds node as $MULLION_REAL_NODE (the LaunchAgent sets it to the
+# installer's node), then /opt/homebrew/bin/node, then /usr/local/bin/node,
+# without resolving symlinks: a Homebrew upgrade is picked up on the next
+# start, with nothing to rebuild and no grant to lose. The grant is lost only
+# when the launcher itself changes (deploy/macos/launcher.cdhash differs), which
+# only scripts/macos-build-launcher.sh can do. THE BUNDLE'S BYTES MUST NEVER
+# CHANGE ON A USER'S MACHINE: one run of a changed build is remembered as a
+# denial, and putting the original back does not undo it. So this script only
+# ever COPIES the shipped bundle; it never signs or writes into one, and
+# anything the signature seals is made once, at build time, and committed.
 #
 # It lives outside releases/ and current/, so a self-update (which repoints
 # `current`) leaves it, and its grant, alone. Whatever is granted to it still
@@ -45,43 +40,39 @@
 #   macos-app-wrapper.sh build [--json] [--home DIR] [--node PATH]
 #   macos-app-wrapper.sh check [--json] [--home DIR] [--node PATH] [--plist FILE]
 #
-#   build  (Re)builds the bundle from PATH (default: `command -v node`). When
-#          the bundle exists, was built from a binary and dylibs with the same
-#          SHA-256s, has its icon, and still passes `codesign --verify
-#          --strict`, it is left untouched (verified, never re-signed), so an
-#          existing grant survives a reinstall. Any other bundle (none yet, a
-#          changed node or dylib, or one that fails the verify) is rebuilt in a
-#          temp dir, signed and verified, and only then moved into place; a
-#          rebuilt bundle needs its privacy permissions granted again. Exits
-#          non-zero, leaving any existing bundle as it was, when it cannot
-#          build or sign.
-#          An otherwise intact bundle without the icon (one built before it
-#          had one) is rebuilt ONCE to add it, which also means granting the
-#          permissions again. Only when the icon can actually be made: if not,
-#          or if that rebuild fails, the bundle is left as it is and `build`
-#          succeeds, so a missing icon never fails a build or drops a grant.
-#          A bundle is only ever put in place if its own node STARTS:
-#          a node linking a dylib that cannot be found or placed inside the
-#          bundle is refused up front, and the signed copy (dylibs first, then
-#          the bundle) is smoke-tested (`mullion-node --version`: exit 0, the
-#          source node's version) before it is moved into place. Either
-#          failure exits 3, prints the reason on stderr and reports state
-#          "fallback": the caller keeps running node directly
-#          and must not point launchd at the bundle.
-#          --json prints {"path","state","rebuilt","nodeSource","nodeSha256"};
-#          on exit 3 {"path","state":"fallback","reason","rebuilt":false,
-#          "nodeSource","nodeSha256"}.
+#   build  Installs the shipped bundle. When $MULLION_HOME/Mullion Server.app
+#          exists, has the cdhash in deploy/macos/launcher.cdhash and passes
+#          `codesign --verify --deep --strict`, it is left untouched (no copy,
+#          no re-sign), so the grant survives a reinstall, a node or Homebrew
+#          upgrade and a Mullion update. Any other bundle (none yet, a
+#          different launcher, an old-layout one with Contents/MacOS/mullion-node,
+#          or one that fails the verify) is replaced: a copy (ditto) is staged
+#          beside it, verified, checked against the cdhash and smoke-tested
+#          (`MULLION_REAL_NODE=<node> <bundle>/Contents/MacOS/mullion-server
+#          --version` must print node's version), and only then moved into
+#          place; a replaced bundle needs its privacy permissions granted
+#          again. A bundle is only ever put in place if it STARTS: a failure
+#          exits 3, prints the reason on stderr and reports state "fallback":
+#          the caller keeps running node directly and must not point launchd at
+#          the bundle. Any other failure (no codesign, no shipped bundle) exits
+#          1 and leaves any existing bundle as it was.
+#          --json prints {"path","state","rebuilt","nodeSource"}; on exit 3
+#          {"path","state":"fallback","reason","rebuilt":false,"nodeSource"}.
+#          "rebuilt" means a bundle was put in place by this run.
 #   check  Reports the wrapper's state. --json prints exactly one object:
 #            exists                the bundle and its executable are there
 #            signatureValid        `codesign --verify --strict` passes
 #            plistPointsAtWrapper  the LaunchAgent's MULLION_NODE_BIN is the
-#                                  wrapper's executable
+#                                  bundle's Contents/MacOS/mullion-server
 #            state                 "active" | "opt-out" | "fallback", as the
 #                                  installer recorded it in install.json
-#            nodeSource            the binary the bundle was built from
-#            currentNode           the resolved `command -v node` (or --node)
-#            stale                 a recorded hash is not the current node's
-#                                  (or its copied dylibs')
+#            nodeSource            the node the launcher will start: the plist's
+#                                  MULLION_REAL_NODE, resolved by the
+#                                  launcher's own rule (null if none is found)
+#            currentNode           `command -v node` (or --node)
+#            stale                 the installed bundle's cdhash is not the one
+#                                  in deploy/macos/launcher.cdhash (the launcher
+#                                  is outdated)
 #          This object is the contract `mullion-host status --json` and the
 #          tray consume (#2194, mullion-helper#105): change it only together
 #          with them.
@@ -93,10 +84,10 @@
 #            ~/Library/LaunchAgents/com.mullion.<role>.plist, the role read
 #            from install.json or the .env)
 #
-# Refresh after a node upgrade: run `build`, then restart the job
-# (`launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`), then grant Full
-# Disk Access to "Mullion Server" again. Re-running the installer does the
-# same build.
+# Refresh after the launcher changed (`check` says stale): run `build`, then
+# restart the job (`launchctl kickstart -k gui/$(id -u)/com.mullion.<role>`),
+# then grant Full Disk Access to "Mullion Server" again. A node upgrade needs
+# none of that. Re-running the installer does the same build.
 
 set -euo pipefail
 
@@ -105,25 +96,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/portable.sh"
 
 BUNDLE_NAME="Mullion Server.app"
-BUNDLE_ID="com.mullion.server"
-EXEC_NAME="mullion-node"
-ICON_NAME="mullion-server"
-ICON_SOURCE="$SCRIPT_DIR/assets/$ICON_NAME.png"
-
-# Set while an intact bundle is being rebuilt only to give it the icon. That
-# bundle works, so from then on no failure may fail the build.
-KEEP_SRC=""
-KEEP_SHA=""
-
-keep_intact_bundle() {
-  [ -n "$KEEP_SHA" ] || return 0
-  echo "macos-app-wrapper: note: could not rebuild $BUNDLE_NAME with its icon ($1); the existing bundle is left as it is" >&2
-  print_build_result false "$KEEP_SRC" "$KEEP_SHA"
-  exit 0
-}
+EXEC_NAME="mullion-server"
+OLD_EXEC_NAME="mullion-node"
+RELEASE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# MULLION_LAUNCHER_DIR is a test seam (the shipped bundle is a Mach-O binary,
+# which a Linux runner cannot start): the directory holding the bundle and
+# launcher.cdhash.
+SHIPPED_DIR="${MULLION_LAUNCHER_DIR:-$RELEASE_DIR/deploy/macos}"
+SHIPPED_BUNDLE="$SHIPPED_DIR/$BUNDLE_NAME"
+CDHASH_FILE="$SHIPPED_DIR/launcher.cdhash"
+# What the launcher tries after $MULLION_REAL_NODE (deploy/macos/launcher.c).
+FALLBACK_NODES=(/opt/homebrew/bin/node /usr/local/bin/node)
 
 die() {
-  keep_intact_bundle "$*"
   echo "macos-app-wrapper: $*" >&2
   exit 1
 }
@@ -183,21 +168,6 @@ EXE="$BUNDLE/Contents/MacOS/$EXEC_NAME"
 INFO="$BUNDLE/Contents/Info.plist"
 INSTALL_JSON="$HOME_DIR/install.json"
 
-# resolve_real PATH — PATH with every symlink resolved (BSD readlink has no -f).
-resolve_real() {
-  local p="$1" target hops=0
-  while [ -L "$p" ]; do
-    hops=$((hops + 1))
-    [ "$hops" -le 40 ] || return 1
-    target="$(readlink "$p")"
-    case "$target" in
-      /*) p="$target" ;;
-      *) p="$(dirname "$p")/$target" ;;
-    esac
-  done
-  printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd -P)" "$(basename "$p")"
-}
-
 xml_escape() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
@@ -255,25 +225,77 @@ json_string() {
   printf '"%s"' "$s"
 }
 
-# The node this run is about: --node, else the one on PATH, resolved.
+# The node on PATH (or --node), as given: the launcher does not resolve
+# symlinks either.
 current_node() {
   local n="$NODE_ARG"
   [ -n "$n" ] || n="$(command -v node 2>/dev/null || true)"
-  [ -n "$n" ] && [ -e "$n" ] || return 0
-  resolve_real "$n"
+  [ -n "$n" ] && [ -f "$n" ] && [ -x "$n" ] || return 0
+  printf '%s\n' "$n"
+}
+
+# The architecture whose code directory `codesign -d` is asked about: a
+# universal executable carries one per slice, each with its own cdhash.
+host_arch() {
+  case "$(uname -m)" in
+    arm64 | aarch64) echo arm64 ;;
+    *) echo x86_64 ;;
+  esac
+}
+
+# The cdhash deploy/macos/launcher.cdhash records for this host: an
+# `<arch>=<hex>` line per slice, each ending in a `# pragma: allowlist secret`
+# comment for the secret scanner (a bare hex line is taken for any arch).
+# Empty when the file is missing or has no entry.
+expected_cdhash() {
+  [ -f "$CDHASH_FILE" ] || return 0
+  local arch line
+  arch="$(host_arch)"
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$arch="*)
+        line="${line#*=}"
+        printf '%s\n' "${line%%[[:space:]#]*}"
+        return 0
+        ;;
+      *=* | "") ;;
+      *)
+        printf '%s\n' "${line%%[[:space:]#]*}"
+        return 0
+        ;;
+    esac
+  done <"$CDHASH_FILE"
+}
+
+# The cdhash of the bundle at $1 for this host (read-only). Empty without
+# codesign or when it cannot say.
+bundle_cdhash() {
+  command -v codesign >/dev/null 2>&1 || return 0
+  { codesign -dvvv --arch "$(host_arch)" "$1" 2>&1 || true; } | sed -n 's/^CDHash=//p' | head -n 1
+}
+
+# The node the launcher will start for a plist whose MULLION_REAL_NODE is $1:
+# the first executable file of that, then the fixed fallbacks. Symlinks are
+# not resolved; empty when there is none.
+launcher_node() {
+  local candidate
+  for candidate in "$1" "${FALLBACK_NODES[@]}"; do
+    if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
 }
 
 cmd_check() {
   local exists=false signature=false points=false stale=false
-  local src="" recorded="" current="" state="" role plist plist_node current_sha=""
+  local src="" current="" state="" role plist plist_node want have
 
   if [ -d "$BUNDLE" ] && [ -f "$EXE" ] && [ -f "$INFO" ]; then
     exists=true
     if command -v codesign >/dev/null 2>&1 && codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
       signature=true
     fi
-    src="$(plist_string "$INFO" path MullionNodeSource)"
-    recorded="$(plist_string "$INFO" sha256 MullionNodeSource)"
   fi
 
   role="$(install_json_field role)"
@@ -286,12 +308,15 @@ cmd_check() {
   if [ -n "$plist_node" ] && { [ "$plist_node" = "$EXE" ] || [ "$plist_node" -ef "$EXE" ]; }; then
     points=true
   fi
+  src="$(launcher_node "$(plist_string "$plist" MULLION_REAL_NODE)")"
 
   current="$(current_node)"
-  if [ "$exists" = true ] && [ -n "$recorded" ] && [ -n "$current" ] && [ -f "$current" ]; then
-    current_sha="$(sha256_file "$current" 2>/dev/null || true)"
-    if [ -n "$current_sha" ] &&
-      { [ "$current_sha" != "$recorded" ] || libs_changed "$current"; }; then
+  # Stale: the launcher in place is not the one this release ships. Only said
+  # when both cdhashes are known: nothing to compare is not a reason to rebuild.
+  if [ "$exists" = true ]; then
+    want="$(expected_cdhash)"
+    have="$(bundle_cdhash "$BUNDLE")"
+    if [ -n "$want" ] && [ -n "$have" ] && [ "$want" != "$have" ]; then
       stale=true
     fi
   fi
@@ -344,239 +369,51 @@ ensure_stage() {
   trap cleanup_stage EXIT
 }
 
-# make_icon OUT — writes the bundle's .icns to OUT from ICON_SOURCE. Returns 1,
-# leaving no OUT, when it cannot (no sips or iconutil, or either one fails):
-# the icon is optional, so no failure here may end the script.
-make_icon() {
-  local out="$1" iconset="$STAGE/$ICON_NAME.iconset" size
-  [ -f "$ICON_SOURCE" ] || return 1
-  command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1 || return 1
-  mkdir -p "$iconset" || return 1
-  for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}.png" >/dev/null 2>&1 || return 1
-    sips -z "$((size * 2))" "$((size * 2))" "$ICON_SOURCE" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null 2>&1 || return 1
-  done
-  if ! iconutil -c icns "$iconset" -o "$out" >/dev/null 2>&1 || [ ! -s "$out" ]; then
-    rm -f "$out"
-    return 1
-  fi
-}
-
-write_info_plist() {
-  local file="$1" version="$2" src="$3" sha="$4" libs="$5" icon="$6"
-  cat >"$file" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key>
-  <string>Mullion Server</string>
-  <key>CFBundleDisplayName</key>
-  <string>Mullion Server</string>
-  <key>CFBundleIdentifier</key>
-  <string>$BUNDLE_ID</string>
-  <key>CFBundleExecutable</key>
-  <string>$EXEC_NAME</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleShortVersionString</key>
-  <string>$(xml_escape "$version")</string>
-  <key>CFBundleVersion</key>
-  <string>$(xml_escape "$version")</string>
-  <key>LSUIElement</key>
-  <true/>$icon
-  <key>MullionNodeSource</key>
-  <dict>
-    <key>path</key>
-    <string>$(xml_escape "$src")</string>
-    <key>sha256</key>
-    <string>$sha</string>
-  </dict>$libs
-</dict>
-</plist>
-EOF
-}
-
-# Best-effort: an install.json whose wrapper is active follows a rebuild, so
-# its nodeSource/nodeSha256 do not go stale after a refresh. Its state is
-# never changed here: that is the installer's to decide.
+# Best-effort: an install.json whose wrapper is active follows a build, so its
+# nodeSource does not go stale. Its state is never changed here: that is the
+# installer's to decide.
 update_install_json() {
-  local node="$1" src="$2" sha="$3"
+  local node="$1" src="$2"
   [ -f "$INSTALL_JSON" ] || return 0
   [ "$(install_json_field state macosAppWrapper)" = "active" ] || return 0
-  MULLION_JSON_FILE="$INSTALL_JSON" MULLION_JSON_SOURCE="$src" MULLION_JSON_SHA="$sha" \
+  MULLION_JSON_FILE="$INSTALL_JSON" MULLION_JSON_SOURCE="$src" \
     "$node" -e '
       const fs = require("fs");
       const e = process.env;
       const info = JSON.parse(fs.readFileSync(e.MULLION_JSON_FILE, "utf8"));
       if (!info.macosAppWrapper || info.macosAppWrapper.state !== "active") process.exit(0);
       info.macosAppWrapper.nodeSource = e.MULLION_JSON_SOURCE;
-      info.macosAppWrapper.nodeSha256 = e.MULLION_JSON_SHA;
+      delete info.macosAppWrapper.nodeSha256;
       fs.writeFileSync(e.MULLION_JSON_FILE + ".tmp", JSON.stringify(info, null, 2) + "\n");
       fs.renameSync(e.MULLION_JSON_FILE + ".tmp", e.MULLION_JSON_FILE);
     ' 2>/dev/null || echo "macos-app-wrapper: WARNING: could not update $INSTALL_JSON" >&2
 }
 
 print_build_result() {
-  local rebuilt="$1" src="$2" sha="$3"
+  local rebuilt="$1" src="$2"
   if [ "$JSON" = true ]; then
-    printf '{"path":%s,"state":"active","rebuilt":%s,"nodeSource":%s,"nodeSha256":%s}\n' \
-      "$(json_string "$BUNDLE")" "$rebuilt" "$(json_string "$src")" "$(json_string "$sha")"
+    printf '{"path":%s,"state":"active","rebuilt":%s,"nodeSource":%s}\n' \
+      "$(json_string "$BUNDLE")" "$rebuilt" "$(json_string "$src")"
   elif [ "$rebuilt" = true ]; then
-    echo "Built $BUNDLE from $src"
+    echo "Installed $BUNDLE"
   else
-    echo "$BUNDLE is up to date (built from $src)"
+    echo "$BUNDLE is up to date"
   fi
 }
 
-# The libraries SRC links relative to itself (one per line): the ones a copy
-# inside the bundle cannot find by itself. Empty without otool (nothing to
-# ask); the smoke test is the backstop then.
-relative_deps() {
-  command -v otool >/dev/null 2>&1 || return 0
-  otool -L "$1" 2>/dev/null | tail -n +2 |
-    sed -e 's/^[[:space:]]*//' -e 's/ (compatibility version.*$//' |
-    grep -E '^@(rpath|loader_path|executable_path)/' || true
-}
-
-# SRC's LC_RPATH entries, in the order dyld searches them.
-node_rpaths() {
-  otool -l "$1" 2>/dev/null | awk '
-    $1 == "cmd" { rpath = ($2 == "LC_RPATH") }
-    rpath && $1 == "path" {
-      sub(/^[ \t]*path /, "")
-      sub(/ \(offset [0-9]+\)$/, "")
-      print
-      rpath = 0
-    }
-  '
-}
-
-# contents_path REL — REL, a path from the bundle's Contents/, with "." and
-# ".." resolved textually. Fails when it leaves Contents/, or names the
-# bundle's own executable or Info.plist.
-contents_path() (
-  set -f
-  IFS=/
-  out=()
-  for part in $1; do
-    case "$part" in
-      "" | .) ;;
-      ..)
-        [ "${#out[@]}" -gt 0 ] || return 1
-        unset "out[$((${#out[@]} - 1))]"
-        ;;
-      *) out+=("$part") ;;
-    esac
-  done
-  [ "${#out[@]}" -gt 0 ] || return 1
-  case "${out[*]}" in
-    Info.plist | "MacOS/$EXEC_NAME") return 1 ;;
-  esac
-  printf '%s\n' "${out[*]}"
-)
-
-# What has to go into the bundle for SRC, one tab-separated line each:
-#   lib <path from SRC's directory> <path from Contents/>
-#   rpath <rpath to add to the bundled node>
-# Prints the reason instead and returns 1 when a library cannot be provided.
-plan_libs() {
-  local src="$1" dir rpaths dep rpath tail name from dest found add=false
-  dir="$(dirname "$src")"
-  rpaths="$(node_rpaths "$src")"
-  while IFS= read -r dep; do
-    [ -n "$dep" ] || continue
-    name="${dep#*/}"
-    from=""
-    dest=""
-    found=false
-    case "$dep" in
-      @rpath/*)
-        case "/$name/" in
-          */../*)
-            printf '%s links %s, which would not stay inside %s' "$src" "$dep" "$BUNDLE_NAME"
-            return 1
-            ;;
-        esac
-        while IFS= read -r rpath; do
-          case "$rpath" in
-            @loader_path | @loader_path/* | @executable_path | @executable_path/*)
-              tail="${rpath#@*_path}"
-              [ -f "$dir$tail/$name" ] || continue
-              from="${tail#/}${tail:+/}$name"
-              dest="$(contents_path "MacOS$tail/$name")" || dest=""
-              found=true
-              ;;
-            /*)
-              [ -f "$rpath/$name" ] || continue
-              found=true
-              ;;
-            *) continue ;;
-          esac
-          break
-        done <<<"$rpaths"
-        # Found beside the node, but the same rpath leads out of the bundle.
-        if [ -n "$from" ] && [ -z "$dest" ]; then
-          dest="$(contents_path "lib/$name")" || dest=""
-          grep -qxF "@loader_path/../lib" <<<"$rpaths" || add=true
-        fi
-        ;;
-      *)
-        if [ -f "$dir/$name" ]; then
-          found=true
-          from="$name"
-          dest="$(contents_path "MacOS/$name")" || dest=""
-        fi
-        ;;
-    esac
-    if [ "$found" != true ]; then
-      printf '%s links %s, which was not found where its rpaths lead' "$src" "$dep"
-      return 1
-    fi
-    [ -n "$from" ] || continue
-    if [ -z "$dest" ]; then
-      printf '%s links %s, which would not stay inside %s' "$src" "$dep" "$BUNDLE_NAME"
-      return 1
-    fi
-    printf 'lib\t%s\t%s\n' "$from" "$dest"
-  done <<<"$(relative_deps "$src")"
-  [ "$add" = false ] || printf 'rpath\t@loader_path/../lib\n'
-}
-
-# True when a dylib the bundle holds a copy of is not what SRC (the current
-# node) has now. Recorded by path from the node's directory, so a node that
-# moved (a new Cellar directory) is compared against its own libraries.
-libs_changed() {
-  local dir sha rel now
-  dir="$(dirname "$1")"
-  while read -r sha rel; do
-    rel="$(xml_unescape "$rel")"
-    [ -f "$dir/$rel" ] || return 0
-    now="$(sha256_file "$dir/$rel" 2>/dev/null || true)"
-    [ -z "$now" ] || [ "$now" = "$sha" ] || return 0
-  done < <(awk '
-    index($0, "<key>MullionNodeLibraries</key>") { armed = 1; next }
-    armed && /<\/array>/ { exit }
-    armed && match($0, /<string>[^<]*<\/string>/) { print substr($0, RSTART + 8, RLENGTH - 17) }
-  ' "$INFO")
-  return 1
-}
-
-# smoke_test EXE SRC — EXE (the bundle's node) must start: `--version` exits 0
-# and prints what SRC prints. Prints the reason on failure (stdout), returns 1.
+# smoke_test EXE NODE — the launcher in EXE must start NODE: `--version` exits
+# 0 and prints what NODE prints. Prints the reason on failure (stdout), returns 1.
 smoke_test() {
-  local exe="$1" src="$2" want got
-  want="$("$src" --version 2>/dev/null || true)"
+  local exe="$1" node="$2" want got
+  want="$("$node" --version 2>/dev/null || true)"
   # stdout only for the comparison: a warning on stderr must not fail it.
-  if ! got="$("$exe" --version 2>/dev/null)"; then
-    got="$("$exe" --version 2>&1 || true)"
-    printf 'the bundled node does not start: %s' "$(printf '%s' "$got" | head -n 1)"
+  if ! got="$(MULLION_REAL_NODE="$node" "$exe" --version 2>/dev/null)"; then
+    got="$(MULLION_REAL_NODE="$node" "$exe" --version 2>&1 || true)"
+    printf 'the launcher does not start %s: %s' "$node" "$(printf '%s' "$got" | head -n 1)"
     return 1
   fi
   if [ -n "$want" ] && [ "$got" != "$want" ]; then
-    printf 'the bundled node reports version %s, not %s' "$got" "$want"
+    printf 'the launcher reports node version %s, not %s' "$got" "$want"
     return 1
   fi
   return 0
@@ -585,149 +422,57 @@ smoke_test() {
 # The bundle cannot be used: say why, change nothing on disk but the staging
 # dir, and exit 3 so the caller keeps the job on plain node.
 fail_unusable() {
-  local reason="$1" src="$2" sha="$3"
-  keep_intact_bundle "$reason"
+  local reason="$1" src="$2"
   echo "macos-app-wrapper: $reason" >&2
   if [ "$JSON" = true ]; then
-    printf '{"path":%s,"state":"fallback","reason":%s,"rebuilt":false,"nodeSource":%s,"nodeSha256":%s}\n' \
-      "$(json_string "$BUNDLE")" "$(json_string "$reason")" "$(json_string "$src")" "$(json_string "$sha")"
+    printf '{"path":%s,"state":"fallback","reason":%s,"rebuilt":false,"nodeSource":%s}\n' \
+      "$(json_string "$BUNDLE")" "$(json_string "$reason")" "$(json_string "$src")"
   fi
   exit 3
 }
 
 cmd_build() {
-  local link src sha recorded version app plan smoke reason=""
-  local kind from dest exe lib_sha libs="" add_rpath="" icns icon=""
+  local node want have app exe smoke reason="new"
   [ -d "$HOME_DIR" ] || die "the install root $HOME_DIR does not exist"
-  link="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
-  [ -n "$link" ] || die "no node found on PATH — pass --node PATH"
-  src="$(resolve_real "$link")" || die "cannot resolve $link"
-  if [ ! -f "$src" ] || [ ! -x "$src" ]; then
-    die "$src is not an executable file"
+  node="${NODE_ARG:-$(command -v node 2>/dev/null || true)}"
+  [ -n "$node" ] || die "no node found on PATH — pass --node PATH"
+  if [ ! -f "$node" ] || [ ! -x "$node" ]; then
+    die "$node is not an executable file"
   fi
-  sha="$(sha256_file "$src")" || die "cannot hash $src"
+  command -v codesign >/dev/null 2>&1 || die "codesign not found — cannot verify $BUNDLE_NAME"
+  [ -d "$SHIPPED_BUNDLE" ] || die "this release ships no launcher bundle ($SHIPPED_BUNDLE is missing)"
+  want="$(expected_cdhash)"
+  [ -n "$want" ] || die "$CDHASH_FILE has no cdhash for $(host_arch)"
 
   if [ -e "$BUNDLE" ]; then
-    reason="damaged"
-    if [ -f "$EXE" ] && [ -f "$INFO" ]; then
-      recorded="$(plist_string "$INFO" sha256 MullionNodeSource)"
-      if [ "$recorded" != "$sha" ] || libs_changed "$src"; then
-        reason="node-changed"
-      else
-        # Built from this node and its dylibs: up to date only while its seal
-        # still verifies — the same test `check`, the update gate and the launchd
-        # check apply, so `build` repairs whatever they report as broken.
-        # Verifying is read-only; it is re-SIGNING that would drop the grant.
-        # (Without codesign there is no telling, and nothing could be rebuilt
-        # anyway: the bundle is left as it is.)
-        # A bundle that verifies but does not start (built by a version
-        # before the smoke test) is not up to date either.
-        if command -v codesign >/dev/null 2>&1 &&
-          ! codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
-          :
-        elif smoke_test "$EXE" "$src" >/dev/null; then
-          if [ -f "$BUNDLE/Contents/Resources/$ICON_NAME.icns" ] ||
-            ! command -v codesign >/dev/null 2>&1; then
-            print_build_result false "$src" "$sha"
-            return 0
-          fi
-          # Intact but without the icon. Rebuilding drops the grant, so it is
-          # only worth it once the icon is known to be makeable: otherwise
-          # every run on such a host would rebuild.
-          KEEP_SRC="$src"
-          KEEP_SHA="$sha"
-          ensure_stage
-          if ! make_icon "$STAGE/$ICON_NAME.icns"; then
-            echo "macos-app-wrapper: note: could not make the icon (sips/iconutil); $BUNDLE is left without one" >&2
-            print_build_result false "$src" "$sha"
-            return 0
-          fi
-          reason="icon"
-        else
-          reason="unusable"
-        fi
+    reason="different"
+    [ ! -e "$BUNDLE/Contents/MacOS/$OLD_EXEC_NAME" ] || reason="old-layout"
+    have="$(bundle_cdhash "$BUNDLE")"
+    # Up to date: the shipped launcher, still sealed. Verifying is read-only;
+    # it is re-SIGNING (or any write into the bundle) that would drop the grant.
+    if [ "$have" = "$want" ]; then
+      if codesign --verify --deep --strict "$BUNDLE" >/dev/null 2>&1; then
+        print_build_result false "$node"
+        return 0
       fi
+      reason="damaged"
     fi
   fi
 
-  # Checked before anything is copied: without codesign there is nothing to
-  # build, and the copy is the size of a node binary.
-  command -v codesign >/dev/null 2>&1 || die "codesign not found — cannot sign $BUNDLE_NAME"
-
-  if ! plan="$(plan_libs "$src")"; then
-    fail_unusable "$plan; the job keeps running node directly. Repair that node (e.g. \`brew reinstall node\`) or use an official nodejs.org build to get the wrapper." "$src" "$sha"
-  fi
-
-  version="$("$src" --version 2>/dev/null || true)"
-  version="${version#v}"
-  [ -n "$version" ] || version="0"
-
-  # Staged beside the final location and moved into place only once signed
-  # and verified: a half-built bundle must never sit at $BUNDLE, where its
-  # recorded hash would make the next run treat it as up to date. And the
-  # live mullion-node is never overwritten in place — the running server's
-  # binary keeps its inode until the old bundle is removed.
+  # Staged beside the final location and moved into place only once verified
+  # and smoke-tested: a half-copied bundle must never sit at $BUNDLE, and the
+  # running launcher keeps its inode until the old bundle is removed.
   ensure_stage
   app="$STAGE/$BUNDLE_NAME"
   exe="$app/Contents/MacOS/$EXEC_NAME"
-  mkdir -p "$app/Contents/MacOS" || die "cannot create $app"
-  cp "$src" "$exe" || die "cannot copy $src"
-  chmod 755 "$exe"
-  while IFS=$'\t' read -r kind from dest; do
-    case "$kind" in
-      rpath) add_rpath="$from" ;;
-      lib)
-        mkdir -p "$(dirname "$app/Contents/$dest")" || die "cannot create $app/Contents/$dest"
-        cp "$(dirname "$src")/$from" "$app/Contents/$dest" || die "cannot copy $from"
-        chmod 755 "$app/Contents/$dest" # Homebrew's are read-only; signing writes.
-        # Hashed BEFORE signing, which rewrites the copy: this must be the
-        # source dylib's hash, which is what libs_changed compares it with.
-        # Hashed after, every build would rebuild and drop the grant.
-        lib_sha="$(sha256_file "$app/Contents/$dest")" || die "cannot hash $from"
-        libs="$libs
-    <string>$lib_sha $(xml_escape "$from")</string>"
-        # Nested code is signed before the bundle that seals it.
-        codesign --force --sign - "$app/Contents/$dest" >/dev/null 2>&1 ||
-          die "codesign could not sign $dest in $BUNDLE_NAME"
-        ;;
-    esac
-  done <<<"$plan"
-  if [ -n "$add_rpath" ]; then
-    # Before signing: rewriting a load command breaks any signature.
-    install_name_tool -add_rpath "$add_rpath" "$exe" >/dev/null 2>&1 ||
-      fail_unusable "install_name_tool could not add the rpath $add_rpath to the bundled node" "$src" "$sha"
-  fi
-  if [ -n "$libs" ]; then
-    libs="
-  <key>MullionNodeLibraries</key>
-  <array>$libs
-  </array>"
-  fi
-  # Made before signing, so the seal covers Resources. Already there when the
-  # icon is why this bundle is being rebuilt.
-  icns="$STAGE/$ICON_NAME.icns"
-  if [ -s "$icns" ] || make_icon "$icns"; then
-    if mkdir -p "$app/Contents/Resources" && cp "$icns" "$app/Contents/Resources/$ICON_NAME.icns"; then
-      icon="
-  <key>CFBundleIconFile</key>
-  <string>$ICON_NAME</string>"
-    else
-      rm -rf "$app/Contents/Resources"
-    fi
-  fi
-  if [ -z "$icon" ]; then
-    keep_intact_bundle "the icon could not be added"
-    local why="sips/iconutil"
-    [ -f "$ICON_SOURCE" ] || why="$ICON_SOURCE is missing"
-    echo "macos-app-wrapper: note: could not make the icon ($why); building $BUNDLE_NAME without one" >&2
-  fi
-  write_info_plist "$app/Contents/Info.plist" "$version" "$src" "$sha" "$libs" "$icon" || die "cannot write Info.plist"
-  codesign --force --sign - "$app" >/dev/null 2>&1 || die "codesign could not sign $BUNDLE_NAME"
-  codesign --verify --deep --strict "$app" >/dev/null 2>&1 || die "codesign --verify rejected the freshly signed $BUNDLE_NAME"
-  # Signed, so it can run; not yet in place, so a failure here leaves the
-  # existing bundle (and whatever launchd runs) exactly as it was.
-  if ! smoke="$(smoke_test "$exe" "$src")"; then
-    fail_unusable "$smoke" "$src" "$sha"
+  ditto "$SHIPPED_BUNDLE" "$app" || die "cannot copy $SHIPPED_BUNDLE"
+  codesign --verify --deep --strict "$app" >/dev/null 2>&1 || fail_unusable "the shipped $BUNDLE_NAME does not pass codesign --verify; the job keeps running node directly" "$node"
+  have="$(bundle_cdhash "$app")"
+  [ "$have" = "$want" ] || fail_unusable "the shipped $BUNDLE_NAME has cdhash ${have:-unknown}, not the ${want} in launcher.cdhash; the job keeps running node directly" "$node"
+  # Not yet in place, so a failure here leaves the existing bundle (and
+  # whatever launchd runs) exactly as it was.
+  if ! smoke="$(smoke_test "$exe" "$node")"; then
+    fail_unusable "$smoke; the job keeps running node directly" "$node"
   fi
 
   if [ -e "$BUNDLE" ]; then
@@ -738,19 +483,22 @@ cmd_build() {
     die "cannot move the new bundle into $BUNDLE"
   fi
 
-  update_install_json "$src" "$src" "$sha"
-  if [ "$reason" = "node-changed" ]; then
-    echo "Node changed, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
-  elif [ "$reason" = "icon" ]; then
-    echo "$BUNDLE_NAME has been rebuilt to give it an icon, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
-  elif [ "$reason" = "unusable" ]; then
-    echo "The bundled node in $BUNDLE_NAME did not start, so it has been rebuilt; Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
-  elif [ "$reason" = "damaged" ]; then
-    echo "$BUNDLE_NAME failed codesign --verify and has been rebuilt, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
-  else
-    echo "Built $BUNDLE_NAME. If sessions need protected folders, grant \"Mullion Server\" Full Disk Access (System Settings -> Privacy & Security -> Full Disk Access -> +, then $BUNDLE) and restart the job." >&2
-  fi
-  print_build_result true "$src" "$sha"
+  update_install_json "$node" "$node"
+  case "$reason" in
+    new)
+      echo "Installed $BUNDLE_NAME. If sessions need protected folders, grant \"Mullion Server\" Full Disk Access (System Settings -> Privacy & Security -> Full Disk Access -> +, then $BUNDLE) and restart the job." >&2
+      ;;
+    old-layout)
+      echo "$BUNDLE_NAME was in the old layout (a copy of node) and has been replaced by the launcher, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access. This is the last time a node upgrade can cost it." >&2
+      ;;
+    damaged)
+      echo "$BUNDLE_NAME failed codesign --verify and has been replaced, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+      ;;
+    *)
+      echo "The launcher in $BUNDLE_NAME was outdated and has been replaced, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+      ;;
+  esac
+  print_build_result true "$node"
 }
 
 case "$CMD" in

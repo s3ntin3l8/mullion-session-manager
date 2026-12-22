@@ -62,7 +62,7 @@ export function wrapperBundlePath(layout: InstallLayout): string {
 
 /** --home always, and --node the install's own node when install.json names
  * it: the caller's PATH (a tray's, a login shell's) may resolve another one,
- * and `stale` is about the node the install runs. */
+ * and the launcher is smoke-tested against the node the install runs. */
 function scriptArgs(layout: InstallLayout, command: "build" | "check"): string[] {
   const args = [command, "--json", "--home", layout.home];
   const node = layout.installJson?.node;
@@ -133,17 +133,16 @@ export interface RefreshOutcome {
   exitCode: ExitCodeValue;
   error?: string;
   path?: string;
-  /** The bundle was rebuilt: a new binary, so Full Disk Access (and any other
-   * privacy permission) must be granted to "Mullion Server" again. */
+  /** The launcher bundle was replaced: a new cdhash, so Full Disk Access (and
+   * any other privacy permission) must be granted to "Mullion Server" again. */
   rebuilt?: boolean;
   nodeSource?: string | null;
-  nodeSha256?: string | null;
   restarted?: boolean;
 }
 
 /**
- * `wrapper refresh`: `build` (a no-op for an intact bundle built from the
- * install's node), then restart the job so it runs what is now on disk — a
+ * `wrapper refresh`: `build` (a no-op for an intact bundle with the shipped
+ * launcher's cdhash), then restart the job so it runs what is now on disk — a
  * bundle rebuilt out of band is picked up the same way. Refused unless the
  * wrapper is the job's node (state "active"): an opted-out or fallback
  * install's plist does not run the bundle, and only the installer changes that.
@@ -186,7 +185,6 @@ export async function refreshWrapper(
     path: typeof built.path === "string" ? built.path : wrapperBundlePath(layout),
     rebuilt: built.rebuilt === true,
     nodeSource: typeof built.nodeSource === "string" ? built.nodeSource : null,
-    nodeSha256: typeof built.nodeSha256 === "string" ? built.nodeSha256 : null,
     restarted: false,
   };
   const restarted = await (

@@ -288,8 +288,7 @@ describe("mullion-host command line", () => {
     const answers: Record<string, string> = {
       check:
         '{"exists":true,"signatureValid":true,"plistPointsAtWrapper":true,"state":"active","nodeSource":"/n","currentNode":"/n","stale":true}',
-      build:
-        '{"path":"/h/Mullion Server.app","state":"active","rebuilt":true,"nodeSource":"/n","nodeSha256":"ab"}',
+      build: '{"path":"/h/Mullion Server.app","state":"active","rebuilt":true,"nodeSource":"/n"}',
     };
     fs.mkdirSync(path.join(home, "current", "scripts"));
     fs.writeFileSync(path.join(home, "current", "scripts", "macos-app-wrapper.sh"), "");
@@ -305,7 +304,9 @@ describe("mullion-host command line", () => {
     expect(
       await main(["wrapper", "refresh", "--home", home], mac.io, { platform: "darwin", wrapper }),
     ).toBe(0);
-    expect(mac.out()).toMatch(/Rebuilt .*Full Disk Access again[\s\S]*Restarted the job/);
+    expect(mac.out()).toMatch(
+      /Replaced the launcher .*Full Disk Access again[\s\S]*Restarted the job/,
+    );
     const json = io();
     expect(await main(argv, json.io, { platform: "darwin", wrapper })).toBe(0);
     expect(JSON.parse(json.out())).toMatchObject({ status: "ok", rebuilt: true, restarted: true });

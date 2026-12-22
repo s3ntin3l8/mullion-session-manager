@@ -1,3 +1,4 @@
+import { toolNodePath } from "../agent-exe.js";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import { claudeModelTier, claudeTaskModelAlias } from "./delegation.js";
@@ -166,7 +167,7 @@ function worktreeHookEntry(
  * decision). */
 export function buildClaudeHookSettings(
   forwarderPath: string,
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
   worktreeHookPath?: string,
   // A Task Master session's own worktrees never get what `.worktreeinclude`
   // lists (the dev secrets a `.env` carries): an unattended worker must not
@@ -408,7 +409,7 @@ export function buildClaudeMcpConfig(
   hookSocketPath: string,
   hookToken: string,
   controlSocketPath: string,
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
 ) {
@@ -469,7 +470,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   const settingsPath = claudeHooksSettingsPath(ctx.sessionsDir, ctx.sessionId);
   const settings = buildClaudeHookSettings(
     ctx.forwarderPath,
-    process.execPath,
+    toolNodePath(),
     ctx.worktreesInDotWt ? resolveWorktreeHookPath() : undefined,
     ctx.taskId === undefined,
   );
@@ -479,7 +480,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.hookSocketPath,
     ctx.hookToken,
     ctx.controlSocketPath,
-    process.execPath,
+    toolNodePath(),
     ctx.browserEnabled,
     mcpConfirmOn(ctx),
   );

@@ -1,0 +1,2 @@
+arm64=8d2e921e271623777d14211ae340fb0faaaabd16 # pragma: allowlist secret
+x86_64=e2291fe9345a176e06975c6c1e68a68c67abac29 # pragma: allowlist secret

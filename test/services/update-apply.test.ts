@@ -441,6 +441,34 @@ describe("spawnSelfUpdate", async () => {
     }
   });
 
+  it("hands the update job the stable node path, not this process's execPath", async () => {
+    // Under the Mullion Server launcher execPath is a versioned Cellar path that
+    // `brew upgrade node` removes before the update job would use it.
+    setPlatform("darwin");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-macos-node-"));
+    const stableNode = path.join(home, "node");
+    fs.writeFileSync(stableNode, "");
+    vi.stubEnv("MULLION_TOOL_NODE", stableNode);
+    try {
+      stubSelfUpdateScript(home);
+      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+        version: "9.9.9",
+        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+      });
+      expect(result.ok).toBe(true);
+      const plist = fs.readFileSync(
+        path.join(home, "logs", "com.mullion.update-9.9.9.plist"),
+        "utf8",
+      );
+      expect(plist).toContain(`<string>${stableNode}</string>`);
+      expect(plist).not.toContain(`<string>${process.execPath}</string>`);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("boots the update job's label out before bootstrapping it", async () => {
     // `launchctl bootstrap` refuses an ALREADY-LOADED label, and a failed
     // update leaves this job registered — so the most likely retry (the same
