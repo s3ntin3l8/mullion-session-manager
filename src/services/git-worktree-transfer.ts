@@ -1,20 +1,24 @@
 import { randomUUID } from "node:crypto";
 import {
-  appendFileSync,
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
 import { gitIdentityEnv } from "./git-env.js";
 import { GIT_FETCH_TIMEOUT_MS, runGitResult, type GitResult } from "./git-run.js";
-import { isSafeAbsolutePath } from "./safe-path.js";
+import { isSafeAbsolutePath, resolveWithin } from "./safe-path.js";
 
 // Worktree state transfer between hosts (issue #4009): exports a checkout or
 // worktree's current HEAD plus uncommitted tracked changes and untracked,
@@ -36,6 +40,10 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 const BUNDLE_HEAD_REF = "refs/mullion-transfer/head";
 const BUNDLE_SNAPSHOT_REF = "refs/mullion-transfer/snapshot";
 const ALLOWED_BUNDLE_REFS = new Set([BUNDLE_HEAD_REF, BUNDLE_SNAPSHOT_REF]);
+const BUNDLE_HEADER_V2 = Buffer.from("# v2 git bundle\n", "ascii");
+const BUNDLE_HEADER_V3 = Buffer.from("# v3 git bundle\n", "ascii");
+const WORKTREES_DIR_NAME = ".mullion-worktrees";
+const WORKTREES_EXCLUDE_PATTERN = `/${WORKTREES_DIR_NAME}/`;
 
 const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MAX_REF_COMPONENT_LENGTH = 200;
@@ -70,26 +78,39 @@ function stderrTail(stderr: string, maxChars = 400): string {
   return tail.length > maxChars ? tail.slice(tail.length - maxChars) : tail;
 }
 
-function ensureExcluded(cwd: string, baseDir: string): void {
-  const resolvedBase = path.resolve(baseDir);
-  if (resolvedBase !== cwd && !resolvedBase.startsWith(cwd + path.sep)) return;
-  const rel = path.relative(cwd, resolvedBase).split(path.sep).join("/");
-  if (!rel || rel.startsWith("..")) return;
+function hasGitBundleHeader(bundle: Buffer): boolean {
+  return (
+    bundle.subarray(0, BUNDLE_HEADER_V2.length).equals(BUNDLE_HEADER_V2) ||
+    bundle.subarray(0, BUNDLE_HEADER_V3.length).equals(BUNDLE_HEADER_V3)
+  );
+}
 
-  const excludePath = path.join(cwd, ".git", "info", "exclude");
-  const pattern = `/${rel}/`;
-  let existing: string;
+function ensureWorktreesExcluded(projectRoot: string): void {
+  let realRoot: string;
+  let realExcludePath: string;
   try {
-    existing = readFileSync(excludePath, "utf8");
+    realRoot = realpathSync(projectRoot);
+    const excludePath = resolveWithin(realRoot, ".git/info/exclude");
+    realExcludePath = realpathSync(excludePath);
   } catch {
     return;
   }
-  if (existing.split("\n").some((line) => line.trim() === pattern)) return;
+  if (realExcludePath !== realRoot && !realExcludePath.startsWith(realRoot + path.sep)) return;
+
+  let fd: number | undefined;
   try {
+    fd = openSync(
+      realExcludePath,
+      fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW,
+    );
+    const existing = readFileSync(fd, "utf8");
+    if (existing.split("\n").some((line) => line.trim() === WORKTREES_EXCLUDE_PATTERN)) return;
     const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    appendFileSync(excludePath, `${separator}${pattern}\n`);
+    writeSync(fd, `${separator}${WORKTREES_EXCLUDE_PATTERN}\n`, null, "utf8");
   } catch {
     // Best-effort only.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -335,18 +356,24 @@ export async function exportWorktreeState(cwd: string): Promise<ExportWorktreeSt
       };
     }
 
-    const sizeBytes = statSync(bundlePath).size;
-    if (sizeBytes > MAX_WORKTREE_BUNDLE_BYTES) {
-      return {
-        ok: false,
-        reason: "too-large",
-        error: bundleTooLargeError(sizeBytes, MAX_WORKTREE_BUNDLE_BYTES),
-        sizeBytes,
-        limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
-      };
+    const bundleFd = openSync(bundlePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    let sizeBytes: number;
+    let bundle: Buffer;
+    try {
+      sizeBytes = fstatSync(bundleFd).size;
+      if (sizeBytes > MAX_WORKTREE_BUNDLE_BYTES) {
+        return {
+          ok: false,
+          reason: "too-large",
+          error: bundleTooLargeError(sizeBytes, MAX_WORKTREE_BUNDLE_BYTES),
+          sizeBytes,
+          limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+        };
+      }
+      bundle = readFileSync(bundleFd);
+    } finally {
+      closeSync(bundleFd);
     }
-
-    const bundle = readFileSync(bundlePath);
     return { ok: true, bundle, headSha, branch, hasSnapshot, sizeBytes };
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
@@ -426,7 +453,7 @@ async function pickUniqueWorktreeTarget(
   for (let i = 1; i <= 50; i++) {
     const suffix = i === 1 ? "" : `-${i}`;
     const candidateBranch = `${baseBranch}${suffix}`;
-    const candidatePath = path.join(baseDir, `${baseSeed}${suffix}`);
+    const candidatePath = resolveWithin(baseDir, `${baseSeed}${suffix}`);
     if (
       !existsSync(candidatePath) &&
       !(await refExists(projectRoot, `refs/heads/${candidateBranch}`))
@@ -437,7 +464,7 @@ async function pickUniqueWorktreeTarget(
   const unique = randomUUID().slice(0, 8);
   return {
     branch: `${baseBranch}-${unique}`,
-    worktreePath: path.join(baseDir, `${baseSeed}-${unique}`),
+    worktreePath: resolveWithin(baseDir, `${baseSeed}-${unique}`),
   };
 }
 
@@ -511,8 +538,24 @@ export async function importWorktreeState(
 
     let snapshotRefToRestore: string | null = null;
     if (bundle.length > 0) {
+      if (!hasGitBundleHeader(bundle)) {
+        return {
+          ok: false,
+          reason: "invalid-bundle",
+          error: "Bundle does not have a valid git bundle header",
+        };
+      }
       const bundlePath = path.join(tmpDir, "state.bundle");
-      writeFileSync(bundlePath, bundle);
+      const bundleFd = openSync(
+        bundlePath,
+        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        writeFileSync(bundleFd, bundle);
+      } finally {
+        closeSync(bundleFd);
+      }
 
       const verifyRes = await runGit(projectRoot, ["bundle", "verify", bundlePath]);
       if (verifyRes.code !== 0) {
@@ -624,8 +667,8 @@ export async function importWorktreeState(
       };
     }
 
-    const baseDir = path.join(projectRoot, ".mullion-worktrees");
-    ensureExcluded(projectRoot, baseDir);
+    const baseDir = resolveWithin(projectRoot, WORKTREES_DIR_NAME);
+    ensureWorktreesExcluded(projectRoot);
 
     const seedSource = opts.seed || opts.branch || `transfer-${headSha.slice(0, 8)}`;
     const { branch: newBranch, worktreePath } = await pickUniqueWorktreeTarget(

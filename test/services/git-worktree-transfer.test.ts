@@ -308,6 +308,20 @@ describe("git-worktree-transfer", () => {
     expect(listTempImportRefs(target)).toEqual([]);
   });
 
+  it("refuses bundles without a valid git bundle header", async () => {
+    const { target } = repos;
+    const imported = await importWorktreeState({
+      cwd: target,
+      bundle: Buffer.from("not a git bundle\n"),
+      headSha: "a".repeat(40),
+      hasSnapshot: false,
+    });
+    expect(imported.ok).toBe(false);
+    if (imported.ok) return;
+    expect(imported.reason).toBe("invalid-bundle");
+    expect(imported.error).toMatch(/header/i);
+  });
+
   it("refuses bundles larger than MAX_WORKTREE_BUNDLE_BYTES with size, limit, and push guidance", async () => {
     const { target } = repos;
     const oversized = Buffer.alloc(MAX_WORKTREE_BUNDLE_BYTES + 1);
