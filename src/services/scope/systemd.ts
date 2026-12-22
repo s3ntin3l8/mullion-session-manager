@@ -33,24 +33,26 @@ const SYSTEMD_VERSION_TIMEOUT_MS = 2_000;
 
 let cachedSystemdMajorVersion: number | null | undefined;
 
-/** Parses the major version number from `systemctl --version` output. */
+/** Parses the major version number from `systemctl --user show --property=Version --value` output. */
 export function parseSystemdVersion(output: string): number | null {
-  const match = /^systemd\s+(\d+)\b/m.exec(output);
+  const match = /^\s*(\d+)/.exec(output);
   if (!match) return null;
   const parsed = Number.parseInt(match[1], 10);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
 /**
- * Probes the host's systemd major version once and caches it. Uses
- * `systemctl --version` rather than `systemd-run --version` so it never
- * invokes the scope supervisor binary or contacts the user D-Bus session.
- * Returns `null` on any failure/timeout (fail-safe: omit `OOMPolicy=continue`).
+ * Probes the running `systemd --user` manager's major version once and caches
+ * it. Uses `systemctl --user show --property=Version --value` rather than
+ * `systemctl --version` because the latter reports the binary on disk, which
+ * can be newer than a running user manager that hasn't been restarted after an
+ * upgrade. Returns `null` on any failure/timeout (fail-safe: omit
+ * `OOMPolicy=continue`).
  */
 export function getSystemdMajorVersion(): number | null {
   if (cachedSystemdMajorVersion !== undefined) return cachedSystemdMajorVersion;
   try {
-    const out = execFileSync("systemctl", ["--version"], {
+    const out = execFileSync("systemctl", ["--user", "show", "--property=Version", "--value"], {
       encoding: "utf8",
       timeout: SYSTEMD_VERSION_TIMEOUT_MS,
       stdio: ["ignore", "pipe", "ignore"],

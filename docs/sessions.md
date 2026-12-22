@@ -400,16 +400,17 @@ On Linux, session scopes apply three safeguards so a single out-of-memory kill
 Mullion server:
 
 - **`OOMPolicy=continue` (systemd ≥ 253).** The systemd scope backend probes
-  `systemctl --version` once per process and passes `-p OOMPolicy=continue` on
-  systemd 253 or newer (when `OOMPolicy=` was added to `systemd.scope`). On
-  older versions or when the version cannot be determined, the property is
-  omitted so the launch never fails.
-- **Raised `oom_score_adj`.** Before `exec`ing the login shell, the dtach
-  master wrapper reads the server's `/proc/self/oom_score_adj` and writes
-  `min(1000, server + 200)` to its own `/proc/self/oom_score_adj` (inherited by
-  the shell and all child processes). This prefers killing session processes
-  before the Mullion server, and is a silent no-op where `/proc/self/oom_score_adj`
-  is missing or read-only.
+  the running user manager via `systemctl --user show --property=Version --value`
+  once per process and passes `-p OOMPolicy=continue` on systemd 253 or newer
+  (when `OOMPolicy=` was added to `systemd.scope`). On older versions or when
+  the version cannot be determined, the property is omitted so the launch never
+  fails.
+- **Raised `oom_score_adj`.** The server reads its own `/proc/self/oom_score_adj`
+  when building the launch plan and the dtach master wrapper writes
+  `min(1000, server + 200)` to its own `/proc/self/oom_score_adj` before
+  `exec`ing the login shell (inherited by the shell and all child processes).
+  This prefers killing session processes before the Mullion server, and is a
+  silent no-op where `/proc/self/oom_score_adj` is missing or read-only.
 - **Optional `MemoryHigh`.** Setting `MULLION_SESSION_MEMORY_HIGH` (e.g. `4G`,
   `8192M`, or `75%`) adds `-p MemoryHigh=<value>` to session scopes. It is unset
   by default; see [`configuration.md`](configuration.md).

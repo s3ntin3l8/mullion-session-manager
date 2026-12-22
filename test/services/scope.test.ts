@@ -13,7 +13,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { spawn as spawnChildProcess } from "node:child_process";
+import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
+    execFileSync: vi.fn(actual.execFileSync),
     spawn: vi.fn((file: string, args: string[]) => {
       const ee = createMockChild();
       if (file === "systemd-run") {
@@ -126,8 +127,12 @@ vi.mock("../../src/services/cgroup-inventory.js", () => ({
 }));
 
 const { getScopeBackend } = await import("../../src/services/scope/index.js");
-const { SystemdScopeBackend, parseSystemdVersion, setSystemdMajorVersionForTests } =
-  await import("../../src/services/scope/systemd.js");
+const {
+  SystemdScopeBackend,
+  getSystemdMajorVersion,
+  parseSystemdVersion,
+  setSystemdMajorVersionForTests,
+} = await import("../../src/services/scope/systemd.js");
 const { isUsableCwd, spawnScopeProcess } = await import("../../src/services/scope/spawn.js");
 const { scopeUnitName, deriveInstanceId } = await import("../../src/services/session-process.js");
 const { listScopeProcesses } = await import("../../src/services/cgroup-inventory.js");
@@ -167,6 +172,7 @@ beforeEach(() => {
   setSystemdMajorVersionForTests(255);
   for (const key of Object.keys(showReplies)) delete showReplies[key];
   vi.mocked(spawnChildProcess).mockClear();
+  vi.mocked(execFileSync).mockReset();
   vi.mocked(listScopeProcesses).mockClear();
 });
 
@@ -263,10 +269,71 @@ describe("SystemdScopeBackend.start — argv shape", () => {
     expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
   });
 
-  it("parses systemd major version from systemctl --version output", () => {
-    expect(parseSystemdVersion("systemd 255 (255.4-1ubuntu8.19)\n+PAM +AUDIT\n")).toBe(255);
-    expect(parseSystemdVersion("systemd 249 (249.11-0ubuntu3.12)\n")).toBe(249);
-    expect(parseSystemdVersion("not systemd output")).toBeNull();
+  it("parses systemd major version from systemctl --user show output", () => {
+    expect(parseSystemdVersion("255.4-1ubuntu8.19\n")).toBe(255);
+    expect(parseSystemdVersion("249.11-0ubuntu3.12\n")).toBe(249);
+    expect(parseSystemdVersion("253\n")).toBe(253);
+    expect(parseSystemdVersion("not a version")).toBeNull();
+  });
+
+  it("probes the running user manager version and emits OOMPolicy=continue on >= 253", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("255.4-1ubuntu8.19\n");
+
+    await backend().start(spec());
+
+    expect(execFileSync).toHaveBeenCalledWith(
+      "systemctl",
+      ["--user", "show", "--property=Version", "--value"],
+      expect.objectContaining({ encoding: "utf8" }),
+    );
+    expect(systemdRunCalls[0]).toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe returns an older manager", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("252.6-1\n");
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBe(252);
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe throws", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw new Error("Failed to connect to bus");
+    });
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe times out", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockImplementation(() => {
+      const err = new Error("ETIMEDOUT") as NodeJS.ErrnoException;
+      err.code = "ETIMEDOUT";
+      throw err;
+    });
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe returns unparseable output", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("unexpected output\n");
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
   });
 
   it("renders the constraints as systemd cgroup properties", async () => {
