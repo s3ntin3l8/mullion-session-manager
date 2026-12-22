@@ -433,10 +433,6 @@ export const projectsRootsSchema = {
 // this host, proxied by the primary. The text bound is a character count (the
 // primary has already enforced MAX_PROMPT_BYTES in bytes, which is never
 // smaller); the route re-checks the bytes itself.
-export interface PromptBody {
-  text: string;
-  submit: boolean;
-}
 export const promptSchema = {
   params: SESSION_ID_PARAMS_SCHEMA,
   body: {
@@ -446,6 +442,7 @@ export const promptSchema = {
     properties: {
       text: { type: "string", minLength: 1, maxLength: 32_768 },
       submit: { type: "boolean" },
+      holdForHumanTyping: { type: "boolean" },
     },
   },
 } as const;

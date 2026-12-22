@@ -611,10 +611,14 @@ export function messageState(app: FastifyInstance): MessageState {
     },
     deliver: async (message): Promise<DeliverOutcome> => {
       const id = String(message.targetSessionId);
-      const text = frameMessage(message);
+      const input = {
+        text: frameMessage(message),
+        submit: true,
+        holdForHumanTyping: message.source === "human",
+      };
       const hostId = childHostId(app, id);
       if (hostId !== LOCAL_HOST_ID) {
-        const outcome = await resolveBackend(app, hostId).prompt(id, { text, submit: true });
+        const outcome = await resolveBackend(app, hostId).prompt(id, input);
         return outcome.ok
           ? { ok: true }
           : {
@@ -638,15 +642,9 @@ export function messageState(app: FastifyInstance): MessageState {
       let typedBeforeRefusal = false;
       let autoResumeCancelled = false;
       const delivery = await deliverPrompt(app, id, {
-        text,
-        submit: true,
+        ...input,
         notRunning: NOT_LOCAL_MESSAGE,
         check: async (stage) => {
-          // The human may have started typing since the queue's own check; nothing is
-          // typed yet at this stage, so it is a plain retry.
-          if (stage === "before" && message.source === "human" && humanTypedRecently(app, id)) {
-            return { status: 409, error: "agent_busy: the human is typing in this terminal" };
-          }
           // A rate-limit auto-resume (#3985) must also abort if the human typed or the
           // setting was turned off between the queue check and typing/Enter.
           if (cancelAutoResumeIfStale(app, queue, message)) {

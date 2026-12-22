@@ -17,6 +17,7 @@ import {
   TYPED_NOT_SUBMITTED_PREFIX,
   resolveWaitStartOffset,
 } from "../services/session-prompt.js";
+import type { PromptInput } from "../services/session-prompt.js";
 import { deriveSessionStatus, defaultDeriveStatusInfo } from "../services/session-status.js";
 import { deliverInterrupt } from "../services/session-interrupt.js";
 import {
@@ -40,7 +41,6 @@ import {
   terminateSchema,
   promptSchema,
   waitOutputSchema,
-  type PromptBody,
   type WaitOutputBody,
   reviewGateSchema,
   promoteDecisionSchema,
@@ -673,13 +673,12 @@ export function registerSessionRoutes(app: FastifyInstance): void {
   // primary should surface — because RemoteHostClient.request() discards the
   // body of a 5xx, and the real answer ("not running", "no prompt framing
   // for that agent", "backpressure") must survive the hop.
-  app.post<{ Params: { id: string }; Body: PromptBody }>(
+  app.post<{ Params: { id: string }; Body: PromptInput }>(
     "/internal/sessions/:id/prompt",
     { ...INTERNAL_RATE_LIMIT, schema: promptSchema },
     async (request, reply) => {
       const delivery = await deliverPrompt(app, request.params.id, {
-        text: request.body.text,
-        submit: request.body.submit,
+        ...request.body,
         notRunning: "the session is not running on its host",
         // A second gate on THIS host: a dialog may have appeared since the primary read
         // the status, so a prompt must not answer it (before typing, and before Enter).
