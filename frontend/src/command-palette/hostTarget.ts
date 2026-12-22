@@ -32,7 +32,7 @@ function unavailableState(host: Host | undefined): string | null {
  * Issue #2241 — why the project's platform flag rules a host out, or null. A
  * host that has not reported a platform is left selectable: the server decides.
  */
-function platformFlagViolation(
+export function platformFlagViolation(
   host: Host | undefined,
   constraints: PlacementConstraints | undefined,
 ): string | null {
@@ -50,7 +50,7 @@ function platformFlagViolation(
  * (null/absent) is left selectable, the server decides. Unlike the platform
  * flag, this applies to a pinned project's explicit target too.
  */
-function capabilityFlagViolation(
+export function capabilityFlagViolation(
   host: Host | undefined,
   constraints: PlacementConstraints | undefined,
 ): string | null {

@@ -58,6 +58,9 @@ export interface HandoffSessionOptions {
   command: string;
   mode: "side" | "continue";
   note?: string;
+  // `continue` only: move the work into a new worktree on this host. Omitted
+  // for the session's own host, which shares its directory instead.
+  targetHostId?: string;
 }
 
 export const sessionsApi = {

@@ -55,6 +55,8 @@ describe("session handoff from the pane menu", () => {
     useDashboardStore.setState({
       sessions: [source],
       projects: [project],
+      // The dialog refreshes hosts on open; tests seed the list they need.
+      refreshHosts: vi.fn().mockResolvedValue(undefined),
       settings: { ...useDashboardStore.getInitialState().settings, layoutMode: "desktop" },
     });
     addPanel.mockReset();
