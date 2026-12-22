@@ -8,7 +8,6 @@ import {
   buildCodexMcpFlags,
   codexAdapter,
 } from "../../../src/services/hook-adapters/codex.js";
-import { openCodeAdapter } from "../../../src/services/hook-adapters/opencode.js";
 import type { McpServerEntry } from "../../../src/shared/types.js";
 
 const ctx = (mcpServers?: Record<string, McpServerEntry>): HookAdapterContext => ({
@@ -174,13 +173,5 @@ describe("codex extra MCP servers", () => {
     process.env.MCP_TEST_TOKEN = "x";
     const cmd = codexAdapter.prepareLaunch(ctx(SERVERS)).commandTransform!("codex && echo hi");
     expect(cmd).not.toContain("mcp_servers");
-  });
-});
-
-describe("adapters that do not take extra servers", () => {
-  it("opencode ignores ctx.mcpServers", () => {
-    const a = openCodeAdapter.prepareLaunch(ctx(SERVERS));
-    const b = openCodeAdapter.prepareLaunch(ctx());
-    expect(JSON.stringify(a.envAdditions)).toBe(JSON.stringify(b.envAdditions));
   });
 });

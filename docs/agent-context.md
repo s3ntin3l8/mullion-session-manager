@@ -686,14 +686,16 @@ own text default of ""):
   switch of its own.
 
 Separately from these four, the **extra MCP servers** a user configures once for
-Claude Code and Codex (`mcpServers`, managed in **Settings → MCP servers** or
-via the settings API; see
-[`configuration.md`](configuration.md#extra-mcp-servers-for-claude-code-and-codex))
+agent CLI (`mcpServers`, managed in **Settings → MCP servers** or via the settings
+API, passed to Claude Code, Codex, opencode, agy and mcode; see
+[`configuration.md`](configuration.md#extra-mcp-servers-for-every-agent-cli))
 are added next to the `mullion` server at launch. Changes apply to newly
 started sessions, local commands run on the session's host (the remote agent
 host for remote-hosted sessions), and `${VAR}` references are preferred over
-literal secrets in `env` and `headers`. They are not agent context a session
-can change: the settings API at full scope is the only writer.
+literal secrets in `env` and `headers`. Where a CLI keeps them in a file you
+also edit (agy's `mcp_config.json`), only entries Mullion added are updated or
+removed, and a same-named entry of yours wins. They are not agent context a
+session can change: the settings API at full scope is the only writer.
 
 See `docs/configuration.md` for every `@fastify/env`-validated setting —
 these four are DB-backed runtime Settings, not environment variables, so

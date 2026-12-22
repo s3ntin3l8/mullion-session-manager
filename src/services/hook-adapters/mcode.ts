@@ -82,6 +82,8 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
+import { carriesValues, mcodeExtraServers, readMcpServerNames } from "./extra-mcp-servers.js";
 import type { HookAdapterContext, HookLaunchPlan } from "./types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
 import {
@@ -90,6 +92,7 @@ import {
   buildModelFlag,
   resolveHooksDir,
   resolveMcpServerPath,
+  resolveExtraMcpServers,
   parseLastDottedVersion,
 } from "./shared.js";
 import { runLoginShell } from "../login-shell.js";
@@ -697,10 +700,15 @@ function writeFileAtomic(targetPath: string, contents: string, mode: number): vo
 export function buildMcodeMcpConfig(
   mcpServerPath: string = resolveMcpServerPath(),
   execPath: string = toolNodePath(),
+  extraServers: Record<string, unknown> = {},
 ): string {
   return JSON.stringify(
     {
       mcpServers: {
+        // The user's shared servers (AppSettings.mcpServers). Unlike the
+        // `mullion` entry they may carry env/header values, which is why the
+        // file is written 0600 when they do (installMcodePluginDir).
+        ...extraServers,
         mullion: {
           type: "stdio",
           command: execPath,
@@ -730,6 +738,8 @@ interface McodePluginSpec {
    * server. Only ONE plugin may declare it — mcode would otherwise start
    * Mullion's MCP server twice, once per plugin. */
   mcpConfig: string | null;
+  /** The `.mcp.json` carries resolved env/header values: write it 0600. */
+  mcpConfigPrivate?: boolean;
 }
 
 /** The manifest directories mcode recognises, in its own detection priority
@@ -741,7 +751,7 @@ const MCODE_MANIFEST_DIRS = [".minimax-plugin", ".claude-plugin", ".codex-plugin
 /** The two plugin directories Mullion installs (issue #1814): the
  * Claude-format one carrying every event except `PermissionRequest`, and the
  * CODEX-format one carrying `PermissionRequest` alone. */
-function mcodePluginSpecs(): McodePluginSpec[] {
+function mcodePluginSpecs(extraServers: Record<string, unknown> = {}): McodePluginSpec[] {
   const shimPath = resolveMcodeShimPath();
   return [
     {
@@ -752,7 +762,7 @@ function mcodePluginSpecs(): McodePluginSpec[] {
       // The MCP server is declared by the CLAUDE-format plugin only: both
       // plugins are loaded by every mcode, and two declarations would start
       // Mullion's MCP server twice.
-      mcpConfig: buildMcodeMcpConfig(),
+      mcpConfig: buildMcodeMcpConfig(undefined, undefined, extraServers),
     },
     {
       dir: resolveMcodePermissionPluginDir(),
@@ -841,7 +851,11 @@ function installMcodePluginDir(spec: McodePluginSpec): void {
     // The plugin's MCP server declaration (issue #1783). It carries NO
     // secret — the credentials ride the mcode process's own environment,
     // and mcode hands that down to the MCP server it starts.
-    writeFileAtomic(path.join(spec.dir, ".mcp.json"), spec.mcpConfig, 0o644);
+    writeFileAtomic(
+      path.join(spec.dir, ".mcp.json"),
+      spec.mcpConfig,
+      spec.mcpConfigPrivate ? 0o600 : 0o644,
+    );
   } else {
     // A leftover `.mcp.json` in a directory that no longer declares the
     // server would start Mullion's MCP server a SECOND time — the exact
@@ -874,7 +888,7 @@ function installMcodePluginDir(spec: McodePluginSpec): void {
  * refusal to install one (an unmarked user directory of that name) leaves the
  * other one installed.
  */
-export function installMcodePlugin(): void {
+export function installMcodePlugin(extraServers: readonly ResolvedMcpServer[] = []): void {
   const shimPath = resolveMcodeShimPath();
   const shimSource = resolveMcodeShimSourcePath();
 
@@ -906,7 +920,16 @@ export function installMcodePlugin(): void {
     writeFileAtomic(shimPath, readFileSync(shimSource, "utf8"), 0o755);
   }
 
-  for (const spec of mcodePluginSpecs()) {
+  const extra = mcodeExtraServers(
+    extraServers,
+    (message) => console.warn(`[mcp-servers] ${message}`),
+    readMcpServerNames(path.join(resolveMcodeDataDir(), "mcp.json")),
+  );
+  const specs = mcodePluginSpecs(extra);
+  if (specs[0] && carriesValues(extraServers.filter((server) => server.name in extra))) {
+    specs[0].mcpConfigPrivate = true;
+  }
+  for (const spec of specs) {
     installMcodePluginDir(spec);
   }
 }
@@ -1036,7 +1059,7 @@ export const mcodeAdapter = {
     // pure enhancement), so it is caught and the launch continues without
     // hooks — the same defensive posture applyHookAdapters itself takes.
     try {
-      installMcodePlugin();
+      installMcodePlugin(resolveExtraMcpServers(ctx));
     } catch (err) {
       // Logged rather than swallowed silently: the session still starts, but
       // it will have no hook events.

@@ -2,9 +2,15 @@ import { toolNodePath } from "../agent-exe.js";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  agyExtraServers,
+  managedRecordPath,
+  reconcileManagedServers,
+} from "./extra-mcp-servers.js";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import {
   resolveMcpServerPath,
+  resolveExtraMcpServers,
   shellQuote,
   buildModelFlag,
   standardPromptFraming,
@@ -346,10 +352,21 @@ function mergeAgyMcpConfig(
   const existingServers = existing.mcpServers ? { ...existing.mcpServers } : {};
   delete existingServers.mullion;
 
+  // The user's shared servers (AppSettings.mcpServers): only entries Mullion
+  // added are ever updated or removed — see reconcileManagedServers. Runs on
+  // every launch, with an empty list too, so a server deleted from the setting
+  // leaves the file.
+  const withExtras = reconcileManagedServers(
+    existingServers,
+    agyExtraServers(resolveExtraMcpServers(ctx)),
+    managedRecordPath(mcpConfigPath),
+    (message) => console.warn(`[mcp-servers] session ${ctx.sessionId}: ${message}`),
+  );
+
   const merged: AgyMcpConfigFile = {
     ...existing,
     mcpServers: {
-      ...existingServers,
+      ...withExtras,
       mullion: {
         type: "stdio",
         command: execPath,

@@ -1,4 +1,5 @@
 import { toolNodePath } from "../agent-exe.js";
+import { openCodeExtraServers, openCodeUserServerNames } from "./extra-mcp-servers.js";
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -7,6 +8,7 @@ import {
   shellQuote,
   standardPromptFraming,
   mcpConfirmOn,
+  resolveExtraMcpServers,
   parseLastDottedVersion,
 } from "./shared.js";
 import {
@@ -220,8 +222,12 @@ export function buildOpenCodeMcpConfig(
   execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
+  extraServers: Record<string, unknown> = {},
 ) {
   return {
+    // The user's shared servers (AppSettings.mcpServers) first, so `mullion` wins
+    // any clash; the name is reserved anyway.
+    ...extraServers,
     mullion: {
       type: "local",
       command: [execPath, mcpServerPath],
@@ -388,6 +394,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   // mergeAgyMcpConfig — the tools it exposes are core Mullion functionality,
   // not an optional nudge). Emitted in 1.x's `mcp.<name>` shape, which v2
   // still reads and migrates to `mcp.servers.<name>` (verified).
+  const userNames = ctx.mcpServers ? openCodeUserServerNames(ctx.cwd) : new Set<string>();
   const mcpConfig = buildOpenCodeMcpConfig(
     resolveMcpServerPath(),
     ctx.hookSocketPath,
@@ -396,6 +403,17 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     toolNodePath(),
     ctx.browserEnabled,
     mcpConfirmOn(ctx),
+    openCodeExtraServers(
+      resolveExtraMcpServers(ctx).filter((server) => {
+        const theirs = userNames.has(server.name);
+        if (theirs) {
+          console.warn(
+            `[mcp-servers] session ${ctx.sessionId}: skipping extra MCP server "${server.name}": your own opencode config defines that name`,
+          );
+        }
+        return !theirs;
+      }),
+    ),
   );
 
   const configContent: Record<string, unknown> = { mcp: mcpConfig, plugins: [pluginDir] };

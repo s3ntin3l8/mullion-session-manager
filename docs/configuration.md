@@ -141,13 +141,13 @@ Events that happen while the server is down are not replayed.
   session makes progress, receives human input, or exits. Stops after 3 consecutive
   automatic continues with no completed turn.
 
-### Extra MCP servers for Claude Code and Codex
+### Extra MCP servers for every agent CLI
 
 `mcpServers` in the settings blob (managed in **Settings → MCP servers** — add,
 edit, rename, enable, disable, and delete — or via `PATCH /api/settings`) names
-MCP servers to add to every **Claude Code** and **Codex** session, beside
-Mullion's own `mullion` server, so a server is configured once instead of once
-per CLI. opencode, agy and mcode ignore it.
+MCP servers to add to every **Claude Code**, **Codex**, **opencode**, **agy**
+and **mcode** session, beside Mullion's own `mullion` server, so a server is
+configured once instead of once per CLI.
 
 ```json
 {
@@ -186,6 +186,23 @@ per CLI. opencode, agy and mcode ignore it.
   arguments, readable by other users of the host, so a secret
   there is exposed to them, which Claude Code's 0600 file is not. Your own `~/.claude.json`,
   `.mcp.json` and `~/.codex/config.toml` are never edited.
+- opencode gets them in the session's `OPENCODE_CONFIG_CONTENT` (`mcp.<name>`,
+  `local` or `remote`). A name your own `opencode.json` (global, or the
+  project's) already defines is skipped with a warning, because that variable
+  would otherwise shadow yours.
+- agy gets them in its own `~/.gemini/config/mcp_config.json` (a stdio entry,
+  or `serverUrl` + `headers` for a URL), a file you also edit. Mullion records a
+  hash of each entry it writes in `mcp_config.json.mullion-managed` and only
+  updates or removes an entry that still matches it: an entry you added, or
+  edited after Mullion wrote it, is never touched, and a same-named entry of
+  yours wins (with a warning). A server deleted or disabled in the setting is
+  removed at the next agy launch. Resolved `env`/`headers` values sit in that
+  file, as they do for any entry you add by hand.
+- mcode gets them in the `.mcp.json` of Mullion's own plugin directory (`stdio`
+  or `http`), written 0600 when a server carries `env`/`headers`. A name your
+  own `<dataDir>/mcp.json` defines is skipped with a warning, as is a server
+  with a value containing `${CLAUDE_PLUGIN_ROOT}`, which mcode would expand.
+  Your own `~/.minimax` config is not edited.
 - Codex servers are skipped, like Mullion's own, when the launch command is a
   chain or pipe (`codex && …`).
 - Only the full-scope settings API changes this: no session-scoped token, hook
