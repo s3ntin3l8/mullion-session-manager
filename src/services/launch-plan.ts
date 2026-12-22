@@ -47,6 +47,7 @@ import {
   computeTaskMasterCpuQuota,
   getHostCpuQuota,
   getHostMemoryHigh,
+  isValidMemoryHigh,
 } from "./host-resources.js";
 import { sessionShell } from "./session-shell.js";
 import { isPipePath } from "../cli/ipc-path.mjs";
@@ -81,10 +82,13 @@ export function computeSessionOomScoreAdj(serverScore: number | null): number | 
  * Reads the current process's `/proc/self/oom_score_adj` on Linux.
  * Returns `null` on non-Linux hosts or when procfs is unreadable.
  */
-export function readServerOomScoreAdj(): number | null {
-  if (process.platform !== "linux") return null;
+export function readServerOomScoreAdj(
+  readFile: (filePath: string, encoding: "utf8") => string = readFileSync,
+  platform: NodeJS.Platform = process.platform,
+): number | null {
+  if (platform !== "linux") return null;
   try {
-    const raw = readFileSync("/proc/self/oom_score_adj", "utf8").trim();
+    const raw = readFile("/proc/self/oom_score_adj", "utf8").trim();
     if (!/^-?\d+$/.test(raw)) return null;
     return Number.parseInt(raw, 10);
   } catch {
@@ -659,8 +663,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
       : undefined;
 
   const rawMemoryHigh = getHostMemoryHigh();
-  const memoryHigh =
-    rawMemoryHigh && /^[1-9]\d*(?:[KMGT]|%)?$/.test(rawMemoryHigh) ? rawMemoryHigh : undefined;
+  const memoryHigh = rawMemoryHigh && isValidMemoryHigh(rawMemoryHigh) ? rawMemoryHigh : undefined;
 
   // Issue #1715 — platform-neutral constraint NUMBERS; the backend renders
   // them into whatever its platform offers (the systemd backend turns these

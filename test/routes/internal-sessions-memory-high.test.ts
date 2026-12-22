@@ -28,6 +28,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
 const { buildApp } = await import("../../src/app.js");
 const { setDotenvPathForTests } = await import("../../src/plugins/env.js");
+const { setSystemdMajorVersionForTests } = await import("../../src/services/scope/systemd.js");
 const { spawn: childProcessSpawn } = await import("node:child_process");
 
 const { fakePtyChildren } = ptyHarness;
@@ -39,9 +40,11 @@ describe("MULLION_SESSION_MEMORY_HIGH reaches a manual session's scope", () => {
   beforeAll(() => {
     env.setup();
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-memory-high-"));
+    setSystemdMajorVersionForTests(255);
   });
 
   afterAll(() => {
+    setSystemdMajorVersionForTests(undefined);
     env.teardown();
     fs.rmSync(dir, { recursive: true, force: true });
   });

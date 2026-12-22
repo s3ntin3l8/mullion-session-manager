@@ -72,8 +72,12 @@ vi.mock("../../src/services/hook-adapters/index.js", () => ({
   resolveForwarderPath: () => mockResolveForwarderPath(),
 }));
 
-const { buildLaunchPlan, buildDtachWrapperScript, computeSessionOomScoreAdj } =
-  await import("../../src/services/launch-plan.js");
+const {
+  buildLaunchPlan,
+  buildDtachWrapperScript,
+  computeSessionOomScoreAdj,
+  readServerOomScoreAdj,
+} = await import("../../src/services/launch-plan.js");
 const { SERVER_ENV_KEYS } = await import("../../src/services/session-env.js");
 const { setSessionGithubAuth, clearSessionGithubAuthForTests } =
   await import("../../src/services/session-github-token.js");
@@ -945,7 +949,7 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
   });
 
   it("ignores invalid MemoryHigh formats and does not read from process.env", () => {
-    for (const invalid of ["0", "0G", "4GB", "invalid", " 4G ", "-4G"]) {
+    for (const invalid of ["0", "0G", "4", "4GB", "invalid", " 4G ", "-4G"]) {
       setHostMemoryHigh(invalid);
       try {
         expect(buildLaunchPlan(baseSession()).constraints?.memoryHigh).toBeUndefined();
@@ -983,6 +987,40 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
     );
     expect(script).toContain('exec "$@"');
   });
+
+  it("parses /proc/self/oom_score_adj and falls back to null on non-Linux or errors", () => {
+    expect(readServerOomScoreAdj(() => "250\n", "linux")).toBe(250);
+    expect(readServerOomScoreAdj(() => "-500\n", "linux")).toBe(-500);
+    expect(readServerOomScoreAdj(() => "invalid\n", "linux")).toBeNull();
+    expect(
+      readServerOomScoreAdj(() => {
+        throw new Error("ENOENT");
+      }, "linux"),
+    ).toBeNull();
+    expect(readServerOomScoreAdj(() => "250\n", "darwin")).toBeNull();
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "wires the raised oom_score_adj into the dtach wrapper script in buildLaunchPlan().argv",
+    () => {
+      const expected = computeSessionOomScoreAdj(readServerOomScoreAdj());
+      const plan = buildLaunchPlan(baseSession());
+      expect(plan.argv.slice(0, 6)).toEqual([
+        "dtach",
+        "-n",
+        "/tmp/sessions/42.sock",
+        "/bin/sh",
+        "-c",
+        expect.any(String),
+      ]);
+      const script = plan.argv[5];
+      if (expected === null) {
+        expect(script).not.toContain("oom_score_adj");
+      } else {
+        expect(script).toContain(`echo ${expected} > /proc/self/oom_score_adj`);
+      }
+    },
+  );
 });
 
 describe("buildLaunchPlan — shell integration (real applyShellIntegrationEnv, zsh branch)", () => {

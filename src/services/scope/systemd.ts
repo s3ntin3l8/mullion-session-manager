@@ -232,7 +232,7 @@ export class SystemdScopeBackend implements ScopeBackend {
 
 /**
  * Renders platform-neutral constraints into systemd's cgroup v2 property
- * syntax — `-p CPUWeight=100 -p IOWeight=100 [-p CPUQuota=300%]`.
+ * syntax — `-p CPUWeight=100 -p IOWeight=100 [-p CPUQuota=300%] [-p MemoryHigh=4G]`.
  *
  * Only the constraints that were actually specified are emitted, so a
  * constraint a platform cannot honor is simply absent rather than rendered

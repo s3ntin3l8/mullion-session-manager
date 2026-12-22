@@ -24,10 +24,12 @@ export type ScopeLiveness = "alive" | "dead" | "unknown";
  * Expressed in platform-neutral terms; each backend maps them onto whatever
  * its platform actually offers and IGNORES the ones it cannot honor. The
  * systemd backend maps them onto cgroup v2 properties (CPUWeight=, IOWeight=,
- * CPUQuota=); a backend with no cgroup equivalent simply drops them. That is
- * why these are optional NUMBERS here rather than pre-rendered property
- * strings — a pre-rendered "CPUQuota=300%" would be systemd syntax leaking
- * into a platform-neutral type.
+ * CPUQuota=, MemoryHigh=); a backend with no cgroup equivalent simply drops
+ * them. The numeric fields are optional NUMBERS here rather than pre-rendered
+ * property strings so systemd syntax does not leak into a platform-neutral
+ * type. `memoryHigh` is the deliberate exception: it carries a compact
+ * size-or-percent string (e.g. `"4G"`, `"75%"`) without the `MemoryHigh=`
+ * prefix, so both absolute sizes and percentages pass through cleanly.
  */
 export interface ScopeConstraints {
   /** Relative CPU weight — systemd's `CPUWeight=`. */
