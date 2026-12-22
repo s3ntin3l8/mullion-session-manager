@@ -98,7 +98,7 @@ describe("McpServersSection", () => {
         },
       }),
     );
-    expect(screen.getByText(/https:\/\/example\.com\/mcp/)).toBeInTheDocument();
+    expect(screen.getByText("https://example.com/mcp · 1 header")).toBeInTheDocument();
   });
 
   it("toggles enabled state and deletes with confirmation", async () => {
