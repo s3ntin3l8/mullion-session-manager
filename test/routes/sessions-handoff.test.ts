@@ -108,6 +108,7 @@ describe("buildHandoffSeed", () => {
       entries: [entry(1, "user", "hi", true)],
     });
     expect(omitted).toBe(true);
+    expect(seed).toContain("Some messages from this conversation were omitted or truncated.");
     expect(seed).toContain("get_session_transcript");
     expect(seed).toContain("mullion session transcript 9");
   });
@@ -197,6 +198,37 @@ describe("readHandoffTranscript", () => {
     expect(res.entries[0]?.text).toContain("VERY_FIRST_USER");
     expect(res.entries[res.entries.length - 1]?.text).toContain(`PAGE_${totalPages - 1}`);
     expect(res.entries.some((e) => e.text.includes("PAGE_1 "))).toBe(false);
+  });
+
+  it("stops early and marks truncatedFromRead when byte or time limits are reached", async () => {
+    const getTranscript = vi
+      .fn()
+      .mockImplementation(async (_id: string, opts: { afterSeq: number }) => ({
+        ok: true,
+        entries: [entry(opts.afterSeq + 1, "tool", "t".repeat(1024))],
+        nextSeq: opts.afterSeq + 1,
+        more: true,
+        file: "capped",
+      }));
+    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
+      getTranscript,
+    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+
+    const fakeApp = { log: { warn: vi.fn() } } as unknown as App;
+    const byBytes = await readHandoffTranscript(fakeApp, "local", 99, { maxBytes: 1024 });
+    expect(byBytes.ok).toBe(true);
+    if (byBytes.ok) {
+      expect(byBytes.truncatedFromRead).toBe(true);
+      expect(getTranscript).toHaveBeenCalledTimes(1);
+    }
+
+    getTranscript.mockClear();
+    const byTime = await readHandoffTranscript(fakeApp, "local", 99, { maxDurationMs: 0 });
+    expect(byTime.ok).toBe(true);
+    if (byTime.ok) {
+      expect(byTime.truncatedFromRead).toBe(true);
+      expect(getTranscript).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

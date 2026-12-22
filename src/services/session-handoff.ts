@@ -17,6 +17,16 @@ export const MAX_HANDOFF_NOTE_BYTES = 4 * 1024;
 const MAX_RECENT_BUFFER_BYTES = MAX_HANDOFF_SEED_BYTES * 2;
 /** Safety cap on transcript pages read for a single handoff. */
 const MAX_HANDOFF_PAGES = 500;
+/** Safety cap on total transcript payload bytes read across pages for a single handoff. */
+const MAX_HANDOFF_READ_BYTES = 16 * 1024 * 1024;
+/** Safety cap on wall-clock time spent paging through a source transcript. */
+const MAX_HANDOFF_READ_MS = 10_000;
+
+export interface HandoffReadLimits {
+  maxPages?: number;
+  maxBytes?: number;
+  maxDurationMs?: number;
+}
 
 const byteLength = (text: string): number => Buffer.byteLength(text, "utf8");
 
@@ -61,12 +71,17 @@ export async function readHandoffTranscript(
   app: FastifyInstance,
   hostId: string,
   sessionId: number,
+  limits?: HandoffReadLimits,
 ): Promise<HandoffTranscriptRead | HandoffTranscriptError> {
+  const maxPages = limits?.maxPages ?? MAX_HANDOFF_PAGES;
+  const maxBytes = limits?.maxBytes ?? MAX_HANDOFF_READ_BYTES;
+  const deadline = Date.now() + (limits?.maxDurationMs ?? MAX_HANDOFF_READ_MS);
   const backend = resolveBackend(app, hostId);
   let afterSeq = 0;
   let expectedFile: string | null = null;
   let restarted = false;
   let pages = 0;
+  let readBytes = 0;
   let firstUser: TranscriptEntry | null = null;
   let recent: TranscriptEntry[] = [];
   let recentBytes = 0;
@@ -99,11 +114,11 @@ export async function readHandoffTranscript(
       expectedFile = result.file;
     } else if (result.file !== expectedFile) {
       // The agent rotated to a new transcript file mid-read; restart once.
+      // Keep `pages`, `readBytes` and `deadline` cumulative so total work stays bounded.
       if (!restarted) {
         restarted = true;
         expectedFile = result.file;
         afterSeq = 0;
-        pages = 0;
         firstUser = null;
         recent = [];
         recentBytes = 0;
@@ -114,6 +129,7 @@ export async function readHandoffTranscript(
     }
 
     for (const entry of result.entries) {
+      readBytes += byteLength(entry.text);
       if (entry.role !== "user" && entry.role !== "assistant") continue;
       if (firstUser === null && entry.role === "user") {
         firstUser = entry;
@@ -131,7 +147,12 @@ export async function readHandoffTranscript(
     if (!result.more) {
       return finalize(false);
     }
-    if (pages >= MAX_HANDOFF_PAGES || result.nextSeq <= afterSeq) {
+    if (
+      pages >= maxPages ||
+      readBytes >= maxBytes ||
+      Date.now() >= deadline ||
+      result.nextSeq <= afterSeq
+    ) {
       return finalize(true);
     }
     afterSeq = result.nextSeq;
@@ -160,7 +181,7 @@ function fitEntry(
 
 function omissionNotice(sourceSessionId: number): string {
   return (
-    `Some earlier messages or text were omitted or truncated to fit within 32 KiB. ` +
+    `Some messages from this conversation were omitted or truncated. ` +
     `To read the full conversation, call get_session_transcript with sessionId ${sourceSessionId} ` +
     `(or run: mullion session transcript ${sourceSessionId}).`
   );
