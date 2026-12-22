@@ -144,26 +144,15 @@ export function TaskCard({
   // flag has to clear on a timeout, not synchronously in onDragEnd, or it'd
   // already be false by the time the click lands.
   const suppressClickRef = useRef(false);
-  const dragLiveRef = useRef(false);
 
   const onDragStart = (e: DragEvent<HTMLDivElement>) => {
     e.dataTransfer.setData(TASK_DRAG_MIME, String(task.id));
     e.dataTransfer.effectAllowed = "move";
     suppressClickRef.current = true;
-    // Lifting the drag state re-renders the board in this very event, and that
-    // re-render reflows it (an empty column's rail opens into a drop body).
-    // Browsers cancel a native drag whose source is reflowed inside `dragstart`
-    // (the drag ends at once, no `dragover` ever fires), so the state is lifted
-    // on the next tick, once the browser has committed to the drag. A drag that
-    // already ended by then must not leave the board in "dragging".
-    dragLiveRef.current = true;
-    setTimeout(() => {
-      if (dragLiveRef.current) onDragBegin();
-    }, 0);
+    onDragBegin();
   };
 
   const handleDragEnd = () => {
-    dragLiveRef.current = false;
     onDragFinish();
     setTimeout(() => {
       suppressClickRef.current = false;

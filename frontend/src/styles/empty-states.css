@@ -961,6 +961,14 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The board top-aligns its columns, so a body is only as tall as its cards: an
+   empty column's body was a ~35px "No tasks" box, and a drop released in the blank
+   space under the cards (or the rest of an empty column) landed on no handler and
+   did nothing. While a card that can land here is dragged, the body claims real
+   room, so the drop target is the column and not a thin strip of it. */
+.kanban-column-body-accepting {
+  min-height: min(50vh, 24rem);
+}
 .kanban-column-empty {
   font-size: 0.71875rem;
   color: var(--dim);

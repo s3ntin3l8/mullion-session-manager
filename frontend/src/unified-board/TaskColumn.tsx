@@ -227,7 +227,7 @@ export function TaskColumn({
     >
       {!headless && header}
       <div
-        className={`kanban-column-body${dropTarget ? " kanban-card-drop-target" : ""}`}
+        className={`kanban-column-body${acceptsDrop ? " kanban-column-body-accepting" : ""}${dropTarget ? " kanban-card-drop-target" : ""}`}
         onDragOver={(e) => {
           if (!acceptsDrag(e)) return;
           e.preventDefault();
