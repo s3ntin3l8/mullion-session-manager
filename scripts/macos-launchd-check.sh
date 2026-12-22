@@ -27,8 +27,8 @@
 #      one is named with --home (or MULLION_HOME): through
 #      `scripts/macos-app-wrapper.sh check --json`, the wrapper exists, its
 #      signature verifies and the job's plist runs it (FAIL otherwise, unless
-#      the install opted out or fell back to plain node), and a wrapper built
-#      from a node that has since changed is a WARN.
+#      the install opted out or fell back to plain node), and a launcher that is
+#      not the one this release ships (its cdhash differs) is a WARN.
 #
 # Usage: macos-launchd-check.sh [--home <install root>] [--wrapper-only]
 #   --wrapper-only runs section 7 alone: it needs no launchctl, plutil or
@@ -121,7 +121,7 @@ wrapper_report() {
     skip "the install's wrapper state is '${state:-unknown}': the job runs node directly, so the wrapper checks do not apply"
   fi
   case "$out" in
-    *'"stale":true'*) warn "node changed since the wrapper was built — run scripts/macos-app-wrapper.sh build, restart the job, and grant Full Disk Access again" ;;
+    *'"stale":true'*) warn "the wrapper's launcher is outdated — run scripts/macos-app-wrapper.sh build, restart the job, and grant Full Disk Access again" ;;
   esac
 }
 

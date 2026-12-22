@@ -22,7 +22,7 @@ Commands:
   update [--json]                 Start updating to the version 'status' reports.
   agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]
                                   Change this agent's connection settings and restart it.
-  wrapper refresh [--json]        macOS: rebuild the Mullion Server.app wrapper if needed
+  wrapper refresh [--json]        macOS: replace an outdated Mullion Server.app launcher
                                   and restart the job.
 
 See deploy/README.md, "Machine-level commands (mullion-host)".
@@ -357,7 +357,7 @@ async function runWrapperRefreshCommand(
     if (fields.path) {
       io.stdout.write(
         fields.rebuilt
-          ? `==> Rebuilt ${String(fields.path)}. Grant "Mullion Server" Full Disk Access again: System Settings -> Privacy & Security -> Full Disk Access.\n`
+          ? `==> Replaced the launcher in ${String(fields.path)}. Grant "Mullion Server" Full Disk Access again: System Settings -> Privacy & Security -> Full Disk Access.\n`
           : `==> ${String(fields.path)} is up to date\n`,
       );
     }

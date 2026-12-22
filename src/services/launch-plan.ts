@@ -17,6 +17,7 @@
 // so that write must already be complete by the time applyHookAdapters
 // runs. Splitting the I/O out would just move that ordering hazard onto
 // every caller instead of keeping it as one documented invariant here.
+import { toolNodePath } from "./agent-exe.js";
 import os from "node:os";
 import { mkdirSync } from "node:fs";
 import type { HookMessageKind } from "./hook-protocol.js";
@@ -373,7 +374,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // diverge within a single launch.
   const forwarderPath = resolveForwarderPath();
   sessionEnv.MULLION_FORWARDER_PATH = forwarderPath;
-  sessionEnv.MULLION_FORWARDER_NODE = process.execPath;
+  sessionEnv.MULLION_FORWARDER_NODE = toolNodePath();
   // MULLION_SSH_AUTH_SOCK — lets a session reach an SSH agent that lives
   // outside this host (e.g. one forwarded in via `ssh -R`, see
   // docs/ssh-agent.md) without a private key ever touching this host. Set

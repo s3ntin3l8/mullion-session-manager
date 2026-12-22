@@ -1,3 +1,4 @@
+import { toolNodePath } from "./agent-exe.js";
 import path from "node:path";
 import { resolveHooksDir } from "./hook-adapters/shared.js";
 
@@ -16,7 +17,7 @@ function shellQuote(value: string): string {
  * the helper script. git appends the action (`get`/`store`/`erase`). */
 export function githubCredentialHelperCommand(): string {
   const script = path.join(resolveHooksDir(), "git-credential-mullion.mjs");
-  return `!${shellQuote(process.execPath)} ${shellQuote(script)}`;
+  return `!${shellQuote(toolNodePath())} ${shellQuote(script)}`;
 }
 
 /** The directory holding the `gh` wrapper, prepended to a session's PATH. */

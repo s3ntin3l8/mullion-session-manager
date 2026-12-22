@@ -1,12 +1,15 @@
-// deploy/install.sh's launchd branch runs the server from the
-// "Mullion Server.app" wrapper (issue #3784). The sandbox is
+// deploy/install.sh's launchd branch runs the server from the fixed, prebuilt
+// "Mullion Server.app" launcher (issues #3784, #4013). The sandbox is
 // test/helpers/install-sandbox.ts's (its header and install.test.ts's explain
-// it); `uname` is shimmed to Darwin, and codesign to
-// test/helpers/macos-app-wrapper-shims.ts's model of a signature.
+// it); `uname` is shimmed to Darwin, and codesign and ditto to
+// test/helpers/macos-app-wrapper-shims.ts's model. The shipped bundle is a fake
+// one there (the real one is a Mach-O binary), found through
+// MULLION_LAUNCHER_DIR.
 //
 // The $MULLION_HOME here has no space in it; the bundle's own name does, which
 // is the case the plist substitution has to survive.
 import { it, expect, beforeEach } from "vitest";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,12 +24,15 @@ import {
   writeShim,
 } from "../helpers/install-sandbox.js";
 import {
+  OLD_WRAPPER_EXE,
   WRAPPER_DIR,
   WRAPPER_EXE,
   readCodesignLog,
+  sealBundle,
   sha256File,
   writeCodesignShim,
-  writeOtoolShim,
+  writeDittoShim,
+  writeShippedLauncher,
 } from "../helpers/macos-app-wrapper-shims.js";
 
 const PLIST_TEMPLATE = fileURLToPath(
@@ -36,22 +42,27 @@ const PLIST_TEMPLATE = fileURLToPath(
 describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
   useInstallSandbox();
 
-  // PATH's node is a symlink into a "Cellar", the way Homebrew's is, so the
-  // copy in the bundle can be told apart from a copied symlink.
+  // PATH's node is a symlink into a "Cellar", the way Homebrew's is: the job
+  // must be handed the symlink (MULLION_REAL_NODE), not the Cellar path.
   let cellarNode: string;
+  let shipped: string;
+  let launcher: ReturnType<typeof writeShippedLauncher>;
 
   beforeEach(() => {
     writeShim(
       binDir,
       "uname",
-      '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi\n',
+      '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; elif [ "$1" = "-m" ]; then echo x86_64; else echo Linux; fi\n',
     );
     writeCodesignShim(binDir);
+    writeDittoShim(binDir);
     const cellar = path.join(binDir, "Cellar");
     fs.mkdirSync(cellar);
     cellarNode = path.join(cellar, "node");
     fs.renameSync(path.join(binDir, "node"), cellarNode);
     fs.symlinkSync(cellarNode, path.join(binDir, "node"));
+    shipped = fs.mkdtempSync(path.join(os.tmpdir(), "shipped-launcher-"));
+    launcher = writeShippedLauncher(shipped);
   });
 
   function readPlist(): string {
@@ -73,86 +84,92 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
   }
 
   async function install(home: string, env: Record<string, string> = {}) {
-    return runScript(["--role", "primary", home], { env });
+    return runScript(["--role", "primary", home], {
+      env: { MULLION_LAUNCHER_DIR: shipped, ...env },
+    });
   }
 
-  it("runs the job from a signed copy of the resolved node, keeping the real node on PATH", async () => {
+  const signings = () => readCodesignLog(binDir).filter((line) => line.startsWith("--force"));
+
+  it("runs the job from the shipped launcher, handing it the unresolved node", async () => {
     const home = freshMullionHome();
     skipDownload(home);
     await install(home);
 
     const app = path.join(home, WRAPPER_DIR);
-    const info = fs.readFileSync(path.join(app, "Contents", "Info.plist"), "utf8");
-    expect(info).toMatch(/<key>CFBundleName<\/key>\s*<string>Mullion Server<\/string>/);
-    expect(info).toMatch(/<key>CFBundleDisplayName<\/key>\s*<string>Mullion Server<\/string>/);
-    expect(info).toMatch(/<key>CFBundleIdentifier<\/key>\s*<string>com\.mullion\.server<\/string>/);
-    expect(info).toMatch(/<key>CFBundleExecutable<\/key>\s*<string>mullion-node<\/string>/);
-    expect(info).toMatch(/<key>CFBundlePackageType<\/key>\s*<string>APPL<\/string>/);
-    expect(info).toMatch(/<key>LSUIElement<\/key>\s*<true\/>/);
-    expect(info).toMatch(
-      new RegExp(
-        `<key>CFBundleShortVersionString</key>\\s*<string>${process.versions.node}</string>`,
-      ),
-    );
-    expect(info).toMatch(/<key>MullionNodeSource<\/key>/);
-    expect(info).toContain(`<string>${cellarNode}</string>`);
-
-    // A regular file copied from the RESOLVED node, not the PATH symlink.
+    // The shipped bundle, byte for byte; nothing was signed.
     const exe = path.join(home, WRAPPER_EXE);
-    expect(fs.lstatSync(exe).isSymbolicLink()).toBe(false);
     expect(fs.lstatSync(exe).isFile()).toBe(true);
-    expect(sha256File(exe)).toBe(sha256File(cellarNode));
+    expect(sha256File(exe)).toBe(sha256File(launcher.exe));
+    expect(signings()).toEqual([]);
 
     const plist = readPlist();
     expect(plistValue(plist, "MULLION_NODE_BIN")).toBe(exe);
+    // The install's node as it was found on PATH: a symlink, not the Cellar
+    // path a `brew upgrade` renames.
+    expect(plistValue(plist, "MULLION_REAL_NODE")).toBe(path.join(binDir, "node"));
     expect(plistValue(plist, "PATH")?.split(":")).toContain(binDir);
 
     expect(readInstallJson(home).macosAppWrapper).toEqual({
       path: app,
       state: "active",
-      nodeSource: cellarNode,
-      nodeSha256: sha256File(cellarNode),
+      nodeSource: path.join(binDir, "node"),
     });
     // `node` and `hostCli` stay on the real node.
     expect(readInstallJson(home).node).toBe(path.join(binDir, "node"));
   });
 
-  it("leaves an unchanged wrapper alone on a re-run, and rebuilds it when node changed", async () => {
+  it("leaves the wrapper alone on a re-run and after a node change, and replaces it only when the launcher changed", async () => {
     const home = freshMullionHome();
     skipDownload(home);
     await install(home);
-    const signings = () => readCodesignLog(binDir).filter((line) => line.startsWith("--force"));
-    expect(signings()).toHaveLength(1);
+    const exe = path.join(home, WRAPPER_EXE);
+    const inode = fs.statSync(exe).ino;
 
-    // Unchanged node: the bundle is only verified (read-only), never re-signed,
-    // since a new signature would drop the user's grant.
+    // Unchanged: the bundle is only verified (read-only), never re-signed or
+    // copied again, since a new signature would drop the user's grant.
     await install(home);
-    expect(signings()).toHaveLength(1);
+    expect(signings()).toEqual([]);
+    expect(fs.statSync(exe).ino).toBe(inode);
 
-    // A new node build: same binary plus one byte, so it still runs. Written
-    // beside it and renamed over it, as an upgrade replaces a file: a node
-    // the last run started may still have the old one open.
+    // A new node build: nothing to do for the bundle.
     fs.copyFileSync(cellarNode, `${cellarNode}.new`);
     fs.appendFileSync(`${cellarNode}.new`, "\n");
     fs.renameSync(`${cellarNode}.new`, cellarNode);
+    const same = await install(home);
+    expect(`${same.stdout}${same.stderr}`).not.toContain("granted again");
+    expect(fs.statSync(exe).ino).toBe(inode);
+
+    // A different launcher in the release: replaced, with the grant warning.
+    launcher = writeShippedLauncher(shipped, '# v2\nexec "$MULLION_REAL_NODE" "$@"');
     const { stdout, stderr } = await install(home);
-    expect(signings()).toHaveLength(2);
-    expect(`${stdout}${stderr}`).toContain(
-      'Node changed, so Full Disk Access (and any other privacy permission) for "Mullion Server" must be granted again',
-    );
-    expect(sha256File(path.join(home, WRAPPER_EXE))).toBe(sha256File(cellarNode));
-    expect(readInstallJson(home).macosAppWrapper).toMatchObject({
-      state: "active",
-      nodeSha256: sha256File(cellarNode),
-    });
+    expect(`${stdout}${stderr}`).toContain('for "Mullion Server" must be granted again');
+    expect(sha256File(exe)).toBe(sha256File(launcher.exe));
+    expect(signings()).toEqual([]);
   });
 
-  it("falls back to the real node with a warning when codesign fails, and still installs the job", async () => {
+  it("replaces an old-layout bundle, once", async () => {
+    const home = freshMullionHome();
+    skipDownload(home);
+    const old = path.join(home, OLD_WRAPPER_EXE);
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.writeFileSync(old, "#!/bin/sh\necho copy of node\n", { mode: 0o755 });
+    sealBundle(path.join(home, WRAPPER_DIR));
+
+    const first = await install(home);
+    expect(`${first.stdout}${first.stderr}`.match(/must be granted again/g)).toHaveLength(1);
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(path.join(home, WRAPPER_EXE))).toBe(true);
+    const second = await install(home);
+    expect(`${second.stdout}${second.stderr}`).not.toContain("granted again");
+  });
+
+  it("falls back to the real node with a warning when the bundle cannot be verified, and still installs the job", async () => {
     const home = freshMullionHome();
     skipDownload(home);
     const { stderr } = await install(home, { CODESIGN_TEST_FAIL: "1" });
 
-    expect(stderr).toMatch(/WARNING: could not build or sign .*Mullion Server\.app/);
+    expect(stderr).toMatch(/WARNING: could not install or start .*Mullion Server\.app/);
     expect(plistValue(readPlist(), "MULLION_NODE_BIN")).toBe(path.join(binDir, "node"));
     expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
     const launchctl = fs.readFileSync(path.join(binDir, "launchctl.log"), "utf8");
@@ -161,24 +178,24 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
       path: path.join(home, WRAPPER_DIR),
       state: "fallback",
       nodeSource: null,
-      nodeSha256: null,
+      reason: expect.stringContaining("codesign --verify"),
     });
   });
 
-  it("keeps the job on node, and records why, when node cannot run from the bundle", async () => {
+  it("keeps the job on node, and records why, when the launcher does not start", async () => {
     const home = freshMullionHome();
     skipDownload(home);
-    writeOtoolShim(binDir, ["@rpath/libnode.147.dylib"]);
+    writeShippedLauncher(shipped, 'echo "dyld: Library not loaded" >&2; exit 134');
     const { stderr } = await install(home);
 
-    expect(stderr).toContain("@rpath/libnode.147.dylib");
-    expect(stderr).toMatch(/WARNING: could not build or sign .*Mullion Server\.app/);
+    expect(stderr).toContain("dyld: Library not loaded");
+    expect(stderr).toMatch(/WARNING: could not install or start .*Mullion Server\.app/);
     expect(plistValue(readPlist(), "MULLION_NODE_BIN")).toBe(path.join(binDir, "node"));
     expect(fs.existsSync(path.join(home, WRAPPER_DIR))).toBe(false);
     expect(readInstallJson(home).macosAppWrapper).toMatchObject({
       state: "fallback",
       nodeSource: null,
-      reason: expect.stringContaining("@rpath/libnode.147.dylib"),
+      reason: expect.stringContaining("dyld: Library not loaded"),
     });
   });
 
@@ -195,6 +212,7 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
       .replace("CHANGEME_WORKING_DIRECTORY", `${home}/current`)
       .replace("CHANGEME_HOME", home)
       .replace("CHANGEME_NODE", nodePath)
+      .replace("CHANGEME_REAL_NODE", nodePath)
       .replace("CHANGEME_LOG_DIR", `${home}/logs`)
       .replace("CHANGEME_LOG_DIR", `${home}/logs`);
     expect(readPlist()).toBe(expected);
@@ -208,7 +226,9 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
     skipDownload(home);
     await install(home);
     const recorded = readInstallJson(home).macosAppWrapper;
-    await runScript(["--role", "primary", "--no-systemd", home]);
+    await runScript(["--role", "primary", "--no-systemd", home], {
+      env: { MULLION_LAUNCHER_DIR: shipped },
+    });
     expect(readInstallJson(home).macosAppWrapper).toEqual(recorded);
   });
 });

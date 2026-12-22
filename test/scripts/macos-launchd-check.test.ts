@@ -23,7 +23,12 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { WRAPPER_EXE, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
+import {
+  WRAPPER_EXE,
+  writeCodesignShim,
+  writeDittoShim,
+  writeShippedLauncher,
+} from "../helpers/macos-app-wrapper-shims.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 
 const execFileAsync = promisify(execFile);
@@ -123,14 +128,16 @@ describe("scripts/macos-launchd-check.sh", () => {
 
   // Section 7 (issue #3784): an installed host's "Mullion Server.app",
   // reported through `macos-app-wrapper.sh check --json`. --wrapper-only runs
-  // it alone, with `uname` shimmed to Darwin and codesign to the model in
-  // test/helpers/macos-app-wrapper-shims.ts, so CI runs the real script.
+  // it alone, with `uname` shimmed to Darwin, codesign and ditto to the model
+  // in test/helpers/macos-app-wrapper-shims.ts and a fake shipped launcher
+  // (MULLION_LAUNCHER_DIR), so CI runs the real script.
   describe.skipIf(process.platform !== "linux")("the wrapper section (--wrapper-only)", () => {
     let tmp: string;
     let binDir: string;
     let home: string;
     let fakeHome: string;
     let node: string;
+    let shipped: string;
 
     function writeNode(version: string): void {
       fs.writeFileSync(node, `#!/bin/sh\necho v${version}\n`);
@@ -138,7 +145,7 @@ describe("scripts/macos-launchd-check.sh", () => {
     }
 
     function env(): NodeJS.ProcessEnv {
-      return { PATH: pinnedPath(binDir), HOME: fakeHome };
+      return { PATH: pinnedPath(binDir), HOME: fakeHome, MULLION_LAUNCHER_DIR: shipped };
     }
 
     async function report(): Promise<{ code: number; out: string }> {
@@ -191,6 +198,10 @@ describe("scripts/macos-launchd-check.sh", () => {
       );
       fs.chmodSync(path.join(binDir, "uname"), 0o755);
       writeCodesignShim(binDir);
+      writeDittoShim(binDir);
+      shipped = path.join(tmp, "shipped");
+      fs.mkdirSync(shipped);
+      writeShippedLauncher(shipped);
       node = path.join(binDir, "node");
       writeNode("26.1.0");
     });
@@ -218,18 +229,27 @@ describe("scripts/macos-launchd-check.sh", () => {
       expect(code).toBe(1);
 
       await build();
-      fs.appendFileSync(path.join(home, WRAPPER_EXE), "tampered\n");
+      fs.appendFileSync(path.join(home, WRAPPER_EXE), "# tampered\n");
       ({ code, out } = await report());
       expect(out).toContain("FAIL  the wrapper's signature does not verify");
       expect(code).toBe(1);
     });
 
-    it("warns, without failing, when node changed since the wrapper was built", async () => {
+    it("warns, without failing, when the launcher is not the one this release ships", async () => {
+      await build();
+      install("active", path.join(home, WRAPPER_EXE));
+      writeShippedLauncher(shipped, '# v2\nexec "$MULLION_REAL_NODE" "$@"');
+      const { code, out } = await report();
+      expect(out).toContain("WARN  the wrapper's launcher is outdated");
+      expect(code).toBe(0);
+    });
+
+    it("does not warn when only node changed", async () => {
       await build();
       install("active", path.join(home, WRAPPER_EXE));
       writeNode("26.2.0");
       const { code, out } = await report();
-      expect(out).toContain("WARN  node changed since the wrapper was built");
+      expect(out).not.toContain("WARN");
       expect(code).toBe(0);
     });
 

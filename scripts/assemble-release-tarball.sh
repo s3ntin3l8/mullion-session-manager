@@ -43,23 +43,19 @@ usage() {
 }
 
 # Files and directories under deploy/ that are deliberately NOT part of the
-# payload.
+# payload. None today: deploy/macos/ (the prebuilt "Mullion Server.app" launcher
+# bundle, its source and its cdhash, issue #4013) ships UNCHANGED, because the
+# installer copies it byte for byte and anything that re-signed or rewrote it
+# would cost every user their Full Disk Access grant.
 #
-#   macos/ — the retired Helper-installers' leftovers (the .pkg builder and
-#     its postinstall were removed in #1207 when the Helper moved to its own
-#     repo); only an orphaned logo PNG remained, and that is gone too. The
-#     exclusion is now defensive rather than load-bearing.
-#
-# Everything else under deploy/ ships, INCLUDING the two reverse-proxy
+# Everything under deploy/ ships, INCLUDING the two reverse-proxy
 # examples (traefik-dynamic.yml, authentik-middleware-example.yml): the
 # installer's own "Next steps" block ends by pointing operators at those two
 # paths, so on the clone-free path they have to exist on the host — a shipped
 # installer that ends by naming two missing files is not a usable one. They
 # cost ~14 KB.
 DEPLOY_EXCLUDE_FILES=()
-DEPLOY_EXCLUDE_DIRS=(
-  "macos"
-)
+DEPLOY_EXCLUDE_DIRS=()
 
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
   usage

@@ -275,7 +275,7 @@ forget_rebuild_marker() {
 
 # Canonical path, following symlinks. macOS has no `readlink -f`. Used to
 # check that the `node` npm will invoke is `$MULLION_NODE_BIN` even when that
-# binary is named `mullion-node` and the PATH entry is a symlink to it.
+# binary is named `mullion-server` and the PATH entry is a symlink to it.
 # Sixteen hops is a cap, not an unfinished loop: a cycle or a longer chain
 # returns 1 so the caller skips the rebuild instead of guessing which node
 # it reached. A chain that long still execs — the kernel follows it — so
@@ -337,11 +337,12 @@ rebuild_native_modules() {
   # npm's shebang is `#!/usr/bin/env node`, and node-gyp's scripts are too, so
   # the node that compiles is whatever `node` is first on PATH — not
   # `$MULLION_NODE_BIN` unless that file is itself named `node`. The default
-  # install's binary is `Mullion Server.app/Contents/MacOS/mullion-node`
-  # (install.sh); that directory has no `node` and no `npm`, and prepending it
-  # leaves the rebuild on the Homebrew node while the marker recorded the
-  # bundle copy's ABI. A directory containing `node` as a symlink to
-  # `$MULLION_NODE_BIN` is what actually selects it. When `npm` sits beside
+  # install's binary is `Mullion Server.app/Contents/MacOS/mullion-server`
+  # (install.sh), the launcher that starts $MULLION_REAL_NODE; that directory
+  # has no `node` and no `npm`, and prepending it leaves the rebuild on
+  # whichever node is first on PATH. A directory containing `node` as a
+  # symlink to `$MULLION_NODE_BIN` is what actually selects the launcher, and
+  # through it the node the server runs. When `npm` sits beside
   # that binary (the non-wrapper install), it is linked in too, so an npm
   # earlier on PATH is not the one that builds. The prefix is removed before
   # the server starts, and the directory with it.

@@ -193,7 +193,7 @@ describe("scripts/assemble-release-tarball.sh", () => {
     }
   });
 
-  it("excludes the retired macOS installer leftovers", async () => {
+  it("ships deploy/macos (the prebuilt Mullion Server.app launcher) unchanged", async () => {
     await run("bash", [
       path.join(fixture, "scripts", "assemble-release-tarball.sh"),
       VERSION,
@@ -201,9 +201,40 @@ describe("scripts/assemble-release-tarball.sh", () => {
     ]);
 
     const entries = tarballEntries();
-    // deploy/macos/ held the retired Helper installers' .pkg builder and
-    // postinstall (removed in #1207); only an orphaned logo PNG was left.
-    expect(entries.filter((e) => e.startsWith("./deploy/macos/"))).toEqual([]);
+    for (const expected of [
+      "./deploy/macos/launcher.c",
+      "./deploy/macos/launcher.cdhash",
+      "./deploy/macos/Mullion Server.app/Contents/Info.plist",
+      "./deploy/macos/Mullion Server.app/Contents/MacOS/mullion-server",
+      "./deploy/macos/Mullion Server.app/Contents/Resources/mullion-server.icns",
+      "./deploy/macos/Mullion Server.app/Contents/_CodeSignature/CodeResources",
+    ]) {
+      expect(entries).toContain(expected);
+    }
+
+    // The signature seals every byte of the bundle, so a shipped copy that
+    // differs from the committed one, or lost its executable bit, would cost
+    // every user their Full Disk Access grant.
+    const unpacked = path.join(tmpDir, "unpacked");
+    fs.mkdirSync(unpacked);
+    execFileSync("tar", ["-xzf", path.join(outDir, TARBALL), "-C", unpacked]);
+    const shipped = path.join(unpacked, "deploy", "macos");
+    const source = path.join(REPO_ROOT, "deploy", "macos");
+    const files = (dir: string): string[] =>
+      fs
+        .readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+        .sort();
+    expect(files(shipped)).toEqual(files(source));
+    for (const rel of files(source)) {
+      expect(
+        fs.readFileSync(path.join(shipped, rel)).equals(fs.readFileSync(path.join(source, rel))),
+      ).toBe(true);
+      expect(fs.statSync(path.join(shipped, rel)).mode & 0o111).toBe(
+        fs.statSync(path.join(source, rel)).mode & 0o111,
+      );
+    }
   });
 
   it("ships the reverse-proxy examples the installer's own 'Next steps' names", async () => {
