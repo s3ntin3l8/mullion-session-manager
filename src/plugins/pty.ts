@@ -13,7 +13,7 @@ import { readAgentBundleDisabled } from "../services/agent-bundle-state.js";
 import { isAuthEnabled } from "../services/auth.js";
 import { controlRelaySocketPath } from "../services/control-relay.js";
 import { startKeepAwake } from "../services/keep-awake.js";
-import { setHostCpuQuota } from "../services/host-resources.js";
+import { setHostCpuQuota, setHostMemoryHigh } from "../services/host-resources.js";
 import { PtyManager } from "../services/pty-manager.js";
 import {
   resolveSshAuthSock,
@@ -796,6 +796,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // constant (every manual session here gets the same one), so it is
   // resolved once per host rather than copied into every Session.
   setHostCpuQuota(app.config.MULLION_SESSION_CPU_QUOTA);
+  setHostMemoryHigh(app.config.MULLION_SESSION_MEMORY_HIGH);
 
   const manager = new PtyManager({
     sessionsDir,

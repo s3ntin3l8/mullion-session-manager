@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   describeScope,
@@ -21,6 +22,60 @@ import type { ScopeBackend, ScopeConstraints, ScopeLaunchSpec, ScopeLiveness } f
  * change, once a second backend implementation exists to migrate them TO).
  */
 const DEFAULT_SCOPE_PREFIX = "crs-session";
+
+/**
+ * Minimum systemd version that supports `OOMPolicy=` on scope units
+ * (`systemd.scope` gained `OOMPolicy=` in v253; service units had it in v243).
+ */
+export const MIN_SYSTEMD_OOM_POLICY_SCOPE_VERSION = 253;
+
+const SYSTEMD_VERSION_TIMEOUT_MS = 2_000;
+
+let cachedSystemdMajorVersion: number | null | undefined;
+
+/** Parses the major version number from `systemctl --user show --property=Version --value` output. */
+export function parseSystemdVersion(output: string): number | null {
+  const match = /^\s*(\d+)/.exec(output);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Probes the running `systemd --user` manager's major version once and caches
+ * it. Uses `systemctl --user show --property=Version --value` rather than
+ * `systemctl --version` because the latter reports the binary on disk, which
+ * can be newer than a running user manager that hasn't been restarted after an
+ * upgrade. Returns `null` on any failure/timeout (fail-safe: omit
+ * `OOMPolicy=continue`).
+ */
+export function getSystemdMajorVersion(): number | null {
+  if (cachedSystemdMajorVersion !== undefined) return cachedSystemdMajorVersion;
+  try {
+    const out = execFileSync("systemctl", ["--user", "show", "--property=Version", "--value"], {
+      encoding: "utf8",
+      timeout: SYSTEMD_VERSION_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    cachedSystemdMajorVersion = parseSystemdVersion(out);
+  } catch {
+    cachedSystemdMajorVersion = null;
+  }
+  return cachedSystemdMajorVersion;
+}
+
+/** Test hook to override or clear the cached systemd major version. */
+export function setSystemdMajorVersionForTests(version: number | null | undefined): void {
+  cachedSystemdMajorVersion = version;
+}
+
+function oomPolicyArgs(): string[] {
+  const version = getSystemdMajorVersion();
+  if (version !== null && version >= MIN_SYSTEMD_OOM_POLICY_SCOPE_VERSION) {
+    return ["-p", "OOMPolicy=continue"];
+  }
+  return [];
+}
 
 export interface SystemdScopeBackendOptions {
   /** This instance's absolute, resolved sessions dir. */
@@ -115,6 +170,7 @@ export class SystemdScopeBackend implements ScopeBackend {
         "--collect",
         "-u",
         unitName,
+        ...oomPolicyArgs(),
         ...constraintArgs(spec.constraints),
         "--",
         ...spec.argv,
@@ -176,7 +232,7 @@ export class SystemdScopeBackend implements ScopeBackend {
 
 /**
  * Renders platform-neutral constraints into systemd's cgroup v2 property
- * syntax — `-p CPUWeight=100 -p IOWeight=100 [-p CPUQuota=300%]`.
+ * syntax — `-p CPUWeight=100 -p IOWeight=100 [-p CPUQuota=300%] [-p MemoryHigh=4G]`.
  *
  * Only the constraints that were actually specified are emitted, so a
  * constraint a platform cannot honor is simply absent rather than rendered
@@ -193,6 +249,9 @@ function constraintArgs(constraints: ScopeConstraints | undefined): string[] {
   }
   if (constraints.cpuQuotaPercent !== undefined) {
     args.push("-p", `CPUQuota=${constraints.cpuQuotaPercent}%`);
+  }
+  if (constraints.memoryHigh !== undefined) {
+    args.push("-p", `MemoryHigh=${constraints.memoryHigh}`);
   }
   return args;
 }

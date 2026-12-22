@@ -10,6 +10,7 @@ import {
   DEFAULT_DEVICE_VIDEO_MAX_FPS,
   DEFAULT_DEVICE_VIDEO_MAX_SIZE,
 } from "../services/device-defaults.js";
+import { MEMORY_HIGH_PATTERN } from "../services/host-resources.js";
 
 // Exported so RATE_LIMIT_MAX's schema default and
 // test/plugins/security.test.ts's "no per-route limiter matches the global
@@ -163,6 +164,15 @@ export const schema = {
       type: "string",
       default: "",
       pattern: "^(?:[1-9]\\d*%)?$",
+    },
+    // Optional cgroup v2 MemoryHigh soft throttle limit applied to session
+    // scopes (e.g. "4G", "8192M", or "75%"). Requires a K/M/G/T or % suffix so
+    // a bare integer cannot silently throttle sessions to bytes. Unset by
+    // default ("").
+    MULLION_SESSION_MEMORY_HIGH: {
+      type: "string",
+      default: "",
+      pattern: `^(?:${MEMORY_HIGH_PATTERN.source.slice(1, -1)})?$`,
     },
     // Seconds between the primary's liveness sweeps of every registered
     // remote host (issue #246 / roadmap 7.2) — a poll of each host's
@@ -1139,6 +1149,7 @@ declare module "fastify" {
       MULLION_GATEWAY_LOGOUT_URL: string;
       MULLION_SESSION_SECRET: string;
       MULLION_SESSION_CPU_QUOTA: string;
+      MULLION_SESSION_MEMORY_HIGH: string;
       MULLION_OIDC_ISSUER: string;
       MULLION_OIDC_CLIENT_ID: string;
       MULLION_OIDC_CLIENT_SECRET: string;
