@@ -4,6 +4,7 @@ import { resolvePairingUrl, resolvePublicUrl } from "../services/public-addresse
 import { applySettingsPatch, getStoredSettings } from "../services/settings.js";
 import type { HostAddresses } from "../shared/api-types/settings.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
+import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 
 // The whole preferences blob is one JSON body — additionalProperties: true
@@ -81,6 +82,13 @@ export async function settingsRoute(app: FastifyInstance) {
         return reply.badRequest(
           `hosts.${invalid} must be an http(s) origin (scheme://host[:port]) without credentials or a path`,
         );
+      }
+      // Unlike the sanitizer (which drops a bad entry quietly), a PATCH is
+      // refused outright: it replaces the whole map, so silently dropping an
+      // entry would delete a server the caller meant to keep.
+      if (Object.prototype.hasOwnProperty.call(request.body, "mcpServers")) {
+        const { errors } = parseMcpServers(request.body.mcpServers);
+        if (errors.length > 0) return reply.badRequest(`mcpServers: ${errors.join("; ")}`);
       }
       // Deep-merge + upsert + live-reconfigure — see applySettingsPatch's
       // own doc comment (services/settings.ts). Shared with

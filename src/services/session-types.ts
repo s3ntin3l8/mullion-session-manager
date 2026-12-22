@@ -3,7 +3,7 @@ import type { GitIdentity } from "./git-env.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { HookMessageKind, BackgroundTask } from "./hook-protocol.js";
 import type { AttentionSignalKind } from "./attention-detect.js";
-import type { SubagentInfo } from "../shared/types.js";
+import type { McpServerEntry, SubagentInfo } from "../shared/types.js";
 export type { SubagentInfo } from "../shared/types.js";
 
 export interface CreateSessionOptions {
@@ -137,6 +137,12 @@ export interface CreateSessionOptions {
    * fall back to, because a wrongly-on unattended session would stall on a
    * dialog nobody answers, while wrongly-off is simply the old behaviour. */
   mcpConfirm?: boolean;
+  /** The user's extra MCP servers (`AppSettings.mcpServers`), enabled entries
+   * only, with `${VAR}` still unresolved — HookAdapterContext.mcpServers.
+   * Resolved once on the primary and forwarded verbatim to a remote host, which
+   * has no settings database; each host resolves `${VAR}` against its own
+   * environment at launch. Absent = none (an older agent strips it). */
+  mcpServers?: Record<string, McpServerEntry>;
   /** #3175 — never launch: a dead dtach master makes spawn throw ReattachOnlyDeadError. */
   reattachOnly?: boolean;
   /** Issue #937 — the install-wide workflow-conventions text, already fully

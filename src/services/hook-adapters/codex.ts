@@ -1,4 +1,5 @@
 import { toolNodePath } from "../agent-exe.js";
+import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,7 @@ import {
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
   mcpConfirmOn,
+  resolveExtraMcpServers,
   parseLastDottedVersion,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
@@ -478,11 +480,52 @@ const CODEX_MCP_ENV_VAR_NAMES = [
   "MULLION_SOCKET_PATH",
 ] as const;
 
+// `-c mcp_servers.<name>.*` overrides for the user's extra servers
+// (AppSettings.mcpServers). A local process becomes `command`/`args`/`env`, a
+// url becomes `url`/`http_headers` (Codex's streamable HTTP transport) — both
+// checked with `codex mcp list --json` against codex-cli 0.177. The name is
+// already restricted to `[a-z0-9_-]` (shared/mcp-servers.ts), so it is a valid
+// TOML bare key and cannot add a dotted segment; every other value goes through
+// `tomlString`, which escapes quotes, backslashes and control characters, and
+// the caller shell-quotes the whole override as ONE argument. Unlike the
+// `mullion` entry above, resolved `env`/`headers` VALUES do land on this
+// command line (Codex has no way to forward a renamed variable), so they are
+// visible in the process list: docs/configuration.md says so.
+function tomlInlineTable(pairs: Record<string, string>): string {
+  return `{${Object.entries(pairs)
+    .map(([key, value]) => `${tomlString(key)}=${tomlString(value)}`)
+    .join(",")}}`;
+}
+
+export function buildCodexExtraMcpOverrides(servers: readonly ResolvedMcpServer[]): string[] {
+  return servers.flatMap((server) => {
+    const prefix = `mcp_servers.${server.name}`;
+    if ("command" in server) {
+      return [
+        `${prefix}.command=${tomlString(server.command)}`,
+        ...(server.args.length > 0
+          ? [`${prefix}.args=[${server.args.map(tomlString).join(",")}]`]
+          : []),
+        ...(Object.keys(server.env).length > 0
+          ? [`${prefix}.env=${tomlInlineTable(server.env)}`]
+          : []),
+      ];
+    }
+    return [
+      `${prefix}.url=${tomlString(server.url)}`,
+      ...(Object.keys(server.headers).length > 0
+        ? [`${prefix}.http_headers=${tomlInlineTable(server.headers)}`]
+        : []),
+    ];
+  });
+}
+
 export function buildCodexMcpFlags(
   mcpServerPath: string,
   execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
+  extraServers: readonly ResolvedMcpServer[] = [],
 ): string {
   const envVarNames = CODEX_MCP_ENV_VAR_NAMES.map(tomlString).join(", ");
   const overrides = [
@@ -506,6 +549,7 @@ export function buildCodexMcpFlags(
     // Ask the human before a destructive tool runs — see
     // buildClaudeMcpConfig's identical field. Same `env.<VAR>` table.
     ...(mcpConfirm ? [`mcp_servers.mullion.env.MULLION_MCP_CONFIRM=${tomlString("1")}`] : []),
+    ...buildCodexExtraMcpOverrides(extraServers),
   ];
   return overrides.map((override) => `-c ${shellQuote(override)}`).join(" ");
 }
@@ -689,6 +733,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
           toolNodePath(),
           ctx.browserEnabled,
           mcpConfirmOn(ctx),
+          resolveExtraMcpServers(ctx),
         ),
       ];
       // ctx.skipPermissions && ctx.cwd — same gate as agy's

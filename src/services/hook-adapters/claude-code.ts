@@ -1,4 +1,5 @@
 import { toolNodePath } from "../agent-exe.js";
+import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import { claudeModelTier, claudeTaskModelAlias } from "./delegation.js";
@@ -11,6 +12,7 @@ import {
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
   mcpConfirmOn,
+  resolveExtraMcpServers,
   parseLastDottedVersion,
 } from "./shared.js";
 import { resolveMullionBundleDir, composeClaudeSessionBundle } from "./mullion-bundle.js";
@@ -404,6 +406,25 @@ export const CLAUDE_CODE_EMITS = [
   "todo",
 ] as const;
 
+// Claude Code's `--mcp-config` entry for one extra server: `stdio` for a local
+// process, `http` (streamable HTTP) for a url. Both are documented transports of
+// `claude mcp add --transport`; empty env/headers are left out.
+function claudeExtraServer(server: ResolvedMcpServer) {
+  if ("command" in server) {
+    return {
+      type: "stdio",
+      command: server.command,
+      args: server.args,
+      ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+    };
+  }
+  return {
+    type: "http",
+    url: server.url,
+    ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+  };
+}
+
 export function buildClaudeMcpConfig(
   mcpServerPath: string,
   hookSocketPath: string,
@@ -412,9 +433,13 @@ export function buildClaudeMcpConfig(
   execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
+  extraServers: readonly ResolvedMcpServer[] = [],
 ) {
   return {
     mcpServers: {
+      // The user's extra servers (AppSettings.mcpServers) first, so that
+      // `mullion` below wins any clash; the name is reserved anyway.
+      ...Object.fromEntries(extraServers.map((server) => [server.name, claudeExtraServer(server)])),
       mullion: {
         type: "stdio",
         command: execPath,
@@ -483,6 +508,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     toolNodePath(),
     ctx.browserEnabled,
     mcpConfirmOn(ctx),
+    resolveExtraMcpServers(ctx),
   );
   // Only appended when both the setting is on AND the bundle actually
   // shipped (resolveMullionBundleDir()'s own doc comment) — never emit a

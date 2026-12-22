@@ -1,4 +1,5 @@
 import type { TerminalPalette } from "./terminal-query-reply.js";
+import type { McpServerEntry } from "../shared/types.js";
 import type { GitIdentity } from "./git-env.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { SshAuthSockSource } from "./ssh-agent-socket.js";
@@ -68,6 +69,9 @@ export interface SessionTarget {
   // For spawn() only — see CreateSessionOptions.mcpConfirm. An older agent
   // strips it, and the session then simply never asks (today's behaviour).
   mcpConfirm?: boolean;
+  // For spawn() only — see CreateSessionOptions.mcpServers. An older agent
+  // strips it and launches without the extra servers.
+  mcpServers?: Record<string, McpServerEntry>;
   // See CreateSessionOptions.taskId's own doc comment (pty-manager.ts) —
   // Task Master spawn sites set this to flag an unattended worker
   // session, which the opencode adapter uses to deny superpowers skills
