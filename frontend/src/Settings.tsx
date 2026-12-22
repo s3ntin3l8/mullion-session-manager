@@ -28,6 +28,7 @@ import { AccountSection } from "./settings/sections/AccountSection.js";
 import { DevicesSection } from "./settings/sections/DevicesSection.js";
 import { InputSection } from "./settings/sections/InputSection.js";
 import { AgentContextSection } from "./settings/sections/AgentContextSection.js";
+import { McpServersSection } from "./settings/sections/McpServersSection.js";
 import { BrowserSection } from "./settings/sections/BrowserSection.js";
 import { SearchInput } from "./ui/primitives.js";
 
@@ -105,6 +106,7 @@ export function Settings({
       {section === "launchers" && <LaunchersSection />}
       {section === "models" && <ModelsSection />}
       {section === "agent-context" && <AgentContextSection />}
+      {section === "mcp-servers" && <McpServersSection />}
       {section === "tasks" && <TaskMasterSection />}
       {section === "projects" && <ProjectsSection />}
       {section === "dock" && <DockSection />}

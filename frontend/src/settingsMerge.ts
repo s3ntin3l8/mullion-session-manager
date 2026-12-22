@@ -120,3 +120,10 @@ export function withWholeProviderMap<T>(merged: T, patch: unknown): T {
   if (!isPlainObject(runway)) return merged;
   return { ...merged, runway: { ...runway, providerMap: { ...map } } };
 }
+
+// Same whole-map replacement rule for `mcpServers` (keyed by user-chosen server names).
+export function withWholeMcpServers<T>(merged: T, patch: unknown): T {
+  const map = (patch as { mcpServers?: unknown } | null)?.mcpServers;
+  if (!isPlainObject(map)) return merged;
+  return { ...merged, mcpServers: { ...map } };
+}

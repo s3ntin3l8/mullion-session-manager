@@ -448,3 +448,64 @@
   width: fit-content;
   max-width: 100%;
 }
+
+/* Settings → MCP servers */
+.settings-mcp-note {
+  margin: 0 0 12px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.settings-mcp-empty {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  padding: 6px 0;
+}
+.settings-mcp-name {
+  font-family: var(--font-mono, monospace);
+}
+.settings-mcp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-mcp-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-mcp-kv-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.settings-mcp-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+.settings-mcp-textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.settings-mcp-textarea:focus {
+  outline: none;
+  border-color: var(--accent-solid);
+}
+@container (max-width: 620px) {
+  .settings-mcp-kv-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
