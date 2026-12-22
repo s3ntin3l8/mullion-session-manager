@@ -314,6 +314,7 @@ export async function autoReturnTask(
         autoReturnCapAnnouncedAt: task.autoReturnCapAnnouncedAt,
         needsHumanReason: task.needsHumanReason,
         ciHoldNote: task.ciHoldNote,
+        ciBlockerIssue: task.ciBlockerIssue,
         // Issue #1357 — claimedAt rolls back too: a failed re-seed means no
         // new spell actually started, so the clock the budget check reads
         // must not have moved either. Same "roll back together" reasoning

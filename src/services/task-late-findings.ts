@@ -410,6 +410,7 @@ export function staleReviewFlagPatch(task: { needsHumanReason: string | null }):
   | {
       needsHumanReason: null;
       ciHoldNote: null;
+      ciBlockerIssue: null;
       ciFailureKind: null;
       ciFailureCause: null;
       autoReturnCapAnnouncedAt?: null;

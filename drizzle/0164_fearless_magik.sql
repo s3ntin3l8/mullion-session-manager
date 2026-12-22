@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `ci_blocker_issue` integer;

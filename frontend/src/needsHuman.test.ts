@@ -140,6 +140,24 @@ describe("the red-CI hold reasons", () => {
     );
   });
 
+  it("says a ci-unfixable park is waiting on its root-cause issue, on the card only", () => {
+    const note = "visual / health — axe nested-interactive — resumes when #4083 closes";
+    expect(needsHumanText("ci-unfixable", note, "short", null, 4083)).toBe(
+      "Waiting for #4083 (visual / health)",
+    );
+    // The full form keeps the whole note, which already names the issue.
+    expect(needsHumanText("ci-unfixable", note, "full", null, 4083)).toBe(
+      `a CI check can't be fixed from this PR: ${note}`,
+    );
+    // No issue, or another reason: unchanged.
+    expect(needsHumanText("ci-unfixable", "visual / health", "short", null, null)).toBe(
+      "a CI check can't be fixed from this PR (visual / health)",
+    );
+    expect(needsHumanText("ci-still-red", "visual / health", "short", null, 4083)).toBe(
+      "CI still red after the worker and two reruns (visual / health)",
+    );
+  });
+
   it("names the check and, for an unfixable one, the worker's reason", () => {
     expect(needsHumanText("ci-unfixable", "dependency-audit — no patched release")).toBe(
       "a CI check can't be fixed from this PR: dependency-audit — no patched release",

@@ -419,6 +419,10 @@ bot-filed issue, so it is ingested as a **proposal** instead:
   The routes are not exposed as agent tools: an agent must not approve its own
   proposal.
 
+A worker that declares a red check unfixable files such a root-cause issue as
+the bot (see "An unfixable check gets a tracked root cause"), so the task parked
+on it waits for a human to Approve the proposal, run it, and merge the fix.
+
 Only the poll decides a proposal, from the author GitHub's API returns: the
 webhook path passes no bot login, so a webhook payload's author can never be what
 lets an issue in as one (the poll picks it up on its next sweep, 60 seconds by default).
@@ -3286,6 +3290,38 @@ that is unreachable or busy holds the tick; any other read error
 (an older peer build with no route) reads as "no declaration" and the rerun path
 runs. The park is shown on the card and the drawer even while the task holds an
 approval (a CI fix keeps it), which the round-cap line never was.
+
+**An unfixable check gets a tracked root cause, and the task resumes when it
+lands.** When the cause is outside the PR, the prompt tells the worker to search
+the open issues (`gh issue list --search`), cite a match or file one with
+`gh issue create` (Issue Blueprint, not a sub-issue of the task's own issue), and
+end its paragraph with `Tracked in #N`. The park (`parkRedCiForHuman`) takes
+the first `#N` after `Tracked in` from the sanitised declaration
+(`parseTrackedIssue`) and confirms through the API (`resolveCiBlocker`) that it is
+an OPEN issue, not a pull request and not the task's own issue, in the task's own
+repository; anything else (unknown, closed, `owner/repo#N`) is ignored and the
+park is the plain one above. A confirmed `#N` goes in the nullable
+`tasks.ciBlockerIssue` (cleared with `ciHoldNote`, by `CLEARED_NEEDS_HUMAN`),
+the note and the PR comment say the task resumes when it closes, a GitHub
+`blocked_by` edge from the task's issue to `#N` is added best effort
+(`linkCiBlocker`), and the board card reads "Waiting for #N". "Merge anyway" stays
+available. Several tasks can cite one issue; each records it.
+
+`resumeCiBlockedTasks` (`task-ci-blocker.ts`) is the other half. Each reconcile
+tick (each distinct issue read at most once a minute) and the `issues` `closed`
+webhook (which does not wait for the poll, and does not depend on the `blocked_by`
+edge having been added) look at every `reviewing` task parked `ci-unfixable` with
+a `ciBlockerIssue`. An issue closed as `completed` resumes it: when the PR head is
+still the parked one, `updatePullRequestBranch` is called with that head as the
+expected SHA. A conflict or any other refusal falls back to `attemptAutoRebase`
+(#758), under its own `autoApprove` opt-in and attempt cap; a head that moved
+between the read and the call just waits for the next tick. The new head re-arms
+the task through `reannounceCappedTasksAfterHumanPush`, CI re-runs, and a check
+that is still red follows the normal red-CI loop with no special case. An issue
+closed as "not planned" (or a duplicate) does not resume the task: nothing was
+fixed, so it stays parked for a human. The fix issue itself is a proposal when the
+bot filed it, so it still needs a human Approve (see "Proposed tasks" below) and
+is never auto-approved.
 
 **New PR review comments return the task to the worker (`#757`).** A human
 leaving inline review comments directly on GitHub — not through Mullion's
