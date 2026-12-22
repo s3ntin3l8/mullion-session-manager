@@ -104,6 +104,7 @@ export function ResourceAlertBanner({
   onOpenServerInfo: () => void;
 }) {
   const [stats, setStats] = useState<SystemStats | null>(null);
+  const [stoppedSessionIds, setStoppedSessionIds] = useState<ReadonlySet<number>>(() => new Set());
   const [storageDismissed, setStorageDismissed] = useState(() =>
     dismissedRecently(STORAGE_DISMISS_KEY),
   );
@@ -141,20 +142,12 @@ export function ResourceAlertBanner({
 
   const availableMemory = stats?.memory.availableBytes ?? stats?.memory.freeBytes ?? 0;
   const totalMemory = stats?.memory.totalBytes ?? 0;
-  const topSessions = stats?.memory.topSessions ?? [];
+  // A poll started before a successful stop can still return the old row.
+  const topSessions =
+    stats?.memory.topSessions?.filter((session) => !stoppedSessionIds.has(session.id)) ?? [];
 
   function removeStoppedSession(id: number) {
-    setStats((current) =>
-      current?.memory.topSessions
-        ? {
-            ...current,
-            memory: {
-              ...current.memory,
-              topSessions: current.memory.topSessions.filter((session) => session.id !== id),
-            },
-          }
-        : current,
-    );
+    setStoppedSessionIds((current) => new Set(current).add(id));
   }
 
   return (

@@ -93,7 +93,8 @@ export const systemApi = {
     const query = new URLSearchParams();
     if (refresh) query.set("refresh", "1");
     if (options?.sessionMemory) query.set("sessionMemory", "1");
-    return request<SystemStats>(`/api/system-stats${query.size ? `?${query}` : ""}`);
+    const suffix = query.toString();
+    return request<SystemStats>(`/api/system-stats${suffix ? `?${suffix}` : ""}`);
   },
   getDockerStorage: (refresh?: boolean) =>
     request<Measured<DockerStorageStatus>>(`/api/storage/docker${refresh ? "?refresh=1" : ""}`),
