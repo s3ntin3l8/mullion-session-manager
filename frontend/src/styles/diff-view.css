@@ -95,7 +95,7 @@
   resize: vertical;
   font: inherit;
   /* 16px stops iOS zooming the page when the field is focused. */
-  font-size: max(16px, 0.75rem);
+  font-size: max(16px, 0.75rem); /* font-size-px-ok: 16px floor stops iOS focus-zoom */
   color: var(--fg);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -166,7 +166,7 @@
 .diff-comments-target select {
   min-width: 0;
   max-width: 100%;
-  font-size: max(16px, 0.75rem);
+  font-size: max(16px, 0.75rem); /* font-size-px-ok: 16px floor stops iOS focus-zoom */
 }
 
 /* Phone width: touch-sized targets for the lines and the buttons. */
