@@ -154,14 +154,14 @@ export function PaneActionsMenu({
     ? (gitStatus?.branch ?? session?.liveBranch ?? project?.currentBranch)
     : (session?.liveBranch ?? gitStatus?.branch ?? project?.currentBranch);
   const matchedPr = matchSessionPr(prsStatus?.prs, { branch: displayBranch, taskPrNumber });
+  const watchPr = Boolean(session?.watchPr);
   const canWatchPr = Boolean(
     session &&
     session.status !== "killed" &&
     session.canQueuePrompts &&
     !isTaskSession &&
-    matchedPr,
+    (matchedPr || watchPr),
   );
-  const watchPr = Boolean(session?.watchPr);
   // Issue: narrow headers overflow — PaneHeaderActions.tsx's own
   // split-right/split-down buttons hide below a certain group width, and
   // this is where they're still reachable from once they do (same
@@ -668,15 +668,19 @@ export function PaneActionsMenu({
         </button>
       )}
       {session && <div className="pane-tab-overflow-divider" />}
-      {canWatchPr && session && matchedPr && (
+      {canWatchPr && session && (
         <button
           className="pane-tab-overflow-item"
           role="menuitemcheckbox"
           aria-checked={watchPr}
           title={
             watchPr
-              ? `Watching PR #${matchedPr.number} — click to stop waking this agent on updates`
-              : `Wake this agent when PR #${matchedPr.number} has CI failures, conflicts, reviews, comments, or merges`
+              ? matchedPr
+                ? `Watching PR #${matchedPr.number} — click to stop waking this agent on updates`
+                : "Stop watching"
+              : matchedPr
+                ? `Wake this agent when PR #${matchedPr.number} has CI failures, conflicts, reviews, comments, or merges`
+                : undefined
           }
           onClick={() =>
             closeMenuAfterAction(() => {

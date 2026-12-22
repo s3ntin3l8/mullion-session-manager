@@ -246,6 +246,21 @@ describe("setSessionWatchPr optimistic update & rollback (#3983)", () => {
     expect(useDashboardStore.getState().sessions.find((s) => s.id === 12)?.watchPr).toBe(false);
   });
 
+  it("restores undefined when watchPr was absent before a failed toggle", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        "PATCH /api/sessions/:id": () => jsonResponse(500, { message: "nope" }),
+      }).fetchMock,
+    );
+    const { watchPr: _ignored, ...sessionWithoutWatchPr } = SESSION as Session & {
+      watchPr?: boolean;
+    };
+    resetStore({ sessions: [sessionWithoutWatchPr] });
+    await expect(useDashboardStore.getState().setSessionWatchPr(12, true)).rejects.toThrow();
+    expect(useDashboardStore.getState().sessions.find((s) => s.id === 12)?.watchPr).toBeUndefined();
+  });
+
   it("keeps watchPr when PATCH succeeds and the follow-up GET fails", async () => {
     vi.stubGlobal(
       "fetch",

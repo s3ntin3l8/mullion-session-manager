@@ -362,7 +362,7 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
     } catch (err) {
       set((state) => ({
         sessions: state.sessions.map((s) =>
-          s.id === id ? { ...s, watchPr: previous?.watchPr ?? s.watchPr } : s,
+          s.id === id ? { ...s, watchPr: previous?.watchPr } : s,
         ),
       }));
       throw err;

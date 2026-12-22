@@ -617,4 +617,46 @@ describe("SessionRow row 1 — watch pull request (#3983)", () => {
     await user.click(screen.getByTitle("More…"));
     expect(screen.queryByRole("menuitemcheckbox", { name: "Watch pull request" })).toBeNull();
   });
+
+  it("uses a short non-interactive label on the indicator and keeps Stop watching when no PR matches", async () => {
+    const user = userEvent.setup();
+    const { container, unmount } = render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "feat/watch",
+          watchPr: true,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    const indicator = container.querySelector(".session-watch-pr-indicator");
+    expect(indicator).toHaveAttribute("aria-label", "Watching PR #42");
+    expect(indicator).toHaveAttribute("title", "Watching PR #42");
+    unmount();
+
+    // Even after moving to a branch with no matching open PR, watchPr can still be turned off.
+    render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "other-branch",
+          watchPr: true,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Watch pull request" });
+    expect(item).toHaveAttribute("aria-checked", "true");
+    expect(item).toHaveAttribute("title", "Stop watching");
+    await user.click(item);
+    expect(setSessionWatchPrMock).toHaveBeenCalledWith(1, false);
+  });
 });

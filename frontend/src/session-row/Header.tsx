@@ -88,6 +88,7 @@ export interface HeaderProps {
   onToggleMute: () => void;
   // #3983 — pull-request watch indicator and checkable menu item.
   watchPr?: boolean;
+  watchPrLabel?: string;
   watchPrTitle?: string;
   onToggleWatchPr?: () => void;
   // Named onConfirmEnd (not onEnd) deliberately: SessionRow's own `onEnd`
@@ -129,6 +130,7 @@ export function Header({
   isMuted,
   onToggleMute,
   watchPr = false,
+  watchPrLabel,
   watchPrTitle,
   onToggleWatchPr,
   onConfirmEnd,
@@ -216,8 +218,8 @@ export function Header({
           <span
             className="session-watch-pr-indicator"
             role="img"
-            aria-label={watchPrTitle ?? "Watching pull request"}
-            title={watchPrTitle ?? "Watching pull request"}
+            aria-label={watchPrLabel ?? "Watching pull request"}
+            title={watchPrLabel ?? "Watching pull request"}
           >
             <EyeIcon size={11} />
           </span>

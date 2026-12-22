@@ -162,6 +162,23 @@ describe("PaneActionsMenu — Watch pull request (#3983)", () => {
     view2.unmount();
   });
 
+  it("keeps the item available to stop watching when watchPr is true and no PR matches", async () => {
+    projects = [makeProject({ id: 1, name: "demo", cwd: "/repo", currentBranch: "other-branch" })];
+    session = makeSession({
+      id: 1,
+      projectId: 1,
+      canQueuePrompts: true,
+      liveBranch: "other-branch",
+      watchPr: true,
+    });
+    const { user } = await openMenu();
+    const item = screen.getByRole("menuitemcheckbox", { name: "Watch pull request" });
+    expect(item).toHaveAttribute("aria-checked", "true");
+    expect(item).toHaveAttribute("title", "Stop watching");
+    await user.click(item);
+    expect(setSessionWatchPr).toHaveBeenCalledWith(session.id, false);
+  });
+
   it("reports an error when setSessionWatchPr rejects", async () => {
     setSessionWatchPr.mockRejectedValueOnce(new Error("boom"));
     const { user } = await openMenu();

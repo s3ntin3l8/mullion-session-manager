@@ -345,12 +345,13 @@ export function SessionRow({
   );
   const matchedPr = matchSessionPr(prsStatus?.prs, { branch: displayBranch, taskPrNumber });
   const watchPr = Boolean(session.watchPr);
-  const canWatchPr = Boolean(session.canQueuePrompts && !isTaskSession && matchedPr);
+  const canWatchPr = Boolean(session.canQueuePrompts && !isTaskSession && (matchedPr || watchPr));
   const setSessionWatchPr = useDashboardStore((s) => s.setSessionWatchPr);
+  const watchPrLabel = matchedPr ? `Watching PR #${matchedPr.number}` : "Watching pull request";
   const watchPrTitle = watchPr
     ? matchedPr
       ? `Watching PR #${matchedPr.number} — click to stop waking this agent on updates`
-      : "Watching pull request"
+      : "Stop watching"
     : matchedPr
       ? `Wake this agent when PR #${matchedPr.number} has CI failures, conflicts, reviews, comments, or merges`
       : undefined;
@@ -643,6 +644,7 @@ export function SessionRow({
           isMuted={isMuted}
           onToggleMute={() => useDashboardStore.getState().toggleSessionMute(session.id)}
           watchPr={watchPr}
+          watchPrLabel={watchPrLabel}
           watchPrTitle={watchPrTitle}
           onToggleWatchPr={
             canWatchPr
