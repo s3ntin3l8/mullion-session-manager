@@ -352,6 +352,19 @@ a reboot (no stored boot id, an unreadable one, a non-Linux host) is a plain exi
 
 ## Side sessions and handoff
 
+Open **More actions** on a Claude Code or Codex session’s desktop tab, mobile
+session bar, or fold half header.
+
+- **Ask in side session…** starts a fresh session in the same CLI with recent
+  conversation context. Add an optional note to ask a question. The new pane
+  opens beside the source where the layout has room, or through the session
+  switcher on a phone.
+- **Continue in…** lets you choose an installed agent CLI on the source host.
+  Add an optional note to tell the new agent what to focus on.
+
+Both actions keep the source session running and report errors in the dialog,
+including when the source transcript is unavailable.
+
 `POST /api/sessions/:id/handoff` with `{ command, mode: "side" | "continue", note? }`
 starts a new session in the source session's project, host, and working directory
 while leaving the source running.

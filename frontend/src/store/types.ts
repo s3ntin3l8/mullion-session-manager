@@ -2,6 +2,7 @@ import type { ProjectPreviewConfig } from "../api/types.js";
 import type { BrowserPanelParams } from "../lib/browserPanelParams.js";
 import type { BrowserMode } from "../lib/browserTitles.js";
 import type { TaskStatus } from "../api/index.js";
+import type { HandoffSessionOptions } from "../api/sessions.js";
 import type {
   ExistingInstructionsMode,
   ScaffoldConflict,
@@ -265,6 +266,7 @@ export interface SessionsSlice {
     },
   ) => Promise<Session>;
   renameSession: (id: number, name: string) => Promise<void>;
+  handoffSession: (id: number, options: HandoffSessionOptions) => Promise<Session>;
   setSessionWatchPr: (id: number, watchPr: boolean) => Promise<void>;
   deleteSession: (id: number, cascade?: "kill" | "detach") => Promise<void>;
   promoteSession: (
