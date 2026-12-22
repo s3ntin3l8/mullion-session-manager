@@ -13,6 +13,7 @@ import {
 import { setHalvesRouter } from "./panelUtils.js";
 import { useDashboardStore } from "./store/index.js";
 import { __resetRefreshSessionsInFlightForTests } from "./store/slices/sessions.js";
+import { stubPxWidth } from "./test/appHarness.js";
 import { makeProject, makeSession } from "./test/fixtures.js";
 
 const source = makeSession({ id: 21, projectId: 1, command: "/usr/bin/claude --model opus" });
@@ -25,21 +26,21 @@ const fetchMock = vi.fn<typeof fetch>();
 const sourcePanel = {
   id: "session-21",
   api: { id: "session-21", title: "Source", location: { type: "grid" }, close },
+  group: { id: "source-group" },
 } as unknown as IDockviewPanel;
-const container = {
-  panels: [sourcePanel],
-  getPanel: (id: string) => (id === sourcePanel.id ? sourcePanel : undefined),
-  addPanel,
-  maximizeGroup,
-} as unknown as DockviewApi;
-
-async function openMenu() {
+async function openMenu(panels = [sourcePanel]) {
+  const containerApi = {
+    panels,
+    getPanel: (id: string) => panels.find((panel) => panel.id === id),
+    addPanel,
+    maximizeGroup,
+  } as unknown as DockviewApi;
   const user = userEvent.setup();
   render(
     <PaneActionsMenu
       api={sourcePanel.api}
       params={{ sessionId: source.id }}
-      containerApi={container}
+      containerApi={containerApi}
       onRename={vi.fn()}
       triggerClassName="pane-tab-btn"
     />,
@@ -103,6 +104,31 @@ describe("session handoff from the pane menu", () => {
     );
     expect(useDashboardStore.getState().sessions.map((session) => session.id)).toEqual([21, 22]);
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("tabs the side session into a tiled group at the 750px tablet column limit", async () => {
+    stubPxWidth(750);
+    const { settings } = useDashboardStore.getState();
+    useDashboardStore.setState({ settings: { ...settings, layoutMode: "auto" } });
+    const otherPanel = {
+      id: "session-23",
+      api: { id: "session-23", location: { type: "grid" } },
+      group: { id: "other-group" },
+    } as unknown as IDockviewPanel;
+    fetchMock
+      .mockResolvedValueOnce(Response.json(created, { status: 201 }))
+      .mockResolvedValueOnce(Response.json([source, created]));
+
+    const user = await openMenu([sourcePanel, otherPanel]);
+    await user.click(screen.getByRole("menuitem", { name: "Ask in side session…" }));
+    await user.click(screen.getByRole("button", { name: "Start side session" }));
+
+    expect(addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "session-22",
+        position: { referencePanel: sourcePanel, direction: "within" },
+      }),
+    );
   });
 
   it("continues from Codex in a selected installed CLI with an empty note", async () => {

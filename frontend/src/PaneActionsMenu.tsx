@@ -359,7 +359,7 @@ export function PaneActionsMenu({
       const targetLayout = { tier: resolveLayoutTier(layoutMode) };
       const presentation = resolveLayoutPresentation(layoutMode);
       if (handoff.mode === "side") {
-        if (presentation === "grid") {
+        if (presentation === "grid" && targetLayout.tier === "desktop") {
           openSessionPanel(containerApi, created, targetLayout, store.projects, {
             referencePanel: source,
             direction: "right",
