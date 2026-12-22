@@ -113,10 +113,11 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   running. Optionally, aggressive cleanup also empties ticked `~/.cache`
   subtrees (Playwright, Hugging Face, pre-commit, pip, Go build) — opt-in per
   cache in the same panel.
-  Docker volumes are never touched. Separately, a dashboard-wide banner polls the
-  same disk-usage data every 60s in the background and surfaces a
-  warning/critical low-disk-space alert (dismissible for 24h at the warning
-  level) even if you never open Settings.
+  Docker volumes are never touched. Separately, dashboard-wide banners poll the
+  same system stats every 60s in the background and surface warning/critical
+  alerts for low disk space and (on Linux, using `MemAvailable`) low host memory
+  (each dismissible for 24h at the warning level with its own preference) even
+  if you never open Settings.
 - **Every width, touch included.** Two modes, Workspace (the terminal grid)
   and Tasks (the board), with a left rail and a docked right sidebar from
   700px; two halves side by side on an unfolded foldable; and on a phone a top

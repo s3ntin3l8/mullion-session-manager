@@ -1,24 +1,26 @@
 import { useState } from "react";
 import { api } from "./api/index.js";
 import type { ResourceSeverity, SystemStats } from "./api/index.js";
+import { formatBytes } from "./formatBytes.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { WarningTriangleIcon } from "./ui/icons.js";
 import { ActionBanner } from "./ActionBanner.js";
 
 const POLL_MS = 60_000;
 const DISMISS_MS = 24 * 60 * 60 * 1000;
-const DISMISS_KEY = "mullion:storage-warning-dismissed-at";
+const STORAGE_DISMISS_KEY = "mullion:storage-warning-dismissed-at";
+const MEMORY_DISMISS_KEY = "mullion:memory-warning-dismissed-at";
 
-function dismissedRecently(): boolean {
+function dismissedRecently(key: string): boolean {
   try {
-    const value = localStorage.getItem(DISMISS_KEY);
+    const value = localStorage.getItem(key);
     return value !== null && Date.now() - Number(value) < DISMISS_MS;
   } catch {
     return false;
   }
 }
 
-function worstSeverity(stats: SystemStats | null): ResourceSeverity {
+function worstDiskSeverity(stats: SystemStats | null): ResourceSeverity {
   if (stats?.filesystems.some((filesystem) => filesystem.severity === "critical")) {
     return "critical";
   }
@@ -28,9 +30,29 @@ function worstSeverity(stats: SystemStats | null): ResourceSeverity {
   return "normal";
 }
 
-export function ResourceAlertBanner({ onOpenStorage }: { onOpenStorage: () => void }) {
+function persistDismiss(key: string, setDismissed: (value: boolean) => void) {
+  try {
+    localStorage.setItem(key, String(Date.now()));
+  } catch {
+    // The in-memory dismissal still applies when storage is blocked.
+  }
+  setDismissed(true);
+}
+
+export function ResourceAlertBanner({
+  onOpenStorage,
+  onOpenServerInfo,
+}: {
+  onOpenStorage: () => void;
+  onOpenServerInfo: () => void;
+}) {
   const [stats, setStats] = useState<SystemStats | null>(null);
-  const [dismissed, setDismissed] = useState(dismissedRecently);
+  const [storageDismissed, setStorageDismissed] = useState(() =>
+    dismissedRecently(STORAGE_DISMISS_KEY),
+  );
+  const [memoryDismissed, setMemoryDismissed] = useState(() =>
+    dismissedRecently(MEMORY_DISMISS_KEY),
+  );
 
   usePolling(
     () => {
@@ -43,33 +65,56 @@ export function ResourceAlertBanner({ onOpenStorage }: { onOpenStorage: () => vo
     { pauseWhenHidden: true },
   );
 
-  const severity = worstSeverity(stats);
-  if (severity === "normal" || (severity === "warning" && dismissed)) return null;
+  const diskSeverity = worstDiskSeverity(stats);
+  const showDisk = diskSeverity === "critical" || (diskSeverity === "warning" && !storageDismissed);
+
+  const memorySeverity = stats?.memory.severity ?? "normal";
+  const showMemory =
+    memorySeverity === "critical" || (memorySeverity === "warning" && !memoryDismissed);
+
+  if (!showDisk && !showMemory) return null;
 
   const affected =
     stats?.filesystems
-      .filter((filesystem) => filesystem.severity === severity)
+      .filter((filesystem) => filesystem.severity === diskSeverity)
       .flatMap((filesystem) => filesystem.labels)
       .join(", ") ?? "server storage";
 
-  const dismiss = () => {
-    try {
-      localStorage.setItem(DISMISS_KEY, String(Date.now()));
-    } catch {
-      // The in-memory dismissal still applies when storage is blocked.
-    }
-    setDismissed(true);
-  };
+  const availableMemory = stats?.memory.availableBytes ?? stats?.memory.freeBytes ?? 0;
+  const totalMemory = stats?.memory.totalBytes ?? 0;
 
   return (
-    <ActionBanner
-      className={`resource-alert ${severity}`}
-      icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
-      title={`${severity === "critical" ? "Critical disk space" : "Low disk space"}: ${affected}`}
-      subtext="Open server settings"
-      onOpen={onOpenStorage}
-      onDismiss={severity === "warning" ? dismiss : undefined}
-      dismissTitle="Dismiss for 24 hours"
-    />
+    <>
+      {showDisk && (
+        <ActionBanner
+          className={`resource-alert ${diskSeverity}`}
+          icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
+          title={`${diskSeverity === "critical" ? "Critical disk space" : "Low disk space"}: ${affected}`}
+          subtext="Open server settings"
+          onOpen={onOpenStorage}
+          onDismiss={
+            diskSeverity === "warning"
+              ? () => persistDismiss(STORAGE_DISMISS_KEY, setStorageDismissed)
+              : undefined
+          }
+          dismissTitle="Dismiss for 24 hours"
+        />
+      )}
+      {showMemory && (
+        <ActionBanner
+          className={`resource-alert ${memorySeverity}`}
+          icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
+          title={`${memorySeverity === "critical" ? "Critical memory" : "Low memory"}: ${formatBytes(availableMemory)} available of ${formatBytes(totalMemory)}`}
+          subtext="Open server settings"
+          onOpen={onOpenServerInfo}
+          onDismiss={
+            memorySeverity === "warning"
+              ? () => persistDismiss(MEMORY_DISMISS_KEY, setMemoryDismissed)
+              : undefined
+          }
+          dismissTitle="Dismiss for 24 hours"
+        />
+      )}
+    </>
   );
 }
