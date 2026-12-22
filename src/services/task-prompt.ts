@@ -50,6 +50,7 @@ import {
   type FocusCheck,
 } from "./task-review-focus.js";
 import { neutraliseDecisionLine } from "./task-decisions.js";
+import { followUpIssueLines } from "./task-prompt-follow-up.js";
 
 /**
  * Greedily wraps `text` to `width` columns, breaking on whitespace and
@@ -269,6 +270,10 @@ export interface WorkerPreambleOptions {
    * rounds all pass it so fresh sessions receive the same guidance.
    */
   delegation?: DelegationContext | null;
+  /** `app.config.MULLION_TASK_LABEL` — named in the follow-up-issue bullet
+   * (`--label <issueLabel>`). Every caller passes it; absent ⇒ the bullet
+   * names no label. */
+  issueLabel?: string;
 }
 
 /**
@@ -314,6 +319,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     commitTitlePath,
     agentCommand,
     delegation,
+    issueLabel,
   } = opts;
 
   const lines = [
@@ -421,14 +427,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     "- You cannot edit the pull request's description or its draft state (Mullion",
     "  owns both). When the issue or the repo asks for something in the PR",
     "  description, put it on a `Decision:` line instead of retrying the edit.",
-    "- When you skip or defer a Scope item of the issue, file a follow-up issue for it",
-    "  before you end your turn (`gh issue create`, with the context and acceptance",
-    "  criteria someone could pick up on their own) and name it on the line, as",
-    "  `Deferred: <what> (#<number>)`. Do not attach it as a sub-issue of this task's",
-    "  own issue: that would park this task. A skipped item with no issue behind it",
-    "  is treated by the reviewer as not done. If you cannot file one (issues are",
-    "  disabled, or you have no permission to), say so on a `Decision:` line instead,",
-    "  with why.",
+    ...followUpIssueLines({ parent: task.parent, issueLabel }),
   );
 
   if (commitTitlePath) {

@@ -727,6 +727,7 @@ export async function dispatchClaimedTask(
       mode: "claim",
       agentCommand: command,
       delegation: resolveWorkerDelegation(app, command, task),
+      issueLabel: app.config.MULLION_TASK_LABEL,
       // #778 — resolved against the OWNING host's own sessionsDir; see
       // task-reconciler.ts's spawnReviewAgentNow for the full rationale.
       commitTitlePath: project.conventionalCommitTitles
