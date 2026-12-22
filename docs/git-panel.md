@@ -77,7 +77,22 @@ label, **Fetch** / **Pull**, a **clone-health** check (dot = last verdict; a
 damaged clone shows the repair plan and a confirmed **Repair**, #1896), an
 **Auto-fetch** toggle and the open-repo-on-GitHub link. Sections:
 
-- **Changes** — working-tree files with inline diffs.
+- **Changes** — working-tree files with inline diffs. Click a diff line (or
+  focus it and press Enter) to comment on it; Shift+click, Shift+↑/↓ or the
+  composer's **↑ line** / **↓ line** buttons grow the selection to a range
+  within one hunk. Comments pile up across files, can be edited and removed
+  from the **Pending review comments** list under Changes, and survive closing
+  a diff or switching to another sidebar view (not a reload). **Send N
+  comments** puts them in one message on the chosen agent's prompt queue
+  (`POST /api/sessions/:id/queued-prompts`, so it arrives when the agent is
+  idle). The **Send to** picker lists only live agent sessions in the viewed
+  checkout (same project, host and worktree), defaulting to the focused one;
+  a session in the project's own checkout is a target even though the sidebar
+  has no checkout session for it. Each comment reads `path:line-range`, the
+  quoted lines, then your text; removed lines are quoted as `[removed @N]` with
+  their old number N (a removed-only range is labelled `(removed)`). A message over 32 KiB is refused with a note, and the
+  comments are cleared only once the server has accepted the message. The same
+  comment UI is on the diff a session row's file chip opens.
 - **Branches** — filterable, grouped _Current · With open PR · Task branches ·
   Prunable · Other_. Rows carry the PR chip (click opens it in the GitHub
   view), a merge-state chip (`merged`, `squash-merged`, `upstream gone`; the
