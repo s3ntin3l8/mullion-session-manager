@@ -47,6 +47,7 @@ const { parseTrackedIssue, resumeCiBlockedTasks, resetCiBlockerSweepForTests } =
   await import("../../src/services/task-ci-blocker.js");
 const { taskCiUnfixablePath } = await import("../../src/services/task-prompt.js");
 const { GitHubApiError } = await import("../../src/services/github.js");
+const { GitHubWriteScopeError } = await import("../../src/services/github-request.js");
 const { projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -266,6 +267,35 @@ describe("resuming a task parked on a root-cause issue", () => {
     await resumeCiBlockedTasks(app);
 
     expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+  });
+
+  it("does not rebase on a write-scope refusal either", async () => {
+    const app = await openApp();
+    await parked(app);
+    mockGetIssueClosure.mockResolvedValue(closed("completed"));
+    mockUpdatePullRequestBranch.mockRejectedValue(new GitHubWriteScopeError("forbidden", 403));
+
+    await resumeCiBlockedTasks(app);
+    await resumeCiBlockedTasks(app);
+
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+  });
+
+  it("reads the issue with the issues scope and updates the branch with the write scope", async () => {
+    const app = await openApp();
+    await parked(app);
+    mockGetIssueClosure.mockResolvedValue(closed("completed"));
+    mockResolveGitHubToken.mockImplementation(async (_a, _r, scope) =>
+      scope === "write" || scope === "issues" ? "tok" : null,
+    );
+    mockResolveGitHubToken.mockClear();
+
+    await resumeCiBlockedTasks(app);
+
+    const scopes = mockResolveGitHubToken.mock.calls.map((c) => c[2]);
+    expect(scopes).toEqual(expect.arrayContaining(["issues", "write"]));
+    expect(scopes).not.toContain("read");
+    expect(mockUpdatePullRequestBranch).toHaveBeenCalledTimes(1);
   });
 
   it("waits a tick when the PR moved under the update instead of rebasing", async () => {

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { GitHubApiError } from "./github.js";
+import { GitHubWriteScopeError } from "./github-request.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { addIssueBlockedBy, getIssueClosure, type IssueClosure } from "./github-issue-blocker.js";
@@ -79,11 +80,14 @@ const lastPolledAt = new Map<string, number>();
 // The head a branch update was already accepted for, so a poller cache that has
 // not caught up cannot send a second update with a stale expected head.
 const updatedHead = new Map<number, string>();
+/** Heads whose write-scope refusal was already logged, so it is said once. */
+const refusedHead = new Map<number, string>();
 
 /** Exported for tests only — both maps are module-scope state. */
 export function resetCiBlockerSweepForTests(): void {
   lastPolledAt.clear();
   updatedHead.clear();
+  refusedHead.clear();
 }
 
 function isHeadMismatch(err: unknown): boolean {
@@ -102,8 +106,9 @@ function isConflictRefusal(err: unknown): boolean {
  * Resumes every `reviewing` task parked `ci-unfixable` on an issue that has
  * closed as COMPLETED ("not planned" and duplicates leave it parked: nothing was
  * fixed). The branch is updated onto the base (`updatePullRequestBranch`, guarded
- * by the parked head); on a conflict or any refusal the existing auto-rebase takes
- * over, under its own opt-in and cap. The new head re-arms the task through
+ * by the parked head); on a conflict (409/422) the existing auto-rebase takes
+ * over, under its own opt-in and cap. Any other failure waits for the next tick:
+ * a transient one retries, a write-scope refusal is logged once per head. The new head re-arms the task through
  * `reannounceCappedTasksAfterHumanPush`, CI re-runs, and a still-red check follows
  * the ordinary red-CI loop, with no special case. Called every reconcile tick and,
  * with `closed`, straight from the issue-closed webhook. Never throws.
@@ -203,6 +208,17 @@ async function resumeOne(
       // retried by the fetch layer, so a rate limit, 5xx or network error would
       // otherwise spawn a rebase worker on a PR with no conflict: leave it for the
       // next tick.
+      if (err instanceof GitHubWriteScopeError) {
+        // The token cannot write here (403/404): retrying never helps, so say so once.
+        if (refusedHead.get(task.id) !== parkedHead) {
+          refusedHead.set(task.id, parkedHead);
+          app.log.warn(
+            { err, taskId: task.id, prNumber: pr.number },
+            "task reconcile: the write token may not update the PR branch — resume the task by hand",
+          );
+        }
+        return;
+      }
       if (!isConflictRefusal(err)) {
         app.log.info(
           { err, taskId: task.id, prNumber: pr.number },
