@@ -358,6 +358,7 @@ async function returnConflictingPrToWorker(
         : undefined,
       agentCommand: task.agentCommand,
       delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+      issueLabel: app.config.MULLION_TASK_LABEL,
       baseRef,
       reason,
     }),

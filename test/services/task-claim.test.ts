@@ -144,6 +144,25 @@ describe("claimTask", () => {
     return path.join(cwd, ".mullion-worktrees", deriveTaskBranchName(task).replace(/\//g, "-"));
   }
 
+  it("puts the configured MULLION_TASK_LABEL in the spawned worker's follow-up-issue instruction", async () => {
+    const app = await buildApp();
+    (app.config as { MULLION_TASK_LABEL: string }).MULLION_TASK_LABEL = "custom-task-label";
+    const cwd = createGitRepo();
+    const projectId = await createProject(app, cwd);
+    const task = insertReadyTask(app, projectId, 62, "some details");
+
+    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    expect(outcome.ok).toBe(true);
+
+    const call = vi
+      .mocked(childProcessSpawn)
+      .mock.calls.findLast(([command]) => command === "systemd-run");
+    const args = call?.[1] as string[];
+    expect(args[args.length - 1]).toContain("--label custom-task-label");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
   // Task-claim queueing (rate-limit-storm fix) — the old single-phase
   // `claimTask` split into `enqueueTask` (reservation, agent resolution,
   // no-seed-channel refusal) and `dispatchClaimedTask` (worktree creation,

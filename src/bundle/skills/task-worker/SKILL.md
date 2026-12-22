@@ -55,9 +55,24 @@ Make the call instead:
 
 When you skip or defer a Scope item, the record has to be durable. A line in
 a commit body is read once; an issue is picked up. File a follow-up issue for
-it before you end your turn, with the context and acceptance criteria someone
-could pick up on their own, and name it on the line (`Deferred: <what>
-(#<number>)`). Do not attach it as a sub-issue of this task's own issue: that
+it before you end your turn, and name it on the line (`Deferred: <what>
+(#<number>)`). Read the `mullion-taskmaster-issues` skill before you file it and
+write the issue the way it describes. Even if you never open it, the issue
+must have:
+
+- a Conventional Commits `type(scope): summary` title, using this repo's own
+  scope vocabulary;
+- the Task Master label (your prompt names it as `--label <label>`), so Task
+  Master can pick the issue up;
+- a body that stands on its own: paste the context that matters from this
+  task's issue and your diff instead of pointing at `#N`, because the next
+  worker sees only the issue text, not what `#N` says;
+- Scope, acceptance criteria someone could pick up on their own, and an Out of
+  scope line;
+- in a repo with `visual/scenes.json`, a visual-expect marker.
+
+When your prompt names a parent epic, attach the new issue to it as a
+sub-issue. Do not attach it as a sub-issue of this task's own issue: that
 would park this task. The reviewer treats a skipped item with no issue behind
 it as not done. If you cannot file one (issues are disabled, or you have no
 permission to), say so on a `Decision:` line instead, with why.

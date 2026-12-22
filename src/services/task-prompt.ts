@@ -50,6 +50,7 @@ import {
   type FocusCheck,
 } from "./task-review-focus.js";
 import { neutraliseDecisionLine } from "./task-decisions.js";
+import { followUpIssueLines } from "./task-prompt-follow-up.js";
 
 /**
  * Greedily wraps `text` to `width` columns, breaking on whitespace and
@@ -269,6 +270,10 @@ export interface WorkerPreambleOptions {
    * rounds all pass it so fresh sessions receive the same guidance.
    */
   delegation?: DelegationContext | null;
+  /** `app.config.MULLION_TASK_LABEL` — named in the follow-up-issue bullet
+   * (`--label <issueLabel>`). Every caller passes it; absent ⇒ the bullet
+   * names no label. */
+  issueLabel?: string;
 }
 
 /**
@@ -314,6 +319,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     commitTitlePath,
     agentCommand,
     delegation,
+    issueLabel,
   } = opts;
 
   const lines = [
@@ -421,14 +427,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     "- You cannot edit the pull request's description or its draft state (Mullion",
     "  owns both). When the issue or the repo asks for something in the PR",
     "  description, put it on a `Decision:` line instead of retrying the edit.",
-    "- When you skip or defer a Scope item of the issue, file a follow-up issue for it",
-    "  before you end your turn (`gh issue create`, with the context and acceptance",
-    "  criteria someone could pick up on their own) and name it on the line, as",
-    "  `Deferred: <what> (#<number>)`. Do not attach it as a sub-issue of this task's",
-    "  own issue: that would park this task. A skipped item with no issue behind it",
-    "  is treated by the reviewer as not done. If you cannot file one (issues are",
-    "  disabled, or you have no permission to), say so on a `Decision:` line instead,",
-    "  with why.",
+    ...followUpIssueLines({ parent: task.parent, issueLabel }),
   );
 
   if (commitTitlePath) {
@@ -1717,9 +1716,12 @@ export function buildCiFailurePrompt(
         "finish without a change and without writing that file. " +
         "If the cause is outside this PR (on the base branch, or a defect in code you did not touch), " +
         'first search the open issues for it (`gh issue list --search "<the check or error>" --state open`). ' +
-        "If one tracks it, cite it; otherwise file one with `gh issue create` (the repo's Issue " +
-        "Blueprint format, a `type(scope): summary` title with a scope from its vocabulary, and do not " +
-        "attach it as a sub-issue of this task's issue). Then end the paragraph with `Tracked in #N`, " +
+        "If one tracks it, cite it; otherwise file one with `gh issue create`, written the way the " +
+        "`mullion-taskmaster-issues` skill describes (a `type(scope): summary` title with a scope from the repo's " +
+        (opts.issueLabel
+          ? `vocabulary, \`--label ${opts.issueLabel}\``
+          : "vocabulary, the repo's Task Master label") +
+        ", and do not attach it as a sub-issue of this task's issue). Then end the paragraph with `Tracked in #N`, " +
         "using that issue's number. Mullion parks the task on that issue and resumes it by itself once " +
         "the issue closes as completed, so it must be the cause, not a general topic. If you cannot " +
         "file one, say so in the paragraph and leave out `Tracked in`; the task is then parked for a human. " +

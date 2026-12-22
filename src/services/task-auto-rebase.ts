@@ -741,6 +741,7 @@ export async function attemptAutoRebase(
     conflicts: opts.conflicts,
     agentCommand: task.agentCommand,
     delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+    issueLabel: app.config.MULLION_TASK_LABEL,
   });
   const result = await createSessionRecord(app, {
     projectId: project.id,
