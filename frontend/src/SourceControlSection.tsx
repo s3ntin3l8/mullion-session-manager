@@ -6,6 +6,9 @@ import { pullReasonMessage } from "./git/gitReasons.js";
 import { HostPullControls } from "./git/HostPullControls.js";
 import { parseUnifiedDiff, type DiffLine } from "./diffUtils.js";
 import { DiffView } from "./DiffView.js";
+import { CommentableDiff } from "./CommentableDiff.js";
+import { CheckoutCommentsBar } from "./DiffCommentsBar.js";
+import { useCheckoutKey } from "./hooks/useCheckoutKey.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { Dropdown } from "./ui/primitives.js";
 import { ErrorText } from "./ui/ErrorText.js";
@@ -55,6 +58,7 @@ export interface ProjectFileDiffProps {
 export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileDiffProps) {
   const [diffLines, setDiffLines] = useState<DiffLine[] | null | undefined>(undefined);
   const gitRefreshTrigger = useDashboardStore((s) => s.gitRefreshTrigger);
+  const checkoutKey = useCheckoutKey(projectId, sessionId);
 
   // No explicit "reset to undefined on filePath change" here — the call
   // site (below) only ever renders one ProjectFileDiff at a time, keyed by
@@ -86,7 +90,11 @@ export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileD
 
   return (
     <div className="session-file-change-diff">
-      <DiffView lines={diffLines} />
+      {checkoutKey === null ? (
+        <DiffView lines={diffLines} />
+      ) : (
+        <CommentableDiff lines={diffLines} path={filePath} checkoutKey={checkoutKey} />
+      )}
     </div>
   );
 }
@@ -466,6 +474,8 @@ function SourceControlView({
                   })}
                 </div>
               )}
+
+              <CheckoutCommentsBar projectId={effectiveProjectId} />
 
               {gitStatus.hasConflicts && (
                 <div className="github-panel-empty-row github-panel-conflicts">

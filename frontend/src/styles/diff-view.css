@@ -40,3 +40,144 @@
      still overflows and scrolls with the diff box. */
   min-width: 0;
 }
+
+/* Commenting on lines (issue #3981). A commentable line is a button; the
+   outline is the focus ring, the tinted row the selection, the left bar a
+   line that already has a comment. */
+.session-diff-line--commentable {
+  cursor: pointer;
+}
+.session-diff-line--commentable:hover {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--fg) 6%, transparent),
+    color-mix(in srgb, var(--fg) 6%, transparent)
+  );
+}
+.session-diff-line--commentable:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: -2px;
+}
+.session-diff-line--selected {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--accent, currentColor) 22%, transparent),
+    color-mix(in srgb, var(--accent, currentColor) 22%, transparent)
+  );
+}
+.session-diff-line--commented {
+  box-shadow: inset 3px 0 0 var(--accent, currentColor);
+}
+
+.session-diff-composer,
+.diff-comments {
+  white-space: normal;
+  font-family: inherit;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--fg);
+}
+.session-diff-composer {
+  position: sticky;
+  left: 0;
+  margin: 4px 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.session-diff-composer-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-diff-composer-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  /* 16px stops iOS zooming the page when the field is focused. */
+  font-size: max(16px, 0.75rem);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+.session-diff-composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.diff-comments {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sidebar);
+}
+.diff-comments-title {
+  margin: 0 0 4px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.diff-comments-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.diff-comments-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.diff-comments-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim, inherit);
+}
+.diff-comments-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-comments-actions {
+  display: flex;
+  gap: 4px;
+}
+.diff-comments-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.diff-comments-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.diff-comments-target select {
+  min-width: 0;
+  max-width: 100%;
+  font-size: max(16px, 0.75rem);
+}
+
+/* Phone width: touch-sized targets for the lines and the buttons. */
+@media (max-width: 640px) {
+  .session-diff-line--commentable {
+    min-height: 28px;
+    align-items: center;
+  }
+  .session-diff-composer-actions .sb-btn,
+  .diff-comments-actions .sb-btn,
+  .diff-comments-send .sb-btn {
+    min-height: 36px;
+  }
+}

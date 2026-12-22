@@ -2,6 +2,10 @@ import { useState } from "react";
 import { api } from "../api/index.js";
 import { parseUnifiedDiff, type DiffLine } from "../diffUtils.js";
 import { DiffView } from "../DiffView.js";
+import { CommentableDiff } from "../CommentableDiff.js";
+import { CheckoutCommentsBar } from "../DiffCommentsBar.js";
+import { useCheckoutKey } from "../hooks/useCheckoutKey.js";
+import { useDashboardStore } from "../store/index.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
 import {
   fileChangeDotClass,
@@ -18,11 +22,13 @@ import {
 // itself only ever passed the already-capped `fileChanges` array in, never
 // read the expand state back out.
 interface SessionFileDiffProps {
+  projectId: number | undefined;
   sessionId: number;
   filePath: string;
 }
 
-function SessionFileDiff({ sessionId, filePath }: SessionFileDiffProps) {
+function SessionFileDiff({ projectId, sessionId, filePath }: SessionFileDiffProps) {
+  const checkoutKey = useCheckoutKey(projectId, sessionId);
   const [diffLines, setDiffLines] = useState<DiffLine[] | null | undefined>(undefined);
 
   useAsyncData(
@@ -50,7 +56,11 @@ function SessionFileDiff({ sessionId, filePath }: SessionFileDiffProps) {
 
   return (
     <div className="session-file-change-diff" onClick={(e) => e.stopPropagation()}>
-      <DiffView lines={diffLines} />
+      {checkoutKey === null ? (
+        <DiffView lines={diffLines} />
+      ) : (
+        <CommentableDiff lines={diffLines} path={filePath} checkoutKey={checkoutKey} />
+      )}
     </div>
   );
 }
@@ -68,6 +78,7 @@ export interface FileChangesProps {
 
 export function FileChanges({ sessionId, fileChanges, hiddenFileChanges }: FileChangesProps) {
   const [expandedFilePath, setExpandedFilePath] = useState<string | null>(null);
+  const projectId = useDashboardStore((s) => s.sessions.find((x) => x.id === sessionId)?.projectId);
   const expandedFileChange = expandedFilePath
     ? fileChanges.find((fc) => fc.path === expandedFilePath)
     : undefined;
@@ -121,9 +132,15 @@ export function FileChanges({ sessionId, fileChanges, hiddenFileChanges }: FileC
           </div>
           <SessionFileDiff
             key={`${sessionId}\0${expandedFileChange.path}`}
+            projectId={projectId}
             sessionId={sessionId}
             filePath={expandedFileChange.path}
           />
+          {projectId !== undefined && (
+            <div onClick={(e) => e.stopPropagation()}>
+              <CheckoutCommentsBar projectId={projectId} sessionId={sessionId} />
+            </div>
+          )}
         </>
       )}
     </>

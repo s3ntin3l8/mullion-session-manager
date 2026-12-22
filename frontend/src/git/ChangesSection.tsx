@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { GitFileStatus } from "../api/index.js";
 import { ProjectFileDiff } from "../SourceControlSection.js";
+import { CheckoutCommentsBar } from "../DiffCommentsBar.js";
 import { useDashboardStore } from "../store/index.js";
 import { FileTextIcon } from "../ui/icons.js";
 import { IconButton, SidebarRow, SidebarSection, StatusChip } from "../ui/sidebar/index.js";
@@ -103,6 +104,7 @@ export function ChangesSection({ projectId, sessionId = null, onEditFile }: Chan
           );
         })
       )}
+      <CheckoutCommentsBar projectId={projectId} sessionId={sessionId} />
       {status?.hasConflicts && (
         <div className="sc-row-error" role="alert">
           This checkout has unresolved merge conflicts.

@@ -1,4 +1,15 @@
+import { Fragment } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import type { DiffLine } from "./diffUtils.js";
+
+/** What a caller adds to one rendered line to make it interactive (#3981). */
+export interface DiffLineExtras extends Pick<
+  HTMLAttributes<HTMLElement>,
+  "role" | "tabIndex" | "onClick" | "onKeyDown" | "onFocus" | "aria-label" | "aria-pressed"
+> {
+  className?: string;
+  ref?: Ref<HTMLSpanElement>;
+}
 
 export interface DiffViewProps {
   lines: DiffLine[];
@@ -8,6 +19,10 @@ export interface DiffViewProps {
    * the shared view.
    */
   trailingNewline?: boolean;
+  /** Per-line props for an interactive caller; plain lines when omitted. */
+  lineProps?: (index: number, line: DiffLine) => DiffLineExtras | undefined;
+  /** Content rendered right after line `index` (an inline composer). */
+  after?: (index: number) => ReactNode;
 }
 
 /**
@@ -16,17 +31,26 @@ export interface DiffViewProps {
  * and the patch text lives in `.session-diff-text`, so copying a line does
  * not pick up its numbers.
  */
-export function DiffView({ lines, trailingNewline = false }: DiffViewProps) {
-  return lines.map((line, i) => (
-    <span key={i} className={`session-diff-line session-diff-${line.type}`}>
-      <span className="session-diff-gutter" aria-hidden="true">
-        <span className="session-diff-gutter-num">{line.oldLine ?? ""}</span>
-        <span className="session-diff-gutter-num">{line.newLine ?? ""}</span>
-      </span>
-      <span className="session-diff-text">
-        {line.text}
-        {trailingNewline ? "\n" : null}
-      </span>
-    </span>
-  ));
+export function DiffView({ lines, trailingNewline = false, lineProps, after }: DiffViewProps) {
+  return lines.map((line, i) => {
+    const { className, ...extras } = lineProps?.(i, line) ?? {};
+    return (
+      <Fragment key={i}>
+        <span
+          {...extras}
+          className={`session-diff-line session-diff-${line.type}${className ? ` ${className}` : ""}`}
+        >
+          <span className="session-diff-gutter" aria-hidden="true">
+            <span className="session-diff-gutter-num">{line.oldLine ?? ""}</span>
+            <span className="session-diff-gutter-num">{line.newLine ?? ""}</span>
+          </span>
+          <span className="session-diff-text">
+            {line.text}
+            {trailingNewline ? "\n" : null}
+          </span>
+        </span>
+        {after?.(i)}
+      </Fragment>
+    );
+  });
 }
