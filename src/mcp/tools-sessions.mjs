@@ -680,7 +680,7 @@ const getSessionTranscript = {
     "page's nextSeq) to read only what came after, e.g. after prompt_session + wait_for_session. " +
     "Returns { entries: [{ seq, role: user|assistant|tool, text, ts }], nextSeq, more }; when " +
     "more is true, call again with afterSeq = nextSeq. Omit sessionId for the calling session; " +
-    "a child the caller spawned can be named. Claude Code and Codex sessions only; other CLIs " +
+    "a child the caller spawned, or the source session of a handoff, can be named. Claude Code and Codex sessions only; other CLIs " +
     "answer not-supported.",
   inputSchema: {
     type: "object",

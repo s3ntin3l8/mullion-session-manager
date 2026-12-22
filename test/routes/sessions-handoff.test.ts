@@ -34,7 +34,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { hosts, projects, sessions } = await import("../../src/db/schema.js");
-const { buildHandoffSeed, MAX_HANDOFF_SEED_BYTES } =
+const { buildHandoffSeed, readHandoffTranscript, MAX_HANDOFF_SEED_BYTES, MAX_HANDOFF_NOTE_BYTES } =
   await import("../../src/services/session-handoff.js");
 const { reclaimSessionWorktree } = await import("../../src/services/session-worktree-reclaim.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
@@ -125,6 +125,78 @@ describe("buildHandoffSeed", () => {
     expect(Buffer.byteLength(seed, "utf8")).toBeLessThanOrEqual(MAX_HANDOFF_SEED_BYTES);
     expect(seed).toContain("short first");
     expect(seed).toContain("NEWEST_");
+  });
+
+  it("caps an oversized note so the seed stays within 32 KiB and keeps a single user message", () => {
+    const { seed, omitted } = buildHandoffSeed({
+      sourceSessionId: 55,
+      mode: "side",
+      note: "N".repeat(33_000),
+      entries: [entry(1, "user", "ONLY_MESSAGE")],
+    });
+    expect(omitted).toBe(false);
+    expect(Buffer.byteLength(seed, "utf8")).toBeLessThanOrEqual(MAX_HANDOFF_SEED_BYTES);
+    expect(seed).toContain("ONLY_MESSAGE");
+    // The note is truncated to MAX_HANDOFF_NOTE_BYTES rather than blowing the 32 KiB ceiling.
+    const noteRuns = seed.match(/N+/g) ?? [];
+    expect(noteRuns.join("").length).toBeLessThanOrEqual(MAX_HANDOFF_NOTE_BYTES);
+  });
+
+  it("stays within 32 KiB and emits omission notice with an oversized note and large transcript", () => {
+    const { seed, omitted } = buildHandoffSeed({
+      sourceSessionId: 56,
+      mode: "continue",
+      note: "Q".repeat(33_000),
+      entries: [
+        entry(1, "user", `FIRST_${"x".repeat(10_000)}`),
+        entry(2, "assistant", `LATEST_${"y".repeat(30_000)}`),
+      ],
+    });
+    expect(omitted).toBe(true);
+    expect(Buffer.byteLength(seed, "utf8")).toBeLessThanOrEqual(MAX_HANDOFF_SEED_BYTES);
+    expect(seed).toContain("get_session_transcript");
+    expect(seed).toContain("mullion session transcript 56");
+    expect(seed).toContain("FIRST_");
+    expect(seed).toContain("LATEST_");
+  });
+});
+
+describe("readHandoffTranscript", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the first user message and a rolling window of the newest pages on long transcripts", async () => {
+    const totalPages = 55;
+    const chunk = "m".repeat(4_000);
+    const getTranscript = vi
+      .fn()
+      .mockImplementation(async (_id: string, opts: { afterSeq: number }) => {
+        const pageIdx = opts.afterSeq; // 0-indexed page cursor
+        const seq = pageIdx + 1;
+        const role = pageIdx === 0 ? "user" : pageIdx % 2 === 0 ? "user" : "assistant";
+        const label = pageIdx === 0 ? "VERY_FIRST_USER" : `PAGE_${pageIdx}`;
+        return {
+          ok: true,
+          entries: [entry(seq, role, `${label} ${chunk}`)],
+          nextSeq: seq,
+          more: pageIdx + 1 < totalPages,
+          file: "long-file",
+        };
+      });
+    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
+      getTranscript,
+    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+
+    const fakeApp = { log: { warn: vi.fn() } } as unknown as App;
+    const res = await readHandoffTranscript(fakeApp, "local", 99);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(getTranscript).toHaveBeenCalledTimes(totalPages);
+    expect(res.truncatedFromRead).toBe(true);
+    expect(res.entries[0]?.text).toContain("VERY_FIRST_USER");
+    expect(res.entries[res.entries.length - 1]?.text).toContain(`PAGE_${totalPages - 1}`);
+    expect(res.entries.some((e) => e.text.includes("PAGE_1 "))).toBe(false);
   });
 });
 

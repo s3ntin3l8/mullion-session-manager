@@ -11,8 +11,12 @@ export type HandoffMode = "side" | "continue";
 
 /** Total UTF-8 byte ceiling for the assembled handoff seed. */
 export const MAX_HANDOFF_SEED_BYTES = 32 * 1024;
+/** UTF-8 byte cap for the optional handoff `note` so it can never crowd out the seed ceiling. */
+export const MAX_HANDOFF_NOTE_BYTES = 4 * 1024;
+/** Rolling buffer ceiling for newest user/assistant entries while paging through long transcripts. */
+const MAX_RECENT_BUFFER_BYTES = MAX_HANDOFF_SEED_BYTES * 2;
 /** Safety cap on transcript pages read for a single handoff. */
-const MAX_HANDOFF_PAGES = 50;
+const MAX_HANDOFF_PAGES = 500;
 
 const byteLength = (text: string): number => Buffer.byteLength(text, "utf8");
 
@@ -63,7 +67,18 @@ export async function readHandoffTranscript(
   let expectedFile: string | null = null;
   let restarted = false;
   let pages = 0;
-  const entries: TranscriptEntry[] = [];
+  let firstUser: TranscriptEntry | null = null;
+  let recent: TranscriptEntry[] = [];
+  let recentBytes = 0;
+  let droppedFromRead = false;
+
+  const finalize = (hitCap: boolean): HandoffTranscriptRead => {
+    const entries =
+      firstUser !== null && !recent.some((e) => e.seq === firstUser!.seq)
+        ? [firstUser, ...recent]
+        : recent;
+    return { ok: true, entries, truncatedFromRead: droppedFromRead || hitCap };
+  };
 
   for (;;) {
     let result;
@@ -89,23 +104,35 @@ export async function readHandoffTranscript(
         expectedFile = result.file;
         afterSeq = 0;
         pages = 0;
-        entries.length = 0;
+        firstUser = null;
+        recent = [];
+        recentBytes = 0;
+        droppedFromRead = false;
         continue;
       }
-      return { ok: true, entries, truncatedFromRead: true };
+      return finalize(true);
     }
 
     for (const entry of result.entries) {
-      if (entry.role === "user" || entry.role === "assistant") {
-        entries.push(entry);
+      if (entry.role !== "user" && entry.role !== "assistant") continue;
+      if (firstUser === null && entry.role === "user") {
+        firstUser = entry;
       }
+      const entryBytes = byteLength(entry.text) + 16;
+      while (recent.length > 0 && recentBytes + entryBytes > MAX_RECENT_BUFFER_BYTES) {
+        const evicted = recent.shift()!;
+        recentBytes -= byteLength(evicted.text) + 16;
+        droppedFromRead = true;
+      }
+      recent.push(entry);
+      recentBytes += entryBytes;
     }
     pages += 1;
     if (!result.more) {
-      return { ok: true, entries, truncatedFromRead: false };
+      return finalize(false);
     }
     if (pages >= MAX_HANDOFF_PAGES || result.nextSeq <= afterSeq) {
-      return { ok: true, entries, truncatedFromRead: true };
+      return finalize(true);
     }
     afterSeq = result.nextSeq;
   }
@@ -140,13 +167,15 @@ function omissionNotice(sourceSessionId: number): string {
 }
 
 function buildFooter(mode: HandoffMode, note: string | undefined): string {
-  const trimmedNote = note?.trim();
+  const rawNote = note?.trim();
+  const trimmedNote =
+    rawNote && rawNote.length > 0 ? truncateUtf8(rawNote, MAX_HANDOFF_NOTE_BYTES) : "";
   if (mode === "side") {
-    return trimmedNote && trimmedNote.length > 0
+    return trimmedNote.length > 0
       ? `\n\nQuestion:\n${trimmedNote}`
       : `\n\nThis is a side session using the earlier conversation above as context.`;
   }
-  return trimmedNote && trimmedNote.length > 0
+  return trimmedNote.length > 0
     ? `\n\nCarry on the work from the earlier conversation above.\n\n${trimmedNote}`
     : `\n\nCarry on the work from the earlier conversation above.`;
 }
@@ -232,13 +261,19 @@ export function buildHandoffSeed(input: BuildHandoffSeedInput): {
   let keptFirst: string | null = null;
   const keptTail: string[] = [];
 
-  if (firstUser !== undefined && remaining > 0) {
-    const maxFirst = tail.length > 0 ? Math.floor(budget / 2) : budget;
-    const fitted = fitEntry(firstUser.role, firstUser.text, maxFirst);
-    if (fitted.cut) omitted = true;
-    if (fitted.formatted.length > 0) {
-      keptFirst = fitted.formatted;
-      remaining -= byteLength(fitted.formatted);
+  if (firstUser !== undefined) {
+    if (remaining > 0) {
+      const maxFirst = tail.length > 0 ? Math.floor(budget / 2) : budget;
+      const fitted = fitEntry(firstUser.role, firstUser.text, maxFirst);
+      if (fitted.cut) omitted = true;
+      if (fitted.formatted.length > 0) {
+        keptFirst = fitted.formatted;
+        remaining -= byteLength(fitted.formatted);
+      } else {
+        omitted = true;
+      }
+    } else {
+      omitted = true;
     }
   }
 
@@ -270,6 +305,11 @@ export function buildHandoffSeed(input: BuildHandoffSeedInput): {
   const keptParts: string[] = [];
   if (keptFirst !== null) keptParts.push(keptFirst);
   keptParts.push(...keptTail);
+  // Anything skipped out of the fast path with a non-empty transcript that
+  // ended up dropping at least one message must announce the omission.
+  if (!omitted && keptParts.length < messages.length) {
+    omitted = true;
+  }
 
   return {
     seed: assemble(header, keptParts.join("\n\n"), endFence, omitted ? notice : null, footer),

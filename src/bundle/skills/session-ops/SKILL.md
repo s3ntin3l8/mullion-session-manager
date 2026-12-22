@@ -132,7 +132,7 @@ agent_busy` if you ask to `wait` while the child is mid-turn (prompt without
 shell child. A prompt you send does
 not clear the child's attention badge for the human.
 
-Only your own children are reachable — a sibling or unrelated session is `403`.
+Only your own children are reachable — a sibling or unrelated session is `403` (except that a session started via handoff may read its source session's transcript with `get_session_transcript` / `session transcript`, read-only).
 
 This is a genuine child session — it survives if you're later killed, not a
 `Task`-tool subagent (no session, no PTY). A spawned child always starts as
