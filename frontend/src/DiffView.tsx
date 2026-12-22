@@ -5,7 +5,7 @@ import type { DiffLine } from "./diffUtils.js";
 /** What a caller adds to one rendered line to make it interactive (#3981). */
 export interface DiffLineExtras extends Pick<
   HTMLAttributes<HTMLElement>,
-  "role" | "tabIndex" | "onClick" | "onKeyDown" | "onFocus" | "aria-label" | "aria-pressed"
+  "role" | "tabIndex" | "onClick" | "onKeyDown" | "onFocus" | "aria-description" | "aria-pressed"
 > {
   className?: string;
   ref?: Ref<HTMLSpanElement>;

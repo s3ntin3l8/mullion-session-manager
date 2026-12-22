@@ -147,9 +147,11 @@ export function CommentableDiff({ lines, path, checkoutKey }: CommentableDiffPro
     return {
       role: "button",
       tabIndex: i === rovingIdx ? 0 : -1,
-      // The visible text is the whole patch line, marker included, and an
-      // accessible name must contain it (axe label-content-name-mismatch).
-      "aria-label": `${q.type === "del" ? "Removed line" : "Line"} ${q.num}: ${line.text}${q.text ? "" : " (blank)"}`,
+      // No aria-label: the name comes from the visible patch text (marker
+      // included; the gutter is aria-hidden), so it can never disagree with
+      // what is shown (axe label-content-name-mismatch). The line number
+      // goes in the description instead.
+      "aria-description": `${q.type === "del" ? "Removed line" : "Line"} ${q.num}`,
       "aria-pressed": selected,
       className: cls.join(" "),
       ref: (el: HTMLSpanElement | null) => {
