@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api/index.js";
 import { Button } from "./ui/sidebar/index.js";
 import { ErrorText } from "./ui/ErrorText.js";
 import { useDashboardStore } from "./store/index.js";
-import { useDiffComments, useDiffCommentsStore } from "./store/diffComments.js";
+import {
+  useDiffComments,
+  useDiffCommentsSending,
+  useDiffCommentsStore,
+} from "./store/diffComments.js";
 import { sessionsInCheckout } from "./lib/checkoutSharing.js";
 import { describeError } from "./lib/describeError.js";
 import {
@@ -21,15 +25,38 @@ import { useCheckoutKey } from "./hooks/useCheckoutKey.js";
 // never from the sidebar's checkout session id: that is null for a session
 // working in the project's own checkout.
 
-function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: DiffComment }) {
+function CommentItem({
+  checkoutKey,
+  comment,
+  sending,
+  onRemoved,
+}: {
+  checkoutKey: string;
+  comment: DiffComment;
+  sending: boolean;
+  onRemoved: (id: string) => void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
+  const itemRef = useRef<HTMLLIElement>(null);
+  const refocusEdit = useRef(false);
+  useEffect(() => {
+    // Closing the editor unmounts the focused textarea: put focus back on Edit.
+    if (draft === null && refocusEdit.current) {
+      refocusEdit.current = false;
+      itemRef.current?.querySelector<HTMLElement>("[data-edit-btn]")?.focus();
+    }
+  }, [draft]);
+  const closeEditor = () => {
+    refocusEdit.current = true;
+    setDraft(null);
+  };
   const store = useDiffCommentsStore.getState();
   const where = `${comment.path}:${commentRangeLabel(comment.lines)}`;
   if (draft !== null) {
     const save = () => {
       if (!draft.trim()) return;
       store.edit(checkoutKey, comment.id, draft.trim());
-      setDraft(null);
+      closeEditor();
     };
     return (
       <li className="diff-comments-item">
@@ -46,7 +73,7 @@ function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: D
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
-                setDraft(null);
+                closeEditor();
               } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 save();
@@ -58,7 +85,7 @@ function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: D
           <Button size="sm" variant="primary" disabled={!draft.trim()} onClick={save}>
             Save
           </Button>
-          <Button size="sm" onClick={() => setDraft(null)}>
+          <Button size="sm" onClick={closeEditor}>
             Cancel
           </Button>
         </div>
@@ -66,7 +93,7 @@ function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: D
     );
   }
   return (
-    <li className="diff-comments-item">
+    <li ref={itemRef} className="diff-comments-item">
       <span className="diff-comments-where mono" title={where}>
         {where}
       </span>
@@ -75,6 +102,8 @@ function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: D
         <Button
           size="sm"
           variant="ghost"
+          data-edit-btn
+          disabled={sending}
           aria-label={`Edit comment on ${where}`}
           onClick={() => setDraft(comment.text)}
         >
@@ -83,8 +112,12 @@ function CommentItem({ checkoutKey, comment }: { checkoutKey: string; comment: D
         <Button
           size="sm"
           variant="ghost"
+          disabled={sending}
           aria-label={`Remove comment on ${where}`}
-          onClick={() => store.remove(checkoutKey, comment.id)}
+          onClick={() => {
+            onRemoved(comment.id);
+            store.remove(checkoutKey, comment.id);
+          }}
         >
           Remove
         </Button>
@@ -105,8 +138,24 @@ export function DiffCommentsBar({
   const sessions = useDashboardStore((s) => s.sessions);
   const activePanelId = useDashboardStore((s) => s.activePanelId);
   const [picked, setPicked] = useState<number | null>(null);
-  const [sending, setSending] = useState(false);
+  const sending = useDiffCommentsSending(checkoutKey);
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusAfterRemove = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    // A removed item unmounts with the focus on it: move to the neighbour's
+    // Remove button (the next, else the previous) or, with none left, nothing.
+    const at = focusAfterRemove.current;
+    if (at === null) return;
+    focusAfterRemove.current = null;
+    const buttons = sectionRef.current?.querySelectorAll<HTMLElement>(
+      ".diff-comments-actions button",
+    );
+    const items = sectionRef.current?.querySelectorAll<HTMLElement>(".diff-comments-item");
+    const item = items?.[Math.min(at, (items?.length ?? 1) - 1)];
+    (item?.querySelector<HTMLElement>(".diff-comments-actions button") ?? buttons?.[0])?.focus();
+  }, [comments.length]);
 
   if (comments.length === 0 || !project) return null;
 
@@ -123,9 +172,11 @@ export function DiffCommentsBar({
   const count = `${comments.length} ${comments.length === 1 ? "comment" : "comments"}`;
 
   const send = async () => {
-    if (!target || tooLarge || sending) return;
+    const store = useDiffCommentsStore.getState();
+    // Read the shared flag fresh: a second bar for this checkout may have set it.
+    if (!target || tooLarge || store.sending[checkoutKey]) return;
     const sent = comments.map((c) => c.id);
-    setSending(true);
+    store.setSending(checkoutKey, true);
     setError(null);
     try {
       await api.queuePrompt(target.id, message);
@@ -138,16 +189,24 @@ export function DiffCommentsBar({
     } catch (err) {
       setError(describeError(err, "Could not send the comments."));
     } finally {
-      setSending(false);
+      useDiffCommentsStore.getState().setSending(checkoutKey, false);
     }
   };
 
   return (
-    <section className="diff-comments" aria-label="Pending review comments">
+    <section ref={sectionRef} className="diff-comments" aria-label="Pending review comments">
       <h4 className="diff-comments-title">{count} to send</h4>
       <ul className="diff-comments-list">
-        {comments.map((c) => (
-          <CommentItem key={c.id} checkoutKey={checkoutKey} comment={c} />
+        {comments.map((c, i) => (
+          <CommentItem
+            key={c.id}
+            checkoutKey={checkoutKey}
+            comment={c}
+            sending={sending}
+            onRemoved={() => {
+              focusAfterRemove.current = i;
+            }}
+          />
         ))}
       </ul>
       <div className="diff-comments-send">
@@ -200,5 +259,7 @@ export function CheckoutCommentsBar({
   sessionId?: number | null;
 }) {
   const key = useCheckoutKey(projectId, sessionId);
-  return key === null ? null : <DiffCommentsBar checkoutKey={key} projectId={projectId} />;
+  return key === null ? null : (
+    <DiffCommentsBar key={key} checkoutKey={key} projectId={projectId} />
+  );
 }

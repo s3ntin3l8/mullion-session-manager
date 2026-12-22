@@ -89,8 +89,8 @@ damaged clone shows the repair plan and a confirmed **Repair**, #1896), an
   checkout (same project, host and worktree), defaulting to the focused one;
   a session in the project's own checkout is a target even though the sidebar
   has no checkout session for it. Each comment reads `path:line-range`, the
-  quoted lines, then your text; removed lines are marked `[removed]` and use
-  their old numbers. A message over 32 KiB is refused with a note, and the
+  quoted lines, then your text; removed lines are quoted as `[removed @N]` with
+  their old number N (a removed-only range is labelled `(removed)`). A message over 32 KiB is refused with a note, and the
   comments are cleared only once the server has accepted the message. The same
   comment UI is on the diff a session row's file chip opens.
 - **Branches** — filterable, grouped _Current · With open PR · Task branches ·

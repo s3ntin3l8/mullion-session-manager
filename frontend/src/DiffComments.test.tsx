@@ -77,7 +77,7 @@ async function openFile(u: ReturnType<typeof user>, file: string) {
 }
 
 beforeEach(() => {
-  useDiffCommentsStore.setState({ byCheckout: {} });
+  useDiffCommentsStore.setState({ byCheckout: {}, sending: {} });
   m.getProjectGitFileDiff.mockResolvedValue({ patch: PATCH } as never);
   m.queuePrompt.mockResolvedValue({} as never);
   seed();
@@ -192,6 +192,24 @@ describe("commenting on diff lines", () => {
     expect(screen.getByText("1 comment to send")).toBeTruthy();
   });
 
+  it("keeps keyboard focus after saving, cancelling and removing a comment", async () => {
+    const u = user();
+    renderChanges();
+    await openFile(u, "a.ts");
+    await comment(u, /Line 1: one/, "first");
+    await comment(u, /Line 3: three/, "third");
+    const editFirst = () => screen.getByRole("button", { name: /Edit comment on a.ts:1$/ });
+    await u.click(editFirst());
+    await u.keyboard("{Escape}");
+    expect(document.activeElement).toBe(editFirst());
+    await u.click(editFirst());
+    await u.click(screen.getByRole("button", { name: "Save" }));
+    expect(document.activeElement).toBe(editFirst());
+    await u.click(screen.getByRole("button", { name: /Remove comment on a.ts:1$/ }));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/a.ts:3$/);
+  });
+
   it("does not turn a text selection (copying) into a comment", async () => {
     const u = user();
     renderChanges();
@@ -240,13 +258,30 @@ describe("sending the comments", () => {
     expect(m.queuePrompt).toHaveBeenCalledTimes(1);
     const [id, text] = m.queuePrompt.mock.calls[0];
     expect(id).toBe(2);
-    expect(text).toContain("a.ts:2 (removed)\n> [removed] two\n\nkeep it");
+    expect(text).toContain("a.ts:2 (removed)\n> [removed @2] two\n\nkeep it");
     // Still pending while the request is in flight.
     expect(screen.getByText("keep it")).toBeTruthy();
     accept();
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Pending review comments" })).toBeNull(),
     );
+  });
+
+  it("sends only once when two bars for the same checkout are mounted", async () => {
+    const u = user();
+    m.queuePrompt.mockReturnValue(new Promise(() => {}) as never);
+    await withComment(u);
+    render(<ChangesSection projectId={1} onEditFile={vi.fn()} />);
+    const sends = screen.getAllByRole("button", { name: "Send 1 comment" });
+    expect(sends).toHaveLength(2);
+    await u.click(sends[0]);
+    expect(m.queuePrompt).toHaveBeenCalledTimes(1);
+    for (const b of screen.getAllByRole("button", { name: /Sending/ })) {
+      expect((b as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(
+      (screen.getAllByRole("button", { name: /^Edit comment/ })[0] as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("keeps every comment and says why when the API refuses", async () => {

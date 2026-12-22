@@ -55,7 +55,8 @@ export function lineIsCommented(
  * `12`, `12-14`, or for removed lines only `12-14 (removed)`: a removed line
  * has no number in the file as it is now, so its OLD number is given and
  * flagged. A range mixing both is given in new numbers; the removed lines
- * inside it are marked where they are quoted.
+ * inside it are quoted as `[removed @old-number]`, so the old number is always
+ * in the message.
  */
 export function commentRangeLabel(lines: readonly QuotedLine[]): string {
   const kept = lines.filter((l) => l.type !== "del").map((l) => l.num);
@@ -67,7 +68,9 @@ export function commentRangeLabel(lines: readonly QuotedLine[]): string {
 }
 
 function formatComment(c: DiffComment): string {
-  const quoted = c.lines.map((l) => (l.type === "del" ? `> [removed] ${l.text}` : `> ${l.text}`));
+  const quoted = c.lines.map((l) =>
+    l.type === "del" ? `> [removed @${l.num}] ${l.text}` : `> ${l.text}`,
+  );
   return [`${c.path}:${commentRangeLabel(c.lines)}`, ...quoted, "", c.text.trim()].join("\n");
 }
 

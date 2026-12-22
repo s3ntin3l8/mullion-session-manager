@@ -1,3 +1,4 @@
+import serverShared from "../../../src/services/hook-adapters/shared.ts?raw";
 import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "../diffUtils.js";
 import { makeProject, makeSession } from "../test/fixtures.js";
@@ -80,8 +81,8 @@ describe("the message", () => {
     expect(message).toBe(
       [
         "Review comments on your changes (2 comments):",
-        "src/a.ts:10-11\n> keep\n> [removed] old line\n> new line\n\nwhy?",
-        "src/b.ts:11 (removed)\n> [removed] old line\n\ndrop it",
+        "src/a.ts:10-11\n> keep\n> [removed @11] old line\n> new line\n\nwhy?",
+        "src/b.ts:11 (removed)\n> [removed @11] old line\n\ndrop it",
       ].join("\n\n"),
     );
     expect(formatCommentsMessage([{ id: "1", path: "a", lines: [q(4)], text: "t" }])).toContain(
@@ -130,5 +131,14 @@ describe("sharing a checkout", () => {
     expect(ids(checkoutKey(null, project))).toEqual([1]);
     expect(ids(checkoutKey(worktree, project))).toEqual([2, 3]);
     expect(ids(checkoutKey(remote, project))).toEqual([4]);
+  });
+});
+
+describe("MAX_COMMENT_MESSAGE_BYTES", () => {
+  it("matches the server's MAX_PROMPT_BYTES", () => {
+    const src = serverShared;
+    const m = /export const MAX_PROMPT_BYTES = (\d+) \* (\d+);/.exec(src);
+    expect(m).not.toBeNull();
+    expect(Number(m![1]) * Number(m![2])).toBe(MAX_COMMENT_MESSAGE_BYTES);
   });
 });

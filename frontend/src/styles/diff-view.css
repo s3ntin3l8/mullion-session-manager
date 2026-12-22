@@ -169,8 +169,8 @@
   font-size: max(16px, 0.75rem); /* font-size-px-ok: 16px floor stops iOS focus-zoom */
 }
 
-/* Phone width: touch-sized targets for the lines and the buttons. */
-@media (max-width: 640px) {
+/* Phone tier or a coarse pointer: touch-sized targets for the lines and buttons. */
+@media (pointer: coarse), (max-width: 699.98px) {
   .session-diff-line--commentable {
     min-height: 28px;
     align-items: center;
@@ -178,6 +178,6 @@
   .session-diff-composer-actions .sb-btn,
   .diff-comments-actions .sb-btn,
   .diff-comments-send .sb-btn {
-    min-height: 36px;
+    min-height: 44px;
   }
 }
