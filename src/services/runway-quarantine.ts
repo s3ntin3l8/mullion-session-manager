@@ -149,14 +149,24 @@ export function claimTargets(
   return [agent, ...named];
 }
 
+/** Details of a quarantined target returned by `quarantinedTarget`. */
+export interface QuarantinedTargetInfo {
+  target: string;
+  reason: string | null;
+  resetAt: Date | null;
+  since: Date | null;
+}
+
 /** The first of `targets` that is quarantined, with its details, or null. */
 export function quarantinedTarget(
   app: FastifyInstance,
   targets: string[],
-): { target: string; reason: string | null } | null {
+): QuarantinedTargetInfo | null {
   for (const target of targets) {
     const info = agentQuarantineInfo(app, target);
-    if (info.quarantined) return { target, reason: info.reason };
+    if (info.quarantined) {
+      return { target, reason: info.reason, resetAt: info.resetAt, since: info.since };
+    }
   }
   return null;
 }
@@ -321,7 +331,15 @@ export function applyRunwaySnapshot(app: FastifyInstance, limits: RunwayLimits):
   }
 
   for (const [agent, info] of exhaustedFor) {
-    const existing = quarantined.get(agent);
+    const existingEntry = quarantined.get(agent);
+    // An entry whose window has already reset or gone stale has already
+    // lifted lazily (`isAgentQuarantined`); treat it as absent so a fresh
+    // exhaustion stamps a new `since` rather than reusing the expired one.
+    const existingExpired =
+      existingEntry !== undefined &&
+      ((existingEntry.resetAt !== null && existingEntry.resetAt.getTime() <= now.getTime()) ||
+        isStale(app, existingEntry, now.getTime()));
+    const existing = existingExpired ? undefined : existingEntry;
     // Keep the ORIGINAL "since" when the same agent stays quarantined, so
     // the UI shows how long it has been out rather than resetting the clock
     // on every poll.

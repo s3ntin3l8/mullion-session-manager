@@ -238,6 +238,13 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       // applies to both fresh claims and queued retries.
       continue;
     }
+    if (outcome.reason === "quota-held") {
+      // Issue #4020 — waiting for the agent's Runway quota to reset.
+      // `continue`, never `return`: it holds no slot and must not delay a
+      // later task on another agent. No backoff and no 6h give-up clock: a
+      // weekly quota can stay exhausted for days and lifts itself on reset.
+      continue;
+    }
     if (outcome.reason === "retry-waiting") {
       // Issue #3194 — a retry waiting for a HOST: the preserved branch lives
       // on its original host, so failing the task after 6h would free
