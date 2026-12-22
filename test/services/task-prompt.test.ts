@@ -883,6 +883,11 @@ describe("buildCiFailurePrompt", () => {
     // A runner flake is routed to Mullion's own re-run, not to the declaration.
     expect(out).toContain("A flaky run is not unfixable");
     expect(out).toContain("Mullion re-runs the failed jobs itself");
+    // A cause outside the PR is searched for, cited or filed, and named as `Tracked in #N`.
+    expect(out).toContain("gh issue list --search");
+    expect(out).toContain("gh issue create");
+    expect(out).toContain("`Tracked in #N`");
+    expect(out).toContain("do not attach it as a sub-issue of this task's issue");
     // Absent when the caller has no path to offer.
     expect(buildCiFailurePrompt({ ...base, failingChecks: [{ name: "x" }] })).not.toContain(
       "cannot be fixed from this PR",

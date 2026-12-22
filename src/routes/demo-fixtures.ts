@@ -74,6 +74,8 @@ const TEXT_COLUMNS = [
 ] as const;
 
 const INTEGER_COLUMNS = [
+  // The issue a `ci-unfixable` park waits on (the card reads "Waiting for #N").
+  "ciBlockerIssue",
   "issueNumber",
   "prNumber",
   "autoReturnRounds",

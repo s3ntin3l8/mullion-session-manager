@@ -48,6 +48,7 @@ import {
 } from "./task-reconciler-draft-pr.js";
 import { processHermesDispatch, processHermesRuns } from "./task-reconciler-hermes.js";
 import { finishMergedDoneTask, processMergeRequests } from "./task-reconciler-merge.js";
+import { resumeCiBlockedTasks } from "./task-ci-blocker.js";
 import { processReviewingPrState } from "./task-reconciler-pr-state.js";
 import {
   processConventionalTitlesAutoEnable,
@@ -235,6 +236,8 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
   // to keep being retried regardless of what's currently claimed/in_progress.
   await processReleaseRequests(app);
   await reannounceCappedTasksAfterHumanPush(app);
+  // A `ci-unfixable` park waiting on a root-cause issue resumes once it closes.
+  await resumeCiBlockedTasks(app);
   // #2804 — safety net for a task session nothing links to (or whose task is
   // archived). Not awaited: a slow terminate must not hold the tick; the sweep
   // never throws and drops an overlapping call.

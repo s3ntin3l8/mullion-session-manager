@@ -20,6 +20,7 @@ import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { isApprovingVerdict } from "./task-prompt.js";
+import { linkCiBlocker, resolveCiBlocker } from "./task-ci-blocker.js";
 
 // A red check on a head the worker was ALREADY sent back for means it came back
 // without pushing: what is red is usually not the code (a lost runner, an
@@ -235,16 +236,21 @@ async function parkRedCiForHuman(
     alertsUrl?: string;
     /** `code-scanning-alerts` only: replace an approved task's round-cap stamp. */
     overCap?: boolean;
+    /** `ci-unfixable` only: the confirmed open issue tracking the root cause; the task waits on it. */
+    blockerIssue?: number;
   },
-): Promise<void> {
+): Promise<boolean> {
   const names = park.redChecks.map((c) => c.name).join(", ");
   const detail = park.workerReason || park.alertTitle;
+  const waiting =
+    park.blockerIssue === undefined ? "" : ` — resumes when #${park.blockerIssue} closes`;
   const parked = app.db
     .update(tasks)
     .set({
       autoReturnCapAnnouncedAt: new Date(),
       needsHumanReason: park.reason,
-      ciHoldNote: detail ? `${names} — ${detail}` : names,
+      ciHoldNote: `${detail ? `${names} — ${detail}` : names}${waiting}`,
+      ciBlockerIssue: park.blockerIssue ?? null,
       ciFailureKind: null,
       ciFailureCause: null,
       lastReviewedHeadSha: park.headSha,
@@ -259,7 +265,7 @@ async function parkRedCiForHuman(
       ),
     )
     .run();
-  if (parked.changes === 0) return;
+  if (parked.changes === 0) return false;
   ciRerunRequestedAt.delete(task.id);
   await recordFlakeCause(app, task, park);
   app.log.warn(
@@ -295,11 +301,16 @@ async function parkRedCiForHuman(
       : park.reason === "ci-cancelled"
         ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames})${park.mergeableState === "blocked" ? ", so GitHub will not merge this commit" : ""}.${cancelledRerun}${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
         : park.reason === "ci-unfixable"
-          ? `The worker was sent back for a failing CI ${failureKind} on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. A human can approve the task and use "Merge anyway" if the ${failureKind} is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
+          ? `The worker was sent back for a failing CI ${failureKind} on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. ${
+              park.blockerIssue === undefined
+                ? ""
+                : ` The cause is tracked in #${park.blockerIssue}: this task resumes by itself once that issue closes as completed (Mullion then updates the branch and CI re-runs).`
+            } A human can approve the task and use "Merge anyway" if the ${failureKind} is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
           : park.workflowOnly
             ? `A CI workflow is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing. Mullion found no red check run to re-run and parked the task for a human to resolve the workflow failure.`
             : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
   await postReviewFindingsComment(app, task, project, { body });
+  return true;
 }
 
 /**
@@ -347,15 +358,19 @@ export async function holdRedCiWithoutProgress(
   const declared = await readUnfixableDeclaration(app, task, current.headSha);
   if (declared === "transient") return true;
   if (declared !== null) {
-    await parkRedCiForHuman(app, task, project, {
+    const workerReason = sanitiseCiUnfixableReason(declared);
+    const blocker = await resolveCiBlocker(app, task, current.repoRef, workerReason);
+    const parked = await parkRedCiForHuman(app, task, project, {
       reason: "ci-unfixable",
       headSha: current.headSha,
       redChecks,
       repoRef: current.repoRef,
       mergeableState: current.mergeableState,
       workflowOnly: current.workflowOnly,
-      workerReason: sanitiseCiUnfixableReason(declared),
+      workerReason,
+      blockerIssue: blocker?.number,
     });
+    if (parked && blocker) await linkCiBlocker(app, task, current.repoRef, blocker);
     return true;
   }
 

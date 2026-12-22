@@ -120,6 +120,22 @@ describe("a parked red CI check", () => {
     expect(screen.queryByText(/Round 5/)).toBeNull();
   });
 
+  it("says it is waiting on the root-cause issue instead of needing a human", () => {
+    tasks = [
+      makeTask({
+        id: 1,
+        ...parked,
+        needsHumanReason: "ci-unfixable",
+        ciHoldNote: "visual / health — axe — resumes when #4083 closes",
+        ciBlockerIssue: 4083,
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const line = screen.getByTestId("ci-hold-needs-human");
+    expect(line).toHaveTextContent("Waiting for #4083 (visual / health)");
+    expect(line).not.toHaveTextContent("needs a human");
+  });
+
   it("counts the checks instead of listing several, with the full note in the tooltip", () => {
     const note =
       "test-frontend / test-merge, test-frontend / test-shard (1), test-frontend / lint-and-test — a base-branch regression";
