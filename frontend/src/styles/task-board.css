@@ -73,7 +73,7 @@
    column (.kanban-column-accepting stretches, its body fills), so a drop
    released in the blank band below the cards still lands on the column
    instead of on .task-board-lanes, which has no drop handler. */
-.task-lane:has(.kanban-column-accepting) {
+.task-lane:not(.task-lane-flat):has(.kanban-column-accepting) {
   flex: 1 0 auto;
 }
 .task-lane:not(.task-lane-flat):has(.kanban-column-accepting) > .tasks-board {
