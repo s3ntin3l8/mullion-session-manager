@@ -614,6 +614,7 @@ describe("startTaskWatcher", () => {
         body: "details",
         htmlUrl: "https://x/42",
         status: "ready",
+        boardOrder: 0,
         // An ordinary task: only the install's own bot's issues are proposals.
         proposalState: null,
         // #667 — absent from listLabeledIssues' mocked return above, so

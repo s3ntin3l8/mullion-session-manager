@@ -91,6 +91,31 @@ export function boardColumnTasks(tasks: Task[], columnId: TaskStatus): Task[] {
   return [...orderTasksForColumn(tasks, "in_progress"), ...orderTasksForColumn(tasks, "claimed")];
 }
 
+/**
+ * Each claimable queued task's place in line, starting at 1: Claimed tasks in
+ * the order dispatch takes them, then Ready ones in the order auto-claim does.
+ * A task the sweeps would skip now (archived, unapproved, blocked, a Ready one
+ * not yet checked, rate-limit parked, held or failing at dispatch) has no place.
+ */
+export function queuePositions(tasks: Task[], now = Date.now()): Map<number, number> {
+  const waiting = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
+  // Every dispatch hold leaves its reason on the row. A full host is only a
+  // wait for a slot, so that one keeps its place.
+  const claimed = orderTasksForColumn(tasks, "claimed").filter(
+    (t) =>
+      waiting(t) &&
+      t.blockedState !== "blocked" &&
+      (t.failureReason === null || t.failureReason.startsWith("Waiting for a free worker slot")),
+  );
+  const ready = orderTasksForColumn(tasks, "ready").filter(
+    (t) =>
+      waiting(t) &&
+      t.blockedState === "clear" &&
+      !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now),
+  );
+  return new Map([...claimed, ...ready].map((t, i) => [t.id, i + 1]));
+}
+
 /** Per-status counts as the board shows them: queued tasks count under In progress. */
 export function foldClaimedCounts(counts: Record<TaskStatus, number>): Record<TaskStatus, number> {
   return { ...counts, in_progress: counts.in_progress + counts.claimed, claimed: 0 };

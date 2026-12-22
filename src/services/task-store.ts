@@ -303,6 +303,20 @@ export function listProjectRefsOldestFirst(app: FastifyInstance) {
     .all();
 }
 
+/**
+ * The `boardOrder` that puts a task at the bottom of a column: one past the
+ * largest in that status. For "claimed" that is the back of the queue (issue
+ * #4148). `db` may be a transaction.
+ */
+export function nextBoardOrder(db: Pick<FastifyInstance["db"], "select">, status: string): number {
+  const row = db
+    .select({ max: sql<number | null>`max(${tasks.boardOrder})` })
+    .from(tasks)
+    .where(eq(tasks.status, status))
+    .get();
+  return (row?.max ?? -1) + 1;
+}
+
 export function insertTask(app: FastifyInstance, values: NewTask): TaskRow | undefined {
   const [created] = app.db.insert(tasks).values(values).returning().all();
   return created;

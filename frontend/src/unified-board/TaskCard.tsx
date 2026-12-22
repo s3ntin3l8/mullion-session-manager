@@ -68,6 +68,8 @@ export function TaskCard({
   onDragFinish,
   selected = false,
   inStack = false,
+  queuePosition,
+  refusesDrop = false,
 }: {
   task: Task;
   project:
@@ -97,6 +99,11 @@ export function TaskCard({
   selected?: boolean;
   // Inside an expanded blocked stack, whose summary already says what blocks it.
   inStack?: boolean;
+  // Place in the run queue (tasksBoard.ts queuePositions); unset for a task
+  // that is not waiting to run.
+  queuePosition?: number;
+  // A running card is not a queue position: it takes no drop.
+  refusesDrop?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // #3194 — a "Start fresh" that the server refused (409: the task is not
@@ -190,6 +197,8 @@ export function TaskCard({
 
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!acceptsDrop || !e.dataTransfer.types.includes(TASK_DRAG_MIME)) return;
+    // Stopped but not prevented: the browser shows "no drop" here.
+    if (refusesDrop) return e.stopPropagation();
     e.preventDefault();
     e.stopPropagation();
     setDropTarget(true);
@@ -197,7 +206,7 @@ export function TaskCard({
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     setDropTarget(false);
-    if (!acceptsDrop) return;
+    if (!acceptsDrop || refusesDrop) return;
     const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
     const draggedId = Number(idStr);
     if (!idStr || !Number.isFinite(draggedId)) return;
@@ -310,7 +319,7 @@ export function TaskCard({
       // Lets the board find a card again after its layout changes (the
       // stacked switch keeps the selected card in view and moves it, #3011).
       data-task-id={task.id}
-      draggable={!isProposal}
+      draggable={!isProposal && task.status !== "in_progress"}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={() => setDropTarget(false)}
@@ -438,6 +447,14 @@ export function TaskCard({
         {/* #1015 (archive) — hidden by default (UnifiedBoard.tsx's
             showArchived toggle), so this badge only ever renders once the
             user has explicitly asked to see archived tasks. */}
+        {queuePosition !== undefined && (
+          <span
+            className="task-card-queue"
+            title={queuePosition === 1 ? "Next to run" : `Number ${queuePosition} in the queue`}
+          >
+            {queuePosition === 1 ? "Next up" : `Queue #${queuePosition}`}
+          </span>
+        )}
         {isAwaitingMerge(task) && (
           <span
             className="task-card-awaiting-merge"

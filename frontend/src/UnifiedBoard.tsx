@@ -15,6 +15,7 @@ import {
   PHONE_SEGMENTS,
   foldClaimedCounts,
   openingPhoneSegment,
+  queuePositions,
   phoneSegmentsNeedingYou,
   phoneSegmentCount,
 } from "./tasksBoard.js";
@@ -354,6 +355,7 @@ export function UnifiedBoard({
   // TasksPanel.tsx — surfaced here verbatim rather than reimplemented.
   const [dragError, setDragError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
+  const queue = useMemo(() => queuePositions(tasks), [tasks]);
   const draggingTask =
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 
@@ -381,16 +383,12 @@ export function UnifiedBoard({
     if (laneKey !== null && laneKeyOf(dragged, groupBy) !== laneKey) return;
     let targetStatus = columnId;
     let columnIndex = visibleIndex;
-    if (
-      columnId === "in_progress" &&
-      (dragged.status === "in_progress" || dragged.status === "claimed")
-    ) {
+    // Running tasks have no queue position.
+    if (dragged.status === "in_progress") return;
+    if (columnId === "in_progress" && dragged.status === "claimed") {
       const running = scope.filter((t) => t.status === "in_progress").length;
-      targetStatus = dragged.status;
-      columnIndex =
-        dragged.status === "claimed"
-          ? Math.max(0, visibleIndex - running)
-          : Math.min(visibleIndex, running);
+      targetStatus = "claimed";
+      columnIndex = Math.max(0, visibleIndex - running);
     }
     if (
       dragged.status !== targetStatus &&
@@ -657,6 +655,7 @@ export function UnifiedBoard({
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
                       onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
+                      queuePositions={queue}
                       onDragBegin={setDraggingId}
                       onDragFinish={() => setDraggingId(null)}
                       loading={!tasksLoaded}
@@ -729,6 +728,7 @@ export function UnifiedBoard({
                                 )
                               }
                               onDragBegin={setDraggingId}
+                              queuePositions={queue}
                               onDragFinish={() => setDraggingId(null)}
                               collapsed={
                                 hideDone && (column.id === "done" || column.id === "failed")

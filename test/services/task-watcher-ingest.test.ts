@@ -126,6 +126,24 @@ describe("upsertIssueTask (#490a)", () => {
     expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
   });
 
+  it("lands a first sighting at the bottom of its column (#4148)", () => {
+    const issue = (number: number) => ({
+      number,
+      title: `Issue ${number}`,
+      body: null,
+      htmlUrl: `https://x/${number}`,
+      authorAssociation: "OWNER",
+    });
+    const orderOf = (number: number) =>
+      app.db.select().from(tasks).where(eq(tasks.issueNumber, number)).all()[0].boardOrder;
+
+    upsertIssueTask(app, projectId, issue(950));
+    app.db.update(tasks).set({ boardOrder: 40 }).where(eq(tasks.issueNumber, 950)).run();
+    upsertIssueTask(app, projectId, issue(951));
+
+    expect(orderOf(951)).toBe(41);
+  });
+
   it("does not reset status/boardOrder on a re-sighting, and does not re-broadcast", () => {
     upsertIssueTask(app, projectId, {
       number: 903,

@@ -53,6 +53,18 @@ describe("local task CRUD (6.9/#233)", () => {
     });
   });
 
+  it("POST /api/tasks puts a new task at the bottom of its column (#4148)", async () => {
+    const app = (await buildTestApp()) as TestApp;
+    const projectId = await createProject(app, "/tmp/local-crud-order");
+    const create = async (extra: object) =>
+      (await POST(app, "/api/tasks", { projectId, title: "t", status: "ready", ...extra })).json();
+
+    const top = await create({ boardOrder: 7 });
+    const next = await create({});
+
+    expect(next.boardOrder).toBe(top.boardOrder + 1);
+  });
+
   it("POST /api/tasks 404s for an unknown project", async () => {
     const app = (await buildTestApp()) as TestApp;
     const res = await POST(app, "/api/tasks", { projectId: 999999, title: "orphan" });
