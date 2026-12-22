@@ -63,13 +63,19 @@ import { forkPreviewBranch } from "../shared/constants.js";
 // request value.
 
 const GIT_TIMEOUT_MS = 15_000;
+const REBASE_TIMEOUT_MS = 60_000;
 
 /** Runs `git -C <cwd> <args>`. Never rejects — a spawn error or timeout
  * resolves with `code: null` the same way a non-zero exit does, so every
  * caller can treat "didn't work" uniformly. `extraEnv` is merged over
  * gitEnv() (the salvage commit's identity). */
-function runGit(cwd: string, args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<GitResult> {
-  return runGitResult({ cwd, args, timeoutMs: GIT_TIMEOUT_MS, extraEnv });
+function runGit(
+  cwd: string,
+  args: string[],
+  extraEnv: NodeJS.ProcessEnv = {},
+  timeoutMs = GIT_TIMEOUT_MS,
+): Promise<GitResult> {
+  return runGitResult({ cwd, args, timeoutMs, extraEnv });
 }
 
 // Same absolute-path + no-".."-segment guard as git-refs.ts/git-status.ts —
@@ -1395,9 +1401,14 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
       oldLocalSha,
     ]);
     if (added.code !== 0) return false;
-    const rebased = await runGit(tmpDir, ["-c", "core.editor=true", "rebase", remoteRef]);
+    const rebased = await runGit(
+      tmpDir,
+      ["-c", "core.editor=true", "rebase", remoteRef],
+      {},
+      REBASE_TIMEOUT_MS,
+    );
     if (rebased.code !== 0) {
-      await runGit(tmpDir, ["rebase", "--abort"]);
+      await runGit(tmpDir, ["rebase", "--abort"], {}, REBASE_TIMEOUT_MS);
       return false;
     }
     const newHead = await runGit(tmpDir, ["rev-parse", "HEAD"]);

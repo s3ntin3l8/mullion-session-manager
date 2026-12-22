@@ -45,6 +45,7 @@ import {
   createBranch,
   pullBranch,
   rebaseBranch,
+  rebaseRemoteBranch,
 } from "../services/git-branch-ops.js";
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { pushBranch } from "../services/git-push.js";
@@ -56,6 +57,7 @@ import {
   gitCheckoutSchema,
   gitBranchCreateSchema,
   gitRebaseSchema,
+  gitRebaseRemoteSchema,
   gitBranchPullSchema,
   gitPushSchema,
   gitPushComparedSchema,
@@ -68,6 +70,7 @@ import type {
   GitCheckoutBody,
   GitBranchCreateBody,
   GitRebaseBody,
+  GitRebaseRemoteBody,
   GitBranchPullBody,
   GitPushBody,
   GitCloneBody,
@@ -591,6 +594,19 @@ export function registerGitRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return await withClaimedClone(resolvedCwd, () => rebaseBranch(resolvedCwd, onto));
+    },
+  );
+
+  app.post<{ Body: GitRebaseRemoteBody }>(
+    "/internal/git-rebase-remote",
+    { ...INTERNAL_RATE_LIMIT, schema: gitRebaseRemoteSchema },
+    async (request, reply) => {
+      const { cwd, branch, onto } = request.body;
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return await withClaimedClone(resolvedCwd, () =>
+        rebaseRemoteBranch(resolvedCwd, branch, onto),
+      );
     },
   );
 

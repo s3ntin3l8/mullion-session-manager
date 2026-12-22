@@ -847,6 +847,16 @@ export const gitRebaseSchema = schemaFor({
   optional: ["onto"],
 });
 
+export interface GitRebaseRemoteBody {
+  cwd: string;
+  branch: string;
+  onto: string;
+}
+
+export const gitRebaseRemoteSchema = schemaFor({
+  required: ["cwd", "branch", "onto"],
+});
+
 export interface GitBranchPullBody {
   cwd: string;
   branch: string;

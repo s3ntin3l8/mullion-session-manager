@@ -21,10 +21,8 @@ import {
   REBASE_ATTEMPT_STALE_MS,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
-import { pushHostBranch, resolveRepoRef } from "./host-git.js";
+import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-git.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
-import { resolveBackend } from "./session-backend.js";
-import { removeCheckoutIfClean } from "./checkout-removal.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -207,79 +205,76 @@ async function rebaseBehindPullRequest(
     );
     return;
   }
-  const backend = resolveBackend(app, workerHostId);
-  const worktree = await backend.resumeTaskWorktree(workerCwd, pr.headRef, { fromOrigin: true });
-  if (!worktree) {
+  const rebasedRes = await rebaseRemoteHostBranch(
+    app,
+    workerHostId,
+    workerCwd,
+    pr.headRef,
+    pr.baseRef,
+  );
+  if (!rebasedRes.ok) {
     recordMergeError(
       app,
       task.id,
-      `Branch was behind ${pr.baseRef} — could not open the worktree for ${pr.headRef} to rebase it`,
+      `Branch was behind ${pr.baseRef} — could not rebase it (${rebasedRes.detail})`,
     );
     return;
   }
-  let handOffConflicts: { info?: { paths: string[]; generated?: string[] } } | undefined;
-  try {
-    const onto = `origin/${pr.baseRef}`;
-    const rebased = await backend.rebaseBranch(worktree.path, onto);
-    if (!rebased.ok) {
-      if (rebased.reason === "conflicts") {
-        handOffConflicts = {
-          info: rebased.conflicts?.length
-            ? { paths: rebased.conflicts, generated: rebased.generated }
-            : undefined,
-        };
-      } else {
-        recordMergeError(
-          app,
-          task.id,
-          `Branch was behind ${pr.baseRef} — could not rebase it (${rebased.reason})`,
-        );
-      }
-    } else if (rebased.reason === "already-up-to-date") {
-      recordMergeError(
-        app,
-        task.id,
-        `Branch was behind ${pr.baseRef} — already up to date locally, retrying`,
-      );
-    } else {
-      const pushed = await pushHostBranch(app, workerHostId, worktree.path, pr.headRef, token);
-      if (!pushed.ok) {
-        recordMergeError(
-          app,
-          task.id,
-          `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.detail})`,
-        );
-      } else if (!pushed.value.ok) {
-        recordMergeError(
-          app,
-          task.id,
-          `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.value.detail ?? "unknown error"})`,
-        );
-      } else {
-        recordMergeError(
-          app,
-          task.id,
-          `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
-        );
-      }
+  const rebased = rebasedRes.value;
+  if (!rebased.ok) {
+    if (rebased.reason === "conflicts") {
+      await attemptAutoRebase(app, task, project, pr.baseRef, {
+        conflicts: rebased.conflicts?.length
+          ? { paths: rebased.conflicts, generated: rebased.generated }
+          : undefined,
+      });
+      return;
     }
-  } finally {
-    await removeCheckoutIfClean(app, {
-      projectId: project.id,
-      hostId: workerHostId,
-      worktreePath: worktree.path,
-      parentCwd: workerCwd,
-    }).catch((err) => {
-      app.log.warn(
-        { err, taskId: task.id, worktreePath: worktree.path },
-        "task reconcile: could not remove temporary worktree after behind rebase",
-      );
-    });
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — could not rebase it (${rebased.reason})`,
+    );
+    return;
   }
-  if (handOffConflicts) {
-    await attemptAutoRebase(app, task, project, pr.baseRef, {
-      conflicts: handOffConflicts.info,
-    });
+  if (rebased.reason === "already-up-to-date") {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — already up to date locally, retrying`,
+    );
+    return;
+  }
+  if (!rebased.headSha || !rebased.remoteHeadSha) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebase did not return commit SHAs to push`,
+    );
+    return;
+  }
+  const pushed = await pushHostBranch(app, workerHostId, workerCwd, pr.headRef, token, {
+    expectedRemoteSha: rebased.remoteHeadSha,
+    sourceSha: rebased.headSha,
+  });
+  if (!pushed.ok) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.detail})`,
+    );
+  } else if (!pushed.value.ok) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.value.detail ?? "unknown error"})`,
+    );
+  } else {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
+    );
   }
 }
 

@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
@@ -229,6 +231,82 @@ export async function rebaseBranch(cwd: string, onto?: string): Promise<GitBranc
   }
   const onTarget = await rebaseOnto(cwd, target);
   return onTarget.ok ? { ok: true, detail: target } : onTarget;
+}
+
+export interface RebaseRemoteBranchResult extends GitBranchOpResult {
+  /** Detached HEAD SHA produced by the rebase (set when ok && reason !== "already-up-to-date"). */
+  headSha?: string;
+  /** Fetched `origin/<branch>` SHA that was rebased, for a compared force-with-lease push. */
+  remoteHeadSha?: string;
+}
+
+/**
+ * Rebases `origin/<branch>` onto `origin/<onto>` inside a temporary detached
+ * worktree under `os.tmpdir()` and returns the resulting commit SHA plus the
+ * original remote head SHA. Never requires `<branch>` to be free of local
+ * checkouts and never touches any existing worktree (even a dirty/untracked
+ * one left behind by a worker).
+ */
+export async function rebaseRemoteBranch(
+  cwd: string,
+  branch: string,
+  onto: string,
+): Promise<RebaseRemoteBranchResult> {
+  if (!isGitRepo(cwd)) return { ok: false, reason: "not-a-repo" };
+  if (!isRefName(branch)) return { ok: false, reason: "invalid-name", detail: branch };
+  if (!isRefName(onto)) return { ok: false, reason: "invalid-name", detail: onto };
+
+  const remoteBranchRef = `refs/remotes/origin/${branch}`;
+  const remoteOntoRef = `refs/remotes/origin/${onto}`;
+  const fetched = await runGit(
+    cwd,
+    [
+      "fetch",
+      "--quiet",
+      "origin",
+      `+refs/heads/${branch}:${remoteBranchRef}`,
+      `+refs/heads/${onto}:${remoteOntoRef}`,
+    ],
+    FETCH_TIMEOUT_MS,
+  );
+  if (fetched.code !== 0) return failed(fetched, "git fetch origin failed");
+
+  const remoteHeadRes = await runGit(cwd, ["rev-parse", "--verify", "--quiet", remoteBranchRef]);
+  const remoteHeadSha = remoteHeadRes.stdout.trim();
+  if (remoteHeadRes.code !== 0 || !remoteHeadSha) {
+    return { ok: false, reason: "no-such-ref", detail: `origin/${branch}` };
+  }
+
+  const upToDate = await runGit(cwd, ["merge-base", "--is-ancestor", remoteOntoRef, remoteHeadSha]);
+  if (upToDate.code === 0) {
+    return { ok: true, reason: "already-up-to-date", detail: onto };
+  }
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
+  try {
+    const added = await runGit(cwd, [
+      "worktree",
+      "add",
+      "--detach",
+      "--quiet",
+      tmpDir,
+      remoteHeadSha,
+    ]);
+    if (added.code !== 0) return failed(added, "git worktree add --detach failed");
+
+    const rebased = await rebaseOnto(tmpDir, remoteOntoRef);
+    if (!rebased.ok) return rebased;
+
+    const newHeadRes = await runGit(tmpDir, ["rev-parse", "HEAD"]);
+    const headSha = newHeadRes.stdout.trim();
+    if (newHeadRes.code !== 0 || !headSha) {
+      return failed(newHeadRes, "git rev-parse HEAD failed after rebase");
+    }
+    return { ok: true, detail: onto, headSha, remoteHeadSha };
+  } finally {
+    await runGit(cwd, ["worktree", "remove", "--force", tmpDir]);
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 /**

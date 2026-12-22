@@ -61,6 +61,12 @@ export const ALLOWLIST = [
   {
     scope: "src/services/git-worktree.ts#fetchBranchFromOrigin",
     why: "a temporary detached rebase worktree in os.tmpdir(), never a checkout",
+    count: 1,
+  },
+  {
+    scope: "src/services/git-branch-ops.ts#rebaseRemoteBranch",
+    why: "a temporary detached rebase worktree in os.tmpdir(), never a checkout",
+    count: 1,
   },
   { scope: "src/services/host-git.ts#import", why: "the host dispatch's import" },
   {
