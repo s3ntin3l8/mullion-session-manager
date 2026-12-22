@@ -1,10 +1,9 @@
 import { toolNodePath } from "../agent-exe.js";
-import { readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   agyExtraServers,
-  carriesValues,
   managedRecordPath,
   reconcileManagedServers,
   removeManagedServers,
@@ -395,9 +394,10 @@ function mergeAgyMcpConfig(
 
   mkdirSync(path.dirname(mcpConfigPath), { recursive: true });
   writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
-  // `mode` only applies when the file is created; the resolved env/header
-  // values of the user's extra servers must not be readable by other users.
-  if (carriesValues(extraServers)) chmodSync(mcpConfigPath, 0o600);
+  // `mode` only applies when the file is created; a pre-existing 0644 file
+  // would keep carrying the hook token (the mullion entry's env) and the
+  // resolved values of the extra servers, so always tighten it.
+  chmodSync(mcpConfigPath, 0o600);
 }
 
 /**
@@ -439,7 +439,9 @@ export function removeAgyMcpMullionEntry(mcpConfigPath = resolveAgyMcpConfigPath
   // applied removal with an opaque 500 is worse than leaving this one
   // legacy entry behind.
   if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return false;
-  if (!("mullion" in servers)) return false;
+  // A hand-deleted `mullion` entry must not strand the extras Mullion
+  // recorded (and their sidecar): proceed when the sidecar still exists.
+  if (!("mullion" in servers) && !existsSync(managedRecordPath(mcpConfigPath))) return false;
   // Also the extra servers Mullion added (entries still matching their
   // recorded hash) and the sidecar that records them; the user's own stay.
   const remainingServers = removeManagedServers(

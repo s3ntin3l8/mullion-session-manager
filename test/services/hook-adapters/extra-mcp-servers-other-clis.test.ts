@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync, mkdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  statSync,
+  mkdirSync,
+  chmodSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HookAdapterContext } from "../../../src/services/hook-adapters/types.js";
@@ -247,6 +255,24 @@ describe("agy extra MCP servers", () => {
     run(SERVERS);
     expect(removeAgyMcpMullionEntry(file)).toBe(true);
     expect(read()).toEqual({ theirs: mine });
+    expect(() => statSync(managedRecordPath(file))).toThrow();
+  });
+
+  it("tightens a pre-existing 0644 file even when no extra server carries values", () => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ mcpServers: {} }), { mode: 0o644 });
+    chmodSync(file, 0o644);
+    run(undefined);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("still removes the recorded extras when the user deleted the mullion entry", () => {
+    run(SERVERS);
+    const all = JSON.parse(readFileSync(file, "utf8"));
+    delete all.mcpServers.mullion;
+    writeFileSync(file, JSON.stringify(all));
+    expect(removeAgyMcpMullionEntry(file)).toBe(true);
+    expect(read()).toEqual({});
     expect(() => statSync(managedRecordPath(file))).toThrow();
   });
 
