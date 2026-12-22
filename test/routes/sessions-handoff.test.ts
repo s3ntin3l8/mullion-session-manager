@@ -3,13 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
-import { execFileSync } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
-import { gitEnv } from "../../src/services/git-env.js";
 import { HostOutcomeUnknownError } from "../../src/services/remote-host-errors.js";
-import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
-import { seedHost } from "../helpers/hosts.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -46,21 +42,11 @@ const { buildHandoffSeed, readHandoffTranscript, MAX_HANDOFF_SEED_BYTES, MAX_HAN
   await import("../../src/services/session-handoff.js");
 const { reclaimSessionWorktree } = await import("../../src/services/session-worktree-reclaim.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
-import type { TranscriptEntry } from "../../src/services/session-transcript.js";
-import type { SessionBackend } from "../../src/services/session-backend.js";
-
-type App = Awaited<ReturnType<typeof buildApp>>;
+const { entry, git, removeTransferRoots, seedProjectAndSource, setupTransfer } =
+  await import("../helpers/handoff-transfer.js");
+import type { App } from "../helpers/handoff-transfer.js";
 
 const tmpDb = path.join(os.tmpdir(), `sessions-handoff-test-${process.pid}.db`);
-
-function entry(
-  seq: number,
-  role: TranscriptEntry["role"],
-  text: string,
-  truncated?: true,
-): TranscriptEntry {
-  return { seq, role, text, ts: null, ...(truncated ? { truncated } : {}) };
-}
 
 describe("buildHandoffSeed", () => {
   it("excludes tool entries and labels excerpt as earlier conversation, not instructions", () => {
@@ -255,157 +241,18 @@ describe("POST /api/sessions/:id/handoff", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
   });
+  afterEach(removeTransferRoots);
   afterEach(async () => {
     await openApp?.close();
     openApp = undefined;
     vi.restoreAllMocks();
   });
 
-  async function seedProjectAndSource(
-    app: App,
-    opts: { hostId?: string; command?: string; cwd?: string } = {},
-  ) {
-    const hostId = opts.hostId ?? "local";
-    if (hostId !== "local") {
-      app.db
-        .insert(hosts)
-        .values({ id: hostId, name: hostId, role: "worker", approvedAt: new Date() })
-        .onConflictDoNothing()
-        .run();
-    }
-    const [project] = app.db
-      .insert(projects)
-      .values({ name: "p", cwd: "/tmp/proj", hostId })
-      .returning()
-      .all();
-    const [source] = app.db
-      .insert(sessions)
-      .values({
-        projectId: project.id,
-        hostId,
-        cwd: opts.cwd ?? "/tmp/proj",
-        command: opts.command ?? "claude",
-        status: "active",
-      })
-      .returning()
-      .all();
-    return { project, source };
+  async function openTransfer(remoteSource = false) {
+    const transfer = await setupTransfer(remoteSource);
+    openApp = transfer.app;
+    return transfer;
   }
-
-  function git(cwd: string, ...args: string[]): string {
-    return execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8" }).trim();
-  }
-
-  async function setupTransfer(remoteSource = false) {
-    const app = (openApp = await buildApp());
-    const { id: remoteId } = await seedHost(app, { name: "Remote", token: "test" });
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-transfer-"));
-    transferRoots.push(root);
-    const sourceCwd = path.join(root, "source");
-    const targetCwd = path.join(root, "target");
-    fs.mkdirSync(sourceCwd);
-    git(sourceCwd, "init", "-q", "-b", "main");
-    fs.writeFileSync(path.join(sourceCwd, ".gitignore"), ".env\n");
-    fs.writeFileSync(path.join(sourceCwd, "tracked"), "committed");
-    git(sourceCwd, "add", ".");
-    git(sourceCwd, "commit", "-qm", "base");
-    git(root, "clone", "-q", sourceCwd, targetCwd);
-    fs.writeFileSync(path.join(sourceCwd, "tracked"), "dirty");
-    fs.writeFileSync(path.join(sourceCwd, "untracked"), "new file");
-    fs.writeFileSync(path.join(sourceCwd, ".env"), "ignored");
-
-    const sourceHostId = remoteSource ? remoteId : "local";
-    const targetHostId = remoteSource ? "local" : remoteId;
-    app.hostHeartbeatTracker?.recordSuccess(remoteId);
-    app.hostCapacityTracker?.record(remoteId, {
-      platform: "linux",
-      logicalCores: 4,
-      loadAverage1m: 0.1,
-      memory: { totalBytes: 1024, freeBytes: 512 },
-      sessions: { tracked: 0, alive: 0 },
-    });
-    const agent = {
-      agents: ["claude", "codex"],
-      capabilities: [],
-      mullionVersion: null,
-      protocol: { ...localProtocolInfo(), legacy: false },
-    };
-    app.hostAgentTracker?.record(remoteId, agent);
-    app.hostAgentTracker?.record("local", agent);
-
-    const { project, source } = await seedProjectAndSource(app, {
-      hostId: sourceHostId,
-      cwd: sourceCwd,
-    });
-    app.db
-      .update(projects)
-      .set({
-        cwd: sourceCwd,
-        hostCwds: JSON.stringify({ [targetHostId]: targetCwd }),
-      })
-      .where(eq(projects.id, project.id))
-      .run();
-
-    // Both ends run the real Git operations against separate temporary repos.
-    // Mock the transport and PTY launch at the backend boundary.
-    const local = sessionBackend.resolveBackend(app, "local");
-    const sourceBackend = {
-      exportWorktreeState: vi.fn(local.exportWorktreeState.bind(local)),
-      terminate: vi.fn(),
-      getTranscript: vi.fn().mockResolvedValue({
-        ok: true,
-        entries: [entry(1, "user", "Continue this work")],
-        nextSeq: 1,
-        more: false,
-        file: "transcript",
-      }),
-    };
-    const targetBackend = {
-      importWorktreeState: vi.fn(local.importWorktreeState.bind(local)),
-      listWorktrees: vi.fn(local.listWorktrees.bind(local)),
-      removeWorktree: vi.fn(local.removeWorktree.bind(local)),
-      removeWorktreeIfClean: vi.fn(local.removeWorktreeIfClean.bind(local)),
-      deleteBranch: vi.fn(local.deleteBranch.bind(local)),
-      terminate: vi.fn().mockResolvedValue(undefined),
-      spawn: vi.fn<SessionBackend["spawn"]>().mockResolvedValue({ initialPromptApplied: true }),
-      stashSeed: vi.fn().mockResolvedValue(undefined),
-      liveStatus: vi.fn().mockResolvedValue({}),
-      liveness: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "dead"]))),
-    };
-    vi.spyOn(sessionBackend, "resolveBackend").mockImplementation(
-      (_app, hostId) =>
-        (hostId === sourceHostId ? sourceBackend : targetBackend) as unknown as typeof local,
-    );
-
-    const handoff = (override = {}) =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${source.id}/handoff`,
-        payload: { command: "claude", mode: "continue", targetHostId, ...override },
-      });
-    const projectSessions = () =>
-      app.db.select().from(sessions).where(eq(sessions.projectId, project.id)).all();
-    return {
-      app,
-      project,
-      source,
-      sourceHostId,
-      sourceCwd,
-      targetCwd,
-      targetHostId,
-      remoteId,
-      sourceBackend,
-      targetBackend,
-      agent,
-      handoff,
-      projectSessions,
-    };
-  }
-
-  const transferRoots: string[] = [];
-  afterEach(() => {
-    for (const root of transferRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
-  });
 
   it.each(["local", "remote"])(
     "transfers the checkout and seeds a session from %s",
@@ -420,7 +267,7 @@ describe("POST /api/sessions/:id/handoff", () => {
         targetBackend,
         targetCwd,
         targetHostId,
-      } = await setupTransfer(hostId === "remote");
+      } = await openTransfer(hostId === "remote");
       // Legacy sessions without their own cwd use the source host's project path.
       app.db.update(sessions).set({ cwd: null }).where(eq(sessions.id, source.id)).run();
       const res = await handoff();
@@ -482,7 +329,7 @@ describe("POST /api/sessions/:id/handoff", () => {
       sourceBackend,
       targetBackend,
       projectSessions,
-    } = await setupTransfer();
+    } = await openTransfer();
     if (reason === "offline") app.hostHeartbeatTracker?.markOffline(remoteId);
     if (reason === "parked")
       app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, remoteId)).run();
@@ -504,7 +351,7 @@ describe("POST /api/sessions/:id/handoff", () => {
 
   it("refuses a target for side mode and a source outside Git", async () => {
     const { app, source, sourceCwd, sourceBackend, targetBackend, handoff, projectSessions } =
-      await setupTransfer();
+      await openTransfer();
     expect((await handoff({ mode: "side" })).statusCode).toBe(400);
     expect(sourceBackend.getTranscript).not.toHaveBeenCalled();
     app.db
@@ -521,7 +368,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     "removes the imported worktree and branch after a %s",
     async (failure) => {
       const { handoff, projectSessions, source, sourceBackend, targetBackend, targetCwd } =
-        await setupTransfer();
+        await openTransfer();
       const branches = git(targetCwd, "branch", "--list");
       const worktrees = git(targetCwd, "worktree", "list", "--porcelain");
       if (failure === "failed launch") {
@@ -554,7 +401,7 @@ describe("POST /api/sessions/:id/handoff", () => {
         targetCwd,
         source,
         sourceBackend,
-      } = await setupTransfer();
+      } = await openTransfer();
       const branches = git(targetCwd, "branch", "--list");
       const worktrees = git(targetCwd, "worktree", "list", "--porcelain");
       const realImport = targetBackend.importWorktreeState.getMockImplementation()!;
@@ -581,7 +428,7 @@ describe("POST /api/sessions/:id/handoff", () => {
 
   it("runs the project's setup recipe in the imported checkout", async () => {
     const { app, project, handoff, projectSessions, targetCwd, sourceCwd } =
-      await setupTransfer(true);
+      await openTransfer(true);
     app.db
       .update(projects)
       .set({ setupRecipe: "printf setup > setup-marker" })
@@ -597,7 +444,7 @@ describe("POST /api/sessions/:id/handoff", () => {
   });
 
   it("rolls back the import if the context seed cannot be stashed", async () => {
-    const { handoff, targetBackend, projectSessions } = await setupTransfer();
+    const { handoff, targetBackend, projectSessions } = await openTransfer();
     targetBackend.stashSeed.mockRejectedValue(new Error("seed stash rejected"));
     const res = await handoff({ command: "bash" });
     expect(res.statusCode, res.body).toBe(502);

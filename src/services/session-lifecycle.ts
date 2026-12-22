@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 // re-throws the same error unchanged, so catching it here (at the
 // `app.db.transaction(...)` call site) is the correct, and only, place.
 import BetterSqlite3 from "better-sqlite3";
-import { projects, sessions } from "../db/schema.js";
+import { projects, sessionHandoffs, sessions } from "../db/schema.js";
 import { isDockPreviewWorktree, trackPreviewWorktree } from "./git-worktree.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveBackend, warnHostError, type SpawnOpts } from "./session-backend.js";
@@ -34,6 +34,12 @@ import type { SessionGithubAuth } from "./session-github-token.js";
 import { startSetupRecipe } from "./setup-recipe.js";
 import { prepareDockLaunch, recordSetupHint } from "./dock-setup.js";
 import { rollbackCreate, type CreateRollback } from "./session-create-rollback.js";
+import {
+  SPAWN_SETTLE_MS,
+  completeHandoff,
+  releaseHandoff,
+  setHandoffSettle,
+} from "./session-handoff-recovery.js";
 import { recordSessionBrowserBinding } from "./session-browsers.js";
 import { isSiblingWorktreeCwd } from "./session-cwd.js";
 import type { LaunchNeeds } from "./placement.js";
@@ -184,15 +190,17 @@ export async function createSessionRecord(
   // spawn succeeded (`rb.spawned`) ownership has passed to the live session
   // and nothing is rolled back.
   const rb: CreateRollback = { done: false, spawned: false, projectId: params.projectId };
-  let result: CreateSessionResult;
   try {
-    result = await createSessionRecordInner(app, params, rb);
+    const result = await createSessionRecordInner(app, params, rb);
+    if (!result.ok) await rollbackCreate(app, rb);
+    return result;
   } catch (err) {
     if (!rb.spawned) await rollbackCreate(app, rb);
     throw err;
+  } finally {
+    // From here an unsettled handoff is the recovery pass's (issue #4152).
+    if (rb.handoffId !== undefined) releaseHandoff(rb.handoffId);
   }
-  if (!result.ok) await rollbackCreate(app, rb);
-  return result;
 }
 
 // The createSessionRecordInner pipeline (issue #1525): each step below was a
@@ -405,6 +413,7 @@ async function createSessionRecordInner(
         ? { branch: rb.branch, repoCwd: rb.parentCwd }
         : undefined),
     palette.stored,
+    rb.handoffId,
   );
   if (!insert.ok) return insert.result;
   const created = recordSetupHint(app, insert.row, dockSetup.hint);
@@ -464,6 +473,7 @@ async function createSessionRecordInner(
   if (!spawned.ok) return spawned.result;
 
   rb.spawned = true;
+  if (rb.handoffId !== undefined) completeHandoff(app, rb.handoffId);
 
   trackPreview(app, project, params, cwd, created.id, placementHost);
 
@@ -561,6 +571,8 @@ function insertRow(
   // Issue #1964 — the worktree this session owns (see sessions.worktree_branch).
   ownedWorktree?: { branch: string; repoCwd: string },
   startPalette?: string | null,
+  // Issue #4152 — the handoff record that must name this row.
+  handoffId?: string,
 ): Step<{ row: SessionRow }> {
   const {
     projectId,
@@ -588,7 +600,7 @@ function insertRow(
           .all();
         if (liveChildren.length >= maxChildren) return null;
       }
-      return tx
+      const rows = tx
         .insert(sessions)
         .values({
           projectId,
@@ -623,6 +635,14 @@ function insertRow(
         })
         .returning()
         .all();
+      // Same transaction: a restart must never see the row without its record.
+      if (handoffId !== undefined) {
+        tx.update(sessionHandoffs)
+          .set({ sessionId: rows[0]!.id })
+          .where(eq(sessionHandoffs.id, handoffId))
+          .run();
+      }
+      return rows;
     });
   } catch (err) {
     // Issue #1223 — the only unique index any `sessions` insert can hit is
@@ -954,6 +974,10 @@ async function spawnOrRollback(
   } = spawnOpts;
   let spawnResult;
   let unsupported: string | null = null;
+  // Issue #4152 — from the send until an answer, the spawn may be in flight.
+  const settle = (ms: number) => {
+    if (rb.handoffId !== undefined) setHandoffSettle(app, rb.handoffId, ms);
+  };
   try {
     // Issue #2569 — fields only known now (the DB-held briefing/skill, the
     // minted GitHub credential): the same gate over the full spawn body. The
@@ -969,6 +993,7 @@ async function spawnOrRollback(
     // pool entry the panel resolves), and the binding recorded below is what
     // closes it when the session ends.
     const browserTarget = await resolveAgentBrowserTarget(app, project, sessionId, placementHost);
+    settle(SPAWN_SETTLE_MS);
     spawnResult = await resolveBackend(app, placementHost).spawn(
       browserTarget ? { ...spawnOpts, browserTarget } : spawnOpts,
     );
@@ -1075,6 +1100,8 @@ async function spawnOrRollback(
       // stays too: the session may be live on the host, and
       // refreshSessionGithubAuth is what re-sends its renewed credential.
       rb.done = true;
+      // Counted from the failure: the agent may still be starting it.
+      settle(SPAWN_SETTLE_MS);
       app.log.warn(
         { err, hostId: placementHost, sessionId },
         "session spawn outcome unknown, keeping the row and worktree",
@@ -1090,6 +1117,7 @@ async function spawnOrRollback(
       };
     }
     untrackSessionGithubAuth(String(sessionId));
+    settle(0); // answered, or never sent
     // B9 — the row itself is deleted right below, so this id is genuinely
     // done: discard any stashed seed too rather than leaking it forever
     // (see PtyManager.discardPendingSeed's own doc comment for why kill()

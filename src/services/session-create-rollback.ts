@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { resolveBackend } from "./session-backend.js";
+import { abortHandoff } from "./session-handoff-recovery.js";
 
 // What createSessionRecordInner has created so far and so must unwind.
 export interface CreateRollback {
@@ -33,6 +34,8 @@ export interface CreateRollback {
   cutWorktree?: boolean;
   /** Inserted `sessions` row id, once the insert committed. */
   sessionId?: number;
+  /** Issue #4152 — a targeted handoff's durable record, which owns its unwind. */
+  handoffId?: string;
   spawned: boolean;
   done: boolean;
 }
@@ -46,6 +49,8 @@ export interface CreateRollback {
 export async function rollbackCreate(app: FastifyInstance, rb: CreateRollback): Promise<void> {
   if (rb.done) return;
   rb.done = true;
+  // Verified and retried from its record instead (session-handoff-recovery.ts).
+  if (rb.handoffId !== undefined) return abortHandoff(app, rb.handoffId);
   // Either host is enough to have something to undo: the scope's host (the
   // terminate) or the worktree's host (the worktree/branch cleanup). They
   // are two INDEPENDENT fields (issue #1722) — so the gate has to name

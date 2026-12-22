@@ -33,6 +33,7 @@ import type {
   ResyncRequestMessage,
 } from "../shared/ws-protocol.js";
 
+import { unsettledHandoffSessionIds } from "../services/session-handoff-recovery.js";
 export type { ResizeMessage, ExitedMessage, GeometryMessage, ResyncMessage, ResyncRequestMessage };
 
 // Close code the remote proxy uses to make the browser reconnect (and so
@@ -218,6 +219,8 @@ export function proxyToRemoteAttach(
   });
 }
 
+const UNCONFIRMED_LAUNCH = "This session's launch is still being confirmed on its host";
+
 export interface AttachResult {
   ok: boolean;
   status?: number;
@@ -271,6 +274,12 @@ export function resolveAndAttach(
   // exact M2-era gap this status exists to close).
   if (row.status === "exited") {
     return { ok: false, status: 400, error: `Session ${sessionId} exited` };
+  }
+
+  // Issue #4152 — attaching bootstraps a missing master, without the handoff's
+  // seed, and recovery would then confirm it as the launched session.
+  if (unsettledHandoffSessionIds(app).has(sessionId)) {
+    return { ok: false, status: 409, error: UNCONFIRMED_LAUNCH };
   }
 
   const project = getProjectRow(app.db, row.projectId);
@@ -332,6 +341,9 @@ export async function terminalRoute(app: FastifyInstance) {
         // under this id (the exact M2-era gap this status exists to close).
         if (row.status === "exited") {
           return reply.badRequest(`Session ${sessionId} exited`);
+        }
+        if (unsettledHandoffSessionIds(app).has(sessionId)) {
+          return reply.conflict(UNCONFIRMED_LAUNCH);
         }
       },
     },
