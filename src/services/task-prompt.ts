@@ -1716,9 +1716,12 @@ export function buildCiFailurePrompt(
         "finish without a change and without writing that file. " +
         "If the cause is outside this PR (on the base branch, or a defect in code you did not touch), " +
         'first search the open issues for it (`gh issue list --search "<the check or error>" --state open`). ' +
-        "If one tracks it, cite it; otherwise file one with `gh issue create` (the repo's Issue " +
-        "Blueprint format, a `type(scope): summary` title with a scope from its vocabulary, and do not " +
-        "attach it as a sub-issue of this task's issue). Then end the paragraph with `Tracked in #N`, " +
+        "If one tracks it, cite it; otherwise file one with `gh issue create`, written the way the " +
+        "`mullion-taskmaster-issues` skill describes (a `type(scope): summary` title with a scope from the repo's " +
+        (opts.issueLabel
+          ? `vocabulary, \`--label ${opts.issueLabel}\``
+          : "vocabulary, the repo's Task Master label") +
+        ", and do not attach it as a sub-issue of this task's issue). Then end the paragraph with `Tracked in #N`, " +
         "using that issue's number. Mullion parks the task on that issue and resumes it by itself once " +
         "the issue closes as completed, so it must be the cause, not a general topic. If you cannot " +
         "file one, say so in the paragraph and leave out `Tracked in`; the task is then parked for a human. " +

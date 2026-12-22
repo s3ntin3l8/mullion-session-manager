@@ -26,13 +26,13 @@ const PARENT = {
 
 describe("the follow-up-issue bullet of the worker preamble", () => {
   it("tells the worker to read mullion-taskmaster-issues and states the rules inline", () => {
-    const out = buildWorkerPrompt(BASE);
+    const out = buildWorkerPrompt(BASE).replace(/\s+/g, " ");
     expect(out).toContain("`mullion-taskmaster-issues` skill");
     expect(out).toContain("Conventional Commits `type(scope): summary` title");
     expect(out).toContain("stands on its own");
     expect(out).toContain("instead of pointing at `#N`");
-    expect(out).toContain("Out");
-    expect(out).toContain("of scope line");
+    expect(out).toContain("Scope, acceptance criteria");
+    expect(out).toContain("Out of scope line");
     expect(out).toContain("`visual/scenes.json`");
     expect(out).toContain("visual-expect marker");
   });
@@ -43,6 +43,8 @@ describe("the follow-up-issue bullet of the worker preamble", () => {
     const without = buildWorkerPrompt(BASE);
     expect(without).not.toContain("--label");
     expect(without).toContain("the repo's Task Master label");
+    expect(without).not.toContain("label (the repo's");
+    expect(withLabel).toContain("the Task Master label (`--label mullion-task`)");
   });
 
   it("names the parent epic to attach to, and leaves the sentence out without one", () => {

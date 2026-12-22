@@ -25,7 +25,9 @@ export interface FollowUpIssueOptions {
 
 export function followUpIssueLines(opts: FollowUpIssueOptions): string[] {
   const { parent, issueLabel } = opts;
-  const label = issueLabel ? `\`--label ${issueLabel}\`` : "the repo's Task Master label";
+  const label = issueLabel
+    ? `the Task Master label (\`--label ${issueLabel}\`)`
+    : "the repo's Task Master label";
   const lines = [
     "- When you skip or defer a Scope item of the issue, file a follow-up issue for it",
     "  before you end your turn (`gh issue create`) and name it on the line, as",
@@ -34,7 +36,7 @@ export function followUpIssueLines(opts: FollowUpIssueOptions): string[] {
     "  you never open it, the issue must have:",
     "  - a Conventional Commits `type(scope): summary` title, using this repo's own",
     "    scope vocabulary;",
-    `  - the Task Master label (${label}), so Task Master can pick it up;`,
+    `  - ${label}, so Task Master can pick it up;`,
     "  - a body that stands on its own: paste the context that matters from this",
     "    task's issue and your diff instead of pointing at `#N`, because the next",
     "    worker sees only the issue text, not what `#N` says;",

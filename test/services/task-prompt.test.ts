@@ -888,6 +888,16 @@ describe("buildCiFailurePrompt", () => {
     expect(out).toContain("gh issue create");
     expect(out).toContain("`Tracked in #N`");
     expect(out).toContain("do not attach it as a sub-issue of this task's issue");
+    expect(out).toContain("`mullion-taskmaster-issues` skill");
+    expect(out).not.toContain("Issue Blueprint");
+    expect(out).toContain("the repo's Task Master label");
+    const labelled = buildCiFailurePrompt({
+      ...base,
+      issueLabel: "mullion-task",
+      failingChecks: [{ name: "dependency-audit" }],
+      ciUnfixablePath: "/sessions/task-1.ci-unfixable.abc1234",
+    });
+    expect(labelled).toContain("`--label mullion-task`");
     // Absent when the caller has no path to offer.
     expect(buildCiFailurePrompt({ ...base, failingChecks: [{ name: "x" }] })).not.toContain(
       "cannot be fixed from this PR",
