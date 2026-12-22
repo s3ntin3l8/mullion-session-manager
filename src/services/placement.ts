@@ -1303,6 +1303,8 @@ export function resolveTargetHost(
     checkProjectFlags?: boolean;
     /** False for a preview (nothing was placed): skip the "chose a host" log line. */
     announce?: boolean;
+    /** A transfer needs an existing checkout to receive the bundle. */
+    requireCheckout?: boolean;
   } & LaunchNeeds,
 ): TargetPlacementResult {
   const refusal = (
@@ -1349,7 +1351,12 @@ export function resolveTargetHost(
   const wantedPlatform = opts.target.platform?.toLowerCase();
   const wantedHost = opts.target.hostId ?? null;
   const flagPlatforms = opts.checkProjectFlags ? constraints.platform : [];
-  const targeted = collected.candidates.filter(
+  const candidates = opts.requireCheckout
+    ? collected.candidates.map((candidate) =>
+        candidate.needsCheckout ? { ...candidate, needsCheckout: false } : candidate,
+      )
+    : collected.candidates;
+  const targeted = candidates.filter(
     (candidate) =>
       (wantedHost === null || candidate.hostId === wantedHost) &&
       (wantedPlatform === undefined || (candidate.platform ?? "").toLowerCase() === wantedPlatform),
@@ -1398,7 +1405,7 @@ export function resolveTargetHost(
     // A host that has not reported a platform yet (a Mac still offline after a
     // backend restart) cannot be told apart from a match, so for a platform
     // target it counts too — it may turn out to be one.
-    const mightMatch = collected.candidates.some(
+    const mightMatch = candidates.some(
       (candidate) =>
         candidate.approved !== false &&
         (candidate.projectCwd !== null || candidate.needsCheckout === true) &&
@@ -1416,7 +1423,7 @@ export function resolveTargetHost(
     const why = refusalReasons(
       matching,
       collected.localCapacity,
-      collected.candidates,
+      candidates,
       wantedPlatform,
       wantedHost,
     );

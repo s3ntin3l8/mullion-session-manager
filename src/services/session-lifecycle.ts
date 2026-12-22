@@ -58,6 +58,7 @@ import {
 } from "./session-lifecycle-scaffold.js";
 import {
   isKnownHostUnapproved,
+  prepareHandoffWorktree,
   prepareWorktree,
   resolveSessionPlacement,
   resolveWorktreeCwd,
@@ -285,12 +286,13 @@ async function createSessionRecordInner(
   // Issue #2569 — what this launch needs of its host, known before anything
   // exists: Auto and a target skip hosts that lack it, an explicit host is
   // refused below.
+  const handoff = params.worktreeHandoff;
+  const launchOptions = requiredLaunchOptions(earlyLaunchFields(project, params, sessionSettings));
+  if (handoff) launchOptions.push(handoff.promptDelivery);
   const needs: LaunchNeeds = {
     requiredOperations:
-      params.worktree || params.isolate ? ["sessions", "git-worktrees"] : ["sessions"],
-    requiredLaunchOptions: requiredLaunchOptions(
-      earlyLaunchFields(project, params, sessionSettings),
-    ),
+      params.worktree || params.isolate || handoff ? ["sessions", "git-worktrees"] : ["sessions"],
+    requiredLaunchOptions: launchOptions,
   };
   // Issue #2596 — read every unread host protocol (bounded) before placement
   // decides on it; an unread one would otherwise be gated as the legacy baseline.
@@ -321,9 +323,21 @@ async function createSessionRecordInner(
   const parent = validateParent(app, params);
   if (!parent.ok) return parent.result;
 
-  const prepared = await prepareWorktree(app, project, params, rb, placement);
-  if (!prepared.ok) return prepared.result;
-  const cwd = prepared.cwd;
+  let cwd: string | undefined;
+  if (handoff) {
+    const prepared = await prepareHandoffWorktree(app, project, handoff, placement, rb);
+    if (!prepared.ok) return prepared.result;
+    cwd = prepared.cwd;
+    if (handoff.promptDelivery === "initialPrompt") {
+      params.initialPrompt = prepared.seed;
+    } else {
+      params.seedPrompt = prepared.seed;
+    }
+  } else {
+    const prepared = await prepareWorktree(app, project, params, rb, placement);
+    if (!prepared.ok) return prepared.result;
+    cwd = prepared.cwd;
+  }
 
   // Phase 5 (Track B) — cwd containment for a child spawn only. Skipped
   // when `worktree` was requested: that path's cwd comes from
@@ -399,7 +413,20 @@ async function createSessionRecordInner(
   // within a second of it (terminal-query-reply.ts).
   if (params.palette) setSessionPalette(String(created.id), params.palette);
 
-  await stashSeedBestEffort(app, placementHost, created.id, params.seedPrompt);
+  if (handoff && params.seedPrompt !== undefined) {
+    try {
+      await resolveBackend(app, placementHost).stashSeed(String(created.id), params.seedPrompt);
+    } catch (err) {
+      app.pty.discardPendingSeed(String(created.id));
+      app.log.warn(
+        { err, sessionId: created.id, hostId: placementHost },
+        "handoff seed stash failed",
+      );
+      return { ok: false, reason: "spawn-failed", detail: "Failed to seed the handoff session" };
+    }
+  } else {
+    await stashSeedBestEffort(app, placementHost, created.id, params.seedPrompt);
+  }
 
   const spawnOpts = await resolveSpawnInputs(
     app,
@@ -420,7 +447,15 @@ async function createSessionRecordInner(
     placementHost,
   );
   spawnOpts.palette = params.palette;
-  const spawned = await spawnOrRollback(app, project, created.id, spawnOpts, rb, placementHost);
+  const spawned = await spawnOrRollback(
+    app,
+    project,
+    created.id,
+    spawnOpts,
+    rb,
+    placementHost,
+    handoff?.promptDelivery === "initialPrompt",
+  );
   if (!spawned.ok) return spawned.result;
 
   rb.spawned = true;
@@ -900,6 +935,7 @@ async function spawnOrRollback(
   // Issue #1722 / roadmap 8.8 — the host the session is spawned on (the
   // placement host), not the project's: 8.10 replaces this one value.
   placementHost: string,
+  requireInitialPrompt: boolean,
 ): Promise<Step<{ initialPromptApplied: boolean | undefined }>> {
   const {
     injectAgentGuide,
@@ -929,6 +965,9 @@ async function spawnOrRollback(
     spawnResult = await resolveBackend(app, placementHost).spawn(
       browserTarget ? { ...spawnOpts, browserTarget } : spawnOpts,
     );
+    if (requireInitialPrompt && spawnResult.initialPromptApplied !== true) {
+      throw new Error("The agent did not apply the handoff's initial prompt");
+    }
     if (browserTarget) {
       recordSessionBrowserBinding(app, sessionId, browserTarget, { endpointUnfixed: true });
     }

@@ -1,10 +1,7 @@
 // Issue #3990 — POST /api/sessions/:id/handoff
 //
-// Starts a new session in the source session's project, host, and working
-// directory, seeded with a trimmed excerpt of the source's transcript. The
-// source keeps running. When the source works in a Mullion-managed worktree,
-// the new session shares the directory without owning it (no worktree /
-// isolate / ownedWorktree is passed).
+// Starts a session seeded with the source transcript. Same-directory handoffs
+// share the source checkout. A targeted continue imports a separate worktree.
 import type { FastifyInstance } from "fastify";
 import { getSessionRow } from "../services/session-store.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
@@ -12,16 +9,15 @@ import { getAdapterTranscriptFormat } from "../services/hook-adapters/index.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "../services/task-agent-resolve.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveSessionHostId, withLiveStatus } from "../services/session-live-info.js";
-import {
-  buildHandoffSeed,
-  readHandoffTranscript,
-  type HandoffMode,
-} from "../services/session-handoff.js";
+import { buildHandoffSeed, readHandoffTranscript } from "../services/session-handoff.js";
+import type { BuildHandoffSeedInput, HandoffMode } from "../services/session-handoff.js";
+import type { CreateSessionParams } from "../services/session-lifecycle-types.js";
 
 interface HandoffSessionBody {
   command: string;
   mode: HandoffMode;
   note?: string;
+  targetHostId?: string;
 }
 
 const handoffSessionSchema = {
@@ -34,6 +30,7 @@ const handoffSessionSchema = {
       command: { type: "string", minLength: 1 },
       mode: { type: "string", enum: ["side", "continue"] },
       note: { type: "string" },
+      targetHostId: { type: "string", minLength: 1, maxLength: 128 },
     },
   },
 } as const;
@@ -45,6 +42,11 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
     async (request, reply) => {
       const sessionId = Number(request.params.id);
       if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid session id");
+
+      const { command, mode, note, targetHostId } = request.body;
+      if (targetHostId !== undefined && mode === "side") {
+        return reply.badRequest('targetHostId requires mode "continue"');
+      }
 
       const row = getSessionRow(app.db, sessionId);
       if (!row) return reply.notFound();
@@ -61,30 +63,46 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
         return reply.code(transcript.status).send({ error: transcript.error });
       }
 
-      const { command, mode, note } = request.body;
-      const { seed } = buildHandoffSeed({
+      const seedInput: BuildHandoffSeedInput = {
         sourceSessionId: sessionId,
         entries: transcript.entries,
         mode,
         note,
         truncatedFromRead: transcript.truncatedFromRead,
-      });
+      };
 
       // Same initialPrompt vs seedPrompt choice as POST /api/sessions — never both.
       const deliverAsInitialPrompt = commandSupportsSeed(command);
+      const promptDelivery = deliverAsInitialPrompt ? "initialPrompt" : "seedPrompt";
+      const checkout: Pick<
+        CreateSessionParams,
+        "hostId" | "cwd" | "target" | "worktreeHandoff" | "initialPrompt" | "seedPrompt"
+      > =
+        targetHostId === undefined
+          ? {
+              hostId: srcHostId,
+              cwd: row.cwd ?? undefined,
+              [promptDelivery]: buildHandoffSeed(seedInput).seed,
+            }
+          : {
+              target: { hostId: targetHostId },
+              worktreeHandoff: {
+                sourceHostId: srcHostId,
+                sourceCwd: row.cwd,
+                seedInput,
+                promptDelivery,
+              },
+            };
       const result = await createSessionRecord(app, {
         projectId: row.projectId,
         command,
-        hostId: srcHostId,
-        cwd: row.cwd ?? undefined,
+        ...checkout,
         kind: "terminal",
         placementReason:
           mode === "side"
             ? `side session started from session ${sessionId}`
             : `handed off from session ${sessionId}`,
         transcriptSourceSessionId: sessionId,
-        initialPrompt: deliverAsInitialPrompt ? seed : undefined,
-        seedPrompt: deliverAsInitialPrompt ? undefined : seed,
       });
 
       if (!result.ok) {
@@ -94,14 +112,27 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
             result.detail ?? "The host this session runs on has no path for this project",
           );
         }
-        if (result.reason === "host-unsupported" || result.reason === "host-awaiting-approval") {
+        if (
+          result.reason === "no-target-host" ||
+          result.reason === "host-unsupported" ||
+          result.reason === "host-awaiting-approval"
+        ) {
           return reply.conflict(result.detail);
+        }
+        if (result.reason === "handoff-source-not-a-repo") {
+          return reply.unprocessableEntity(result.detail);
+        }
+        if (result.reason === "worktree-failed") {
+          return reply.badGateway(result.detail ?? "Failed to transfer the source worktree");
         }
         if (result.reason === "outcome-unknown") {
           return reply.code(503).send({
             statusCode: 503,
             error: "Service Unavailable",
-            message: `The handoff may have started; check session ${result.sessionId ?? "list"} before retrying`,
+            message:
+              targetHostId !== undefined && result.sessionId === undefined
+                ? (result.detail ?? "The worktree transfer outcome is unknown")
+                : `The handoff may have started; check session ${result.sessionId ?? "list"} before retrying`,
             sessionId: result.sessionId,
           });
         }

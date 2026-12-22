@@ -1,5 +1,6 @@
 import type { TerminalPalette } from "./terminal-query-reply.js";
 import type { PlacementTarget } from "./placement.js";
+import type { BuildHandoffSeedInput } from "./session-handoff.js";
 import type { projects, sessions } from "../db/schema.js";
 
 // Issue #271 — the launcher's opt-in "isolate this session" toggle: when
@@ -264,6 +265,13 @@ export type CreateSessionParams = CreateSessionBody & {
   // source session's transcript (read-only, transcript only, not inherited).
   // NOT part of CreateSessionBody: no public route sets it.
   transcriptSourceSessionId?: number;
+  /** Targeted continue: import the source checkout inside the create rollback scope. */
+  worktreeHandoff?: {
+    sourceHostId: string;
+    sourceCwd: string | null;
+    seedInput: BuildHandoffSeedInput;
+    promptDelivery: "initialPrompt" | "seedPrompt";
+  };
 };
 
 export type CreateSessionResult =
@@ -287,6 +295,7 @@ export type CreateSessionResult =
   // own ClaimTaskOutcome.detail field, which routes/tasks.ts already reads
   // straight through — that route needs no change for this.
   | { ok: false; reason: "worktree-failed"; detail?: string }
+  | { ok: false; reason: "handoff-source-not-a-repo"; detail: string }
   // `detail` (issue #988) — the classified spawn error message (e.g. "cwd
   // does not exist: ..." from pty-manager.ts's bootstrapMaster, rather than
   // the misleading raw "spawn systemd-run ENOENT"), so callers that log a

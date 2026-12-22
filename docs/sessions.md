@@ -365,9 +365,25 @@ session bar, or fold half header.
 Both actions keep the source session running and report errors in the dialog,
 including when the source transcript is unavailable.
 
-`POST /api/sessions/:id/handoff` with `{ command, mode: "side" | "continue", note? }`
-starts a new session in the source session's project, host, and working directory
-while leaving the source running.
+`POST /api/sessions/:id/handoff` accepts
+`{ command, mode: "side" | "continue", note?, targetHostId? }`. The source
+keeps running. By default the new session shares its project, host, and working
+directory.
+
+Set `targetHostId` with `mode: "continue"` to start in a new worktree on the
+named host. The host must pass the same placement checks as
+`POST /api/sessions` and already have a checkout of the project. Side sessions
+with a target host return `400`. A source directory outside a Git working
+tree returns `422`.
+
+The new worktree carries the source commit and uncommitted changes, including
+non-ignored untracked files. The seed names the source host and branch.
+Ignored files, the CLI's native conversation history, and running processes
+stay on the source host. A failed launch rolls back the imported worktree
+and its branch. If the import response is lost, Mullion tries to find and
+remove that attempt's worktree and branch before returning `503`. Check the
+target host before retrying, since cleanup may also be interrupted. After
+a successful launch, session cleanup preserves dirty imported worktrees.
 
 - **Transcript source.** Reads the source session's transcript (including over a
   remote host via its backend). A source whose CLI has no transcript support returns
@@ -388,10 +404,10 @@ while leaving the source running.
   transcript via `sessions.transcript` (`get_session_transcript`), including when
   the source is on another host. No other operation on the source is allowed, and
   the grant is not inherited by children or by a later handoff.
-- **Shared worktrees.** When the source runs in a Mullion-managed worktree, the new
-  session shares its `cwd` without owning it (`worktreeBranch` stays `null`), so
-  killing or cleaning up either session will not remove a worktree the other is
-  using.
+- **Shared worktrees.** Without a target host, when the source runs in a
+  Mullion-managed worktree, the new session shares its `cwd` without owning it
+  (`worktreeBranch` stays `null`). The worktree stays in place while either
+  session uses it.
 
 ## Out-of-memory containment
 

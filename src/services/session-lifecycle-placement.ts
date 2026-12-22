@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { CreateWorktreeResult } from "./git-worktree.js";
+import { findImportedWorktree } from "./git-worktree-transfer.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { CreateRollback } from "./session-create-rollback.js";
 import type { LaunchNeeds } from "./placement.js";
@@ -11,10 +13,12 @@ import type {
 } from "./session-lifecycle-types.js";
 import { describePreparing, startMaterialize } from "./checkout-materialize.js";
 import { checkoutDockBranch, logWorktreeCreateFailure } from "./dock-branch-checkout.js";
-import { resolveBackend, warnHostError } from "./session-backend.js";
+import { relayWorktreeState, resolveBackend, warnHostError } from "./session-backend.js";
 import { LOCAL_HOST_ID, getHostRow, isHostApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
-import { isOutcomeUnknown } from "./remote-host-errors.js";
+import { isOutcomeUnknown, unknownOutcomeText } from "./remote-host-errors.js";
+import { buildHandoffSeed } from "./session-handoff.js";
+import { projectRootOnHost } from "./session-host.js";
 import { resolveHostBaseRef } from "./host-git.js";
 import { worktreeIncludeAllowed } from "./worktree-include-policy.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
@@ -215,6 +219,7 @@ export function resolveSessionPlacement(
       // Issue #2241 — an explicit launcher/caller target must satisfy the
       // project's platform flag (a Task Master directive does not come here).
       checkProjectFlags: true,
+      requireCheckout: params.worktreeHandoff !== undefined,
     });
     if (!targeted.ok) {
       return { ok: false, reason: "no-target-host", detail: targeted.detail };
@@ -297,6 +302,99 @@ export function resolveSessionPlacement(
       reason: decision.reason,
     },
   };
+}
+
+/** Imports before any row is inserted, then hands ownership to create's rollback scope. */
+export async function prepareHandoffWorktree(
+  app: FastifyInstance,
+  project: ProjectRow,
+  handoff: NonNullable<CreateSessionParams["worktreeHandoff"]>,
+  placement: SessionPlacement,
+  rb: CreateRollback,
+): Promise<Step<{ cwd: string; seed: string }>> {
+  const { sourceHostId, sourceCwd, seedInput } = handoff;
+  const cwd = sourceCwd ?? projectRootOnHost(project, sourceHostId);
+  if (cwd === null) {
+    return {
+      ok: false,
+      result: { ok: false, reason: "handoff-source-not-a-repo", detail: "No source checkout" },
+    };
+  }
+  // Each import owns its own names, even if requests run concurrently or a
+  // caller retries. The seed also lets rollback find a completed import
+  // whose response was lost.
+  const importSeed = `handoff-${seedInput.sourceSessionId}-${randomUUID()}`;
+  try {
+    const result = await relayWorktreeState(
+      resolveBackend(app, sourceHostId),
+      cwd,
+      resolveBackend(app, placement.hostId),
+      placement.cwd,
+      { seed: importSeed },
+    );
+    if (!result.ok) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          reason:
+            result.stage === "export" && result.reason === "not-a-repo"
+              ? "handoff-source-not-a-repo"
+              : "worktree-failed",
+          detail: result.error,
+        },
+      };
+    }
+
+    rb.worktreeHostId = placement.hostId;
+    rb.worktreePath = result.path;
+    rb.parentCwd = placement.cwd;
+    rb.branch = result.branch;
+    rb.cutWorktree = true;
+    const { seed } = buildHandoffSeed({
+      ...seedInput,
+      sourceCheckout: { hostId: sourceHostId, branch: result.sourceBranch },
+    });
+    return { ok: true, cwd: result.path, seed };
+  } catch (err) {
+    app.log.warn(
+      { err, sourceHostId, targetHostId: placement.hostId, importSeed },
+      "handoff transfer failed",
+    );
+    const unknown = isOutcomeUnknown(err);
+    if (unknown) {
+      try {
+        const backend = resolveBackend(app, placement.hostId);
+        const imported = findImportedWorktree(
+          (await backend.listWorktrees(placement.cwd)) ?? [],
+          importSeed,
+        );
+        if (imported?.branch) {
+          rb.worktreeHostId = placement.hostId;
+          rb.parentCwd = placement.cwd;
+          rb.worktreePath = imported.path;
+          rb.branch = imported.branch;
+        }
+      } catch (cleanupErr) {
+        app.log.warn(
+          { err: cleanupErr, targetHostId: placement.hostId, importSeed },
+          "handoff rollback: could not list target worktrees",
+        );
+      }
+    }
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        reason: unknown ? "outcome-unknown" : "worktree-failed",
+        detail: unknown
+          ? unknownOutcomeText("the worktree import")
+          : err instanceof Error
+            ? err.message
+            : String(err),
+      },
+    };
+  }
 }
 
 // Creates the session's worktree when one was requested and records it on

@@ -3,7 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
+import { execFileSync } from "node:child_process";
+import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
+import { gitEnv } from "../../src/services/git-env.js";
+import { HostOutcomeUnknownError } from "../../src/services/remote-host-errors.js";
+import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
+import { seedHost } from "../helpers/hosts.js";
 
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
@@ -16,10 +22,12 @@ vi.mock("node-pty", () => ({
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+  const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
-    spawn: vi.fn(() => {
+    spawn: vi.fn((command: string, args: string[], options: ChildProcess.SpawnOptions) => {
+      if (command === "git" || (command === "sh" && args[1] === "printf setup > setup-marker"))
+        return actual.spawn(command, args, options);
       const ee = new EventEmitter() as EventEmitter & { stdout?: EventEmitter };
       ee.stdout = new EventEmitter();
       setImmediate(() => {
@@ -39,6 +47,7 @@ const { buildHandoffSeed, readHandoffTranscript, MAX_HANDOFF_SEED_BYTES, MAX_HAN
 const { reclaimSessionWorktree } = await import("../../src/services/session-worktree-reclaim.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
 import type { TranscriptEntry } from "../../src/services/session-transcript.js";
+import type { SessionBackend } from "../../src/services/session-backend.js";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -147,6 +156,7 @@ describe("buildHandoffSeed", () => {
     const { seed, omitted } = buildHandoffSeed({
       sourceSessionId: 56,
       mode: "continue",
+      sourceCheckout: { hostId: "builder", branch: null },
       note: "Q".repeat(33_000),
       entries: [
         entry(1, "user", `FIRST_${"x".repeat(10_000)}`),
@@ -157,6 +167,7 @@ describe("buildHandoffSeed", () => {
     expect(Buffer.byteLength(seed, "utf8")).toBeLessThanOrEqual(MAX_HANDOFF_SEED_BYTES);
     expect(seed).toContain("get_session_transcript");
     expect(seed).toContain("mullion session transcript 56");
+    expect(seed).toContain('host "builder", where HEAD was detached');
     expect(seed).toContain("FIRST_");
     expect(seed).toContain("LATEST_");
   });
@@ -280,6 +291,325 @@ describe("POST /api/sessions/:id/handoff", () => {
       .all();
     return { project, source };
   }
+
+  function git(cwd: string, ...args: string[]): string {
+    return execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8" }).trim();
+  }
+
+  async function setupTransfer(remoteSource = false) {
+    const app = (openApp = await buildApp());
+    const { id: remoteId } = await seedHost(app, { name: "Remote", token: "test" });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-transfer-"));
+    transferRoots.push(root);
+    const sourceCwd = path.join(root, "source");
+    const targetCwd = path.join(root, "target");
+    fs.mkdirSync(sourceCwd);
+    git(sourceCwd, "init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(sourceCwd, ".gitignore"), ".env\n");
+    fs.writeFileSync(path.join(sourceCwd, "tracked"), "committed");
+    git(sourceCwd, "add", ".");
+    git(sourceCwd, "commit", "-qm", "base");
+    git(root, "clone", "-q", sourceCwd, targetCwd);
+    fs.writeFileSync(path.join(sourceCwd, "tracked"), "dirty");
+    fs.writeFileSync(path.join(sourceCwd, "untracked"), "new file");
+    fs.writeFileSync(path.join(sourceCwd, ".env"), "ignored");
+
+    const sourceHostId = remoteSource ? remoteId : "local";
+    const targetHostId = remoteSource ? "local" : remoteId;
+    app.hostHeartbeatTracker?.recordSuccess(remoteId);
+    app.hostCapacityTracker?.record(remoteId, {
+      platform: "linux",
+      logicalCores: 4,
+      loadAverage1m: 0.1,
+      memory: { totalBytes: 1024, freeBytes: 512 },
+      sessions: { tracked: 0, alive: 0 },
+    });
+    const agent = {
+      agents: ["claude", "codex"],
+      capabilities: [],
+      mullionVersion: null,
+      protocol: { ...localProtocolInfo(), legacy: false },
+    };
+    app.hostAgentTracker?.record(remoteId, agent);
+    app.hostAgentTracker?.record("local", agent);
+
+    const { project, source } = await seedProjectAndSource(app, {
+      hostId: sourceHostId,
+      cwd: sourceCwd,
+    });
+    app.db
+      .update(projects)
+      .set({
+        cwd: sourceCwd,
+        hostCwds: JSON.stringify({ [targetHostId]: targetCwd }),
+      })
+      .where(eq(projects.id, project.id))
+      .run();
+
+    // Both ends run the real Git operations against separate temporary repos.
+    // Mock the transport and PTY launch at the backend boundary.
+    const local = sessionBackend.resolveBackend(app, "local");
+    const sourceBackend = {
+      exportWorktreeState: vi.fn(local.exportWorktreeState.bind(local)),
+      terminate: vi.fn(),
+      getTranscript: vi.fn().mockResolvedValue({
+        ok: true,
+        entries: [entry(1, "user", "Continue this work")],
+        nextSeq: 1,
+        more: false,
+        file: "transcript",
+      }),
+    };
+    const targetBackend = {
+      importWorktreeState: vi.fn(local.importWorktreeState.bind(local)),
+      listWorktrees: vi.fn(local.listWorktrees.bind(local)),
+      removeWorktree: vi.fn(local.removeWorktree.bind(local)),
+      removeWorktreeIfClean: vi.fn(local.removeWorktreeIfClean.bind(local)),
+      deleteBranch: vi.fn(local.deleteBranch.bind(local)),
+      terminate: vi.fn().mockResolvedValue(undefined),
+      spawn: vi.fn<SessionBackend["spawn"]>().mockResolvedValue({ initialPromptApplied: true }),
+      stashSeed: vi.fn().mockResolvedValue(undefined),
+      liveStatus: vi.fn().mockResolvedValue({}),
+      liveness: vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, "dead"]))),
+    };
+    vi.spyOn(sessionBackend, "resolveBackend").mockImplementation(
+      (_app, hostId) =>
+        (hostId === sourceHostId ? sourceBackend : targetBackend) as unknown as typeof local,
+    );
+
+    const handoff = (override = {}) =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${source.id}/handoff`,
+        payload: { command: "claude", mode: "continue", targetHostId, ...override },
+      });
+    const projectSessions = () =>
+      app.db.select().from(sessions).where(eq(sessions.projectId, project.id)).all();
+    return {
+      app,
+      project,
+      source,
+      sourceHostId,
+      sourceCwd,
+      targetCwd,
+      targetHostId,
+      remoteId,
+      sourceBackend,
+      targetBackend,
+      agent,
+      handoff,
+      projectSessions,
+    };
+  }
+
+  const transferRoots: string[] = [];
+  afterEach(() => {
+    for (const root of transferRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(["local", "remote"])(
+    "transfers the checkout and seeds a session from %s",
+    async (hostId) => {
+      const {
+        app,
+        handoff,
+        source,
+        sourceHostId,
+        sourceCwd,
+        sourceBackend,
+        targetBackend,
+        targetCwd,
+        targetHostId,
+      } = await setupTransfer(hostId === "remote");
+      // Legacy sessions without their own cwd use the source host's project path.
+      app.db.update(sessions).set({ cwd: null }).where(eq(sessions.id, source.id)).run();
+      const res = await handoff();
+      expect(res.statusCode, res.body).toBe(201);
+      const row = app.db.select().from(sessions).where(eq(sessions.id, res.json().id)).get()!;
+      expect(row).toMatchObject({
+        hostId: targetHostId,
+        transcriptSourceSessionId: source.id,
+        worktreeRepoCwd: targetCwd,
+        worktreeBranch: expect.stringMatching(/^mullion\/handoff-/),
+      });
+      const cwd = row.cwd!;
+      expect(sourceBackend.exportWorktreeState).toHaveBeenCalledWith(sourceCwd);
+      expect(targetBackend.importWorktreeState).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: targetCwd }),
+      );
+      expect(targetBackend.spawn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cwd,
+          initialPrompt: expect.stringContaining("Continue this work"),
+        }),
+      );
+      expect(targetBackend.spawn.mock.calls[0]?.[0].initialPrompt).toContain(
+        `host "${sourceHostId}", branch "main"`,
+      );
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(git(sourceCwd, "rev-parse", "HEAD"));
+      expect(git(cwd, "status", "--short")).toBe("M tracked\n?? untracked");
+      expect(fs.readFileSync(path.join(cwd, "tracked"), "utf8")).toBe("dirty");
+      expect(fs.existsSync(path.join(cwd, ".env"))).toBe(false);
+      expect(sourceBackend.terminate).not.toHaveBeenCalled();
+
+      if (targetHostId === "local") {
+        app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, row.id)).run();
+        expect(await reclaimSessionWorktree(app, row.id)).toEqual({
+          status: "kept",
+          reason: "dirty",
+        });
+        expect(fs.readFileSync(path.join(cwd, "untracked"), "utf8")).toBe("new file");
+        expect(targetBackend.removeWorktree).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it.each([
+    ["unknown", "no such host"],
+    ["offline", "offline"],
+    ["parked", "parked/drained"],
+    ["checkout", "the project has no checkout on a matching host"],
+    ["cli", "a matching host has no claude CLI"],
+    ["approval", "host is awaiting approval"],
+  ])("refuses a target with %s before export", async (reason, message) => {
+    const {
+      app,
+      project,
+      sourceCwd,
+      remoteId,
+      agent,
+      handoff,
+      sourceBackend,
+      targetBackend,
+      projectSessions,
+    } = await setupTransfer();
+    if (reason === "offline") app.hostHeartbeatTracker?.markOffline(remoteId);
+    if (reason === "parked")
+      app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, remoteId)).run();
+    if (reason === "checkout") {
+      // This project could be cloned for an ordinary launch, but a handoff requires an existing path.
+      git(sourceCwd, "remote", "add", "origin", "https://github.com/example/project.git");
+      app.db.update(projects).set({ hostCwds: null }).where(eq(projects.id, project.id)).run();
+    }
+    if (reason === "cli") app.hostAgentTracker?.record(remoteId, { ...agent, agents: ["codex"] });
+    if (reason === "approval")
+      app.db.update(hosts).set({ approvedAt: null }).where(eq(hosts.id, remoteId)).run();
+    const res = await handoff(reason === "unknown" ? { targetHostId: "unknown-host" } : {});
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().message).toContain(message);
+    expect(sourceBackend.exportWorktreeState).not.toHaveBeenCalled();
+    expect(targetBackend.importWorktreeState).not.toHaveBeenCalled();
+    expect(projectSessions()).toHaveLength(1);
+  });
+
+  it("refuses a target for side mode and a source outside Git", async () => {
+    const { app, source, sourceCwd, sourceBackend, targetBackend, handoff, projectSessions } =
+      await setupTransfer();
+    expect((await handoff({ mode: "side" })).statusCode).toBe(400);
+    expect(sourceBackend.getTranscript).not.toHaveBeenCalled();
+    app.db
+      .update(sessions)
+      .set({ cwd: path.dirname(sourceCwd) })
+      .where(eq(sessions.id, source.id))
+      .run();
+    expect((await handoff()).statusCode).toBe(422);
+    expect(targetBackend.importWorktreeState).not.toHaveBeenCalled();
+    expect(projectSessions()).toHaveLength(1);
+  });
+
+  it.each(["failed launch", "refused initial prompt"])(
+    "removes the imported worktree and branch after a %s",
+    async (failure) => {
+      const { handoff, projectSessions, source, sourceBackend, targetBackend, targetCwd } =
+        await setupTransfer();
+      const branches = git(targetCwd, "branch", "--list");
+      const worktrees = git(targetCwd, "worktree", "list", "--porcelain");
+      if (failure === "failed launch") {
+        targetBackend.spawn.mockRejectedValue(new Error("spawn failed"));
+      } else {
+        targetBackend.spawn.mockResolvedValue({ initialPromptApplied: false });
+      }
+      const res = await handoff();
+      expect(res.statusCode, res.body).toBe(502);
+      expect(targetBackend.spawn).toHaveBeenCalledOnce();
+      expect(targetBackend.removeWorktree).toHaveBeenCalledOnce();
+      expect(targetBackend.deleteBranch).toHaveBeenCalledOnce();
+      expect(git(targetCwd, "branch", "--list")).toBe(branches);
+      expect(git(targetCwd, "worktree", "list", "--porcelain")).toBe(worktrees);
+      expect(projectSessions().map(({ id, status }) => ({ id, status }))).toEqual([
+        { id: source.id, status: "active" },
+      ]);
+      expect(sourceBackend.terminate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "checks for leftovers after an import response is lost (import completed: %s)",
+    async (completed) => {
+      const {
+        handoff,
+        targetBackend,
+        projectSessions,
+        targetHostId,
+        targetCwd,
+        source,
+        sourceBackend,
+      } = await setupTransfer();
+      const branches = git(targetCwd, "branch", "--list");
+      const worktrees = git(targetCwd, "worktree", "list", "--porcelain");
+      const realImport = targetBackend.importWorktreeState.getMockImplementation()!;
+      targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
+        if (completed) {
+          expect(await realImport(opts)).toMatchObject({ ok: true });
+        }
+        throw new HostOutcomeUnknownError(targetHostId, new Error("channel closed"));
+      });
+      const res = await handoff();
+      expect(res.statusCode, res.body).toBe(503);
+      expect(res.json().message).toContain("the worktree import MAY HAVE BEEN DELIVERED");
+      expect(targetBackend.listWorktrees).toHaveBeenCalledWith(targetCwd);
+      expect(targetBackend.removeWorktree).toHaveBeenCalledTimes(completed ? 1 : 0);
+      expect(targetBackend.spawn).not.toHaveBeenCalled();
+      expect(git(targetCwd, "branch", "--list")).toBe(branches);
+      expect(git(targetCwd, "worktree", "list", "--porcelain")).toBe(worktrees);
+      expect(projectSessions().map(({ id, status }) => ({ id, status }))).toEqual([
+        { id: source.id, status: "active" },
+      ]);
+      expect(sourceBackend.terminate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("runs the project's setup recipe in the imported checkout", async () => {
+    const { app, project, handoff, projectSessions, targetCwd, sourceCwd } =
+      await setupTransfer(true);
+    app.db
+      .update(projects)
+      .set({ setupRecipe: "printf setup > setup-marker" })
+      .where(eq(projects.id, project.id))
+      .run();
+    const res = await handoff();
+    expect(res.statusCode, res.body).toBe(201);
+    const targetSession = () => projectSessions().find(({ id }) => id === res.json().id)!;
+    await vi.waitFor(() => expect(targetSession().setupStatus).toBe("ok"));
+    expect(fs.readFileSync(path.join(targetSession().cwd!, "setup-marker"), "utf8")).toBe("setup");
+    expect(fs.existsSync(path.join(sourceCwd, "setup-marker"))).toBe(false);
+    expect(fs.existsSync(path.join(targetCwd, "setup-marker"))).toBe(false);
+  });
+
+  it("rolls back the import if the context seed cannot be stashed", async () => {
+    const { handoff, targetBackend, projectSessions } = await setupTransfer();
+    targetBackend.stashSeed.mockRejectedValue(new Error("seed stash rejected"));
+    const res = await handoff({ command: "bash" });
+    expect(res.statusCode, res.body).toBe(502);
+    expect(targetBackend.stashSeed).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('host "local", branch "main"'),
+    );
+    expect(targetBackend.spawn).not.toHaveBeenCalled();
+    expect(targetBackend.removeWorktree).toHaveBeenCalledOnce();
+    expect(targetBackend.deleteBranch).toHaveBeenCalledOnce();
+    expect(projectSessions()).toHaveLength(1);
+  });
 
   it("returns 400 for invalid id, 404 for unknown session, 501 for non-transcript CLI", async () => {
     openApp = await buildApp();

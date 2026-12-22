@@ -227,9 +227,10 @@ runs for you:
   `get_setup_recipe` / `set_setup_recipe` (#3592). `--run` / `run: true` also runs it
   once in the session's directory and returns the exit code and log tail.
 - **When:** after a worktree is cut for a session — an isolated child, a Task Master
-  worker or reviewer, a dock preview or **Promote to worktree** — and (once the
-  checkout-materialization job lands, #2243) after a clone. Not on a Task Master
-  retry/resume, whose tree is already set up.
+  worker or reviewer, a dock preview, **Promote to worktree**, or continuing
+  a session on another host — and (once the checkout-materialization job lands,
+  #2243) after a clone. Not on a Task Master retry/resume, whose tree is already
+  set up.
 - **Where it runs:** on the host that owns the tree. It has a 15-minute timeout, and
   only one run per directory at a time (a second session in the same directory
   starts without its own badge).

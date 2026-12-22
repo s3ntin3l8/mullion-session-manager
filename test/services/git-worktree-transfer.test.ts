@@ -24,7 +24,7 @@ import {
 } from "../../src/services/remote-host-channel-transfers.js";
 import { MAX_UPLOAD_BYTES, MAX_WORKTREE_BUNDLE_BYTES } from "../../src/shared/constants.js";
 import { buildApp } from "../../src/app.js";
-import { relayWorktreeState } from "../../src/services/session-backend.js";
+import { relayWorktreeState, resolveBackend } from "../../src/services/session-backend.js";
 import { agentAuth, clearAgentIdentity, seedAgentIdentity } from "../helpers/internal-routes.js";
 
 function git(cwd: string, args: string[]): string {
@@ -527,7 +527,8 @@ describe("internal worktree transfer routes via app.inject()", () => {
       expect(dupParamRes.statusCode).toBe(400);
 
       // Local-to-local relay helper works through SessionBackend.
-      const relayed = await relayWorktreeState(app, "local", repos.source, "local", repos.target, {
+      const backend = resolveBackend(app, "local");
+      const relayed = await relayWorktreeState(backend, repos.source, backend, repos.target, {
         seed: "relay-helper",
       });
       expect(relayed.ok).toBe(true);
