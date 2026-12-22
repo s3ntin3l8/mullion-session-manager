@@ -114,6 +114,16 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
     pullBranch: vi.fn().mockResolvedValue({ ok: false, reason: "not-a-repo" }),
     removeListedWorktree: vi.fn().mockResolvedValue({ removed: false, reason: "not-listed" }),
     pruneWorktreeMetadata: vi.fn().mockResolvedValue({ pruned: false }),
+    exportWorktreeState: vi.fn().mockResolvedValue({
+      ok: false,
+      reason: "not-a-repo",
+      error: "stub",
+    }),
+    importWorktreeState: vi.fn().mockResolvedValue({
+      ok: false,
+      reason: "not-a-repo",
+      error: "stub",
+    }),
     readTaskReviewFindings: vi.fn().mockResolvedValue(null),
     deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
     resolveSessionsDir: vi.fn().mockResolvedValue("/remote/sessions"),

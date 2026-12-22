@@ -57,6 +57,13 @@ import {
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import { deleteBranch, type DeleteBranchResult } from "./git-branch-delete.js";
 import {
+  exportWorktreeState,
+  importWorktreeState,
+  type ExportWorktreeStateResult,
+  type ImportWorktreeStateOptions,
+  type ImportWorktreeStateResult,
+} from "./git-worktree-transfer.js";
+import {
   checkoutBranch,
   createBranch,
   pullBranch,
@@ -478,6 +485,13 @@ export interface SessionBackend {
   // that still exists on disk — see git-worktree.ts's pruneWorktreeMetadata
   // doc comment.
   pruneWorktreeMetadata(cwd: string): Promise<{ pruned: boolean }>;
+  // Issue #4009 — exports a worktree or checkout's state (HEAD + uncommitted
+  // tracked changes and untracked non-ignored files) as a `git bundle`,
+  // leaving the source checkout byte-for-byte unchanged.
+  exportWorktreeState(cwd: string): Promise<ExportWorktreeStateResult>;
+  // Issue #4009 — fetches from origin and imports a worktree state bundle into
+  // a new Mullion-managed worktree on a new branch under `cwd`.
+  importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult>;
   // #760 — reads a task's round-suffixed review-findings file
   // (`taskReviewFindingsPath`, task-prompt.ts) from whichever host actually
   // ran the review agent that wrote it. `processReviewingTasks`
@@ -838,6 +852,14 @@ class LocalBackend implements SessionBackend {
 
   pruneWorktreeMetadata(cwd: string): Promise<{ pruned: boolean }> {
     return pruneWorktreeMetadata(cwd);
+  }
+
+  exportWorktreeState(cwd: string): Promise<ExportWorktreeStateResult> {
+    return exportWorktreeState(cwd);
+  }
+
+  importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult> {
+    return importWorktreeState(opts);
   }
 
   // #760 — the resolved sessions dir (`app.pty.sessionsDir`, not
@@ -1399,6 +1421,14 @@ export class RemoteBackend implements SessionBackend {
     return this.changedWorktrees("worktree prune", this.client.git.pruneWorktreeMetadata(cwd));
   }
 
+  exportWorktreeState(cwd: string): Promise<ExportWorktreeStateResult> {
+    return this.client.git.exportWorktreeState(cwd);
+  }
+
+  importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult> {
+    return this.changedWorktrees("worktree import", this.client.git.importWorktreeState(opts));
+  }
+
   // #760 — mirrors LocalBackend's own pair exactly, over the wire. `null`
   // is a genuine 200 response (`{ content: null }`) from the peer's own
   // /internal/task-review-findings — never confused with a thrown
@@ -1458,6 +1488,37 @@ export class RemoteBackend implements SessionBackend {
 export function resolveBackend(app: FastifyInstance, hostId: string): SessionBackend {
   if (!hostId || hostId === LOCAL_HOST_ID) return new LocalBackend(app);
   return new RemoteBackend(app, hostId);
+}
+
+/**
+ * Issue #4009 — relays a worktree's state (HEAD + uncommitted non-ignored
+ * changes) from `sourceHostId:sourceCwd` to a new Mullion-managed worktree
+ * under `targetHostId:targetCwd`. Nothing is pushed to any git remote.
+ *
+ * Backend seam awaiting the cross-host session-move caller (issue #4010);
+ * no production route calls this yet.
+ */
+export async function relayWorktreeState(
+  app: FastifyInstance,
+  sourceHostId: string,
+  sourceCwd: string,
+  targetHostId: string,
+  targetCwd: string,
+  opts: { seed?: string; branchName?: string } = {},
+): Promise<ImportWorktreeStateResult | ExportWorktreeStateResult> {
+  const source = resolveBackend(app, sourceHostId);
+  const exported = await source.exportWorktreeState(sourceCwd);
+  if (!exported.ok) return exported;
+  const target = resolveBackend(app, targetHostId);
+  return target.importWorktreeState({
+    cwd: targetCwd,
+    bundle: exported.bundle,
+    headSha: exported.headSha,
+    branch: exported.branch,
+    hasSnapshot: exported.hasSnapshot,
+    seed: opts.seed,
+    branchName: opts.branchName,
+  });
 }
 
 // #778 — the shared fallback every `resolveSessionsDir()` caller uses. On

@@ -1,4 +1,14 @@
 import type { CloneResult } from "./git-clone.js";
+import type { HostTransport } from "./agent-channel-tunnel.js";
+import {
+  exportWorktreeStateOverChannel,
+  importWorktreeStateOverChannel,
+} from "./remote-host-channel-transfers.js";
+import type {
+  ExportWorktreeStateResult,
+  ImportWorktreeStateOptions,
+  ImportWorktreeStateResult,
+} from "./git-worktree-transfer.js";
 import type { GitBranchOpResult, RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
@@ -46,6 +56,8 @@ export type GitRequest = <T>(path: string, init?: RequestInit, timeoutMs?: numbe
 
 export interface GitClientDeps {
   request: GitRequest;
+  hostId?: string;
+  requestTransport?: () => HostTransport;
 }
 
 /** git-clone.ts's GIT_CLONE_TIMEOUT_MS is 10 min (one `git clone`), plus the
@@ -155,7 +167,7 @@ function jsonPost(body: unknown): RequestInit {
   };
 }
 
-export function createGitClient({ request }: GitClientDeps) {
+export function createGitClient({ request, hostId, requestTransport }: GitClientDeps) {
   const q = (cwd: string) => `?cwd=${encodeURIComponent(cwd)}`;
 
   // Issue #2991: shared git-status / git-diff reads, keyed by call + cwd[+ base].
@@ -809,6 +821,24 @@ export function createGitClient({ request }: GitClientDeps) {
         jsonPost({ cwd, path: worktreePath }),
         GIT_WORKTREE_REQUEST_TIMEOUT_MS,
       );
+    },
+
+    /** Issue #4009 — exports a worktree's state as a raw `git bundle` from
+     * this agent over its outbound channel (`GET /internal/git-worktree/export`). */
+    exportWorktreeState(cwd: string): Promise<ExportWorktreeStateResult> {
+      if (!hostId || !requestTransport) {
+        throw new Error("GitClient requires hostId and requestTransport for exportWorktreeState");
+      }
+      return exportWorktreeStateOverChannel(hostId, requestTransport(), cwd);
+    },
+
+    /** Issue #4009 — imports a worktree state `git bundle` onto this agent
+     * over its outbound channel (`POST /internal/git-worktree/import`). */
+    importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult> {
+      if (!hostId || !requestTransport) {
+        throw new Error("GitClient requires hostId and requestTransport for importWorktreeState");
+      }
+      return importWorktreeStateOverChannel(hostId, requestTransport(), opts);
     },
   };
 }

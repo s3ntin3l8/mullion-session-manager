@@ -164,6 +164,11 @@ export class RemoteHostClient {
       hostId: this.hostId,
       requestTransport: () => this.requestTransport(),
     });
+    this.git = createGitClient({
+      request: this.boundRequest,
+      hostId: this.hostId,
+      requestTransport: () => this.requestTransport(),
+    });
   }
 
   /**
@@ -243,7 +248,7 @@ export class RemoteHostClient {
    * task git (base ref, push, WIP commit, stale resync) and clone. It owns
    * the shared git-status / git-diff read cache (#2991), one per client.
    */
-  readonly git: GitClient = createGitClient({ request: this.boundRequest });
+  readonly git: GitClient;
 
   // Issue #2306 — an agent build without the route answers 404 (unknown).
   detectCapabilities = (): Promise<{ capabilities: string[] }> =>

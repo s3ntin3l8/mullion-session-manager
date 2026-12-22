@@ -27,6 +27,13 @@ import {
   syncWorktree,
 } from "../services/git-worktree.js";
 import { deleteBranch } from "../services/git-branch-delete.js";
+import {
+  bundleTooLargeError,
+  exportWorktreeState,
+  importWorktreeState,
+  isValidFullSha,
+} from "../services/git-worktree-transfer.js";
+import { MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
 import { isPlainBranchName } from "../services/git-refs.js";
 import { isRefName } from "../services/git-branch-ops.js";
 import { readWorktreeTipState } from "../services/worktree-tip-state.js";
@@ -759,6 +766,127 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return await pruneWorktreeMetadata(resolvedCwd);
+    },
+  );
+
+  // Issue #4009 — exports a worktree or checkout's state (HEAD + uncommitted
+  // tracked/untracked non-ignored changes) as a raw `git bundle`. Uses a
+  // temporary index and object directory so the source checkout is unchanged.
+  app.get<{ Querystring: { cwd?: string } }>(
+    "/internal/git-worktree/export",
+    {
+      ...INTERNAL_RATE_LIMIT,
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            cwd: { type: "string" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { cwd } = request.query;
+      if (!cwd) return reply.badRequest("cwd query param is required");
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      const result = await exportWorktreeState(resolvedCwd);
+      if (!result.ok) {
+        const status = result.reason === "too-large" ? 413 : 422;
+        return reply.code(status).send(result);
+      }
+      reply.header("content-type", "application/octet-stream");
+      reply.header("content-length", String(result.bundle.length));
+      reply.header("x-mullion-bundle-head", result.headSha);
+      reply.header("x-mullion-bundle-has-snapshot", result.hasSnapshot ? "1" : "0");
+      if (result.branch !== null) {
+        reply.header("x-mullion-bundle-branch", encodeURIComponent(result.branch));
+      }
+      return reply.send(result.bundle);
+    },
+  );
+
+  // Issue #4009 — imports a worktree state `git bundle` into a new
+  // Mullion-managed worktree on a new branch under `cwd/.mullion-worktrees/`.
+  // `application/octet-stream` parser is registered on `internalRoutes` in
+  // internal.ts. Body limit matches MAX_WORKTREE_BUNDLE_BYTES (50 MiB), kept
+  // separate from MAX_UPLOAD_BYTES (25 MiB).
+  app.post<{
+    Querystring: {
+      cwd?: string;
+      headSha?: string;
+      hasSnapshot?: string;
+      branch?: string;
+      seed?: string;
+      branchName?: string;
+    };
+  }>(
+    "/internal/git-worktree/import",
+    {
+      ...INTERNAL_RATE_LIMIT,
+      bodyLimit: MAX_WORKTREE_BUNDLE_BYTES,
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            cwd: { type: "string" },
+            headSha: { type: "string" },
+            hasSnapshot: { type: "string" },
+            branch: { type: "string" },
+            seed: { type: "string" },
+            branchName: { type: "string" },
+          },
+        },
+      },
+      errorHandler: (err, request, reply) => {
+        const status = (err as { statusCode?: number }).statusCode;
+        if (status === 413) {
+          const cl = Number(request.headers["content-length"]);
+          const sizeBytes = Number.isFinite(cl) && cl > 0 ? cl : MAX_WORKTREE_BUNDLE_BYTES + 1;
+          return reply.code(413).send({
+            ok: false,
+            reason: "too-large",
+            error: bundleTooLargeError(sizeBytes, MAX_WORKTREE_BUNDLE_BYTES),
+            sizeBytes,
+            limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+          });
+        }
+        throw err;
+      },
+    },
+    async (request, reply) => {
+      const { cwd, headSha, hasSnapshot, branch, seed, branchName } = request.query;
+      if (!cwd) return reply.badRequest("cwd query param is required");
+      if (!headSha || !isValidFullSha(headSha)) {
+        return reply.badRequest("headSha query param must be a full commit SHA");
+      }
+      if (hasSnapshot !== "0" && hasSnapshot !== "1") {
+        return reply.badRequest("hasSnapshot query param must be '0' or '1'");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      const body = request.body;
+      const bundle = Buffer.isBuffer(body)
+        ? body
+        : body === undefined || body === null
+          ? Buffer.alloc(0)
+          : null;
+      if (bundle === null) {
+        return reply.badRequest("expected a raw application/octet-stream bundle body");
+      }
+      const result = await importWorktreeState({
+        cwd: resolvedCwd,
+        bundle,
+        headSha,
+        hasSnapshot: hasSnapshot === "1",
+        branch: branch || null,
+        seed: seed || undefined,
+        branchName: branchName || undefined,
+      });
+      if (!result.ok && result.reason === "too-large") {
+        return reply.code(413).send(result);
+      }
+      return result;
     },
   );
 }

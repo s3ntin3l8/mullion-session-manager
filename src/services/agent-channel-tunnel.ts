@@ -112,13 +112,14 @@ function isUploadPath(path: string): boolean {
   return (
     p === "/internal/uploads" ||
     p === "/internal/project-files/upload" ||
-    p === "/internal/project-files/write"
+    p === "/internal/project-files/write" ||
+    p === "/internal/git-worktree/import"
   );
 }
 
 function isDownloadPath(path: string): boolean {
   const p = path.split("?")[0]!;
-  return p === "/internal/project-files/download";
+  return p === "/internal/project-files/download" || p === "/internal/git-worktree/export";
 }
 
 /** The HTTP preview forwards (#2620): they carry a browser's request, so they
