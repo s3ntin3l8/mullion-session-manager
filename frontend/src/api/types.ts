@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   ReviewSummaryEntry,
   ResourceSeverity,
+  SessionMemoryUsage,
   SpaceEntry,
   HermesModelProvider,
   SubagentInfo,
@@ -114,6 +115,7 @@ export interface SystemStats {
     freeBytes: number;
     availableBytes?: number;
     severity?: ResourceSeverity;
+    topSessions?: SessionMemoryUsage[];
   };
   filesystems: Array<{
     labels: string[];

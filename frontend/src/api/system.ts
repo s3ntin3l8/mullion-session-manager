@@ -89,8 +89,12 @@ export const systemApi = {
   // `refresh` skips the server's short-lived cache. For the slow storage
   // measurements it asks for a new run; a run already in progress is joined,
   // never doubled.
-  getSystemStats: (refresh?: boolean) =>
-    request<SystemStats>(`/api/system-stats${refresh ? "?refresh=1" : ""}`),
+  getSystemStats: (refresh?: boolean, options?: { sessionMemory?: boolean }) => {
+    const query = new URLSearchParams();
+    if (refresh) query.set("refresh", "1");
+    if (options?.sessionMemory) query.set("sessionMemory", "1");
+    return request<SystemStats>(`/api/system-stats${query.size ? `?${query}` : ""}`);
+  },
   getDockerStorage: (refresh?: boolean) =>
     request<Measured<DockerStorageStatus>>(`/api/storage/docker${refresh ? "?refresh=1" : ""}`),
 

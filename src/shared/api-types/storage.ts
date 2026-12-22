@@ -38,6 +38,13 @@ export type CleanupMode = DockerPruneMode & TempPruneMode;
 
 export type ResourceSeverity = "normal" | "warning" | "critical";
 
+export interface SessionMemoryUsage {
+  id: number;
+  name: string;
+  projectName: string;
+  bytes: number;
+}
+
 export interface ProbeMeta {
   state: "measuring" | "ready" | "error";
   /** ISO time the held value was measured; null until a first run lands. */

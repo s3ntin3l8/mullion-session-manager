@@ -436,6 +436,11 @@ export async function beforeScene({ context, page, scene, cfg }) {
             freeBytes: 1.5 * GiB,
             availableBytes: 2.4 * GiB,
             severity: "warning",
+            topSessions: [
+              { id: 1, name: "Workspace build", projectName: "aurora-web", bytes: 6.8 * GiB },
+              { id: 2, name: "Integration tests", projectName: "orbit-api", bytes: 4.2 * GiB },
+              { id: 3, name: "Codex", projectName: "aurora-web", bytes: 1.6 * GiB },
+            ],
           };
         } else {
           stats.memory.severity = "normal";
@@ -535,6 +540,11 @@ function normalizeRunDependentText() {
 export async function settle({ page, scene, host }) {
   await warmUp(page);
   await projectsLoaded(page);
+  if (scene.name === "memory-alert") {
+    const summary = page.locator(".resource-alert-sessions details:not([open]) > summary");
+    // The merge base still needs a shot when it predates the expandable list.
+    if (await summary.count()) await summary.click();
+  }
   const api = (path) => page.request.get(new URL(path, page.url()).href).then((r) => r.json());
   const sessionRunning = (script) => async () =>
     (await api("/api/sessions")).find((s) => s.command?.endsWith(`/${script}.sh`));
