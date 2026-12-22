@@ -750,9 +750,28 @@ export async function importWorktreeState(
         await runGit(projectRoot, ["worktree", "prune"]);
       } else if (attemptedWorktreePath !== null) {
         try {
-          rmSync(attemptedWorktreePath, { recursive: true, force: true });
+          const realRoot = realpathSync(projectRoot);
+          const expectedBase = path.join(realRoot, WORKTREES_DIR_NAME);
+          const realBase = realpathSync(expectedBase);
+          const resolvedAttempt = path.resolve(attemptedWorktreePath);
+          const leafName = path.basename(resolvedAttempt);
+          const safeCandidate = path.join(realBase, leafName);
+          // Only remove a direct child of the real, non-symlinked .mullion-worktrees
+          // directory under projectRoot. Route callers also gate projectRoot via
+          // requireWithinRoots (PROJECTS_ROOTS).
+          if (
+            realBase === expectedBase &&
+            leafName.length > 0 &&
+            leafName !== "." &&
+            leafName !== ".." &&
+            resolvedAttempt ===
+              path.resolve(path.join(projectRoot, WORKTREES_DIR_NAME), leafName) &&
+            safeCandidate.startsWith(realBase + path.sep)
+          ) {
+            rmSync(safeCandidate, { recursive: true, force: true });
+          }
         } catch {
-          // Best-effort cleanup (e.g. ENOTDIR when .mullion-worktrees is a file).
+          // Best-effort cleanup (e.g. ENOENT/ENOTDIR when .mullion-worktrees is missing or a file).
         }
         await runGit(projectRoot, ["worktree", "prune"]);
       }
