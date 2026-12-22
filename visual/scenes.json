@@ -158,7 +158,7 @@
           "click": "role=button[name=\"Collapse dock\"]"
         },
         {
-          "waitFor": ".session-item:has-text(\"Dark mode palette\") .session-watch-pr-indicator"
+          "waitFor": ".session-item:has-text(\"feat/dark-palette\") .session-watch-pr-indicator"
         }
       ],
       "settle": 500,
