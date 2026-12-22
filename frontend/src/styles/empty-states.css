@@ -966,13 +966,16 @@
    space beside or under it landed on no handler and did nothing. The drop
    handlers sit on the whole column; while a card that can land here is dragged,
    the column stretches to the board's height (and the body grows with it), so
-   the drop target is the full column band and not a thin strip of it. */
+   the drop target is the full column band and not a thin strip of it. Where
+   the board is only as tall as its content (grouped by epic, stacked), there
+   is no extra height to stretch into, so the body's own floor is the target:
+   never below min(50vh, 24rem), as before. */
 .kanban-column-accepting {
   align-self: stretch;
 }
 .kanban-column-accepting .kanban-column-body {
   flex: 1;
-  min-height: 8rem;
+  min-height: min(50vh, 24rem);
 }
 .kanban-column-empty {
   font-size: 0.71875rem;
