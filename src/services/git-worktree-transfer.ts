@@ -95,22 +95,29 @@ function ensureWorktreesExcluded(projectRoot: string): void {
   } catch {
     return;
   }
-  if (realExcludePath !== realRoot && !realExcludePath.startsWith(realRoot + path.sep)) return;
+  // Exact match rejects symlinks at .git, .git/info, or exclude even if they
+  // point elsewhere inside realRoot. Route callers also gate projectRoot via
+  // requireWithinRoots (PROJECTS_ROOTS).
+  const expectedExcludePath = path.join(realRoot, ".git", "info", "exclude");
+  if (realExcludePath !== expectedExcludePath) return;
 
-  let fd: number | undefined;
-  try {
-    fd = openSync(
-      realExcludePath,
-      fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW,
-    );
-    const existing = readFileSync(fd, "utf8");
-    if (existing.split("\n").some((line) => line.trim() === WORKTREES_EXCLUDE_PATTERN)) return;
-    const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeSync(fd, `${separator}${WORKTREES_EXCLUDE_PATTERN}\n`, null, "utf8");
-  } catch {
-    // Best-effort only.
-  } finally {
-    if (fd !== undefined) closeSync(fd);
+  if (realExcludePath.startsWith(realRoot + path.sep)) {
+    let fd: number | undefined;
+    try {
+      fd = openSync(
+        realExcludePath,
+        fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW,
+      );
+      if (!fstatSync(fd).isFile()) return;
+      const existing = readFileSync(fd, "utf8");
+      if (existing.split("\n").some((line) => line.trim() === WORKTREES_EXCLUDE_PATTERN)) return;
+      const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+      writeSync(fd, `${separator}${WORKTREES_EXCLUDE_PATTERN}\n`, null, "utf8");
+    } catch {
+      // Best-effort only.
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
   }
 }
 
@@ -545,6 +552,11 @@ export async function importWorktreeState(
           error: "Bundle does not have a valid git bundle header",
         };
       }
+      // git bundle verify/list-heads and git fetch require a file path rather
+      // than stdin. The buffer is bounded by MAX_WORKTREE_BUNDLE_BYTES, checked
+      // for a v2/v3 bundle header, written exclusively (O_EXCL | O_NOFOLLOW,
+      // 0o600) inside a private mkdtempSync directory (0o700), and always
+      // removed in the outer finally block.
       const bundlePath = path.join(tmpDir, "state.bundle");
       const bundleFd = openSync(
         bundlePath,

@@ -322,6 +322,30 @@ describe("git-worktree-transfer", () => {
     expect(imported.error).toMatch(/header/i);
   });
 
+  it("does not follow an in-repo .git/info/exclude symlink", async () => {
+    const { source, target } = repos;
+    const decoy = path.join(target, "decoy.txt");
+    const decoyBefore = "do not modify\n";
+    fs.writeFileSync(decoy, decoyBefore);
+    const excludePath = path.join(target, ".git", "info", "exclude");
+    fs.unlinkSync(excludePath);
+    fs.symlinkSync(decoy, excludePath);
+
+    const exported = await exportWorktreeState(source);
+    expect(exported.ok).toBe(true);
+    if (!exported.ok) return;
+
+    const imported = await importWorktreeState({
+      cwd: target,
+      bundle: exported.bundle,
+      headSha: exported.headSha,
+      hasSnapshot: false,
+      seed: "symlink-exclude",
+    });
+    expect(imported.ok).toBe(true);
+    expect(fs.readFileSync(decoy, "utf8")).toBe(decoyBefore);
+  });
+
   it("refuses bundles larger than MAX_WORKTREE_BUNDLE_BYTES with size, limit, and push guidance", async () => {
     const { target } = repos;
     const oversized = Buffer.alloc(MAX_WORKTREE_BUNDLE_BYTES + 1);
