@@ -54,7 +54,8 @@ function CommentItem({
   const where = `${comment.path}:${commentRangeLabel(comment.lines)}`;
   if (draft !== null) {
     const save = () => {
-      if (!draft.trim()) return;
+      // A send in flight already snapshotted the old text; an edit now would be dropped.
+      if (!draft.trim() || sending) return;
       store.edit(checkoutKey, comment.id, draft.trim());
       closeEditor();
     };
@@ -82,7 +83,7 @@ function CommentItem({
           />
         </label>
         <div className="session-diff-composer-actions">
-          <Button size="sm" variant="primary" disabled={!draft.trim()} onClick={save}>
+          <Button size="sm" variant="primary" disabled={!draft.trim() || sending} onClick={save}>
             Save
           </Button>
           <Button size="sm" onClick={closeEditor}>

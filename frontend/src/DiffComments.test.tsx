@@ -276,12 +276,13 @@ describe("sending the comments", () => {
     expect(sends).toHaveLength(2);
     await u.click(sends[0]);
     expect(m.queuePrompt).toHaveBeenCalledTimes(1);
-    for (const b of screen.getAllByRole("button", { name: /Sending/ })) {
-      expect((b as HTMLButtonElement).disabled).toBe(true);
-    }
-    expect(
-      (screen.getAllByRole("button", { name: /^Edit comment/ })[0] as HTMLButtonElement).disabled,
-    ).toBe(true);
+    // The second bar sees the shared flag too, not just the one that was clicked.
+    const sending = screen.getAllByRole("button", { name: /Sending/ });
+    expect(sending).toHaveLength(2);
+    for (const b of sending) expect((b as HTMLButtonElement).disabled).toBe(true);
+    const edits = screen.getAllByRole("button", { name: /^Edit comment/ });
+    expect(edits).toHaveLength(2);
+    for (const b of edits) expect((b as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps every comment and says why when the API refuses", async () => {
