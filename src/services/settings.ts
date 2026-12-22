@@ -315,6 +315,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,
     confirmDestructiveMcpTools: true,
+    claudeNoChrome: false,
     gitIdentity: { name: "", email: "" },
   },
   mcpServers: {},
@@ -589,6 +590,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     },
     sessions: {
       ...settings.sessions,
+      claudeNoChrome: settings.sessions.claudeNoChrome === true,
       // Each half is kept as typed (bounded) so the Settings UI can be
       // filled in one field at a time; resolveGitIdentity (git-identity.ts)
       // only uses the pair once BOTH halves are usable.

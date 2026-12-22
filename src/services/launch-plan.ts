@@ -234,6 +234,8 @@ export interface LaunchPlanSession {
   /** See HookAdapterContext.mcpConfirm — passed through unchanged. Optional
    * (absent = off) so existing plan fixtures need not set it. */
   readonly mcpConfirm?: boolean;
+  /** See HookAdapterContext.claudeNoChrome — passed through unchanged. */
+  readonly claudeNoChrome?: boolean;
   /** See HookAdapterContext.mcpServers — passed through unchanged. */
   readonly mcpServers?: Record<string, McpServerEntry>;
   readonly skipPermissions: boolean;
@@ -582,6 +584,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     injectProjectBriefing: session.injectProjectBriefing,
     injectMullionBundle: session.injectMullionBundle,
     mcpConfirm: session.mcpConfirm === true,
+    claudeNoChrome: session.claudeNoChrome === true,
     mcpServers: session.mcpServers,
     authEnabled: session.authEnabled,
     browserEnabled: session.browserEnabled,

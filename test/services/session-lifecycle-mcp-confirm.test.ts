@@ -114,4 +114,26 @@ describe("session-lifecycle.ts — sessions.confirmDestructiveMcpTools → Sessi
     expect(app.pty.get(id)?.mcpConfirm).toBe(false);
     await app.close();
   });
+
+  // Same spawn harness, the other primary-resolved flag. Also the settings
+  // round trip: PATCH, read back, and applied to the next session.
+  it("resolves sessions.claudeNoChrome onto the spawned session", async () => {
+    const app = await buildApp();
+    const projectId = await createProject(app, "claude-no-chrome");
+    const off = await spawn(app, { projectId, command: "bash" });
+    expect(app.pty.get(off)?.claudeNoChrome).toBe(false);
+
+    const patch = await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { sessions: { claudeNoChrome: true } },
+    });
+    expect(patch.statusCode).toBe(200);
+    const read = await app.inject({ method: "GET", url: "/api/settings" });
+    expect(read.json().sessions.claudeNoChrome).toBe(true);
+
+    const on = await spawn(app, { projectId, command: "bash" });
+    expect(app.pty.get(on)?.claudeNoChrome).toBe(true);
+    await app.close();
+  });
 });

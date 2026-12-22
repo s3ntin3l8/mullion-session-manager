@@ -256,6 +256,25 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     );
   });
 
+  it("appends --no-chrome only when ctx.claudeNoChrome is on", () => {
+    const launch = (claudeNoChrome: boolean | undefined) =>
+      claudeCodeAdapter.prepareLaunch({ ...ctx, claudeNoChrome }).commandTransform?.("claude");
+    expect(launch(true)).toMatch(/ --no-chrome$/);
+    expect(launch(false)).not.toContain("--no-chrome");
+    expect(launch(undefined)).not.toContain("--no-chrome");
+  });
+
+  it("leaves a command that already chooses --chrome/--no-chrome alone", () => {
+    const launch = (command: string) =>
+      claudeCodeAdapter
+        .prepareLaunch({ ...ctx, claudeNoChrome: true })
+        .commandTransform?.(command) ?? "";
+    expect(launch("claude --chrome")).not.toContain("--no-chrome");
+    expect(launch("claude --no-chrome").match(/--no-chrome/g)).toHaveLength(1);
+    // A different flag that merely starts the same way is not a choice.
+    expect(launch("claude --chrome-extra")).toMatch(/ --no-chrome$/);
+  });
+
   it("includes exactly one PreToolUse entry, ExitPlanMode, and registers PermissionRequest unconditionally (issue #264)", () => {
     const plan = claudeCodeAdapter.prepareLaunch(ctx);
     const parsed = JSON.parse(plan.settingsFiles?.[0].contents ?? "{}");

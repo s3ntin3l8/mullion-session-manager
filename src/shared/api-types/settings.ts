@@ -497,6 +497,11 @@ export interface AppSettings {
     // skip-permissions launch (mcpConfirmOn, hook-adapters/shared.ts). A guardrail against an agent's mistake,
     // not a security boundary: the `mullion` CLI reaches the same ops.
     confirmDestructiveMcpTools: boolean;
+    // Launch Claude Code with `--no-chrome`, so agents use Mullion's browser
+    // and not Claude in Chrome — at the cost of the user's logged-in Chrome.
+    // Off by default; resolved on the primary at spawn (HookAdapterContext.
+    // claudeNoChrome). A command that already says --chrome/--no-chrome wins.
+    claudeNoChrome: boolean;
     // The git identity stamped on commits made by Mullion sessions (as
     // command-scope user.name/user.email, see session-env.ts) and by
     // Mullion's own salvage commit (git-worktree.ts). A project's own

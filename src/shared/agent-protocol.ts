@@ -88,6 +88,9 @@ export const AGENT_LAUNCH_OPTIONS = [
   // Not a required launch option (launch-requirements.ts): an agent that
   // strips it launches a session that never asks, which is the old behaviour.
   "mcpConfirm",
+  // `sessions.claudeNoChrome`. Not required: an agent that strips it launches
+  // with Claude in Chrome available.
+  "claudeNoChrome",
   // The user's extra MCP servers (`AppSettings.mcpServers`). Not required: an
   // agent that strips it launches the session without them.
   "mcpServers",

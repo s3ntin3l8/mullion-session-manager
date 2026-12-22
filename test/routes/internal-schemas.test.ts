@@ -101,6 +101,8 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           injectMullionBundle: { type: "boolean" },
           // CreateSessionOptions.mcpConfirm (session-types.ts).
           mcpConfirm: { type: "boolean" },
+          // CreateSessionOptions.claudeNoChrome (session-types.ts).
+          claudeNoChrome: { type: "boolean" },
           // CreateSessionOptions.mcpServers (session-types.ts).
           mcpServers: {
             type: "object",
