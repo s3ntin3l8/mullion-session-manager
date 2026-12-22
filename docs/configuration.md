@@ -143,10 +143,11 @@ Events that happen while the server is down are not replayed.
 
 ### Extra MCP servers for Claude Code and Codex
 
-`mcpServers` in the settings blob (`PATCH /api/settings`; there is no Settings
-screen for it yet) names MCP servers to add to every **Claude Code** and
-**Codex** session, beside Mullion's own `mullion` server, so a server is
-configured once instead of once per CLI. opencode, agy and mcode ignore it.
+`mcpServers` in the settings blob (managed in **Settings → MCP servers** — add,
+edit, rename, enable, disable, and delete — or via `PATCH /api/settings`) names
+MCP servers to add to every **Claude Code** and **Codex** session, beside
+Mullion's own `mullion` server, so a server is configured once instead of once
+per CLI. opencode, agy and mcode ignore it.
 
 ```json
 {

@@ -156,6 +156,7 @@ export function Toggle({
   const label = useControlLabel(ariaLabel);
   return (
     <button
+      type="button"
       className={`settings-toggle${on ? " on" : ""}${size === "small" ? " small" : ""}`}
       onClick={() => onChange(!on)}
       aria-pressed={on}

@@ -269,11 +269,15 @@ export function McpServersSection() {
     e.preventDefault();
     if (!editing || saving) return;
     const trimmedName = editing.draft.name.trim();
-    const next = { ...servers };
-    if (editing.originalName !== null && editing.originalName !== trimmedName) {
-      delete next[editing.originalName];
+    if (trimmedName !== editing.originalName && Object.hasOwn(servers, trimmedName)) {
+      setFormError(`An MCP server named "${trimmedName}" already exists.`);
+      return;
     }
-    next[trimmedName] = buildEntry(editing.draft);
+    const entries: Array<[string, McpServerEntry]> = Object.entries(servers).filter(
+      ([name]) => name !== editing.originalName,
+    );
+    entries.push([trimmedName, buildEntry(editing.draft)]);
+    const next = Object.fromEntries(entries);
 
     setFormError(null);
     setSaving(true);

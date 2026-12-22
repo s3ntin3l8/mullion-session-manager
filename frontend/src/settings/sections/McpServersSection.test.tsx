@@ -180,4 +180,86 @@ describe("McpServersSection", () => {
     });
     expect(Object.keys(useDashboardStore.getState().settings.mcpServers)).toEqual(["alpha"]);
   });
+
+  it("toggles enabled inside the form without submitting", async () => {
+    const user = userEvent.setup();
+    const patchSpy = vi.spyOn(api, "patchSettings").mockImplementation(async (patch) => ({
+      ...DEFAULT_SETTINGS,
+      mcpServers: (patch.mcpServers ?? {}) as typeof DEFAULT_SETTINGS.mcpServers,
+    }));
+
+    render(<McpServersSection />);
+    await user.click(screen.getByRole("button", { name: "Add MCP server" }));
+    await user.type(screen.getByLabelText("Name"), "docs");
+    await user.type(screen.getByLabelText("Command"), "npx");
+    await user.click(screen.getByRole("button", { name: "Enabled" }));
+
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Enabled" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(patchSpy).toHaveBeenCalledWith({
+        mcpServers: {
+          docs: { enabled: false, command: "npx" },
+        },
+      }),
+    );
+  });
+
+  it("refuses to overwrite an existing server on add or rename", async () => {
+    const user = userEvent.setup();
+    setServers({
+      docs: { enabled: true, command: "docs-bin" },
+      search: { enabled: true, url: "https://example.com/mcp" },
+    });
+    const patchSpy = vi.spyOn(api, "patchSettings");
+
+    render(<McpServersSection />);
+    await user.click(screen.getByRole("button", { name: "Add MCP server" }));
+    await user.type(screen.getByLabelText("Name"), "docs");
+    await user.type(screen.getByLabelText("Command"), "other");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'An MCP server named "docs" already exists.',
+    );
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const editButtons = screen.getAllByRole("button", { name: "Edit" });
+    await user.click(editButtons[0]);
+    const nameInput = screen.getByLabelText("Name");
+    await user.clear(nameInput);
+    await user.type(nameInput, "search");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'An MCP server named "search" already exists.',
+    );
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
+  it("preserves __proto__ as an own key so backend validation rejects it", async () => {
+    const user = userEvent.setup();
+    const patchSpy = vi
+      .spyOn(api, "patchSettings")
+      .mockRejectedValueOnce(new ApiError('mcpServers: server "__proto__": invalid name', 400));
+
+    render(<McpServersSection />);
+    await user.click(screen.getByRole("button", { name: "Add MCP server" }));
+    await user.type(screen.getByLabelText("Name"), "__proto__");
+    await user.type(screen.getByLabelText("Command"), "node");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'mcpServers: server "__proto__": invalid name',
+    );
+    const sent = patchSpy.mock.calls[0]?.[0]?.mcpServers as Record<string, unknown>;
+    expect(Object.hasOwn(sent, "__proto__")).toBe(true);
+    expect(JSON.stringify(sent)).toBe('{"__proto__":{"enabled":true,"command":"node"}}');
+  });
 });
