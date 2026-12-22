@@ -961,6 +961,22 @@
   flex-direction: column;
   gap: 8px;
 }
+/* The board top-aligns its columns, so a column is only as tall as its cards: an
+   empty column was a ~35px "No tasks" box, and a drop released in the blank
+   space beside or under it landed on no handler and did nothing. The drop
+   handlers sit on the whole column; while a card that can land here is dragged,
+   the column stretches to the board's height (and the body grows with it), so
+   the drop target is the full column band and not a thin strip of it. The
+   grouped and stacked layouts pass that height down to the column in
+   task-board.css; the body's own floor, min(50vh, 24rem), keeps a short
+   column a usable target where nothing stretches. */
+.kanban-column-accepting {
+  align-self: stretch;
+}
+.kanban-column-accepting .kanban-column-body {
+  flex: 1;
+  min-height: min(50vh, 24rem);
+}
 .kanban-column-empty {
   font-size: 0.71875rem;
   color: var(--dim);

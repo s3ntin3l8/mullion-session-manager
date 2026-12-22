@@ -222,28 +222,26 @@ export function TaskColumn({
 
   return (
     <div
-      className={`kanban-column${tasks.length === 0 && !pending ? " kanban-column-is-empty" : ""}`}
+      className={`kanban-column${tasks.length === 0 && !pending ? " kanban-column-is-empty" : ""}${acceptsDrop ? " kanban-column-accepting" : ""}`}
       data-status={status}
+      onDragOver={(e) => {
+        if (!acceptsDrag(e)) return;
+        e.preventDefault();
+        setDropTarget(true);
+      }}
+      onDragLeave={() => setDropTarget(false)}
+      onDrop={(e) => {
+        setDropTarget(false);
+        if (!acceptsDrag(e)) return;
+        e.preventDefault();
+        const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
+        const draggedId = Number(idStr);
+        if (!idStr || !Number.isFinite(draggedId)) return;
+        onDrop(draggedId, tasks.length);
+      }}
     >
       {!headless && header}
-      <div
-        className={`kanban-column-body${dropTarget ? " kanban-card-drop-target" : ""}`}
-        onDragOver={(e) => {
-          if (!acceptsDrag(e)) return;
-          e.preventDefault();
-          setDropTarget(true);
-        }}
-        onDragLeave={() => setDropTarget(false)}
-        onDrop={(e) => {
-          setDropTarget(false);
-          if (!acceptsDrag(e)) return;
-          e.preventDefault();
-          const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
-          const draggedId = Number(idStr);
-          if (!idStr || !Number.isFinite(draggedId)) return;
-          onDrop(draggedId, tasks.length);
-        }}
-      >
+      <div className={`kanban-column-body${dropTarget ? " kanban-card-drop-target" : ""}`}>
         {pending ? (
           <>
             <Skeleton height={72} radius={9} />

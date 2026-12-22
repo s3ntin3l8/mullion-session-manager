@@ -258,6 +258,33 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "ready" });
   });
 
+  // Real-browser finding (#4147): the board top-aligns its columns, so a body is only
+  // as tall as its cards and a drop released in the rest of an empty column hit no
+  // handler. jsdom has no layout, so this asserts the drop handler is on the column
+  // element (which empty-states.css stretches while a drag is live) and that a drop
+  // on it persists.
+  it("moves a ready card into the empty backlog column, whose whole column is the drop target during the drag", () => {
+    tasks = [makeTask({ id: 1, status: "ready", boardOrder: 0, title: "solo" })];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const column = (name: string) =>
+      screen.getByText(name, { selector: ".kanban-column-title" }).closest(".kanban-column")!;
+    expect(column("Backlog").querySelector(".kanban-column-body")).toBeNull();
+
+    const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
+    act(() =>
+      column("Ready")
+        .querySelector(".task-card")!
+        .dispatchEvent(createDragEvent("dragstart", dataTransfer)),
+    );
+    // The drop handlers sit on the whole column, so a drop released on the column
+    // itself (the blank band around its body) lands, not just one on the body.
+    const backlogColumn = column("Backlog");
+    expect(backlogColumn.classList.contains("kanban-column-accepting")).toBe(true);
+    backlogColumn.dispatchEvent(createDragEvent("drop", dataTransfer));
+
+    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "backlog" });
+  });
+
   it("does not persist a drop into a non-drag-editable column (e.g. Done)", () => {
     tasks = [makeTask({ id: 1, status: "ready", boardOrder: 0 })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);

@@ -68,6 +68,32 @@
   overflow-x: auto;
   overflow-y: visible;
 }
+/* While a card is dragged, the lane (grouped) or stacked board that holds an
+   accepting column grows to the lanes area's height and passes it down to the
+   column (.kanban-column-accepting stretches, its body fills), so a drop
+   released in the blank band below the cards still lands on the column
+   instead of on .task-board-lanes, which has no drop handler. */
+.task-lane:not(.task-lane-flat):has(.kanban-column-accepting) {
+  flex: 1 0 auto;
+}
+.task-lane:not(.task-lane-flat):has(.kanban-column-accepting) > .tasks-board {
+  flex: 1 0 auto;
+}
+.task-board-lanes--stacked > .stacked-board:has(.kanban-column-accepting) {
+  flex: 1 0 auto;
+}
+.stacked-board > .stacked-section:has(.kanban-column-accepting) {
+  flex: 1 0 auto;
+}
+.stacked-section-body:has(.kanban-column-accepting) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.stacked-section-body > .kanban-column-accepting {
+  flex: 1 0 auto;
+}
+
 .task-lane-header {
   display: flex;
   align-items: center;
