@@ -529,6 +529,7 @@ export function SecondaryButton({
   children,
   disabled,
   className,
+  type = "button",
 }: {
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   onBlur?: () => void;
@@ -536,9 +537,11 @@ export function SecondaryButton({
   children: ReactNode;
   disabled?: boolean;
   className?: string;
+  type?: "button" | "submit" | "reset";
 }) {
   return (
     <button
+      type={type}
       className={`settings-secondary-btn${className ? ` ${className}` : ""}`}
       onClick={onClick}
       onBlur={onBlur}

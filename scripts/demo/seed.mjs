@@ -362,7 +362,22 @@ export async function seedDemo({
 
   await api("/api/settings", {
     method: "PATCH",
-    body: JSON.stringify({ projectRoots: [scratchRoot] }),
+    body: JSON.stringify({
+      projectRoots: [scratchRoot],
+      mcpServers: {
+        docs: {
+          enabled: true,
+          command: "npx",
+          args: ["-y", "@example/docs-mcp"],
+          env: { DOCS_API_KEY: "${DOCS_API_KEY}" },
+        },
+        search: {
+          enabled: false,
+          url: "https://search.example.com/mcp",
+          headers: { Authorization: "Bearer ${SEARCH_TOKEN}" },
+        },
+      },
+    }),
   });
 
   // Connect "GitHub": the backend validates this against the fake's /user and

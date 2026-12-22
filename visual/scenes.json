@@ -1455,6 +1455,27 @@
       "settle": 500
     },
     {
+      "name": "settings-mcp-servers",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"MCP servers\")"
+        },
+        {
+          "waitFor": "[data-testid=\"mcp-servers-section\"]"
+        },
+        {
+          "waitFor": "text=\"docs\" >> nth=0"
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-devices-ios-form",
       "path": "/",
       "tags": ["presentation", "check", "audit"],

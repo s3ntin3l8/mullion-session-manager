@@ -686,10 +686,14 @@ own text default of ""):
   switch of its own.
 
 Separately from these four, the **extra MCP servers** a user configures once for
-Claude Code and Codex (`mcpServers`; see
+Claude Code and Codex (`mcpServers`, managed in **Settings → MCP servers** or
+via the settings API; see
 [`configuration.md`](configuration.md#extra-mcp-servers-for-claude-code-and-codex))
-are added next to the `mullion` server at launch. They are not agent context a
-session can change: the settings API at full scope is the only writer.
+are added next to the `mullion` server at launch. Changes apply to newly
+started sessions, local commands run on the session's host (the remote agent
+host for remote-hosted sessions), and `${VAR}` references are preferred over
+literal secrets in `env` and `headers`. They are not agent context a session
+can change: the settings API at full scope is the only writer.
 
 See `docs/configuration.md` for every `@fastify/env`-validated setting —
 these four are DB-backed runtime Settings, not environment variables, so

@@ -16,6 +16,7 @@ import {
   HostsIcon,
   KeyboardIcon,
   LayersIcon,
+  PlugIcon,
   ServerRackIcon,
   SkillIcon,
   StarIcon,
@@ -32,6 +33,7 @@ export type SettingsSection =
   | "launchers"
   | "models"
   | "agent-context"
+  | "mcp-servers"
   | "tasks"
   | "projects"
   | "dock"
@@ -134,6 +136,13 @@ export const SECTIONS: Array<{
     title: "Agent context & skills",
     desc: "What Mullion adds to every session's context, and installed skills.",
     icon: (size) => <SkillIcon size={size} />,
+  },
+  {
+    id: "mcp-servers",
+    group: "Sessions & agents",
+    title: "MCP servers",
+    desc: "Extra MCP servers added to newly started sessions.",
+    icon: (size) => <PlugIcon size={size} />,
   },
   {
     id: "tasks",
@@ -313,6 +322,10 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   {
     section: "agent-context",
     text: "skills subagents slash commands claude codex opencode agy installed",
+  },
+  {
+    section: "mcp-servers",
+    text: "mcp servers model context protocol command url args env headers stdio http secret",
   },
   { section: "tasks", text: "task master enable autonomous claim board" },
   { section: "tasks", text: "pause auto-claim kill switch" },

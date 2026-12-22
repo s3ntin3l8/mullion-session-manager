@@ -450,6 +450,15 @@ export function ServerRackIcon(props: IconProps) {
   );
 }
 
+export function PlugIcon(props: IconProps) {
+  return (
+    <Svg strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-5 5 5 5 0 0 1-5-5V8Z" />
+      <path d="M12 16v5" />
+    </Svg>
+  );
+}
+
 export function DiskIcon(props: IconProps) {
   return (
     <Svg strokeWidth={1.8} {...props}>
