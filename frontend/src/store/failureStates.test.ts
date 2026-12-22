@@ -233,6 +233,33 @@ describe("post-mutation re-sync failures are not mutation failures", () => {
   });
 });
 
+describe("setSessionWatchPr optimistic update & rollback (#3983)", () => {
+  it("optimistically updates watchPr and rolls back on PATCH failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        "PATCH /api/sessions/:id": () => jsonResponse(500, { message: "nope" }),
+      }).fetchMock,
+    );
+    resetStore({ sessions: [{ ...SESSION, watchPr: false }] });
+    await expect(useDashboardStore.getState().setSessionWatchPr(12, true)).rejects.toThrow();
+    expect(useDashboardStore.getState().sessions.find((s) => s.id === 12)?.watchPr).toBe(false);
+  });
+
+  it("keeps watchPr when PATCH succeeds and the follow-up GET fails", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        "PATCH /api/sessions/:id": () => jsonResponse(200, { ...SESSION, watchPr: true }),
+        "GET /api/sessions": () => jsonResponse(429, { message: "slow down" }),
+      }).fetchMock,
+    );
+    resetStore({ sessions: [{ ...SESSION, watchPr: false }] });
+    await expect(useDashboardStore.getState().setSessionWatchPr(12, true)).resolves.toBeUndefined();
+    expect(useDashboardStore.getState().sessions.find((s) => s.id === 12)?.watchPr).toBe(true);
+  });
+});
+
 describe("project list load state (audit finding 14)", () => {
   it("starts not loaded, with no error", () => {
     expect(useDashboardStore.getState().projectsLoaded).toBe(false);

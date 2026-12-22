@@ -1144,6 +1144,12 @@
 .session-host-badge svg {
   flex-shrink: 0;
 }
+.session-watch-pr-indicator {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--c) 75%, var(--fg));
+}
 .session-status-label.killed {
   color: var(--r);
   opacity: 0.85;

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useDashboardStore } from "../store/index.js";
 import type { LayoutMode } from "../api/index.js";
 import { themeClassName } from "../store/theme.js";
-import { OverflowIcon } from "./icons.js";
+import { CheckIcon, OverflowIcon } from "./icons.js";
 import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useArmConfirm } from "../hooks/useArmConfirm.js";
 import { useCoarsePointer, useLayoutTier } from "../lib/layoutTier.js";
@@ -45,6 +45,9 @@ export interface KebabMenuItem {
   // ConfirmButton's own 3s arm window) before a second click fires it.
   confirm?: boolean;
   disabled?: boolean;
+  // Optional ARIA role for checkable menu items (#3983).
+  role?: "menuitem" | "menuitemcheckbox";
+  checked?: boolean;
   // Rendered as the item button's `title` — meant for explaining WHY a
   // `disabled` item is disabled (issue #1106). Only useful paired with
   // `disabled: true`: see the item render below for why a plain
@@ -190,7 +193,11 @@ export function KebabMenu({
     // doesn't provide that.
     if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
       const items = menuRef.current
-        ? Array.from(menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        ? Array.from(
+            menuRef.current.querySelectorAll<HTMLElement>(
+              '[role="menuitem"], [role="menuitemcheckbox"]',
+            ),
+          )
         : [];
       if (items.length === 0) return false;
       e.preventDefault();
@@ -378,7 +385,8 @@ export function KebabMenu({
           className={`pane-tab-overflow-item${item.danger ? " danger" : ""}${
             armedKey === item.key ? " armed" : ""
           }`}
-          role="menuitem"
+          role={item.role ?? "menuitem"}
+          aria-checked={item.role === "menuitemcheckbox" ? Boolean(item.checked) : undefined}
           // Issue #1106 — `aria-disabled`, not the native `disabled`
           // attribute: a disabled button doesn't receive pointer
           // events, which is exactly what makes a `title` on it
@@ -393,6 +401,9 @@ export function KebabMenu({
           <span style={{ flex: 1 }}>
             {armedKey === item.key && item.armLabel ? item.armLabel : item.label}
           </span>
+          {item.role === "menuitemcheckbox" && item.checked && armedKey !== item.key && (
+            <CheckIcon size={13} style={{ color: "var(--c)", flexShrink: 0 }} />
+          )}
           {armedKey === item.key && (
             <span className="pane-tab-overflow-hint" style={{ color: "var(--o)" }}>
               {armSecondsLeft}s

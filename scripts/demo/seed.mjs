@@ -555,7 +555,7 @@ export async function seedDemo({
     ".mullion-worktrees",
     "feat-dark-palette",
   );
-  await session(
+  const paletteSession = await session(
     auroraProject.id,
     "Dark mode palette",
     ["Claude Code v2.1.0", "", "> Draft the dark palette", "", "  Edit src/ui/theme.ts", ""],
@@ -576,6 +576,11 @@ export async function seedDemo({
       },
     },
   );
+  // Best effort: the merge base's app may not accept `watchPr` yet.
+  await api(`/api/sessions/${paletteSession.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ watchPr: true }),
+  }).catch(() => {});
 
   // A second execution host, "mac-mini", so the multi-host UI renders: host
   // chips on the board and the Task Details Host picker and placement preview
