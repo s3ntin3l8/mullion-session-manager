@@ -349,3 +349,33 @@ terminal session on the **local** host qualifies. A dock control has its own sta
 control, a Task Master session belongs to the task reconciler, and a remote agent's
 reboot is not observed yet. Anything the reconciler cannot positively attribute to
 a reboot (no stored boot id, an unreadable one, a non-Linux host) is a plain exit.
+
+## Side sessions and handoff
+
+`POST /api/sessions/:id/handoff` with `{ command, mode: "side" | "continue", note? }`
+starts a new session in the source session's project, host, and working directory
+while leaving the source running.
+
+- **Transcript source.** Reads the source session's transcript (including over a
+  remote host via its backend). A source whose CLI has no transcript support returns
+  `501`.
+- **Seed construction.** Builds a seed within **32 KiB** from the first user message
+  followed by the most recent user and assistant messages (newest kept first when
+  trimming). Tool entries are excluded, and the block is labelled as earlier
+  conversation context rather than instructions. If anything was omitted or
+  truncated, the seed says so and points at `get_session_transcript` (and
+  `mullion session transcript <id>`).
+- **Delivery.** `side` delivers the history as context and `note` as the question;
+  `continue` asks the new agent to carry on the work with `note` appended. Uses the
+  same `commandSupportsSeed` choice (`initialPrompt` vs. `seedPrompt`, never both)
+  as `POST /api/sessions`.
+- **Read-only transcript grant.** Persists `sessions.transcript_source_session_id`
+  on the new row (separate from `parentSessionId`, so it carries no child
+  permissions and no kill cascade). The new session's token may read the source's
+  transcript via `sessions.transcript` (`get_session_transcript`), including when
+  the source is on another host. No other operation on the source is allowed, and
+  the grant is not inherited by children or by a later handoff.
+- **Shared worktrees.** When the source runs in a Mullion-managed worktree, the new
+  session shares its `cwd` without owning it (`worktreeBranch` stays `null`), so
+  killing or cleaning up either session will not remove a worktree the other is
+  using.

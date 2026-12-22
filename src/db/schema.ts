@@ -879,6 +879,13 @@ export const sessions = sqliteTable(
     // BEFORE terminate() deletes the session's state file (the only place it
     // lives). What the restore resumes; NULL when the CLI never reported one.
     restoreAgentSessionId: text("restore_agent_session_id"),
+    // Issue #3990 — set only when this session was created by
+    // POST /api/sessions/:id/handoff. Grants this session ONE read-only
+    // permission: reading the source session's transcript via
+    // sessions.transcript (get_session_transcript). Deliberately separate from
+    // parentSessionId so it carries no child permissions, no kill cascade, and
+    // is not inherited by this session's children or by a later handoff.
+    transcriptSourceSessionId: integer("transcript_source_session_id"),
   },
   (table) => [
     index("sessions_task_id_idx").on(table.taskId),
