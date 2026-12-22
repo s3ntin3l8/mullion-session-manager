@@ -290,7 +290,7 @@ describe("UnifiedBoard ad-hoc session lane", () => {
     expect(screen.getByText("still-here")).toBeInTheDocument();
   });
 
-  it("reorders lane cards within a severity sub-group via setKanbanColumnOrder", async () => {
+  it("reorders lane cards within a severity sub-group via setKanbanColumnOrder", () => {
     sessions = [
       makeSession({ id: 1, projectId: 1, command: "first" }),
       makeSession({ id: 2, projectId: 1, command: "second" }),
@@ -301,10 +301,7 @@ describe("UnifiedBoard ad-hoc session lane", () => {
     expect(cards).toHaveLength(2);
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-session": "1" });
-    await act(async () => {
-      cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer));
-      await new Promise((r) => setTimeout(r, 0));
-    });
+    act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
     expect(setKanbanColumnOrder).toHaveBeenCalledWith("working", [2, 1]);
@@ -316,7 +313,7 @@ describe("UnifiedBoard ad-hoc session lane", () => {
   // sits contiguous in one lane (unlike KanbanBoard's separate columns),
   // so a card in a different group would still highlight as a valid
   // target and the drop would then silently no-op.
-  it("does not accept a drop from a different severity sub-group", async () => {
+  it("does not accept a drop from a different severity sub-group", () => {
     sessions = [
       makeSession({ id: 1, projectId: 1, command: "attn-one", sessionStatusSeverity: "waiting" }),
       makeSession({ id: 2, projectId: 1, command: "working-one" }),
@@ -327,10 +324,7 @@ describe("UnifiedBoard ad-hoc session lane", () => {
     const workingCard = screen.getByText("working-one").closest(".kanban-card") as HTMLElement;
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-session": "1" });
-    await act(async () => {
-      attnCard.dispatchEvent(createDragEvent("dragstart", dataTransfer));
-      await new Promise((r) => setTimeout(r, 0));
-    });
+    act(() => attnCard.dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     workingCard.dispatchEvent(createDragEvent("drop", dataTransfer));
 
     expect(setKanbanColumnOrder).not.toHaveBeenCalled();

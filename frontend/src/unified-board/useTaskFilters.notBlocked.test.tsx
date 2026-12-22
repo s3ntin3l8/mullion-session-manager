@@ -154,10 +154,7 @@ describe("Not blocked quick view", () => {
     expect(cards).toHaveLength(2);
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    await act(async () => {
-      cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer));
-      await new Promise((r) => setTimeout(r, 0));
-    });
+    act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });

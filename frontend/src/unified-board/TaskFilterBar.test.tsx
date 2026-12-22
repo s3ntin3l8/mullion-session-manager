@@ -181,13 +181,10 @@ function readyColumn() {
   return screen.getByText("Ready", { selector: ".kanban-column-title" }).closest(".kanban-column")!;
 }
 /** Drags the first card in the Ready column onto the second and returns nothing. */
-async function dragFirstOntoSecond() {
+function dragFirstOntoSecond() {
   const cards = readyColumn().querySelectorAll(".task-card");
   const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-  await act(async () => {
-    cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer));
-    await new Promise((r) => setTimeout(r, 0));
-  });
+  act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
   cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 }
 
@@ -576,7 +573,7 @@ describe("project picker", () => {
     await pickProject(user, "demo");
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
-    await dragFirstOntoSecond();
+    dragFirstOntoSecond();
 
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
@@ -699,7 +696,7 @@ describe("follow the sidebar's project (#2858)", () => {
     renderBoard();
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
-    await dragFirstOntoSecond();
+    dragFirstOntoSecond();
 
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
@@ -832,7 +829,7 @@ describe("quick views", () => {
     await user.click(screen.getByRole("button", { name: /^Blocked/ }));
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
-    await dragFirstOntoSecond();
+    dragFirstOntoSecond();
 
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
@@ -1049,7 +1046,7 @@ describe("Filter menu", () => {
     await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
-    await dragFirstOntoSecond();
+    dragFirstOntoSecond();
 
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });

@@ -260,10 +260,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
 
   // Real-browser finding (#4147): the board top-aligns its columns, so a body is only
   // as tall as its cards and a drop released in the rest of an empty column hit no
-  // handler. jsdom has no layout, so this asserts the class that gives the body room
-  // (empty-states.css) is on exactly the bodies a live drag can land in, and that a
-  // drop there persists.
-  it("moves a ready card into the empty backlog column, whose body claims drop room during the drag", () => {
+  // handler. jsdom has no layout, so this asserts the drop handler is on the column
+  // element (which empty-states.css stretches while a drag is live) and that a drop
+  // on it persists.
+  it("moves a ready card into the empty backlog column, whose whole column is the drop target during the drag", () => {
     tasks = [makeTask({ id: 1, status: "ready", boardOrder: 0, title: "solo" })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     const column = (name: string) =>
@@ -276,9 +276,11 @@ describe("UnifiedBoard task drag-and-drop", () => {
         .querySelector(".task-card")!
         .dispatchEvent(createDragEvent("dragstart", dataTransfer)),
     );
-    const backlogBody = column("Backlog").querySelector(".kanban-column-body")!;
-    expect(backlogBody.classList.contains("kanban-column-body-accepting")).toBe(true);
-    backlogBody.dispatchEvent(createDragEvent("drop", dataTransfer));
+    // The drop handlers sit on the whole column, so a drop released on the column
+    // itself (the blank band around its body) lands, not just one on the body.
+    const backlogColumn = column("Backlog");
+    expect(backlogColumn.classList.contains("kanban-column-accepting")).toBe(true);
+    backlogColumn.dispatchEvent(createDragEvent("drop", dataTransfer));
 
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "backlog" });
   });
