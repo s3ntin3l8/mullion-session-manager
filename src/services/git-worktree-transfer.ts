@@ -50,8 +50,8 @@ const MAX_REF_COMPONENT_LENGTH = 200;
 export const WORKTREE_GIT_COMMAND_TIMEOUT_MS = 60_000;
 /** Sequential local git commands `exportWorktreeState` runs on the full dirty path. */
 export const WORKTREE_EXPORT_GIT_COMMAND_COUNT = 15;
-/** Sequential non-fetch git commands `importWorktreeState` runs around `git fetch origin` (including one ref probe and two temp-ref deletes). */
-export const WORKTREE_IMPORT_GIT_COMMAND_COUNT = 13;
+/** Sequential non-fetch git commands `importWorktreeState` runs around `git fetch origin` (including one `show-ref` probe, three rollback commands on snapshot-restore failure, and two temp-ref deletes; `pickUniqueWorktreeTarget` can probe up to 50 times when candidate branches exist without directories). */
+export const WORKTREE_IMPORT_GIT_COMMAND_COUNT = 16;
 /** Worst-case sequential agent-side budget for exporting a worktree bundle. */
 export const WORKTREE_EXPORT_TIMEOUT_MS =
   WORKTREE_EXPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS;
