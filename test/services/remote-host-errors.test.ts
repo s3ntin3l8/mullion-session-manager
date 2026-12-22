@@ -45,6 +45,7 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/git-checkout",
   "/internal/git-branch-create",
   "/internal/git-rebase",
+  "/internal/git-rebase-remote",
   "/internal/git-branch-pull",
   "/internal/git-push",
   "/internal/git-push-compared",

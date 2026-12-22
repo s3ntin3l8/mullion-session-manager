@@ -241,7 +241,7 @@ async function rebaseBehindPullRequest(
     recordMergeError(
       app,
       task.id,
-      `Branch was behind ${pr.baseRef} — already up to date locally, retrying`,
+      `Branch was behind ${pr.baseRef} — already up to date on origin, retrying`,
     );
     return;
   }

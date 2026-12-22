@@ -52,11 +52,12 @@ describe("check-checkout-removal guard", () => {
     expect(scanForBypass("src/services/checkout-removal.ts", "removeWorktree(p);")).toEqual([]);
     const implementation =
       "export async function removeWorktree() { run(['worktree', 'remove', 'p']); }\n" +
+      "export async function fetchBranchFromOrigin() { run(['worktree', 'remove', 'tmp']); }\n" +
       "export async function sneaky() { return removeWorktree('a', 'b'); }\n";
     // Inside git-worktree.ts the implementation is allowed ...
     const found = scanForBypass("src/services/git-worktree.ts", implementation);
     // ... and a function that is not one of the allowlisted ones is found.
-    expect(found).toEqual([expect.objectContaining({ line: 2 })]);
+    expect(found).toEqual([expect.objectContaining({ line: 3 })]);
   });
 
   it("pins the agent endpoints at exactly six uses: a seventh is found, and so is a deleted one", () => {

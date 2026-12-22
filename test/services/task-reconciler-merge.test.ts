@@ -427,7 +427,7 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
 
       const row = await tick(app, taskId);
       expect(mockPushHostBranch).not.toHaveBeenCalled();
-      expect(row.mergeError).toContain("already up to date locally");
+      expect(row.mergeError).toContain("already up to date on origin");
     });
 
     it("hands off a behind branch with conflicts to auto-rebase", async () => {
