@@ -75,7 +75,8 @@ describe("QueuedPromptsModal", () => {
     expect(screen.getByText(/After /)).toBeInTheDocument();
     expect(screen.getByText("session ended")).toBeInTheDocument();
     expect(screen.getByText("TTL exceeded")).toBeInTheDocument();
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
+    // The badge count syncs through an effect after the list renders: wait for it.
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2));
   });
 
   it("queues a new prompt via button and Ctrl+Enter and updates the count", async () => {
@@ -94,11 +95,11 @@ describe("QueuedPromptsModal", () => {
 
     expect(await screen.findByText("First follow-up")).toBeInTheDocument();
     expect(api.queuePrompt).toHaveBeenCalledWith(BASE_SESSION.id, "First follow-up");
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1));
 
     await user.type(composer, "Second follow-up{Control>}{Enter}{/Control}");
     expect(await screen.findByText("Second follow-up")).toBeInTheDocument();
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2));
   });
 
   it("edits a queued item inline; Escape cancels edit without closing modal", async () => {
@@ -141,12 +142,12 @@ describe("QueuedPromptsModal", () => {
 
     render(<QueuedPromptsModal session={BASE_SESSION} onClose={vi.fn()} />);
     await screen.findByText("Remove me");
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1));
 
     await user.click(screen.getByRole("button", { name: "Delete prompt" }));
     await waitFor(() => expect(screen.queryByText("Remove me")).not.toBeInTheDocument());
     expect(api.deleteQueuedPrompt).toHaveBeenCalledWith(BASE_SESSION.id, "m1");
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(0);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(0));
     expect(screen.getByPlaceholderText("Write a follow-up prompt…")).toHaveFocus();
   });
 
@@ -170,7 +171,7 @@ describe("QueuedPromptsModal", () => {
     resolveList({ messages: [makePrompt({ id: "old", text: "Old item" })] });
     expect(await screen.findByText("Old item")).toBeInTheDocument();
     expect(screen.getByText("New item")).toBeInTheDocument();
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2));
   });
 
   it("does not resurrect a prompt deleted while the initial list fetch is still in flight", async () => {
@@ -199,7 +200,7 @@ describe("QueuedPromptsModal", () => {
     resolveList({ messages: [makePrompt({ id: "old", text: "Old item" }), created] });
     expect(await screen.findByText("Old item")).toBeInTheDocument();
     expect(screen.queryByText("New item")).not.toBeInTheDocument();
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(1));
   });
 
   it("moves focus to Close when deleting a queued item in an ended session", async () => {
@@ -251,7 +252,7 @@ describe("QueuedPromptsModal", () => {
     expect(await screen.findByText("Old item")).toBeInTheDocument();
     expect(screen.getByText("Edited text")).toBeInTheDocument();
     expect(screen.queryByText("New item")).not.toBeInTheDocument();
-    expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2);
+    await waitFor(() => expect(getQueuedPromptCount(BASE_SESSION.id)).toBe(2));
   });
 
   it("focuses Close when opening the modal on an ended session", async () => {
