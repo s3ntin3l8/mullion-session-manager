@@ -142,6 +142,31 @@
       }
     },
     {
+      "name": "pr-watch",
+      "serial": true,
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Add project\"] >> nth=-1"
+        },
+        {
+          "click": "text=\"aurora-web\" >> nth=-1"
+        },
+        {
+          "click": "role=button[name=\"Collapse dock\"]"
+        },
+        {
+          "waitFor": ".session-item:has-text(\"Dark mode palette\") .session-watch-pr-indicator"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "subagent-transcript",
       "serial": true,
       "path": "/",

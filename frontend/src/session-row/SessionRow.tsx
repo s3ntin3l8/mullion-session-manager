@@ -338,7 +338,23 @@ export function SessionRow({
   const taskPrNumber = useDashboardStore(
     (s) => s.tasks.find((t) => t.sessionId === session.id)?.prNumber ?? null,
   );
+  const isTaskSession = useDashboardStore(
+    (s) =>
+      session.taskId != null ||
+      s.tasks.some((t) => t.sessionId === session.id || t.reviewSessionId === session.id),
+  );
   const matchedPr = matchSessionPr(prsStatus?.prs, { branch: displayBranch, taskPrNumber });
+  const watchPr = Boolean(session.watchPr);
+  const canWatchPr = Boolean(session.canQueuePrompts && !isTaskSession && (matchedPr || watchPr));
+  const setSessionWatchPr = useDashboardStore((s) => s.setSessionWatchPr);
+  const watchPrLabel = matchedPr ? `Watching PR #${matchedPr.number}` : "Watching pull request";
+  const watchPrTitle = watchPr
+    ? matchedPr
+      ? `Watching PR #${matchedPr.number} — click to stop waking this agent on updates`
+      : "Stop watching"
+    : matchedPr
+      ? `Wake this agent when PR #${matchedPr.number} has CI failures, conflicts, reviews, comments, or merges`
+      : undefined;
   const openRightSidebarPr = useDashboardStore((s) => s.openRightSidebarPr);
   const layoutTier = useLayoutContext().tier;
 
@@ -604,7 +620,9 @@ export function SessionRow({
           aria-current={isActiveSession ? "true" : undefined}
           aria-label={`Open session ${showAgentFallback ? `${agentBinary} ` : ""}${title}, ${metaParts
             .map((p) => p.text)
-            .join(", ")}${openInWorkspace ? ", already open in this workspace" : ""}`}
+            .join(", ")}${openInWorkspace ? ", already open in this workspace" : ""}${
+            watchPr ? ", watching pull request" : ""
+          }`}
         />
         <Header
           title={title}
@@ -625,6 +643,20 @@ export function SessionRow({
           isTerminal={isTerminal}
           isMuted={isMuted}
           onToggleMute={() => useDashboardStore.getState().toggleSessionMute(session.id)}
+          watchPr={watchPr}
+          watchPrLabel={watchPrLabel}
+          watchPrTitle={watchPrTitle}
+          onToggleWatchPr={
+            canWatchPr
+              ? () => {
+                  void setSessionWatchPr(session.id, !watchPr).catch((err) => {
+                    useDashboardStore
+                      .getState()
+                      .reportError("Could not update pull request watch.", describeError(err));
+                  });
+                }
+              : undefined
+          }
           onOpenAsFloat={onOpenAsFloat}
           onRevealInGit={
             // No right sidebar on phone — the request would never be applied.

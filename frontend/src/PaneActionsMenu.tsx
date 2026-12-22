@@ -8,6 +8,8 @@ import { themeClassName } from "./store/theme.js";
 import {
   BellIcon,
   BellOffIcon,
+  CheckIcon,
+  EyeIcon,
   GitBranchIcon,
   GridIcon,
   KillIcon,
@@ -40,6 +42,8 @@ import { agentBrowserIsRailView, useCurrentLayoutBand } from "./right-sidebar/vi
 import { useCoarsePointer, useLayoutContext, useLayoutPresentationMode } from "./lib/layoutTier.js";
 import { isHeaderSplitHidden } from "./lib/paneHeaderSplit.js";
 import { selectSessionTitleContexts } from "./lib/sessionDisplay.js";
+import { sameCwd } from "./lib/sameCwd.js";
+import { matchSessionPr } from "./github/matchSessionPr.js";
 import { BottomSheet } from "./ui/BottomSheet.js";
 import { describeError } from "./lib/describeError.js";
 import { Presence } from "./ui/Presence.js";
@@ -124,6 +128,39 @@ export function PaneActionsMenu({
   const toggleSessionMute = useDashboardStore((s) => s.toggleSessionMute);
   const muted = useDashboardStore((s) =>
     sessionId === undefined ? false : s.mutedSessionIds.includes(sessionId),
+  );
+  // #3983 — pull-request watch toggle, matching SessionRow's branch/PR lookup
+  // and the backend's eligibility (agent session, not a Task Master session,
+  // with an open PR on its branch).
+  const gitStatus = useDashboardStore((s) =>
+    sessionId === undefined ? undefined : s.sessionGitStatuses?.[sessionId],
+  );
+  const prsStatus = useDashboardStore((s) => (project ? s.prsByProject?.[project.id] : undefined));
+  const taskPrNumber = useDashboardStore((s) =>
+    sessionId === undefined
+      ? null
+      : (s.tasks?.find((t) => t.sessionId === sessionId)?.prNumber ?? null),
+  );
+  const isTaskSession = useDashboardStore((s) =>
+    sessionId === undefined
+      ? false
+      : session?.taskId != null ||
+        Boolean(s.tasks?.some((t) => t.sessionId === sessionId || t.reviewSessionId === sessionId)),
+  );
+  const setSessionWatchPr = useDashboardStore((s) => s.setSessionWatchPr);
+  const effectiveCwd = session ? (session.liveCwd ?? session.cwd ?? project?.cwd) : undefined;
+  const inWorktree = project && effectiveCwd ? !sameCwd(effectiveCwd, project.cwd) : false;
+  const displayBranch = inWorktree
+    ? (gitStatus?.branch ?? session?.liveBranch ?? project?.currentBranch)
+    : (session?.liveBranch ?? gitStatus?.branch ?? project?.currentBranch);
+  const matchedPr = matchSessionPr(prsStatus?.prs, { branch: displayBranch, taskPrNumber });
+  const watchPr = Boolean(session?.watchPr);
+  const canWatchPr = Boolean(
+    session &&
+    session.status !== "killed" &&
+    session.canQueuePrompts &&
+    !isTaskSession &&
+    (matchedPr || watchPr),
   );
   // Issue: narrow headers overflow — PaneHeaderActions.tsx's own
   // split-right/split-down buttons hide below a certain group width, and
@@ -241,7 +278,7 @@ export function PaneActionsMenu({
       const items = overflowMenuRef.current
         ? Array.from(
             overflowMenuRef.current.querySelectorAll<HTMLElement>(
-              '[role="menuitem"]:not([disabled])',
+              '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])',
             ),
           )
         : [];
@@ -631,6 +668,35 @@ export function PaneActionsMenu({
         </button>
       )}
       {session && <div className="pane-tab-overflow-divider" />}
+      {canWatchPr && session && (
+        <button
+          className="pane-tab-overflow-item"
+          role="menuitemcheckbox"
+          aria-checked={watchPr}
+          title={
+            watchPr
+              ? matchedPr
+                ? `Watching PR #${matchedPr.number} — click to stop waking this agent on updates`
+                : "Stop watching"
+              : matchedPr
+                ? `Wake this agent when PR #${matchedPr.number} has CI failures, conflicts, reviews, comments, or merges`
+                : undefined
+          }
+          onClick={() =>
+            closeMenuAfterAction(() => {
+              void setSessionWatchPr(session.id, !watchPr).catch((err) => {
+                useDashboardStore
+                  .getState()
+                  .reportError("Could not update pull request watch.", describeError(err));
+              });
+            })
+          }
+        >
+          <EyeIcon size={14} style={{ color: watchPr ? "var(--c)" : "var(--muted)" }} />
+          <span style={{ flex: 1 }}>Watch pull request</span>
+          {watchPr && <CheckIcon size={13} style={{ color: "var(--c)", flexShrink: 0 }} />}
+        </button>
+      )}
       {session && (
         <button
           className="pane-tab-overflow-item"

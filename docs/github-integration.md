@@ -544,10 +544,14 @@ it when the pull request on its branch changes, so it need not poll by hand.
 
 - **Turn it on** from the session itself: the `watch_pull_request` MCP tool
   (`{enabled: true}`), `mullion session watch-pr on|off`, or the control-socket
-  op `sessions.watch_pr`. These act on the calling session only. Anything with
-  the dashboard's credentials can also `PATCH /api/sessions/:id` with
-  `{"watchPr": true}`; the flag comes back as `watchPr` in the session row.
-  A Task Master session cannot watch (409): its own loop handles its PR.
+  op `sessions.watch_pr`. These act on the calling session only. From the
+  dashboard, toggle **Watch pull request** in the pane actions menu or the
+  session row menu (shown for agent sessions with a matching open PR that are
+  not Task Master sessions); while watching, the session row shows a small eye
+  indicator. Anything with the dashboard's credentials can also
+  `PATCH /api/sessions/:id` with `{"watchPr": true}`; the flag comes back as
+  `watchPr` in the session row. A Task Master session cannot watch (409): its
+  own loop handles its PR.
 - **What wakes it:** the poller's transitions for the PR whose head branch the
   session has checked out: CI failed, merge conflicts, a review submitted, new
   comments, merged, closed. A merge or close that nobody saw through the poll is

@@ -7,6 +7,7 @@ import {
   BellOffIcon,
   ChevronDownIcon,
   CloseIcon,
+  EyeIcon,
   GitBranchIcon,
   KillIcon,
   RenameIcon,
@@ -85,6 +86,11 @@ export interface HeaderProps {
   // the session + store wiring) so this component stays prop-driven.
   isMuted: boolean;
   onToggleMute: () => void;
+  // #3983 — pull-request watch indicator and checkable menu item.
+  watchPr?: boolean;
+  watchPrLabel?: string;
+  watchPrTitle?: string;
+  onToggleWatchPr?: () => void;
   // Named onConfirmEnd (not onEnd) deliberately: SessionRow's own `onEnd`
   // prop is the caller's raw ender (`() => void | Promise<void>`, per that
   // prop's own doc comment) — this is SessionRow's already-wrapped
@@ -123,6 +129,10 @@ export function Header({
   confirmBeforeKill,
   isMuted,
   onToggleMute,
+  watchPr = false,
+  watchPrLabel,
+  watchPrTitle,
+  onToggleWatchPr,
   onConfirmEnd,
   onConfirmEndWithChildren,
   onRevealInGit,
@@ -204,6 +214,16 @@ export function Header({
         operator having to open the row's details. It renders nothing at all
         when Runway has nothing to say (see QuotaBadge). */}
         {quotaBadge}
+        {watchPr && (
+          <span
+            className="session-watch-pr-indicator"
+            role="img"
+            aria-label={watchPrLabel ?? "Watching pull request"}
+            title={watchPrLabel ?? "Watching pull request"}
+          >
+            <EyeIcon size={11} />
+          </span>
+        )}
         {/* Sidebar declutter — was row 3's git-only toggle (issue #202); now
         gates every history section session-row/Details.tsx renders (git,
         files, agents, the agent's last message), not just git. `hasDetails`
@@ -277,6 +297,24 @@ export function Header({
                         icon: <GitBranchIcon size={14} style={{ color: "var(--muted)" }} />,
                         onClick: onRevealInGit,
                       } as const,
+                    ]
+                  : []),
+                ...(onToggleWatchPr
+                  ? [
+                      {
+                        key: "watch-pr",
+                        role: "menuitemcheckbox" as const,
+                        checked: watchPr,
+                        label: "Watch pull request",
+                        icon: (
+                          <EyeIcon
+                            size={14}
+                            style={{ color: watchPr ? "var(--c)" : "var(--muted)" }}
+                          />
+                        ),
+                        title: watchPrTitle,
+                        onClick: onToggleWatchPr,
+                      },
                     ]
                   : []),
                 {

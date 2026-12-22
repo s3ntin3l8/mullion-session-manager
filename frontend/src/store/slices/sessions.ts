@@ -352,6 +352,26 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
       .catch(() => {});
   },
 
+  setSessionWatchPr: async (id, watchPr) => {
+    const previous = get().sessions.find((s) => s.id === id);
+    set((state) => ({
+      sessions: state.sessions.map((s) => (s.id === id ? { ...s, watchPr } : s)),
+    }));
+    try {
+      await api.setSessionWatchPr(id, watchPr);
+    } catch (err) {
+      set((state) => ({
+        sessions: state.sessions.map((s) =>
+          s.id === id ? { ...s, watchPr: previous?.watchPr } : s,
+        ),
+      }));
+      throw err;
+    }
+    await get()
+      .refreshSessions()
+      .catch(() => {});
+  },
+
   deleteSession: async (id, cascade) => {
     await api.deleteSession(id, cascade);
     pendingCreatedSessions.delete(id);

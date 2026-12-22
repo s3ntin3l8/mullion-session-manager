@@ -33,9 +33,15 @@ let gitDiffStats: Record<number, GitDiffStats | null>;
 let gitBranchesByProject: Record<number, GitBranchesResult | undefined>;
 let prsByProject: Record<number, GitHubPRsStatus | undefined>;
 let sessions: Session[];
+let tasks: Array<{
+  sessionId: number | null;
+  reviewSessionId: number | null;
+  prNumber: number | null;
+}>;
 const promoteSessionMock = vi.fn().mockResolvedValue(undefined);
 const declinePromoteMock = vi.fn().mockResolvedValue(undefined);
 const renameSessionMock = vi.fn().mockResolvedValue(undefined);
+const setSessionWatchPrMock = vi.fn().mockResolvedValue(undefined);
 const restoreSessionMock = vi.fn().mockResolvedValue({ resumed: true });
 const pushToastMock = vi.fn();
 const reportErrorMock = vi.fn();
@@ -58,13 +64,14 @@ vi.mock("../store/index.js", () => {
       gitDiffStats,
       gitBranchesByProject,
       prsByProject,
-      tasks: [],
+      tasks,
       openRightSidebarPr: vi.fn(),
       sessions,
       mutedSessionIds: [],
       promoteSession: promoteSessionMock,
       declinePromote: declinePromoteMock,
       renameSession: renameSessionMock,
+      setSessionWatchPr: setSessionWatchPrMock,
       toggleSessionMute: toggleSessionMuteMock,
     });
   useDashboardStore.getState = () => ({
@@ -90,6 +97,10 @@ beforeEach(() => {
   gitBranchesByProject = {};
   prsByProject = {};
   sessions = [];
+  tasks = [];
+  setSessionWatchPrMock.mockReset();
+  setSessionWatchPrMock.mockResolvedValue(undefined);
+  reportErrorMock.mockClear();
   layoutMode = "desktop";
   localStorage.clear();
 });
@@ -531,5 +542,121 @@ describe("SessionRow row 1 — header: rename", () => {
     const input = container.querySelector(".session-rename-input") as HTMLInputElement;
     expect(input).toBeTruthy();
     expect(input.value).toBe("Kebab Rename");
+  });
+});
+
+describe("SessionRow row 1 — watch pull request (#3983)", () => {
+  beforeEach(() => {
+    prsByProject = {
+      [PROJECT.id]: {
+        configured: true,
+        prs: [{ number: 42, headBranch: "feat/watch", title: "Watch PR" }],
+      } as unknown as GitHubPRsStatus,
+    };
+  });
+
+  it("shows the indicator only while watchPr is true", () => {
+    const { rerender, container } = render(
+      <SessionRow
+        session={makeSession({ status: "active", watchPr: false })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".session-watch-pr-indicator")).toBeNull();
+
+    rerender(
+      <SessionRow
+        session={makeSession({ status: "active", watchPr: true })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".session-watch-pr-indicator")).toBeTruthy();
+  });
+
+  it("shows a checkable kebab item only for eligible non-task agent sessions with a matching PR", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "feat/watch",
+          watchPr: false,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Watch pull request" });
+    expect(item).toHaveAttribute("aria-checked", "false");
+    await user.click(item);
+    expect(setSessionWatchPrMock).toHaveBeenCalledWith(1, true);
+    unmount();
+
+    // Hidden when task-owned or missing canQueuePrompts.
+    tasks = [{ sessionId: 1, reviewSessionId: null, prNumber: 42 }];
+    render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "feat/watch",
+          watchPr: true,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    expect(screen.queryByRole("menuitemcheckbox", { name: "Watch pull request" })).toBeNull();
+  });
+
+  it("uses a short non-interactive label on the indicator and keeps Stop watching when no PR matches", async () => {
+    const user = userEvent.setup();
+    const { container, unmount } = render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "feat/watch",
+          watchPr: true,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    const indicator = container.querySelector(".session-watch-pr-indicator");
+    expect(indicator).toHaveAttribute("aria-label", "Watching PR #42");
+    expect(indicator).toHaveAttribute("title", "Watching PR #42");
+    unmount();
+
+    // Even after moving to a branch with no matching open PR, watchPr can still be turned off.
+    render(
+      <SessionRow
+        session={makeSession({
+          status: "active",
+          canQueuePrompts: true,
+          liveBranch: "other-branch",
+          watchPr: true,
+        })}
+        project={PROJECT}
+        onOpen={vi.fn()}
+        onEnd={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByTitle("More…"));
+    const item = await screen.findByRole("menuitemcheckbox", { name: "Watch pull request" });
+    expect(item).toHaveAttribute("aria-checked", "true");
+    expect(item).toHaveAttribute("title", "Stop watching");
+    await user.click(item);
+    expect(setSessionWatchPrMock).toHaveBeenCalledWith(1, false);
   });
 });

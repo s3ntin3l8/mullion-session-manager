@@ -760,6 +760,10 @@ export interface Session {
   /** True when the session's agent supports prompt framing/delivery — the same
    * check POST /api/sessions/:id/queued-prompts performs (#3979). */
   canQueuePrompts?: boolean;
+  /** Task Master task owning this session, if any (raw DB column). */
+  taskId?: number | null;
+  /** True while this session is watching its pull request (#3982/#3983). */
+  watchPr?: boolean;
   /** Issue #404 — the port most recently detected in this (non-dock)
    * session's scrollback and not yet accepted or dismissed, or null when
    * nothing is currently pending. Mirrors pty-manager.ts's SessionInfo.
