@@ -331,7 +331,15 @@ export function applyRunwaySnapshot(app: FastifyInstance, limits: RunwayLimits):
   }
 
   for (const [agent, info] of exhaustedFor) {
-    const existing = quarantined.get(agent);
+    const existingEntry = quarantined.get(agent);
+    // An entry whose window has already reset or gone stale has already
+    // lifted lazily (`isAgentQuarantined`); treat it as absent so a fresh
+    // exhaustion stamps a new `since` rather than reusing the expired one.
+    const existingExpired =
+      existingEntry !== undefined &&
+      ((existingEntry.resetAt !== null && existingEntry.resetAt.getTime() <= now.getTime()) ||
+        isStale(app, existingEntry, now.getTime()));
+    const existing = existingExpired ? undefined : existingEntry;
     // Keep the ORIGINAL "since" when the same agent stays quarantined, so
     // the UI shows how long it has been out rather than resetting the clock
     // on every poll.

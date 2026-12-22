@@ -45,6 +45,7 @@ const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
+const { isQuotaHoldDetail } = await import("../../src/services/task-runway-hold.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
   await import("../../src/services/runway-quarantine.js");
 const { resetRunwayCache } = await import("../../src/services/runway-client.js");
@@ -340,6 +341,98 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
     }
   });
 
+  it("re-stamps since and re-holds when a quarantine expires via resetAt without a healthy snapshot in between", async () => {
+    const { app, cwd, projectId } = await setup("claude");
+    try {
+      const t0 = Math.floor(Date.now() / 1000) * 1000;
+      const firstResetAt = new Date(t0 + 60 * 60 * 1000).toISOString();
+      const secondResetAt = new Date(t0 + 3 * 60 * 60 * 1000).toISOString();
+
+      vi.setSystemTime(new Date(t0));
+      applyRunwaySnapshot(
+        app,
+        snapshot([{ providerId: "anthropic", pctUsed: 100, resetAt: firstResetAt }]),
+      );
+
+      const [task] = app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          issueNumber: 209,
+          title: "manual before reset expiry",
+          body: "details",
+          status: "ready",
+        })
+        .returning()
+        .all();
+      vi.setSystemTime(new Date(t0 + 30 * 60 * 1000));
+      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+
+      // Next snapshot lands after firstResetAt (no healthy snapshot in between)
+      // and reports the provider exhausted again.
+      vi.setSystemTime(new Date(t0 + 65 * 60 * 1000));
+      applyRunwaySnapshot(
+        app,
+        snapshot([{ providerId: "anthropic", pctUsed: 100, resetAt: secondResetAt }]),
+      );
+      vi.useRealTimers();
+
+      await dispatchQueuedTasks(app);
+      const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+      expect(row.status).toBe("claimed");
+      expect(row.dispatchHeld).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      fs.rmSync(cwd, { recursive: true, force: true });
+      await app.close();
+    }
+  });
+
+  it("treats a manual claim in the same second as the quarantine as an override", async () => {
+    const { app, cwd, projectId } = await setup("claude");
+    try {
+      const secStart = Math.floor(Date.now() / 1000) * 1000;
+      const resetAt = new Date(secStart + 48 * 60 * 60 * 1000).toISOString();
+
+      vi.setSystemTime(new Date(secStart + 400));
+      applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100, resetAt }]));
+
+      const [task] = app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          issueNumber: 210,
+          title: "same-second manual override",
+          body: "details",
+          status: "ready",
+        })
+        .returning()
+        .all();
+      vi.setSystemTime(new Date(secStart + 800));
+      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      vi.useRealTimers();
+
+      await dispatchQueuedTasks(app);
+      const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+      expect(row.status).toBe("in_progress");
+      expect(row.dispatchHeld).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      fs.rmSync(cwd, { recursive: true, force: true });
+      await app.close();
+    }
+  });
+
+  it("does not misclassify unrelated Waiting for details as quota holds", () => {
+    expect(isQuotaHoldDetail("Waiting for API quota: handle 429 to close")).toBe(false);
+    expect(isQuotaHoldDetail("Waiting for worker slot on quota: x")).toBe(false);
+    expect(
+      isQuotaHoldDetail(
+        "Waiting for claude quota: anthropic quota exhausted, resets when Runway reports room",
+      ),
+    ).toBe(true);
+  });
+
   it("holds a queued retry when its agent becomes exhausted after enqueue, then dispatches when lifted", async () => {
     const { app, cwd, projectId } = await setup("claude");
     try {
@@ -434,6 +527,73 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         `Waiting for opencode/xai quota: xai quota exhausted, resets ${resetAt}`,
       );
       expect(goRow.status).toBe("in_progress");
+
+      // A no-modelOverride opencode task is also held when any mapped
+      // opencode/<provider> is quarantined.
+      const [defaultModelTask] = app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          issueNumber: 211,
+          title: "opencode default model task",
+          body: "details",
+          status: "ready",
+        })
+        .returning()
+        .all();
+      vi.setSystemTime(new Date(queuedAt.getTime() - 1_000));
+      app.db
+        .update(tasks)
+        .set({ status: "claimed", queuedAt: new Date(queuedAt.getTime() - 1_000) })
+        .where(eq(tasks.id, defaultModelTask.id))
+        .run();
+      vi.useRealTimers();
+      await dispatchQueuedTasks(app);
+      const [defaultRow] = app.db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, defaultModelTask.id))
+        .all();
+      expect(defaultRow.status).toBe("claimed");
+      expect(defaultRow.dispatchHeld).toBe(true);
+
+      // A bare `opencode` quarantine holds an opencode task regardless of its
+      // model override.
+      applySettingsPatch(app, {
+        runway: {
+          providerMap: { "opencode-all": "opencode" },
+          pollSeconds: 60,
+          headroomPercent: 0,
+        },
+      });
+      const [bareTask] = app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          issueNumber: 212,
+          title: "opencode bare quarantine task",
+          body: "details",
+          modelOverride: "opencode-go/glm",
+          status: "ready",
+        })
+        .returning()
+        .all();
+      expect((await enqueueTask(app, bareTask.id, { auto: true })).ok).toBe(true);
+      const bareQueuedAt = app.db
+        .select({ queuedAt: tasks.queuedAt })
+        .from(tasks)
+        .where(eq(tasks.id, bareTask.id))
+        .get()!.queuedAt!;
+      vi.setSystemTime(new Date(bareQueuedAt.getTime() + 1_000));
+      applyRunwaySnapshot(app, snapshot([{ providerId: "opencode-all", pctUsed: 100, resetAt }]));
+      vi.useRealTimers();
+      await dispatchQueuedTasks(app);
+      const [bareRow] = app.db.select().from(tasks).where(eq(tasks.id, bareTask.id)).all();
+      expect(bareRow.status).toBe("claimed");
+      expect(bareRow.dispatchHeld).toBe(true);
+      expect(bareRow.failureReason).toBe(
+        `Waiting for opencode quota: opencode-all quota exhausted, resets ${resetAt}`,
+      );
     } finally {
       vi.useRealTimers();
       fs.rmSync(cwd, { recursive: true, force: true });

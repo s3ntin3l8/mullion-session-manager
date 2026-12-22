@@ -16,19 +16,19 @@ import { resolveOpenCodeModel } from "./task-model-resolve.js";
 // mistake it for its own when clearing a stale blocker hold.
 const QUOTA_HOLD_PREFIX = "Waiting for ";
 const QUOTA_HOLD_MARKER = " quota: ";
+const QUOTA_HOLD_RESET_MARKER = ", resets ";
 
 export function isQuotaHoldDetail(reason: string | null | undefined): boolean {
-  return (
-    typeof reason === "string" &&
-    reason.startsWith(QUOTA_HOLD_PREFIX) &&
-    reason.includes(QUOTA_HOLD_MARKER)
-  );
+  if (typeof reason !== "string" || !reason.startsWith(QUOTA_HOLD_PREFIX)) return false;
+  const markerIdx = reason.indexOf(QUOTA_HOLD_MARKER, QUOTA_HOLD_PREFIX.length);
+  if (markerIdx < 0) return false;
+  return reason.indexOf(QUOTA_HOLD_RESET_MARKER, markerIdx + QUOTA_HOLD_MARKER.length) >= 0;
 }
 
 export function quotaHoldDetail(info: QuarantinedTargetInfo): string {
   const reason = info.reason ?? "quota exhausted";
   const reset = info.resetAt !== null ? info.resetAt.toISOString() : "when Runway reports room";
-  return `${QUOTA_HOLD_PREFIX}${info.target}${QUOTA_HOLD_MARKER}${reason}, resets ${reset}`;
+  return `${QUOTA_HOLD_PREFIX}${info.target}${QUOTA_HOLD_MARKER}${reason}${QUOTA_HOLD_RESET_MARKER}${reset}`;
 }
 
 /**
@@ -76,11 +76,15 @@ export function runwayQuotaHold(
   command: string,
 ): { ok: false; reason: "quota-held"; detail: string } | null {
   const heldBy = resolveQuarantinedTaskTarget(app, command, task);
+  // `tasks.queuedAt` is stored as integer seconds (drizzle `mode: "timestamp"`),
+  // while `heldBy.since` carries millisecond precision. Compare in whole
+  // seconds so a manual claim within the same second as the quarantine is not
+  // mistakenly treated as preceding it.
   const quarantinedAfterQueue =
     heldBy !== null &&
     heldBy.since !== null &&
     task.queuedAt !== null &&
-    heldBy.since.getTime() > task.queuedAt.getTime();
+    Math.floor(heldBy.since.getTime() / 1000) > Math.floor(task.queuedAt.getTime() / 1000);
 
   if (quarantinedAfterQueue) {
     const detail = quotaHoldDetail(heldBy);

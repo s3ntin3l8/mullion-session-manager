@@ -24,7 +24,6 @@ import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 export { CODEX_TRUST_HOLD_DETAIL };
 import { syncTaskTransition } from "./task-github-sync.js";
 import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
-export { resolveQuarantinedTaskTarget };
 
 export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect }
