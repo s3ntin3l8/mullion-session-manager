@@ -146,6 +146,19 @@ describe("a ci-unfixable declaration that names its root-cause issue", () => {
     expect(body).toContain("resumes by itself once that issue closes as completed");
   });
 
+  it("reads the issue with the issues-scoped token (a read token has no Issues access)", async () => {
+    await declare("Tracked in #4083");
+
+    const scopes = mockResolveGitHubToken.mock.calls.map((c) => c[2]);
+    expect(scopes).toContain("issues");
+  });
+
+  it("finds Tracked in #N past the 500-character display cap", async () => {
+    const { row } = await declare(`${"x ".repeat(400)}Tracked in #4083`);
+
+    expect(row.ciBlockerIssue).toBe(4083);
+  });
+
   it("still parks when the blocked_by link cannot be added", async () => {
     mockAddIssueBlockedBy.mockRejectedValue(new Error("403"));
     const { row } = await declare("Tracked in #4083");
@@ -238,6 +251,21 @@ describe("resuming a task parked on a root-cause issue", () => {
     expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
     expect(mockAttemptAutoRebase.mock.calls[0][1].id).toBe(taskId);
     expect(mockAttemptAutoRebase.mock.calls[0][3]).toBe("main");
+  });
+
+  it.each([
+    ["a rate limit", new GitHubApiError("rate limited", 429)],
+    ["a server error", new GitHubApiError("bad gateway", 502)],
+    ["a network error", new Error("fetch failed")],
+  ])("does not rebase on %s: the next tick retries the update", async (_n, err) => {
+    const app = await openApp();
+    await parked(app);
+    mockGetIssueClosure.mockResolvedValue(closed("completed"));
+    mockUpdatePullRequestBranch.mockRejectedValue(err);
+
+    await resumeCiBlockedTasks(app);
+
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("waits a tick when the PR moved under the update instead of rebasing", async () => {

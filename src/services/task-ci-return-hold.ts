@@ -359,7 +359,14 @@ export async function holdRedCiWithoutProgress(
   if (declared === "transient") return true;
   if (declared !== null) {
     const workerReason = sanitiseCiUnfixableReason(declared);
-    const blocker = await resolveCiBlocker(app, task, current.repoRef, workerReason);
+    // From the untruncated text: the worker ends its paragraph with `Tracked in #N`,
+    // which the 500-char display cap would cut off.
+    const blocker = await resolveCiBlocker(
+      app,
+      task,
+      current.repoRef,
+      declared.replace(/\s+/g, " ").trim(),
+    );
     const parked = await parkRedCiForHuman(app, task, project, {
       reason: "ci-unfixable",
       headSha: current.headSha,

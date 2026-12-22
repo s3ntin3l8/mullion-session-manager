@@ -38,7 +38,7 @@ export async function resolveCiBlocker(
   const number = parseTrackedIssue(reason);
   if (number === null || number === task.issueNumber) return null;
   try {
-    const token = await resolveGitHubToken(app, repoRef, "read");
+    const token = await resolveGitHubToken(app, repoRef, "issues");
     if (!token) return null;
     const issue = await getIssueClosure(token, repoRef.owner, repoRef.repo, number);
     if (issue.state !== "open" || issue.isPullRequest) return null;
@@ -92,6 +92,10 @@ function isHeadMismatch(err: unknown): boolean {
     err.statusCode === 422 &&
     /expected head sha/i.test(err.message)
   );
+}
+
+function isConflictRefusal(err: unknown): boolean {
+  return err instanceof GitHubApiError && (err.statusCode === 409 || err.statusCode === 422);
 }
 
 /**
@@ -162,7 +166,7 @@ async function readClosure(
   number: number,
 ): Promise<IssueClosure | null> {
   try {
-    const token = await resolveGitHubToken(app, repoRef, "read");
+    const token = await resolveGitHubToken(app, repoRef, "issues");
     return token ? await getIssueClosure(token, repoRef.owner, repoRef.repo, number) : null;
   } catch (err) {
     app.log.warn({ err, issueNumber: number }, "task reconcile: could not read a blocker issue");
@@ -195,6 +199,17 @@ async function resumeOne(
     } catch (err) {
       // The PR moved between the read and the call: the next tick sees the new head.
       if (isHeadMismatch(err)) return;
+      // Only a genuine refusal (a conflict) is the auto-rebase's job. A PUT is not
+      // retried by the fetch layer, so a rate limit, 5xx or network error would
+      // otherwise spawn a rebase worker on a PR with no conflict: leave it for the
+      // next tick.
+      if (!isConflictRefusal(err)) {
+        app.log.info(
+          { err, taskId: task.id, prNumber: pr.number },
+          "task reconcile: updating the PR branch failed transiently — retrying next tick",
+        );
+        return;
+      }
       app.log.info(
         { err, taskId: task.id, prNumber: pr.number },
         "task reconcile: GitHub would not update the branch — handing it to the auto-rebase",
