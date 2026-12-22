@@ -1,4 +1,4 @@
-import type { StateCreator } from "zustand";
+import type { StateCreator, StoreApi } from "zustand";
 import { api, AuthExpiredError, RateLimitedError } from "../../api/index.js";
 import type { PreparingCheckoutResponse, Session } from "../../api/index.js";
 import { BACKEND_UNREACHABLE_THRESHOLD, LIVE_REFRESH_INTERVAL_MS } from "../constants.js";
@@ -89,6 +89,23 @@ function withPendingCreated(fetched: Session[]): Session[] {
   // Appended (not sorted in): a new session sits last until a fetch lists it,
   // then the server's own order applies. Deliberate and short-lived.
   return missing.length > 0 ? [...fetched, ...missing] : fetched;
+}
+
+function publishCreatedSession(
+  session: Session,
+  set: StoreApi<DashboardState>["setState"],
+  refreshSessions: SessionsSlice["refreshSessions"],
+): Session {
+  // The pane can open as soon as the POST resolves, even while the next
+  // list refresh is waiting on remote hosts or an earlier poll.
+  pendingCreatedSessions.set(session.id, { session, at: Date.now() });
+  set((state) => ({
+    sessions: state.sessions.some((s) => s.id === session.id)
+      ? state.sessions.map((s) => (s.id === session.id ? session : s))
+      : [...state.sessions, session],
+  }));
+  void refreshSessions().catch(() => {});
+  return session;
 }
 
 export function __resetRefreshSessionsInFlightForTests(): void {
@@ -276,24 +293,12 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
     const session = await createWhenCheckoutReady(get, projectId, () =>
       api.createSession(projectId, command, opts),
     );
-    // Issue #2255 — the caller opens the session's pane as soon as this
-    // resolves, and the list refresh can take seconds (it waits on every
-    // remote host, and queues behind an in-flight poll). A program that asks
-    // the terminal for its colors at startup needs that pane quickly, so the
-    // POST's own row goes into the store now and the list reconciles it in
-    // the background.
-    pendingCreatedSessions.set(session.id, { session, at: Date.now() });
-    set((state) => ({
-      sessions: state.sessions.some((s) => s.id === session.id)
-        ? state.sessions.map((s) => (s.id === session.id ? session : s))
-        : [...state.sessions, session],
-    }));
-    // A failed background refresh is the poll loop's business (it has its own
-    // failure bookkeeping); it must not surface as an unhandled rejection.
-    get()
-      .refreshSessions()
-      .catch(() => {});
-    return session;
+    return publishCreatedSession(session, set, get().refreshSessions);
+  },
+
+  handoffSession: async (id, options) => {
+    const session = await api.handoffSession(id, options);
+    return publishCreatedSession(session, set, get().refreshSessions);
   },
 
   renameSession: async (id, name) => {

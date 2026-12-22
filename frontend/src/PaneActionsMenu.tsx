@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { DockviewApi, DockviewPanelApi } from "dockview";
+import type { Session } from "./api/index.js";
+import type { HandoffSessionOptions } from "./api/sessions.js";
 import type { TerminalPaneParams } from "./TerminalPane.js";
 import { useDashboardStore } from "./store/index.js";
 import { themeClassName } from "./store/theme.js";
@@ -26,6 +28,8 @@ import {
   openTimelinePanel,
   openBrowserPanePanel,
   openOrFocusSessionPanel,
+  openSessionPanel,
+  isTiledPanel,
   balanceSiblingsOf,
   canBalanceSiblingsOf,
   otherTiledGroups,
@@ -33,13 +37,22 @@ import {
 import { liveChildCount } from "./sidebarHierarchy.js";
 import { PromoteDialog } from "./PromoteDialog.js";
 import { QueuedPromptsModal } from "./QueuedPromptsModal.js";
+import { SessionHandoffDialog } from "./SessionHandoffDialog.js";
+import { commandToBinary } from "./cliLogos.js";
+import { EMPTY_FOLD_HALVES, halfOf } from "./lib/foldHalves.js";
 import { ThemedPortal } from "./ui/ThemedPortal.js";
 import { useQueuedPromptCount } from "./lib/queuedPromptCounts.js";
 import { useFocusTrap } from "./hooks/useFocusTrap.js";
 import { usePresence } from "./hooks/usePresence.js";
 import { useVisualViewportChange, visibleViewport } from "./hooks/useVisualViewportChange.js";
 import { agentBrowserIsRailView, useCurrentLayoutBand } from "./right-sidebar/viewBands.js";
-import { useCoarsePointer, useLayoutContext, useLayoutPresentationMode } from "./lib/layoutTier.js";
+import {
+  resolveLayoutPresentation,
+  resolveLayoutTier,
+  useCoarsePointer,
+  useLayoutContext,
+  useLayoutPresentationMode,
+} from "./lib/layoutTier.js";
 import { isHeaderSplitHidden } from "./lib/paneHeaderSplit.js";
 import { selectSessionTitleContexts } from "./lib/sessionDisplay.js";
 import { sameCwd } from "./lib/sameCwd.js";
@@ -122,6 +135,8 @@ export function PaneActionsMenu({
   );
   const projects = useDashboardStore((s) => s.projects);
   const layout = useLayoutContext();
+  const sourceCli = session?.kind === "terminal" ? commandToBinary(session.command) : undefined;
+  const canHandoff = sourceCli === "claude" || sourceCli === "codex";
   // #719 — per-session mute toggle. `muted` is derived from the store's
   // mutedSessionIds (not a local state) so the menu item's label/icon reflect
   // the live state and the toolbar bell + tab badge stay in sync.
@@ -192,6 +207,11 @@ export function PaneActionsMenu({
   const [repositionTick, setRepositionTick] = useState(0);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [handoff, setHandoff] = useState<{
+    mode: HandoffSessionOptions["mode"];
+    sourceId: number;
+    workspaceId: number | null;
+  } | null>(null);
   const canQueuePrompts = Boolean(session?.canQueuePrompts);
   const queuedCount = useQueuedPromptCount(sessionId, canQueuePrompts);
   // Which kill choice is armed: with live children there are two, each armed
@@ -313,6 +333,59 @@ export function PaneActionsMenu({
     suppressRestore();
     setOverflowOpen(false);
     action();
+  };
+
+  const openHandoff = (mode: HandoffSessionOptions["mode"]) => {
+    if (!session) return;
+    closeMenuAfterAction(() => {
+      // The dialog restores focus here when cancelled, after the menu is gone.
+      overflowBtnRef.current?.focus();
+      setHandoff({
+        mode,
+        sourceId: session.id,
+        workspaceId: useDashboardStore.getState().activeWorkspaceId,
+      });
+    });
+  };
+
+  const openHandoffPane = (created: Session) => {
+    const store = useDashboardStore.getState();
+    if (!handoff || handoff.workspaceId !== store.activeWorkspaceId) return;
+    try {
+      const source = containerApi.getPanel(api.id);
+      if (!source) return;
+      // The available pane layout can change while the host starts the session.
+      const { layoutMode } = store.settings;
+      const targetLayout = { tier: resolveLayoutTier(layoutMode) };
+      const presentation = resolveLayoutPresentation(layoutMode);
+      if (handoff.mode === "side") {
+        if (presentation === "grid" && targetLayout.tier === "desktop") {
+          openSessionPanel(containerApi, created, targetLayout, store.projects, {
+            referencePanel: source,
+            direction: "right",
+          });
+          return;
+        }
+        if (presentation === "halves" && handoff.workspaceId !== null) {
+          const halves = store.foldHalves[handoff.workspaceId] ?? EMPTY_FOLD_HALVES;
+          if (halfOf(halves, source.id) === "left") {
+            // Assign before opening so the fold router presents it on the right.
+            store.moveToHalf(
+              `session-${created.id}`,
+              "right",
+              containerApi.panels.filter(isTiledPanel).map((panel) => panel.id),
+            );
+            if (store.rightSidebarOpen) store.closeRightSidebar();
+          }
+        }
+      }
+      openSessionPanel(containerApi, created, targetLayout, store.projects);
+    } catch (error) {
+      store.reportError(
+        "The session started, but its pane could not be opened.",
+        describeError(error),
+      );
+    }
   };
 
   const armOrKill = (choice: KillChoice = "detach") => {
@@ -655,6 +728,26 @@ export function PaneActionsMenu({
           {queuedCount > 0 && <span className="pane-tab-overflow-hint">{queuedCount}</span>}
         </button>
       )}
+      {canHandoff && (
+        <>
+          <button
+            className="pane-tab-overflow-item"
+            role="menuitem"
+            onClick={() => openHandoff("side")}
+          >
+            <SplitRightIcon size={14} style={{ color: "var(--muted)" }} />
+            <span style={{ flex: 1 }}>Ask in side session…</span>
+          </button>
+          <button
+            className="pane-tab-overflow-item"
+            role="menuitem"
+            onClick={() => openHandoff("continue")}
+          >
+            <BotIcon size={14} style={{ color: "var(--muted)" }} />
+            <span style={{ flex: 1 }}>Continue in…</span>
+          </button>
+        </>
+      )}
       {session && project && (
         <button
           className="pane-tab-overflow-item"
@@ -856,6 +949,20 @@ export function PaneActionsMenu({
           </span>
         </ThemedPortal>
       </Presence>
+      {handoff && session?.id === handoff.sourceId && canHandoff && (
+        <ThemedPortal>
+          <span onClick={(event) => event.stopPropagation()}>
+            <SessionHandoffDialog
+              key={`${session.id}:${session.resolvedHostId}:${handoff.mode}`}
+              session={session}
+              sourceCli={sourceCli}
+              mode={handoff.mode}
+              onClose={() => setHandoff(null)}
+              onCreated={openHandoffPane}
+            />
+          </span>
+        </ThemedPortal>
+      )}
       <Presence when={Boolean(promoteOpen && session && project)}>
         <ThemedPortal>
           <span onClick={(e) => e.stopPropagation()}>
