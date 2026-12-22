@@ -103,7 +103,9 @@ describe("claude-code extra MCP servers", () => {
 describe("codex extra MCP servers", () => {
   /** The argv a shell builds from the flags, split on NUL by printf. */
   const argvOf = (flags: string): string[] =>
-    execFileSync("bash", ["-c", `printf '%s\\0' ${flags}`], { encoding: "utf8" })
+    // The script goes in on stdin, not on bash's command line: the flags carry
+    // env-derived values and this test only wants bash's word splitting.
+    execFileSync("bash", ["-s"], { encoding: "utf8", input: `printf '%s\\0' ${flags}\n` })
       .split("\0")
       .slice(0, -1);
 
