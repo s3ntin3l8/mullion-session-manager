@@ -550,7 +550,7 @@ function formatWrapper(w: MacosAppWrapperStatus): string {
     return "missing or damaged — run `mullion-host wrapper refresh`";
   }
   if (w.stale) {
-    return "node changed — run `mullion-host wrapper refresh`, then grant Full Disk Access again";
+    return "launcher outdated — run `mullion-host wrapper refresh`, then grant Full Disk Access again";
   }
   return "active";
 }

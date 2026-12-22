@@ -1432,6 +1432,11 @@ export const tasks = sqliteTable(
     // the run that owns it did not clear it; `ciHoldNote` names the checks.
     // `code-scanning-alerts`'s note names the checks and their output titles.
     ciHoldNote: text("ci_hold_note"),
+    // `ci-unfixable` only: the open issue in the task's own repo that tracks the
+    // root cause the worker cited as `Tracked in #N` (confirmed through the API
+    // before it is stored). The parked task resumes when it closes as completed
+    // (`task-ci-blocker.ts`); cleared with `ciHoldNote`. Null for every other park.
+    ciBlockerIssue: integer("ci_blocker_issue"),
     // What the red check's log says it was (`ci-failure-classifier.ts`): `timeout`
     // or `infrastructure`, with the sentence for the card in `ciFailureCause`. Set
     // by the same park that writes `ciHoldNote`, cleared with it; null for a real

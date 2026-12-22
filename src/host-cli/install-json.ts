@@ -1,6 +1,7 @@
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { toolNodePath } from "../services/agent-exe.js";
 import { defaultServiceName, type InstallJson } from "./layout.js";
 
 // Issue #3913 — an install self-updated from a release older than 0.3.75 has no
@@ -76,7 +77,7 @@ async function repairInfo(
   let changed = false;
   if (!isStringArray(info.hostCli)) {
     const node =
-      isNonEmptyString(info.node) && (await isFile(info.node)) ? info.node : process.execPath;
+      isNonEmptyString(info.node) && (await isFile(info.node)) ? info.node : toolNodePath();
     // Base on the verified MULLION_HOME, and join in its own separator style:
     // the installer writes `C:/Users/...` (cygpath -m), a backslashed home
     // stays backslashed, a POSIX home stays POSIX.
@@ -144,7 +145,7 @@ export async function ensureInstallJson(
     if (platform !== "darwin" && platform !== "linux") return "skipped";
     if (release === null) return "skipped";
     const role = opts.role === "agent" ? "agent" : "primary";
-    const node = process.execPath;
+    const node = toolNodePath();
     const info: InstallJson = {
       role,
       home,

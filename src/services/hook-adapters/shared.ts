@@ -1,4 +1,5 @@
 import path from "node:path";
+import { resolveMcpServers, type ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import type { HookAdapterContext, PromptFraming } from "./types.js";
 import { fileURLToPath } from "node:url";
 
@@ -348,4 +349,18 @@ export function mcpConfirmOn(
   ctx: Pick<HookAdapterContext, "mcpConfirm" | "taskId" | "skipPermissions">,
 ): boolean {
   return ctx.mcpConfirm === true && ctx.taskId === undefined && ctx.skipPermissions !== true;
+}
+
+/**
+ * The user's extra MCP servers for this launch (`ctx.mcpServers`), validated and
+ * with `${VAR}` resolved against THIS host's environment: the host that spawns
+ * the session, which for a remote session is the agent host, not the primary.
+ * A server that is invalid or names an unset variable is skipped with a
+ * warning (the variable's name, never a value).
+ */
+export function resolveExtraMcpServers(ctx: HookAdapterContext): ResolvedMcpServer[] {
+  if (ctx.mcpServers === undefined) return [];
+  return resolveMcpServers(ctx.mcpServers, process.env, (message) =>
+    console.warn(`[mcp-servers] session ${ctx.sessionId}: ${message}`),
+  );
 }

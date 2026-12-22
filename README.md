@@ -117,7 +117,9 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   same system stats every 60s in the background and surface warning/critical
   alerts for low disk space and (on Linux, using `MemAvailable`) low host memory
   (each dismissible for 24h at the warning level with its own preference) even
-  if you never open Settings.
+  if you never open Settings. During a memory alert, **Top sessions by memory**
+  lists up to five local sessions by the memory charged to their Linux cgroups.
+  Select a session to open it, or select **Stop** and then **Confirm** to end it.
 - **Every width, touch included.** Two modes, Workspace (the terminal grid)
   and Tasks (the board), with a left rail and a docked right sidebar from
   700px; two halves side by side on an unfolded foldable; and on a phone a top

@@ -671,8 +671,15 @@ export function TaskCard({
           data-testid="ci-hold-needs-human"
           title={task.ciHoldNote || undefined}
         >
-          {needsHumanText(task.needsHumanReason, task.ciHoldNote, "short", task.ciFailureCause)},
-          needs a human
+          {needsHumanText(
+            task.needsHumanReason,
+            task.ciHoldNote,
+            "short",
+            task.ciFailureCause,
+            task.ciBlockerIssue,
+          )}
+          {/* Waiting on an issue is not waiting on a person. */}
+          {task.needsHumanReason === "ci-unfixable" && task.ciBlockerIssue ? "" : ", needs a human"}
         </div>
       )}
       {task.status === "reviewing" && task.needsHumanReason === "review-inconclusive" && (

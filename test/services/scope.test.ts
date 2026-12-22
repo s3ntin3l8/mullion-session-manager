@@ -13,11 +13,13 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { spawn as spawnChildProcess } from "node:child_process";
+import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
+import type * as CgroupInventory from "../../src/services/cgroup-inventory.js";
 
 // How the mocked `systemd-run` should behave for the next spawn.
 type SystemdRunBehavior = "ok" | "exit-nonzero" | "enoent" | "hang";
@@ -29,6 +31,7 @@ const showReplies: Record<string, { description: string; activeState: string }> 
 // The `systemctl --user list-units` reply, one "UNIT LOAD ACTIVE SUB DESC"
 // line per entry.
 let listUnitsReply: string[] = [];
+const controlGroupReplies: Record<string, string> = {};
 // Records every `systemctl --user stop <unit>.scope` invocation.
 let stopCalls: string[][] = [];
 
@@ -50,6 +53,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
+    execFileSync: vi.fn(actual.execFileSync),
     spawn: vi.fn((file: string, args: string[]) => {
       const ee = createMockChild();
       if (file === "systemd-run") {
@@ -99,14 +103,17 @@ vi.mock("node:child_process", async (importOriginal) => {
         ee.stdout = new EventEmitter();
         const unit = args[2];
         const reply = showReplies[unit] ?? { description: unit, activeState: "inactive" };
+        const output = args.includes("ControlGroup")
+          ? args
+              .slice(args.indexOf("--") + 1)
+              .map((unit) => `Id=${unit}\nControlGroup=${controlGroupReplies[unit] ?? ""}\n`)
+              .join("\n")
+          : `Description=${reply.description}\nActiveState=${reply.activeState}\n`;
         setImmediate(() => {
           ee.exitCode = 0;
           ee.emit("exit", 0);
           setImmediate(() => {
-            ee.stdout?.emit(
-              "data",
-              Buffer.from(`Description=${reply.description}\nActiveState=${reply.activeState}\n`),
-            );
+            ee.stdout?.emit("data", Buffer.from(output));
             ee.emit("close", 0);
           });
         });
@@ -121,14 +128,21 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-vi.mock("../../src/services/cgroup-inventory.js", () => ({
+vi.mock("../../src/services/cgroup-inventory.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof CgroupInventory>()),
   listScopeProcesses: vi.fn(async () => []),
 }));
 
 const { getScopeBackend } = await import("../../src/services/scope/index.js");
-const { SystemdScopeBackend } = await import("../../src/services/scope/systemd.js");
+const {
+  SystemdScopeBackend,
+  getSystemdMajorVersion,
+  parseSystemdVersion,
+  setSystemdMajorVersionForTests,
+} = await import("../../src/services/scope/systemd.js");
 const { isUsableCwd, spawnScopeProcess } = await import("../../src/services/scope/spawn.js");
-const { scopeUnitName, deriveInstanceId } = await import("../../src/services/session-process.js");
+const { scopeUnitName, deriveInstanceId, invalidateOwnedScopesCache } =
+  await import("../../src/services/session-process.js");
 const { listScopeProcesses } = await import("../../src/services/cgroup-inventory.js");
 
 const INSTANCE_ID = "aaaaaaaa";
@@ -163,9 +177,18 @@ beforeEach(() => {
   systemdRunCalls = [];
   listUnitsReply = [];
   stopCalls = [];
+  setSystemdMajorVersionForTests(255);
   for (const key of Object.keys(showReplies)) delete showReplies[key];
+  for (const key of Object.keys(controlGroupReplies)) delete controlGroupReplies[key];
+  invalidateOwnedScopesCache();
   vi.mocked(spawnChildProcess).mockClear();
+  vi.mocked(execFileSync).mockReset();
   vi.mocked(listScopeProcesses).mockClear();
+});
+
+afterEach(() => {
+  setSystemdMajorVersionForTests(undefined);
+  vi.restoreAllMocks();
 });
 
 describe("getScopeBackend — platform selection", () => {
@@ -218,7 +241,8 @@ describe("getScopeBackend — platform selection", () => {
 });
 
 describe("SystemdScopeBackend.start — argv shape", () => {
-  it("wraps the program in a transient scope, exactly as the pre-seam code did", async () => {
+  it("wraps the program in a transient scope with OOMPolicy=continue on systemd >= 253", async () => {
+    setSystemdMajorVersionForTests(255);
     await backend().start(spec());
     expect(systemdRunCalls).toHaveLength(1);
     expect(systemdRunCalls[0]).toEqual([
@@ -227,6 +251,8 @@ describe("SystemdScopeBackend.start — argv shape", () => {
       "--collect",
       "-u",
       `crs-session-${INSTANCE_ID}-1`,
+      "-p",
+      "OOMPolicy=continue",
       "--",
       "dtach",
       "-n",
@@ -237,9 +263,95 @@ describe("SystemdScopeBackend.start — argv shape", () => {
     ]);
   });
 
+  it("emits OOMPolicy=continue at the minimum supported version (253)", async () => {
+    setSystemdMajorVersionForTests(253);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue on older systemd (< 253) or when version is unknown", async () => {
+    setSystemdMajorVersionForTests(252);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+
+    systemdRunCalls = [];
+    setSystemdMajorVersionForTests(null);
+    await backend().start(spec());
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("parses systemd major version from systemctl --user show output", () => {
+    expect(parseSystemdVersion("255.4-1ubuntu8.19\n")).toBe(255);
+    expect(parseSystemdVersion("249.11-0ubuntu3.12\n")).toBe(249);
+    expect(parseSystemdVersion("253\n")).toBe(253);
+    expect(parseSystemdVersion("not a version")).toBeNull();
+  });
+
+  it("probes the running user manager version and emits OOMPolicy=continue on >= 253", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("255.4-1ubuntu8.19\n");
+
+    await backend().start(spec());
+
+    expect(execFileSync).toHaveBeenCalledWith(
+      "systemctl",
+      ["--user", "show", "--property=Version", "--value"],
+      expect.objectContaining({ encoding: "utf8" }),
+    );
+    expect(systemdRunCalls[0]).toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe returns an older manager", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("252.6-1\n");
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBe(252);
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe throws", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw new Error("Failed to connect to bus");
+    });
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe times out", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockImplementation(() => {
+      const err = new Error("ETIMEDOUT") as NodeJS.ErrnoException;
+      err.code = "ETIMEDOUT";
+      throw err;
+    });
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
+  it("omits OOMPolicy=continue when the version probe returns unparseable output", async () => {
+    setSystemdMajorVersionForTests(undefined);
+    vi.mocked(execFileSync).mockReturnValue("unexpected output\n");
+
+    await backend().start(spec());
+
+    expect(getSystemdMajorVersion()).toBeNull();
+    expect(systemdRunCalls[0]).not.toContain("OOMPolicy=continue");
+  });
+
   it("renders the constraints as systemd cgroup properties", async () => {
     await backend().start(
-      spec({ constraints: { cpuWeight: 25, ioWeight: 25, cpuQuotaPercent: 300 } }),
+      spec({
+        constraints: { cpuWeight: 25, ioWeight: 25, cpuQuotaPercent: 300, memoryHigh: "4G" },
+      }),
     );
     expect(systemdRunCalls[0]).toEqual([
       "--user",
@@ -248,11 +360,15 @@ describe("SystemdScopeBackend.start — argv shape", () => {
       "-u",
       `crs-session-${INSTANCE_ID}-1`,
       "-p",
+      "OOMPolicy=continue",
+      "-p",
       "CPUWeight=25",
       "-p",
       "IOWeight=25",
       "-p",
       "CPUQuota=300%",
+      "-p",
+      "MemoryHigh=4G",
       "--",
       "dtach",
       "-n",
@@ -267,6 +383,7 @@ describe("SystemdScopeBackend.start — argv shape", () => {
     await backend().start(spec({ constraints: { cpuWeight: 100 } }));
     expect(systemdRunCalls[0]).not.toContain("IOWeight=100");
     expect(systemdRunCalls[0].some((a) => a.startsWith("CPUQuota="))).toBe(false);
+    expect(systemdRunCalls[0].some((a) => a.startsWith("MemoryHigh="))).toBe(false);
   });
 
   it("uses the configured scope-name prefix in the unit name", async () => {
@@ -368,6 +485,41 @@ describe("SystemdScopeBackend — tracking operations", () => {
 
   it("returns an empty process list for an unowned scope", async () => {
     await expect(backend().listProcesses("7")).resolves.toEqual([]);
+  });
+
+  it("reads memory.current for requested, socket-owned scopes and skips failed reads", async () => {
+    const unit = (id: number) => `crs-session-other-instance-${id}.scope`;
+    listUnitsReply = [1, 2, 3, 4, 5].map(
+      (id) =>
+        `${unit(id)} loaded active running dtach -n ${id === 4 ? "/other/sessions" : SESSIONS_DIR}/${id}.sock bash`,
+    );
+    for (const id of [1, 2, 3, 4, 5]) controlGroupReplies[unit(id)] = `/custom.slice/${unit(id)}`;
+    const read = vi
+      .spyOn(fsPromises, "readFile")
+      .mockResolvedValueOnce("8192\n")
+      .mockResolvedValueOnce("invalid\n")
+      .mockRejectedValueOnce(new Error("scope collected"));
+
+    await expect(backend().sampleMemory(["1", "2", "3", "4", "6"])).resolves.toEqual(
+      new Map([["1", 8192]]),
+    );
+    const shows = vi
+      .mocked(spawnChildProcess)
+      .mock.calls.filter(
+        ([file, args]) => file === "systemctl" && Array.isArray(args) && args[1] === "show",
+      );
+    expect(shows.map(([, args]) => (args as string[]).slice(-3))).toEqual([
+      [unit(1), unit(2), unit(3)],
+    ]);
+    expect(read.mock.calls.map(([file]) => file)).toEqual(
+      [1, 2, 3].map((id) => `/sys/fs/cgroup/custom.slice/${unit(id)}/memory.current`),
+    );
+  });
+
+  it("does not query cgroups when there are no confirmed requested scopes", async () => {
+    await expect(backend().sampleMemory([])).resolves.toEqual(new Map());
+    await expect(backend().sampleMemory(["7"])).resolves.toEqual(new Map());
+    expect(vi.mocked(spawnChildProcess).mock.calls).toHaveLength(1);
   });
 });
 

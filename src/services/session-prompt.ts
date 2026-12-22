@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { getAdapterPromptFraming } from "./hook-adapters/index.js";
 import { answerStartOffsetAfter } from "./answer-start-offsets.js";
+import { humanTypedRecently } from "./human-typing.js";
 import type { OutputWaitResult } from "./output-wait.js";
 
 // Types the text of a prompt into a running agent's PTY and submits it — the
@@ -55,6 +56,13 @@ export type PromptDelivery =
  * that predates it — the wait then runs without the guard. */
 export type PromptOutcome =
   { ok: true; outputOffset: number; afterSeq?: number } | ({ ok: false } & PromptRefusal);
+
+export interface PromptInput {
+  text: string;
+  submit: boolean;
+  /** Queued human prompts wait for the terminal's typing quiet period. */
+  holdForHumanTyping?: boolean;
+}
 
 /** One output wait, as the control socket asks a host to run it. */
 export interface WaitOutputRequest {
@@ -127,9 +135,8 @@ export async function withPromptLock<T>(key: object, fn: () => Promise<T>): Prom
  * `check` is the caller's own gate on whether typing is wise right now, asked
  * twice: before anything is typed, and again after the body is typed but
  * before Enter (a dialog can appear in the gap, and Enter would then ANSWER
- * it). The control socket injects its derived-status check (blocked / gone /
- * busy); the agent route passes none, because the primary has already made
- * that decision from the derived status before it proxies the prompt.
+ * it). The control socket checks derived status (blocked / gone / busy).
+ * The agent route re-checks for blocking dialogs on the host.
  *
  * `notRunning` is the 409 text for "no live PTY for this id here" — what a
  * dead session looks like locally, and what a session on ANOTHER host looks
@@ -138,9 +145,7 @@ export async function withPromptLock<T>(key: object, fn: () => Promise<T>): Prom
 export async function deliverPrompt(
   app: FastifyInstance,
   id: string,
-  opts: {
-    text: string;
-    submit: boolean;
+  opts: PromptInput & {
     notRunning: string;
     check?: (stage: PromptCheckStage) => Promise<PromptRefusal | null>;
   },
@@ -159,6 +164,10 @@ export async function deliverPrompt(
     }
     const refusal = await opts.check?.("before");
     if (refusal) return refuse(refusal);
+    // Read the owning host's input stamp under the prompt lock, after the async status check.
+    if (opts.holdForHumanTyping && humanTypedRecently(app, id)) {
+      return refuse({ status: 409, error: "agent_busy: the human is typing in this terminal" });
+    }
     const framing = getAdapterPromptFraming(session.command, opts.text, {
       bracketedPaste: session.bracketedPaste,
     });

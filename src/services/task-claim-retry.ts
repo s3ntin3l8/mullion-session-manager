@@ -51,6 +51,7 @@ import {
 import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { codexTrustHold } from "./task-codex-trust-hold.js";
+import { runwayQuotaHold } from "./task-runway-hold.js";
 import { parkResumeSeed } from "./task-rate-limit-park.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
@@ -96,7 +97,10 @@ export type RetryTaskOutcome =
         | "checkout-failed"
         // Issue #3341 — local Codex `/hooks` trust is pending; the retry
         // stays `claimed` until the user approves Mullion's hooks in codex.
-        | "codex-trust-held";
+        | "codex-trust-held"
+        // Issue #4020 — the agent's Runway quota ran out after the retry was
+        // queued; the retry stays `claimed` until the quarantine lifts.
+        | "quota-held";
       detail?: string;
       /** Only set for "cap" and "host-cap" — mirrors claimTask's own shape. */
       limit?: number;
@@ -170,6 +174,13 @@ export async function dispatchQueuedRetry(
     issueBody: task.body,
     projectDefaultAgent: project.defaultAgent,
   });
+
+  // Issue #4020 — before host decision, checkout materialization and slot
+  // reservation: a queued retry whose agent's Runway quota ran out after it
+  // was queued waits without taking a concurrency slot or failing.
+  const quotaHeld = runwayQuotaHold(app, task, project, command);
+  if (quotaHeld) return quotaHeld;
+
   const seedCapable = commandSupportsSeed(command);
 
   // Issue #2240 — the worker's CLI AND the reviewer's must both be on the host

@@ -1,3 +1,4 @@
+import { toolNodePath } from "../agent-exe.js";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -336,7 +337,7 @@ interface AgyMcpConfigFile {
 function mergeAgyMcpConfig(
   ctx: HookAdapterContext,
   mcpConfigPath = resolveAgyMcpConfigPath(),
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
 ): void {
   const mcpServerPath = resolveMcpServerPath();
 

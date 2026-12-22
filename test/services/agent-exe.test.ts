@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,11 @@ import { toolNodePath } from "../../src/services/agent-exe.js";
 
 describe("toolNodePath", () => {
   const dirs: string[] = [];
+  beforeEach(() => {
+    vi.stubEnv("MULLION_TOOL_NODE", "");
+  });
   afterEach(() => {
+    vi.unstubAllEnvs();
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
   const tmp = () => {
@@ -57,6 +61,22 @@ describe("toolNodePath", () => {
   });
 
   it("defaults to the running executable", () => {
+    expect(toolNodePath()).toBe(process.execPath);
+  });
+
+  it("prefers MULLION_TOOL_NODE (the launcher's unresolved node path) when it names a file", () => {
+    const node = path.join(tmp(), "node");
+    fs.writeFileSync(node, "");
+    vi.stubEnv("MULLION_TOOL_NODE", node);
+    expect(toolNodePath()).toBe(node);
+    expect(toolNodePath("/somewhere/Cellar/node/26.0.0/bin/node")).toBe(node);
+  });
+
+  it("ignores MULLION_TOOL_NODE when it is unset, empty, missing or a directory", () => {
+    expect(toolNodePath()).toBe(process.execPath);
+    vi.stubEnv("MULLION_TOOL_NODE", path.join(os.tmpdir(), "no-such-node"));
+    expect(toolNodePath()).toBe(process.execPath);
+    vi.stubEnv("MULLION_TOOL_NODE", tmp());
     expect(toolNodePath()).toBe(process.execPath);
   });
 });

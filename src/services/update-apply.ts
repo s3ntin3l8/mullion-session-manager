@@ -153,8 +153,8 @@ export interface SelfUpdateContext {
    * actually about to be spawned. */
   resolveServiceUnit: () => string;
   log: UpdateLog;
-  /** The node self-update.sh builds and smoke-checks against. Defaults to this
-   * process's own (on Windows, `toolNodePath()`). */
+  /** The node self-update.sh builds and smoke-checks against. Defaults to
+   * `toolNodePath()`: the job runs later, when a versioned `execPath` may be gone. */
   nodePath?: string;
   /** The updater's environment (and where Windows looks up Git Bash). Defaults
    * to this process's own, which in the daemon already carries the `.env`. */
@@ -246,7 +246,7 @@ export async function spawnSelfUpdateCore(
     assetUrl,
     checksumUrl,
     mullionHome,
-    ctx.nodePath ?? process.execPath,
+    ctx.nodePath ?? toolNodePath(),
     serviceUnit,
   ];
 

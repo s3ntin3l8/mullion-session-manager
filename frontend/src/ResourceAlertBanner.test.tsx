@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api, type SystemStats } from "./api/index.js";
 import { ResourceAlertBanner } from "./ResourceAlertBanner.js";
+import { useDashboardStore } from "./store/index.js";
 
 const GIB = 1024 ** 3;
 
@@ -101,17 +102,88 @@ describe("resource alert banner", () => {
 
   it("polls again after 60 seconds and clears after recovery", async () => {
     vi.useFakeTimers();
+    const warning = stats("warning", "warning");
+    warning.memory.topSessions = [{ id: 17, name: "Build", projectName: "Aurora", bytes: 3 * GIB }];
     vi.spyOn(api, "getSystemStats")
-      .mockResolvedValueOnce(stats("warning"))
+      .mockResolvedValueOnce(warning)
       .mockResolvedValueOnce(stats("normal"));
     render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
     await act(async () => {
       await Promise.resolve();
     });
     expect(screen.getByText(/Low disk space/)).toBeInTheDocument();
+    expect(screen.getByText("Top sessions by memory")).toBeInTheDocument();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(screen.queryByText(/Low disk space/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Top sessions by memory")).not.toBeInTheDocument();
+  });
+
+  it("opens a listed session and only stops it after confirmation", async () => {
+    const warning = stats("normal", "warning");
+    warning.memory.topSessions = [
+      { id: 17, name: "Build", projectName: "Aurora", bytes: 3 * GIB },
+      { id: 18, name: "Runner", projectName: "Beacon", bytes: GIB },
+    ];
+    const getStats = vi.spyOn(api, "getSystemStats").mockResolvedValue(warning);
+    const store = useDashboardStore.getState();
+    const open = vi.spyOn(store, "requestOpenSession").mockImplementation(() => {});
+    const stop = vi
+      .spyOn(store, "deleteSession")
+      .mockRejectedValueOnce(new Error("Session is busy"))
+      .mockResolvedValueOnce(undefined);
+    const user = userEvent.setup();
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    await user.click(await screen.findByText("Top sessions by memory"));
+    expect(getStats).toHaveBeenCalledWith(false, { sessionMemory: true });
+
+    const [build, runner] = screen.getAllByRole("listitem").map((row) => within(row));
+    expect(build.getByText("3.0 GiB")).toBeVisible();
+    expect(runner.getByText("1.0 GiB")).toBeVisible();
+    await user.click(build.getByRole("button", { name: "Build Aurora" }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(17);
+    await user.click(build.getByRole("button", { name: "Stop" }));
+    expect(stop).not.toHaveBeenCalled();
+    expect(runner.getByRole("button", { name: "Stop" })).toBeVisible();
+    await user.click(build.getByRole("button", { name: "Confirm" }));
+    expect(await build.findByRole("alert")).toHaveTextContent("Session is busy");
+
+    await user.click(build.getByRole("button", { name: "Stop" }));
+    await user.click(build.getByRole("button", { name: "Confirm" }));
+    expect(stop.mock.calls).toEqual([[17], [17]]);
+    expect(screen.queryByRole("button", { name: "Build Aurora" })).not.toBeInTheDocument();
+    expect(runner.getByRole("button", { name: "Runner Beacon" })).toBeVisible();
+  });
+
+  it("keeps a stopped session out of a poll response that was already in flight", async () => {
+    vi.useFakeTimers();
+    const warning = stats("normal", "warning");
+    warning.memory.topSessions = [
+      { id: 17, name: "Build", projectName: "Aurora", bytes: 3 * GIB },
+      { id: 18, name: "Runner", projectName: "Beacon", bytes: GIB },
+    ];
+    let resolvePoll!: (value: SystemStats) => void;
+    const pendingPoll = new Promise<SystemStats>((resolve) => {
+      resolvePoll = resolve;
+    });
+    const getStats = vi
+      .spyOn(api, "getSystemStats")
+      .mockResolvedValueOnce(warning)
+      .mockReturnValueOnce(pendingPoll);
+    vi.spyOn(useDashboardStore.getState(), "deleteSession").mockResolvedValue(undefined);
+    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(getStats).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText("Top sessions by memory"));
+    fireEvent.click(screen.getByTitle("Stop Build"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    });
+    expect(screen.queryByRole("button", { name: "Build Aurora" })).not.toBeInTheDocument();
+
+    await act(async () => resolvePoll(warning));
+    expect(screen.queryByRole("button", { name: "Build Aurora" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Runner Beacon" })).toBeVisible();
   });
 });

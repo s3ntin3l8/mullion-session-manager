@@ -271,6 +271,12 @@
   font-size: 0.6875rem;
   color: var(--dim);
 }
+.session-handoff-dialog .create-modal-footer {
+  justify-content: flex-end;
+}
+.session-handoff-dialog .ui-dropdown-field {
+  width: 100%;
+}
 .create-modal-cancel {
   height: 32px;
   padding: 0 14px;
@@ -1406,6 +1412,55 @@
   color: var(--r);
 }
 .resource-alert.critical .update-banner-title {
+  color: var(--r);
+}
+.resource-alert-sessions {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--chrome);
+  font-size: 0.75rem;
+}
+.resource-alert-sessions summary {
+  width: fit-content;
+  padding: 5px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.resource-alert-sessions ul {
+  display: grid;
+  gap: 4px;
+  max-width: 520px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.resource-alert-session {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  gap: 6px 12px;
+}
+.resource-alert-session-open {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px 6px;
+  text-align: left;
+}
+.resource-alert-session-open > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-alert-session-open span {
+  color: var(--muted);
+}
+.resource-alert-session-size {
+  font-variant-numeric: tabular-nums;
+}
+.resource-alert-session [role="alert"] {
+  grid-column: 1 / -1;
   color: var(--r);
 }
 .settings-stat-value-dot {

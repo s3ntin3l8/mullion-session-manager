@@ -26,7 +26,10 @@ export type DispatchTaskOutcome =
         | "blocked-held"
         // Issue #3341 — local Codex `/hooks` trust is pending; the task
         // stays `claimed` until the user approves Mullion's hooks in codex.
-        | "codex-trust-held";
+        | "codex-trust-held"
+        // Issue #4020 — the agent's Runway quota ran out after the task was
+        // queued; the task stays `claimed` until the quarantine lifts.
+        | "quota-held";
       detail?: string;
       /** Only set for "cap" and "host-cap" — the concurrency limit that was hit. */
       limit?: number;

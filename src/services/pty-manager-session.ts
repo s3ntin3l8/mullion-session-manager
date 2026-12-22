@@ -60,7 +60,7 @@ import { noteHookForAnswerStart } from "./answer-start-offsets.js";
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
 // re-export). Re-exported below so every existing backend importer of this
 // module keeps working unchanged.
-import type { NotificationEvent } from "../shared/types.js";
+import type { McpServerEntry, NotificationEvent } from "../shared/types.js";
 
 // Bridges browser terminals to real, host-persistent processes.
 //
@@ -419,6 +419,9 @@ export class SessionRuntime {
   // CreateSessionOptions.mcpConfirm at this session's creation (spawn-time
   // snapshot, `?? false`) — public so the spawn paths can echo it back.
   readonly mcpConfirm: boolean;
+  // CreateSessionOptions.mcpServers at this session's creation — the extra
+  // MCP servers the adapters add at launch (HookAdapterContext.mcpServers).
+  readonly mcpServers: Record<string, McpServerEntry> | undefined;
   // Whether this session was spawned with tool-permission prompts bypassed.
   //
   // Public (not private) since issue: mcode support — plugins/hooks.ts needs
@@ -907,6 +910,7 @@ export class SessionRuntime {
     injectProjectBriefing?: boolean;
     injectMullionBundle?: boolean;
     mcpConfirm?: boolean;
+    mcpServers?: Record<string, McpServerEntry>;
     skipPermissions?: boolean;
     initialPrompt?: string;
     seedPrompt?: string;
@@ -952,6 +956,7 @@ export class SessionRuntime {
     this.injectProjectBriefing = opts.injectProjectBriefing ?? true;
     this.injectMullionBundle = opts.injectMullionBundle ?? true;
     this.mcpConfirm = opts.mcpConfirm ?? false;
+    this.mcpServers = opts.mcpServers;
     this.skipPermissions = opts.skipPermissions ?? false;
     this.initialPrompt = opts.initialPrompt;
     this.seedPrompt = opts.seedPrompt;
@@ -1470,6 +1475,7 @@ export class SessionRuntime {
       injectProjectBriefing: this.injectProjectBriefing,
       injectMullionBundle: this.injectMullionBundle,
       mcpConfirm: this.mcpConfirm,
+      mcpServers: this.mcpServers,
       skipPermissions: this.skipPermissions,
       initialPrompt: this.initialPrompt,
       seedPrompt: this.seedPrompt,

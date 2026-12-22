@@ -314,6 +314,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultSmallModel: null,
     delegateModel: null,
   },
+  mcpServers: {},
   taskMaster: {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,

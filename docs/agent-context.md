@@ -685,6 +685,12 @@ own text default of ""):
   per-project toggle not being explicitly off), not on a separate on/off
   switch of its own.
 
+Separately from these four, the **extra MCP servers** a user configures once for
+Claude Code and Codex (`mcpServers`; see
+[`configuration.md`](configuration.md#extra-mcp-servers-for-claude-code-and-codex))
+are added next to the `mullion` server at launch. They are not agent context a
+session can change: the settings API at full scope is the only writer.
+
 See `docs/configuration.md` for every `@fastify/env`-validated setting —
 these four are DB-backed runtime Settings, not environment variables, so
 they don't appear in that table.

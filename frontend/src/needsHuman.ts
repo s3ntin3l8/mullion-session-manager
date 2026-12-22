@@ -107,7 +107,13 @@ export function needsHumanText(
   form: "full" | "short" = "full",
   /** The log-derived cause of a parked red check ("CI timed out in x, likely a flake"); replaces the generic text. */
   cause?: string | null,
+  /** The issue a `ci-unfixable` park waits on (`tasks.ciBlockerIssue`): the card says so instead of the check. */
+  blockerIssue?: number | null,
 ): string {
+  if (form === "short" && reason === "ci-unfixable" && blockerIssue) {
+    const summary = ciHoldNoteSummary(note);
+    return `Waiting for #${blockerIssue}${summary ? ` (${summary})` : ""}`;
+  }
   if (cause && isCiHoldReason(reason) && reason !== "code-scanning-alerts") {
     // The short form keeps the card to the cause; the full form (task detail) also
     // carries the whole note, so a worker's `ci-unfixable` reason and every failing

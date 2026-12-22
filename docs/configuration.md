@@ -141,6 +141,57 @@ Events that happen while the server is down are not replayed.
   session makes progress, receives human input, or exits. Stops after 3 consecutive
   automatic continues with no completed turn.
 
+### Extra MCP servers for Claude Code and Codex
+
+`mcpServers` in the settings blob (`PATCH /api/settings`; there is no Settings
+screen for it yet) names MCP servers to add to every **Claude Code** and
+**Codex** session, beside Mullion's own `mullion` server, so a server is
+configured once instead of once per CLI. opencode, agy and mcode ignore it.
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "command": "npx",
+      "args": ["-y", "some-mcp-server"],
+      "env": { "API_KEY": "${DOCS_API_KEY}" }
+    },
+    "search": {
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer ${SEARCH_TOKEN}" }
+    },
+    "paused": { "enabled": false, "command": "npx", "args": ["-y", "other"] }
+  }
+}
+```
+
+- An entry is either `{command, args?, env?}` (a local process) or
+  `{url, headers?}` (streamable HTTP, `http`/`https` only), each with an
+  `enabled` flag (default `true`). A name is `[a-z0-9_-]`, 1-64 characters;
+  `mullion` is reserved. The map is replaced as a whole by a PATCH that carries
+  it (omit an entry to remove it), and a PATCH with an invalid entry is refused
+  with a 400 and changes nothing.
+- `${VAR}` in `env` and `headers` values is resolved from the environment of the
+  **host that launches the session**: the agent host, for a remote session, not
+  the primary. A server naming a variable that is not set there is skipped for
+  that session, with a `[mcp-servers]` warning in that host's log (it names the
+  variable, never a value). A resolved value is not scanned again.
+- Claude Code gets the servers in the session's `--mcp-config` file
+  (`<sessionsDir>/<id>.mcp.json`, mode 0600); Codex gets one
+  `-c mcp_servers.<name>.*` override per setting on its command line. Values are
+  data in both (a JSON string, a quoted TOML string inside one shell-quoted
+  argument), so spaces, quotes and `$(...)` in a value stay inside that value.
+  The one cost: Codex's resolved `env`/`headers` values are in its process
+  arguments, readable by other users of the host, so a secret
+  there is exposed to them, which Claude Code's 0600 file is not. Your own `~/.claude.json`,
+  `.mcp.json` and `~/.codex/config.toml` are never edited.
+- Codex servers are skipped, like Mullion's own, when the launch command is a
+  chain or pipe (`codex && …`).
+- Only the full-scope settings API changes this: no session-scoped token, hook
+  route or MCP tool can, so a session cannot add a server for later sessions.
+- A remote agent that predates the `mcpServers` launch option launches the
+  session without the extra servers, and the primary logs a warning.
+
 ### Setup recipe for new worktrees and clones
 
 A fresh worktree starts without `node_modules`, and a freshly cloned host has no
@@ -221,6 +272,7 @@ dependencies." The hint goes away once a recipe is set.
 | `DB_ENCRYPTION_KEY`              | _(empty)_                                                  | base64url 32-byte key; enables encryption-at-rest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `SESSIONS_DIR`                   | `./data/sessions`                                          | dir holding one dtach socket per terminal session; a path too long for a socket name is redirected to a short per-user fallback — see [the sessions dir fallback](#the-sessions-dir-fallback)                                                                                                                                                                                                                                                                                                                                                                                          |
 | `MULLION_SESSION_CPU_QUOTA`      | _(empty)_                                                  | optional cgroup v2 `CPUQuota` override applied to manual session scopes (e.g. `400%`); empty preserves 100% burst capacity on manual sessions, while background Task Master sessions are capped dynamically based on host cores                                                                                                                                                                                                                                                                                                                                                        |
+| `MULLION_SESSION_MEMORY_HIGH`    | _(empty)_                                                  | optional cgroup v2 `MemoryHigh` soft throttle limit applied to session scopes (e.g. `4G`, `8192M`, or `75%`); empty leaves session memory unconstrained                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `MULLION_SOCKET_PATH`            | _(empty)_                                                  | path for the control socket (the `mullion` CLI's transport); empty derives it from `SESSIONS_DIR` — see [`socket-api.md`](socket-api.md)                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `MULLION_SSH_AUTH_SOCK`          | _(empty)_                                                  | path to a unix socket implementing the SSH agent protocol (typically a manual `ssh -R` tunnel), injected as `SSH_AUTH_SOCK` into every session; empty falls through to an inherited ambient `SSH_AUTH_SOCK`, then to the SSH-agent bridge's own materialized socket (`<SESSIONS_DIR>/ssh-agent.sock`) — the bridge socket is materialized regardless of whether a laptop has ever paired, so an unpaired host still resolves to that path (the socket just refuses connections until one does) — see [`ssh-agent.md`](ssh-agent.md)'s Precedence section for the full three-tier order |
 | `SESSION_ENV_RECOVER_KEYS`       | `ANDROID_HOME,ANDROID_SDK_ROOT,ANDROID_NDK_HOME,JAVA_HOME` | comma-separated variable names recovered from the user's interactive shell into every session's env (never overriding the service env or a session's own `env`); empty disables                                                                                                                                                                                                                                                                                                                                                                                                        |

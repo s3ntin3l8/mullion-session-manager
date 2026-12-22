@@ -82,6 +82,7 @@ export type MergeRecordedPatch = ReturnType<typeof mergeRecordedSet<{ archivedAt
 export const CLEARED_NEEDS_HUMAN = {
   needsHumanReason: null,
   ciHoldNote: null,
+  ciBlockerIssue: null,
   ciFailureKind: null,
   ciFailureCause: null,
 } as const;

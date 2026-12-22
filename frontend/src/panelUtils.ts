@@ -979,6 +979,7 @@ export function openSessionPanel(
   session: Session,
   layout: LayoutContext,
   projects: { id: number; name: string | null }[],
+  position?: AddPanelPositionOptions,
 ): void {
   const projectName = projects.find((p) => p.id === session.projectId)?.name ?? undefined;
   openOrFocusPanel(
@@ -989,6 +990,7 @@ export function openSessionPanel(
       tabComponent: "terminal",
       title: initialPaneTitle(session, projectName),
       params: { sessionId: session.id },
+      position,
     },
     layout,
   );

@@ -29,7 +29,6 @@ export interface InstallJson {
     path?: string;
     state?: string;
     nodeSource?: string | null;
-    nodeSha256?: string | null;
     /** Why the wrapper is in the "fallback" state, when the installer knew. */
     reason?: string;
   };

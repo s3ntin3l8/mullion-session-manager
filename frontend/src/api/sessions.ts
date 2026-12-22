@@ -54,7 +54,19 @@ export interface QueuedPrompt {
   finishedAt?: number;
 }
 
+export interface HandoffSessionOptions {
+  command: string;
+  mode: "side" | "continue";
+  note?: string;
+}
+
 export const sessionsApi = {
+  handoffSession: (id: number, options: HandoffSessionOptions) =>
+    request<Session>(`/api/sessions/${id}/handoff`, {
+      method: "POST",
+      body: JSON.stringify(options),
+    }),
+
   // `status` (perf audit finding A6) lets a caller ask for only e.g. "active"
   // sessions instead of always getting the full list — prod's own
   // /api/sessions was 293 rows, 284 of them `killed` tombstones nothing ever

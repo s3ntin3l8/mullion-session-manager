@@ -1,4 +1,5 @@
 import type { TerminalPalette } from "./terminal-query-reply.js";
+import type { McpServerEntry } from "../shared/types.js";
 import { compareWorktreePaths } from "./worktree-paths.js";
 import type { GitIdentity } from "./git-env.js";
 import type { BrowserTarget } from "./browser-manager.js";
@@ -82,6 +83,7 @@ import {
   type WaitOutputOutcome,
   type WaitOutputRequest,
 } from "./session-prompt.js";
+import type { PromptInput } from "./session-prompt.js";
 import { deliverInterrupt, type InterruptOutcome } from "./session-interrupt.js";
 
 /**
@@ -212,6 +214,9 @@ export interface SpawnOpts {
   // See CreateSessionOptions.mcpConfirm (session-types.ts): primary-resolved,
   // forwarded verbatim.
   mcpConfirm?: boolean;
+  // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
+  // forwarded verbatim.
+  mcpServers?: Record<string, McpServerEntry>;
   // See CreateSessionOptions.taskId's own doc comment (pty-manager.ts) —
   // Task Master spawn sites set this to flag an unattended worker
   // session, which the opencode adapter uses to deny superpowers skills
@@ -342,7 +347,7 @@ export interface SessionBackend {
   // owns its PTY (`sessions.prompt` for a child on another host). Resolves a
   // refusal as a value, never a throw: an unreachable host or an agent too
   // old to have the route is `{ ok: false, status }` like any other refusal.
-  prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome>;
+  prompt(id: string, opts: PromptInput): Promise<PromptOutcome>;
   // `sessions.interrupt` against the session's own host: cancels its current
   // turn (services/session-interrupt.ts). A refusal is a value, like prompt's;
   // an agent too old to have the route is a 501. The implementations do NO
@@ -704,7 +709,7 @@ class LocalBackend implements SessionBackend {
     return this.app.pty.acknowledgeAttention(id);
   }
 
-  async prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome> {
+  async prompt(id: string, opts: PromptInput): Promise<PromptOutcome> {
     const delivery = await deliverPrompt(this.app, id, {
       ...opts,
       notRunning: "the session is not running",
@@ -1170,7 +1175,7 @@ export class RemoteBackend implements SessionBackend {
     return this.mutating("attention-ack", this.client.sessions.acknowledgeAttention(id));
   }
 
-  async prompt(id: string, opts: { text: string; submit: boolean }): Promise<PromptOutcome> {
+  async prompt(id: string, opts: PromptInput): Promise<PromptOutcome> {
     const gate = await gateOperation(this.app, this.hostId, "session-control");
     if (!gate.ok) {
       return { ok: false, status: gate.code === "unreachable" ? 503 : 501, error: gate.message };

@@ -50,6 +50,16 @@ describe("ensureInstallJson", () => {
     expect(JSON.parse(fs.readFileSync(file(), "utf8")).service).toBe("mullion-agent.service");
   });
 
+  it("records the stable node path the launcher exports, not the versioned execPath", async () => {
+    const stableNode = path.join(home, "node");
+    fs.writeFileSync(stableNode, "");
+    vi.stubEnv("MULLION_TOOL_NODE", stableNode);
+    await ensureInstallJson({ home, role: "agent", log, platform: "darwin" });
+    const info = JSON.parse(fs.readFileSync(file(), "utf8"));
+    expect(info.node).toBe(stableNode);
+    expect(info.hostCli[0]).toBe(stableNode);
+  });
+
   it("uses the launchd label on darwin and the primary unit for a primary", async () => {
     await ensureInstallJson({ home, role: "agent", log, platform: "darwin" });
     expect(JSON.parse(fs.readFileSync(file(), "utf8")).service).toBe("com.mullion.agent");

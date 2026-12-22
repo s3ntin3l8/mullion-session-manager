@@ -87,6 +87,16 @@ export interface HeadDivergenceInfo {
   canAdopt: boolean;
 }
 
+/**
+ * One extra MCP server offered to every Claude Code and Codex session beside
+ * Mullion's own (`AppSettings.mcpServers`): a local process (`command`) or a
+ * remote one (`url`). `${VAR}` in `env` and `headers` values is resolved on
+ * the host that launches the session (src/shared/mcp-servers.ts).
+ */
+export type McpServerEntry =
+  | { enabled: boolean; command: string; args?: string[]; env?: Record<string, string> }
+  | { enabled: boolean; url: string; headers?: Record<string, string> };
+
 export interface AppSettings {
   theme: Theme;
   terminal: {
@@ -755,6 +765,9 @@ export interface AppSettings {
     reviewerModel: string | null;
     delegateModel: string | null;
   };
+  // Extra MCP servers for Claude Code and Codex sessions, by name (`[a-z0-9_-]`,
+  // `mullion` reserved). The whole map is replaced by a PATCH that carries it.
+  mcpServers: Record<string, McpServerEntry>;
   taskMaster: {
     autoClaimPaused: boolean;
     autoAdoptRebasedRemote: boolean;

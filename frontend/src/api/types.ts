@@ -43,6 +43,7 @@ import type {
   ReviewSummary,
   ReviewSummaryEntry,
   ResourceSeverity,
+  SessionMemoryUsage,
   SpaceEntry,
   HermesModelProvider,
   SubagentInfo,
@@ -114,6 +115,7 @@ export interface SystemStats {
     freeBytes: number;
     availableBytes?: number;
     severity?: ResourceSeverity;
+    topSessions?: SessionMemoryUsage[];
   };
   filesystems: Array<{
     labels: string[];
@@ -1608,6 +1610,8 @@ export interface Task {
   // The failing check names (and, for "ci-unfixable", the worker's sanitised
   // reason) behind the four CI-hold reasons above. Null otherwise.
   ciHoldNote: string | null;
+  // The open issue a "ci-unfixable" park waits on; the task resumes when it closes.
+  ciBlockerIssue: number | null;
   // The red check's log said timeout or infrastructure (`ciFailureCause` is the
   // card sentence); null for a real failure. `ciRerun` is the Re-run failed jobs
   // action: offered, or already requested for this head. Null otherwise.

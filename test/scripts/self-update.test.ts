@@ -238,19 +238,15 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       );
     }
 
-    // A signed wrapper bundle as macos-app-wrapper.sh lays it out, recording
-    // the given SHA-256 as the hash of the node it was built from. The
+    // A signed launcher bundle as macos-app-wrapper.sh installs it. The
     // signature is the codesign shim's: the executable's hash.
-    function stubWrapper(recordedSha: string): string {
+    function stubWrapper(): string {
       const app = path.join(mullionHome, "Mullion Server.app");
       fs.mkdirSync(path.join(app, "Contents", "MacOS"), { recursive: true });
-      const exe = path.join(app, "Contents", "MacOS", "mullion-node");
+      const exe = path.join(app, "Contents", "MacOS", "mullion-server");
       fs.writeFileSync(exe, "#!/bin/sh\n");
       fs.chmodSync(exe, 0o755);
-      fs.writeFileSync(
-        path.join(app, "Contents", "Info.plist"),
-        `<plist version="1.0">\n<dict>\n  <key>MullionNodeSource</key>\n  <dict>\n    <key>path</key>\n    <string>${path.join(binDir, "node")}</string>\n    <key>sha256</key>\n    <string>${recordedSha}</string>\n  </dict>\n</dict>\n</plist>\n`,
-      );
+      fs.writeFileSync(path.join(app, "Contents", "Info.plist"), "<plist/>\n");
       fs.mkdirSync(path.join(app, "Contents", "_CodeSignature"));
       fs.writeFileSync(
         path.join(app, "Contents", "_CodeSignature", "CodeResources"),
@@ -288,7 +284,7 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
 
     it("fails early when the wrapper in use no longer verifies", async () => {
       darwinShims();
-      const exe = stubWrapper(sha256(path.join(binDir, "node")));
+      const exe = stubWrapper();
       fs.appendFileSync(exe, "tampered\n");
       const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
 
@@ -308,36 +304,31 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
     });
 
-    it("fails early with the refresh/re-grant message when the wrapper's node is stale", async () => {
+    it("goes ahead when the wrapper verifies, whatever node it was installed under and even when its launcher is outdated", async () => {
       darwinShims();
-      // Any hash but the current node's: the copy predates a node upgrade.
-      const stale = sha256(path.join(binDir, "node")).replace(/^./, (c) => (c === "0" ? "1" : "0"));
-      const exe = stubWrapper(stale);
-      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
-
-      await expect(
-        runScript({
-          version: "9.9.9",
-          assetUrl: `file://${tarballPath}`,
-          checksumUrl: `file://${checksumPath}`,
-          unitName: "com.mullion.primary",
-          nodeExecPath: exe,
-        }),
-      ).rejects.toThrow();
-
-      const status = readStatus();
-      expect(status.phase).toBe("failed");
-      expect(status.error).toContain("node changed since the Mullion Server wrapper was built");
-      expect(status.error).toContain("scripts/macos-app-wrapper.sh build");
-      expect(status.error).toContain("grant Full Disk Access again");
-      // Before npm ci, and before anything was even downloaded or extracted.
-      expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
-      expect(fs.existsSync(path.join(mullionHome, "releases", "9.9.9"))).toBe(false);
-    });
-
-    it("goes ahead when the wrapper was built from the node on PATH", async () => {
-      darwinShims();
-      const exe = stubWrapper(sha256(path.join(binDir, "node")));
+      const exe = stubWrapper();
+      // The shim's cdhash for this bundle is not the one the repository's
+      // launcher.cdhash records, so `check` reports it stale; and a different
+      // node answers on PATH than whichever one was there at install time.
+      // Neither stops an update: the bundle does not contain node, and an
+      // update never rewrites the bundle.
+      const check = await execFileAsync(
+        "bash",
+        [
+          fileURLToPath(new URL("../../scripts/macos-app-wrapper.sh", import.meta.url)),
+          "check",
+          "--json",
+          "--home",
+          mullionHome,
+        ],
+        { env: { PATH: pinnedPath(binDir), HOME: mullionHome } },
+      );
+      expect(JSON.parse(check.stdout)).toMatchObject({
+        exists: true,
+        signatureValid: true,
+        stale: true,
+      });
+      fs.appendFileSync(path.join(binDir, "node"), "\n");
       const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
 
       await runScript({
@@ -349,6 +340,7 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       }).catch(() => undefined);
 
       expect(readStatus().error ?? "").not.toContain("Mullion Server wrapper");
+      expect(readStatus().error ?? "").not.toContain("node changed");
       expect(fs.readFileSync(path.join(binDir, "npm.log"), "utf8")).toContain("ci");
     });
   });

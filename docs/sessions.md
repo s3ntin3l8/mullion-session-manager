@@ -281,9 +281,9 @@ does not lose it.
   automated terminal-protocol writes on the same channel (colour-query replies, theme
   pushes) do not hold a prompt back.
 - **Remote sessions.** Delivery reaches a session on another host, and that host
-  re-checks for a blocking dialog (permission, plan, question, review gate, ...) before typing and before Enter. The 10 s
-  typing quiet period is only observed for a session on the primary (the stamp lives on
-  the host that owns the terminal).
+  applies the same 10 s typing quiet period using the last keystroke in its own
+  terminal. It also re-checks for a blocking dialog (permission, plan, question,
+  review gate, ...) before typing and before Enter.
 
 ### Automatic continue after a usage limit resets
 
@@ -352,6 +352,19 @@ a reboot (no stored boot id, an unreadable one, a non-Linux host) is a plain exi
 
 ## Side sessions and handoff
 
+Open **More actions** on a Claude Code or Codex session’s desktop tab, mobile
+session bar, or fold half header.
+
+- **Ask in side session…** starts a fresh session in the same CLI with recent
+  conversation context. Add an optional note to ask a question. The new pane
+  opens beside the source where the layout has room, or through the session
+  switcher on a phone.
+- **Continue in…** lets you choose an installed agent CLI on the source host.
+  Add an optional note to tell the new agent what to focus on.
+
+Both actions keep the source session running and report errors in the dialog,
+including when the source transcript is unavailable.
+
 `POST /api/sessions/:id/handoff` with `{ command, mode: "side" | "continue", note? }`
 starts a new session in the source session's project, host, and working directory
 while leaving the source running.
@@ -379,3 +392,27 @@ while leaving the source running.
   session shares its `cwd` without owning it (`worktreeBranch` stays `null`), so
   killing or cleaning up either session will not remove a worktree the other is
   using.
+
+## Out-of-memory containment
+
+On Linux, session scopes apply three safeguards so a single out-of-memory kill
+(for example a runaway test runner) does not tear down the whole session or the
+Mullion server:
+
+- **`OOMPolicy=continue` (systemd ≥ 253).** The systemd scope backend probes
+  the running user manager via `systemctl --user show --property=Version --value`
+  once per process and passes `-p OOMPolicy=continue` on systemd 253 or newer
+  (when `OOMPolicy=` was added to `systemd.scope`). On older versions or when
+  the version cannot be determined, the property is omitted so the launch never
+  fails.
+- **Raised `oom_score_adj`.** The server reads its own `/proc/self/oom_score_adj`
+  when building the launch plan and the dtach master wrapper writes
+  `min(1000, server + 200)` to its own `/proc/self/oom_score_adj` before
+  `exec`ing the login shell (inherited by the shell and all child processes).
+  This prefers killing session processes before the Mullion server, and is a
+  silent no-op where `/proc/self/oom_score_adj` is missing or read-only.
+- **Optional `MemoryHigh`.** Setting `MULLION_SESSION_MEMORY_HIGH` (e.g. `4G`,
+  `8192M`, or `75%`) adds `-p MemoryHigh=<value>` to session scopes. It is unset
+  by default; see [`configuration.md`](configuration.md).
+
+Device scopes and the macOS/Windows backends are unaffected.

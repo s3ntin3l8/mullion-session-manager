@@ -3,9 +3,7 @@
 // terminal-channel writes that pass `isGenuineUserInput` (keystrokes, pastes, and raw bytes
 // from `sessions.input`), never by an agent's own prompt or by the automated terminal-protocol
 // replies (OSC colour answers, theme pushes) that share the same channel.
-//
-// Local sessions only: a session on another host keeps that stamp on its host, which the
-// primary does not read.
+// The check runs on the host that owns the terminal.
 import type { FastifyInstance } from "fastify";
 
 /** How long after the last keystroke a human is still taken to be typing. */

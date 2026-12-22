@@ -29,6 +29,7 @@ import {
   syncClosedIssueToLocal,
   syncUnlabeledIssueToLocal,
 } from "../services/task-github-sync.js";
+import { resumeCiBlockedTasks } from "../services/task-ci-blocker.js";
 import { refreshTaskBlockers } from "../services/task-dependencies.js";
 import { dispatchQueuedTasks } from "../services/task-dispatch.js";
 
@@ -596,6 +597,13 @@ export async function webhookRoutes(app: FastifyInstance) {
             break;
           }
         }
+      }
+
+      // A task parked `ci-unfixable` on this issue resumes now rather than at the
+      // next poll. Its own query, not the `blocking > 0` one below: the best-effort
+      // `blocked_by` link may never have been added. Not awaited, never throws.
+      if (taskMasterEnabled && event === "issues" && action === "closed" && payload.issue?.number) {
+        void resumeCiBlockedTasks(app, { closed: { owner, repo, number: payload.issue.number } });
       }
 
       // #667 — blocker-close push: run ONCE per delivery, not per matched

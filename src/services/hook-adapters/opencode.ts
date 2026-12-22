@@ -1,3 +1,4 @@
+import { toolNodePath } from "../agent-exe.js";
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -216,7 +217,7 @@ export function buildOpenCodeMcpConfig(
   hookSocketPath: string,
   hookToken: string,
   controlSocketPath: string,
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
   browserEnabled = false,
   mcpConfirm = false,
 ) {
@@ -392,7 +393,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     ctx.hookSocketPath,
     ctx.hookToken,
     ctx.controlSocketPath,
-    process.execPath,
+    toolNodePath(),
     ctx.browserEnabled,
     mcpConfirmOn(ctx),
   );

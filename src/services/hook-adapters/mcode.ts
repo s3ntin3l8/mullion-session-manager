@@ -70,6 +70,7 @@
  * `"PermissionRequest"?{decision:"allow"` branch.
  */
 
+import { toolNodePath } from "../agent-exe.js";
 import {
   mkdirSync,
   readFileSync,
@@ -547,7 +548,7 @@ export function buildMcodePermissionPluginManifest(): string {
 export function buildMcodeHookHandoff(
   ctx: HookAdapterContext,
   forwarderPath: string,
-  nodePath: string = process.execPath,
+  nodePath: string = toolNodePath(),
 ): string {
   return JSON.stringify(
     {
@@ -695,7 +696,7 @@ function writeFileAtomic(targetPath: string, contents: string, mode: number): vo
  */
 export function buildMcodeMcpConfig(
   mcpServerPath: string = resolveMcpServerPath(),
-  execPath: string = process.execPath,
+  execPath: string = toolNodePath(),
 ): string {
   return JSON.stringify(
     {

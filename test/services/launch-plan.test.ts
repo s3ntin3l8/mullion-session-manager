@@ -22,11 +22,12 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
 import { baseSession } from "./launch-plan-fixture.js";
-import { setHostCpuQuota } from "../../src/services/host-resources.js";
+import { setHostCpuQuota, setHostMemoryHigh } from "../../src/services/host-resources.js";
 
 const callOrder: string[] = [];
 
@@ -71,7 +72,12 @@ vi.mock("../../src/services/hook-adapters/index.js", () => ({
   resolveForwarderPath: () => mockResolveForwarderPath(),
 }));
 
-const { buildLaunchPlan } = await import("../../src/services/launch-plan.js");
+const {
+  buildLaunchPlan,
+  buildDtachWrapperScript,
+  computeSessionOomScoreAdj,
+  readServerOomScoreAdj,
+} = await import("../../src/services/launch-plan.js");
 const { SERVER_ENV_KEYS } = await import("../../src/services/session-env.js");
 const { setSessionGithubAuth, clearSessionGithubAuthForTests } =
   await import("../../src/services/session-github-token.js");
@@ -105,6 +111,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const key of Object.keys(process.env)) {
     if (!(key in ORIGINAL_ENV)) delete process.env[key];
   }
@@ -207,8 +214,18 @@ describe("buildLaunchPlan — the MULLION_* injections", () => {
   });
 
   it("injects MULLION_FORWARDER_NODE from process.execPath", () => {
+    vi.stubEnv("MULLION_TOOL_NODE", "");
     const plan = buildLaunchPlan(baseSession({}));
     expect(plan.env.MULLION_FORWARDER_NODE).toBe(process.execPath);
+  });
+
+  it("MULLION_FORWARDER_NODE follows MULLION_TOOL_NODE (the macOS launcher's stable node path)", () => {
+    // Any existing file will do: process.execPath is one, and differs from the
+    // value it would otherwise get only because we point at another file.
+    const stable = fileURLToPath(import.meta.url);
+    vi.stubEnv("MULLION_TOOL_NODE", stable);
+    const plan = buildLaunchPlan(baseSession({}));
+    expect(plan.env.MULLION_FORWARDER_NODE).toBe(stable);
   });
 
   // Issue #1979 — the forwarder's off-convention `git worktree add` nudge
@@ -913,6 +930,97 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       }
     }
   });
+
+  it("leaves memoryHigh unset by default and applies it to session scopes when configured", () => {
+    expect(
+      buildLaunchPlan(baseSession({ taskId: undefined })).constraints?.memoryHigh,
+    ).toBeUndefined();
+    expect(buildLaunchPlan(baseSession({ taskId: 42 })).constraints?.memoryHigh).toBeUndefined();
+
+    setHostMemoryHigh("4G");
+    try {
+      expect(buildLaunchPlan(baseSession({ taskId: undefined })).constraints?.memoryHigh).toBe(
+        "4G",
+      );
+      expect(buildLaunchPlan(baseSession({ taskId: 42 })).constraints?.memoryHigh).toBe("4G");
+    } finally {
+      setHostMemoryHigh(undefined);
+    }
+  });
+
+  it("ignores invalid MemoryHigh formats and does not read from process.env", () => {
+    for (const invalid of ["0", "0G", "4", "4GB", "invalid", " 4G ", "-4G"]) {
+      setHostMemoryHigh(invalid);
+      try {
+        expect(buildLaunchPlan(baseSession()).constraints?.memoryHigh).toBeUndefined();
+      } finally {
+        setHostMemoryHigh(undefined);
+      }
+    }
+    const prior = process.env.MULLION_SESSION_MEMORY_HIGH;
+    process.env.MULLION_SESSION_MEMORY_HIGH = "4G";
+    try {
+      expect(buildLaunchPlan(baseSession()).constraints?.memoryHigh).toBeUndefined();
+    } finally {
+      if (prior === undefined) {
+        delete process.env.MULLION_SESSION_MEMORY_HIGH;
+      } else {
+        process.env.MULLION_SESSION_MEMORY_HIGH = prior;
+      }
+    }
+  });
+
+  it("computes session oom_score_adj as server + 200 capped at 1000", () => {
+    expect(computeSessionOomScoreAdj(0)).toBe(200);
+    expect(computeSessionOomScoreAdj(200)).toBe(400);
+    expect(computeSessionOomScoreAdj(900)).toBe(1000);
+    expect(computeSessionOomScoreAdj(1000)).toBeNull();
+    expect(computeSessionOomScoreAdj(-500)).toBe(-300);
+    expect(computeSessionOomScoreAdj(null)).toBeNull();
+  });
+
+  it("wraps dtach master script with a no-op-safe /proc/self/oom_score_adj write", () => {
+    expect(buildDtachWrapperScript(null)).not.toContain("oom_score_adj");
+    const script = buildDtachWrapperScript(400);
+    expect(script).toContain(
+      "if [ -w /proc/self/oom_score_adj ]; then echo 400 > /proc/self/oom_score_adj 2>/dev/null || true; fi;",
+    );
+    expect(script).toContain('exec "$@"');
+  });
+
+  it("parses /proc/self/oom_score_adj and falls back to null on non-Linux or errors", () => {
+    expect(readServerOomScoreAdj(() => "250\n", "linux")).toBe(250);
+    expect(readServerOomScoreAdj(() => "-500\n", "linux")).toBe(-500);
+    expect(readServerOomScoreAdj(() => "invalid\n", "linux")).toBeNull();
+    expect(
+      readServerOomScoreAdj(() => {
+        throw new Error("ENOENT");
+      }, "linux"),
+    ).toBeNull();
+    expect(readServerOomScoreAdj(() => "250\n", "darwin")).toBeNull();
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "wires the raised oom_score_adj into the dtach wrapper script in buildLaunchPlan().argv",
+    () => {
+      const expected = computeSessionOomScoreAdj(readServerOomScoreAdj());
+      const plan = buildLaunchPlan(baseSession());
+      expect(plan.argv.slice(0, 6)).toEqual([
+        "dtach",
+        "-n",
+        "/tmp/sessions/42.sock",
+        "/bin/sh",
+        "-c",
+        expect.any(String),
+      ]);
+      const script = plan.argv[5];
+      if (expected === null) {
+        expect(script).not.toContain("oom_score_adj");
+      } else {
+        expect(script).toContain(`echo ${expected} > /proc/self/oom_score_adj`);
+      }
+    },
+  );
 });
 
 describe("buildLaunchPlan — shell integration (real applyShellIntegrationEnv, zsh branch)", () => {

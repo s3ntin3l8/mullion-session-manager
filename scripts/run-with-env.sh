@@ -61,8 +61,9 @@ read_env_file "$MULLION_HOME/.env"
 
 # Where the server writes its own log. launchd's StandardOutPath/StandardErrorPath
 # files are only ever appended to — nothing rotates them, and one grew to
-# 835 MB. Because node is exec'd below (so launchd keeps tracking node itself),
-# there is no parent to rotate for it: the server rotates its own log instead
+# 835 MB. This script execs into the job's program below (node, or the "Mullion
+# Server.app" launcher, which does not handle logs), so nothing in front of the
+# server can rotate for it: the server rotates its own log instead
 # (src/services/log-destination.ts, scripts/rotating-log.mjs: 10 MiB, one
 # `.1` generation). It must be a DIFFERENT file from the launchd ones: a
 # rename would leave launchd's open descriptor writing into the `.1` file.
@@ -275,7 +276,7 @@ forget_rebuild_marker() {
 
 # Canonical path, following symlinks. macOS has no `readlink -f`. Used to
 # check that the `node` npm will invoke is `$MULLION_NODE_BIN` even when that
-# binary is named `mullion-node` and the PATH entry is a symlink to it.
+# binary is named `mullion-server` and the PATH entry is a symlink to it.
 # Sixteen hops is a cap, not an unfinished loop: a cycle or a longer chain
 # returns 1 so the caller skips the rebuild instead of guessing which node
 # it reached. A chain that long still execs — the kernel follows it — so
@@ -337,11 +338,12 @@ rebuild_native_modules() {
   # npm's shebang is `#!/usr/bin/env node`, and node-gyp's scripts are too, so
   # the node that compiles is whatever `node` is first on PATH — not
   # `$MULLION_NODE_BIN` unless that file is itself named `node`. The default
-  # install's binary is `Mullion Server.app/Contents/MacOS/mullion-node`
-  # (install.sh); that directory has no `node` and no `npm`, and prepending it
-  # leaves the rebuild on the Homebrew node while the marker recorded the
-  # bundle copy's ABI. A directory containing `node` as a symlink to
-  # `$MULLION_NODE_BIN` is what actually selects it. When `npm` sits beside
+  # install's binary is `Mullion Server.app/Contents/MacOS/mullion-server`
+  # (install.sh), the launcher that starts $MULLION_REAL_NODE; that directory
+  # has no `node` and no `npm`, and prepending it leaves the rebuild on
+  # whichever node is first on PATH. A directory containing `node` as a
+  # symlink to `$MULLION_NODE_BIN` is what actually selects the launcher, and
+  # through it the node the server runs. When `npm` sits beside
   # that binary (the non-wrapper install), it is linked in too, so an npm
   # earlier on PATH is not the one that builds. The prefix is removed before
   # the server starts, and the directory with it.
@@ -394,8 +396,10 @@ if ! preflight_native_modules; then
   fi
 fi
 
-# `exec` replaces this shell with node, so launchd's job is node's process
-# (and launchd tracks it as such). The relative `dist/server.js` resolves
+# `exec` replaces this shell, so launchd's job is the program named here (and
+# launchd tracks it as such): node itself, or in the default macOS wrapper
+# install the "Mullion Server.app" launcher, which runs node as its child,
+# forwards signals to it and exits with its status. The relative `dist/server.js` resolves
 # against the job's WorkingDirectory — the versioned-release layout's
 # `current` symlink — exactly as the systemd unit's relative ExecStart
 # resolves against its own WorkingDirectory.

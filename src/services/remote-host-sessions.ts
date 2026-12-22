@@ -3,6 +3,7 @@ import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js"
 import type { SessionGithubAuth } from "./session-github-token.js";
 import { DEFAULT_GENERATION_TIMEOUT_MS, type GenerationTurnResult } from "./scaffold-turn.js";
 import type { SessionInfo } from "./pty-manager.js";
+import type { PromptInput } from "./session-prompt.js";
 import type { PromoteDecision } from "../shared/promote-decision.js";
 import type { WorktreeResult } from "./git-worktree.js";
 import { DEFAULT_SETUP_TIMEOUT_MS, type SetupRunResult } from "./setup-recipe-shared.js";
@@ -447,10 +448,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * 422 carrying `{status, error}` — a 4xx, because `request()` discards the
      * body of a 5xx — and a 404 means an agent build predating the route.
      */
-    prompt(
-      id: string,
-      body: { text: string; submit: boolean },
-    ): Promise<{ outputOffset: number; afterSeq?: number }> {
+    prompt(id: string, body: PromptInput): Promise<{ outputOffset: number; afterSeq?: number }> {
       return request(
         `/internal/sessions/${encodeURIComponent(id)}/prompt`,
         {

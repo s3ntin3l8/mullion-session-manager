@@ -1,0 +1,4 @@
+# The launcher bundle is shipped byte for byte: its signature seals every file,
+# so no line-ending or filter conversion may touch any of them.
+deploy/macos/Mullion[[:space:]]Server.app/** binary
+deploy/macos/launcher.cdhash -text

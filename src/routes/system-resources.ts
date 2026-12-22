@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { OrphanRemovalSnapshot } from "../shared/types.js";
+import type { OrphanRemovalSnapshot, SessionMemoryUsage } from "../shared/types.js";
 import os from "node:os";
 import path from "node:path";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
@@ -47,6 +47,7 @@ import { findMergedPullRequestByHead } from "../services/github-write.js";
 import {
   getLocalProject,
   listActiveLocalSessionEnvs,
+  listActiveLocalSessionLabels,
   listLocalProjects,
 } from "../services/session-host.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
@@ -71,6 +72,7 @@ import {
 } from "../services/disk-cleanup-job.js";
 
 const STATS_CACHE_MS = 10_000;
+const SESSION_MEMORY_LIMIT = 5;
 // `docker system df -v` is quick enough to keep fresh.
 const DOCKER_INSPECT_CACHE_MS = 30_000;
 // The temp, cache, opencode, worktree and space measurements walk the disk
@@ -113,6 +115,18 @@ function monitoredPaths(app: FastifyInstance): MonitoredPath[] {
     { label: "Working directory", path: process.cwd() },
     ...roots.map((root) => ({ label: `Projects: ${root}`, path: path.resolve(root) })),
   ];
+}
+
+async function topSessionMemory(app: FastifyInstance): Promise<SessionMemoryUsage[]> {
+  const rows = listActiveLocalSessionLabels(app);
+  const usage = await app.pty.sampleSessionMemory(rows.map((row) => String(row.id)));
+  return rows
+    .flatMap(({ id, name, projectName }) => {
+      const bytes = usage.get(String(id));
+      return bytes === undefined ? [] : [{ id, name: name ?? `Session ${id}`, projectName, bytes }];
+    })
+    .sort((a, b) => b.bytes - a.bytes || a.id - b.id)
+    .slice(0, SESSION_MEMORY_LIMIT);
 }
 
 // A session started with its own CLAUDE_CONFIG_DIR registers there, not under
@@ -195,17 +209,35 @@ export async function systemResourcesRoute(app: FastifyInstance) {
 
   let cached: { expiresAt: number; value: Awaited<ReturnType<typeof sampleSystemStats>> } | null =
     null;
+  let memoryInFlight: Promise<SessionMemoryUsage[]> | undefined;
 
-  app.get<{ Querystring: { refresh?: string } }>(
+  app.get<{ Querystring: { refresh?: string; sessionMemory?: string } }>(
     "/api/system-stats",
-    REFRESH_QUERY,
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          properties: { refresh: { type: "string" }, sessionMemory: { type: "string" } },
+        },
+      },
+    },
     async (request) => {
-      if (!refreshRequested(request.query) && cached && cached.expiresAt > Date.now()) {
-        return cached.value;
+      if (refreshRequested(request.query) || !cached || cached.expiresAt <= Date.now()) {
+        const value = await sampleSystemStats(monitoredPaths(app));
+        cached = { expiresAt: Date.now() + STATS_CACHE_MS, value };
       }
-      const value = await sampleSystemStats(monitoredPaths(app));
-      cached = { expiresAt: Date.now() + STATS_CACHE_MS, value };
-      return value;
+      const stats = cached.value;
+      if (request.query.sessionMemory !== "1" || stats.memory.severity === "normal") return stats;
+
+      memoryInFlight ??= topSessionMemory(app)
+        .catch((error: unknown) => {
+          app.log.debug({ err: error }, "could not sample session memory");
+          return [];
+        })
+        .finally(() => {
+          memoryInFlight = undefined;
+        });
+      return { ...stats, memory: { ...stats.memory, topSessions: await memoryInFlight } };
     },
   );
 

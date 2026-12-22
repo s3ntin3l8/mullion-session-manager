@@ -1,4 +1,5 @@
 import { paletteSchema } from "./terminal-palette.js";
+import type { McpServerEntry } from "../shared/types.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
 import type { BrowserTarget } from "../services/browser-manager.js";
 import type { SessionGithubAuth } from "../services/session-github-token.js";
@@ -211,6 +212,10 @@ export interface SpawnSessionBody {
   // See CreateSessionOptions.mcpConfirm (session-types.ts): primary-resolved,
   // an older agent strips it and the session never asks.
   mcpConfirm?: boolean;
+  // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
+  // `${VAR}` unresolved; validated again by the adapters. An older agent
+  // strips it and the session launches without the extra servers.
+  mcpServers?: Record<string, McpServerEntry>;
   // Set ONLY by Task Master spawn sites (task-claim.ts /
   // task-reconciler.ts / task-reseed.ts) to flag an unattended worker
   // session, which the opencode and codex adapters use to deny superpowers
@@ -331,6 +336,9 @@ export const spawnSessionSchema = {
       // Issue #1089 — see the interface's own doc comment above.
       injectMullionBundle: { type: "boolean" },
       mcpConfirm: { type: "boolean" },
+      // Shape and bounds are enforced by parseMcpServers (shared/mcp-servers.ts)
+      // where it is used; this only caps the size of what is accepted.
+      mcpServers: { type: "object", maxProperties: 32, additionalProperties: { type: "object" } },
       // Issue #1337 — opencode model overrides forwarded from spawn_child_session
       // MCP tool. When omitted and parentSessionId is set on the public POST
       // /api/sessions route, the parent session's model/smallModel are inherited.
@@ -433,10 +441,6 @@ export const projectsRootsSchema = {
 // this host, proxied by the primary. The text bound is a character count (the
 // primary has already enforced MAX_PROMPT_BYTES in bytes, which is never
 // smaller); the route re-checks the bytes itself.
-export interface PromptBody {
-  text: string;
-  submit: boolean;
-}
 export const promptSchema = {
   params: SESSION_ID_PARAMS_SCHEMA,
   body: {
@@ -446,6 +450,7 @@ export const promptSchema = {
     properties: {
       text: { type: "string", minLength: 1, maxLength: 32_768 },
       submit: { type: "boolean" },
+      holdForHumanTyping: { type: "boolean" },
     },
   },
 } as const;

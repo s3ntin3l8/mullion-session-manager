@@ -1218,6 +1218,7 @@ export class PtyManager {
         // omits it (a respawn, a dock/reconciler path) gets a session that
         // never asks — see CreateSessionOptions.mcpConfirm.
         mcpConfirm: opts.mcpConfirm ?? false,
+        mcpServers: opts.mcpServers,
         skipPermissions: opts.skipPermissions,
         initialPrompt: opts.initialPrompt,
         seedPrompt: opts.seedPrompt,
@@ -1818,6 +1819,10 @@ export class PtyManager {
    */
   async listSessionProcesses(id: string): Promise<CgroupProcess[]> {
     return this.scope.listProcesses(id);
+  }
+
+  async sampleSessionMemory(ids: string[]): Promise<Map<string, number>> {
+    return (await this.scope.sampleMemory?.(ids)) ?? new Map();
   }
 
   /**

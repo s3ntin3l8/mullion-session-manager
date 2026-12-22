@@ -47,6 +47,7 @@ import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "../shared/constants.js";
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
+import { parseMcpServers } from "../shared/mcp-servers.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -316,6 +317,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     confirmDestructiveMcpTools: true,
     gitIdentity: { name: "", email: "" },
   },
+  mcpServers: {},
   taskMaster: {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,
@@ -517,6 +519,9 @@ export function sanitizeExternalReadRoots(roots: unknown): string[] {
 export function sanitizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
+    // Entries that fail validation are dropped (the PATCH route refuses them
+    // up front, so this only cleans a hand-edited or older stored blob).
+    mcpServers: parseMcpServers(settings.mcpServers).servers,
     // Same explicit-membership-check shape as taskMaster.enabled/
     // skipPermissions below — deepMerge only proves these are *a* string/
     // number, not a value the frontend's layout-tier switch actually
@@ -995,9 +1000,25 @@ function withRawProviderMap(merged: AppSettings, raw: unknown): AppSettings {
   };
 }
 
+/**
+ * `mcpServers` is keyed by user-chosen server names, so `deepMerge` (which
+ * only carries keys the base already has) would drop every entry. Like
+ * `runway.providerMap`, a source carrying the map replaces it wholesale: a
+ * PATCH that changes one server sends the others with it, and omitting one is
+ * how it is removed. A source without the key leaves the merged value alone.
+ */
+function withRawMcpServers(merged: AppSettings, raw: unknown): AppSettings {
+  if (!isPlainObject(raw) || !Object.prototype.hasOwnProperty.call(raw, "mcpServers")) {
+    return merged;
+  }
+  return { ...merged, mcpServers: raw.mcpServers as AppSettings["mcpServers"] };
+}
+
 /** Deep-merges a possibly-partial/older stored blob over the current defaults. */
 export function mergeSettings(stored: unknown): AppSettings {
-  const merged = sanitizeSettings(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored));
+  const merged = sanitizeSettings(
+    withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored), stored),
+  );
   // Relay settings saved before `provider` existed were Hermes-only: keep
   // them working instead of silently switching the reviewer off.
   const legacy = (stored as { reviewRelay?: { provider?: unknown; apiUrl?: unknown } } | null)
@@ -1085,7 +1106,10 @@ export function applySettingsPatch(
   const patch = withoutAppliedSnapshot(rawPatch);
   const previous = getStoredSettings(app.db);
   const next: AppSettings = sanitizeSettings(
-    withRawProviderMap(deepMerge(previous, patch, DEFAULT_SETTINGS), patch),
+    withRawMcpServers(
+      withRawProviderMap(deepMerge(previous, patch, DEFAULT_SETTINGS), patch),
+      patch,
+    ),
   );
   // A patched conventions text is "applied" only when it is exactly what the
   // answers generate (the wizard's single PATCH); anything else is a hand edit.

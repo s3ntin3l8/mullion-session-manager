@@ -87,6 +87,12 @@ function warmUp(page) {
 // it afterwards, so nothing needs restoring and a stub behaves the same on both
 // sides of a check.
 const STUBBED_GETS = {
+  "session-handoff": {
+    "/api/agents": [
+      { id: "agent:claude", title: "claude", command: "claude", kind: "agent", available: true },
+      { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
+    ],
+  },
   // A host with no devices. The demo seeds three device rows
   // (scripts/demo/seed.mjs) that the other device scenes need; GET
   // /api/devices is the one request that fills the store's device list
@@ -355,6 +361,24 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
 }
 
 export async function beforeScene({ context, page, scene, cfg }) {
+  if (scene.name === "session-handoff") {
+    // Keep the scripted demo terminal and give its row a Claude Code launch command.
+    await context.route(
+      (url) => url.pathname === "/api/sessions",
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        try {
+          const response = await route.fetch();
+          const sessions = await response.json();
+          const source = sessions.find((session) => session.name === SUBAGENT_SESSION_NAME);
+          if (source) source.command = "claude";
+          return await route.fulfill({ response, json: sessions });
+        } catch {
+          return route.abort().catch(() => {});
+        }
+      },
+    );
+  }
   if (scene.name === "subagent-transcript") await stubSubagentTranscript(context);
   if (scene.name === "prompt-queue" || scene.name === "prompt-queue-phone") {
     await stubQueuedPrompts(context);
@@ -412,6 +436,11 @@ export async function beforeScene({ context, page, scene, cfg }) {
             freeBytes: 1.5 * GiB,
             availableBytes: 2.4 * GiB,
             severity: "warning",
+            topSessions: [
+              { id: 1, name: "Workspace build", projectName: "aurora-web", bytes: 6.8 * GiB },
+              { id: 2, name: "Integration tests", projectName: "orbit-api", bytes: 4.2 * GiB },
+              { id: 3, name: "Codex", projectName: "aurora-web", bytes: 1.6 * GiB },
+            ],
           };
         } else {
           stats.memory.severity = "normal";
@@ -511,6 +540,11 @@ function normalizeRunDependentText() {
 export async function settle({ page, scene, host }) {
   await warmUp(page);
   await projectsLoaded(page);
+  if (scene.name === "memory-alert") {
+    const summary = page.locator(".resource-alert-sessions details:not([open]) > summary");
+    // The merge base still needs a shot when it predates the expandable list.
+    if (await summary.count()) await summary.click();
+  }
   const api = (path) => page.request.get(new URL(path, page.url()).href).then((r) => r.json());
   const sessionRunning = (script) => async () =>
     (await api("/api/sessions")).find((s) => s.command?.endsWith(`/${script}.sh`));
