@@ -393,16 +393,30 @@ export async function beforeScene({ context, page, scene, cfg }) {
   // instead, which its page is the only one to see.
   if (scene.serial) await resetWorkspaces(context, demoUrl);
   else await ownWorkspace(context, demoUrl);
-  // The disk banner would sit over every shot, and it reads the host's real
-  // free space: a "Critical disk space" banner (which cannot be dismissed) came
-  // and went between two captures on a nearly full disk. The page is told every
-  // filesystem is fine; the numbers stay real.
+  // The disk and memory banners would sit over every shot, and they read the
+  // host's real free space and memory: a "Critical disk space" or "Low memory"
+  // banner came and went between captures. The page is told every filesystem
+  // and memory are fine (except the memory-alert scene, which gets a fixed
+  // warning); disk numbers stay real.
   await context.route(
     (url) => url.pathname === "/api/system-stats",
     async (route) => {
       const response = await route.fetch();
       const stats = await response.json();
       for (const filesystem of stats.filesystems ?? []) filesystem.severity = "normal";
+      if (stats.memory) {
+        if (scene.name === "memory-alert") {
+          const GiB = 1024 ** 3;
+          stats.memory = {
+            totalBytes: 32 * GiB,
+            freeBytes: 1.5 * GiB,
+            availableBytes: 2.4 * GiB,
+            severity: "warning",
+          };
+        } else {
+          stats.memory.severity = "normal";
+        }
+      }
       return route.fulfill({ response, json: stats });
     },
   );

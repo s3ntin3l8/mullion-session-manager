@@ -109,7 +109,12 @@ export interface AuthStatus {
 export interface SystemStats {
   sampledAt: string;
   cpu: { logicalCores: number; loadAverage1m: number };
-  memory: { totalBytes: number; freeBytes: number };
+  memory: {
+    totalBytes: number;
+    freeBytes: number;
+    availableBytes?: number;
+    severity?: ResourceSeverity;
+  };
   filesystems: Array<{
     labels: string[];
     paths: string[];

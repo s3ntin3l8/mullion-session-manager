@@ -1476,6 +1476,21 @@
         }
       ],
       "settle": 500
+    },
+    {
+      "name": "memory-alert",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "waitFor": ".resource-alert.warning"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
     }
   ],
   "viewports": {
