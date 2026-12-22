@@ -87,7 +87,12 @@ export async function settingsRoute(app: FastifyInstance) {
       // refused outright: it replaces the whole map, so silently dropping an
       // entry would delete a server the caller meant to keep.
       if (Object.prototype.hasOwnProperty.call(request.body, "mcpServers")) {
-        const { errors } = parseMcpServers(request.body.mcpServers);
+        const raw = request.body.mcpServers;
+        // null/array/scalar would otherwise wipe the stored map unnoticed.
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+          return reply.badRequest("mcpServers must be an object");
+        }
+        const { errors } = parseMcpServers(raw);
         if (errors.length > 0) return reply.badRequest(`mcpServers: ${errors.join("; ")}`);
       }
       // Deep-merge + upsert + live-reconfigure — see applySettingsPatch's

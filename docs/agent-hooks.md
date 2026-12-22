@@ -417,7 +417,9 @@ a flag to the wrong part of it), Mullion:
    optional nudge. The config file carries only the session-scoped hook
    token, never the operator's own credential, so those tools stay
    session-scoped for an in-session agent (full-scope-only ops correctly
-   403).
+   403). User-configured extra MCP servers (`mcpServers` setting) sit beside
+   `mullion` in the same 0600 file with their `${VAR}` env/header values
+   already resolved, so those values are on disk there.
 
 As of this writing (issue #264 rescope — rewritten here since the previous
 revision described a conditionally-registered `PreToolUse`/`Bash` gate that
@@ -853,8 +855,9 @@ dialog analogous to `/hooks`'s gate. That last point is also why "Removing
 managed hooks" below has no Codex-MCP entry: `-c` persists nothing to
 `config.toml`, so there is nothing to grant and nothing to remove.
 
-**No secret value ever appears in this session's argv (Hermes review, PR
-#930).** An earlier revision of this feature put the hook token's actual
+**Mullion's own secret never appears in this session's argv (Hermes review, PR
+#930).** (User-configured extra servers are the exception: their resolved
+`env`/`headers` values are passed as `-c` flags and so are visible in argv.) An earlier revision of this feature put the hook token's actual
 value inline in an `env={...}` TOML table — that stayed readable in this
 session's own long-lived `/proc/<dtach|shell>/cmdline` for the whole
 session. The launch plan passes the first-attach wrapper and the login
@@ -867,7 +870,7 @@ name strings (`MULLION_HOOK_SOCKET`/`MULLION_HOOK_TOKEN`/
 `MULLION_SOCKET_PATH`) ever appear in the `-c` flags; the actual values are
 already present in Codex's own environment before it even starts (every
 session's env carries them unconditionally, `launch-plan.ts`), and never
-touch argv at all.
+touch argv at all. This covers the `mullion` entry only.
 
 **Upgrading from a pre-shim release (one-time cost):** Codex's `/hooks`
 trust is granted per hook-group command string — `trusted_hash` in

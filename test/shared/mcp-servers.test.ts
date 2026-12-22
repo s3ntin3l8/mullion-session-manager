@@ -99,6 +99,17 @@ describe("resolveMcpServers", () => {
     expect(warn.mock.calls[0][0]).toContain("${SECRET}");
   });
 
+  it("treats a name inherited from Object.prototype as unset", () => {
+    const warn = vi.fn();
+    const out = resolveMcpServers(
+      { a: { command: "x", env: { K: "${toString}" } } },
+      { B: "b" },
+      warn,
+    );
+    expect(out).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("does not re-scan a resolved value", () => {
     const out = resolveMcpServers(
       { a: { command: "x", env: { K: "${A}" } } },

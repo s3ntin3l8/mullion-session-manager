@@ -46,6 +46,7 @@ describe("settings.mcpServers", () => {
   it.each([
     ["a reserved name", { mullion: { command: "x" } }],
     ["an entry with neither command nor url", { s: { enabled: true } }],
+    ["null", null],
   ])("refuses %s with a 400 and changes nothing", async (_l, mcpServers) => {
     const app = await buildApp();
     await patch(app, { mcpServers: { keep: { command: "k" } } });

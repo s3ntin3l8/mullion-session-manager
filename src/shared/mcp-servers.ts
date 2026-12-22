@@ -162,7 +162,8 @@ function expandPairs(
     let unset: string | null = null;
     // One pass: a resolved value is never scanned again.
     const v = value.replace(VAR_RE, (_m, name: string) => {
-      const found = env[name];
+      // Own properties only: `${toString}` must not resolve to Object.prototype's.
+      const found = Object.hasOwn(env, name) ? env[name] : undefined;
       if (found === undefined) {
         unset ??= name;
         return "";
