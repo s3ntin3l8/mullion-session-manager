@@ -173,9 +173,12 @@ const cardByTitle = (title: string) =>
   screen.getByText(title, { selector: ".task-card-title" }).closest<HTMLElement>(".task-card")!;
 
 /** Drags the card titled `from` onto the card titled `to`. */
-function dragOnto(from: string, to: string, id: number) {
+async function dragOnto(from: string, to: string, id: number) {
   const dataTransfer = createDataTransfer({ "application/x-mullion-task": String(id) });
-  act(() => cardByTitle(from).dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+  await act(async () => {
+    cardByTitle(from).dispatchEvent(createDragEvent("dragstart", dataTransfer));
+    await new Promise((r) => setTimeout(r, 0));
+  });
   cardByTitle(to).dispatchEvent(createDragEvent("drop", dataTransfer));
 }
 
@@ -215,14 +218,14 @@ describe("Claimed folded into In progress", () => {
     );
   });
 
-  it("still reorders queued tasks among themselves, aimed at the Claimed status", () => {
+  it("still reorders queued tasks among themselves, aimed at the Claimed status", async () => {
     tasks = [
       makeTask({ id: 1, status: "in_progress", title: "running", boardOrder: 0 }),
       makeTask({ id: 2, status: "claimed", title: "queued-a", boardOrder: 0 }),
       makeTask({ id: 3, status: "claimed", title: "queued-b", boardOrder: 1 }),
     ];
     renderBoard();
-    dragOnto("queued-b", "queued-a", 3);
+    await dragOnto("queued-b", "queued-a", 3);
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
     expect(updateTask).toHaveBeenCalledTimes(2);
@@ -379,7 +382,7 @@ describe("blocked stacks", () => {
     expect(cardTitles(column("Ready"))).toHaveLength(3);
   });
 
-  it("dropping a card on the summary lands before the stack's first member", () => {
+  it("dropping a card on the summary lands before the stack's first member", async () => {
     tasks = [
       blocked(2, 7),
       blocked(3, 7),
@@ -388,7 +391,10 @@ describe("blocked stacks", () => {
     ];
     renderBoard();
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => cardByTitle("free").dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      cardByTitle("free").dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     within(column("Ready"))
       .getByRole("button", { name: /3 blocked by #7/ })
       .closest(".task-stack-head")!
@@ -401,7 +407,7 @@ describe("blocked stacks", () => {
 });
 
 describe("empty columns", () => {
-  it("shrink to a rail with the name and a zero count, and opens for a valid drag", () => {
+  it("shrink to a rail with the name and a zero count, and opens for a valid drag", async () => {
     tasks = [makeTask({ id: 1, status: "ready", title: "solo" })];
     renderBoard();
     const done = column("Done");
@@ -410,7 +416,10 @@ describe("empty columns", () => {
     expect(done.querySelector(".kanban-column-empty")).toBeNull();
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => cardByTitle("solo").dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      cardByTitle("solo").dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     // Backlog can take a ready card, so its rail opens into a drop target.
     expect(column("Backlog")).not.toHaveClass("kanban-column-rail");
     expect(column("Backlog").querySelector(".kanban-column-body")).not.toBeNull();
@@ -502,18 +511,18 @@ describe("group by", () => {
     expect(screen.queryAllByRole("region")).toHaveLength(0);
   });
 
-  it("refuses a drop into another lane: nothing is written", () => {
+  it("refuses a drop into another lane: nothing is written", async () => {
     grouped("epic");
     tasks = [
       makeTask({ id: 1, status: "ready", title: "in A", boardOrder: 0, ...epicA }),
       makeTask({ id: 2, status: "ready", title: "in B", boardOrder: 0, ...epicB }),
     ];
     renderBoard();
-    dragOnto("in A", "in B", 1);
+    await dragOnto("in A", "in B", 1);
     expect(updateTask).not.toHaveBeenCalled();
   });
 
-  it("reorders inside a lane exactly as inside a filtered column — boardOrder stays correct (#610)", () => {
+  it("reorders inside a lane exactly as inside a filtered column — boardOrder stays correct (#610)", async () => {
     grouped("epic");
     // A task from the other lane sits between the two lane-A cards in boardOrder.
     tasks = [
@@ -522,21 +531,21 @@ describe("group by", () => {
       makeTask({ id: 2, status: "ready", title: "second", boardOrder: 2, ...epicA }),
     ];
     renderBoard();
-    dragOnto("first", "second", 1);
+    await dragOnto("first", "second", 1);
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
     expect(updateTask).toHaveBeenCalledTimes(3);
   });
 
-  it("moves a card between Backlog and Ready inside its own lane", () => {
+  it("moves a card between Backlog and Ready inside its own lane", async () => {
     grouped("epic");
     tasks = [
       makeTask({ id: 1, status: "backlog", title: "in A", boardOrder: 0, ...epicA }),
       makeTask({ id: 2, status: "ready", title: "other A", boardOrder: 0, ...epicA }),
     ];
     renderBoard();
-    dragOnto("in A", "other A", 1);
+    await dragOnto("in A", "other A", 1);
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "ready" });
   });
 });

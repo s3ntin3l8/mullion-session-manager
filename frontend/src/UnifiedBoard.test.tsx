@@ -190,7 +190,7 @@ beforeEach(() => {
 });
 
 describe("UnifiedBoard task drag-and-drop", () => {
-  it("persists a same-column reorder via updateTask boardOrder, no status change", () => {
+  it("persists a same-column reorder via updateTask boardOrder, no status change", async () => {
     tasks = [
       makeTask({ id: 1, status: "ready", boardOrder: 0, title: "first" }),
       makeTask({ id: 2, status: "ready", boardOrder: 1, title: "second" }),
@@ -204,17 +204,67 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(cards).toHaveLength(2);
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 1 });
     expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 0 });
   });
 
+  // A browser cancels a native drag whose source is reflowed inside `dragstart`,
+  // and opening the empty Ready rail is exactly such a reflow. So the board must
+  // not react to the drag until the event has returned.
+  it("does not reflow the board inside dragstart, only once the drag has started", async () => {
+    tasks = [makeTask({ id: 1, status: "backlog", boardOrder: 0, title: "solo" })];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const readyColumn = () =>
+      screen.getByText("Ready", { selector: ".kanban-column-title" }).closest(".kanban-column")!;
+    const card = screen
+      .getByText("Backlog", { selector: ".kanban-column-title" })
+      .closest(".kanban-column")!
+      .querySelector(".task-card")!;
+    expect(readyColumn().querySelector(".kanban-column-body")).toBeNull();
+
+    const dataTransfer = createDataTransfer();
+    act(() => {
+      card.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+    });
+    expect(readyColumn().querySelector(".kanban-column-body")).toBeNull();
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(readyColumn().querySelector(".kanban-column-body")).not.toBeNull();
+  });
+
+  it("does not leave the board dragging when the drag ends before it was lifted", async () => {
+    tasks = [makeTask({ id: 1, status: "backlog", boardOrder: 0, title: "solo" })];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const card = screen
+      .getByText("Backlog", { selector: ".kanban-column-title" })
+      .closest(".kanban-column")!
+      .querySelector(".task-card")!;
+    const dataTransfer = createDataTransfer();
+    act(() => {
+      card.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      card.dispatchEvent(createDragEvent("dragend", dataTransfer));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const ready = screen
+      .getByText("Ready", { selector: ".kanban-column-title" })
+      .closest(".kanban-column")!;
+    expect(ready.querySelector(".kanban-column-body")).toBeNull();
+  });
+
   // Hermes review — a completed HTML5 drag-and-drop still fires a plain
   // click on the source element right after dragend. Without a guard, a
   // drag-reorder would also open the task's detail uninvited.
-  it("suppresses the click that follows a completed drag-reorder, so it doesn't also open the task", () => {
+  it("suppresses the click that follows a completed drag-reorder, so it doesn't also open the task", async () => {
     tasks = [
       makeTask({ id: 1, status: "ready", boardOrder: 0, title: "first" }),
       makeTask({ id: 2, status: "ready", boardOrder: 1, title: "second" }),
@@ -227,7 +277,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
     const cards = readyColumn.querySelectorAll(".task-card");
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
     cards[0].dispatchEvent(createDragEvent("dragend", dataTransfer));
 
@@ -236,7 +289,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(requestOpenTask).not.toHaveBeenCalled();
   });
 
-  it("persists a cross-column drag between backlog and ready with a status patch", () => {
+  it("persists a cross-column drag between backlog and ready with a status patch", async () => {
     tasks = [makeTask({ id: 1, status: "backlog", boardOrder: 0, title: "solo" })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
@@ -246,7 +299,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .querySelector(".task-card")!;
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => backlogCard.dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      backlogCard.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     // Ready is empty, so it was a narrow rail; it opens once a card that can land
     // there is being dragged, and only then has a body to drop on.
     const readyColumnBody = screen
@@ -258,7 +314,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "ready" });
   });
 
-  it("does not persist a drop into a non-drag-editable column (e.g. Done)", () => {
+  it("does not persist a drop into a non-drag-editable column (e.g. Done)", async () => {
     tasks = [makeTask({ id: 1, status: "ready", boardOrder: 0 })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
@@ -267,7 +323,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .closest(".kanban-column")!
       .querySelector(".task-card")!;
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => readyCard.dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      readyCard.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     // Done is empty and cannot take this card, so it stays a rail with no drop body.
     const doneColumn = screen
       .getByText("Done", { selector: ".kanban-column-title" })
@@ -278,7 +337,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(updateTask).not.toHaveBeenCalled();
   });
 
-  it("does not persist a drop FROM a non-drag-editable column into ready (source-side guard)", () => {
+  it("does not persist a drop FROM a non-drag-editable column into ready (source-side guard)", async () => {
     tasks = [makeTask({ id: 1, status: "done", boardOrder: 0 })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
@@ -288,7 +347,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .querySelector(".task-card")!;
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => doneCard.dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      doneCard.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
     // A done card cannot land in Ready, whose empty column therefore stays a rail.
     const readyColumn = screen
       .getByText("Ready", { selector: ".kanban-column-title" })
@@ -317,7 +379,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(updateTask).not.toHaveBeenCalled();
   });
 
-  it("only highlights a column as a drop target when the drag is actually valid there", () => {
+  it("only highlights a column as a drop target when the drag is actually valid there", async () => {
     tasks = [makeTask({ id: 1, status: "ready", boardOrder: 0 })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
@@ -326,7 +388,10 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .closest(".kanban-column")!
       .querySelector(".task-card")!;
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
-    act(() => readyCard.dispatchEvent(createDragEvent("dragstart", dataTransfer)));
+    await act(async () => {
+      readyCard.dispatchEvent(createDragEvent("dragstart", dataTransfer));
+      await new Promise((r) => setTimeout(r, 0));
+    });
 
     // Done cannot take the card: it stays a rail and never becomes a drop target.
     const doneColumn = screen

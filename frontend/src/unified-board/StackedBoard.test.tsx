@@ -348,7 +348,7 @@ describe("UnifiedBoard stacked layout", () => {
     expect(document.querySelector('[data-task-id="6"]')).toHaveClass("task-card-selected");
   });
 
-  it("reorders within a stacked section by drag and drop", () => {
+  it("reorders within a stacked section by drag and drop", async () => {
     tasks = [...tasks, makeTask({ id: 6, status: "ready", title: "Also next", boardOrder: 1 })];
     boardWidth = 378;
     renderBoard();
@@ -372,7 +372,14 @@ describe("UnifiedBoard stacked layout", () => {
     };
     const second = document.querySelector('[data-task-id="6"]')!;
     const first = document.querySelector('[data-task-id="2"]')!;
-    fire(second, "dragstart");
+    await act(async () => {
+      second.dispatchEvent(
+        Object.assign(new Event("dragstart", { bubbles: true, cancelable: true }), {
+          dataTransfer,
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 0));
+    });
     fire(first, "dragover");
     fire(first, "drop");
     expect(updateTask).toHaveBeenCalled();
