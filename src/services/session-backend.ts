@@ -1489,6 +1489,9 @@ export function resolveBackend(app: FastifyInstance, hostId: string): SessionBac
  * Issue #4009 — relays a worktree's state (HEAD + uncommitted non-ignored
  * changes) from `sourceHostId:sourceCwd` to a new Mullion-managed worktree
  * under `targetHostId:targetCwd`. Nothing is pushed to any git remote.
+ *
+ * Backend seam awaiting the cross-host session-move caller (issue #4010);
+ * no production route calls this yet.
  */
 export async function relayWorktreeState(
   app: FastifyInstance,

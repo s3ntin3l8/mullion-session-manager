@@ -47,7 +47,7 @@ const WORKTREES_EXCLUDE_PATTERN = `/${WORKTREES_DIR_NAME}/`;
 
 const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MAX_REF_COMPONENT_LENGTH = 200;
-const GIT_TIMEOUT_MS = 60_000;
+export const WORKTREE_GIT_COMMAND_TIMEOUT_MS = 60_000;
 
 const SNAPSHOT_IDENTITY = { name: "Mullion Snapshot", email: "mullion@localhost" };
 
@@ -55,7 +55,7 @@ function runGit(
   cwd: string,
   args: string[],
   extraEnv: NodeJS.ProcessEnv = {},
-  timeoutMs = GIT_TIMEOUT_MS,
+  timeoutMs = WORKTREE_GIT_COMMAND_TIMEOUT_MS,
 ): Promise<GitResult> {
   return runGitResult({ cwd, args, timeoutMs, extraEnv });
 }
@@ -131,7 +131,7 @@ export function bundleTooLargeError(
   limitBytes: number = MAX_WORKTREE_BUNDLE_BYTES,
 ): string {
   const formatMiB = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  return `Worktree bundle is ${formatMiB(sizeBytes)}, which exceeds the ${formatMiB(limitBytes)} limit; push the branch and try again.`;
+  return `Worktree bundle is ${formatMiB(sizeBytes)} (${sizeBytes} bytes), which exceeds the ${formatMiB(limitBytes)} (${limitBytes} bytes) limit; push the branch and try again.`;
 }
 
 export type ExportWorktreeStateReason =
@@ -524,6 +524,7 @@ export async function importWorktreeState(
   const tempSnapRef = `refs/mullion-import/${importId}-snapshot`;
   const tempRefsToClean: string[] = [];
   let createdWorktreePath: string | null = null;
+  let attemptedWorktreePath: string | null = null;
   let createdBranch: string | null = null;
   let succeeded = false;
 
@@ -690,6 +691,12 @@ export async function importWorktreeState(
       opts.branchName,
     );
 
+    // pickUniqueWorktreeTarget guarantees neither newBranch nor worktreePath
+    // exists yet. Record both before `git worktree add` because git creates
+    // the branch before failing on directory creation errors.
+    createdBranch = newBranch;
+    attemptedWorktreePath = worktreePath;
+
     const addRes = await runGit(projectRoot, [
       "worktree",
       "add",
@@ -707,7 +714,6 @@ export async function importWorktreeState(
       };
     }
     createdWorktreePath = worktreePath;
-    createdBranch = newBranch;
 
     if (snapshotRefToRestore !== null) {
       // Materialize the snapshot tree (including deletions and binary files)
@@ -741,6 +747,13 @@ export async function importWorktreeState(
     if (!succeeded) {
       if (createdWorktreePath !== null) {
         await runGit(projectRoot, ["worktree", "remove", "--force", createdWorktreePath]);
+        await runGit(projectRoot, ["worktree", "prune"]);
+      } else if (attemptedWorktreePath !== null) {
+        try {
+          rmSync(attemptedWorktreePath, { recursive: true, force: true });
+        } catch {
+          // Best-effort cleanup (e.g. ENOTDIR when .mullion-worktrees is a file).
+        }
         await runGit(projectRoot, ["worktree", "prune"]);
       }
       if (createdBranch !== null) {

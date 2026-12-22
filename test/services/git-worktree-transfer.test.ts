@@ -1,15 +1,23 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
+import { GIT_FETCH_TIMEOUT_MS } from "../../src/services/git-run.js";
 import {
   bundleTooLargeError,
   exportWorktreeState,
   importWorktreeState,
+  WORKTREE_GIT_COMMAND_TIMEOUT_MS,
 } from "../../src/services/git-worktree-transfer.js";
+import * as tunnel from "../../src/services/agent-channel-tunnel.js";
+import {
+  exportWorktreeStateOverChannel,
+  importWorktreeStateOverChannel,
+  WORKTREE_TRANSFER_TIMEOUT_MS,
+} from "../../src/services/remote-host-channel-transfers.js";
 import { MAX_UPLOAD_BYTES, MAX_WORKTREE_BUNDLE_BYTES } from "../../src/shared/constants.js";
 import { buildApp } from "../../src/app.js";
 import { relayWorktreeState } from "../../src/services/session-backend.js";
@@ -113,6 +121,9 @@ describe("git-worktree-transfer", () => {
     expect(msg).toContain("52.0 MiB");
     expect(msg).toContain("50.0 MiB");
     expect(msg).toMatch(/push the branch/i);
+    const boundaryMsg = bundleTooLargeError(MAX_WORKTREE_BUNDLE_BYTES + 1);
+    expect(boundaryMsg).toContain(`${MAX_WORKTREE_BUNDLE_BYTES + 1} bytes`);
+    expect(boundaryMsg).toContain(`${MAX_WORKTREE_BUNDLE_BYTES} bytes`);
   });
 
   it("exports and imports unpushed commit, modified/deleted/untracked/binary files, skips ignored files, and leaves source unchanged", async () => {
@@ -308,6 +319,35 @@ describe("git-worktree-transfer", () => {
     expect(listTempImportRefs(target)).toEqual([]);
   });
 
+  it("rolls back the created branch when git worktree add fails after branch creation", async () => {
+    const { source, target } = repos;
+    const exported = await exportWorktreeState(source);
+    expect(exported.ok).toBe(true);
+    if (!exported.ok) return;
+
+    // Place a regular file at .mullion-worktrees so `git worktree add -b`
+    // creates the branch first and then fails creating the worktree directory.
+    fs.writeFileSync(path.join(target, ".mullion-worktrees"), "not a directory\n");
+
+    const branchesBefore = listLocalBranches(target);
+    const worktreesBefore = listWorktreePaths(target);
+
+    const imported = await importWorktreeState({
+      cwd: target,
+      bundle: exported.bundle,
+      headSha: exported.headSha,
+      branch: exported.branch,
+      hasSnapshot: exported.hasSnapshot,
+      branchName: "mullion/should-rollback",
+    });
+    expect(imported.ok).toBe(false);
+    if (imported.ok) return;
+    expect(imported.reason).toBe("import-failed");
+    expect(listLocalBranches(target)).toEqual(branchesBefore);
+    expect(listWorktreePaths(target)).toEqual(worktreesBefore);
+    expect(listTempImportRefs(target)).toEqual([]);
+  });
+
   it("refuses bundles without a valid git bundle header", async () => {
     const { target } = repos;
     const imported = await importWorktreeState({
@@ -470,6 +510,18 @@ describe("internal worktree transfer routes via app.inject()", () => {
       });
       expect(outsideRes.statusCode).toBe(400);
 
+      // Repeated query params are rejected with 400 by the route schema.
+      const dupParamRes = await app.inject({
+        method: "POST",
+        url: `/internal/git-worktree/import?cwd=${encodeURIComponent(repos.target)}&headSha=${headSha}&hasSnapshot=0&branch=a&branch=b`,
+        headers: {
+          ...agentAuth(app),
+          "content-type": "application/octet-stream",
+        },
+        payload: Buffer.alloc(0),
+      });
+      expect(dupParamRes.statusCode).toBe(400);
+
       // Local-to-local relay helper works through SessionBackend.
       const relayed = await relayWorktreeState(app, "local", repos.source, "local", repos.target, {
         seed: "relay-helper",
@@ -478,5 +530,146 @@ describe("internal worktree transfer routes via app.inject()", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("worktree transfer over remote host channel", () => {
+  const transport = { kind: "channel", channel: {} as never } as const;
+  const validSha = "a".repeat(40);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sizes WORKTREE_TRANSFER_TIMEOUT_MS above agent-side fetch and command budgets", () => {
+    expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThan(
+      GIT_FETCH_TIMEOUT_MS + WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+    );
+  });
+
+  it("parses export success, decoded branch, 413/422 JSON refusals, and invalid head SHA", async () => {
+    const bundle = Buffer.from("# v2 git bundle\n");
+    const fetchSpy = vi.spyOn(tunnel, "channelFetch").mockResolvedValueOnce({
+      status: 200,
+      headers: {
+        "x-mullion-bundle-head": validSha,
+        "x-mullion-bundle-has-snapshot": "1",
+        "x-mullion-bundle-branch": encodeURIComponent("feature/x"),
+      },
+      body: bundle,
+    });
+
+    const okRes = await exportWorktreeStateOverChannel("mac-1", transport, "/repo");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ timeoutMs: WORKTREE_TRANSFER_TIMEOUT_MS }),
+    );
+    expect(okRes).toEqual({
+      ok: true,
+      bundle,
+      headSha: validSha,
+      branch: "feature/x",
+      hasSnapshot: true,
+      sizeBytes: bundle.length,
+    });
+
+    const tooLarge = {
+      ok: false,
+      reason: "too-large",
+      error: bundleTooLargeError(MAX_WORKTREE_BUNDLE_BYTES + 1),
+      sizeBytes: MAX_WORKTREE_BUNDLE_BYTES + 1,
+      limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+    };
+    fetchSpy.mockResolvedValueOnce({
+      status: 413,
+      headers: {},
+      body: Buffer.from(JSON.stringify(tooLarge)),
+    });
+    expect(await exportWorktreeStateOverChannel("mac-1", transport, "/repo")).toEqual(tooLarge);
+
+    const badHead = await (async () => {
+      fetchSpy.mockResolvedValueOnce({
+        status: 200,
+        headers: { "x-mullion-bundle-head": "not-a-sha" },
+        body: Buffer.alloc(0),
+      });
+      return exportWorktreeStateOverChannel("mac-1", transport, "/repo");
+    })();
+    expect(badHead.ok).toBe(false);
+    if (!badHead.ok) expect(badHead.reason).toBe("export-failed");
+  });
+
+  it("parses import success, refuses oversized bundles before send, and handles 413/500 responses", async () => {
+    const fetchSpy = vi.spyOn(tunnel, "channelFetch");
+
+    const preSend = await importWorktreeStateOverChannel("mac-1", transport, {
+      cwd: "/repo",
+      bundle: Buffer.alloc(MAX_WORKTREE_BUNDLE_BYTES + 1),
+      headSha: validSha,
+      hasSnapshot: false,
+    });
+    expect(preSend.ok).toBe(false);
+    if (!preSend.ok) expect(preSend.reason).toBe("too-large");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const successPayload = {
+      ok: true,
+      path: "/repo/.mullion-worktrees/main",
+      branch: "mullion/main",
+      headSha: validSha,
+    };
+    fetchSpy.mockResolvedValueOnce({
+      status: 200,
+      headers: {},
+      body: Buffer.from(JSON.stringify(successPayload)),
+    });
+    expect(
+      await importWorktreeStateOverChannel("mac-1", transport, {
+        cwd: "/repo",
+        bundle: Buffer.alloc(0),
+        headSha: validSha,
+        hasSnapshot: false,
+        branch: "main",
+      }),
+    ).toEqual(successPayload);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ timeoutMs: WORKTREE_TRANSFER_TIMEOUT_MS }),
+    );
+
+    const remoteTooLarge = {
+      ok: false,
+      reason: "too-large",
+      error: bundleTooLargeError(MAX_WORKTREE_BUNDLE_BYTES + 1),
+      sizeBytes: MAX_WORKTREE_BUNDLE_BYTES + 1,
+      limitBytes: MAX_WORKTREE_BUNDLE_BYTES,
+    };
+    fetchSpy.mockResolvedValueOnce({
+      status: 413,
+      headers: {},
+      body: Buffer.from(JSON.stringify(remoteTooLarge)),
+    });
+    expect(
+      await importWorktreeStateOverChannel("mac-1", transport, {
+        cwd: "/repo",
+        bundle: Buffer.alloc(0),
+        headSha: validSha,
+        hasSnapshot: false,
+      }),
+    ).toEqual(remoteTooLarge);
+
+    fetchSpy.mockResolvedValueOnce({
+      status: 500,
+      headers: {},
+      body: Buffer.from("boom"),
+    });
+    await expect(
+      importWorktreeStateOverChannel("mac-1", transport, {
+        cwd: "/repo",
+        bundle: Buffer.alloc(0),
+        headSha: validSha,
+        hasSnapshot: false,
+      }),
+    ).rejects.toThrow();
   });
 });

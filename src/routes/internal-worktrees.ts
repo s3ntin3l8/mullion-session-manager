@@ -774,7 +774,17 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
   // temporary index and object directory so the source checkout is unchanged.
   app.get<{ Querystring: { cwd?: string } }>(
     "/internal/git-worktree/export",
-    INTERNAL_RATE_LIMIT,
+    {
+      ...INTERNAL_RATE_LIMIT,
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            cwd: { type: "string" },
+          },
+        },
+      },
+    },
     async (request, reply) => {
       const { cwd } = request.query;
       if (!cwd) return reply.badRequest("cwd query param is required");
@@ -815,6 +825,19 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     {
       ...INTERNAL_RATE_LIMIT,
       bodyLimit: MAX_WORKTREE_BUNDLE_BYTES,
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            cwd: { type: "string" },
+            headSha: { type: "string" },
+            hasSnapshot: { type: "string" },
+            branch: { type: "string" },
+            seed: { type: "string" },
+            branchName: { type: "string" },
+          },
+        },
+      },
       errorHandler: (err, request, reply) => {
         const status = (err as { statusCode?: number }).statusCode;
         if (status === 413) {
