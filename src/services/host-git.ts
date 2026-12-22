@@ -19,6 +19,7 @@ import { listBranches, resolveDefaultBaseRefWithFetch, resolveCommitSha } from "
 import type { GitBranchInfo } from "../shared/types.js";
 import { pushBranch } from "./git-push.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
+import { rebaseRemoteBranch, type RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
 import {
   adoptRemoteHead,
@@ -333,6 +334,23 @@ export async function pushHostBranch(
   return viaGit(app, hostId, (client) =>
     client.git.pushBranch(cwd, branch, token, ...(compared ? [compared] : [])),
   );
+}
+
+/**
+ * Rebases `origin/<branch>` onto `origin/<onto>` inside a temporary detached
+ * worktree on `hostId` without touching any existing checkout of `<branch>`.
+ */
+export async function rebaseRemoteHostBranch(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+  onto: string,
+): Promise<HostGitResult<RebaseRemoteBranchResult>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await rebaseRemoteBranch(cwd, branch, onto) };
+  }
+  return viaGit(app, hostId, (client) => client.git.rebaseRemote(cwd, branch, onto));
 }
 
 /**

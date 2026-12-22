@@ -35,6 +35,8 @@ export const reconcilerMocks = {
   mockReseedTaskIfSessionExited: vi.fn(),
   mockResolveHostGitStatus: vi.fn(),
   mockCommitHostWipChanges: vi.fn(),
+  mockPushHostBranch: vi.fn(),
+  mockRebaseRemoteHostBranch: vi.fn(),
   mockResolveRepoRef: vi.fn(),
   mockResolveGitHubToken: vi.fn(),
   mockResolveReviewerToken: vi.fn(),
@@ -134,6 +136,8 @@ const passThroughImpls: {
   promoteTaskToPR?: (...args: unknown[]) => unknown;
   reseedTaskIfSessionExited?: (...args: unknown[]) => unknown;
   resolveRepoRef?: (...args: unknown[]) => unknown;
+  pushHostBranch?: (...args: unknown[]) => unknown;
+  rebaseRemoteHostBranch?: (...args: unknown[]) => unknown;
   resolveGitHubToken?: (...args: unknown[]) => unknown;
   getPullRequestByNumber?: (...args: unknown[]) => unknown;
   fetchRunsForHead?: (...args: unknown[]) => unknown;
@@ -151,6 +155,14 @@ export function restorePassThroughMocks(): void {
   }
   if (passThroughImpls.resolveRepoRef) {
     reconcilerMocks.mockResolveRepoRef.mockImplementation(passThroughImpls.resolveRepoRef);
+  }
+  if (passThroughImpls.pushHostBranch) {
+    reconcilerMocks.mockPushHostBranch.mockImplementation(passThroughImpls.pushHostBranch);
+  }
+  if (passThroughImpls.rebaseRemoteHostBranch) {
+    reconcilerMocks.mockRebaseRemoteHostBranch.mockImplementation(
+      passThroughImpls.rebaseRemoteHostBranch,
+    );
   }
   if (passThroughImpls.resolveGitHubToken) {
     reconcilerMocks.mockResolveGitHubToken.mockImplementation(passThroughImpls.resolveGitHubToken);
@@ -206,11 +218,21 @@ export async function mockHostGitFactory(importOriginal: ImportOriginal) {
   const actual = await importOriginal();
   passThroughImpls.resolveRepoRef = actual.resolveRepoRef as (...args: unknown[]) => unknown;
   reconcilerMocks.mockResolveRepoRef.mockImplementation(passThroughImpls.resolveRepoRef);
+  passThroughImpls.pushHostBranch = actual.pushHostBranch as (...args: unknown[]) => unknown;
+  reconcilerMocks.mockPushHostBranch.mockImplementation(passThroughImpls.pushHostBranch);
+  passThroughImpls.rebaseRemoteHostBranch = actual.rebaseRemoteHostBranch as (
+    ...args: unknown[]
+  ) => unknown;
+  reconcilerMocks.mockRebaseRemoteHostBranch.mockImplementation(
+    passThroughImpls.rebaseRemoteHostBranch,
+  );
   return {
     ...actual,
     resolveHostGitStatus: reconcilerMocks.mockResolveHostGitStatus,
     ...repoRefMocks(reconcilerMocks.mockResolveRepoRef),
     commitHostWipChanges: reconcilerMocks.mockCommitHostWipChanges,
+    pushHostBranch: reconcilerMocks.mockPushHostBranch,
+    rebaseRemoteHostBranch: reconcilerMocks.mockRebaseRemoteHostBranch,
   };
 }
 
@@ -365,6 +387,7 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     reconcilerMocks.mockCommitHostWipChanges
       .mockReset()
       .mockResolvedValue({ ok: true, value: { committed: false } });
+    reconcilerMocks.mockPushHostBranch.mockClear();
     reconcilerMocks.mockResolveRepoRef.mockClear();
     reconcilerMocks.mockResolveGitHubToken.mockClear();
     reconcilerMocks.mockGetPullRequestByNumber.mockClear();

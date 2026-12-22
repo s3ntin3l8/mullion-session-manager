@@ -16,16 +16,17 @@ import { markTaskMerged, notifyTaskMerged } from "./task-merged.js";
 import { CLEARED_MERGE_ERROR, mergeRecordedSet, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { holdBlockedPullRequest } from "./task-merge-blocked.js";
-import { attemptAutoRebase, settleRapidRebaseExit } from "./task-auto-rebase.js";
-import { resolveRepoRef } from "./host-git.js";
+import {
+  attemptAutoRebase,
+  REBASE_ATTEMPT_STALE_MS,
+  settleRapidRebaseExit,
+} from "./task-auto-rebase.js";
+import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-git.js";
+import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
-import {
-  getPullRequestByNumber,
-  mergePullRequest,
-  updatePullRequestBranch,
-  deleteRemoteBranch,
-} from "./github-write.js";
+import { getPullRequestByNumber, mergePullRequest, deleteRemoteBranch } from "./github-write.js";
 import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 import { isRedCheckConclusion, GitHubApiError } from "./github.js";
 import { isGitHubRateLimited } from "./github-fetch.js";
@@ -176,6 +177,107 @@ export async function finishTaskForMergedPr(
   }
 }
 
+async function rebaseBehindPullRequest(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  token: string,
+  pr: { headRef: string; baseRef: string },
+): Promise<void> {
+  if (
+    task.rebaseStartedAt !== null &&
+    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+  ) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — an auto-rebase attempt is in progress`,
+    );
+    return;
+  }
+  const workerHostId = resolveTaskWorkerHost(app, task);
+  const workerCwd = projectCwdOnHost(project, workerHostId, parseHostCwds(project.hostCwds));
+  if (workerCwd === null) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — the worker's host has no path for this project, so the rebase cannot run there`,
+    );
+    return;
+  }
+  const rebasedRes = await rebaseRemoteHostBranch(
+    app,
+    workerHostId,
+    workerCwd,
+    pr.headRef,
+    pr.baseRef,
+  );
+  if (!rebasedRes.ok) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — could not rebase it (${rebasedRes.detail})`,
+    );
+    return;
+  }
+  const rebased = rebasedRes.value;
+  if (!rebased.ok) {
+    if (rebased.reason === "conflicts") {
+      await attemptAutoRebase(app, task, project, pr.baseRef, {
+        conflicts: rebased.conflicts?.length
+          ? { paths: rebased.conflicts, generated: rebased.generated }
+          : undefined,
+      });
+      return;
+    }
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — could not rebase it (${rebased.reason})`,
+    );
+    return;
+  }
+  if (rebased.reason === "already-up-to-date") {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — already up to date on origin, retrying`,
+    );
+    return;
+  }
+  if (!rebased.headSha || !rebased.remoteHeadSha) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebase did not return commit SHAs to push`,
+    );
+    return;
+  }
+  const pushed = await pushHostBranch(app, workerHostId, workerCwd, pr.headRef, token, {
+    expectedRemoteSha: rebased.remoteHeadSha,
+    sourceSha: rebased.headSha,
+  });
+  if (!pushed.ok) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.detail})`,
+    );
+  } else if (!pushed.value.ok) {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.value.detail ?? "unknown error"})`,
+    );
+  } else {
+    recordMergeError(
+      app,
+      task.id,
+      `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
+    );
+  }
+}
+
 async function attemptMerge(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
@@ -253,20 +355,12 @@ async function attemptMerge(
         return;
       }
       case "behind": {
-        // Update the branch, then wait for the NEXT tick rather than
-        // attempting the merge in this same pass — checks must re-run
-        // against the new head first. Can ping-pong if main moves faster
-        // than CI resolves; the backoff above bounds how often this repeats.
-        // NOTE: GitHub's update-branch MERGES the base into the PR branch. This
-        // dormant strict-protection path is the one remaining merge (follow-up issue).
-        await updatePullRequestBranch(
-          token,
-          repoRef.owner,
-          repoRef.repo,
-          task.prNumber,
-          pr.headSha,
-        );
-        recordMergeError(app, task.id, "Branch was behind main — requested an update, retrying");
+        // Rebase onto remote head then base and push with force-with-lease,
+        // never GitHub's PUT update-branch (which creates a two-parent merge
+        // commit on a task branch, #4092/#4113). Wait for the NEXT tick
+        // rather than merging in the same pass — checks must re-run against
+        // the new head first.
+        await rebaseBehindPullRequest(app, task, project, token, pr);
         return;
       }
       case "unstable": {

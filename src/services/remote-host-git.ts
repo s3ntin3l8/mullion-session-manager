@@ -1,5 +1,5 @@
 import type { CloneResult } from "./git-clone.js";
-import type { GitBranchOpResult } from "./git-branch-ops.js";
+import type { GitBranchOpResult, RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
@@ -628,6 +628,14 @@ export function createGitClient({ request }: GitClientDeps) {
       return request(
         "/internal/git-rebase",
         jsonPost({ cwd, onto }),
+        GIT_REBASE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    rebaseRemote(cwd: string, branch: string, onto: string): Promise<RebaseRemoteBranchResult> {
+      return request(
+        "/internal/git-rebase-remote",
+        jsonPost({ cwd, branch, onto }),
         GIT_REBASE_REQUEST_TIMEOUT_MS,
       );
     },

@@ -69,6 +69,8 @@ const {
   mockGetPullRequestReviewDecision,
   mockResumeTaskWorktree,
   mockRemoveWorktree,
+  mockPushHostBranch,
+  mockRebaseRemoteHostBranch,
 } = reconcilerMocks;
 
 type TaskInsert = typeof tasks.$inferInsert;
@@ -319,16 +321,150 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       });
     });
 
-    it("updates a behind branch and waits for the next tick instead of merging in the same pass", async () => {
-      const { app, taskId } = await pendingMerge({ mergeableState: "behind" });
-      mockUpdatePullRequestBranch.mockResolvedValue(undefined);
+    it("rebases a behind branch in a temp detached worktree and force-pushes with lease instead of calling update-branch", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: true,
+        value: {
+          ok: true,
+          detail: "main",
+          headSha: "sha-rebased",
+          remoteHeadSha: "sha-remote-head",
+        },
+      });
+      mockPushHostBranch.mockResolvedValue({ ok: true, value: { ok: true } });
 
       const row = await tick(app, taskId);
 
-      expect(mockUpdatePullRequestBranch).toHaveBeenCalledWith("tok", "o", "r", 9, "sha-head");
+      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
       expect(mockMergePullRequest).not.toHaveBeenCalled();
+      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
+      expect(mockRebaseRemoteHostBranch).toHaveBeenCalledWith(
+        app,
+        "local",
+        "/tmp",
+        "mullion/task-9-behind",
+        "main",
+      );
+      expect(mockPushHostBranch).toHaveBeenCalledWith(
+        app,
+        "local",
+        "/tmp",
+        "mullion/task-9-behind",
+        "tok",
+        { expectedRemoteSha: "sha-remote-head", sourceSha: "sha-rebased" },
+      );
       expect(row.mergeRequestedAt).not.toBeNull();
-      expect(row.mergeError).toContain("behind");
+      expect(row.mergeError).toContain("rebased and pushed");
+    });
+
+    it("records a merge error when a behind branch rebase fails on the host", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: true,
+        value: { ok: false, reason: "no-such-ref", detail: "origin/mullion/task-9-behind" },
+      });
+
+      const row = await tick(app, taskId);
+
+      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
+      expect(mockPushHostBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("could not rebase it (no-such-ref)");
+    });
+
+    it("records a merge error when reaching the worker host to rebase fails", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: false,
+        unsupported: false,
+        detail: "host unreachable",
+      });
+
+      const row = await tick(app, taskId);
+
+      expect(mockPushHostBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("could not rebase it (host unreachable)");
+    });
+
+    it("waits when a behind branch already has an auto-rebase in progress", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      await setTask(app, taskId, { rebaseStartedAt: new Date() });
+
+      const row = await tick(app, taskId);
+
+      expect(mockRebaseRemoteHostBranch).not.toHaveBeenCalled();
+      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
+      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("auto-rebase attempt is in progress");
+    });
+
+    it("does not push when a behind branch is already up to date on origin", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: true,
+        value: { ok: true, reason: "already-up-to-date", detail: "main" },
+      });
+
+      const row = await tick(app, taskId);
+      expect(mockPushHostBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("already up to date on origin");
+    });
+
+    it("hands off a behind branch with conflicts to auto-rebase", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: true,
+        value: { ok: false, reason: "conflicts", conflicts: ["src/a.ts"] },
+      });
+
+      const row = await tick(app, taskId);
+      expect(mockPushHostBranch).not.toHaveBeenCalled();
+      expect(row.mergeError).toContain("Conflicts with main");
+    });
+
+    it("records a merge error when pushing the rebased behind branch fails", async () => {
+      const { app, taskId } = await pendingMerge({
+        mergeableState: "behind",
+        headRef: "mullion/task-9-behind",
+        baseRef: "main",
+      });
+      mockRebaseRemoteHostBranch.mockResolvedValue({
+        ok: true,
+        value: {
+          ok: true,
+          detail: "main",
+          headSha: "sha-rebased",
+          remoteHeadSha: "sha-remote-head",
+        },
+      });
+      mockPushHostBranch.mockResolvedValue({ ok: true, value: { ok: false, detail: "rejected" } });
+
+      const row = await tick(app, taskId);
+      expect(row.mergeError).toContain("pushing failed (rejected)");
     });
 
     it.each([

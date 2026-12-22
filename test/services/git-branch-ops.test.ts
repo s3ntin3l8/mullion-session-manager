@@ -4,7 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
-import { checkoutBranch, createBranch, rebaseBranch } from "../../src/services/git-branch-ops.js";
+import {
+  checkoutBranch,
+  createBranch,
+  rebaseBranch,
+  rebaseRemoteBranch,
+} from "../../src/services/git-branch-ops.js";
 
 // Real repos, not a mocked spawn: what these guard is git's own behavior (a
 // dirty tree, a conflicting rebase, a branch held by another worktree).
@@ -321,5 +326,72 @@ describe("rebaseBranch", () => {
       ok: false,
       reason: "operation-in-progress",
     });
+  });
+});
+
+describe("rebaseRemoteBranch", () => {
+  it("rebases origin/<branch> onto origin/<onto> with linear history even when a dirty worktree holds <branch>", async () => {
+    const branch = "mullion/task-1-dirty";
+    git(repo, ["checkout", "-q", "-b", branch]);
+    commit(repo, "feature.txt", "feature\n", "feature commit");
+    git(repo, ["push", "-q", "-u", "origin", branch]);
+    const oldRemoteHead = git(repo, ["rev-parse", "HEAD"]);
+
+    // Advance origin/main behind the feature branch.
+    const other = path.join(root, "other");
+    git(root, ["clone", "-q", origin, other]);
+    commit(other, "main.txt", "main change\n", "main commit");
+    git(other, ["push", "-q", "origin", "main"]);
+    const mainTip = git(other, ["rev-parse", "HEAD"]);
+
+    // Leave a dirty/untracked worktree holding `branch`.
+    const dirtyWt = path.join(root, "dirty-wt");
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["worktree", "add", "-q", dirtyWt, branch]);
+    fs.writeFileSync(path.join(dirtyWt, "scratch.txt"), "keep me\n");
+
+    const res = await rebaseRemoteBranch(repo, branch, "main");
+    expect(res.ok).toBe(true);
+    expect(res.remoteHeadSha).toBe(oldRemoteHead);
+    expect(res.headSha).toBeTruthy();
+
+    // Linear history: single parent pointing to origin/main.
+    const parents = git(repo, ["rev-list", "--parents", "-n", "1", res.headSha!]).split(" ");
+    expect(parents).toHaveLength(2);
+    expect(parents[1]).toBe(mainTip);
+
+    // The leftover dirty worktree and its untracked file are untouched.
+    expect(fs.readFileSync(path.join(dirtyWt, "scratch.txt"), "utf8")).toBe("keep me\n");
+    expect(git(dirtyWt, ["rev-parse", "HEAD"])).toBe(oldRemoteHead);
+    // No temporary worktree left behind.
+    expect(git(repo, ["worktree", "list"])).not.toContain("mullion-rebase-");
+  });
+
+  it("reports already-up-to-date when origin/<onto> is already an ancestor of origin/<branch>", async () => {
+    const branch = "mullion/task-2-current";
+    git(repo, ["checkout", "-q", "-b", branch]);
+    commit(repo, "feature.txt", "feature\n", "feature commit");
+    git(repo, ["push", "-q", "-u", "origin", branch]);
+
+    const res = await rebaseRemoteBranch(repo, branch, "main");
+    expect(res).toEqual({ ok: true, reason: "already-up-to-date", detail: "main" });
+  });
+
+  it("returns conflicts and cleans up the temp worktree when rebasing fails", async () => {
+    const branch = "mullion/task-3-conflict";
+    git(repo, ["checkout", "-q", "-b", branch]);
+    commit(repo, "a.txt", "branch side\n", "branch edits a");
+    git(repo, ["push", "-q", "-u", "origin", branch]);
+
+    const other = path.join(root, "other");
+    git(root, ["clone", "-q", origin, other]);
+    commit(other, "a.txt", "main side\n", "main edits a");
+    git(other, ["push", "-q", "origin", "main"]);
+
+    const res = await rebaseRemoteBranch(repo, branch, "main");
+    expect(res.ok).toBe(false);
+    expect(res.reason).toBe("conflicts");
+    expect(res.conflicts).toEqual(["a.txt"]);
+    expect(git(repo, ["worktree", "list"])).not.toContain("mullion-rebase-");
   });
 });
