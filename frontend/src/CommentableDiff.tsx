@@ -147,7 +147,9 @@ export function CommentableDiff({ lines, path, checkoutKey }: CommentableDiffPro
     return {
       role: "button",
       tabIndex: i === rovingIdx ? 0 : -1,
-      "aria-label": `${q.type === "del" ? "Removed line" : "Line"} ${q.num}: ${q.text || "(blank)"}`,
+      // The visible text is the whole patch line, marker included, and an
+      // accessible name must contain it (axe label-content-name-mismatch).
+      "aria-label": `${q.type === "del" ? "Removed line" : "Line"} ${q.num}: ${line.text}${q.text ? "" : " (blank)"}`,
       "aria-pressed": selected,
       className: cls.join(" "),
       ref: (el: HTMLSpanElement | null) => {

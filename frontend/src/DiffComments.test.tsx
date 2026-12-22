@@ -73,7 +73,7 @@ const line = (name: RegExp) => screen.getByRole("button", { name });
 
 async function openFile(u: ReturnType<typeof user>, file: string) {
   await u.click(screen.getByTitle(file));
-  await screen.findByRole("button", { name: /Line 1: one/ });
+  await screen.findByRole("button", { name: /Line 1: [-+ ]?one/ });
 }
 
 beforeEach(() => {
@@ -99,20 +99,20 @@ describe("commenting on diff lines", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await comment(u, /Line 1: one/, "rename this");
+    await comment(u, /Line 1: [-+ ]?one/, "rename this");
     const bar = screen.getByRole("region", { name: "Pending review comments" });
     expect(within(bar).getByText("a.ts:1")).toBeTruthy();
     expect(within(bar).getByText("rename this")).toBeTruthy();
-    expect(line(/Line 1: one/).className).toContain("session-diff-line--commented");
+    expect(line(/Line 1: [-+ ]?one/).className).toContain("session-diff-line--commented");
   });
 
   it("extends to a range with shift-click, and removed lines use their old number", async () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await u.click(line(/Removed line 2: two/));
+    await u.click(line(/Removed line 2: [-+ ]?two/));
     await u.keyboard("{Shift>}");
-    await u.click(line(/Line 2: TWO/));
+    await u.click(line(/Line 2: [-+ ]?TWO/));
     await u.keyboard("{/Shift}");
     expect(screen.getByRole("textbox", { name: /Comment on a.ts:2$/ })).toBeTruthy();
     await u.type(screen.getByRole("textbox"), "swap");
@@ -126,13 +126,13 @@ describe("commenting on diff lines", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await u.click(line(/Line 3: three/));
+    await u.click(line(/Line 3: [-+ ]?three/));
     expect(screen.getByRole("button", { name: "Include the line below" })).toHaveProperty(
       "disabled",
       true,
     );
     await u.keyboard("{Shift>}");
-    await u.click(line(/Line 20: twenty/));
+    await u.click(line(/Line 20: [-+ ]?twenty/));
     await u.keyboard("{/Shift}");
     // The click started a fresh selection instead of spanning the gap.
     expect(screen.getByRole("textbox", { name: /Comment on a.ts:20$/ })).toBeTruthy();
@@ -142,26 +142,26 @@ describe("commenting on diff lines", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    line(/Line 1: one/).focus();
+    line(/Line 1: [-+ ]?one/).focus();
     await u.keyboard("{ArrowDown}");
-    expect(document.activeElement).toBe(line(/Removed line 2: two/));
+    expect(document.activeElement).toBe(line(/Removed line 2: [-+ ]?two/));
     await u.keyboard("{Shift>}{ArrowDown}{/Shift}");
     // The range is built, with focus still on the diff; Enter goes to the comment.
     expect(screen.getByRole("textbox", { name: /Comment on a.ts:2$/ })).toBeTruthy();
-    expect(document.activeElement).toBe(line(/Line 2: TWO/));
+    expect(document.activeElement).toBe(line(/Line 2: [-+ ]?TWO/));
     await u.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByRole("textbox"));
     await u.keyboard("{Escape}");
     expect(screen.queryByRole("textbox")).toBeNull();
     // Back on the line the selection started from.
-    expect(document.activeElement).toBe(line(/Removed line 2: two/));
+    expect(document.activeElement).toBe(line(/Removed line 2: [-+ ]?two/));
   });
 
   it("grows the range with the composer's line buttons (no modifier key needed)", async () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await u.click(line(/Removed line 2: two/));
+    await u.click(line(/Removed line 2: [-+ ]?two/));
     await u.click(screen.getByRole("button", { name: "Include the line above" }));
     await u.click(screen.getByRole("button", { name: "Include the line below" }));
     await u.type(screen.getByRole("textbox"), "x");
@@ -173,11 +173,11 @@ describe("commenting on diff lines", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await comment(u, /Line 1: one/, "first");
+    await comment(u, /Line 1: [-+ ]?one/, "first");
     await u.click(screen.getByTitle("a.ts")); // close the diff
-    expect(screen.queryByRole("button", { name: /Line 1: one/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Line 1: [-+ ]?one/ })).toBeNull();
     await openFile(u, "b.ts");
-    await comment(u, /Line 3: three/, "second");
+    await comment(u, /Line 3: [-+ ]?three/, "second");
     expect(screen.getByText("2 comments to send")).toBeTruthy();
 
     await u.click(screen.getByRole("button", { name: "Edit comment on b.ts:3" }));
@@ -196,8 +196,8 @@ describe("commenting on diff lines", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await comment(u, /Line 1: one/, "first");
-    await comment(u, /Line 3: three/, "third");
+    await comment(u, /Line 1: [-+ ]?one/, "first");
+    await comment(u, /Line 3: [-+ ]?three/, "third");
     const editFirst = () => screen.getByRole("button", { name: /Edit comment on a.ts:1$/ });
     await u.click(editFirst());
     await u.keyboard("{Escape}");
@@ -217,7 +217,7 @@ describe("commenting on diff lines", () => {
     const spy = vi
       .spyOn(window, "getSelection")
       .mockReturnValue({ toString: () => "one" } as never);
-    await u.click(line(/Line 1: one/));
+    await u.click(line(/Line 1: [-+ ]?one/));
     spy.mockRestore();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -227,7 +227,7 @@ describe("sending the comments", () => {
   async function withComment(u: ReturnType<typeof user>) {
     renderChanges();
     await openFile(u, "a.ts");
-    await comment(u, /Removed line 2: two/, "keep it");
+    await comment(u, /Removed line 2: [-+ ]?two/, "keep it");
   }
 
   it("offers only live agents of this checkout, defaulting to the focused one", async () => {
@@ -305,7 +305,7 @@ describe("sending the comments", () => {
     const u = user();
     renderChanges();
     await openFile(u, "a.ts");
-    await u.click(line(/Line 1: one/));
+    await u.click(line(/Line 1: [-+ ]?one/));
     // Typing 33k characters one by one is slow; paste them.
     await u.click(screen.getByRole("textbox"));
     await u.paste("x".repeat(33 * 1024));
@@ -327,7 +327,7 @@ describe("from a session row's file chips", () => {
       />,
     );
     await u.click(screen.getByTitle("a.ts"));
-    await comment(u, /Line 1: one/, "from the row");
+    await comment(u, /Line 1: [-+ ]?one/, "from the row");
     expect(screen.getByRole("region", { name: "Pending review comments" })).toBeTruthy();
     // Same checkout (the project's), so the Git view lists it too.
     render(<ChangesSection projectId={1} onEditFile={vi.fn()} />);
