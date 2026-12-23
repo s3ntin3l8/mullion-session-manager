@@ -687,6 +687,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     // Delivered as initialPrompt only, never stashed as seedPrompt.
     expect(spawn).toHaveBeenCalledTimes(1);
     const spawnOpts = spawn.mock.calls[0]![0] as { initialPrompt?: string };
+    expect(spawnOpts).toHaveProperty("background", undefined);
     expect(spawnOpts.initialPrompt).toContain("Start task");
     expect(spawnOpts.initialPrompt).toContain("Check edge case");
     expect(spawnOpts.initialPrompt).not.toContain("NO_TOOL_LEAK");
@@ -700,6 +701,7 @@ describe("POST /api/sessions/:id/handoff", () => {
   it("delivers via seedPrompt (never initialPrompt) when target CLI lacks initialPrompt support", async () => {
     openApp = await buildApp();
     const { source } = await seedProjectAndSource(openApp, { command: "claude" });
+    openApp.db.update(sessions).set({ parentSessionId: source.id }).run(); // a child
     const stashSeed = vi.fn().mockResolvedValue(undefined);
     const spawn = vi.fn().mockResolvedValue({});
     vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
@@ -725,6 +727,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     expect(stashSeed.mock.calls[0]![1]).toContain("Carry on the work");
     const spawnOpts = spawn.mock.calls[0]![0] as { initialPrompt?: string };
     expect(spawnOpts.initialPrompt).toBeUndefined();
+    expect(spawnOpts).toHaveProperty("background", true);
     expect(res.json().initialPromptApplied).toBe(false);
   });
 

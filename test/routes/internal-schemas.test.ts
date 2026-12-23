@@ -116,6 +116,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           // Hermes review, PR #966 — Task Master marker, see
           // CreateSessionOptions.taskId's own doc comment (pty-manager.ts).
           taskId: { type: "integer" },
+          background: { type: "boolean" },
           githubAuth: {
             type: "object",
             additionalProperties: false,

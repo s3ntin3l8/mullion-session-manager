@@ -20,6 +20,8 @@ export interface AttachSessionParams {
   // already-live session, so this is genuinely only consulted on the
   // respawn path — never touches an already-running session's env.
   env?: Record<string, string>;
+  /** See CreateSessionOptions.background. */
+  background?: boolean;
 }
 
 type SessionRow = typeof sessions.$inferSelect;
@@ -77,6 +79,8 @@ export function attachParamsFromRow(
     command: row.command,
     cols,
     rows,
+    // A relaunch of a child keeps its constraints.
+    ...(row.parentSessionId !== null ? { background: true } : {}),
     // Issue #822 — row.env is the only source for it (no access to the
     // original create-time opts), same "read straight off the row" posture
     // as cwd/command above.

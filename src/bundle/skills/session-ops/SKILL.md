@@ -20,6 +20,11 @@ if overridden, must stay inside the project directory or be another registered
 git worktree of the project's repo (`git worktree list`, e.g. a sibling
 `repo-pr408` checkout); any other outside path is rejected.
 
+Your children run at **lower priority** than you: a child gets a reduced CPU and IO
+weight and a CPU quota (45% of its host's cores, at least two; less if the host
+sets a lower manual quota). Expect a child's builds and test suites to run slower,
+and allow for that in your timeouts.
+
 To retry a spawn safely, set `requestId` (CLI `--request-id`; 1-128 characters)
 and reuse it on the retry: within 10 minutes you get the first child back with
 `reused: true` instead of a second child, and an outcome-unknown 503 replays with its

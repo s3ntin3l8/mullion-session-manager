@@ -227,6 +227,8 @@ export interface SpawnOpts {
   // that gate on a human in the loop. Same "forwarded to a remote host
   // verbatim" posture as briefingOverride above.
   taskId?: number;
+  // See CreateSessionOptions.background (session-types.ts).
+  background?: boolean;
   // Resolved on the primary (project override, else settings.sessions.gitIdentity)
   // and forwarded to a remote host verbatim: it becomes user.name/user.email in
   // the session's numbered GIT_CONFIG_* env (session-env.ts buildGitConfigEnv).

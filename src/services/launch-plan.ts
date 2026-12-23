@@ -280,6 +280,8 @@ export interface LaunchPlanSession {
    * the denial config is set once, at first launch, and a reattach never
    * re-applies it). */
   readonly taskId: number | undefined;
+  /** See CreateSessionOptions.background (session-types.ts). */
+  readonly background?: boolean;
 }
 
 export interface LaunchPlan {
@@ -663,11 +665,15 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // put it — used to be silently ignored. See host-resources.ts.
   const manualQuota = getHostCpuQuota();
   const validManualQuota = manualQuota && /^[1-9]\d*%$/.test(manualQuota) ? manualQuota : undefined;
+  const manualQuotaPercent = validManualQuota ? Number.parseInt(validManualQuota, 10) : undefined;
+  // A child session (`background`) runs like a Task Master worker, except that
+  // an operator's lower manual quota still applies to it.
+  const isBackground = isTaskSession || session.background === true;
   const quotaPercent = isTaskSession
     ? taskQuotaPercent
-    : validManualQuota
-      ? Number.parseInt(validManualQuota, 10)
-      : undefined;
+    : isBackground
+      ? Math.min(taskQuotaPercent, manualQuotaPercent ?? taskQuotaPercent)
+      : manualQuotaPercent;
 
   const rawMemoryHigh = getHostMemoryHigh();
   const memoryHigh = rawMemoryHigh && isValidMemoryHigh(rawMemoryHigh) ? rawMemoryHigh : undefined;
@@ -677,8 +683,8 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // into `-p CPUWeight=25 -p IOWeight=25 -p CPUQuota=300% -p MemoryHigh=4G`).
   // A backend with no cgroup equivalent drops the ones it cannot honor.
   const constraints: ScopeConstraints = {
-    cpuWeight: isTaskSession ? 25 : 100,
-    ioWeight: isTaskSession ? 25 : 100,
+    cpuWeight: isBackground ? 25 : 100,
+    ioWeight: isBackground ? 25 : 100,
     ...(quotaPercent !== undefined ? { cpuQuotaPercent: quotaPercent } : {}),
     ...(memoryHigh !== undefined ? { memoryHigh } : {}),
   };

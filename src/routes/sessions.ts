@@ -873,6 +873,9 @@ export async function sessionsRoute(app: FastifyInstance) {
       const deliverAsInitialPrompt = wantsSeed && commandSupportsSeed(restBody.command);
       const result = await createSessionRecord(app, {
         ...restBody,
+        // A child runs at background priority. Set after the spread, so a
+        // client's own `background` is never honoured.
+        background: restBody.parentSessionId !== undefined ? true : undefined,
         target:
           targetHostId !== undefined
             ? { hostId: targetHostId }
@@ -1233,6 +1236,8 @@ export async function sessionsRoute(app: FastifyInstance) {
         // Issue #1964 — the replacement owns the worktree this handler just
         // cut for it, so it is reclaimed when the session ends.
         ownedWorktree: { branch: resolvedWorktree.branch, repoCwd },
+        // A promoted child relaunches with the constraints it had.
+        background: row.parentSessionId !== null ? true : undefined,
         // Issue #1958 — where the worktree was cut, so placement cannot move
         // the replacement away from its own `cwd`.
         hostId: srcHostId,

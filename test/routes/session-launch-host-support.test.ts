@@ -227,6 +227,24 @@ describe("launch gating on negotiated agent support (issue #2569)", () => {
     expect(backendFor(remote).spawn).not.toHaveBeenCalled();
   });
 
+  it("still starts a child on a peer that does not list `background`", async () => {
+    const remote = await addHost("no-background-peer", 0.2);
+    negotiate(remote, modern(["background"]));
+    const projectId = await mappedProject("no-background", [remote]);
+    const { backendFor } = installFakeBackends();
+
+    const result = await createSessionRecord(app, {
+      projectId,
+      command: "claude",
+      hostId: remote,
+      cwd: REMOTE_CWD,
+      background: true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(backendFor(remote).spawn).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a peer whose protocol is outside the supported range", async () => {
     const remote = await addHost("future-peer", 0.2);
     negotiate(remote, { ...modern(), protocolVersion: PROTOCOL_VERSION + 1 });

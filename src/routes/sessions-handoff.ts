@@ -103,6 +103,8 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
             ? `side session started from session ${sessionId}`
             : `handed off from session ${sessionId}`,
         transcriptSourceSessionId: sessionId,
+        // Continuing a child keeps its priority, as restore and promote do.
+        background: row.parentSessionId !== null ? true : undefined,
       });
 
       if (!result.ok) {

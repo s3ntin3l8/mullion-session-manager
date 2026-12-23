@@ -160,6 +160,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         // denial list, and the primary learns this via the
         // `taskIdApplied` echo (below) being `false`.
         taskId,
+        // See CreateSessionOptions.background.
+        background,
         // The resolved git identity — see CreateSessionOptions.gitIdentity.
         // An older agent build strips it (additionalProperties: false) and
         // the session simply commits with the host's own identity.
@@ -241,6 +243,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         claudeNoChrome,
         mcpServers,
         taskId,
+        background,
         gitIdentity,
         githubAuth,
         model,

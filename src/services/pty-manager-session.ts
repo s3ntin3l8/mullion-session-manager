@@ -504,6 +504,7 @@ export class SessionRuntime {
   // loop and PR #966's review thread). Not part of SessionInfo /
   // toInfo()'s public surface, just as injectAgentGuide is not.
   readonly taskId: number | undefined;
+  readonly background: boolean;
   // Issue #822 — see CreateSessionOptions.env's own doc comment. Unlike
   // initialPrompt/seedPrompt/resumeAgentSessionId above, this IS re-read on
   // every bootstrapMaster() call for this instance, including a later
@@ -927,6 +928,7 @@ export class SessionRuntime {
     model?: string;
     smallModel?: string;
     taskId?: number;
+    background?: boolean;
     gitIdentity?: GitIdentity;
     githubAuthMode?: SessionGithubMode;
   }) {
@@ -974,6 +976,7 @@ export class SessionRuntime {
     this.gitIdentity = opts.gitIdentity;
     this.githubAuthMode = opts.githubAuthMode;
     this.taskId = opts.taskId;
+    this.background = opts.background ?? false;
     this.env = opts.env ?? {};
     this.projectId = opts.projectId ?? null;
     // Built here (constructor body), not as a field initializer, so
@@ -1493,6 +1496,7 @@ export class SessionRuntime {
       model: this.model,
       smallModel: this.smallModel,
       taskId: this.taskId,
+      background: this.background,
       gitIdentity: this.gitIdentity,
       githubAuthMode: this.githubAuthMode,
     });

@@ -26,6 +26,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { WebSocket } from "ws";
+import { attachStreamQuery } from "../../src/services/agent-channel-streams.js";
+import {
+  computeTaskMasterCpuQuota,
+  getAvailableHostCores,
+} from "../../src/services/host-resources.js";
 
 const ptyHarness = createInternalPtyHarness();
 const childProcessHarness = createInternalChildProcessHarness();
@@ -117,6 +123,73 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
     await app.inject({
       method: "POST",
       url: "/internal/sessions/902/terminate",
+      headers: agentAuth(app),
+    });
+    await app.close();
+  });
+
+  it("runs a `background: true` session at worker priority, capped by the lower quota", async () => {
+    const worker = computeTaskMasterCpuQuota(getAvailableHostCores());
+    const envPath = path.join(dir, ".env");
+    fs.writeFileSync(envPath, "MULLION_SESSION_CPU_QUOTA=100%\n");
+    setDotenvPathForTests(envPath);
+
+    const app = await buildApp();
+    for (const [id, background] of [
+      ["903", true],
+      ["904", undefined],
+    ] as const) {
+      const before = fakePtyChildren.length;
+      const spawnRes = await app.inject({
+        method: "POST",
+        url: "/internal/sessions",
+        headers: agentAuth(app),
+        payload: { id, cwd: "/tmp", command: "bash", cols: 80, rows: 24, background },
+      });
+      expect(spawnRes.statusCode).toBe(201);
+      await waitUntil(() => fakePtyChildren.length > before);
+
+      const args = lastSystemdRunArgs();
+      expect(args).toContain(`CPUWeight=${background ? 25 : 100}`);
+      expect(args).toContain(`IOWeight=${background ? 25 : 100}`);
+      // 100% is below any worker quota (the floor is two cores).
+      expect(args).toContain("CPUQuota=100%");
+      expect(worker).toBeGreaterThan(100);
+
+      await app.inject({
+        method: "POST",
+        url: `/internal/sessions/${id}/terminate`,
+        headers: agentAuth(app),
+      });
+    }
+    await app.close();
+  });
+
+  it("launches at worker priority when a primary's attach query says so", async () => {
+    const app = await buildApp();
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const query = attachStreamQuery({
+      id: "905",
+      cwd: "/tmp",
+      command: "bash",
+      cols: 80,
+      rows: 24,
+      background: true,
+    });
+    const ws = new WebSocket(
+      `${address.replace("http", "ws")}/internal/ws/attach?${new URLSearchParams(query)}`,
+      { headers: agentAuth(app) },
+    );
+    await waitUntil(() =>
+      vi.mocked(childProcessSpawn).mock.calls.some(([f]) => f === "systemd-run"),
+    );
+
+    expect(lastSystemdRunArgs()).toContain("CPUWeight=25");
+    if (ws.readyState === ws.CONNECTING) await new Promise((r) => ws.once("open", r));
+    ws.close();
+    await app.inject({
+      method: "POST",
+      url: "/internal/sessions/905/terminate",
       headers: agentAuth(app),
     });
     await app.close();

@@ -1233,6 +1233,7 @@ export class PtyManager {
         model: opts.model,
         smallModel: opts.smallModel,
         taskId: opts.taskId,
+        background: opts.background,
         gitIdentity: opts.gitIdentity,
         githubAuthMode: opts.githubAuth?.mode,
       });
