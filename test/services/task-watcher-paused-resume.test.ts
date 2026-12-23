@@ -1,11 +1,13 @@
 // #4184 — a paused auto-claim still resumes rate-limit-parked tasks. Driven
-// through the watcher sweep against a real DB and the real enqueueTask; only
-// dispatch (which would spawn a PTY) and the plugin's own watcher are stubbed.
+// through the watcher sweep against a real DB and the real enqueueTask. Stubbed:
+// dispatch (which would spawn a PTY), the plugin's own watcher, and the repo and
+// token lookups, whose real I/O fake timers would not wait for.
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 
 vi.mock("../../src/services/task-dispatch.js", () => ({
   dispatchQueuedTasks: vi.fn(async () => {}),
@@ -14,6 +16,15 @@ vi.mock("../../src/services/task-dispatch.js", () => ({
 vi.mock("../../src/plugins/task-watcher.js", async () => {
   const { default: fp } = await import("fastify-plugin");
   return { taskWatcherPlugin: fp(async () => {}) };
+});
+
+vi.mock("../../src/services/host-git.js", () => ({
+  resolveRepoRef: vi.fn(async () => null),
+  resolveRepoRefResult: vi.fn(async () => ({ ok: true, value: null })),
+}));
+vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitHubIntegrationModule>();
+  return { ...actual, resolveGitHubToken: vi.fn(async () => null) };
 });
 
 const { buildApp } = await import("../../src/app.js");
@@ -121,11 +132,14 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("leaves a parked task whose reset is in the future", async () => {
-    const id = insertParked(setup(), HOUR);
+    const projectId = setup();
+    const waiting = insertParked(projectId, HOUR);
+    const due = insertParked(projectId, -HOUR);
 
     await runOneSweep();
 
-    expect(getTask(id).status).toBe("ready");
+    expect(getTask(due).status).toBe("claimed");
+    expect(getTask(waiting).status).toBe("ready");
   });
 
   it("claims nothing else, even a task sorting ahead of the parked one", async () => {
@@ -157,11 +171,17 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   it("leaves the parked task when there is no free slot", async () => {
     const projectId = setup();
     insertTask(projectId, { status: "in_progress" });
-    insertTask(projectId, { status: "claimed" });
+    const queued = insertTask(projectId, { status: "claimed" });
     const parked = insertParked(projectId, -HOUR);
 
     await runOneSweep();
 
     expect(getTask(parked).status).toBe("ready");
+
+    // The same sweep claims it once a slot opens.
+    app.db.delete(tasks).where(eq(tasks.id, queued)).run();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(getTask(parked).status).toBe("claimed");
   });
 });
