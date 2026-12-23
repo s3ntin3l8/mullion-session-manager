@@ -134,6 +134,7 @@ describe("dropAction", () => {
     reviewing: { reviewing: "reorder" },
     done: { done: "reorder" },
     failed: { failed: "reorder" },
+    cancelled: { cancelled: "reorder" },
   };
 
   it.each(TASK_STATUSES.flatMap((from) => BOARD_COLUMNS.map((c) => [from, c.id] as const)))(
