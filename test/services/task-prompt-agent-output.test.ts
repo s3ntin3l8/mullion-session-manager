@@ -8,7 +8,6 @@ import {
   parseCommitTitle,
   resolvePrTitle,
   renderReviewFindingsMarkdown,
-  severityPrefix,
 } from "../../src/services/task-prompt.js";
 
 // What an agent writes back: the review-findings and commit-title file paths,
@@ -89,7 +88,7 @@ describe("parseReviewFindings", () => {
       }),
     );
     expect(parsed.findings).toEqual([
-      { path: "a.go", line: 42, side: "RIGHT", severity: null, body: "b" },
+      { path: "a.go", line: 42, side: "RIGHT", severity: null, kind: null, body: "b" },
     ]);
   });
 
@@ -163,19 +162,6 @@ describe("parseReviewFindings", () => {
       JSON.stringify({ verdict: "clean", summary: "s", verified: "make lint" }),
     );
     expect(parsed.verified).toEqual([]);
-  });
-});
-
-// Hermes review, PR #736 — shared between this file's own bullet renderer
-// and task-github-sync.ts's inline-anchor comment body, so the two can't
-// silently drift into different severity styling.
-describe("severityPrefix", () => {
-  it("renders a bracketed prefix with a trailing space for a recognized severity", () => {
-    expect(severityPrefix("critical")).toBe("[critical] ");
-  });
-
-  it("renders nothing for null", () => {
-    expect(severityPrefix(null)).toBe("");
   });
 });
 

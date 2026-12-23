@@ -795,7 +795,8 @@ elaborates on `buildReviewPrompt` the same way: what actually earns a
 `findings` entry (a finding's severity decides the verdict: only a
 `critical` or `warning` sends the task back and earns another review, while
 an all-`suggestion` review is _approved_ and its suggestions are applied once
-with no re-review), how a follow-up round is a delta review of the range
+with no re-review, though one tagged `kind: "defect"` counts as a
+`warning`), how a follow-up round is a delta review of the range
 since the last reviewed commit, what an `approved` verdict should mean, and the constraint of verifying
 a diff from inside the worker's own live worktree without dirtying it. It
 gates on the review prompt's own opening line, excludes the worker's prompt
@@ -961,10 +962,13 @@ reviewing` transition itself — `task-reconciler.ts`'s
   `taskReviewFindingsPath` — writing inside the worktree would dirty it and
   block approve's own clean-tree check), as JSON:
   `{verdict: "approved" | "approved-with-suggestions" | "changes-requested",
-summary, findings: [{path, line, side, severity, body}], previous?, scope?,
+summary, findings: [{path, line, side, severity, kind?, body}], previous?, scope?,
 verified?, notes?, looksGood?}` — `summary` is one verdict sentence;
   `severity` is `critical | warning | suggestion` (the old `blocker`/`major`/
-  `minor`/`nit` and a `clean` verdict are accepted as aliases); `previous` is,
+  `minor`/`nit` and a `clean` verdict are accepted as aliases); `kind` is
+  `defect | test | docs | nit` (`task-review-kind.ts`; missing or unknown is
+  `null`), and a `suggestion` of kind `defect` counts as a `warning`, rendered
+  as `[suggestion → warning · defect]`; `previous` is,
   on a follow-up round, a disposition `{ref, status: addressed | still-open |
 re-broken, evidence}` for each earlier finding; `scope` is `[{item, status:
 met | partial | missing | deviated, evidence}]`, one entry per Scope checkbox

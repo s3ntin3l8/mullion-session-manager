@@ -51,6 +51,15 @@ import {
 } from "./task-review-focus.js";
 import { neutraliseDecisionLine } from "./task-decisions.js";
 import { followUpIssueLines } from "./task-prompt-follow-up.js";
+import {
+  effectiveSeverity,
+  FINDING_KIND_FOLLOW_UP_LINES,
+  FINDING_KIND_PROMPT_LINES,
+  findingSection,
+  normalizeFindingKind,
+  severityPrefix,
+  type FindingKind,
+} from "./task-review-kind.js";
 
 /**
  * Greedily wraps `text` to `width` columns, breaking on whitespace and
@@ -649,6 +658,9 @@ export interface ReviewFinding {
   line: number;
   side: "LEFT" | "RIGHT";
   severity: "critical" | "warning" | "suggestion" | null;
+  /** Absent or `null` when the reviewer gave none. A `suggestion` tagged
+   * `defect` counts as a `warning` (`effectiveSeverity`). */
+  kind?: FindingKind | null;
   body: string;
 }
 
@@ -744,6 +756,7 @@ function normalizeReviewFinding(f: unknown): ReviewFinding | null {
     line,
     side: rec.side === "LEFT" ? "LEFT" : "RIGHT",
     severity: normalizeSeverity(rec.severity),
+    kind: normalizeFindingKind(rec.kind),
     body: rec.body,
   };
 }
@@ -867,7 +880,8 @@ function normalizeScope(raw: unknown): ScopeCheck[] {
  *    `deviated` item is a stated decision and does not block by itself;
  * 2. otherwise the highest finding severity decides — any `critical`/`warning`
  *    (or severity-less) finding → `changes-requested`, only `suggestion`s →
- *    `approved-with-suggestions`, no findings → `approved`.
+ *    `approved-with-suggestions`, no findings → `approved`. A `suggestion`
+ *    tagged `defect` counts as a `warning` here (`effectiveSeverity`).
  *
  * `notes`/`looksGood` never count. One exception, fail-safe: a reviewer that
  * wrote `changes-requested` with NO findings gave us nothing to derive from,
@@ -899,7 +913,7 @@ export function deriveVerdict(parts: {
   if (parts.findings.length === 0) {
     return parts.claimed === "changes-requested" ? "changes-requested" : "approved";
   }
-  return parts.findings.some((f) => f.severity !== "suggestion")
+  return parts.findings.some((f) => effectiveSeverity(f) !== "suggestion")
     ? "changes-requested"
     : "approved-with-suggestions";
 }
@@ -1001,28 +1015,6 @@ const CLAIMED_VERDICTS = new Set([
   "changes-requested",
 ]);
 
-/** `"[severity] "`, or `""` when the reviewer gave none — the one piece of
- * finding-rendering shared between this file's own bullet form and
- * `task-github-sync.ts`'s inline-anchor comment body, so the two don't
- * silently drift into different styling for the same field (Hermes review,
- * PR #736). */
-export function severityPrefix(severity: ReviewFinding["severity"]): string {
-  return severity ? `[${severity}] ` : "";
-}
-
-/** Which rendered-markdown section a finding's severity belongs under —
- * mapped mechanically, never left to the LLM to decide. `null` (a reviewer
- * that gave no severity at all) goes to Warnings, not Suggestions: a
- * severity-less finding from a reviewer that asked for changes isn't
- * necessarily a nit. */
-function findingSection(
-  severity: ReviewFinding["severity"],
-): "critical" | "warnings" | "suggestions" {
-  if (severity === "critical") return "critical";
-  if (severity === "suggestion") return "suggestions";
-  return "warnings";
-}
-
 /** `mode` controls how findings render within a section:
  * - `"bullets"` — today's `- [sev] **path:line** — body` form.
  * - `"count"` — a single `- N finding(s) anchored inline below` line, for
@@ -1038,7 +1030,7 @@ function renderFindingsSection(
   const lines =
     mode === "count"
       ? [`- ${items.length} finding(s) anchored inline below`]
-      : items.map((f) => `- ${severityPrefix(f.severity)}**${f.path}:${f.line}** — ${f.body}`);
+      : items.map((f) => `- ${severityPrefix(f)}**${f.path}:${f.line}** — ${f.body}`);
   return [`### ${heading}`, ...lines, ""];
 }
 
@@ -1110,14 +1102,14 @@ export function renderReviewFindingsMarkdown(
 ): string {
   if (!parsed.structured) return parsed.summary;
 
-  const critical = parsed.findings.filter((f) => findingSection(f.severity) === "critical");
-  const warnings = parsed.findings.filter((f) => findingSection(f.severity) === "warnings");
-  const suggestions = parsed.findings.filter((f) => findingSection(f.severity) === "suggestions");
+  const critical = parsed.findings.filter((f) => findingSection(f) === "critical");
+  const warnings = parsed.findings.filter((f) => findingSection(f) === "warnings");
+  const suggestions = parsed.findings.filter((f) => findingSection(f) === "suggestions");
 
   if (mode === "worker-prompt") {
     const lines: string[] = [parsed.summary, ""];
     for (const f of parsed.findings) {
-      lines.push(`- ${severityPrefix(f.severity)}**${f.path}:${f.line}** — ${f.body}`);
+      lines.push(`- ${severityPrefix(f)}**${f.path}:${f.line}** — ${f.body}`);
     }
     for (const d of parsed.previous) {
       if (d.status !== "addressed") {
@@ -1517,6 +1509,7 @@ export function buildReviewPrompt(opts: {
     '  "findings": [',
     '    { "path": "relative/file/path", "line": 42, "side": "RIGHT",',
     '      "severity": "critical" | "warning" | "suggestion",',
+    '      "kind": "defect" | "test" | "docs" | "nit",',
     '      "body": "the defect and the concrete fix" }',
     "  ],",
     '  "previous": [',
@@ -1567,6 +1560,8 @@ export function buildReviewPrompt(opts: {
     "defect as a suggestion, and do not inflate a preference into a warning. Mullion",
     "derives the final verdict from your findings, so keep `verdict` consistent",
     "with them.",
+    "",
+    ...FINDING_KIND_PROMPT_LINES,
     "",
     ...(reply
       ? [
@@ -1620,6 +1615,7 @@ export function buildReviewPrompt(opts: {
           "A NEW problem in code this round did not change, which the earlier review",
           "could have raised, blocks only if it is critical; otherwise it is a",
           "suggestion. Likewise a problem that already exists on the base branch.",
+          ...FINDING_KIND_FOLLOW_UP_LINES,
           "",
         ]
       : []),
