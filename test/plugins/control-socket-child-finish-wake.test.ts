@@ -231,8 +231,8 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const listed = (list.json() as { id: number; sessionStatus: string }[]).find(
         (s) => s.id === child.childId,
       );
-      expect(one.json().sessionStatus).toBe("api_error");
-      expect(listed?.sessionStatus).toBe("api_error");
+      expect(one.json().sessionStatus).toBe("rate_limited");
+      expect(listed?.sessionStatus).toBe("rate_limited");
     });
 
     it("keeps the label and reset when a gate outranks the error status", async () => {
@@ -269,7 +269,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
         sessionId: child.childId,
         timeoutMs: 5000,
       });
-      expect(reply).toMatchObject({ ok: true, result: { status: "api_error" } });
+      expect(reply).toMatchObject({ ok: true, result: { status: "rate_limited" } });
       expect(f.queued()).toEqual([]);
       idlePrompt(child);
       f.idle();

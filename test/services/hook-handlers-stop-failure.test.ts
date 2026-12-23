@@ -183,7 +183,7 @@ describe("an idle_prompt after a stop_failure (issue #4199)", () => {
     session.emitHookEvent(idlePrompt);
     session.tick(Date.now() + 10_000);
 
-    expect(status(session)).toMatchObject({ status: "api_error", detail: "rate_limit" });
+    expect(status(session)).toMatchObject({ status: "rate_limited", detail: "rate_limit" });
     expect(session.toInfo()).toMatchObject({ errorAt, lastTurnEndedAt: null });
     expect(events.filter((e) => e.payload.signal === "agentIdle")).toEqual([]);
     expect(events.some((e) => e.payload.turnCompleted === true)).toBe(false);
