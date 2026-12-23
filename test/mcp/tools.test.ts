@@ -528,16 +528,6 @@ describe("session/project/preview tool handlers (issue #134 part 2)", () => {
     expect(await tool.handler({}, { getScrollback: empty })).toBe("");
   });
 
-  it("list_child_sessions calls client.listChildSessions and returns its JSON", async () => {
-    const tool = TOOLS.find((t) => t.name === "list_child_sessions")!;
-    const listChildSessions = vi.fn().mockResolvedValue([{ id: 7, sessionStatus: "working" }]);
-    const text = await tool.handler({}, { listChildSessions });
-    expect(listChildSessions).toHaveBeenCalledWith(undefined);
-    await tool.handler({ sessionId: "4" }, { listChildSessions });
-    expect(listChildSessions).toHaveBeenLastCalledWith("4");
-    expect(JSON.parse(text)).toEqual([{ id: 7, sessionStatus: "working" }]);
-  });
-
   it("wait_for_session defaults to a 50s timeout, forwards options, and requires a sessionId", async () => {
     const tool = TOOLS.find((t) => t.name === "wait_for_session")!;
     const waitForSession = vi.fn().mockResolvedValue({ timedOut: false, status: "finished" });

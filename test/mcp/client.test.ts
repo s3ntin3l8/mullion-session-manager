@@ -374,6 +374,17 @@ describe("MullionClient (issue #271)", () => {
       expect(await client.listChildSessions("3")).toEqual([]);
     });
 
+    it("listChildSessions sends the given filters and leaves out the unset ones", async () => {
+      const socketPath = await startControlServer((msg, socket) => {
+        expect(msg.body).toEqual({ view: "compact", alive: true, sessionId: "3" });
+        socket.write(`${JSON.stringify({ id: msg.id, ok: true, status: 200, result: [] })}\n`);
+      });
+      const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
+      expect(
+        await client.listChildSessions("3", { view: "compact", alive: true, status: undefined }),
+      ).toEqual([]);
+    });
+
     it("listChildSessions retries with MULLION_SESSION_ID after the direct attempt 400s, and rethrows otherwise", async () => {
       let calls = 0;
       const socketPath = await startControlServer((msg, socket) => {

@@ -5,6 +5,7 @@
 import { resolveAndAttach } from "../routes/terminal.js";
 import { SPAWN_REQUEST_ID_MAX, spawnRequestLedger } from "../services/spawn-request-ledger.js";
 import { SocketChannel } from "../services/socket-channel.js";
+import { parseChildrenQuery } from "../services/session-children-view.js";
 import { and, eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { crossProjectAllowed } from "../services/cross-project.js";
@@ -91,8 +92,9 @@ export const sessionOps: Record<string, OpSpec> = {
   // The caller's own children (live and exited) with their derived status —
   // the parent→child orchestration listing. Session scope is pinned to its
   // OWN id as the parent (a session can only enumerate its own children);
-  // full scope names the parent via `sessionId`. An optional `status` filter
-  // (active|killed|exited) rides through.
+  // full scope names the parent via `sessionId`. Optional filters and a
+  // compact view: session-children-view.ts. With none, the rows are the
+  // route's own.
   "sessions.children": routeOp(
     ["full", "session"],
     pinned(async ({ app, conn, body }) => {
@@ -104,6 +106,8 @@ export const sessionOps: Record<string, OpSpec> = {
       if (conn.scope === "session" && !sessionRowIsActive(app, target.id)) {
         return bad(403, "this session is no longer active");
       }
+      const parsed = parseChildrenQuery(body);
+      if (!parsed.ok) return bad(400, parsed.error);
       // Children that survived a Mullion restart are alive in their scopes
       // but untracked until something attaches (#2271): re-adopt them so the
       // listing reports their real status. One failure must not sink the list.
@@ -122,8 +126,9 @@ export const sessionOps: Record<string, OpSpec> = {
         method: "GET",
         url: buildQueryUrl("/api/sessions", {
           parentSessionId: target.id,
-          status: body?.status,
+          status: parsed.query.status,
         }),
+        shape: parsed.query.shape,
       };
     }),
   ),
