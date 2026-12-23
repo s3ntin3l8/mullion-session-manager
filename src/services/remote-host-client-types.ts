@@ -78,6 +78,10 @@ export interface SessionTarget {
   // that gate on a human in the loop. Forwarded verbatim to the agent
   // host, same posture as seedPrompt above.
   taskId?: number;
+  // See CreateSessionOptions.background. An older agent strips it and launches
+  // the session without the constraints. Matters for streams.attach() too: a
+  // re-bootstrap there launches the program again.
+  background?: boolean;
   // Resolved on the primary (project override, else settings.sessions.gitIdentity)
   // and forwarded to a remote host verbatim: it becomes user.name/user.email in
   // the session's numbered GIT_CONFIG_* env (session-env.ts buildGitConfigEnv).
@@ -108,6 +112,7 @@ export interface ReattachSessionOptions {
   cols: number;
   rows: number;
   env?: Record<string, string>;
+  background?: boolean;
   /** Replay a turn end the restart dropped, if it happened at/after this ms epoch. */
   replayStopSince?: number;
 }

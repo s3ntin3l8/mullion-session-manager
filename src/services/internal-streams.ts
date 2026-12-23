@@ -94,6 +94,7 @@ export function acceptAttachStream(
     cols: Number(query.cols) || 80,
     rows: Number(query.rows) || 24,
     ...(query.env !== undefined ? { env: JSON.parse(query.env) as Record<string, string> } : {}),
+    ...(query.background === "1" ? { background: true } : {}),
   });
 }
 

@@ -7,6 +7,9 @@ import type { McpServerEntry, SubagentInfo } from "../shared/types.js";
 export type { SubagentInfo } from "../shared/types.js";
 
 export interface CreateSessionOptions {
+  /** An agent spawned this session (it has a parent): it launches with the
+   * background CPU/IO constraints (launch-plan.ts). Decided on the primary. */
+  background?: boolean;
   id: string;
   cwd: string;
   /** Shell command line to run inside the session, e.g. "claude", "bash". */

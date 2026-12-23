@@ -872,6 +872,7 @@ async function resolveSpawnInputs(
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,
     taskId: params.taskId,
+    background: params.background,
     // Project override beats the install-wide one; undefined injects nothing.
     gitIdentity: resolveGitIdentity(project.gitIdentity, globalSessionSettings.gitIdentity),
   };

@@ -221,6 +221,24 @@ other, and the "Confirm before kill" setting does not skip the confirm step):
 With no live children there is a single kill control and the request carries no
 `cascade`.
 
+## Child sessions run at lower priority
+
+A child session (one with a `parentSessionId`) launches with the same limits as
+a Task Master worker: `CPUWeight=25`, `IOWeight=25` and a `CPUQuota` of 45% of
+the host's cores (at least two), so fanned-out work does not starve the sessions
+a human is typing in. If `MULLION_SESSION_CPU_QUOTA` is set, a child gets the
+lower of the two quotas. Sessions a human starts are unchanged.
+
+- It applies on whichever host runs the child, using that host's cores and
+  setting. Only a systemd host has these limits; an agent host on a build that
+  predates them still starts the child, without them.
+- Relaunching a child from its row (a re-attach that finds its process gone,
+  promote, restore) keeps the limits. A child whose parent was killed with
+  "detach" no longer has a parent, so a later relaunch is unconstrained.
+- A restore or promote replacement has no parent of its own, so it is
+  unconstrained if it is relaunched again later.
+- Scopes that are already running are not changed.
+
 ## Reading a subagent's conversation
 
 A Claude Code session's subagents show as chips under its row. Expanding a chip

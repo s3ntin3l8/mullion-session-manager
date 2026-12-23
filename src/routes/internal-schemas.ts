@@ -226,6 +226,8 @@ export interface SpawnSessionBody {
   // value forwarded verbatim to a remote agent host. Spawn-time only, no
   // maxLength needed (a positive integer).
   taskId?: number;
+  // See CreateSessionOptions.background (session-types.ts).
+  background?: boolean;
   // The resolved git identity (project override, else the global setting) —
   // see CreateSessionOptions.gitIdentity (session-types.ts). Bounded like any
   // other free-text value forwarded from the primary.
@@ -351,6 +353,7 @@ export const spawnSessionSchema = {
       // bound — it's an opaque positive task id, not a user-controlled
       // field.
       taskId: { type: "integer" },
+      background: { type: "boolean" },
       githubAuth: SESSION_GITHUB_AUTH_SCHEMA,
       // #2857 — the creating dashboard's palette; an older agent strips it.
       palette: paletteSchema,

@@ -88,6 +88,7 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
           smallModel: row.smallModel ?? undefined,
           env: parseEnv(row.env),
           resumeAgentSessionId,
+          background: row.parentSessionId !== null ? true : undefined,
         });
         if (!created.ok) {
           return reply.badGateway(

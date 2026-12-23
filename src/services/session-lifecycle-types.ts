@@ -206,6 +206,10 @@ export type CreateSessionParams = CreateSessionBody & {
   // part of CreateSessionBody, no public route sets this — same posture as
   // briefingOverride/projectSkill above.
   taskId?: number;
+  // Launch with the background CPU/IO constraints (a child session). Not part
+  // of CreateSessionBody: POST /api/sessions derives it from parentSessionId,
+  // and a relaunch from a row derives it from the stored column.
+  background?: boolean;
   // Issue #1724 / roadmap 8.10 — "this session is unattended" (a Task Master
   // worker or reviewer), which is what the placement policy scores on: an
   // unattended session gets NO local bonus, because the goal is to drain the

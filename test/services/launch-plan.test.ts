@@ -27,7 +27,12 @@ import { promisify } from "node:util";
 import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 import type { AppliedHooks } from "../../src/services/hook-adapters/index.js";
 import { baseSession } from "./launch-plan-fixture.js";
-import { setHostCpuQuota, setHostMemoryHigh } from "../../src/services/host-resources.js";
+import {
+  computeTaskMasterCpuQuota,
+  getAvailableHostCores,
+  setHostCpuQuota,
+  setHostMemoryHigh,
+} from "../../src/services/host-resources.js";
 
 const callOrder: string[] = [];
 
@@ -929,6 +934,26 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
         process.env.MULLION_SESSION_CPU_QUOTA = prior;
       }
     }
+  });
+
+  it("gives a background session the worker limits, or a lower manual quota", () => {
+    const worker = computeTaskMasterCpuQuota(getAvailableHostCores());
+    const limits = (manual: string | undefined, taskId?: number) => {
+      setHostCpuQuota(manual);
+      try {
+        const session = baseSession({ taskId, background: taskId === undefined });
+        const { cpuWeight, ioWeight, cpuQuotaPercent } = buildLaunchPlan(session).constraints!;
+        return [cpuWeight, ioWeight, cpuQuotaPercent];
+      } finally {
+        setHostCpuQuota(undefined);
+      }
+    };
+
+    expect(limits(undefined)).toEqual([25, 25, worker]);
+    expect(limits("100%")).toEqual([25, 25, 100]);
+    expect(limits("100000%")).toEqual([25, 25, worker]);
+    // A Task Master session keeps ignoring the manual quota.
+    expect(limits("100%", 42)).toEqual([25, 25, worker]);
   });
 
   it("leaves memoryHigh unset by default and applies it to session scopes when configured", () => {

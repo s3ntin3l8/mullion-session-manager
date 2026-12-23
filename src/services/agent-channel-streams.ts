@@ -99,6 +99,7 @@ export function attachStreamQuery(opts: {
   rows: number;
   projectId?: number;
   env?: Record<string, string>;
+  background?: boolean;
 }): Record<string, string> {
   return {
     id: opts.id,
@@ -108,6 +109,7 @@ export function attachStreamQuery(opts: {
     rows: String(opts.rows),
     ...(opts.projectId !== undefined ? { projectId: String(opts.projectId) } : {}),
     ...(opts.env !== undefined ? { env: JSON.stringify(opts.env) } : {}),
+    ...(opts.background === true ? { background: "1" } : {}),
   };
 }
 
