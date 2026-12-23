@@ -5,7 +5,10 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
-import { HostOutcomeUnknownError, HostRequestError } from "../../src/services/remote-host-errors.js";
+import {
+  HostOutcomeUnknownError,
+  HostRequestError,
+} from "../../src/services/remote-host-errors.js";
 import type { App } from "../helpers/handoff-transfer.js";
 
 vi.mock("node-pty", () => ({
