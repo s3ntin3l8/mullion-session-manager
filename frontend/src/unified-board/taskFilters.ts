@@ -193,10 +193,13 @@ export function matchesText(task: Task, text: string): boolean {
 export function unblockCounts(tasks: readonly Task[]): Map<number, number> {
   const dependents = new Map<string, Set<number>>();
   for (const t of tasks) {
-    if (t.status === "done" ||
+    if (
+      t.status === "done" ||
       t.status === "cancelled" ||
       t.archivedAt !== null ||
-      t.blockedState !== "blocked") continue;
+      t.blockedState !== "blocked"
+    )
+      continue;
     for (const b of t.blockers) {
       const key = `${b.owner}/${b.repo}#${b.number}`;
       const set = dependents.get(key) ?? new Set<number>();
