@@ -40,8 +40,7 @@ setChildNotifierTimingForTests({
 });
 const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-const { messageState, readChildSnapshot } =
-  await import("../../src/plugins/control-socket-support.js");
+const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
 const { capChildText, renderChildWake, CHILD_WAKE_MAX_BYTES } =
   await import("../../src/services/child-finish-notifier.js");
@@ -281,7 +280,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
   });
 
   // #4199 — the cached status can predate the failure, which would drop its wake.
-  it("reads a remote child's status fresh", async () => {
+  it("the notifier reads a remote child's status fresh", async () => {
     const f = await family();
     const child = await f.spawnChild();
     const host = await seedHostResponse(app!, {
@@ -296,12 +295,11 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     const spy = vi
       .spyOn(sessionBackend, "resolveBackend")
       .mockImplementation((a, h) => (h === hostId ? ({ liveStatus } as never) : real(a, h)));
-    await readChildSnapshot(app!, String(child.childId));
-    expect(liveStatus).toHaveBeenCalledWith(
-      [String(child.childId)],
-      expect.any(Number),
-      undefined,
-      { fresh: true },
+    // Driven through the notifier's own event handling, so its wiring is covered too.
+    child.session.emitHookEvent({ kind: "stop_failure", errorType: "rate_limit" });
+    await waitUntil(
+      () => liveStatus.mock.calls.some(([, , , opts]) => opts?.fresh === true),
+      DEBOUNCED_WAIT_MS,
     );
     spy.mockRestore();
     // The suite's database is shared: leave no live remote child behind.
