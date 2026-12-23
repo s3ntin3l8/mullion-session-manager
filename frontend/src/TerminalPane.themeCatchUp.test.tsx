@@ -58,10 +58,11 @@ describe("TerminalPane theme catch-up", () => {
     expect(decodedOscSends()).toHaveLength(1);
     expect(decodedOscSends()[0]).toContain("\x1b[?997;2n");
 
-    // A later reconnect or store refresh does not push again.
+    // Re-running the catch-up effect (a new colour scheme) does not push again.
     act(() => {
-      for (const handler of fakeSocket._openHandlers) handler();
-      useDashboardStore.setState({ sessions: [makeMinimalSession({ id: 1, startTheme: "dark" })] });
+      useDashboardStore.setState((s) => ({
+        settings: { ...s.settings, terminal: { ...s.settings.terminal, colorScheme: "dracula" } },
+      }));
     });
     expect(decodedOscSends()).toHaveLength(1);
   });

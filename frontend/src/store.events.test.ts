@@ -217,8 +217,6 @@ describe("store /ws/events integration (issue #166)", () => {
   });
 });
 
-// Issue #1427 — the server-owned read cursor's two wire frames, driven
-// through the same mocked WebSocket as the block above.
 // #1339 — the backend's process-wide palette does not survive a restart.
 describe("terminal palette after a backend restart", () => {
   afterEach(() => {
@@ -246,6 +244,8 @@ describe("terminal palette after a backend restart", () => {
   });
 });
 
+// Issue #1427 — the server-owned read cursor's two wire frames, driven
+// through the same mocked WebSocket as the block above.
 describe("cursors/seen frames (issue #1427)", () => {
   beforeEach(() => {
     instances = [];
