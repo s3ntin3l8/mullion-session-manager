@@ -63,6 +63,12 @@ repo is live on the next run:
 
 ## `ci-cd.yml` structure
 
+`scaffold-bwrap-latest`, `test-e2e`, `test-windows` and `patch-coverage` are
+skipped on a release-please pull request (#4254): it changes only versions, the
+changelog and lockfiles, and the push to `main` already tested the code. The
+condition requires all of: a `pull_request` event, author `github-actions[bot]`,
+a head branch in this repository, and a `release-please--` branch name.
+
 Both `test-node` and `test-frontend` run on Node **26** (`node-version:
 "26"`) and pass `strict-checks: true` to the reusable `ci-node.yml`
 workflow — this makes its `detect-secrets` step (see "Secrets detection"
