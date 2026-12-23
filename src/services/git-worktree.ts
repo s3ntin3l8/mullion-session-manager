@@ -398,7 +398,9 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   ];
   const command = `git ${args.join(" ")}`;
   // Read before the add, so a failure removes only what it created itself.
-  const pathExisted = existsSync(worktreePath);
+  // A path outside baseDir counts as existing, so it is never removed.
+  const target = path.resolve(worktreePath);
+  const pathExisted = !target.startsWith(path.resolve(baseDir) + path.sep) || existsSync(target);
   const branchExisted = (await commitOf(projectRoot, `refs/heads/${branch}`)) !== null;
   const baseSha = await commitOf(projectRoot, baseRef);
   // A timed-out add takes its checkout subprocess down with it, so nothing is
@@ -417,6 +419,7 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
     // (and, for the branch, that someone else made it since the check above).
     if (reason !== "branch-exists") {
       await removeFailedAdd(projectRoot, {
+        baseDir,
         worktreePath: pathExisted || reason === "path-exists" ? null : worktreePath,
         branch: branchExisted ? null : branch,
         baseSha,

@@ -1,6 +1,7 @@
 // Issue #4272 — what a failed or half-finished `git worktree add -b` leaves
 // behind, and what of it may be removed. Used by git-worktree.ts.
 import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
 import { longPathArgs } from "./git-env.js";
 import { listWorktrees } from "./git-refs.js";
 import { runGitResult, type GitResult } from "./git-run.js";
@@ -40,15 +41,22 @@ export async function deleteBranchWithoutCommits(
  * new branch behind when the checkout fails, and the directory and its
  * registration too when it is killed. Only what was absent before the add is
  * touched: `worktreePath` is null when something was already at the path,
- * `branch` is null when the branch already existed. Best-effort; never throws.
+ * `branch` is null when the branch already existed. The directory is only ever
+ * deleted from inside `baseDir`. Best-effort; never throws.
  */
 export async function removeFailedAdd(
   cwd: string,
   {
+    baseDir,
     worktreePath,
     branch,
     baseSha,
-  }: { worktreePath: string | null; branch: string | null; baseSha: string | null },
+  }: {
+    baseDir: string;
+    worktreePath: string | null;
+    branch: string | null;
+    baseSha: string | null;
+  },
 ): Promise<void> {
   try {
     if (worktreePath !== null) {
@@ -62,7 +70,12 @@ export async function removeFailedAdd(
         worktreePath,
       ]);
       if (removed.code !== 0) {
-        if (existsSync(worktreePath)) rmSync(worktreePath, { recursive: true, force: true });
+        // Resolve-then-prefix, inline: the shape CodeQL's js/path-injection
+        // recognizes as a guard on both calls.
+        const target = path.resolve(worktreePath);
+        if (target.startsWith(path.resolve(baseDir) + path.sep) && existsSync(target)) {
+          rmSync(target, { recursive: true, force: true });
+        }
         // Fails harmlessly when this add never registered the path.
         await git(cwd, ["worktree", "unlock", worktreePath]);
         await git(cwd, ["worktree", "prune"]);

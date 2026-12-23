@@ -12,6 +12,7 @@ import {
   isCheckoutFailure,
 } from "../../src/services/git-worktree.js";
 import { gitEnv, longPathArgs } from "../../src/services/git-env.js";
+import { removeFailedAdd } from "../../src/services/git-worktree-failed-add.js";
 
 // Issue #4272 — a failed `git worktree add -b` must not leave a branch (or a
 // directory) behind that blocks every later attempt.
@@ -98,6 +99,20 @@ describe("a failed worktree add", () => {
       cleared: true,
     });
     expect(branches()).toEqual(["main"]);
+  });
+
+  it("deletes an unregistered leftover directory only inside baseDir", async () => {
+    const baseDir = path.join(repo, ".mullion-worktrees");
+    const inside = path.join(baseDir, "leftover");
+    const outside = path.join(repo, "elsewhere");
+    fs.mkdirSync(inside, { recursive: true });
+    fs.mkdirSync(outside);
+    for (const worktreePath of [inside, outside, baseDir]) {
+      await removeFailedAdd(repo, { baseDir, worktreePath, branch: null, baseSha: null });
+    }
+    expect(fs.existsSync(inside)).toBe(false);
+    expect(fs.existsSync(outside)).toBe(true);
+    expect(fs.existsSync(baseDir)).toBe(true);
   });
 
   describe("on win32", () => {
