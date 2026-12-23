@@ -101,6 +101,13 @@ export async function githubFetch(url: string, init: RequestInit = {}): Promise<
   const used = agent;
   let res: Response;
   try {
+    // CodeQL's js/file-access-to-http flags the fetch below (alert #596):
+    // callers put repo refs from `.git/config` and other local file data into
+    // the URL and body. That is the intended shape of a GitHub integration:
+    // the API base is operator config set once at boot, never request-derived,
+    // and callers validate and encode their repo refs where they build the
+    // URL. It is a won't-fix, dismissed in the Security tab, since codeql.yml
+    // has no step that honours an inline suppression.
     res = await fetch(url, { ...init, dispatcher: used } as RequestInit);
   } catch (err) {
     recordFailure(used);
