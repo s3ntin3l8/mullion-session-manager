@@ -129,7 +129,7 @@ function mockApp(
   rows: { id: number; cwd: string; hostId: string }[],
   inserted: InsertedTaskRow[],
   conflictConfigs: { set: object; where: unknown }[] = [],
-  readyTasks: { id: number; rateLimitUntil?: Date | null }[] = [],
+  readyTasks: { id: number; rateLimitUntil?: Date | null; body?: string }[] = [],
   trackedNonTerminal: TrackedTaskRow[] = [],
   // #667 — rows counted toward the capacity pre-count in
   // autoClaimReadyTasks (CONCURRENCY_CAPPED_STATUSES). Empty by default so
@@ -1128,6 +1128,24 @@ describe("startTaskWatcher", () => {
       expect(app.log.warn).toHaveBeenCalledWith(
         expect.objectContaining({ taskId: 41, reason: "no-seed-channel" }),
         expect.stringContaining("auto-claim"),
+      );
+
+      cleanup();
+      vi.useRealTimers();
+    });
+
+    it("logs an unknown Priority: value at warn", async () => {
+      mockResolveGitHubToken.mockReturnValue(null);
+      mockEnqueueTask.mockResolvedValue({ ok: true });
+      const app = mockApp([], [], [], [{ id: 42, body: "Priority: urgent" }]);
+      vi.useFakeTimers();
+      const cleanup = startTaskWatcher(app);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(app.log.warn).toHaveBeenCalledWith(
+        { taskId: 42, priority: "urgent" },
+        expect.stringContaining("Priority:"),
       );
 
       cleanup();

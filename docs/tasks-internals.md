@@ -84,7 +84,7 @@ actually about to try, bounded three ways, cheapest first:
    task isn't re-resolved every poll tick regardless of state.
 3. A **per-sweep cap** (`MAX_DEPENDENCY_CHECKS_PER_SWEEP`, 20, mirroring the
    read-back sweep's own `MAX_READBACK_CHECKS_PER_SWEEP`) as a backstop for
-   the pathological case where the first N candidates in `boardOrder` are
+   the pathological case where the first N candidates in claim order are
    all blocked — deferred, never permanently skipped, logged when hit.
 
 `autoClaimReadyTasks` and the dispatch sweep order their candidates with
