@@ -186,6 +186,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       // notification-worthy event: a laptop that fell asleep is the normal
       // case, and the session may still be running.
       suspended: { notify: false, sound: false, autoFocus: false },
+      rate_limited: { notify: true, sound: false, autoFocus: false },
       api_error: { notify: true, sound: false, autoFocus: false },
       tool_failure: { notify: true, sound: false, autoFocus: false },
       awaiting_permission: { notify: true, sound: false, autoFocus: false },

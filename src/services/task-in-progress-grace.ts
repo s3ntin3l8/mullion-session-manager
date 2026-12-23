@@ -29,6 +29,7 @@ import {
   roundEndedInRateLimit,
 } from "./task-rate-limit-grace.js";
 import { PARKABLE_RATE_LIMIT_STATUSES, parkRateLimitedTask } from "./task-rate-limit-park.js";
+import { turnEndedOnApiError } from "./session-status.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 
@@ -200,7 +201,7 @@ export async function decideInProgressRateLimit(args: {
   }
   // A live non-rate_limit api_error must not be held by a durable stamp,
   // even one from this round. The documented scope is exclusive to rate_limit.
-  if (derivedStatus === "api_error") return "fallthrough";
+  if (turnEndedOnApiError(derivedStatus)) return "fallthrough";
 
   // Hermes review (PR #1027, round 3) — only durable-continue when there's
   // NO live `api_error` on the session (already returned above). The

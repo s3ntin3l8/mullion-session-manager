@@ -271,7 +271,8 @@ const listChildSessions = {
     "List the child sessions the calling session spawned (live and exited) with their derived " +
     "status (e.g. working, finished, awaiting_permission, exited). Works from inside a normal " +
     "agent session (session scope). Use it after spawn_child_session to see what each child is " +
-    "doing; read a child's output with get_scrollback.",
+    "doing; read a child's output with get_scrollback. A rate_limited child also carries " +
+    "rateLimitResetAt (ISO 8601 or null).",
   inputSchema: {
     type: "object",
     properties: {
@@ -296,7 +297,12 @@ function waitForSessionDescription(host) {
     "Returns {status, severity, detail, timedOut, eventSeq}; when the child is done or gone it " +
     "also returns lastAssistantMessage (its final message, up to 8 KiB) and truncated, so a " +
     "short answer needs no get_session_transcript read (read the transcript only if truncated " +
-    "is true or the field is absent). Prefer this to polling " +
+    "is true or the field is absent). rate_limited (severity waiting) is not a failure: the " +
+    "child is alive and hit its usage limit. The result then has rateLimitResetAt (ISO 8601 or " +
+    'null) and autoResume: "scheduled" (Mullion will continue it), "off" or "exhausted"; ' +
+    'without "scheduled", prompt it to continue after the reset. rate_limited is shown while ' +
+    "the error latch is live (about 30 minutes), then finished or idle; check rateLimitResetAt " +
+    "with list_child_sessions. Prefer this to polling " +
     `list_child_sessions. ${waitDefaultNote(host)} Pass the previous result's eventSeq as afterSeq ` +
     "to ignore a status you've already seen. Session scope may only wait on its own children."
   );
@@ -329,7 +335,7 @@ const waitForSession = {
         type: "array",
         items: { type: "string" },
         description:
-          "Statuses (e.g. 'finished', 'awaiting_permission', 'exited') and/or severities " +
+          "Statuses (e.g. 'finished', 'awaiting_permission', 'rate_limited', 'exited') and/or severities " +
           "('done','blocked','waiting','failed','gone','busy','dormant') to stop at. Default: " +
           "done, blocked, waiting, failed, gone.",
       },

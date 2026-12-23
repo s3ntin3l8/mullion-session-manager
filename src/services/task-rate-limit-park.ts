@@ -20,6 +20,7 @@ import { commandSupportsSeed } from "./task-agent-resolve.js";
  * and `working` — and every `awaiting_*` prompt — before `idle`. */
 export const PARKABLE_RATE_LIMIT_STATUSES: ReadonlySet<string> = new Set([
   "api_error",
+  "rate_limited",
   "finished",
   "idle",
   "needs_input",

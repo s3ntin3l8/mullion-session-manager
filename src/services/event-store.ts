@@ -53,6 +53,8 @@ export interface EventWriter {
    * (null) from one relayed by remote-event-subscriber.ts (that host's id)
    * — see BufferedEvent's own doc comment. */
   pushEvent: (event: NotificationEvent, sourceHostId: string | null) => void;
+  /** Writes the buffered events now, for a reader that cannot wait out the debounce. */
+  flush: () => void;
   /** Clears both timers, unsubscribes from app.pty, and does one final
    * flush. Call from the plugin's `onClose` hook. */
   stop: () => void;
@@ -330,6 +332,7 @@ export function startEventWriter(app: FastifyInstance): EventWriter {
 
   return {
     pushEvent,
+    flush,
     stop: () => {
       // Clear every timer FIRST, then do one final flush — a timer firing
       // after app.db is closed (closeDb(), src/plugins/db.ts's own onClose)

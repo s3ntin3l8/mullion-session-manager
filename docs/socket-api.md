@@ -417,7 +417,9 @@ id — is the same `403` (never a `404`, so a session can't probe which ids
 exist). Acting on a child also requires the _caller's own_ row to still be
 `active`. `sessions.children` lists the caller's children (live and exited,
 optional `body.status` filter) with their derived `sessionStatus`; full scope
-names the parent via `body.sessionId`. `sessions.rename`, `attach`/`input`
+names the parent via `body.sessionId`. A child whose `sessionStatus` is
+`rate_limited` also carries `rateLimitResetAt` (ISO 8601, or `null` when no
+future reset was stated). `sessions.rename`, `attach`/`input`
 and `browser.*` remain self-only.
 
 § `sessions.wait`, `sessions.wait_for_output`, `sessions.prompt` and `sessions.interrupt` at session scope may target **a child
@@ -442,6 +444,17 @@ assistant message, cut to 8 KiB of UTF-8) and `truncated` (`true` if it was
 cut); both are absent otherwise, on a timeout, and for CLIs whose hooks report
 no message (agy). The value is cleared when a new turn begins, so it never
 describes an earlier turn. It works the same for a child on another host.
+A `rate_limited` status (severity `waiting`, not `failed`) means the child is
+alive and hit its provider's usage limit. The reply then carries
+`rateLimitResetAt` (ISO 8601 or `null`), `detail` names the reset
+(`rate_limit, resets 14:05Z`), and `autoResume` is `"scheduled"` (a continue
+prompt is queued), `"off"` (the `autoResumeAfterRateLimit` setting is off) or
+`"exhausted"` (the attempt limit is reached). `autoResume` is absent when the
+setting is on but nothing is queued (no stated reset, a task session, a child
+on another host): resume the child yourself. `rate_limited` is shown while the
+error latch is live; check `rateLimitResetAt` with `list_child_sessions`. Once
+the latch is cleared (`staleErrorSeconds`, 30 min) the status reads `finished`
+or `idle`, without these fields.
 `afterSeq` is the stale-latch guard: a match only counts once the session has
 emitted an event with `seq` different from `afterSeq`, i.e. a newer one — pass
 a previous reply's `eventSeq` to mean "something newer than what I've seen". A

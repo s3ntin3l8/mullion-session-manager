@@ -27,6 +27,7 @@ import {
   sessionEndedAt,
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
+import { turnEndedOnApiError } from "./session-status.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -200,7 +201,7 @@ export async function handoffInProgressWorker(args: {
         // carries no end-of-session signal. Judging it rapid would discard
         // that work.
         endedAt:
-          derivedStatus === "finished" || shellTail || derivedStatus === "api_error"
+          derivedStatus === "finished" || shellTail || turnEndedOnApiError(derivedStatus)
             ? sessionEndedAt(info)
             : null,
         headAtSpawn: task.lastReviewedHeadSha,

@@ -311,6 +311,18 @@ When **Settings → Sessions → Continue a session after a usage limit resets**
   and checks the primary's local PTY map, so sessions hosted on a remote agent host do
   not schedule automatic continues.
 
+### The `rate_limited` status
+
+A session whose turn ended on the provider's usage limit (`errorDetail: "rate_limit"`)
+reads as `rate_limited` ("Rate limited", severity `waiting`) rather than `api_error`
+(severity `failed`): it is alive and continues after the reset. Every other API error
+stays `api_error`. `sessions.wait` and `sessions.children` add `rateLimitResetAt`, and
+`sessions.wait` adds `autoResume` (see [`socket-api.md`](socket-api.md)).
+
+rate_limited is shown while the error latch is live; check `rateLimitResetAt` with
+`list_child_sessions`. When `staleErrorSeconds` (30 min) clears the latch before the
+reset, the status falls back to `finished` or `idle`.
+
 ## Surviving a restart, and a reboot
 
 A session is a `dtach` master inside a transient `systemd --user` scope, so it

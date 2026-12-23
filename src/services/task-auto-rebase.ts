@@ -20,7 +20,11 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { getStoredSettings } from "./settings.js";
-import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
+import {
+  defaultDeriveStatusInfo,
+  deriveSessionStatus,
+  turnEndedOnApiError,
+} from "./session-status.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -195,7 +199,7 @@ export async function settleRapidRebaseExit(
     !info ||
     !rebaseWorkerFinished(info, task, {
       gone: derived.status === "exited",
-      apiError: derived.status === "api_error",
+      apiError: turnEndedOnApiError(derived.status),
     })
   ) {
     return "settled";

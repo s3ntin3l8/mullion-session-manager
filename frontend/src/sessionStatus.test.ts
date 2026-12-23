@@ -108,6 +108,7 @@ describe("STATUS_PRESENTATION", () => {
 
   it("defaults every blocked/failed/waiting status to notify ON", () => {
     const shouldNotify: SessionStatus[] = [
+      "rate_limited",
       "api_error",
       "tool_failure",
       "awaiting_permission",
@@ -277,6 +278,7 @@ describe("isStatusReachable", () => {
       // Issue #1700 — "api_error" rides on the "stop_failure" hook, which
       // opencode now emits for a failed turn (session.execution.failed) —
       // before this it was unreachable for opencode sessions.
+      "rate_limited",
       "api_error",
       "tool_failure",
       "awaiting_permission",

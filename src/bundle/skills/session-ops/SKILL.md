@@ -104,6 +104,15 @@ the background at once, and stopping that task stops only the waiting, never
 the child. The other CLIs block on the call, so their default stays
 short (50 s) and you call again on a timeout.
 
+A `rate_limited` child (severity `waiting`) has not failed: it is alive and hit its
+provider's usage limit. Do not treat it as an error, kill it or spawn a replacement. If
+the result says `autoResume: "scheduled"`, Mullion continues it after `rateLimitResetAt`;
+wait again with that reply's `eventSeq` as `afterSeq`. Otherwise (`"off"`,
+`"exhausted"` or absent) wait for the reset and prompt it to continue. The status is
+shown while the error latch is live (about 30 minutes) and then reads `finished` or
+`idle`, so check `rateLimitResetAt` with `list_child_sessions` before you take such a
+child as done.
+
 To block until a child _prints_ something (a test summary, a marker you asked
 it to emit) use `mullion session wait-output <childId> "<text>"` /
 `wait_for_output`. It matches ANSI-stripped output and only counts output
