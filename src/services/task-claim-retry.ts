@@ -388,6 +388,9 @@ export async function dispatchQueuedRetry(
       const { limit } = reservation.projectFull;
       holdForWorkerSlot(app, task, PROJECT_SLOT_WAIT_DETAIL, {
         placementRequirement: requirementJson,
+        // No longer waiting on the original host, so drop its Start fresh offer.
+        retryHostId: null,
+        retryStrandedOnHost: false,
       });
       return { ok: false, reason: "project-cap", limit, detail: PROJECT_SLOT_WAIT_DETAIL };
     }

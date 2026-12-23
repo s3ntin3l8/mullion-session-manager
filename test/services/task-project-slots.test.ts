@@ -157,6 +157,9 @@ describe("per-project task limit (#4215)", () => {
       resumeQueued: true,
       branchName: "mullion/task-retry",
       worktreePath: "/srv/limited/.mullion-worktrees/mullion-task-retry",
+      // Left over from an earlier wait for the original host.
+      retryHostId: "local",
+      retryStrandedOnHost: true,
     });
 
     const outcome = await dispatchQueuedRetry(app, retry);
@@ -167,6 +170,8 @@ describe("per-project task limit (#4215)", () => {
       resumeQueued: true,
       failureReason: WAIT,
       dispatchHeld: true,
+      retryHostId: null,
+      retryStrandedOnHost: false,
     });
   });
 
