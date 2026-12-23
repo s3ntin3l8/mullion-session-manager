@@ -209,6 +209,8 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
+      autoClaim: null,
+      maxConcurrentTasks: null,
       conventionalCommitTitles: false,
       autoTagRelease: false,
       // Issue #1726 / roadmap 8.12 — the placement mode travels with
@@ -251,6 +253,8 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
+      autoClaim: null,
+      maxConcurrentTasks: null,
       conventionalCommitTitles: true,
       autoTagRelease: false,
       // Issue #1726 / roadmap 8.12 — the placement mode travels with
@@ -293,6 +297,8 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       pushTaskBranchOnFailure: false,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
+      autoClaim: null,
+      maxConcurrentTasks: null,
       conventionalCommitTitles: false,
       autoTagRelease: true,
       // Issue #1726 / roadmap 8.12 — the placement mode travels with
@@ -337,6 +343,8 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       pushTaskBranchOnFailure: true,
       allowCrossProjectSpawn: false,
       maxAutoReturnRounds: null,
+      autoClaim: null,
+      maxConcurrentTasks: null,
       conventionalCommitTitles: false,
       autoTagRelease: false,
       // Issue #1726 / roadmap 8.12 — the placement mode travels with

@@ -67,9 +67,11 @@ export function isRateLimitParked(task: RateLimitParkTask, now: number = Date.no
 export function rateLimitParkStripText(
   task: RateLimitParkTask,
   now: number = Date.now(),
+  projectAutoClaimOff = false,
 ): string | null {
   const phase = rateLimitParkPhase(task, now);
   if (!phase || !task.rateLimitUntil) return null;
+  if (projectAutoClaimOff) return "Rate limited · auto-claim is off for this project";
   if (phase === "waiting") {
     return `Rate limited · resumes ${rateLimitResumeText(task.rateLimitUntil)}`;
   }
@@ -183,7 +185,12 @@ export interface TaskNextStepOptions {
    * claimed tasks still dispatch, and rate-limit parks still resume after
    * their reset, so their copy is unchanged. */
   autoClaimPaused?: boolean;
+  /** The task's project has auto-claim off: nothing starts its ready tasks,
+   * a rate-limit park included. */
+  projectAutoClaimOff?: boolean;
 }
+
+const PROJECT_AUTO_CLAIM_OFF = "Auto-claim is off for this project. Start it yourself.";
 
 function rateLimitParkNextLead(until: string, phase: RateLimitParkPhase): string {
   return phase === "waiting"
@@ -194,7 +201,9 @@ function rateLimitParkNextLead(until: string, phase: RateLimitParkPhase): string
 export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextStep {
   const paused = opts.autoClaimPaused === true;
   const parkPhase = rateLimitParkPhase(task);
+  const projectOff = opts.projectAutoClaimOff === true;
   if (parkPhase && task.rateLimitUntil) {
+    if (projectOff) return { lead: `Hit the provider's usage limit. ${PROJECT_AUTO_CLAIM_OFF}` };
     return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase) };
   }
   switch (task.status) {
@@ -210,6 +219,13 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
             tail: `is done${more}. Auto-claim is paused, so it will not start by itself.`,
           };
         }
+        if (projectOff) {
+          return {
+            lead: "Blocked until",
+            blocker: task.blockers[0],
+            tail: `is done${more}. ${PROJECT_AUTO_CLAIM_OFF}`,
+          };
+        }
         return {
           lead: "Starts automatically when",
           blocker: task.blockers[0],
@@ -222,7 +238,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       return {
         lead: paused
           ? "Queued. Auto-claim is paused, so it will not start by itself."
-          : "Queued. A worker starts it as soon as a slot is free.",
+          : projectOff
+            ? PROJECT_AUTO_CLAIM_OFF
+            : "Queued. A worker starts it as soon as a slot is free.",
       };
     }
     case "claimed":

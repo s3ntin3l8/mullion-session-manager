@@ -80,6 +80,7 @@ export function TaskCard({
         hostId?: string;
         placement?: PlacementMode;
         mergeOnApprove?: boolean | null;
+        autoClaim?: boolean | null;
       }
     | undefined;
   // null = task.sessionId/reviewSessionId is null (no session was ever
@@ -131,7 +132,7 @@ export function TaskCard({
   // branches is named — not just the newest.
   const abandonedBranches = describeAbandonedBranches(task.abandonedBranches);
   // #3810 — still a park after the reset, until a claim clears the park reason.
-  const rateLimitStrip = rateLimitParkStripText(task);
+  const rateLimitStrip = rateLimitParkStripText(task, undefined, project?.autoClaim === false);
 
   // Matched client-side against the project's unfiltered PR list, same
   // posture as Sidebar.tsx's own matchedPr (its doc comment explains why:

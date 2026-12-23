@@ -1,0 +1,99 @@
+import { useState } from "react";
+import type { Project } from "../../api/index.js";
+import { useDashboardStore } from "../../store/index.js";
+import { Eyebrow, Toggle } from "../../ui/primitives.js";
+import { parseMaxTaskWorkers } from "./maxTaskWorkers.js";
+
+// Issue #4215 — auto-claim and the task limit of each project, saved per row.
+
+type ProjectTaskPatch = Partial<Pick<Project, "autoClaim" | "maxConcurrentTasks">>;
+
+function ProjectRow({ project }: { project: Project }) {
+  const updateProject = useDashboardStore((s) => s.updateProject);
+  const stored = project.maxConcurrentTasks ?? null;
+  const [text, setText] = useState(stored === null ? "" : String(stored));
+  const [error, setError] = useState<string | null>(null);
+  // A change from elsewhere (Edit project, another tab) replaces the draft.
+  const [seen, setSeen] = useState(stored);
+  if (seen !== stored) {
+    setSeen(stored);
+    setText(stored === null ? "" : String(stored));
+    setError(null);
+  }
+
+  const save = (patch: ProjectTaskPatch) => {
+    setError(null);
+    updateProject(project.id, patch).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : String(err));
+    });
+  };
+
+  const commit = () => {
+    const parsed = parseMaxTaskWorkers(text);
+    if (parsed === undefined) {
+      setError("Enter a whole number of 1 or more, or leave it empty for no limit.");
+      return;
+    }
+    setError(null);
+    if (parsed !== stored) save({ maxConcurrentTasks: parsed });
+  };
+
+  const autoClaim = project.autoClaim !== false;
+
+  return (
+    <div className="settings-row" data-testid={`task-master-project-${project.id}`}>
+      <div className="settings-row-text">
+        <div className="settings-row-label">{project.name}</div>
+        {error && (
+          <div className="settings-row-desc" role="alert" style={{ color: "var(--r)" }}>
+            {error}
+          </div>
+        )}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: "var(--dim)" }}>Auto-claim</span>
+          <Toggle
+            on={autoClaim}
+            ariaLabel={`Auto-claim for ${project.name}`}
+            onChange={(v) => save({ autoClaim: v })}
+          />
+        </span>
+        <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: "var(--dim)" }}>Max tasks at once</span>
+          <input
+            // Text, not number: a number input reports unparseable text as ""
+            // and that would silently clear the limit.
+            type="text"
+            inputMode="numeric"
+            aria-label={`Max tasks at once for ${project.name}`}
+            aria-invalid={error !== null}
+            placeholder="no limit"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+            }}
+            style={{ width: 72 }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+export function TaskMasterProjects() {
+  const projects = useDashboardStore((s) => s.projects);
+  return (
+    <>
+      <Eyebrow
+        title="Projects"
+        desc="A task needs room under the global, host and project limits. A project limit does not add slots. Pause auto-claim above stops every project."
+      />
+      {(projects ?? []).map((project) => (
+        <ProjectRow key={project.id} project={project} />
+      ))}
+    </>
+  );
+}

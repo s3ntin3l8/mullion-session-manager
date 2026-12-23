@@ -3,7 +3,7 @@
 // — split into its own module for the same react-refresh/
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
-import { REVIEW_CAP_WAIT_PREFIX, WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
+import { isSlotWaitDetail } from "../../src/shared/constants.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
 import { TASK_STATUSES } from "./api/index.js";
@@ -149,8 +149,8 @@ export function boardColumnTasks(
 const awaitsWork = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
 
 /**
- * A Ready task that auto-claim could take now: the "Can start now" view, and which
- * Ready cards carry a queue number.
+ * A Ready task with nothing of its own in the way: the "Can start now" view. Ready
+ * cards carry a queue number by the same test, less projects with auto-claim off.
  */
 export function canStartNow(t: Task, now = Date.now()): boolean {
   return (
@@ -165,21 +165,27 @@ export function canStartNow(t: Task, now = Date.now()): boolean {
  * Each claimable queued task's place in line, starting at 1: Claimed tasks in
  * the order dispatch takes them, then Ready ones in the order auto-claim does.
  * A task the sweeps would skip now (archived, unapproved, blocked, a Ready one
- * not yet checked, rate-limit parked, held or failing at dispatch) has no place.
- * One exception: a task waiting only for capacity (a full host, or the review
- * limit) keeps its number, though a later task or retry can start before it.
+ * not yet checked, rate-limit parked, in a project with auto-claim off, held or
+ * failing at dispatch) has no place.
+ * One exception: a task waiting only for capacity (a full host or project, or
+ * the review limit) keeps its number, though a later task or retry can start
+ * before it.
  */
-export function queuePositions(tasks: Task[], now = Date.now()): Map<number, number> {
+export function queuePositions(
+  tasks: Task[],
+  now = Date.now(),
+  autoClaimOff: ReadonlySet<number> = new Set(),
+): Map<number, number> {
   // Every dispatch hold leaves its reason on the row.
   const claimed = orderTasksForColumn(tasks, "claimed").filter(
     (t) =>
       awaitsWork(t) &&
       t.blockedState !== "blocked" &&
-      (t.failureReason === null ||
-        t.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX) ||
-        t.failureReason.startsWith(REVIEW_CAP_WAIT_PREFIX)),
+      (t.failureReason === null || isSlotWaitDetail(t.failureReason)),
   );
-  const ready = orderTasksForColumn(tasks, "ready").filter((t) => canStartNow(t, now));
+  const ready = orderTasksForColumn(tasks, "ready").filter(
+    (t) => canStartNow(t, now) && !autoClaimOff.has(t.projectId),
+  );
   return new Map([...claimed, ...ready].map((t, i) => [t.id, i + 1]));
 }
 

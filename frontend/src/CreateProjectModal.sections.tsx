@@ -546,6 +546,10 @@ function CreateProjectModalEditFields({
   isEdit,
   launchersLoadError,
   maxAutoReturnRounds,
+  autoClaim,
+  setAutoClaim,
+  maxConcurrentTasks,
+  setMaxConcurrentTasks,
   mergeOnApprove,
   optionsWithCurrentValue,
   otherProjects,
@@ -641,6 +645,10 @@ function CreateProjectModalEditFields({
           onAutoApproveChange={setAutoApprove}
           pushTaskBranchOnFailure={pushTaskBranchOnFailure}
           onPushTaskBranchOnFailureChange={setPushTaskBranchOnFailure}
+          autoClaim={autoClaim}
+          onAutoClaimChange={setAutoClaim}
+          maxConcurrentTasks={maxConcurrentTasks}
+          onMaxConcurrentTasksChange={setMaxConcurrentTasks}
         />
       )}
 

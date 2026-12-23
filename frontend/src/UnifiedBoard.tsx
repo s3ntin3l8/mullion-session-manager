@@ -373,7 +373,10 @@ export function UnifiedBoard({
   // TasksPanel.tsx — surfaced here verbatim rather than reimplemented.
   const [dragError, setDragError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
-  const queue = useMemo(() => queuePositions(tasks), [tasks]);
+  const queue = useMemo(() => {
+    const autoClaimOff = new Set(projects.filter((p) => p.autoClaim === false).map((p) => p.id));
+    return queuePositions(tasks, undefined, autoClaimOff);
+  }, [tasks, projects]);
   const draggingTask =
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 

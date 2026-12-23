@@ -17,6 +17,7 @@ import {
   reviewAgentOptions,
   withCurrentReviewAgent,
 } from "../agentOptions.js";
+import { TaskMasterProjects } from "./TaskMasterProjects.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
 // is surfaced at all (it previously only had a backend/API surface). Every
@@ -393,6 +394,8 @@ export function TaskMasterSection() {
           Reset
         </SecondaryButton>
       </Row>
+
+      <TaskMasterProjects />
 
       <Eyebrow
         title="Server settings"

@@ -147,6 +147,8 @@ export const projectsApi = {
         | "acceptsMessagesFrom"
         | "acceptsMessagesFromList"
         | "maxAutoReturnRounds"
+        | "autoClaim"
+        | "maxConcurrentTasks"
         | "conventionalCommitTitles"
         | "autoTagRelease"
         | "injectAgentGuide"

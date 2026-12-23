@@ -372,3 +372,17 @@ export const WORKER_SLOT_WAIT_PREFIX = "Waiting for a free worker slot on ";
 // "<n> of <limit>)". A capacity wait like the one above, and it shares the
 // blocked hold's "Waiting for " prefix in the same way.
 export const REVIEW_CAP_WAIT_PREFIX = "Waiting for reviews to finish (";
+
+// Issue #4215 — the wait of a task whose project is at its task limit.
+export const PROJECT_SLOT_WAIT_DETAIL = "Waiting for a free task slot in this project";
+
+/** True for a capacity wait: a full host, a full project or the review limit
+ * (not a failure). The reservation resolves or re-writes it. */
+export function isSlotWaitDetail(reason: string | null | undefined): boolean {
+  return (
+    !!reason &&
+    (reason === PROJECT_SLOT_WAIT_DETAIL ||
+      reason.startsWith(WORKER_SLOT_WAIT_PREFIX) ||
+      reason.startsWith(REVIEW_CAP_WAIT_PREFIX))
+  );
+}

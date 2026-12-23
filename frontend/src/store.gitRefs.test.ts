@@ -41,6 +41,8 @@ const PROJECT_1: Project = {
   autoApprove: null,
   allowCrossProjectSpawn: null,
   maxAutoReturnRounds: null,
+  autoClaim: null,
+  maxConcurrentTasks: null,
   conventionalCommitTitles: null,
   autoTagRelease: null,
   injectAgentGuide: null,

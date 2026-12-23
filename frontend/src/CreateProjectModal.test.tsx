@@ -1137,3 +1137,74 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
+
+describe("CreateProjectModal — auto-claim and task limit (#4215)", () => {
+  function renderEdit(over: Partial<React.ComponentProps<typeof CreateProjectModal>> = {}) {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <CreateProjectModal
+        mode="edit"
+        initialName="mullion"
+        initialPath="/home/x/mullion"
+        projectId={1}
+        onClose={vi.fn()}
+        onCreate={onCreate}
+        {...over}
+      />,
+    );
+    return onCreate;
+  }
+  const autoClaim = () =>
+    screen.getByRole("checkbox", { name: "Start this project's ready tasks automatically" });
+  const limit = () => screen.getByRole("textbox", { name: "Max tasks at once" });
+  const save = () => screen.getByRole("button", { name: /save/i });
+
+  it("shows the defaults and sends neither field when they are unchanged", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit();
+    expect(autoClaim()).toBeChecked();
+    expect(limit()).toHaveValue("");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].autoClaim).toBeUndefined();
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBeUndefined();
+  });
+
+  it("sends a changed switch and limit", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit();
+    await user.click(autoClaim());
+    await user.type(limit(), "3");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0]).toMatchObject({ autoClaim: false, maxConcurrentTasks: 3 });
+  });
+
+  it("sends an unreadable limit as 0 for the server to refuse, not as no limit", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({ initialMaxConcurrentTasks: 2 });
+    await user.clear(limit());
+    await user.type(limit(), "1e");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBe(0);
+  });
+
+  it("clears a stored limit with an empty field", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({ initialAutoClaim: false, initialMaxConcurrentTasks: 2 });
+    expect(autoClaim()).not.toBeChecked();
+    await user.clear(limit());
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBeNull();
+  });
+});

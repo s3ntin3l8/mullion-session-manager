@@ -330,6 +330,7 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "tasks", text: "task master enable autonomous claim board" },
   { section: "tasks", text: "pause auto-claim kill switch" },
   { section: "tasks", text: "max concurrent claims cap in flight" },
+  { section: "tasks", text: "projects auto-claim max tasks at once limit" },
   { section: "tasks", text: "per-task budget minutes timeout" },
   { section: "tasks", text: "progress comment throttle github issue" },
   { section: "tasks", text: "review while ci runs" },

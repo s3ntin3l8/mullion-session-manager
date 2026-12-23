@@ -297,6 +297,27 @@ describe("projects route", () => {
       });
     }
 
+    it("stores, returns and clears autoClaim and maxConcurrentTasks (#4215)", async () => {
+      const { app, id } = await appWithProject("project-slots-p");
+
+      const set = await patchProject(app, id, { autoClaim: false, maxConcurrentTasks: 2 });
+      expect(set.statusCode).toBe(200);
+      expect(set.json()).toMatchObject({ autoClaim: false, maxConcurrentTasks: 2 });
+      const list = await app.inject({ method: "GET", url: "/api/projects" });
+      expect(list.json().find((p: { id: number }) => p.id === id)).toMatchObject({
+        autoClaim: false,
+        maxConcurrentTasks: 2,
+      });
+
+      for (const bad of [0, -1, 1.5, "2", true, "", []]) {
+        const res = await patchProject(app, id, { maxConcurrentTasks: bad });
+        expect(res.statusCode, `value ${JSON.stringify(bad)}`).toBe(400);
+      }
+
+      const cleared = await patchProject(app, id, { autoClaim: null, maxConcurrentTasks: null });
+      expect(cleared.json()).toMatchObject({ autoClaim: null, maxConcurrentTasks: null });
+    });
+
     it("accepts 0 as unlimited, and rejects a negative maxAutoReturnRounds", async () => {
       const { app, id } = await appWithProject("round-cap-invalid-p");
 

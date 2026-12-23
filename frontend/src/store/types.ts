@@ -173,6 +173,8 @@ export interface ProjectsSlice {
         | "acceptsMessagesFrom"
         | "acceptsMessagesFromList"
         | "maxAutoReturnRounds"
+        | "autoClaim"
+        | "maxConcurrentTasks"
         | "conventionalCommitTitles"
         | "autoTagRelease"
         | "injectAgentGuide"

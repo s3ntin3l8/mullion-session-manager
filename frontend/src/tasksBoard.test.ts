@@ -1,4 +1,4 @@
-import { WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
+import { PROJECT_SLOT_WAIT_DETAIL, WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
 import { describe, it, expect } from "vitest";
 import {
   TASK_COLUMNS,
@@ -499,5 +499,22 @@ describe("queuePositions", () => {
       now,
     );
     expect([...positions]).toEqual([[7, 1]]);
+  });
+});
+
+describe("queuePositions for a full project (#4215)", () => {
+  it("keeps the place of a task waiting for a slot in its project", () => {
+    const failureReason = PROJECT_SLOT_WAIT_DETAIL;
+    const positions = queuePositions([makeTask({ id: 1, status: "claimed", failureReason })]);
+    expect(positions.get(1)).toBe(1);
+  });
+});
+
+describe("queuePositions for a project with auto-claim off (#4215)", () => {
+  it("gives its ready tasks no place in line", () => {
+    const off = makeTask({ id: 1, projectId: 1, status: "ready" });
+    const on = makeTask({ id: 2, projectId: 2, status: "ready" });
+    const positions = queuePositions([off, on], Date.now(), new Set([1]));
+    expect([...positions]).toEqual([[2, 1]]);
   });
 });
