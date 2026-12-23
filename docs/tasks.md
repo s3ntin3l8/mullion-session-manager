@@ -1692,7 +1692,7 @@ extensive design comments.
   case (surfaced as `worktree-failed`), the same way a fresh claim's own
   orphan-clearing (`clearOrphanedTaskWorktree`) would refuse a dirty
   leftover — but retry doesn't run that clearing step first, since it would
-  delete exactly the branch retry exists to preserve. A human needs to
+  refuse exactly the branch with commits that retry exists to resume. A human needs to
   resolve it manually today. This no longer includes the `* → reviewing`
   gate's own no-commits failure (`#722`, now proxied to remote hosts too
   via `commitHostWipChanges`, issue `#1100` — see

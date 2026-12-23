@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { longPathArgs } from "./git-env.js";
 import { isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import { runGitPull } from "./git-pull.js";
@@ -285,6 +286,7 @@ export async function rebaseRemoteBranch(
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
   try {
     const added = await runGit(cwd, [
+      ...longPathArgs(),
       "worktree",
       "add",
       "--detach",

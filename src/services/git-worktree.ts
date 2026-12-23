@@ -10,10 +10,15 @@ import {
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { gitIdentityArgs, gitIdentityEnv, type GitIdentity } from "./git-env.js";
-import { runGitResult, type GitResult } from "./git-run.js";
+import { gitIdentityArgs, gitIdentityEnv, longPathArgs, type GitIdentity } from "./git-env.js";
+import { runGitResult, type GitResult, type GitTimeoutPolicy } from "./git-run.js";
 import { getGitStatus } from "./git-status.js";
-import { listWorktrees } from "./git-refs.js";
+import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
+import {
+  commitOf,
+  deleteBranchWithoutCommits,
+  removeFailedAdd,
+} from "./git-worktree-failed-add.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 import { forkPreviewBranch } from "../shared/constants.js";
@@ -74,8 +79,9 @@ function runGit(
   args: string[],
   extraEnv: NodeJS.ProcessEnv = {},
   timeoutMs = GIT_TIMEOUT_MS,
+  onTimeout?: GitTimeoutPolicy,
 ): Promise<GitResult> {
-  return runGitResult({ cwd, args, timeoutMs, extraEnv });
+  return runGitResult({ cwd, args, timeoutMs, extraEnv, onTimeout });
 }
 
 // Same absolute-path + no-".."-segment guard as git-refs.ts/git-status.ts —
@@ -221,16 +227,21 @@ export interface CreateWorktreeResult {
   command?: string;
 }
 
+// git's progress meter ("Updating files:  12% (3/25)"), redrawn with "\r".
+const PROGRESS_LINE_RE = /^(remote: )?[A-Z][A-Za-z ]+:\s+\d+%/;
+
 /**
  * Issue #3620 — git's stderr cut down for an API message and a log line: the
  * LAST few non-empty lines (git prints its `fatal:` reason last, after any
- * hints), capped from the end. Empty when git printed nothing.
+ * hints), capped from the end. Progress output is dropped first (#4272): it
+ * would otherwise fill the cap and push the errors out. Empty when git printed
+ * nothing else.
  */
 export function gitStderrTail(stderr: string, maxLines = 3, maxChars = 300): string {
   const lines = stderr
-    .split("\n")
+    .split(/[\r\n]/)
     .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0);
+    .filter((line) => line.trim().length > 0 && !PROGRESS_LINE_RE.test(line));
   const tail = lines.slice(-maxLines).join("\n");
   return tail.length > maxChars ? tail.slice(tail.length - maxChars) : tail;
 }
@@ -375,10 +386,42 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   // --set-upstream" prompt a plain new branch gets. Now that the base-ref
   // pickers default to `origin/<default>` rather than the current local
   // branch, this is load-bearing, not just hardening.
-  const args = ["worktree", "add", "--no-track", "-b", branch, worktreePath, baseRef];
+  const args = [
+    ...longPathArgs(),
+    "worktree",
+    "add",
+    "--no-track",
+    "-b",
+    branch,
+    worktreePath,
+    baseRef,
+  ];
   const command = `git ${args.join(" ")}`;
-  const result = await runGit(projectRoot, args);
+  // Read before the add, so a failure removes only what it created itself.
+  const pathExisted = existsSync(worktreePath);
+  const branchExisted = (await commitOf(projectRoot, `refs/heads/${branch}`)) !== null;
+  const baseSha = await commitOf(projectRoot, baseRef);
+  // A timed-out add takes its checkout subprocess down with it, so nothing is
+  // still writing while the leftovers are removed. Not on Windows, where
+  // `detached` (what a group kill needs) opens a console.
+  const result = await runGit(
+    projectRoot,
+    args,
+    {},
+    GIT_TIMEOUT_MS,
+    process.platform === "win32" ? undefined : "kill-group",
+  );
   if (result.code !== 0) {
+    const reason = result.code === null ? null : classifyCreateFailure(result.stderr);
+    // "already exists" means git refused before creating anything at the path
+    // (and, for the branch, that someone else made it since the check above).
+    if (reason !== "branch-exists") {
+      await removeFailedAdd(projectRoot, {
+        worktreePath: pathExisted || reason === "path-exists" ? null : worktreePath,
+        branch: branchExisted ? null : branch,
+        baseSha,
+      });
+    }
     if (result.code === null) {
       // Hermes review, this PR — runGit's `child.on("error")` handler also
       // resolves `{code: null, stderr: String(err)}` for a genuine spawn
@@ -393,11 +436,10 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
       }
       return { created: false, reason: "timeout", command };
     }
-    const reason = classifyCreateFailure(result.stderr);
     const tail = gitStderrTail(result.stderr);
     return {
       created: false,
-      reason,
+      reason: reason ?? "create-failed",
       detail: tail.length > 0 ? tail : undefined,
       command,
     };
@@ -453,7 +495,7 @@ export async function checkoutBranchWorktree(
   ensureExcluded(projectRoot, baseDir);
 
   await runGit(projectRoot, ["worktree", "prune"]);
-  const args = ["worktree", "add", "--detach", worktreePath, branch];
+  const args = [...longPathArgs(), "worktree", "add", "--detach", worktreePath, branch];
   const result = await runGit(projectRoot, args);
   if (result.code !== 0) {
     // Issue #3620 — git's own reason, not a bare null: "invalid reference:
@@ -1070,46 +1112,18 @@ export interface ClearOrphanedTaskWorktreeResult {
  * `removeWorktreeIfClean` alone only clears the directory half; the branch
  * survives it by design (see that function's own doc comment).
  *
- * Deleting the branch here — unlike `removeWorktreeIfClean`, which
- * deliberately preserves a worktree's branch for every OTHER caller (the
- * `→ done`/`→ failed` cleanup paths need that branch to survive; it's what
- * an open PR points at) — is safe specifically for THIS namespace:
- * `mullion/task-<id>-<slug>` branches are only ever created by task-claim.ts
- * itself, for exactly this task id, never user-chosen. A leftover one here
- * means either (a) it's brand new with zero commits — the realistic case,
- * since worktree creation and branch creation are one atomic `git worktree
- * add -b` call, so a leftover from "worktree created, then something after
- * it failed" never had a chance to receive any agent work — or (b) stale
- * work from an already-abandoned prior attempt on this same task, which a
- * fresh claim starts over from `baseRef` regardless of whether the old
- * branch survives; nothing merges an old task-branch's commits into a new
- * claim's worktree.
+ * The branch is deleted only when it holds no commit beyond the base a new
+ * claim is cut from (the clone's default branch, read without a fetch: a
+ * leftover was cut from an earlier value of that same ref), whether or not a
+ * directory was found with it. A branch with commits is kept and reported:
+ * that is the shape of a failed task's preserved work (the `→ failed` cleanup
+ * removes the worktree and keeps the branch), and deleting it would destroy
+ * the work. A branch with none is what a failed `git worktree add -b` leaves
+ * with no directory at all (issue #4272), and nothing is lost with it.
  *
- * Refuses (leaves both worktree and branch in place) only when the
- * worktree still holds uncommitted changes or conflicts — the one real
- * risk `removeWorktreeIfClean` itself guards against.
- *
- * The branch is deleted ONLY when this call actually found and removed
- * real directory content (a clean worktree, or the non-repo-leftover case
- * below) — never on a bare "nothing at `worktreePath` at all" outcome
- * (independent review, PR #476). That distinction matters: "nothing on
- * disk" is exactly the steady-state left by the `→ failed` lifecycle
- * cleanup (`removeWorktreeIfClean`, called directly from
- * task-reconciler.ts/session-reconciler.ts), which removes the WORKTREE
- * but deliberately preserves the BRANCH so a task's committed-but-unpushed
- * work survives its failure — see that function's own doc comment. Once a
- * future retry path reaches a task in that state (`task-state.ts` already
- * models `failed → ready` as a legal transition, even though nothing in
- * this PR's shipped routes exercises it yet), a bare "clear whatever's
- * named `mullion/task-<id>-<slug>`" here would silently destroy exactly the work
- * that preservation exists to protect. When directory content WAS present
- * (worktree creation and branch creation are one atomic `git worktree add
- * -b` call, so a leftover from "worktree created, then something after it
- * failed before any agent ever ran" provably has zero commits beyond
- * `baseRef`), deleting the branch is safe — see below. When nothing was
- * present but the branch still exists anyway, this refuses instead of
- * either destroying it or reporting false success while a real
- * `git worktree add -b` collision remains for the caller.
+ * Refuses (leaves both worktree and branch in place) when the worktree still
+ * holds uncommitted changes or conflicts — the risk `removeWorktreeIfClean`
+ * itself guards against.
  *
  * `removeWorktreeIfClean`'s `"not-a-repo"` reason conflates two cases this
  * function must NOT treat the same: "nothing exists at this path" (truly
@@ -1143,7 +1157,6 @@ export async function clearOrphanedTaskWorktree(
     return { cleared: false, reason: removeResult.reason };
   }
 
-  let directoryWasPresent = removeResult.removed;
   if (removeResult.reason === "not-a-repo") {
     // See the doc comment above for why a leftover non-repo directory
     // still needs clearing here. Containment is validated FIRST, against
@@ -1175,7 +1188,6 @@ export async function clearOrphanedTaskWorktree(
     // dismissal — see dock-config.ts's isSymlinkPath for the fuller note —
     // so the dismissal above happened via the API instead.)
     if (existsSync(resolvedWorktreePath)) {
-      directoryWasPresent = true;
       rmSync(resolvedWorktreePath, { recursive: true, force: true });
     }
   }
@@ -1203,26 +1215,16 @@ export async function clearOrphanedTaskWorktree(
   if ((opts.abandonedBranchNames ?? []).includes(branchName)) {
     return { cleared: true };
   }
-  const branchExists =
-    (
-      await runGit(path.resolve(cwd), [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `refs/heads/${branchName}`,
-      ])
-    ).code === 0;
-  if (!branchExists) return { cleared: true };
-  if (!directoryWasPresent) {
-    // See the doc comment above — this branch alone, with no directory
-    // content to have justified deleting it, is exactly the shape a
-    // successfully-failed task's preserved-on-purpose work leaves behind.
+  const projectRoot = path.resolve(cwd);
+  // A registration whose directory is gone still counts as a checkout.
+  await runGit(projectRoot, ["worktree", "prune"]);
+  const baseRef = await resolveDefaultBaseRefNoFetch(projectRoot);
+  if (!(await deleteBranchWithoutCommits(projectRoot, branchName, baseRef))) {
     return {
       cleared: false,
       reason: "stale branch from a prior attempt exists — resolve manually",
     };
   }
-  await runGit(path.resolve(cwd), ["branch", "-D", branchName]);
   return { cleared: true };
 }
 
@@ -1340,7 +1342,13 @@ export async function resumeTaskWorktree(
     return { path: worktreePath, branch: branchName, reused: true };
   }
 
-  const result = await runGit(projectRoot, ["worktree", "add", worktreePath, branchName]);
+  const result = await runGit(projectRoot, [
+    ...longPathArgs(),
+    "worktree",
+    "add",
+    worktreePath,
+    branchName,
+  ]);
   if (result.code !== 0) return null;
   return { path: worktreePath, branch: branchName };
 }
@@ -1399,6 +1407,7 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
   try {
     const added = await runGit(cwd, [
+      ...longPathArgs(),
       "worktree",
       "add",
       "--detach",

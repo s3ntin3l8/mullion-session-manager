@@ -788,6 +788,40 @@ describe("claimTask", () => {
       fs.rmSync(cwd, { recursive: true, force: true });
     });
 
+    it("clears a leftover branch with no directory and no commits, and dispatches (#4272)", async () => {
+      const app = await buildApp();
+      const cwd = createGitRepo();
+      const projectId = await createProject(app, cwd);
+      const task = insertReadyTask(app, projectId, 68);
+      git(cwd, ["branch", deriveTaskBranchName(task), "main"]);
+
+      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(outcome.ok).toBe(true);
+      if (outcome.ok) expect(outcome.session.cwd).toBe(deriveWorktreePathForTask(cwd, task));
+
+      fs.rmSync(cwd, { recursive: true, force: true });
+    });
+
+    it("never deletes a leftover branch that holds a commit", async () => {
+      const app = await buildApp();
+      const cwd = createGitRepo();
+      const projectId = await createProject(app, cwd);
+      const task = insertReadyTask(app, projectId, 69);
+      const branch = deriveTaskBranchName(task);
+      git(cwd, ["checkout", "-b", branch]);
+      git(cwd, ["commit", "--allow-empty", "-m", "work", "--no-verify"]);
+      git(cwd, ["checkout", "main"]);
+
+      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
+      if (!outcome.ok) expect(outcome.detail).toContain("stale branch");
+      git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}`]);
+
+      fs.rmSync(cwd, { recursive: true, force: true });
+    });
+
     it("stamps status/worktreePath/branchName into the row at dispatch's reservation time, before the worktree exists on disk (independent review, PR #476)", async () => {
       // Closes a race with plugins/task-watcher.ts's boot-time orphan sweep:
       // that sweep treats any on-disk task-worktree directory not

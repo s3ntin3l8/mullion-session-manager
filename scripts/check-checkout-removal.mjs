@@ -64,6 +64,11 @@ export const ALLOWLIST = [
     count: 1,
   },
   {
+    scope: "src/services/git-worktree-failed-add.ts#removeFailedAdd",
+    why: "removes only what a failed `git worktree add` just created, so no browser can exist for it (#4272)",
+    count: 1,
+  },
+  {
     scope: "src/services/git-worktree-transfer.ts#importWorktreeState",
     why: "rolls back a worktree this call just created before returning it, so no browser can exist for it (#4009)",
     count: 1,
