@@ -9,6 +9,9 @@ import { TaskStatusStrip } from "./TaskStatusStrip.js";
 import { initialOpenSections } from "./stackLayout.js";
 import type { StackSection } from "./stackLayout.js";
 
+const inSectionBody = (target: EventTarget) =>
+  target instanceof Element && target.closest(".stacked-section-body") !== null;
+
 // The board while it is narrow (#3011, design section 2 frame 2b): one
 // section per status, active ones first, Backlog and Done collapsed. Each
 // header carries the count and a dot when a task in it needs the owner; the
@@ -110,6 +113,19 @@ export function StackedBoard({
               if (el) sectionEls.current.set(section.id, el);
               else sectionEls.current.delete(section.id);
             }}
+            // On the section, not the header button, so the header's margin
+            // takes the drop too. The body's column handles its own drops.
+            onDragOver={(e) => {
+              if (headerDrop?.id !== section.id || inSectionBody(e.target)) return;
+              if (e.dataTransfer.types.includes(TASK_DRAG_MIME)) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              if (headerDrop?.id !== section.id || inSectionBody(e.target)) return;
+              const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME) || NaN);
+              if (!Number.isFinite(draggedId)) return;
+              e.preventDefault();
+              headerDrop.onDrop(draggedId);
+            }}
           >
             <button
               type="button"
@@ -118,17 +134,6 @@ export function StackedBoard({
               aria-controls={expanded ? bodyId : undefined}
               disabled={folds(section.id)}
               onClick={() => toggle(section.id)}
-              onDragOver={(e) => {
-                if (headerDrop?.id !== section.id) return;
-                if (e.dataTransfer.types.includes(TASK_DRAG_MIME)) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                if (headerDrop?.id !== section.id) return;
-                const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME) || NaN);
-                if (!Number.isFinite(draggedId)) return;
-                e.preventDefault();
-                headerDrop.onDrop(draggedId);
-              }}
             >
               {expanded ? (
                 <ChevronDownIcon size={12} aria-hidden="true" />

@@ -132,6 +132,10 @@ describe("UnifiedBoard claim by drag", () => {
     expect(fireEvent.dragOver(header(), drag(4))).toBe(false);
     fireEvent.drop(header(), drag(4));
     expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId: 2 });
+    // The header's margin is part of the section, not of the button.
+    fireEvent.drop(header().parentElement!, drag(4));
+    expect(claimTask).toHaveBeenLastCalledWith(4, { beforeTaskId: 2 });
+    expect(claimTask).toHaveBeenCalledTimes(2);
     rect.mockRestore();
   });
 
