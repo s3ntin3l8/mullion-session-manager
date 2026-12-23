@@ -135,6 +135,15 @@ describe("webhook routes", () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it("does not refuse a burst of 300 deliveries within one minute", async () => {
+    const app = await buildTestApp();
+    const statuses: number[] = [];
+    for (let i = 0; i < 300; i++) {
+      statuses.push((await deliver(app, "ping", { zen: "anything" })).statusCode);
+    }
+    expect(statuses).not.toContain(429);
+  });
+
   // #490b — a stale secret surviving a disable (or a hook that was
   // force-disabled without a matching unregister) must not keep verifying
   // deliveries; getWebhookSecret now returns null once webhookEnabled is

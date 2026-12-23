@@ -138,7 +138,8 @@ export async function webhookRoutes(app: FastifyInstance) {
   // app level and relies entirely on signature verification.
   app.post(
     "/api/webhooks/github",
-    { config: { rateLimit: { max: 200, timeWindow: "1 minute" } } },
+    // All repositories share this limit, and GitHub does not resend a refused delivery.
+    { config: { rateLimit: { max: 1000, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const secret = getWebhookSecret(app);
       if (!secret) {
