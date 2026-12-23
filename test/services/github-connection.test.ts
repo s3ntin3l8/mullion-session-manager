@@ -117,6 +117,18 @@ describe("GitHub connection pool", () => {
     expect(log.warn).toHaveBeenCalledTimes(2);
   });
 
+  it("lifts the once-a-minute limit after a response", async () => {
+    const timeouts = shortTimeouts();
+    await failPosts(5);
+    timeouts.mockRestore();
+    status = 200;
+    await post();
+    status = null;
+    shortTimeouts();
+    await failPosts(5);
+    expect(getGitHubConnectionState().poolResets).toBe(2);
+  });
+
   it("resets once for 10 concurrent failures", async () => {
     shortTimeouts();
     await Promise.all(Array.from({ length: 10 }, () => failPosts(1)));

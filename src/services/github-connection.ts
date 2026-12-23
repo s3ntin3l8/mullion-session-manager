@@ -63,6 +63,8 @@ function recordSuccess(): void {
   consecutiveFailures = 0;
   agentFailures = 0;
   unreachableSince = null;
+  // The once-a-minute limit only covers failures that continue.
+  lastResetAt = null;
   lastSuccessAt = at;
 }
 
