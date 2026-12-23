@@ -6,6 +6,7 @@ import { pickRepoOwners, repoKey, resolveRepoKeys, type ResolvedRepo } from "./r
 import type { GitHubRepoRef } from "./git-remote.js";
 import { GitHubApiError, listLabeledIssues, type TaskIssue } from "./github.js";
 import { getIssueState, getIssueSummary, getIssueTitle } from "./github-write.js";
+import { RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -71,8 +72,9 @@ const MAX_DEPENDENCY_CHECKS_PER_SWEEP = 20;
 // Display-refresh pass (issue: dependency badges stuck on "Checking
 // dependencies…") — resolveStaleTaskBlockers below. refreshTaskBlockers's
 // ONLY poll-path caller used to be autoClaimReadyTasks, which is gated on
-// `autoClaimPaused` and only ever looks at `ready` tasks — so a paused
-// install, or one whose GitHub-linked tasks are all still `backlog`, left
+// `autoClaimPaused` (rate-limit parks aside) and only ever looks at `ready`
+// tasks — so a paused install, or one whose GitHub-linked tasks are all
+// still `backlog`, left
 // every one of them at `dependencyGate() === "unresolved"` forever, with
 // nothing ever calling refreshTaskBlockers to move them off it. This pass
 // is the fix: it runs unconditionally (still behind pollOnce's own
@@ -1072,6 +1074,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // human can still manually claim/approve/reject while paused. Both are
   // now settings-backed and take effect on the next sweep with no restart
   // (see task-config.ts). Read fresh every sweep, not cached.
+  //
+  // #4184 — pause means "start no new work". A rate-limit park is work that
+  // was already claimed and got interrupted, so a paused sweep still resumes
+  // those (and only those) once their reset has passed, behind the same gates.
   async function autoClaimReadyTasks(
     githubContext: Map<number, { owner: string; repo: string; token: string }>,
   ): Promise<Set<number>> {
@@ -1086,10 +1092,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     // in the very same sweep.
     const refreshedThisSweep = new Set<number>();
 
-    if (getStoredSettings(app.db).taskMaster.autoClaimPaused) {
-      app.log.debug("[task-watcher] auto-claim is paused, skipping");
-      return refreshedThisSweep;
-    }
+    const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
 
     const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
     const occupied = countOccupiedSlots(app);
@@ -1111,6 +1114,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         blockedBy: tasks.blockedBy,
         blockedByCheckedAt: tasks.blockedByCheckedAt,
         rateLimitUntil: tasks.rateLimitUntil,
+        failureReason: tasks.failureReason,
       })
       .from(tasks)
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
@@ -1128,6 +1132,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
       if (row.rateLimitUntil != null && row.rateLimitUntil.getTime() > Date.now()) continue;
+      // The reason, not the reset alone, marks a park: a reset can linger on
+      // a row that is waiting for something else.
+      const resumesPark =
+        row.failureReason === RATE_LIMIT_PARK_REASON && row.rateLimitUntil != null;
+      if (paused && !resumesPark) continue;
 
       let gateRow: DependencyGateRow = row;
       let gate = dependencyGate(gateRow);

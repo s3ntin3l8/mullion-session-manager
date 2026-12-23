@@ -116,7 +116,8 @@ webhook event list.
 
 **Display refresh is a separate, decoupled pass.** Everything above is
 `autoClaimReadyTasks`'s own lazy check — it exists to gate a _claim
-decision_ and is intentionally narrow: gated on `taskMaster.autoClaimPaused`,
+decision_ and is intentionally narrow: gated on `taskMaster.autoClaimPaused` (which
+still lets a rate-limit park whose reset has passed through),
 scoped to `ready` tasks only, on a tight 5-minute TTL. Before this pass
 existed, it was also the _only_ poll-path caller of `refreshTaskBlockers`,
 which meant a paused install, or one whose GitHub-linked tasks hadn't been
@@ -3475,7 +3476,10 @@ soft Claude Code usage limit states no reset, so it records `lastRateLimitAt`
 and gets grace, never a park.
 
 The park leaves the branch with `resumeQueued`, so the claim after the reset
-resumes it through `dispatchQueuedRetry`. When the park interrupted an
+resumes it through `dispatchQueuedRetry`. The auto-claim sweep makes that
+claim even while auto-claim is paused (`#4184`): it takes a `ready` row whose
+`failureReason` is `RATE_LIMIT_PARK_REASON` and whose `rateLimitUntil` has
+passed, and no other. When the park interrupted an
 auto-return round, the row still holds that round's `resumeSeedPrompt` (see
 [Review agent mechanics](#review-agent-mechanics)), and the dispatch spawns
 with it instead of the retry prompt and keeps `approvalCarriedAt`, so a

@@ -514,6 +514,7 @@ export interface AppSettings {
   // Security & trust row asks for, distinct from MULLION_TASK_MASTER_ENABLED
   // (an env var that needs a process restart to flip). Checked fresh by the
   // auto-claim pass every sweep, so pausing takes effect immediately.
+  // Rate-limit-parked tasks still resume after their reset (#4184).
   //
   // Follow-up (Settings UI for the safety envelope): enabled/maxConcurrent/
   // budgetMinutes/progressCommentMinutes let the dashboard override the

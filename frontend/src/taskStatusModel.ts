@@ -177,23 +177,14 @@ export interface NextStep {
 export interface TaskNextStepOptions {
   /** Settings → Task Master "Pause auto-claim". A ready task will not be
    * claimed until it is off; the copy must not promise that start. Already
-   * claimed tasks still dispatch, so their copy is unchanged. */
+   * claimed tasks still dispatch, and rate-limit parks still resume after
+   * their reset, so their copy is unchanged. */
   autoClaimPaused?: boolean;
 }
 
-function rateLimitParkNextLead(
-  until: string,
-  phase: RateLimitParkPhase,
-  autoClaimPaused: boolean,
-): string {
-  const when = rateLimitResumeText(until);
-  if (phase === "waiting") {
-    return autoClaimPaused
-      ? `Hit the provider's usage limit. The reset is ${when}, but auto-claim is paused, so it will not start by itself.`
-      : `Hit the provider's usage limit. Resumes automatically ${when}.`;
-  }
-  return autoClaimPaused
-    ? "Hit the provider's usage limit. The reset has passed, but auto-claim is paused, so it will not start by itself."
+function rateLimitParkNextLead(until: string, phase: RateLimitParkPhase): string {
+  return phase === "waiting"
+    ? `Hit the provider's usage limit. Resumes automatically ${rateLimitResumeText(until)}.`
     : "Hit the provider's usage limit. The reset has passed; waiting for a free slot to resume.";
 }
 
@@ -201,7 +192,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
   const paused = opts.autoClaimPaused === true;
   const parkPhase = rateLimitParkPhase(task);
   if (parkPhase && task.rateLimitUntil) {
-    return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase, paused) };
+    return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase) };
   }
   switch (task.status) {
     case "backlog":
