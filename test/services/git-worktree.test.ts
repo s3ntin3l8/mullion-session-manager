@@ -608,6 +608,15 @@ describe("deriveWorktreePath", () => {
   it("respects an explicit baseDir override", () => {
     expect(deriveWorktreePath("/repo", "seed", "/custom/base")).toBe("/custom/base/seed");
   });
+
+  it("keeps a Windows host's drive path on that host (never prefixed with the primary's cwd)", () => {
+    expect(deriveWorktreePath("D:\\Projects\\app", "mullion/task-7")).toBe(
+      "D:\\Projects\\app\\.mullion-worktrees\\mullion-task-7",
+    );
+    expect(deriveWorktreePath("d:/Projects/app/", "seed")).toBe(
+      "d:\\Projects\\app\\.mullion-worktrees\\seed",
+    );
+  });
 });
 
 describe("deriveTaskBranchName", () => {
