@@ -15,10 +15,57 @@ import {
   type CreateProjectModalFormState,
 } from "./CreateProjectModal.form.js";
 
+// Issue #4209 — the project's allowed hosts, one checkbox per registered host.
+function AllowedHostsField({
+  hosts,
+  selected,
+  onChange,
+}: {
+  hosts: CreateProjectModalFormState["hosts"];
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  // An empty host list is "not loaded" (the `local` row always exists), so
+  // nothing can be called removed yet.
+  if (hosts.length === 0) return null;
+  const rows = [
+    ...hosts.map((h) => ({
+      id: h.id,
+      label: h.id === LOCAL_HOST_ID ? "This machine" : h.name,
+    })),
+    ...selected
+      .filter((id) => !hosts.some((h) => h.id === id))
+      .map((id) => ({ id, label: "Removed host" })),
+  ];
+  return (
+    <div className="create-modal-field" role="group" aria-label="Allowed hosts">
+      <span className="create-modal-field-hint">Allowed hosts</span>
+      {rows.map((row) => (
+        <label key={row.id} className="create-modal-dir-confirm-checkbox">
+          <input
+            type="checkbox"
+            checked={selected.includes(row.id)}
+            onChange={(e) =>
+              onChange(
+                e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id),
+              )
+            }
+          />
+          {row.label}
+        </label>
+      ))}
+      <span className="create-modal-field-hint">
+        None ticked means any host. A ticked burst host is used too.
+      </span>
+    </div>
+  );
+}
+
 function CreateProjectModalPlacementFields({
   autoDetectedHostIds,
   flagAllowBurst,
   flagCapabilities,
+  flagHosts,
   flagPlatforms,
   hostId,
   hostPathRows,
@@ -37,6 +84,7 @@ function CreateProjectModalPlacementFields({
   setError,
   setFlagAllowBurst,
   setFlagCapabilities,
+  setFlagHosts,
   setFlagPlatforms,
   setHostId,
   setHostPaths,
@@ -147,7 +195,8 @@ function CreateProjectModalPlacementFields({
           </label>
           <span className="create-modal-field-hint">
             Burst hosts (laptops that are not always on) stay out of Auto and unattended Task Master
-            unless this is on. A task's Platform:/Host: line overrides the platform and burst flags.
+            unless this is on. A task's Platform:/Host: line overrides the allowed hosts, platform
+            and burst flags.
           </span>
           {PLACEMENT_CAPABILITIES.map((c) => (
             <label key={c} className="create-modal-dir-confirm-checkbox">
@@ -171,6 +220,7 @@ function CreateProjectModalPlacementFields({
             {placement === "auto" ? ", nor by automatic placement" : ""}. A host that has not
             reported its capabilities is still tried.
           </span>
+          <AllowedHostsField hosts={hosts} selected={flagHosts} onChange={setFlagHosts} />
           <label className="create-modal-field-hint" htmlFor="pre-provision-mode">
             Pre-provision checkouts
           </label>

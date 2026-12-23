@@ -1,6 +1,10 @@
 import { LOCAL_HOST_ID } from "../../src/shared/constants.js";
 import type { Host, Project } from "./api/index.js";
-import { capabilityFlagViolation, platformFlagViolation } from "./command-palette/hostTarget.js";
+import {
+  capabilityFlagViolation,
+  hostFlagViolation,
+  platformFlagViolation,
+} from "./command-palette/hostTarget.js";
 
 export interface HandoffHostOption {
   value: string;
@@ -27,6 +31,8 @@ function handoffTargetBlocker(host: Host, project: Project | undefined): string 
     return "no checkout of this project";
   }
   const constraints = project?.placementConstraints;
+  const notAllowed = hostFlagViolation(host.id, constraints);
+  if (notAllowed) return notAllowed;
   if (constraints?.platform?.length && !host.platform) return "platform not reported";
   const flag =
     platformFlagViolation(host, constraints) ?? capabilityFlagViolation(host, constraints);

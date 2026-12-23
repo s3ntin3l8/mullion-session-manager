@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateProjectModal } from "./CreateProjectModal.js";
 import { api, ApiError } from "./api/index.js";
@@ -147,7 +147,9 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText(/mac-mini/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("mac-mini", { selector: "strong" })).toBeInTheDocument(),
+    );
     expect(screen.getByText(/least loaded of the eligible hosts/)).toBeInTheDocument();
     // Issue #2239 — the hosts left out, with the rule that left them out.
     expect(screen.getByText(/Not considered: laptop \(burst host/)).toBeInTheDocument();
@@ -548,11 +550,48 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     expect(onCreate.mock.calls[0][0].hostCwds).toEqual({});
   });
 
+  // Issue #4209 — the allowed hosts in Edit project → Placement flags.
+  it("ticks allowed hosts and sends them", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({});
+    const group = screen.getByRole("group", { name: "Allowed hosts" });
+    await user.click(within(group).getByRole("checkbox", { name: "This machine" }));
+    await user.click(within(group).getByRole("checkbox", { name: "macbook" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].placementConstraints.hosts).toEqual(["local", "mac-1"]);
+  });
+
+  it("lists a removed host so it can be unticked", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({
+      initialPlacementConstraints: {
+        platform: [],
+        allowBurst: false,
+        capabilities: [],
+        hosts: ["gone"],
+      },
+    });
+    const removed = screen.getByRole("checkbox", { name: "Removed host" });
+    expect(removed).toBeChecked();
+    await user.click(removed);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].placementConstraints.hosts).toEqual([]);
+  });
+
   // Issue #2241 — the steering flags in Edit project → Placement.
   it("opens with the project's placement flags and sends them once changed", async () => {
     const user = userEvent.setup();
     const onCreate = renderEdit({
-      initialPlacementConstraints: { platform: ["darwin"], allowBurst: false, capabilities: [] },
+      initialPlacementConstraints: {
+        platform: ["darwin"],
+        allowBurst: false,
+        capabilities: [],
+        hosts: [],
+      },
     });
     expect(screen.getByRole("checkbox", { name: "macOS" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Linux" })).not.toBeChecked();
@@ -567,6 +606,7 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
       platform: ["darwin", "linux"],
       allowBurst: true,
       capabilities: [],
+      hosts: [],
     });
   });
 
@@ -581,7 +621,12 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
   it("sends an emptied platform list when the last platform is unticked", async () => {
     const user = userEvent.setup();
     const onCreate = renderEdit({
-      initialPlacementConstraints: { platform: ["win32"], allowBurst: false, capabilities: [] },
+      initialPlacementConstraints: {
+        platform: ["win32"],
+        allowBurst: false,
+        capabilities: [],
+        hosts: [],
+      },
     });
     await user.click(screen.getByRole("checkbox", { name: "Windows" }));
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -590,6 +635,7 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
       platform: [],
       allowBurst: false,
       capabilities: [],
+      hosts: [],
     });
   });
 
@@ -600,6 +646,7 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
         platform: [],
         allowBurst: false,
         capabilities: ["android-emulator"],
+        hosts: [],
       },
     });
     const xcode = screen.getByRole("checkbox", { name: "Needs Xcode (iOS Simulator)" });
@@ -614,6 +661,7 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
       platform: [],
       allowBurst: false,
       capabilities: ["xcode", "android-emulator"],
+      hosts: [],
     });
   });
 
@@ -637,8 +685,10 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
   it("lists the hosts to pick from for a selected-hosts pre-provision", async () => {
     const user = userEvent.setup();
     const onCreate = renderEdit({ initialPreProvision: ["mac-1"] });
-    expect(screen.getByRole("checkbox", { name: "macbook" })).toBeChecked();
-    await user.click(screen.getByRole("checkbox", { name: "macbook" }));
+    // The last "macbook" box: "Allowed hosts" above lists the same hosts.
+    const macbook = screen.getAllByRole("checkbox", { name: "macbook" }).at(-1)!;
+    expect(macbook).toBeChecked();
+    await user.click(macbook);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
     expect(onCreate.mock.calls[0][0].preProvision).toEqual([]);

@@ -194,6 +194,12 @@ export interface PlacementContext {
    */
   platforms?: readonly string[];
   /**
+   * The project's `hosts` allow-list (issue #4209): a host outside a non-empty
+   * list is excluded, and a burst host IN it needs no `allowBurst`. Like
+   * `platforms`, only the policy path and an explicit target set it.
+   */
+  hosts?: readonly string[];
+  /**
    * The agent CLI(s) the session needs on its host (issue #2240), as
    * `KNOWN_AGENTS` binaries. A host KNOWN to lack one is excluded; a host
    * whose list is unknown stays eligible (fail open). Absent = no CLI filter
@@ -304,7 +310,12 @@ function loadPerCore(capacity: HostCapacity): number {
  * value the route schema would have rejected cannot narrow the set.
  */
 export function parsePlacementConstraints(raw: string | null | undefined): PlacementConstraints {
-  const out: PlacementConstraints = { platform: [], allowBurst: false, capabilities: [] };
+  const out: PlacementConstraints = {
+    platform: [],
+    allowBurst: false,
+    capabilities: [],
+    hosts: [],
+  };
   if (raw === null || raw === undefined || raw.trim() === "") return out;
   let parsed: unknown;
   try {
@@ -313,7 +324,7 @@ export function parsePlacementConstraints(raw: string | null | undefined): Place
     return out;
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return out;
-  const { platform, allowBurst, capabilities } = parsed as Record<string, unknown>;
+  const { platform, allowBurst, capabilities, hosts } = parsed as Record<string, unknown>;
   if (Array.isArray(platform)) {
     out.platform = PLACEMENT_PLATFORMS.filter((p) => platform.includes(p));
   }
@@ -321,12 +332,19 @@ export function parsePlacementConstraints(raw: string | null | undefined): Place
   if (Array.isArray(capabilities)) {
     out.capabilities = PLACEMENT_CAPABILITIES.filter((c) => capabilities.includes(c));
   }
+  // Ids are kept whether or not the host still exists: dropping a removed one
+  // could empty the list, which means "any host".
+  if (Array.isArray(hosts)) out.hosts = hostIdList(hosts);
   return out;
+}
+
+function hostIdList(values: readonly unknown[]): string[] {
+  return [...new Set(values.filter((v): v is string => typeof v === "string" && v !== ""))];
 }
 
 /**
  * The flags, serialized for the column. Default flags (no platform list,
- * burst off, no capabilities) serialize to null — "no flags", which is what an absent column
+ * burst off, no capabilities, no hosts) serialize to null — "no flags", which is what an absent column
  * means — so a cleared form never leaves a stray `{}` behind.
  */
 export function serializePlacementConstraints(
@@ -335,6 +353,7 @@ export function serializePlacementConstraints(
         platform?: readonly string[] | null;
         allowBurst?: boolean | null;
         capabilities?: readonly string[] | null;
+        hosts?: readonly string[] | null;
       }
     | null
     | undefined,
@@ -343,13 +362,40 @@ export function serializePlacementConstraints(
   const platform = PLACEMENT_PLATFORMS.filter((p) => input.platform?.includes(p));
   const allowBurst = input.allowBurst === true;
   const capabilities = PLACEMENT_CAPABILITIES.filter((c) => input.capabilities?.includes(c));
-  if (platform.length === 0 && !allowBurst && capabilities.length === 0) return null;
-  return JSON.stringify({ platform, allowBurst, capabilities });
+  const hosts = hostIdList(input.hosts ?? []);
+  if (platform.length === 0 && !allowBurst && capabilities.length === 0 && hosts.length === 0) {
+    return null;
+  }
+  return JSON.stringify({
+    platform,
+    allowBurst,
+    capabilities,
+    ...(hosts.length > 0 ? { hosts } : {}),
+  });
 }
 
 /** `project allows only darwin hosts` / `darwin or linux hosts` — the reason a host is excluded. */
 function describePlatformFlag(platforms: readonly string[]): string {
   return `project allows only ${platforms.join(" or ")} hosts`;
+}
+
+/** Neither names a host: a refusal reaches session-scoped callers (issue #4209). */
+const HOST_FLAG_EXCLUSION = "project does not allow this host";
+const HOST_FLAG_SUMMARY = "project allows only chosen hosts";
+
+/** Is the host inside the project's `hosts` allow-list? An empty list allows all. */
+export function hostFlagAllows(hostId: string, allowed: readonly string[] | undefined): boolean {
+  return allowed === undefined || allowed.length === 0 || allowed.includes(hostId);
+}
+
+/** A burst host takes policy work only with `allowBurst`, or when named in `hosts`. */
+export function burstExcluded(
+  host: { id: string; role?: string | null },
+  flags: { allowBurst?: boolean; hosts?: readonly string[] },
+): boolean {
+  return (
+    host.role === "burst" && flags.allowBurst !== true && flags.hosts?.includes(host.id) !== true
+  );
 }
 
 /** `project requires xcode` / `xcode and android-emulator` — the flag, for refusals. */
@@ -636,9 +682,12 @@ export function notOnlineReason(candidate: PlacementCandidate): string {
 function exclusionReason(candidate: PlacementCandidate, context: PlacementContext): string | null {
   if (candidate.approved === false) return "awaiting approval";
   const capacity = candidate.isLocal ? context.localCapacity : candidate.capacity;
-  // Issue #2239 — checked FIRST: the role is static, while a sleeping laptop
+  // Issue #4209 — ahead of the burst rule: a host the list leaves out is not
+  // considered whatever its role.
+  if (!hostFlagAllows(candidate.hostId, context.hosts)) return HOST_FLAG_EXCLUSION;
+  // Issue #2239 — checked next: the role is static, while a sleeping laptop
   // is usually also offline, and "burst host" is the reason worth showing.
-  if (candidate.role === "burst" && context.allowBurst !== true) {
+  if (burstExcluded({ id: candidate.hostId, role: candidate.role }, context)) {
     return "burst host (only an explicit target uses it)";
   }
   // Issue #2241 — the project's platform allow-list; static like the role, so
@@ -945,6 +994,7 @@ function decide(
   const constraints = parsePlacementConstraints(project.placementConstraints);
   const platformFlag = constraints.platform.length > 0;
   const capabilityFlag = constraints.capabilities.length > 0;
+  const restricted = platformFlag || capabilityFlag || constraints.hosts.length > 0;
   if (project.placement !== "auto") {
     const decision: PlacementDecision = {
       hostId: project.hostId,
@@ -979,10 +1029,10 @@ function decide(
       fellBack: true,
       // A platform flag forbids the silent fallback: the project's host may not
       // satisfy it, and nothing says a retry would fail too.
-      ...(platformFlag || capabilityFlag
+      ...(restricted
         ? {
             refusal: {
-              detail: `${describeFlags(constraints.platform, constraints.capabilities)}, but the hosts could not be checked just now`,
+              detail: `${describeFlags(constraints.platform, constraints.capabilities, constraints.hosts)}, but the hosts could not be checked just now`,
               transient: true,
               unreadable: true,
             },
@@ -1004,13 +1054,14 @@ function decide(
     localCapacity: collected.localCapacity,
     allowBurst: constraints.allowBurst,
     platforms: constraints.platform,
+    hosts: constraints.hosts,
     requiredAgent,
     requiredCapabilities: constraints.capabilities,
     ...launch,
     primaryVersion: appVersion,
   };
   let decision = chooseHost(collected.candidates, context);
-  if (decision.fellBack && decision.slotsFull === undefined && (platformFlag || capabilityFlag)) {
+  if (decision.fellBack && decision.slotsFull === undefined && restricted) {
     decision = refuseForFlags(decision, collected, context);
   }
 
@@ -1040,16 +1091,21 @@ export interface LaunchNeeds {
 }
 
 /** The active flags in words: `project allows only darwin hosts; project requires xcode`. */
-function describeFlags(platforms: readonly string[], capabilities: readonly string[]): string {
+function describeFlags(
+  platforms: readonly string[],
+  capabilities: readonly string[],
+  hosts: readonly string[] = [],
+): string {
   return [
+    ...(hosts.length > 0 ? [HOST_FLAG_SUMMARY] : []),
     ...(platforms.length > 0 ? [describePlatformFlag(platforms)] : []),
     ...(capabilities.length > 0 ? [describeCapabilityFlag(capabilities)] : []),
   ].join("; ");
 }
 
 /**
- * Issue #2241 / #2306 — a platform or capability flag is active and no host is eligible: turn the
- * silent fallback into a refusal.
+ * Issue #2241 / #2306 / #4209 — a platform, capability or host flag is active
+ * and no host is eligible: turn the silent fallback into a refusal.
  *
  * The reasons are built ONLY from hosts that satisfy the flags (plus a note
  * when none does), so a refusal that reaches a session-scoped caller says no
@@ -1060,13 +1116,20 @@ function refuseForFlags(
   collected: CollectedCandidates,
   context: PlacementContext,
 ): PlacementDecision {
-  const flag = describeFlags(context.platforms ?? [], context.requiredCapabilities ?? []);
+  const flag = describeFlags(
+    context.platforms ?? [],
+    context.requiredCapabilities ?? [],
+    context.hosts,
+  );
   // Hosts the flags let through, whatever else is wrong with them right now.
-  const byPlatform = collected.candidates.filter(
+  const listed = collected.candidates.filter((candidate) =>
+    hostFlagAllows(candidate.hostId, context.hosts),
+  );
+  const byPlatform = listed.filter(
     (candidate) => platformFlagState(candidate.platform, context.platforms) !== "forbidden",
   );
   const passing = byPlatform.filter(
-    (candidate) => candidate.role !== "burst" || context.allowBurst === true,
+    (candidate) => !burstExcluded({ id: candidate.hostId, role: candidate.role }, context),
   );
   const why = new Set<string>();
   for (const candidate of passing) {
@@ -1095,7 +1158,8 @@ function refuseForFlags(
   if (passing.length < byPlatform.length) {
     why.add("a matching host is a burst host (this project does not allow burst hosts)");
   }
-  if (byPlatform.length === 0) why.add("no host reports a matching platform");
+  if (listed.length === 0) why.add("none of the chosen hosts is registered");
+  else if (byPlatform.length === 0) why.add("no host reports a matching platform");
   // Waiting helps when a passing host has the project and the CLI, and is only
   // temporarily unavailable (or has not reported its platform yet).
   const transient = passing.some(
@@ -1293,8 +1357,8 @@ export function resolveTargetHost(
     /** The agent CLI(s) the session needs on its host (issue #2240). */
     requiredAgent?: string | readonly string[];
     /**
-     * Issue #2241 — check the target against the PROJECT's `platform` flag. Set
-     * by an explicit launcher/caller target; left off for a Task Master
+     * Issue #2241 / #4209 — check the target against the PROJECT's `platform`
+     * and `hosts` flags. Set by an explicit launcher/caller target; left off for a Task Master
      * directive, which overrides the project's flags. (`allowBurst` never
      * applies here: naming a host or platform is the opt-in to burst hosts.)
      * The `capabilities` flag is NOT governed by this: it is a requirement and
@@ -1351,6 +1415,10 @@ export function resolveTargetHost(
   const wantedPlatform = opts.target.platform?.toLowerCase();
   const wantedHost = opts.target.hostId ?? null;
   const flagPlatforms = opts.checkProjectFlags ? constraints.platform : [];
+  // Issue #4209 — a `Host:`/`Platform:` target overrides the host list; a
+  // bare `Capability:` one names no host, so the list still holds for it.
+  const namesHost = wantedHost !== null || wantedPlatform !== undefined;
+  const flagHosts = opts.checkProjectFlags || !namesHost ? constraints.hosts : [];
   const candidates = opts.requireCheckout
     ? collected.candidates.map((candidate) =>
         candidate.needsCheckout ? { ...candidate, needsCheckout: false } : candidate,
@@ -1361,8 +1429,9 @@ export function resolveTargetHost(
       (wantedHost === null || candidate.hostId === wantedHost) &&
       (wantedPlatform === undefined || (candidate.platform ?? "").toLowerCase() === wantedPlatform),
   );
-  // Issue #2241 — a target the project's platform flag forbids is not matched.
-  const matching = targeted.filter(
+  // Issue #2241 / #4209 — a target the project's flags forbid is not matched.
+  const listed = targeted.filter((candidate) => hostFlagAllows(candidate.hostId, flagHosts));
+  const matching = listed.filter(
     (candidate) => platformFlagState(candidate.platform, flagPlatforms) === "ok",
   );
 
@@ -1410,6 +1479,7 @@ export function resolveTargetHost(
         candidate.approved !== false &&
         (candidate.projectCwd !== null || candidate.needsCheckout === true) &&
         platformFlagState(candidate.platform, flagPlatforms) !== "forbidden" &&
+        hostFlagAllows(candidate.hostId, flagHosts) &&
         // A host known to lack the CLI never gains it by waiting.
         missingAgent(candidate, agentContext) === null &&
         missingCapability(candidate, agentContext) === null &&
@@ -1420,13 +1490,12 @@ export function resolveTargetHost(
           (candidate.platform ?? "").toLowerCase() === wantedPlatform ||
           (candidate.platform ?? "") === ""),
     );
-    const why = refusalReasons(
-      matching,
-      collected.localCapacity,
-      candidates,
-      wantedPlatform,
-      wantedHost,
-    );
+    // When the host list alone ruled out every match, the fleet-wide claims
+    // in `refusalReasons` ("no host has reported platform …") would be untrue.
+    const why =
+      targeted.length > 0 && listed.length === 0
+        ? []
+        : refusalReasons(matching, collected.localCapacity, candidates, wantedPlatform, wantedHost);
     for (const candidate of matching) {
       const bin = missingAgent(candidate, agentContext);
       if (bin !== null) why.push(`a matching host has no ${bin} CLI`);
@@ -1439,7 +1508,8 @@ export function resolveTargetHost(
     }
     // The target exists but the project's flag rules it out; the caller named
     // it, so saying what the project allows leaks nothing.
-    if (targeted.length > matching.length) why.push(describePlatformFlag(flagPlatforms));
+    if (targeted.length > listed.length) why.push(HOST_FLAG_SUMMARY);
+    if (listed.length > matching.length) why.push(describePlatformFlag(flagPlatforms));
     return refusal(mightMatch, false, [...new Set(why)]);
   }
 

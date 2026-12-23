@@ -264,7 +264,12 @@ describe("project placement flags in the host chip (#2241)", () => {
   const flagged = {
     hostId: "local",
     hostCwds: { lin: "/a", mac: "/b", new: "/c" },
-    placementConstraints: { platform: ["darwin" as const], allowBurst: false, capabilities: [] },
+    placementConstraints: {
+      platform: ["darwin" as const],
+      allowBurst: false,
+      capabilities: [],
+      hosts: [],
+    },
   };
 
   it("disables a host the platform flag forbids, with the reason, and keeps the others", () => {
@@ -300,12 +305,35 @@ describe("project placement flags in the host chip (#2241)", () => {
     expect(resolveHostChoice("mac", project, [LINUX, DARWIN])).toBe("mac");
   });
 
+  it("disables a host outside the project's allowed hosts, and forgets it (#4209)", () => {
+    const local = makeHost({ id: "local", name: "local", isLocal: true });
+    const project = {
+      hostId: "local",
+      placement: "auto",
+      hostCwds: { lin: "/a", mac: "/b" },
+      placementConstraints: { platform: [], allowBurst: false, capabilities: [], hosts: ["mac"] },
+    };
+    const opts = buildHostTargetOptions(project, [local, LINUX, DARWIN]);
+    expect(opts.find((o) => o.value === "lin")).toMatchObject({
+      label: "Linux box (project does not allow this host)",
+      disabled: true,
+    });
+    expect(opts[0].disabled).toBe(true);
+    expect(opts.find((o) => o.value === "mac")?.disabled).toBe(false);
+    expect(resolveHostChoice("lin", project, [local, LINUX, DARWIN])).toBe("auto");
+    expect(resolveHostChoice("local", project, [local, LINUX, DARWIN])).toBe("auto");
+    expect(resolveHostChoice("mac", project, [local, LINUX, DARWIN])).toBe("mac");
+  });
+
   it("changes nothing without flags, or with an empty platform list", () => {
     const base = { hostId: "local", hostCwds: { lin: "/a" } };
     expect(buildHostTargetOptions(base, [LINUX])[1].disabled).toBe(false);
     expect(
       buildHostTargetOptions(
-        { ...base, placementConstraints: { platform: [], allowBurst: false, capabilities: [] } },
+        {
+          ...base,
+          placementConstraints: { platform: [], allowBurst: false, capabilities: [], hosts: [] },
+        },
         [LINUX],
       )[1].disabled,
     ).toBe(false);
@@ -324,7 +352,12 @@ describe("project placement flags in the host chip (#2241)", () => {
       hostId: "local",
       placement: "pinned",
       hostCwds: { has: "/a", lacks: "/b", unk: "/c" },
-      placementConstraints: { platform: [], allowBurst: false, capabilities: ["xcode" as const] },
+      placementConstraints: {
+        platform: [],
+        allowBurst: false,
+        capabilities: ["xcode" as const],
+        hosts: [],
+      },
     };
     const opts = buildHostTargetOptions(project, [HAS, LACKS, UNKNOWN]);
     expect(opts.find((o) => o.value === "has")?.disabled).toBe(false);

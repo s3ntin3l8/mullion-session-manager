@@ -191,12 +191,15 @@ export type MergeRefusalCode =
  *
  * `platform` is an allow-list (empty = any platform); `allowBurst` lets
  * "burst" hosts take Auto work (false = they stay out, the default).
+ * `hosts` is an allow-list of host ids (issue #4209; empty = any host); a
+ * burst host named in it takes Auto work without `allowBurst`.
  */
 export interface PlacementConstraints {
   platform: PlacementPlatform[];
   allowBurst: boolean;
   /** Host capabilities (`PLACEMENT_CAPABILITIES`) the project needs (issue #2306). */
   capabilities: PlacementCapability[];
+  hosts: string[];
 }
 
 /** Issue #2241 — what the API accepts for `placementConstraints`. */
@@ -204,6 +207,7 @@ export interface PlacementConstraintsBody {
   platform?: PlacementPlatform[];
   allowBurst?: boolean;
   capabilities?: PlacementCapability[];
+  hosts?: string[];
 }
 
 export interface DiscoveredCandidate {

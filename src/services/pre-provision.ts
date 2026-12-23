@@ -2,7 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { projects } from "../db/schema.js";
 import { startMaterialize } from "./checkout-materialize.js";
 import { listHosts } from "./host-registry.js";
-import { parseHostCwds, parsePlacementConstraints, platformFlagState } from "./placement.js";
+import {
+  burstExcluded,
+  hostFlagAllows,
+  parseHostCwds,
+  parsePlacementConstraints,
+  platformFlagState,
+} from "./placement.js";
 import { cachedProjectOrigin, hostProjectsRoots, warmProjectOriginUrl } from "./project-origin.js";
 import type { PreProvision } from "../shared/types.js";
 export type { PreProvision } from "../shared/types.js";
@@ -42,7 +48,7 @@ type ProjectRow = typeof projects.$inferSelect;
 /**
  * The hosts `project` should have a managed checkout on right now but does
  * not: online, not parked, not a burst host unless allowed, not the project's
- * own host, no path yet, platform flag and capabilities not ruling it out, and
+ * own host, no path yet, host list, platform flag and capabilities not ruling it out, and
  * not known to lack projects roots.
  */
 export function preProvisionTargets(
@@ -64,7 +70,8 @@ export function preProvisionTargets(
     if (host.drained) continue;
     if (!host.isLocal && app.hostHeartbeatTracker?.getHealth(host.id)?.status !== "online")
       continue;
-    if (host.role === "burst" && !constraints.allowBurst) continue;
+    if (!hostFlagAllows(host.id, constraints.hosts)) continue;
+    if (burstExcluded(host, constraints)) continue;
     // The same source placement reads: the host's own report, else its capacity reading.
     const platform = host.isLocal
       ? process.platform
