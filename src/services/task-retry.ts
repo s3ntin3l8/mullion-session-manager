@@ -7,6 +7,7 @@ import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { agentChangeModelClears, SUPERSEDED_RETRY_DETAIL } from "./task-claim.js";
+import { nextBoardOrder } from "./task-store.js";
 
 export type EnqueueRetryOutcome =
   | { ok: true }
@@ -92,7 +93,8 @@ export async function enqueueRetry(
       // back to "ready" and let a normal claim start it fresh, rather than
       // refusing a retry the user can't otherwise perform.
       status: hasBranch ? "claimed" : "ready",
-      ...(hasBranch ? { queuedAt: new Date() } : {}),
+      // A queued retry joins the back of the queue, not its old position.
+      ...(hasBranch ? { queuedAt: new Date(), boardOrder: nextBoardOrder(tx, "claimed") } : {}),
       // A human retry resumes the same branch with a worker that may well
       // rebase this time: a spent auto-rebase budget must not outlive it
       // (same reasoning as the Reject route in routes/tasks.ts).

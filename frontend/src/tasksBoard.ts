@@ -3,6 +3,7 @@
 // — split into its own module for the same react-refresh/
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
+import { WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
 import { TASK_STATUSES } from "./api/index.js";
@@ -89,6 +90,32 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
 export function boardColumnTasks(tasks: Task[], columnId: TaskStatus): Task[] {
   if (columnId !== "in_progress") return orderTasksForColumn(tasks, columnId);
   return [...orderTasksForColumn(tasks, "in_progress"), ...orderTasksForColumn(tasks, "claimed")];
+}
+
+/**
+ * Each claimable queued task's place in line, starting at 1: Claimed tasks in
+ * the order dispatch takes them, then Ready ones in the order auto-claim does.
+ * A task the sweeps would skip now (archived, unapproved, blocked, a Ready one
+ * not yet checked, rate-limit parked, held or failing at dispatch) has no place.
+ * One exception: a task waiting only for a worker slot on a full host keeps its
+ * number, though a later task that fits another host can start before it.
+ */
+export function queuePositions(tasks: Task[], now = Date.now()): Map<number, number> {
+  const waiting = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
+  // Every dispatch hold leaves its reason on the row.
+  const claimed = orderTasksForColumn(tasks, "claimed").filter(
+    (t) =>
+      waiting(t) &&
+      t.blockedState !== "blocked" &&
+      (t.failureReason === null || t.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX)),
+  );
+  const ready = orderTasksForColumn(tasks, "ready").filter(
+    (t) =>
+      waiting(t) &&
+      t.blockedState === "clear" &&
+      !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now),
+  );
+  return new Map([...claimed, ...ready].map((t, i) => [t.id, i + 1]));
 }
 
 /** Per-status counts as the board shows them: queued tasks count under In progress. */

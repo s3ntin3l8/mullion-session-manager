@@ -971,3 +971,52 @@ describe("UnifiedBoard phone layout", () => {
     expect(document.querySelector(".kanban-lane-count")?.textContent).toBe("2");
   });
 });
+
+// #4148 — the queue: chips, a fixed running card, and the divider drop target.
+describe("UnifiedBoard run queue", () => {
+  const card = (title: string) => screen.getByText(title).closest<HTMLElement>(".task-card")!;
+  const drag = (id: number) => ({
+    dataTransfer: {
+      types: ["application/x-mullion-task"],
+      getData: () => String(id),
+      setData: vi.fn(),
+    },
+  });
+
+  beforeEach(() => {
+    updateTask.mockClear();
+    tasks = [
+      makeTask({ id: 1, status: "in_progress", title: "running" }),
+      makeTask({ id: 2, status: "claimed", title: "queued-a", boardOrder: 0 }),
+      makeTask({ id: 3, status: "claimed", title: "queued-b", boardOrder: 1 }),
+      makeTask({ id: 4, status: "ready", title: "waiting" }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+  });
+
+  it("numbers the queued cards and leaves the running one fixed", () => {
+    expect(within(card("queued-a")).getByText("Next up")).toBeInTheDocument();
+    expect(within(card("queued-b")).getByText("Queue #2")).toBeInTheDocument();
+    expect(within(card("waiting")).getByText("Queue #3")).toBeInTheDocument();
+    expect(card("running").querySelector(".task-card-queue")).toBeNull();
+    expect(card("running")).toHaveAttribute("draggable", "false");
+  });
+
+  it("refuses a drop on a running card and takes one on the Queued divider", () => {
+    // queued-a, not the last one: a drop that reached the column would move it.
+    fireEvent.dragStart(card("queued-a"), drag(2));
+    // Not prevented means the browser will not deliver a drop there.
+    expect(fireEvent.dragOver(card("running"), drag(2))).toBe(true);
+    fireEvent.drop(card("running"), drag(2));
+    expect(updateTask).not.toHaveBeenCalled();
+
+    const divider = screen.getByText("Queued (top runs next)");
+    expect(fireEvent.dragOver(divider, drag(3))).toBe(false);
+    expect(divider).toHaveClass("kanban-card-drop-target");
+    fireEvent.dragLeave(divider);
+    expect(divider).not.toHaveClass("kanban-card-drop-target");
+    fireEvent.drop(divider, drag(3));
+    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
+    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
+  });
+});

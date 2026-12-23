@@ -49,6 +49,7 @@ const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/ta
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
+const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-dispatch-test-${process.pid}.db`);
@@ -664,6 +665,69 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     await appB.close();
 
     fs.rmSync(cwd, { recursive: true, force: true });
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+  });
+
+  // Issue #4148 — board order is queue order, through the real auto-claim
+  // and dispatch sweeps. The drag is the PATCHes the board sends.
+  it("dragging the second ready task above the first makes it dispatch first", async () => {
+    process.env.MULLION_TASK_MAX_CONCURRENT = "1";
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    const app = await buildApp();
+    const cwd = createGitRepo();
+    const projectId = await createProject(app, cwd);
+    const first = insertReadyTask(app, projectId, 70, 0);
+    const second = insertReadyTask(app, projectId, 71, 1);
+    // Known to have no blockers, or auto-claim waits for GitHub to say so.
+    app.db.update(tasks).set({ dependencyCount: 0 }).run();
+    for (const [id, boardOrder] of [
+      [second.id, 0],
+      [first.id, 1],
+    ]) {
+      await app.inject({ method: "PATCH", url: `/api/tasks/${id}`, payload: { boardOrder } });
+    }
+
+    // Only the timers the watcher schedules on: git I/O and setImmediate stay real.
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+    const stop = startTaskWatcher(app);
+    try {
+      // Past the start-up delay, which is twice the (default) poll interval.
+      await vi.advanceTimersByTimeAsync(app.config.MULLION_TASK_POLL_INTERVAL * 2000 + 10_000);
+      vi.useRealTimers();
+      await waitFor(() => getTask(app, second.id).sessionId !== null);
+    } finally {
+      vi.useRealTimers();
+      stop();
+    }
+
+    expect(getTask(app, second.id).status).toBe("in_progress");
+    expect(getTask(app, first.id).status).toBe("ready");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+  });
+
+  it("a newly claimed task queues behind the ones already waiting, whatever its old position", async () => {
+    process.env.MULLION_TASK_MAX_CONCURRENT = "1";
+    const app = await buildApp();
+    const cwd = createGitRepo();
+    const projectId = await createProject(app, cwd);
+    const later = insertReadyTask(app, projectId, 72, 0);
+    const [waiting] = app.db
+      .insert(tasks)
+      .values({ projectId, issueNumber: 73, title: "t", status: "claimed", boardOrder: 4 })
+      .returning()
+      .all();
+
+    await enqueueTask(app, later.id, { auto: false });
+    expect(getTask(app, later.id).boardOrder).toBe(5);
+    await waitFor(() => getTask(app, waiting.id).sessionId !== null);
+    expect(getTask(app, later.id).status).toBe("claimed");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 });

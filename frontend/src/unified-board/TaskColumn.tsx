@@ -36,6 +36,7 @@ export function TaskColumn({
   selectedTaskId = null,
   headless = false,
   status,
+  queuePositions,
 }: {
   title: string;
   tasks: Task[];
@@ -68,6 +69,8 @@ export function TaskColumn({
   headless?: boolean;
   // The lane's status, as data-status, so a jump from the left rail can find it.
   status?: TaskStatus;
+  // Computed over the whole board, not this column's (possibly filtered) list.
+  queuePositions?: ReadonlyMap<number, number>;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
@@ -148,7 +151,41 @@ export function TaskColumn({
       onDragFinish={onDragFinish}
       selected={selectedTaskId === task.id}
       inStack={inStack}
+      queuePosition={queuePositions?.get(task.id)}
+      refusesDrop={task.status === "in_progress"}
     />
+  );
+
+  // In progress lists running tasks, then queued ones. The divider between them
+  // is also the drop target for "front of the queue".
+  const runningCount = tasks.filter((t) => t.status === "in_progress").length;
+  const firstQueued = items.findIndex(
+    (item) => (item.kind === "card" ? item.task : item.members[0].task).status === "claimed",
+  );
+  const queueDivider = (
+    <div
+      key="queue-divider"
+      className="kanban-column-subhead kanban-queue-divider"
+      data-group="queued"
+      onDragOver={(e) => {
+        if (!acceptsDrag(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.classList.add("kanban-card-drop-target");
+      }}
+      onDragLeave={(e) => e.currentTarget.classList.remove("kanban-card-drop-target")}
+      onDrop={(e) => {
+        e.currentTarget.classList.remove("kanban-card-drop-target");
+        if (!acceptsDrag(e)) return;
+        const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME));
+        if (!Number.isFinite(draggedId)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onDrop(draggedId, runningCount);
+      }}
+    >
+      Queued (top runs next)
+    </div>
   );
 
   const toggleStack = (key: string) =>
@@ -253,6 +290,14 @@ export function TaskColumn({
           items.map((item, i) => {
             const node =
               item.kind === "card" ? renderCard(item.task, item.index) : renderStack(item);
+            if (runningCount > 0 && i === firstQueued) {
+              return (
+                <Fragment key="queued">
+                  {queueDivider}
+                  {node}
+                </Fragment>
+              );
+            }
             // Backlog lists proposals first (tasksBoard.ts); head each group.
             const group = status === "backlog" ? groupOf(item) : null;
             const prev = i > 0 && status === "backlog" ? groupOf(items[i - 1]) : null;

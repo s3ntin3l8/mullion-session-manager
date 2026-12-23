@@ -239,7 +239,7 @@ describe("UnifiedBoard stacked layout", () => {
     expect(header("Ready")).toHaveAttribute("aria-expanded", "true");
     expect(header("Backlog")).toHaveAttribute("aria-expanded", "false");
     expect(header("Done")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText("Next up")).toBeInTheDocument();
+    expect(screen.getByText("Next up", { selector: ".task-card-title" })).toBeInTheDocument();
     expect(screen.queryByText("Someday")).toBeNull();
     expect(screen.queryByText("Shipped")).toBeNull();
     expect(within(header("Backlog")).getByText("1")).toBeInTheDocument();
@@ -266,7 +266,7 @@ describe("UnifiedBoard stacked layout", () => {
   it("opens a task in the sidebar from a stacked card", async () => {
     boardWidth = 378;
     renderBoard();
-    await userEvent.click(screen.getByText("Next up"));
+    await userEvent.click(screen.getByText("Next up", { selector: ".task-card-title" }));
     expect(openRightSidebarTask).toHaveBeenCalledWith(2);
     expect(requestOpenTask).not.toHaveBeenCalled();
   });

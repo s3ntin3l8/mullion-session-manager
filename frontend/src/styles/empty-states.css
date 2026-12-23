@@ -3282,6 +3282,17 @@ button.github-panel-row.gh-issue-row {
   color: var(--warning, #d9a400);
 }
 
+/* A queued task's place in line (#4148). */
+.task-card-queue {
+  font-size: 0.625rem;
+  padding: 1px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--text-muted, inherit);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* #2998 — code-scanning alert detail under the "needs a human" line. */
 .blocking-alert {
   margin-top: 8px;

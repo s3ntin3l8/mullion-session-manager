@@ -24,6 +24,7 @@ import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 export { CODEX_TRUST_HOLD_DETAIL };
 import { syncTaskTransition } from "./task-github-sync.js";
 import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
+import { nextBoardOrder } from "./task-store.js";
 
 export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect }
@@ -177,6 +178,9 @@ export async function enqueueTask(
     const keptBranch = current.resumeQueued === true ? current.branchName : null;
     const patch: Partial<typeof tasks.$inferInsert> = {
       status: "claimed",
+      // Back of the queue, so nothing already waiting is overtaken. Auto-claim
+      // walks "ready" top-down, which keeps the order between those it takes.
+      boardOrder: nextBoardOrder(tx, "claimed"),
       queuedAt: new Date(),
       resumeQueued: keptBranch !== null,
       worktreePath: keptBranch !== null ? current.worktreePath : predictedWorktreePath,

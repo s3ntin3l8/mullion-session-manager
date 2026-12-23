@@ -1,3 +1,4 @@
+import { WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
 import { describe, it, expect } from "vitest";
 import {
   TASK_COLUMNS,
@@ -5,6 +6,7 @@ import {
   canDragToColumn,
   orderTasksForColumn,
   computeTaskReorder,
+  queuePositions,
   absoluteDropIndex,
   defaultPhoneSegment,
   PHONE_SEGMENTS,
@@ -410,5 +412,52 @@ describe("openingPhoneSegment", () => {
   });
   it("falls back to the usual default without one", () => {
     expect(openingPhoneSegment(counts, all, new Set())).toBe(defaultPhoneSegment(counts, all));
+  });
+});
+
+describe("queuePositions", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+
+  it("numbers claimed tasks first, then ready ones, each in board order", () => {
+    const positions = queuePositions(
+      [
+        makeTask({ id: 1, status: "ready", boardOrder: 1 }),
+        makeTask({ id: 2, status: "ready", boardOrder: 0 }),
+        makeTask({ id: 3, status: "claimed", boardOrder: 9 }),
+        makeTask({ id: 4, status: "in_progress", boardOrder: 0 }),
+        makeTask({ id: 5, status: "backlog", boardOrder: 0 }),
+      ],
+      now,
+    );
+    expect([...positions]).toEqual([
+      [3, 1],
+      [2, 2],
+      [1, 3],
+    ]);
+  });
+
+  it("keeps the place of a task that only waits for a slot on a full host", () => {
+    const failureReason = `${WORKER_SLOT_WAIT_PREFIX}dev-1`;
+    const positions = queuePositions([makeTask({ id: 1, status: "claimed", failureReason })], now);
+    expect(positions.get(1)).toBe(1);
+  });
+
+  it("gives no place to a task the sweeps would skip", () => {
+    const past = new Date(now - 1000).toISOString();
+    const future = new Date(now + 1000).toISOString();
+    const positions = queuePositions(
+      [
+        makeTask({ id: 1, status: "ready", blockedState: "blocked" }),
+        makeTask({ id: 2, status: "ready", blockedState: "unresolved" }),
+        makeTask({ id: 3, status: "ready", rateLimitUntil: future }),
+        makeTask({ id: 4, status: "ready", archivedAt: past }),
+        makeTask({ id: 5, status: "ready", proposalState: "proposed" }),
+        makeTask({ id: 6, status: "claimed", failureReason: "dispatch failed" }),
+        makeTask({ id: 8, status: "claimed", blockedState: "blocked" }),
+        makeTask({ id: 7, status: "ready", rateLimitUntil: past }),
+      ],
+      now,
+    );
+    expect([...positions]).toEqual([[7, 1]]);
   });
 });

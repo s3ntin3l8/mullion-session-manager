@@ -103,6 +103,21 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     return { app, cwd, id: row.id, projectId, load };
   }
 
+  it("puts a queued retry at the back of the Claimed queue", async () => {
+    const { app, id, projectId, load } = await setup(90);
+    app.db
+      .insert(tasks)
+      .values({ projectId, issueNumber: 900, title: "t", status: "claimed", boardOrder: 40 })
+      .run();
+
+    expect((await enqueueRetry(app, id)).ok).toBe(true);
+
+    expect(load()).toMatchObject({ status: "claimed", boardOrder: 41 });
+    // The file shares one DB: leave nothing queued for the next test.
+    app.db.delete(tasks).where(eq(tasks.projectId, projectId)).run();
+    await app.close();
+  });
+
   it("queues a retry at the concurrency cap instead of refusing it, then starts it once a slot is free", async () => {
     const { app, cwd, id, load } = await setup(91);
     const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };

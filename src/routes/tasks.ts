@@ -6,6 +6,7 @@ import {
   getTaskById,
   getTaskRowById,
   insertTask,
+  nextBoardOrder,
   listDoneTasks,
   listDoneUnmergedWithPr,
   listTaskRows,
@@ -501,7 +502,7 @@ export async function tasksRoute(app: FastifyInstance) {
         title,
         body: body ?? null,
         status: status ?? "backlog",
-        boardOrder: boardOrder ?? 0,
+        boardOrder: boardOrder ?? nextBoardOrder(app.db, status ?? "backlog"),
         agent: agent ?? null,
         reviewAgent: reviewAgent ?? null,
       });

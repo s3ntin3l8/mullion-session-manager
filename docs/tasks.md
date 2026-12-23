@@ -595,6 +595,24 @@ The strip is on every layout, phone included.
   keys (`crs.taskBlockedOnlyFilter`, `crs.taskAwaitingMergeOnly`,
   `crs.taskParentFilter`) are migrated into the quick view and the epic filter
   the first time the board loads, then removed.
+- **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
+  carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
+  come first, in `(boardOrder, id)` order, which is the order dispatch starts
+  them; Ready tasks follow in the same order, which is the order auto-claim
+  takes them. Dragging a card within Ready, or among the queued cards in In
+  progress, changes its place. Claiming (by hand, by auto-claim or by Retry)
+  puts a task at the back of the Claimed queue, so it never overtakes one
+  already waiting, and auto-claim, which works from the top of Ready, keeps
+  their relative order. A new task, typed in or ingested from an issue, lands at
+  the bottom of its column. Running tasks have no place in the queue and cannot
+  be reordered; a claimed card dropped on the "Queued" divider goes to the front.
+  Blocked, rate-limit-parked, held and dispatch-failing tasks (and Ready ones whose
+  blockers are not checked yet) are
+  skipped: they show no number and do not hold a place. The exception is a
+  task waiting only for a worker slot on a full host: it keeps its number,
+  though a later task that fits another host can start before it. The number
+  is the board order only: it does not account for free slots, a paused auto-claim or Task
+  Master being off.
 - **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
   `claimed` (the queue state) is **not** a column: a queued task is listed in
   In progress after the running ones, with its "Queued — waiting for a free
@@ -703,10 +721,10 @@ approval` (generic on purpose, no title: a notification tray is outside the
   through the actions below instead, since those are the only
   transitions the plain `PATCH /api/tasks/:id` endpoint accepts (dragging a
   card between any two other columns is rejected client-side before the
-  request is even sent). Reordering within any single column (including
-  the autonomous-only ones) always works — `boardOrder` is a purely local
-  render tier with no GitHub representation, so it's editable regardless
-  of status.
+  request is even sent). Reordering within a column works, except for running
+  (`in_progress`) cards, which are not draggable. `boardOrder` has no GitHub
+  representation, so it's editable regardless of status; for `ready` and
+  `claimed` it is the queue order (see "Queue order" above).
 - Clicking a card opens its detail in the right sidebar's Tasks view (the
   board has no drawer of its own; see "The Tasks sidebar" below), and the
   board rings the selected card. The detail carries the worker session's

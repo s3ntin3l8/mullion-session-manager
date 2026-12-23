@@ -16,16 +16,11 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { hosts, tasks } from "../db/schema.js";
+import { WORKER_SLOT_WAIT_PREFIX } from "../shared/constants.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CONCURRENCY_CAPPED_STATUSES } from "./task-state.js";
 
-/**
- * A capacity wait's reason starts with this. Distinct from every other hold
- * (a blocker, an offline host) so the dispatcher can tell it apart; it also
- * starts with the blocked hold's own "Waiting for " prefix, which that code
- * must not mistake for its own (task-claim-dispatch.ts's blockedHold).
- */
-export const WORKER_SLOT_WAIT_PREFIX = "Waiting for a free worker slot on ";
+export { WORKER_SLOT_WAIT_PREFIX };
 
 export function workerSlotWaitDetail(hostNames: readonly string[]): string {
   return `${WORKER_SLOT_WAIT_PREFIX}${hostNames.join(", ")}`;

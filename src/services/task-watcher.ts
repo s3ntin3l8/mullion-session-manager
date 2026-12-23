@@ -34,6 +34,7 @@ import {
   refreshTaskBlockers,
   type DependencyGateRow,
 } from "./task-dependencies.js";
+import { nextBoardOrder } from "./task-store.js";
 
 // Read-back (6.4/#217) — how many previously-tracked-but-now-missing
 // issues get an individual GET check per project per sweep. Bounded so a
@@ -358,6 +359,9 @@ export function upsertIssueTask(
       body: issue.body,
       htmlUrl: issue.htmlUrl,
       status: initialStatus,
+      // A first sighting lands at the bottom of its column. A re-sighting
+      // never writes this: `set` below leaves boardOrder alone.
+      boardOrder: existed ? 0 : nextBoardOrder(app.db, initialStatus),
       proposalState: isProposal ? ("proposed" satisfies ProposalState) : null,
       dependencyCount: issue.dependencyCount ?? null,
       parentIssueNumber: newParentNumber,
