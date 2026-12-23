@@ -419,6 +419,8 @@ export class SessionRuntime {
   // CreateSessionOptions.mcpConfirm at this session's creation (spawn-time
   // snapshot, `?? false`) — public so the spawn paths can echo it back.
   readonly mcpConfirm: boolean;
+  // CreateSessionOptions.claudeNoChrome at this session's creation.
+  readonly claudeNoChrome: boolean;
   // CreateSessionOptions.mcpServers at this session's creation — the extra
   // MCP servers the adapters add at launch (HookAdapterContext.mcpServers).
   readonly mcpServers: Record<string, McpServerEntry> | undefined;
@@ -910,6 +912,7 @@ export class SessionRuntime {
     injectProjectBriefing?: boolean;
     injectMullionBundle?: boolean;
     mcpConfirm?: boolean;
+    claudeNoChrome?: boolean;
     mcpServers?: Record<string, McpServerEntry>;
     skipPermissions?: boolean;
     initialPrompt?: string;
@@ -956,6 +959,7 @@ export class SessionRuntime {
     this.injectProjectBriefing = opts.injectProjectBriefing ?? true;
     this.injectMullionBundle = opts.injectMullionBundle ?? true;
     this.mcpConfirm = opts.mcpConfirm ?? false;
+    this.claudeNoChrome = opts.claudeNoChrome ?? false;
     this.mcpServers = opts.mcpServers;
     this.skipPermissions = opts.skipPermissions ?? false;
     this.initialPrompt = opts.initialPrompt;
@@ -1475,6 +1479,7 @@ export class SessionRuntime {
       injectProjectBriefing: this.injectProjectBriefing,
       injectMullionBundle: this.injectMullionBundle,
       mcpConfirm: this.mcpConfirm,
+      claudeNoChrome: this.claudeNoChrome,
       mcpServers: this.mcpServers,
       skipPermissions: this.skipPermissions,
       initialPrompt: this.initialPrompt,

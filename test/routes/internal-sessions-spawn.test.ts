@@ -353,6 +353,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectProjectBriefing: true,
       injectMullionBundle: true,
       mcpConfirm: false,
+      claudeNoChrome: false,
       // No taskId in the payload, so the echo is `false` (the Session
       // was created without a taskId, the value echoed is the
       // post-creation state, not the absent request field). See
@@ -389,6 +390,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectProjectBriefing: true,
       injectMullionBundle: true,
       mcpConfirm: false,
+      claudeNoChrome: false,
       // Same `false` echo as the no-initialPrompt test below — neither
       // payload carries taskId, so the resulting Session's `taskId`
       // stays `undefined` and the echo reflects that.
@@ -413,6 +415,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectProjectBriefing: true,
       injectMullionBundle: true,
       mcpConfirm: false,
+      claudeNoChrome: false,
       // No taskId in the payload — same `false` echo as the `true` /
       // `false` initialPromptApplied tests above.
       taskIdApplied: false,
@@ -453,6 +456,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectProjectBriefing: true,
       injectMullionBundle: true,
       mcpConfirm: false,
+      claudeNoChrome: false,
       taskIdApplied: true,
     });
 
@@ -495,6 +499,7 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       injectProjectBriefing: true,
       injectMullionBundle: true,
       mcpConfirm: false,
+      claudeNoChrome: false,
       taskIdApplied: false,
     });
     expect(app.pty.get("506507")?.taskId).toBeUndefined();
@@ -558,6 +563,29 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     expect(omitted.statusCode).toBe(201);
     expect(omitted.json().mcpConfirm).toBe(false);
     expect(app.pty.get("521")?.mcpConfirm).toBe(false);
+
+    await app.close();
+  });
+
+  it("threads claudeNoChrome from the spawn body into the Session and echoes it", async () => {
+    const app = await buildApp();
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/internal/sessions",
+      headers: agentAuth(app),
+      payload: {
+        id: "522",
+        cwd: "/tmp",
+        command: "bash",
+        cols: 80,
+        rows: 24,
+        claudeNoChrome: true,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().claudeNoChrome).toBe(true);
+    expect(app.pty.get("522")?.claudeNoChrome).toBe(true);
 
     await app.close();
   });

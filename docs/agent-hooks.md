@@ -420,6 +420,13 @@ a flag to the wrong part of it), Mullion:
    403). User-configured extra MCP servers (`mcpServers` setting) sit beside
    `mullion` in the same 0600 file with their `${VAR}` env/header values
    already resolved, so those values are on disk there.
+4. With the `sessions.claudeNoChrome` setting on (Settings → Sessions, off by
+   default), also appends `--no-chrome`, which keeps Claude in Chrome from
+   loading so the agent uses Mullion's browser — at the cost of the user's
+   logged-in Chrome. A command that already says `--chrome` or `--no-chrome`
+   is left as it is. The primary resolves the setting and forwards it to a
+   remote host; a host build that predates it launches without the flag (the
+   primary logs a warning).
 
 As of this writing (issue #264 rescope — rewritten here since the previous
 revision described a conditionally-registered `PreToolUse`/`Bash` gate that
@@ -514,7 +521,7 @@ plugin-dir bundle are silently ignored: no notifications, no review gate,
 no tooling bundle. MCP config (`--mcp-config`) is also likely dropped
 under `--bare`, though this is an external-CLI behavior not yet confirmed
 empirically. The `commandTransform` function appends
-`--settings`/`--mcp-config`/`--plugin-dir` to the end of the command, but
+`--settings`/`--mcp-config`/`--plugin-dir` (and `--no-chrome`) to the end of the command, but
 `--bare` causes Claude to discard them before they take effect. Avoid
 `--bare` in launcher commands unless you deliberately want a stripped-down
 session with no Mullion integration.

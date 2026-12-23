@@ -143,6 +143,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         injectMullionBundle,
         // CreateSessionOptions.mcpConfirm — forwarded verbatim.
         mcpConfirm,
+        claudeNoChrome,
         mcpServers,
         // Task Master marker — see CreateSessionOptions.taskId's own doc
         // comment (pty-manager.ts). Forwarded verbatim to getOrCreate
@@ -237,6 +238,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         injectProjectBriefing,
         injectMullionBundle,
         mcpConfirm,
+        claudeNoChrome,
         mcpServers,
         taskId,
         gitIdentity,
@@ -326,6 +328,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         // original-values reason those two are.
         injectMullionBundle: session.injectMullionBundle,
         mcpConfirm: session.mcpConfirm,
+        claudeNoChrome: session.claudeNoChrome,
         taskIdApplied: taskId !== undefined && session.taskId === taskId,
       };
     },

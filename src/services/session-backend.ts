@@ -216,6 +216,8 @@ export interface SpawnOpts {
   // See CreateSessionOptions.mcpConfirm (session-types.ts): primary-resolved,
   // forwarded verbatim.
   mcpConfirm?: boolean;
+  // See CreateSessionOptions.claudeNoChrome (session-types.ts).
+  claudeNoChrome?: boolean;
   // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
   // forwarded verbatim.
   mcpServers?: Record<string, McpServerEntry>;
@@ -613,6 +615,7 @@ class LocalBackend implements SessionBackend {
       injectMullionBundle: session.injectMullionBundle,
       // Same "read off the Session" echo for the MCP confirm flag.
       mcpConfirm: session.mcpConfirm,
+      claudeNoChrome: session.claudeNoChrome,
       // Hermes review, PR #966 — same "echoed back, not assumed" posture
       // as the two injectAgentGuide fields above, but for taskId: read
       // straight off the resulting Session rather than echoing `opts.taskId`

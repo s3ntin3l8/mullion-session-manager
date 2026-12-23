@@ -69,6 +69,9 @@ export interface SessionTarget {
   // For spawn() only — see CreateSessionOptions.mcpConfirm. An older agent
   // strips it, and the session then simply never asks (today's behaviour).
   mcpConfirm?: boolean;
+  // For spawn() only — see CreateSessionOptions.claudeNoChrome. An older agent
+  // ignores it and launches with Claude in Chrome available.
+  claudeNoChrome?: boolean;
   // For spawn() only — see CreateSessionOptions.mcpServers. An older agent
   // strips it and launches without the extra servers.
   mcpServers?: Record<string, McpServerEntry>;
@@ -144,6 +147,9 @@ export interface SpawnResult {
   // Echo of the applied CreateSessionOptions.mcpConfirm; absent on a build
   // that predates it (session-lifecycle.ts warns when one was requested).
   mcpConfirm?: boolean;
+  // Echo of the applied CreateSessionOptions.claudeNoChrome; absent on a build
+  // that predates it.
+  claudeNoChrome?: boolean;
   // Hermes review, PR #966 — same "echoed back, not assumed" posture for
   // `taskId`. The remote `/internal/sessions` handler echoes this so
   // the primary can detect a version-skewed agent (an old build strips

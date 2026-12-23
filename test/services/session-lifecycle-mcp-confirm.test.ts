@@ -21,6 +21,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   return mockChildProcessSpawn(actual);
 });
 
+const { spawn: childSpawn } = await import("node:child_process");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
@@ -65,6 +66,13 @@ describe("session-lifecycle.ts — sessions.confirmDestructiveMcpTools → Sessi
     const sessionId = String(res.json().id);
     await waitUntil(() => app.pty.get(sessionId)?.isAlive === true);
     return sessionId;
+  }
+
+  // The argv of the latest dtach-master launch: it carries the agent command.
+  // Never the options argument, which holds the whole environment.
+  function masterArgv() {
+    const launches = vi.mocked(childSpawn).mock.calls.map(([, args]) => JSON.stringify(args));
+    return launches.filter((argv) => argv.includes("claude ")).at(-1);
   }
 
   it("is on for a manual top-level session by default", async () => {
@@ -112,6 +120,32 @@ describe("session-lifecycle.ts — sessions.confirmDestructiveMcpTools → Sessi
     expect(patch.statusCode).toBe(200);
     const id = await spawn(app, { projectId, command: "bash" });
     expect(app.pty.get(id)?.mcpConfirm).toBe(false);
+    await app.close();
+  });
+
+  // Same spawn harness, the other primary-resolved flag. Also the settings
+  // round trip: PATCH, read back, and applied to the next session.
+  it("resolves sessions.claudeNoChrome onto the spawned session", async () => {
+    const app = await buildApp();
+    const projectId = await createProject(app, "claude-no-chrome");
+    // A `claude` command, so the launch plan reaches the Claude Code adapter.
+    const off = await spawn(app, { projectId, command: "claude" });
+    expect(app.pty.get(off)?.claudeNoChrome).toBe(false);
+    expect(masterArgv()).toContain("--mcp-config");
+    expect(masterArgv()).not.toContain("--no-chrome");
+
+    const patch = await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { sessions: { claudeNoChrome: true } },
+    });
+    expect(patch.statusCode).toBe(200);
+    const read = await app.inject({ method: "GET", url: "/api/settings" });
+    expect(read.json().sessions.claudeNoChrome).toBe(true);
+
+    const on = await spawn(app, { projectId, command: "claude" });
+    expect(app.pty.get(on)?.claudeNoChrome).toBe(true);
+    expect(masterArgv()).toContain("--no-chrome");
     await app.close();
   });
 });

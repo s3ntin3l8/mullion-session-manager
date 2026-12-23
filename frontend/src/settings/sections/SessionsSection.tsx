@@ -99,6 +99,18 @@ export function SessionsSection() {
         />
       </Row>
       <Row
+        label="Disable Claude in Chrome"
+        desc={
+          "Start Claude Code with --no-chrome, so agents lose access to your logged-in Chrome" +
+          " and use Mullion's browser. Applies to sessions started after the change."
+        }
+      >
+        <Toggle
+          on={s.claudeNoChrome}
+          onChange={(v) => updateSettings({ sessions: { claudeNoChrome: v } })}
+        />
+      </Row>
+      <Row
         label="Show exited & killed sessions"
         desc="Keep sessions that have ended visible in the sidebar."
       >

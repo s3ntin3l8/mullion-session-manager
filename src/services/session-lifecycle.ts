@@ -868,6 +868,7 @@ async function resolveSpawnInputs(
     injectProjectBriefing: resolvedInjectProjectBriefing,
     injectMullionBundle: resolvedInjectMullionBundle,
     mcpConfirm: resolvedMcpConfirm,
+    claudeNoChrome: globalSessionSettings.claudeNoChrome,
     mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,
@@ -949,6 +950,7 @@ async function spawnOrRollback(
     injectProjectBriefing,
     injectMullionBundle,
     mcpConfirm,
+    claudeNoChrome,
     mcpServers,
     taskId,
   } = spawnOpts;
@@ -1011,6 +1013,14 @@ async function spawnOrRollback(
       app.log.warn(
         { sessionId, hostId: placementHost, applied: spawnResult.mcpConfirm },
         "mcpConfirm: remote agent did not apply it, and likely predates it — this session's destructive MCP tools will not ask for confirmation",
+      );
+    }
+    // Same direction as the confirm flag: an agent that strips it falls back to
+    // `false`, leaving Claude in Chrome on.
+    if (claudeNoChrome === true && spawnResult.claudeNoChrome !== true) {
+      app.log.warn(
+        { sessionId, hostId: placementHost, applied: spawnResult.claudeNoChrome },
+        "claudeNoChrome: remote agent did not apply it, and likely predates it — this session launches with Claude in Chrome available",
       );
     }
     // Not a required launch option: an agent that strips `mcpServers` still

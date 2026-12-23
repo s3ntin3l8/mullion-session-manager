@@ -1218,6 +1218,7 @@ export class PtyManager {
         // omits it (a respawn, a dock/reconciler path) gets a session that
         // never asks — see CreateSessionOptions.mcpConfirm.
         mcpConfirm: opts.mcpConfirm ?? false,
+        claudeNoChrome: opts.claudeNoChrome ?? false,
         mcpServers: opts.mcpServers,
         skipPermissions: opts.skipPermissions,
         initialPrompt: opts.initialPrompt,

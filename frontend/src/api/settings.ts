@@ -250,6 +250,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,
     confirmDestructiveMcpTools: true,
+    claudeNoChrome: false,
     gitIdentity: { name: "", email: "" },
   },
   github: {

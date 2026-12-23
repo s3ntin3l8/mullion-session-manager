@@ -773,6 +773,26 @@ describe("Settings -> Sessions -> Agents ask before irreversible actions", () =>
     expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("renders Claude in Chrome as allowed by default and PATCHes when disabled", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+    const row = await screen.findByText("Disable Claude in Chrome");
+    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(toggle);
+
+    expect(useDashboardStore.getState().settings.sessions.claudeNoChrome).toBe(true);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ sessions: { claudeNoChrome: true } }),
+      }),
+    );
+  });
+
   it("toggles the setting and PATCHes /api/settings", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="sessions" />);

@@ -137,6 +137,9 @@ export interface CreateSessionOptions {
    * fall back to, because a wrongly-on unattended session would stall on a
    * dialog nobody answers, while wrongly-off is simply the old behaviour. */
   mcpConfirm?: boolean;
+  /** The sessions.claudeNoChrome setting, resolved on the primary —
+   * HookAdapterContext.claudeNoChrome. Absent = off. */
+  claudeNoChrome?: boolean;
   /** The user's extra MCP servers (`AppSettings.mcpServers`), enabled entries
    * only, with `${VAR}` still unresolved — HookAdapterContext.mcpServers.
    * Resolved once on the primary and forwarded verbatim to a remote host, which

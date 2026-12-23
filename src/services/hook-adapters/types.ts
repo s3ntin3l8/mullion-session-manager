@@ -100,6 +100,10 @@ export interface HookAdapterContext {
    * (one host-wide MCP config file, last writer wins) and mcode (no per-session MCP env) never set it. Optional,
    * absent = off. */
   mcpConfirm?: boolean;
+  /** The sessions.claudeNoChrome setting, resolved once on the primary. Only
+   * the claude-code adapter reads it (appends `--no-chrome`). Optional,
+   * absent = off. */
+  claudeNoChrome?: boolean;
   /** The user's extra MCP servers (`AppSettings.mcpServers`, enabled entries,
    * `${VAR}` unresolved), added beside the `mullion` one by the claude-code and
    * codex adapters (resolveMcpServers, shared/mcp-servers.ts, resolves them on
