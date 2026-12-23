@@ -46,6 +46,7 @@ export interface HookContextSource {
   elicitationAt: Ctx["elicitationAt"];
   lastAssistantMessage: Ctx["lastAssistantMessage"];
   currentTodo: Ctx["currentTodo"];
+  toolInFlight: Ctx["toolInFlight"];
   compactState: Ctx["compactState"];
   compactAt: Ctx["compactAt"];
   subagentCount: Ctx["subagentCount"];
@@ -292,6 +293,12 @@ export function buildHookContext(
     },
     set backgroundTasksAt(v) {
       session.attention.backgroundTasksAt = v;
+    },
+    get toolInFlight() {
+      return session.toolInFlight;
+    },
+    set toolInFlight(v) {
+      session.toolInFlight = v;
     },
     get compactState() {
       return session.compactState;

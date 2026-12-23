@@ -25,6 +25,7 @@ import type { ProtocolTrace } from "./terminal-protocol-trace.js";
 import type { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { getSessionPalette, splitStartupQueries } from "./terminal-query-reply.js";
 import type { NotificationEvent } from "../shared/types.js";
+import type { ToolInFlight } from "./session-types.js";
 
 /** node-pty reports a killing signal as a number; map it back to its name. */
 const SIGNAL_NAMES = new Map<number, string>();
@@ -72,6 +73,7 @@ export interface AttachWiringSession {
   activityStreakStart: number | null;
   lastTitle: string | null;
   lastTitleActivity: "working" | "idle" | null;
+  toolInFlight: ToolInFlight | null;
   emitHookEvent(
     message: HookMessage,
     now?: number,
@@ -395,6 +397,8 @@ export function wireAttachClient(
     // reported "exited" (or, if reattached, that a fresh incarnation's
     // own hooks will re-raise from scratch if still relevant).
     session.attention.clearDeferred();
+    // Issue #4197 — no tool call outlives the process that reported it.
+    session.toolInFlight = null;
     // Issue #166: mirrors terminal.ts's own onExit handler, which sends a
     // `{type:"exited"}` control message to every attached browser socket
     // on this exact same event regardless of whether the client died from

@@ -1237,3 +1237,16 @@ describe("KNOWN_BROWSER_ACTIONS parity with agentActionSchema", () => {
     expect(KNOWN_BROWSER_ACTIONS).toEqual(restActions);
   });
 });
+
+describe("tool_start (#4197)", () => {
+  it("accepts a tool name, caps the summary, and requires the tool", () => {
+    const parsed = parseHookMessage(
+      JSON.stringify({ kind: "tool_start", tool: "Bash", summary: "a".repeat(200) }),
+    );
+    expect(parsed).toEqual({
+      ok: true,
+      message: { kind: "tool_start", tool: "Bash", summary: "a".repeat(80) },
+    });
+    expect(parseHookMessage(JSON.stringify({ kind: "tool_start" })).ok).toBe(false);
+  });
+});

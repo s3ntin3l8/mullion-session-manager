@@ -116,6 +116,7 @@ import { clampTerminalSize } from "./terminal-size.js";
 import { mcodeRateLimitDetectorFor, type McodeRateLimitDetector } from "./mcode-rate-limit.js";
 // The terminal-size bounds were split out; re-exported for existing importers.
 import { homedir } from "node:os";
+import type { ToolInFlight } from "./session-types.js";
 
 // Issue #1715 — `isUsableCwd` used to live here, for bootstrapMaster()'s own
 // ENOENT classification: a path that exists but is a plain file (not a
@@ -737,6 +738,8 @@ export class SessionRuntime {
   // directly — see that field's own doc comment for why).
   lastAssistantMessage: string | null = null;
   currentTodo: { content: string; status: string } | null = null;
+  // Issue #4197 — see SessionInfo.toolInFlight.
+  toolInFlight: ToolInFlight | null = null;
   compactState: "idle" | "compacting" = "idle";
   compactAt: number | null = null;
   subagentCount = 0;
@@ -1079,6 +1082,9 @@ export class SessionRuntime {
         promoteSuggestedBaseRef: (v) => {
           this.promoteSuggestedBaseRef = v;
         },
+        toolInFlight: (v) => {
+          this.toolInFlight = v;
+        },
         compactState: (v) => {
           this.compactState = v;
         },
@@ -1189,6 +1195,7 @@ export class SessionRuntime {
       promoteSummary: this.promoteSummary,
       promoteSuggestedBaseRef: this.promoteSuggestedBaseRef,
       attentionKind: this.attention.state.confirmedKind,
+      toolInFlight: this.toolInFlight,
       compactState: this.compactState,
       subagentCount: this.subagentCount,
       subagents: Array.from(this.subagents.values()),
@@ -1346,6 +1353,7 @@ export class SessionRuntime {
     // just above. The error latch was cleared with them, above.
     this.lastAssistantMessage = null;
     this.currentTodo = null;
+    this.toolInFlight = null;
     this.compactState = "idle";
     this.compactAt = null;
     this.subagentCount = 0;
@@ -1975,7 +1983,14 @@ export class SessionRuntime {
     const silentLongEnough =
       this.lastActivityAt !== null && now - this.lastActivityAt >= requiredSilenceMs;
 
-    if (this.attention.state.state === "idle" && hadSustainedStreak && silentLongEnough) {
+    // Issue #4197 — a running tool call can be silent for minutes: that is
+    // work, not a dead hook pipeline.
+    if (
+      this.attention.state.state === "idle" &&
+      this.toolInFlight === null &&
+      hadSustainedStreak &&
+      silentLongEnough
+    ) {
       const context =
         !this.hooksActive && !this.modes.inAltScreen ? this.silenceContextFromScrollback() : null;
       this.attention.applyAttentionTransition(
@@ -2106,6 +2121,10 @@ export class SessionRuntime {
     //
     if (isGenuineUserInput(data)) {
       this.lastGenuineUserInputAt = Date.now();
+      // Issue #4197 — an Escape/Ctrl-C that interrupts a tool may fire no
+      // end hook.
+      const toolWasInFlight = this.toolInFlight !== null;
+      this.toolInFlight = null;
       this.stateFile.schedule();
       // EXCEPT the attention-clearing itself while gateState === "waiting"
       // (concurrent-gates investigation, live session 566 on branchDAM): a
@@ -2142,7 +2161,7 @@ export class SessionRuntime {
           advanceAttention(this.attention.state, { type: "userInput", now: Date.now() }),
         );
       }
-      if (this.clearTurnLatches()) {
+      if (this.clearTurnLatches() || toolWasInFlight) {
         this.emitEvent("status_change", { reason: "genuine_user_input" });
       }
     }
@@ -2214,7 +2233,7 @@ export class SessionRuntime {
     return true;
   }
 
-  /** The nine blocked/busy latches the stale sweep walks, in sweep order. */
+  /** The blocked/busy latches the stale sweep walks, in sweep order. */
   protected staleLatches(): StaleLatch[] {
     return [
       {
@@ -2287,6 +2306,15 @@ export class SessionRuntime {
           this.questionAt = null;
         },
         attentionKind: "question",
+      },
+      {
+        name: "toolInFlight",
+        tier: "busy",
+        isActive: () => this.toolInFlight !== null,
+        at: () => this.toolInFlight?.startedAt ?? null,
+        clear: () => {
+          this.toolInFlight = null;
+        },
       },
       {
         name: "compactState",
@@ -2541,6 +2569,9 @@ export class SessionRuntime {
    */
   endAgentTurn(): void {
     this.agentPromptAt = null;
+    // The cancelled turn's tool call reports no end either.
+    this.toolInFlight = null;
+    this.stateFile.schedule();
     // Re-anchor rather than null: a null start with lastActivityAt still set would never
     // re-arm while output keeps arriving inside STREAK_GAP_MS (onData only starts a streak after a gap).
     this.activityStreakStart = Date.now();

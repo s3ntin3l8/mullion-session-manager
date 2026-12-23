@@ -41,6 +41,7 @@ function makeRig(): Rig {
     "promoteState",
     "promoteSummary",
     "promoteSuggestedBaseRef",
+    "toolInFlight",
     "compactState",
     "subagentCount",
     "subagents",
@@ -85,6 +86,7 @@ function fullState(over: Partial<StoredStateFields> = {}): StoredStateFields {
     promoteSummary: null,
     promoteSuggestedBaseRef: null,
     attentionKind: null,
+    toolInFlight: null,
     compactState: "idle",
     subagentCount: 0,
     subagents: [],
@@ -113,6 +115,13 @@ const RESPAWN: ApplyStoredStateOptions = {
 };
 
 describe("applyStoredState", () => {
+  it("restores a tool call that was in flight, keeping its start time (#4197)", () => {
+    const { host, fields } = makeRig();
+    const toolInFlight = { tool: "Bash", summary: "make test", startedAt: 5 };
+    applyStoredState(host, fullState({ toolInFlight }), FILE);
+    expect(fields.toolInFlight).toEqual(toolInFlight);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
@@ -183,7 +192,7 @@ describe("applyStoredState", () => {
     const r = makeRig();
     applyStoredState(r.host, fullState(), RESPAWN);
     const setCalls = r.log.filter((l) => l.startsWith("set:"));
-    expect(setCalls).toHaveLength(18); // every setter key, none skipped
+    expect(setCalls).toHaveLength(19); // every setter key, none skipped
   });
 
   it("restores subagents as the array handed to the setter", () => {

@@ -821,6 +821,7 @@ export class Session extends SessionRuntime {
       errorDetail: this.error.errorDetail,
       lastAssistantMessage: this.lastAssistantMessage,
       currentTodo: this.currentTodo,
+      toolInFlight: this.toolInFlight,
       compactState: this.compactState,
       compactAt: this.compactAt,
       subagentCount: this.subagentCount,

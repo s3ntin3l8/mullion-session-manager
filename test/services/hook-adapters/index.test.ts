@@ -65,6 +65,7 @@ describe("applyHookAdapters (issue #174)", () => {
       "cwd_changed",
       "permission_request",
       "review_gate",
+      "tool_start",
       "tool_done",
       "stop_failure",
       "tool_failure",
@@ -97,11 +98,11 @@ describe("applyHookAdapters (issue #174)", () => {
     });
   });
 
-  it("registers exactly one PreToolUse entry (ExitPlanMode, observational) and PermissionRequest with the long permission-approval timeout, unconditionally (issue #264)", () => {
+  it("registers the observational PreToolUse entries and PermissionRequest with the long permission-approval timeout, unconditionally (issue #264)", () => {
     const c = ctx();
     applyHookAdapters("claude", c);
     const written = JSON.parse(readFileSync(path.join(c.sessionsDir, "1.hooks.json"), "utf8"));
-    expect(written.hooks.PreToolUse).toHaveLength(1);
+    expect(written.hooks.PreToolUse).toHaveLength(2);
     expect(written.hooks.PreToolUse[0].matcher).toBe("ExitPlanMode");
     expect(written.hooks.PermissionRequest[0].hooks[0].timeout).toBe(300);
   });

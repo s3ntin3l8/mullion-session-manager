@@ -132,6 +132,7 @@ function setup(enabled = true) {
       agentSessionId: null,
       agentTranscriptPath: null,
       fileChangeQueue: Promise.resolve(),
+      toolInFlight: null,
       gitIgnoreDirCache: new Map(),
       gateState: "idle",
       gatePrompt: null,

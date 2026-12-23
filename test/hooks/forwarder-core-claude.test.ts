@@ -263,13 +263,12 @@ describe("mapClaudeCodeEvent", () => {
       { kind: "file_change", path: "x", action: "modify" },
       { kind: "tool_done", tool: "Write" },
     ]);
-    // PreToolUse has no gate anymore (issue #264 rescope) — only ExitPlanMode
-    // is mapped, anything else (e.g. a hand-edited settings file matching
-    // Bash) is dropped rather than guessed at. See mapClaudeCodeEventCore's
-    // own PreToolUse case.
+    // PreToolUse has no gate anymore (issue #264 rescope): it only observes.
     expect(
       mapClaudeCodeEvent("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }),
-    ).toBeNull();
+    ).toEqual({ kind: "tool_start", tool: "Bash", summary: "ls" });
+    // A tool with no guaranteed end signal never starts one.
+    expect(mapClaudeCodeEvent("PreToolUse", { tool_name: "Read" })).toBeNull();
     expect(mapClaudeCodeEvent("SessionStart", { source: "startup" })).toEqual({
       kind: "session_start",
       source: "startup",
@@ -420,6 +419,21 @@ describe("mapClaudeCodeEvent", () => {
     ).toEqual({
       kind: "plan_ready",
       plan: "## Refactor\n1. Extract module",
+    });
+  });
+
+  it("maps PreToolUse for a tool with an end signal to tool_start, with a short Bash summary", () => {
+    const command = `npm test \\\n  --coverage ${"x".repeat(100)}`;
+    const mapped = mapClaudeCodeEvent("PreToolUse", {
+      tool_name: "Bash",
+      tool_input: { command },
+    }) as unknown as { summary: string };
+    expect(mapped).toMatchObject({ kind: "tool_start", tool: "Bash" });
+    expect(mapped.summary).toHaveLength(80);
+    expect(mapped.summary).not.toContain("\n");
+    expect(mapClaudeCodeEvent("PreToolUse", { tool_name: "mcp__x__y" })).toEqual({
+      kind: "tool_start",
+      tool: "mcp__x__y",
     });
   });
 

@@ -125,14 +125,15 @@ describe("PtyManager", () => {
       const mcpConfigPath = path.join(sessionsDir, "1.mcp.json");
       expect(fs.existsSync(mcpConfigPath)).toBe(true);
 
-      // PreToolUse has exactly one entry (ExitPlanMode, observational) — the
+      // PreToolUse has two observational entries (ExitPlanMode and the
+      // tool-start matcher, issue #4197) — the
       // old Bash gate this used to also register behind a flag was replaced
       // by PermissionRequest-based approval (issue #264), registered
       // unconditionally with the long permission-approval timeout.
       const written = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       expect(written.hooks.PreToolUse).toBeDefined();
       expect(written.hooks.PreToolUse[0].matcher).toBe("ExitPlanMode");
-      expect(written.hooks.PreToolUse[1]).toBeUndefined();
+      expect(written.hooks.PreToolUse).toHaveLength(2);
       expect(written.hooks.PermissionRequest[0].hooks[0].timeout).toBe(300);
 
       // .findLast, not .find: this mock is shared (and never cleared)

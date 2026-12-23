@@ -196,6 +196,12 @@ export interface CreateSessionOptions {
   githubAuth?: SessionGithubAuth;
 }
 
+export interface ToolInFlight {
+  tool: string;
+  summary: string | null;
+  startedAt: number;
+}
+
 export interface SessionInfo {
   id: string;
   cwd: string;
@@ -349,6 +355,10 @@ export interface SessionInfo {
    * reported one; not worth the extra restore-path plumbing a state
    * machine's own fields need. */
   agentSessionId: string | null;
+  /** Issue #4197 — the tool call currently running (Claude Code only), or
+   * null. While set, silence is not read as waiting for input. Optional on
+   * the wire: an agent host predating it omits it, which reads as null. */
+  toolInFlight: ToolInFlight | null;
   /** Rich statuses (issue: extend surfaced session statuses) — which
    * attention-detect.ts signal kind is currently confirmed, or null when
    * `attention` is false. Mirrors `attentionState.confirmedKind` directly

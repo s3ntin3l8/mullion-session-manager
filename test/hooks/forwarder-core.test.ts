@@ -136,7 +136,10 @@ describe("hook adapter emits capability parity (issue: extend surfaced session s
       StopFailure: [{ error: "rate_limit" }],
       PostToolUseFailure: [{ tool_name: "Bash", error: "boom" }],
       SessionEnd: [{ reason: "clear" }],
-      PreToolUse: [{ tool_name: "ExitPlanMode", tool_input: { plan: "1. Fix" } }],
+      PreToolUse: [
+        { tool_name: "ExitPlanMode", tool_input: { plan: "1. Fix" } },
+        { tool_name: "Bash", tool_input: { command: "npm test" } },
+      ],
       UserPromptSubmit: [{ prompt: "fix the bug" }],
       PreCompact: [{ trigger: "auto" }],
       PostCompact: [{}],

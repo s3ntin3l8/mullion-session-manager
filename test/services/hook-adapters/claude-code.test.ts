@@ -88,7 +88,7 @@ describe("claudeCodeAdapter.matches (issue #174)", () => {
 describe("buildClaudeHookSettings", () => {
   const settings = buildClaudeHookSettings("/abs/path/forwarder.mjs", "/abs/path/node");
 
-  it("registers all unconditional hooks: Notification, Stop, SessionStart, PostToolUse, PermissionRequest, StopFailure, PostToolUseFailure, SessionEnd, CwdChanged, PreToolUse (ExitPlanMode only), UserPromptSubmit, PreCompact, PostCompact, SubagentStart, SubagentStop, PermissionDenied, Elicitation, and ElicitationResult", () => {
+  it("registers all unconditional hooks: Notification, Stop, SessionStart, PostToolUse, PermissionRequest, StopFailure, PostToolUseFailure, SessionEnd, CwdChanged, PreToolUse, UserPromptSubmit, PreCompact, PostCompact, SubagentStart, SubagentStop, PermissionDenied, Elicitation, and ElicitationResult", () => {
     expect(Object.keys(settings.hooks).sort()).toEqual([
       "CwdChanged",
       "Elicitation",
@@ -111,9 +111,23 @@ describe("buildClaudeHookSettings", () => {
     ]);
   });
 
-  it("PreToolUse has exactly one entry, ExitPlanMode — the Bash gate it used to also register was replaced by PermissionRequest-based approval (issue #264)", () => {
-    expect(settings.hooks.PreToolUse).toHaveLength(1);
-    expect(settings.hooks.PreToolUse[0].matcher).toBe("ExitPlanMode");
+  it("PreToolUse has the ExitPlanMode entry and an observational tool-start entry, neither with the blocking gate's long timeout", () => {
+    expect(settings.hooks.PreToolUse.map((group) => group.matcher)).toEqual([
+      "ExitPlanMode",
+      "Bash|WebFetch|WebSearch|mcp__.*",
+    ]);
+    for (const group of settings.hooks.PreToolUse) {
+      expect(group.hooks[0].timeout).toBe(settings.hooks.Notification[0].hooks[0].timeout);
+    }
+  });
+
+  // Issue #4197 — every tool that starts the in-flight latch must also end it.
+  it("the tool-start matcher is a subset of the PostToolUse matchers", () => {
+    const ended = new Set(settings.hooks.PostToolUse.flatMap((group) => group.matcher.split("|")));
+    for (const tool of settings.hooks.PreToolUse[1].matcher.split("|")) {
+      expect(ended).toContain(tool);
+    }
+    expect(settings.hooks.PostToolUseFailure[0]).not.toHaveProperty("matcher");
   });
 
   it("each hook command invokes the node binary and forwarder with the claude-code agent tag", () => {
@@ -296,10 +310,10 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(launch("claude --chrome-extra")).toMatch(/ --no-chrome$/);
   });
 
-  it("includes exactly one PreToolUse entry, ExitPlanMode, and registers PermissionRequest unconditionally (issue #264)", () => {
+  it("includes the observational PreToolUse entries and registers PermissionRequest unconditionally (issue #264)", () => {
     const plan = claudeCodeAdapter.prepareLaunch(ctx);
     const parsed = JSON.parse(plan.settingsFiles?.[0].contents ?? "{}");
-    expect(parsed.hooks.PreToolUse).toHaveLength(1);
+    expect(parsed.hooks.PreToolUse).toHaveLength(2);
     expect(parsed.hooks.PreToolUse[0].matcher).toBe("ExitPlanMode");
     expect(parsed.hooks.PermissionRequest[0].hooks[0].timeout).toBe(300);
   });

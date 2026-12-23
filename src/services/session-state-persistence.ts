@@ -53,6 +53,7 @@ export type StoredStateFields = Pick<
   | "promoteSummary"
   | "promoteSuggestedBaseRef"
   | "attentionKind"
+  | "toolInFlight"
   | "compactState"
   | "subagentCount"
   | "elicitationState"
@@ -138,6 +139,7 @@ type SetterKey =
   | "promoteState"
   | "promoteSummary"
   | "promoteSuggestedBaseRef"
+  | "toolInFlight"
   | "compactState"
   | "subagentCount"
   | "subagents"
@@ -251,6 +253,7 @@ export function applyStoredState(
       advanceAttention(attention.state, { type: "signal", kind: s.attentionKind, now: Date.now() }),
     );
   }
+  if (s.toolInFlight !== undefined) set.toolInFlight(s.toolInFlight);
   if (s.compactState !== undefined) set.compactState(s.compactState);
   if (s.subagentCount !== undefined) set.subagentCount(s.subagentCount);
   // Phase 5 (Track A) — a state file written before the subagent registry
