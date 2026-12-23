@@ -262,11 +262,12 @@ function CreateProjectModalPlacementFields({
       )}
 
       {/* Issue #1951 follow-up — where the project's checkout lives on the
-              OTHER hosts. This is what makes a host a candidate at all, for
-              automatic placement and for an explicit "spawn on this host /
-              platform": a session runs in a directory, so a host with no
-              path here is never chosen. Edit mode only — a brand-new project
-              exists on exactly one host. */}
+              OTHER hosts. A host with no path here can still run a Git
+              project's sessions: Mullion clones it there on first use when
+              the host has projects roots (`checkoutFields` in
+              placement.ts). Only Placement flags keep a project off a host.
+              Edit mode only — a brand-new project exists on exactly one
+              host. */}
       {isEdit && hostPathRows.length === 0 && hosts.length > 0 && (
         <div className="create-modal-field">
           <span className="create-modal-field-label">Also lives on</span>
@@ -293,7 +294,7 @@ function CreateProjectModalPlacementFields({
                   setError(null);
                   setHostPaths((prev) => ({ ...prev, [h.id]: e.target.value }));
                 }}
-                placeholder="not on this host"
+                placeholder="no path set"
               />
               {autoDetectedHostIds.has(h.id) &&
                 initialHostCwds[h.id] !== undefined &&
@@ -347,9 +348,11 @@ function CreateProjectModalPlacementFields({
             );
           })}
           <span className="create-modal-field-hint">
-            Absolute path of this project's checkout on each host. A host with no path here is never
-            chosen to run its sessions — automatically or when a session asks for a host or
-            platform. The checkout must already exist there.
+            Absolute path of this project's checkout on each host. If a path is empty, Mullion
+            clones a Git project there the first time it is needed, when the host has projects
+            roots. A project that is not a Git repository only runs on hosts with a path. Moving a
+            session to another host needs a path there already. To keep a project off a host, use
+            Placement flags.
           </span>
         </div>
       )}

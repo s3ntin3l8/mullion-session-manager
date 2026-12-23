@@ -1885,7 +1885,8 @@ a requirement the placement goes through `resolveTargetHost` — the explicit
 spawn's filter (`#1951`), so "eligible" means exactly what it means for
 automatic placement — instead of `resolvePlacement`, and works for a `pinned`
 project. No match is never a fallback. When **nothing could ever match** (no host of
-that platform, or none with a `hostCwds` path for the project) the task goes
+that platform, or none with a `hostCwds` path for the project or able to clone
+it) the task goes
 `claimed → failed` (`via: placement-refusal`, synced to the issue) with the reason in
 `failureReason`, and its claim-time `branchName`/`worktreePath` are cleared,
 since nothing was cut (Retry has nothing to resume, so it resets the task
@@ -1897,7 +1898,7 @@ reviewer, the rebase worker, reseed and Retry already follow the worker's host
 
 When a matching host **exists but is not eligible right now** (`#2006`:
 `resolveTargetHost`'s refusal carries `transient: true` — a candidate matches
-the target and has the project's path, but is offline, parked or has no
+the target and has the project's path or can clone it, but is offline, parked or has no
 capacity reading, or the fleet could not be read), `holdClaim` keeps the task
 `claimed` instead: it writes the reason, the requirement and
 `dispatchFailingSince`, records **no transition**, and returns

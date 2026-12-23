@@ -642,8 +642,8 @@ duplicate's flags only if it has none of its own; the whole column moves as one,
 so a survivor that already has flags does not gain the duplicate's capabilities.
 
 **A host has to have the project.** A session runs in a directory, so a host
-that does not have the project cannot host a session for it: the checkout
-would have to be materialized there first, which is a different feature. So
+that does not have the project cannot host a session for it until a checkout
+exists there (a Git project is cloned on first use, see below). So
 each project records where it lives on the hosts it may be placed on:
 
 ```json
@@ -652,13 +652,15 @@ each project records where it lives on the hosts it may be placed on:
 
 That map is `hostCwds` on the project. Set it in the **Edit project** dialog
 (the **Also lives on** rows, one per other host — leave a host's path empty if
-the project is not there) or over the API (`POST`/`PATCH /api/projects`; PATCH
+there is no checkout there yet) or over the API (`POST`/`PATCH /api/projects`; PATCH
 replaces the whole map). The checkout has to exist on that host: either you
 made it, or Mullion cloned it (below). The
 project's **own** host is not in it — `projects.cwd` _is_ its path there, and
-`projects.hostId` is its host. A host with no entry in the map does not have
-the project, so it is never a candidate and the session stays where it
-would have been.
+`projects.hostId` is its host. A host with no entry in the map has no checkout
+yet. For a Git project it can still be picked, and Mullion clones there first
+(see _Lazy materialization_ below). For a project that is not a Git repository
+it is never a candidate. An empty path does not keep a Git project off a host;
+use the project's placement flags for that.
 
 **Cloning a checkout (`POST /internal/git-clone`).** Mullion can create the
 checkout itself on a host. There is **no separate checkout root**: the roots
@@ -922,10 +924,11 @@ of its own to cut from, the promote is refused (409).
 A Task Master issue can also _require_ a platform or host (`Platform: darwin`,
 `Host: <id>` in its body; [tasks.md](tasks.md#where-a-task-runs-platform-and-host),
 #1954). That uses the same filter as `--host` / `--platform` on a child spawn,
-so the same prerequisite applies: the target host must have an entry for the
-project in `hostCwds` (**Edit project → Also lives on**), and be online and not
-parked. A burst host qualifies, because the task named it. When no host exists
-that could ever match (no such host or platform, or none has the project) the
+so the same prerequisite applies: the target host must have the project (an
+entry in `hostCwds`, **Edit project → Also lives on**) or, for a Git project,
+be able to clone it, and be online and not parked. A burst host qualifies,
+because the task named it. When no host exists that could ever match (no such
+host or platform, or none has the project or can clone it) the
 task is failed with the reason; when one exists but is not eligible right now
 (offline, parked, no capacity reading yet) the task is **held** and starts once
 it is (#2006). It is never run on a host where it would break.
@@ -979,9 +982,10 @@ matches, the spawn is refused with a **409** (`no eligible host matches
 platform darwin`) instead of falling back to the project's host, because a
 Mac-only job on the Linux fallback would just fail later. The message names
 only the target you asked for, never other hosts. A host is eligible when it
-is online, not parked, has reported capacity, and **has the project**:
-register its checkout in the project's `hostCwds` map (`PATCH /api/projects/:id`)
-first. A target works for a `pinned` project too — it
+is online, not parked, has reported capacity, and **has the project**: its
+checkout is in the project's `hostCwds` map (`PATCH /api/projects/:id`), or the
+project is a Git repository and Mullion clones it there first
+([Lazy materialization](#automatic-placement)). A target works for a `pinned` project too — it
 does not depend on the placement mode — and the usual load-per-core rule
 chooses among the hosts that match.
 
@@ -1003,9 +1007,10 @@ _different project_ with `--project <id|name>` (**Edit project → This project 
 off by default; it can be limited to a list of projects, and each project can refuse
 coordinators under **Accepts children from other projects**, #2123/#2124).
 `--host`/`--platform`, `--isolate` and the worktree then follow the
-**target** project: only hosts in _its_ `hostCwds` are candidates, and the worktree is cut
-from _its_ checkout on the chosen host. So a coordinator in one project can hand
-macOS-only work in another project to the Mac, provided that project has a path there.
+**target** project: its `hostCwds` (or a clone of it, for a Git project) decides which
+hosts are candidates, and the worktree is cut from _its_ checkout on the chosen host. So a
+coordinator in one project can hand macOS-only work in another project to the Mac, provided
+that project has a path there or can be cloned there.
 
 In the sidebar (and the phone/tablet session picker) the child stays in the _target_
 project's group, at the top level: each project's tree is self-contained, so nothing nests
