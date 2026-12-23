@@ -608,8 +608,10 @@ The strip is on every layout, phone included.
   be reordered; a claimed card dropped on the "Queued" divider goes to the front.
   Blocked, rate-limit-parked, held and dispatch-failing tasks (and Ready ones whose
   blockers are not checked yet) are
-  skipped: they show no number and do not hold a place. The number is the board
-  order only: it does not account for free slots, a paused auto-claim or Task
+  skipped: they show no number and do not hold a place. The exception is a
+  task waiting only for a worker slot on a full host: it keeps its number,
+  though a later task that fits another host can start before it. The number
+  is the board order only: it does not account for free slots, a paused auto-claim or Task
   Master being off.
 - **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
   `claimed` (the queue state) is **not** a column: a queued task is listed in

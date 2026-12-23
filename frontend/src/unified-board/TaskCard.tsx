@@ -206,7 +206,9 @@ export function TaskCard({
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     setDropTarget(false);
-    if (!acceptsDrop || refusesDrop) return;
+    if (!acceptsDrop) return;
+    // Or the drop bubbles to the column, which appends to the end of the queue.
+    if (refusesDrop) return e.stopPropagation();
     const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
     const draggedId = Number(idStr);
     if (!idStr || !Number.isFinite(draggedId)) return;

@@ -1,3 +1,4 @@
+import { WORKER_SLOT_WAIT_PREFIX } from "../../src/shared/constants.js";
 import { describe, it, expect } from "vitest";
 import {
   TASK_COLUMNS,
@@ -436,7 +437,7 @@ describe("queuePositions", () => {
   });
 
   it("keeps the place of a task that only waits for a slot on a full host", () => {
-    const failureReason = "Waiting for a free worker slot on dev-1";
+    const failureReason = `${WORKER_SLOT_WAIT_PREFIX}dev-1`;
     const positions = queuePositions([makeTask({ id: 1, status: "claimed", failureReason })], now);
     expect(positions.get(1)).toBe(1);
   });

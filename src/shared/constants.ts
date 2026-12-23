@@ -349,3 +349,14 @@ export const TURBO_AGE_CHOICES_DAYS = [0, 1, 3, 7, 14, 30, 90] as const;
 // while this reason is still on the row: a claim clears it, so a later failure
 // that happens to carry a stale reset is not a park. One string, both sides.
 export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider reset";
+
+// ---------------------------------------------------------------------------
+// task-worker-slots.ts — WORKER_SLOT_WAIT_PREFIX (#4016, #4148)
+// ---------------------------------------------------------------------------
+//
+// A capacity wait's failureReason starts with this. Distinct from every other
+// hold (a blocker, an offline host) so the dispatcher can tell it apart; it
+// also starts with the blocked hold's own "Waiting for " prefix, which that
+// code must not mistake for its own (task-claim-dispatch.ts's blockedHold).
+// The board keeps such a task's queue number. One string, both sides.
+export const WORKER_SLOT_WAIT_PREFIX = "Waiting for a free worker slot on ";

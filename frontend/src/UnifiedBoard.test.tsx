@@ -1003,10 +1003,11 @@ describe("UnifiedBoard run queue", () => {
   });
 
   it("refuses a drop on a running card and takes one on the Queued divider", () => {
-    fireEvent.dragStart(card("queued-b"), drag(3));
+    // queued-a, not the last one: a drop that reached the column would move it.
+    fireEvent.dragStart(card("queued-a"), drag(2));
     // Not prevented means the browser will not deliver a drop there.
-    expect(fireEvent.dragOver(card("running"), drag(3))).toBe(true);
-    fireEvent.drop(card("running"), drag(3));
+    expect(fireEvent.dragOver(card("running"), drag(2))).toBe(true);
+    fireEvent.drop(card("running"), drag(2));
     expect(updateTask).not.toHaveBeenCalled();
 
     const divider = screen.getByText("Queued (top runs next)");
