@@ -409,12 +409,14 @@ export function UnifiedBoard({
     // A claim has its own endpoint, which also takes the place in the queue.
     // No optimistic move: a refused claim leaves the card in Ready.
     if (action === "claim") {
+      // In "Unblocks others" order the queued cards name no place: only a drop on
+      // or above the running ones (FRONT_OF_QUEUE included) keeps the front.
+      const running = scope.filter((t) => t.status === "in_progress").length;
       useDashboardStore
         .getState()
         .claimTask(draggedId, {
-          // In "Unblocks others" order only the front-of-queue targets name a place.
           beforeTaskId:
-            unblockSort && visibleIndex !== FRONT_OF_QUEUE
+            unblockSort && visibleIndex >= running
               ? null
               : claimBeforeId(tasks, scope, visibleIndex),
         })

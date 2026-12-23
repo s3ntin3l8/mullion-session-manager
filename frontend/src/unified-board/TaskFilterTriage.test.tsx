@@ -188,6 +188,17 @@ describe("unblocks others", () => {
     expect(claimTask).toHaveBeenCalledWith(2, { beforeTaskId: null });
   });
 
+  it("claims to the front of the queue when dropped on a running card", () => {
+    localStorage.setItem("crs.taskUnblocking", "1");
+    tasks.push(
+      makeTask({ id: 8, status: "in_progress", title: "running blocker", ...issue(8) }),
+      makeTask({ id: 9, status: "backlog", title: "dep d", ...blockedBy(8) }),
+    );
+    renderBoard();
+    drag(card("fix(uiux): two"), card("running blocker"));
+    expect(claimTask).toHaveBeenCalledWith(2, { beforeTaskId: 6 });
+  });
+
   it("still moves a card to another column, to the end of it", () => {
     localStorage.setItem("crs.taskUnblocking", "1");
     renderBoard();
