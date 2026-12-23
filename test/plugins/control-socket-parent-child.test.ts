@@ -373,6 +373,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
 
       expect((await list({ alive: true })).map((r) => r.id)).toEqual([live, done]);
       expect((await list({ alive: false })).map((r) => r.id)).toEqual([live, killed, done]);
+      // A JSON null is "omitted".
+      const nulls = { status: null, view: null, includeSubagentSummaries: null };
+      expect(await list({ ...nulls, alive: null, sessionStatus: null })).toEqual(await list({}));
+      expect((await list({ alive: true, status: null })).map((r) => r.id)).toEqual([live, done]);
 
       const finished = await list({ sessionStatus: ["done"] });
       expect(finished.map((r) => r.id)).toEqual([done]);
@@ -420,6 +424,8 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
         [{ view: "tiny" }, "'view' must be"],
         [{ alive: "yes" }, "'alive' must be a boolean"],
         [{ alive: true, status: "exited" }, "drop one of the two"],
+        [{ status: ["exited"] }, "'status' must be one of"],
+        [{ status: "done" }, "'status' must be one of"],
         [{ includeSubagentSummaries: 0 }, "'includeSubagentSummaries' must be a boolean"],
         [{ sessionStatus: [] }, "'sessionStatus' must be a non-empty array"],
         [{ sessionStatus: ["nope"] }, "in 'sessionStatus': nope"],

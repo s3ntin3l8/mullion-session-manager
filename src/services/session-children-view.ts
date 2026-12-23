@@ -5,7 +5,8 @@
 import { parseWaitUntil } from "./session-wait.js";
 import type { SubagentInfo } from "../shared/types.js";
 
-export const COMPACT_MESSAGE_MAX_CHARS = 280;
+const COMPACT_MESSAGE_MAX_CHARS = 280;
+const DB_STATUSES = ["active", "killed", "exited"] as const;
 
 /** The fields of a `GET /api/sessions` row the views below read. */
 interface ChildRow {
@@ -66,8 +67,17 @@ function withoutSubagentSummaries(row: ChildRow) {
 export function parseChildrenQuery(
   body: Record<string, unknown> | undefined,
 ): { ok: true; query: ChildrenQuery } | { ok: false; error: string } {
-  const { alive, view, includeSubagentSummaries, sessionStatus } = body ?? {};
-  let status = body?.status;
+  // A JSON null means "omitted", for every one of these.
+  const alive = body?.alive ?? undefined;
+  const view = body?.view ?? undefined;
+  const includeSubagentSummaries = body?.includeSubagentSummaries ?? undefined;
+  const sessionStatus = body?.sessionStatus ?? undefined;
+  let status = body?.status ?? undefined;
+  // Checked here: buildQueryUrl drops an array or object, which would list
+  // every child instead of refusing the filter.
+  if (status !== undefined && !(DB_STATUSES as readonly unknown[]).includes(status)) {
+    return { ok: false, error: `'status' must be one of ${DB_STATUSES.join(", ")}` };
+  }
   if (alive !== undefined && typeof alive !== "boolean") {
     return { ok: false, error: "'alive' must be a boolean" };
   }
@@ -84,7 +94,7 @@ export function parseChildrenQuery(
     return { ok: false, error: "'includeSubagentSummaries' must be a boolean" };
   }
   let wanted: Set<string> | undefined;
-  if (sessionStatus !== undefined && sessionStatus !== null) {
+  if (sessionStatus !== undefined) {
     const parsed = parseWaitUntil(sessionStatus, "sessionStatus");
     if (!parsed.ok) return parsed;
     wanted = parsed.until;
