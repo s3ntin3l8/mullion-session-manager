@@ -19,6 +19,7 @@ export function seedMigratedDb(dbPath: string): void {
   }
   // Callers pass predictable names under the shared temp dir: create the file
   // owner-only, and never write through something already sitting at that path.
-  fs.rmSync(dbPath, { force: true });
+  // The sidecars go too: SQLite would replay a leftover WAL onto the new image.
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(dbPath + suffix, { force: true });
   fs.writeFileSync(dbPath, image, { flag: "wx", mode: 0o600 });
 }

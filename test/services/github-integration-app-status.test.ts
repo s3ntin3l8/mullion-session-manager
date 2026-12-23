@@ -496,7 +496,6 @@ describe("github-integration service", () => {
           canWrite: true,
           canPush: true,
         });
-        await app.close();
       });
 
       it("reads public_repo as enough for a public repo only, and no push as canPush false", async () => {
@@ -509,14 +508,12 @@ describe("github-integration service", () => {
         resetSidebarIdentityCache();
         repoReply({ private: true, permissions: { push: true } });
         expect(await describeSidebarWriteIdentity(app, repo)).toMatchObject({ canWrite: false });
-        await app.close();
       });
 
       it("is not writable when the scopes name nothing that writes", async () => {
         const app = await connect("read:org");
         repoReply({ private: false, permissions: { push: true } });
         expect(await describeSidebarWriteIdentity(app, repo)).toMatchObject({ canWrite: false });
-        await app.close();
       });
 
       it("leaves a fine-grained token (no scopes) unknown", async () => {
@@ -526,7 +523,6 @@ describe("github-integration service", () => {
           canWrite: null,
           canPush: true,
         });
-        await app.close();
       });
 
       it("is not writable when the token cannot see the repo (404)", async () => {
@@ -536,7 +532,6 @@ describe("github-integration service", () => {
           canWrite: false,
           canPush: false,
         });
-        await app.close();
       });
 
       it("reads a 403 as unknown (rate limit / SSO), not as no write access, and retries", async () => {
@@ -548,7 +543,6 @@ describe("github-integration service", () => {
         });
         repoReply({ private: true, permissions: { push: true } });
         expect(await describeSidebarWriteIdentity(app, repo)).toMatchObject({ canWrite: true });
-        await app.close();
       });
 
       it("forgets the answer when the credential is re-saved", async () => {
@@ -562,7 +556,6 @@ describe("github-integration service", () => {
         await setPat(app, "ghp_wider");
         repoReply({ private: true, permissions: { push: true } });
         expect(await describeSidebarWriteIdentity(app, repo)).toMatchObject({ canWrite: true });
-        await app.close();
       });
 
       it("memoises an answer but retries after a failure", async () => {
@@ -577,7 +570,6 @@ describe("github-integration service", () => {
         const calls = reposCalls().length;
         await describeSidebarWriteIdentity(app, repo);
         expect(reposCalls()).toHaveLength(calls);
-        await app.close();
       });
     });
 
