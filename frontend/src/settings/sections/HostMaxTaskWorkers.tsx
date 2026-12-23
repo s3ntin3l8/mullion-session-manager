@@ -41,7 +41,7 @@ export function HostMaxTaskWorkers({
   return (
     <label
       style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.65625rem" }}
-      title="At most this many Task Master workers run on this host at once, on top of the global limit. Empty means no limit."
+      title="At most this many Task Master workers run on this host at once. It does not add slots: the global limit (Settings → Task Master → Max concurrent claims) still applies. Empty means only the global limit applies."
     >
       <span style={{ color: "var(--dim)" }}>Max task workers</span>
       <input
