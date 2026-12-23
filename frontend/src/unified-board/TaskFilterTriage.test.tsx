@@ -25,6 +25,7 @@ function storeState() {
     taskMasterEnabled: true,
     kanbanOrder: {},
     hideEndedSessions: false,
+    settings: { sessions: { confirmBeforeKill: false } },
     events: {},
     sessionGitStatuses: {},
     gitDiffStats: {},
