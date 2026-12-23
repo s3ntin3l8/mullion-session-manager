@@ -311,6 +311,21 @@ describe("chooseHost — the placement decision table (issue #1723)", () => {
   });
 });
 
+describe("a busy Windows host is not read as idle", () => {
+  it("places on a less busy Linux host instead", () => {
+    // What a fully busy 16-core Windows host reports (services/host-load.ts).
+    const windows = capacity(16, 16, { platform: "win32" });
+    const decision = chooseHost(
+      [
+        candidate({ hostId: "windows", capacity: windows }),
+        candidate({ hostId: "linux", capacity: capacity(4, 16) }),
+      ],
+      context({ localCapacity: capacity(8, 8) }),
+    );
+    expect(decision.hostId).toBe("linux");
+  });
+});
+
 describe("a host the project is not on is not a candidate (issue #1724)", () => {
   it("skips a candidate whose projectCwd is null", () => {
     // A session runs in a directory. A host that does not have the

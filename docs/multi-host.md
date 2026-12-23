@@ -934,6 +934,10 @@ it is (#2006). It is never run on a host where it would break.
 - Hosts are compared by **load per core**, not by raw load: load 4 on a
   16-core machine is a quarter of its capacity, load 4 on a 4-core machine
   is all of it.
+- A **Windows** host has no load average, so it reports the average number of
+  busy logical cores over about the last minute, from 0 to its core count: a
+  fully busy one is about 1.0 load per core, an idle one about 0. See
+  [Capacity reporting](#capacity-reporting).
 
 **Placement never fails a spawn.** If no host is eligible, the project's own
 host is used and the session starts anyway — a placement is an optimization,
@@ -1817,15 +1821,16 @@ primitives are cheap — and its `platform` is this process's own, so the
 response never contradicts itself (`platform: "linux"` beside
 `capacity.platform: "linux"`, never `null` beside `"linux"`).
 
-**One caveat, stated so the placement policy inherits it:**
-`loadAverage1m` is `os.loadavg()[0]`, which is **permanently 0 on win32** —
-the platform reports no load average. A policy that reads `0` as "idle"
-would read every Windows host as idle. Windows is out of Phase 8
-([#1728](https://github.com/s3ntin3l8/mullion-session-manager/issues/1728)),
-and the placement half targets Linux and macOS, but the rule for the future
-policy ([#1723](https://github.com/s3ntin3l8/mullion-session-manager/issues/1723))
-is: treat `platform: "win32"` as _this host reports no load_, never as _this
-host is idle_.
+**Load on Windows.** `os.loadavg()` is always zero on Windows, so a Windows
+host reports the average number of busy logical cores over about the last
+minute instead (`src/services/host-load.ts`): the change in
+`os.cpus()[].times`, sampled every 5 seconds over a 60-second window. It runs
+from 0 to the core count, so a fully busy host scores about 1.0 load per core
+and an idle one about 0 (it does not count queued work, so unlike a Unix load
+average it cannot exceed 1.0 per core). Just after boot it covers the shorter
+span available, or the time since the machine started. The field is the same
+`loadAverage1m`, so an older primary benefits too; an older Windows agent
+still reports 0.
 
 ## Which host and directory a session's tools use
 
