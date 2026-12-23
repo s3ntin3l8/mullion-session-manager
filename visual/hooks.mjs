@@ -469,9 +469,10 @@ async function stubTaskSlots(context) {
   await patchGet(context, "/api/tasks", (tasks) =>
     tasks.map((task) => ({ ...task, ...changes[task.title] })),
   );
-  await patchGet(context, "/api/server-info", (info) => ({
-    ...info,
-    taskMasterEnv: { ...info.taskMasterEnv, maxConcurrent: 5 },
+  // The seed's own limit is one slot, which would read "3 of 1".
+  await patchGet(context, "/api/settings", (settings) => ({
+    ...settings,
+    taskMaster: { ...settings.taskMaster, maxConcurrent: 5 },
   }));
 }
 
