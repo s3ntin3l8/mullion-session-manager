@@ -327,6 +327,12 @@ describe("the default branch name", () => {
     await refreshDefaultBranchCi("tok", "o", "d");
     expect(repoInfo()).toBe(2);
   });
+
+  it("is not read on every lookup while the runs lookup keeps answering 404", async () => {
+    overrides.set("/repos/o/d/actions/runs?branch=main&per_page=100", { status: 404 });
+    for (let i = 0; i < 3; i++) await refreshDefaultBranchCi("tok", "o", "d");
+    expect(repoInfo()).toBe(1);
+  });
 });
 
 describe("staleness", () => {

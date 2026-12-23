@@ -635,14 +635,14 @@ export const schema = {
       type: "string",
       default: "",
     },
-    // Seconds between adaptive poller ticks when a repo has open PRs or
-    // running CI. Lower = more responsive, higher = less GitHub API quota burn.
+    // Seconds between refreshes of a repository with open PRs or recent
+    // activity. Lower = more responsive, higher = less GitHub API quota burn.
     GITHUB_POLL_INTERVAL_ACTIVE: {
       type: "number",
       default: 15,
     },
-    // Seconds between adaptive poller ticks when no repo has open PRs or
-    // running CI. Matches the original 60s poll interval.
+    // Seconds between refreshes of a quiet repository with no webhook seen.
+    // Matches the original 60s poll interval.
     GITHUB_POLL_INTERVAL_QUIET: {
       type: "number",
       default: 60,

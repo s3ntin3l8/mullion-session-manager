@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { ActivityTracker } from "../../src/services/github-activity-tracker.js";
+import { buildApp } from "../../src/app.js";
 
 describe("ActivityTracker", () => {
   let tracker: ActivityTracker;
@@ -160,5 +161,29 @@ describe("ActivityTracker.markDirty", () => {
     expect(tracker.hasDirty()).toBe(true);
     tracker.clearForTests();
     expect(tracker.hasDirty()).toBe(false);
+  });
+});
+
+describe("a settings patch", () => {
+  it("retunes the running quiet-with-webhooks interval when only that field changes", async () => {
+    const app = await buildApp();
+    await app.ready();
+    const tracker = app.githubActivityTracker!;
+    tracker.recordWebhook("o/hooked");
+    // Past the activity window, so the repo counts as quiet.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 180_000);
+    const patch = (seconds: number) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { github: { pollQuietWebhookSeconds: seconds } },
+      });
+
+    await patch(420);
+    expect(tracker.getIntervalFor("o/hooked")).toBe(420_000);
+
+    await patch(-1);
+    clock.mockRestore();
+    await app.close();
   });
 });

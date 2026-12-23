@@ -148,7 +148,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   }
 
   // One repo's refresh: open PRs + their CI, then the default branch's CI for
-  // the right-sidebar badge. fetchActionsRuns (behind it) never throws —
+  // the right-sidebar badge. fetchDefaultBranchRuns (behind it) never throws —
   // Actions being off or a lookup failing degrades to "no signal" — so it
   // can't fail the PR half.
   async function refreshRepo(

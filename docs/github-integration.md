@@ -907,8 +907,8 @@ once did.
 
 The poll intervals above are also UI-configurable at runtime:
 Settings → GitHub → **Update checks** shows "Active
-repositories," "Quiet repositories," and "Webhook silence limit" (each a
-live override of its env default, no restart needed).
+repositories," "Quiet repositories," "Quiet, with webhooks," and "Webhook
+silence limit" (each a live override of its env default, no restart needed).
 
 ## Security
 

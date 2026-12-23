@@ -375,12 +375,12 @@ async function fetchRepoInfoAndRuns(
     // that's an extreme case; 20 (the prior value) risked missing workflows
     // in an ordinary monorepo with more than a handful of them (Hermes
     // review, PR #42).
-    const runsRes = await githubApiFetch(
+    const runs = await conditionalGet(
+      token,
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?branch=${encodeURIComponent(defaultBranch)}&per_page=100`,
-      { headers },
+      latestRunsByName,
     );
-    if (!runsRes.ok) return { runs: [], openIssuesAndPrs };
-    return { runs: latestRunsByName(await runsRes.json()), openIssuesAndPrs };
+    return { runs: runs.ok ? runs.data : [], openIssuesAndPrs };
   } catch {
     return { runs: [], openIssuesAndPrs };
   }
@@ -403,7 +403,12 @@ interface DefaultBranchCiEntry {
 const defaultBranchCiCache = new Map<string, DefaultBranchCiEntry>();
 
 const DEFAULT_BRANCH_NAME_TTL_MS = 60 * 60_000;
-const defaultBranchNameCache = new Map<string, { ts: number; branch: string }>();
+// `runsMissing`: the runs lookup answered 404 for this name even right after it
+// was read, so another 404 is no reason to read it again before it expires.
+const defaultBranchNameCache = new Map<
+  string,
+  { ts: number; branch: string; runsMissing?: boolean }
+>();
 
 export function clearDefaultBranchNameCacheForTests(): void {
   defaultBranchNameCache.clear();
@@ -438,11 +443,20 @@ async function fetchDefaultBranchRuns(
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`,
         latestRunsByName,
       );
-      if (result.ok) return result.data;
-      // A 404 for a remembered name: forget it and ask once more.
+      const entry = defaultBranchNameCache.get(key);
+      if (result.ok) {
+        if (entry) entry.runsMissing = false;
+        return result.data;
+      }
       if (result.status !== 404) return [];
+      // A name read just now is not out of date: keep it.
+      if (!fresh) {
+        if (entry) entry.runsMissing = true;
+        return [];
+      }
+      if (cached.runsMissing) return [];
+      // A 404 for a remembered name: forget it and ask once more.
       defaultBranchNameCache.delete(key);
-      if (!fresh) return [];
     }
   } catch {
     return [];
