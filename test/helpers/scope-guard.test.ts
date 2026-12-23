@@ -105,3 +105,22 @@ describe("findLeakedDtachMasters (issue #2112, macOS)", () => {
     expect(describeScopeLeaks([], [], [])).toBeNull();
   });
 });
+
+describe("systemctl shim", () => {
+  const run = (binDir: string, args: string[]) =>
+    spawnSync("systemctl", args, {
+      env: { ...process.env, PATH: pinnedPath(binDir) },
+      encoding: "utf8",
+    });
+
+  // Only where there is a real systemctl to shadow.
+  it.runIf(process.platform === "linux")("refuses set-property and passes the rest on", () => {
+    const guard = installSystemdRunShim(tmp());
+    if (!fs.existsSync(path.join(guard.binDir, "systemctl"))) return;
+
+    expect(run(guard.binDir, ["--user", "set-property", "--runtime", "x.slice"]).status).toBe(
+      SHIM_EXIT_CODE,
+    );
+    expect(run(guard.binDir, ["--version"]).stdout).toContain("systemd");
+  });
+});

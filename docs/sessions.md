@@ -240,6 +240,26 @@ lower of the two quotas. Sessions a human starts are unchanged.
   unconstrained if it is relaunched again later.
 - Scopes that are already running are not changed.
 
+### The shared background limit
+
+The limits above apply to each session by itself. All background sessions of a
+host (Task Master workers and child sessions) also share one limit, so that
+several of them cannot take the whole machine between them. On a systemd host
+they run in the slice `app-mullionbg<instanceId>.slice`, set to:
+
+- `CPUQuota`: 70% of the host's cores, rounded down to whole cores (at least
+  one). That is 19 of 28 cores, or 11 of 16.
+- `MemoryHigh`: 70% of the host's memory, given to systemd in bytes. A
+  percentage would be resolved against the physical host, even in a container.
+- `CPUWeight=50` and `IOWeight=50`, compared with the server and with manual and
+  dock sessions, which stay outside the slice.
+
+The server applies these at every boot, on the primary and on each agent host,
+with `systemctl --user set-property --runtime`; running sessions are not
+restarted. If that fails, it logs a warning and launches sessions without the
+slice. The percentages are not configurable. macOS and Windows have no such
+limit.
+
 ## Reading a subagent's conversation
 
 A Claude Code session's subagents show as chips under its row. Expanding a chip

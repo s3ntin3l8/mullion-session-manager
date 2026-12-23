@@ -1,7 +1,8 @@
 // A child session launches with the background (Task Master worker) CPU and IO
 // limits, on the public route and again when it is relaunched from its row.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
+import os from "node:os";
 import { WebSocket } from "ws";
 import {
   createInternalPtyHarness,
@@ -19,8 +20,9 @@ const { buildApp } = await import("../../src/app.js");
 const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { spawn } = await import("node:child_process");
-const { computeTaskMasterCpuQuota, getAvailableHostCores } =
+const { computeBackgroundPool, computeTaskMasterCpuQuota, getAvailableHostCores } =
   await import("../../src/services/host-resources.js");
+const { deriveInstanceId } = await import("../../src/services/session-process.js");
 
 const workerQuota = `CPUQuota=${computeTaskMasterCpuQuota(getAvailableHostCores())}%`;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -99,5 +101,82 @@ describe("background priority for child sessions", { timeout: 60_000 }, () => {
     const res = await app.inject({ method: "POST", url: `/api/sessions/${child}/restore` });
     expect(res.statusCode).toBe(201);
     expectLimits(parent, res.json().id);
+  });
+});
+
+/** The argv of every `systemctl … set-property` so far. */
+function setPropertyCalls(): string[][] {
+  return vi
+    .mocked(spawn)
+    .mock.calls.filter(([file, args]) => file === "systemctl" && args?.[1] === "set-property")
+    .map(([, args]) => args as string[]);
+}
+
+const slicePattern = /--slice=app-mullionbg[0-9a-f]{8}\.slice /;
+
+describe("the shared background pool", { timeout: 60_000 }, () => {
+  afterEach(async () => {
+    await app.close();
+    vi.mocked(spawn).mockClear();
+  });
+
+  it("limits the slice at boot, with memory in bytes", async () => {
+    vi.mocked(spawn).mockClear();
+    app = await buildApp();
+    await app.ready();
+
+    const limits = computeBackgroundPool({
+      totalCores: getAvailableHostCores(),
+      totalMemoryBytes: os.totalmem(),
+    });
+    const slice = `app-mullionbg${deriveInstanceId(app.pty.sessionsDir)}.slice`;
+    expect(setPropertyCalls()).toEqual([
+      [
+        "--user",
+        "set-property",
+        "--runtime",
+        slice,
+        `CPUQuota=${limits.cpuQuotaPercent}%`,
+        `MemoryHigh=${limits.memoryHighBytes}`,
+        "CPUWeight=50",
+        "IOWeight=50",
+      ],
+    ]);
+  });
+
+  it("puts child and task sessions in the slice, and no manual session", async () => {
+    const { parent, child } = await createFamily();
+    await app.pty.getOrCreate({
+      id: "9001",
+      cwd: "/tmp",
+      command: "bash",
+      cols: 80,
+      rows: 24,
+      taskId: 7,
+    });
+    await vi.waitFor(() => scopeArgs(9001));
+
+    expect(scopeArgs(parent)).not.toContain("--slice=");
+    expect(scopeArgs(child)).toMatch(slicePattern);
+    expect(scopeArgs(9001)).toMatch(slicePattern);
+  });
+
+  it("still launches, outside the slice, when the limits cannot be applied", async () => {
+    const harnessSpawn = vi.mocked(spawn).getMockImplementation()!;
+    vi.mocked(spawn).mockImplementation(((file: string, args: string[], options: never) => {
+      if (file === "systemctl" && args[1] === "set-property") {
+        const child = new EventEmitter();
+        setImmediate(() => child.emit("exit", 1));
+        return child;
+      }
+      return harnessSpawn(file, args, options);
+    }) as typeof spawn);
+    try {
+      const { child } = await createFamily();
+      expect(scopeArgs(child)).not.toContain("--slice=");
+      expect(scopeArgs(child)).toContain(workerQuota);
+    } finally {
+      vi.mocked(spawn).mockImplementation(harnessSpawn);
+    }
   });
 });

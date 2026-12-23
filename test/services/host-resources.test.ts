@@ -4,6 +4,7 @@ import {
   getAvailableHostCores,
   computeTaskMasterCpuQuota,
   computeAdaptiveWorkers,
+  computeBackgroundPool,
   setHostCpuQuota,
   getHostCpuQuota,
 } from "../../src/services/host-resources.js";
@@ -59,6 +60,34 @@ describe("host-resources", () => {
       expect(computeTaskMasterCpuQuota(16)).toBe(700); // floor(16 * 0.45) = 7 -> 700%
       expect(computeTaskMasterCpuQuota(32)).toBe(1400); // floor(32 * 0.45) = 14 -> 1400%
       expect(computeTaskMasterCpuQuota(64)).toBe(2800); // floor(64 * 0.45) = 28 -> 2800%
+    });
+  });
+
+  describe("computeBackgroundPool", () => {
+    const GiB = 1024 ** 3;
+
+    it.each([
+      [28, 1900],
+      [16, 1100],
+      [8, 500],
+      [2, 100],
+      [1, 100],
+    ])("gives %i cores a %i%% quota by default", (totalCores, cpuQuotaPercent) => {
+      expect(computeBackgroundPool({ totalCores, totalMemoryBytes: 10 * GiB })).toEqual({
+        cpuQuotaPercent,
+        memoryHighBytes: 7 * GiB,
+      });
+    });
+
+    it("takes other percentages and rounds memory down to whole bytes", () => {
+      expect(
+        computeBackgroundPool({
+          totalCores: 16,
+          totalMemoryBytes: 1001,
+          cpuPercent: 50,
+          memoryPercent: 50,
+        }),
+      ).toEqual({ cpuQuotaPercent: 800, memoryHighBytes: 500 });
     });
   });
 

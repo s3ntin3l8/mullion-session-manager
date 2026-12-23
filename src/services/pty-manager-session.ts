@@ -1520,6 +1520,7 @@ export class SessionRuntime {
       // ...)" — is what this label produces, unchanged from before the seam.
       label: "master bootstrap",
       constraints: plan.constraints,
+      pool: plan.pool,
     });
   }
 

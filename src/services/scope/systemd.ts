@@ -10,8 +10,15 @@ import {
   scopeUnitName,
   stopScope,
 } from "../session-process.js";
+import { runSystemctl, SYSTEMCTL_TIMEOUT_MS } from "../systemctl-runner.js";
 import { spawnScopeProcess } from "./spawn.js";
-import type { ScopeBackend, ScopeConstraints, ScopeLaunchSpec, ScopeLiveness } from "./types.js";
+import type {
+  BackgroundPoolLimits,
+  ScopeBackend,
+  ScopeConstraints,
+  ScopeLaunchSpec,
+  ScopeLiveness,
+} from "./types.js";
 
 /**
  * The default scope-name prefix — "crs-session-<instanceId>-<id>".
@@ -69,6 +76,15 @@ export function getSystemdMajorVersion(): number | null {
 /** Test hook to override or clear the cached systemd major version. */
 export function setSystemdMajorVersionForTests(version: number | null | undefined): void {
   cachedSystemdMajorVersion = version;
+}
+
+/**
+ * The slice holding this instance's background scopes. `app-` keeps it inside
+ * `app.slice`, so its weight is compared with the server's and the manual
+ * sessions'. No further dash: systemd reads each one as a nesting level.
+ */
+export function backgroundSliceName(instanceId: string): string {
+  return `app-mullionbg${instanceId}.slice`;
 }
 
 function oomPolicyArgs(): string[] {
@@ -135,6 +151,9 @@ export class SystemdScopeBackend implements ScopeBackend {
    */
   private readonly ownedDirs: ReadonlySet<string>;
 
+  /** False once applying the pool limits failed: scopes then launch without the slice. */
+  private poolUsable: Promise<boolean> = Promise.resolve(true);
+
   constructor(private readonly opts: SystemdScopeBackendOptions) {
     this.prefix = opts.prefix ?? DEFAULT_SCOPE_PREFIX;
     this.ownedDirs = new Set(
@@ -164,6 +183,10 @@ export class SystemdScopeBackend implements ScopeBackend {
    */
   async start(spec: ScopeLaunchSpec): Promise<void> {
     const unitName = this.unitNameFor(spec.id);
+    const sliceArgs =
+      spec.pool === "background" && (await this.poolUsable)
+        ? [`--slice=${backgroundSliceName(this.opts.instanceId)}`]
+        : [];
     await spawnScopeProcess({
       command: "systemd-run",
       argv: [
@@ -172,6 +195,7 @@ export class SystemdScopeBackend implements ScopeBackend {
         "--collect",
         "-u",
         unitName,
+        ...sliceArgs,
         ...oomPolicyArgs(),
         ...constraintArgs(spec.constraints),
         "--",
@@ -217,6 +241,34 @@ export class SystemdScopeBackend implements ScopeBackend {
         );
       },
     });
+  }
+
+  /** `--runtime`: live at once, gone at reboot, re-applied at every boot. */
+  async applyBackgroundPool(limits: BackgroundPoolLimits): Promise<void> {
+    const slice = backgroundSliceName(this.opts.instanceId);
+    const result = runSystemctl(
+      [
+        "--user",
+        "set-property",
+        "--runtime",
+        slice,
+        `CPUQuota=${limits.cpuQuotaPercent}%`,
+        `MemoryHigh=${limits.memoryHighBytes}`,
+        "CPUWeight=50",
+        "IOWeight=50",
+      ],
+      SYSTEMCTL_TIMEOUT_MS,
+    );
+    // Set before the first await, so a launch racing boot waits for the outcome.
+    this.poolUsable = result.then(
+      ({ code }) => code === 0,
+      () => false,
+    );
+    const { code, timedOut } = await result;
+    if (code !== 0) {
+      const why = timedOut ? "timed out" : `failed (exit code ${code})`;
+      throw new Error(`systemctl --user set-property ${slice} ${why}`);
+    }
   }
 
   isAliveBatch(ids: string[]): Promise<Record<string, ScopeLiveness>> {

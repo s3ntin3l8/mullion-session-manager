@@ -887,6 +887,12 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
     expect(plan.constraints?.cpuQuotaPercent).toBeUndefined();
   });
 
+  it("puts task and child sessions in the background pool", () => {
+    expect(buildLaunchPlan(baseSession({ taskId: 123 })).pool).toBe("background");
+    expect(buildLaunchPlan(baseSession({ background: true })).pool).toBe("background");
+    expect(buildLaunchPlan(baseSession({ taskId: undefined })).pool).toBeUndefined();
+  });
+
   it("Task Master sessions have lower CPUWeight (25) and dynamic CPUQuota ceiling", () => {
     const plan = buildLaunchPlan(baseSession({ taskId: 123 }));
     expect(plan.constraints?.cpuWeight).toBe(25);
