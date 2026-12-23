@@ -20,7 +20,7 @@ import { eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { resolveSessionHostId } from "../services/session-live-info.js";
 import type { ConnectionState, ReplyPayload, Scope } from "./control-socket-core.js";
-import { messageState, messageStates, readDerivedStatus } from "./control-socket-support.js";
+import { messageState, messageStates, readChildSnapshot } from "./control-socket-support.js";
 import { startChildFinishNotifier } from "../services/child-finish-notifier.js";
 import { startPrWatchNotifier } from "../services/pr-watch-notifier.js";
 import { startRateLimitAutoResume } from "../services/rate-limit-auto-resume.js";
@@ -566,7 +566,7 @@ export const controlSocketPlugin = fp(async (app: FastifyInstance) => {
   // Issue #3971 — wake a parent when a child finishes or exits.
   const childNotifier = startChildFinishNotifier(app, {
     queue: messageState(app).queue,
-    readChild: (id) => readDerivedStatus(app, id),
+    readChild: (id) => readChildSnapshot(app, id),
   });
 
   // Issue #3982 — tell a session that asked to watch its pull request when it changes.

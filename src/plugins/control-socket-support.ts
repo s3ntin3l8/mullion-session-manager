@@ -1,5 +1,7 @@
 import { finalMessageFields } from "../services/wait-final-message.js";
 import {
+  isApiErrorStatus,
+  noteChildErrorReturned,
   noteChildGateReturned,
   noteChildResultReturned,
   noteMessageRetried,
@@ -322,6 +324,18 @@ async function readRemoteSession(
   };
 }
 
+/** A child's status for the wake notifier. A remote child is read fresh: the
+ * host client's cache can still hold its status from before the hook event
+ * being handled, which would drop that event's wake (#4199). */
+export async function readChildSnapshot(
+  app: FastifyInstance,
+  id: string,
+): Promise<WaitSnapshot | null> {
+  const hostId = childHostId(app, id);
+  if (hostId === LOCAL_HOST_ID) return readDerivedStatus(app, id);
+  return (await readRemoteSession(app, id, hostId)).snapshot;
+}
+
 /**
  * Runs one server-side wait on `id` for this connection and maps the outcome
  * to a reply. Enforces MAX_WAITS_PER_CONNECTION, aborts on socket close
@@ -428,6 +442,13 @@ export async function runWait(
           waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
         });
       }
+    }
+    // #4199 — and a turn that ended on an API error.
+    if ("timedOut" in rest && rest.timedOut === false && isApiErrorStatus(rest.status)) {
+      noteChildErrorReturned(app, Number(id), {
+        eventSeq: resultSeq(),
+        waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
+      });
     }
     // #3972 — likewise for a child that is blocked on a human: the parent has been told.
     if ("timedOut" in rest && rest.timedOut === false && rest.severity === "blocked") {

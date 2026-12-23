@@ -115,7 +115,9 @@ function resolveWorktreePath(segment, worktree, baseCwd, seenCd) {
 
 export function mapClaudeCodeNotification(payload) {
   if (payload?.notification_type === "idle_prompt") {
-    return { kind: "progress", phase: "done" };
+    // `source` marks this as the idle fallback, not a real Stop: after a
+    // StopFailure it must not end the turn a second time (hook-handlers.ts).
+    return { kind: "progress", phase: "done", source: "idle_prompt" };
   }
   const body = typeof payload?.message === "string" ? payload.message : "";
   return { kind: "notification", title: "Claude Code", body };

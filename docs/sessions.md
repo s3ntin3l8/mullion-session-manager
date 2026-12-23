@@ -206,6 +206,27 @@ show it. The workspace you were in is left as it was. The choice holds for
 that one launch: closing the launcher without starting a session changes
 nothing, and the next open starts on the active workspace again.
 
+## Child wake messages
+
+A session that spawned child sessions is told when one of them stops, so it does
+not have to sit in a `wait_for_session`. Mullion queues one `system` message for
+the live parent, typed in once the parent is idle
+(`sessions.notifyParentOnChildFinish`, on by default;
+`src/services/child-finish-notifier.ts`).
+
+- **Finished its turn** or **exited**: the child's name and id, with up to 2 KiB
+  of its final message quoted as the child's own output.
+- **Stopped on an API error** (a `stop_failure` hook): for example `Child session
+12 ("docs") stopped on an API error (rate_limit), resets 14:05 UTC. It is still
+running; prompt it to continue.` The reset time is there when the provider
+  stated one. Such a turn is never reported as finished, and Claude Code's
+  `idle_prompt` notification afterwards does not end it a second time.
+- **Waiting on a human**: see "The review gate" in
+  [`agent-hooks.md`](agent-hooks.md).
+
+No message follows a result the parent already has: a `sessions.wait` of its own
+that returned done, gone or the turn's API error, or a kill it made itself.
+
 ## Killing a session that has children
 
 A session that spawned child sessions (`parentSessionId`) can be killed two ways,

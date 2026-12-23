@@ -104,14 +104,16 @@ credentials or commit signing.
 
 ### Telling a parent when its child finishes
 
-When a child session ends a turn or exits, Mullion queues one message for its
+When a child session ends a turn (on an API error too) or exits, Mullion queues one message for its
 parent (a `system` message in the durable message queue) and types it in once
 the parent is idle. It names the child (id and name), the outcome, and up to 2
 KiB of the child's final message, quoted line by line and labelled as the
-child's own output, not an instruction. Children that finish while a wake is
+child's own output, not an instruction. A turn that ended on an API error is
+named as such, with the error label and the reset time when the provider stated
+one, and carries no final message. Children that finish while a wake is
 still queued are added to that one message. Nothing is sent when the parent
-already got the result (a `sessions.wait` on that child returned `done` or
-`gone`), when the parent killed the child (or a cascade kill of the parent did), when the
+already got the result (a `sessions.wait` on that child returned `done`,
+`gone` or that turn's API error), when the parent killed the child (or a cascade kill of the parent did), when the
 parent is gone, or when its agent has no prompt framing (a plain shell, say).
 
 A child that is waiting for a human (status `awaiting_review_gate`,

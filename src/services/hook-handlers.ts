@@ -392,7 +392,10 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       if (progress.detail !== undefined) {
         extras.detail = progress.detail;
       }
-      if (progress.phase === "done" && !progress.terminatedByError) {
+      // Claude Code's `idle_prompt` follows a StopFailure about a minute later.
+      // The turn already ended, on the error: it is not a second, completed one.
+      const idleAfterError = progress.source === "idle_prompt" && ctx.errorState === "api_error";
+      if (progress.phase === "done" && !progress.terminatedByError && !idleAfterError) {
         extras.turnCompleted = true;
       }
       ctx.emitEvent("status_change", extras);
@@ -435,6 +438,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         ctx.questionHeader = null;
         ctx.questionAt = null;
         ctx.clearIfConfirmedKind("question");
+        // Everything below ends the turn or clears the error: neither applies.
+        if (idleAfterError) return;
         // Rich statuses — latches the `finished` status (see
         // SessionInfo.lastTurnEndedAt's doc comment for why this must be a
         // latch rather than read off attentionState.confirmedKind). Stays
@@ -794,7 +799,11 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // failures in the timeline as history regardless of whether the agent
       // then recovers on its own. Only the ATTENTION ping is deferred (D1
       // below is about which kind, not whether it settles).
-      ctx.emitEvent("stop_failure", { error: sf.error, errorDetails: sf.errorDetails ?? null });
+      ctx.emitEvent("stop_failure", {
+        error: sf.error,
+        errorDetails: sf.errorDetails ?? null,
+        ...(sf.errorType ? { errorType: sf.errorType } : {}),
+      });
       // Fix: sticky needs_input (D1) — `apiError`, not `hookNotification`:
       // this is turbulence the agent's own next turn resolves, not "blocked
       // pending a human decision" — see attention-detect.ts's

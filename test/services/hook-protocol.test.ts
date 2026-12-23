@@ -81,6 +81,14 @@ describe("parseHookMessage", () => {
     });
   });
 
+  describe("progress — source", () => {
+    it("keeps the idle_prompt marker and rejects any other source", () => {
+      const message = { kind: "progress", phase: "done", source: "idle_prompt" };
+      expect(parseHookMessage(JSON.stringify(message))).toEqual({ ok: true, message });
+      expect(parseHookMessage(JSON.stringify({ ...message, source: "stop" })).ok).toBe(false);
+    });
+  });
+
   describe("file_change", () => {
     it.each(["modify", "create", "delete"] as const)("accepts action %s", (action) => {
       const result = parseHookMessage(
