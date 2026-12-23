@@ -45,7 +45,13 @@ describe("resource alert banner", () => {
   it("navigates to Server info and persists warning dismissal", async () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("warning"));
     const open = vi.fn();
-    render(<ResourceAlertBanner onOpenStorage={open} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={open}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     await userEvent.click(await screen.findByText(/Low disk space/));
     expect(open).toHaveBeenCalledOnce();
     await userEvent.click(screen.getByTitle("Dismiss for 24 hours"));
@@ -56,7 +62,13 @@ describe("resource alert banner", () => {
   it("critical escalation overrides an existing warning dismissal", async () => {
     localStorage.setItem("mullion:storage-warning-dismissed-at", String(Date.now()));
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("critical"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     expect(await screen.findByText(/Critical disk space/)).toBeInTheDocument();
     expect(screen.queryByTitle("Dismiss for 24 hours")).not.toBeInTheDocument();
   });
@@ -65,7 +77,13 @@ describe("resource alert banner", () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("normal", "warning"));
     const openStorage = vi.fn();
     const openServerInfo = vi.fn();
-    render(<ResourceAlertBanner onOpenStorage={openStorage} onOpenServerInfo={openServerInfo} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={openStorage}
+        onOpenServerInfo={openServerInfo}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     const bannerText = await screen.findByText(/Low memory: 2\.5 GiB available of 32 GiB/);
     await userEvent.click(bannerText);
     expect(openServerInfo).toHaveBeenCalledOnce();
@@ -79,7 +97,13 @@ describe("resource alert banner", () => {
   it("critical memory alert overrides an existing memory warning dismissal", async () => {
     localStorage.setItem("mullion:memory-warning-dismissed-at", String(Date.now()));
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("normal", "critical"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     expect(
       await screen.findByText(/Critical memory: 1\.2 GiB available of 32 GiB/),
     ).toBeInTheDocument();
@@ -88,7 +112,13 @@ describe("resource alert banner", () => {
 
   it("shows disk and memory alerts together and dismisses them independently", async () => {
     vi.spyOn(api, "getSystemStats").mockResolvedValue(stats("warning", "warning"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     expect(await screen.findByText(/Low disk space/)).toBeInTheDocument();
     expect(screen.getByText(/Low memory/)).toBeInTheDocument();
 
@@ -107,7 +137,13 @@ describe("resource alert banner", () => {
     vi.spyOn(api, "getSystemStats")
       .mockResolvedValueOnce(warning)
       .mockResolvedValueOnce(stats("normal"));
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     await act(async () => {
       await Promise.resolve();
     });
@@ -134,7 +170,13 @@ describe("resource alert banner", () => {
       .mockRejectedValueOnce(new Error("Session is busy"))
       .mockResolvedValueOnce(undefined);
     const user = userEvent.setup();
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     await user.click(await screen.findByText("Top sessions by memory"));
     expect(getStats).toHaveBeenCalledWith(false, { sessionMemory: true });
 
@@ -172,7 +214,13 @@ describe("resource alert banner", () => {
       .mockResolvedValueOnce(warning)
       .mockReturnValueOnce(pendingPoll);
     vi.spyOn(useDashboardStore.getState(), "deleteSession").mockResolvedValue(undefined);
-    render(<ResourceAlertBanner onOpenStorage={vi.fn()} onOpenServerInfo={vi.fn()} />);
+    render(
+      <ResourceAlertBanner
+        onOpenStorage={vi.fn()}
+        onOpenServerInfo={vi.fn()}
+        onOpenGitHub={vi.fn()}
+      />,
+    );
     await act(async () => vi.advanceTimersByTimeAsync(60_000));
     expect(getStats).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByText("Top sessions by memory"));
@@ -185,5 +233,58 @@ describe("resource alert banner", () => {
     await act(async () => resolvePoll(warning));
     expect(screen.queryByRole("button", { name: "Build Aurora" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Runner Beacon" })).toBeVisible();
+  });
+
+  describe("GitHub unreachable", () => {
+    const NOW = new Date(2026, 9, 1, 9, 0).getTime();
+    const outage = (ageMs: number | null, memory: "normal" | "warning" = "normal") => ({
+      ...stats("normal", memory),
+      github: { unreachableSince: ageMs === null ? null : NOW - ageMs },
+    });
+    const message =
+      "GitHub unreachable since 08:58. Pull requests, reviews and issue sync are delayed and will be retried.";
+
+    async function renderAt(...polls: SystemStats[]) {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      const getStats = vi.spyOn(api, "getSystemStats");
+      for (const poll of polls) getStats.mockResolvedValueOnce(poll);
+      const onOpenGitHub = vi.fn();
+      render(
+        <ResourceAlertBanner
+          onOpenStorage={vi.fn()}
+          onOpenServerInfo={vi.fn()}
+          onOpenGitHub={onOpenGitHub}
+        />,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      return onOpenGitHub;
+    }
+    const nextPoll = () => act(async () => vi.advanceTimersByTimeAsync(60_000));
+
+    it("stays hidden under 2 minutes and shows after", async () => {
+      // Same start time, judged 1 minute and then 2 minutes into the outage.
+      const since = NOW - 60_000;
+      const poll = { ...stats("normal"), github: { unreachableSince: since } };
+      await renderAt(poll, poll);
+      expect(screen.queryByText(/GitHub unreachable/)).not.toBeInTheDocument();
+      await nextPoll();
+      expect(screen.getByText(/GitHub unreachable since 08:59/)).toBeInTheDocument();
+    });
+
+    it("opens GitHub settings, cannot be dismissed, and clears on recovery", async () => {
+      const onOpenGitHub = await renderAt(outage(120_000), outage(null));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(message) }));
+      expect(onOpenGitHub).toHaveBeenCalledOnce();
+      expect(screen.queryByTitle("Dismiss for 24 hours")).not.toBeInTheDocument();
+      await nextPoll();
+      expect(screen.queryByText(/GitHub unreachable/)).not.toBeInTheDocument();
+    });
+
+    it("shows together with the memory warning", async () => {
+      await renderAt(outage(120_000, "warning"));
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.getByText(/Low memory/)).toBeInTheDocument();
+    });
   });
 });

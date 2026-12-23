@@ -788,6 +788,18 @@ needed.
 
 The device-flow login calls to github.com do not use this pool.
 
+### Dashboard warning
+
+Once GitHub API calls have been failing without any response for 2 minutes, the dashboard shows
+one warning above the workspace: "GitHub unreachable since HH:MM. Pull
+requests, reviews and issue sync are delayed and will be retried." Clicking it
+opens the GitHub settings. It cannot be dismissed, and it goes away when GitHub
+answers again. An HTTP error or a rate limit does not raise it, because GitHub
+was reached.
+
+The dashboard reads `github.unreachableSince` from `GET /api/system-stats` once
+a minute, so the warning can appear or clear up to a minute late.
+
 ## Finding what used the request budget (#4253)
 
 Mullion counts every GitHub API request it sends, per attempt (retries
