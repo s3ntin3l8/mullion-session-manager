@@ -370,6 +370,7 @@ export function hasStripActions(task: Task): boolean {
   return (
     task.status === "reviewing" ||
     task.status === "failed" ||
+    task.status === "cancelled" ||
     (task.status === "done" && task.prNumber !== null)
   );
 }
