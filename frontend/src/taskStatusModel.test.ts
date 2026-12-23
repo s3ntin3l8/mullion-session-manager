@@ -272,11 +272,6 @@ describe("rate-limit park (#2940, #3810)", () => {
     expect(taskNextStep(task(), paused).lead).toBe(
       "Queued. Auto-claim is paused, so it will not start by itself.",
     );
-    expect(taskNextStep(parked(), paused).lead).toMatch(/will not start by itself/);
-    expect(taskNextStep(parked(), paused).lead).not.toMatch(/Resumes automatically/);
-    expect(taskNextStep(parked({ rateLimitUntil: past() }), paused).lead).toBe(
-      "Hit the provider's usage limit. The reset has passed, but auto-claim is paused, so it will not start by itself.",
-    );
     const blocker = { owner: "o", repo: "r", number: 7, title: "b", htmlUrl: null };
     const blocked = taskNextStep(task({ blockedState: "blocked", blockers: [blocker] }), paused);
     expect(blocked.lead).toBe("Blocked until");
@@ -284,6 +279,14 @@ describe("rate-limit park (#2940, #3810)", () => {
     expect(blocked.tail).not.toMatch(/Starts automatically/);
     // Already claimed: pause does not stop dispatch, so the copy stays.
     expect(taskNextStep(task({ status: "claimed" }), paused).lead).toMatch(/free slot/);
+  });
+
+  it("still promises a parked task's resume while auto-claim is paused (#4184)", () => {
+    const paused = { autoClaimPaused: true };
+    expect(taskNextStep(parked(), paused).lead).toMatch(/usage limit\. Resumes automatically in /);
+    expect(taskNextStep(parked({ rateLimitUntil: past() }), paused).lead).toBe(
+      "Hit the provider's usage limit. The reset has passed; waiting for a free slot to resume.",
+    );
   });
 
   it("words the resume time relative to now", () => {

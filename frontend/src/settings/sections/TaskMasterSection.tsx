@@ -60,8 +60,9 @@ export function TaskMasterSection() {
       <Row
         label="Pause auto-claim"
         desc={
-          "Stop claiming new ready tasks. Tasks already running are unaffected, and you can" +
-          " still claim a task manually from the Tasks panel." +
+          "Stop claiming new ready tasks. Tasks already running are unaffected, tasks parked" +
+          " on a provider rate limit still resume after their reset, and you can still claim a" +
+          " task manually from the Tasks panel." +
           (resolved.enabled ? "" : " Has no effect while Task Master is off.")
         }
       >
