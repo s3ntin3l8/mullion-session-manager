@@ -43,6 +43,26 @@ describe("deleteBranch (issue #442)", () => {
     }
   });
 
+  it("returns not-a-repo from a subdirectory only with no repository at or above it", async () => {
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "git-branch-delete-non-repo-"));
+    try {
+      for (const cwd of [nonGit, path.join(nonGit, "gone")]) {
+        expect(await deleteBranch(cwd, "main", { fromSubdirectory: true })).toEqual({
+          deleted: false,
+          reason: "not-a-repo",
+        });
+      }
+    } finally {
+      fs.rmSync(nonGit, { recursive: true, force: true });
+    }
+    const sub = path.join(tmpDir, "sub");
+    fs.mkdirSync(sub);
+    expect(await deleteBranch(sub, "no-such", { fromSubdirectory: true })).toEqual({
+      deleted: false,
+      reason: "no-such-branch",
+    });
+  });
+
   it("returns not-a-repo for a relative cwd, even one that would otherwise resolve correctly", async () => {
     expect(await deleteBranch(path.relative(process.cwd(), tmpDir), "main")).toEqual({
       deleted: false,

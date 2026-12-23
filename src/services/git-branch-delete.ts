@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { runGitResult, type GitResult } from "./git-run.js";
-import { hasGitEntry, isPlainBranchName, listWorktrees } from "./git-refs.js";
+import { isPlainBranchName, listWorktrees } from "./git-refs.js";
 import type { DeleteBranchResult } from "../shared/types.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js";
@@ -39,6 +41,14 @@ function runGit(cwd: string, args: string[]): Promise<GitResult> {
  * classification bug, not a destructive-deletion one. */
 const isValidBranchName = isPlainBranchName;
 
+/** False only when git finds no repository at or above `cwd`, or `cwd` is
+ * gone. Any other failure reads as true: `not-a-repo` tells handoff recovery
+ * the branch went with its repository. */
+async function isInRepository(cwd: string): Promise<boolean> {
+  const probe = await runGit(cwd, ["rev-parse", "--git-dir"]);
+  return probe.code === 0 || !/not a git repository|cannot change to/i.test(probe.stderr);
+}
+
 /**
  * Deletes a local branch (`git branch -d`, or `-D` under `force`). Pre-checks
  * with a **single-ref** `git for-each-ref refs/heads/<name>` plus
@@ -70,7 +80,10 @@ export async function deleteBranch(
   // why a `codeql[...]` line comment here wouldn't have dismissed this on
   // its own — this repo's codeql.yml has no step that turns a SARIF
   // suppression into an actual Security-tab dismissal.)
-  if (!isSafeAbsolutePath(cwd) || !hasGitEntry(cwd, opts?.fromSubdirectory)) {
+  if (
+    !isSafeAbsolutePath(cwd) ||
+    !(opts?.fromSubdirectory ? await isInRepository(cwd) : existsSync(path.join(cwd, ".git")))
+  ) {
     return { deleted: false, reason: "not-a-repo" };
   }
   if (!isValidBranchName(name)) {
