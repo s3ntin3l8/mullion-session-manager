@@ -70,7 +70,7 @@ JavaScript and TypeScript files here are tests:
 
 - `test/`
 - `frontend/src/test/` (the frontend's shared test helpers)
-- `*.test.ts` and `*.test.tsx` under `frontend/`
+- `*.test.ts`, `*.test.tsx`, `*.test.js` and `*.test.mjs` under `frontend/`
 
 No shipped code may match a pattern. A test helper that lives outside these
 paths is still analysed. Alerts in ignored files are no longer reported, so the

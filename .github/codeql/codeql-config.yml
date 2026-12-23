@@ -6,3 +6,5 @@ paths-ignore:
   - frontend/src/test
   - frontend/**/*.test.ts
   - frontend/**/*.test.tsx
+  - frontend/**/*.test.js
+  - frontend/**/*.test.mjs
