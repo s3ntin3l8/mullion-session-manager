@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.83](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.82...v0.3.83) (2026-12-23)
+
+
+### Features
+
+* **hooks:** pass the shared MCP server list to opencode, agy and mcode ([bb4f1c7](https://github.com/s3ntin3l8/mullion-session-manager/commit/bb4f1c72c2259ce3af0c9791ca33990ab38bf3a5))
+* **sessions:** continue a session on another host ([63a2b30](https://github.com/s3ntin3l8/mullion-session-manager/commit/63a2b30a58bcb70e4ba4d6585aa76f105de7281f))
+* **sessions:** opt-in --no-chrome for Claude Code sessions ([5205de9](https://github.com/s3ntin3l8/mullion-session-manager/commit/5205de9cf3be4b8f9f2bc97cb67b981c1ff6f7ec))
+* **tasks:** board position is the queue position, drag reorders the queue ([32afaa9](https://github.com/s3ntin3l8/mullion-session-manager/commit/32afaa95663fc9560a70f38e4a8c18fc5fb815c2))
+* **tasks:** resume a rate-limit-parked task after its reset while auto-claim is paused ([cbbaf3d](https://github.com/s3ntin3l8/mullion-session-manager/commit/cbbaf3d2a29729ec582898634a51dcdc6acc6cff))
+* **tasks:** workers write follow-up issues the way the taskmaster-issues skill describes ([777a473](https://github.com/s3ntin3l8/mullion-session-manager/commit/777a473050f9afefc305c3b2e04191edda658d14))
+* **uiux:** choose the host in the "Continue in…" dialog ([2c1a886](https://github.com/s3ntin3l8/mullion-session-manager/commit/2c1a886308a7c11c71746dbb01ea0614dee02a2f))
+* **uiux:** manage shared MCP servers in Settings ([ab1711c](https://github.com/s3ntin3l8/mullion-session-manager/commit/ab1711cbdfba32c33a6a793e82d12ed132db7b0c))
+
+
+### Bug Fixes
+
+* **deploy:** give the server CPU and IO priority over sessions and a memory limit ([47e3f06](https://github.com/s3ntin3l8/mullion-session-manager/commit/47e3f068d0d3eb54ed00e085a3749b7cfb69f696))
+* **github:** use HTTP/1.1 for outbound requests so one stalled connection cannot block all of them ([e261b60](https://github.com/s3ntin3l8/mullion-session-manager/commit/e261b608edb4210908d5d77c3119e7966f9b3a63))
+* **sessions:** investigate and fix theme propagation to spawned child sessions ([6d1c6c9](https://github.com/s3ntin3l8/mullion-session-manager/commit/6d1c6c997bcdb1e08e7617a1c7c5b5e657df3a2c))
+* **tasks:** derive a task's worktree path with the host's own path rules ([#4208](https://github.com/s3ntin3l8/mullion-session-manager/issues/4208)) ([ab9f373](https://github.com/s3ntin3l8/mullion-session-manager/commit/ab9f37318015085b50153c1dca675b9cd4a2d57d))
+* **tasks:** task board drag and drop does not work ([28ca8e7](https://github.com/s3ntin3l8/mullion-session-manager/commit/28ca8e7ab5d54cfbe554ff0fdaf84c747cd0e87f))
+* **uiux:** explain how the global and per-host task limits combine ([#4191](https://github.com/s3ntin3l8/mullion-session-manager/issues/4191)) ([aed3042](https://github.com/s3ntin3l8/mullion-session-manager/commit/aed3042ccf5fad406058a196ea6b5e0888349a69))
+
 ## [0.3.82](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.81...v0.3.82) (2026-12-22)
 
 
