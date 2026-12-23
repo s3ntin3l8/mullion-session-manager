@@ -40,7 +40,9 @@ setChildNotifierTimingForTests({
 });
 const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-const { messageState } = await import("../../src/plugins/control-socket-support.js");
+const { messageState, readChildSnapshot } =
+  await import("../../src/plugins/control-socket-support.js");
+const sessionBackend = await import("../../src/services/session-backend.js");
 const { capChildText, renderChildWake, CHILD_WAKE_MAX_BYTES } =
   await import("../../src/services/child-finish-notifier.js");
 
@@ -234,6 +236,17 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       expect(listed?.sessionStatus).toBe("api_error");
     });
 
+    it("keeps the label and reset when a gate outranks the error status", async () => {
+      const f = await family();
+      f.busy();
+      const child = await f.spawnChild();
+      child.session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "ok?" });
+      failTurn(child, "You've hit your limit. Resets in 1h");
+      const errorWake = () => f.queued().find((m) => m.text.includes("API error"));
+      await waitUntil(() => errorWake() !== undefined, DEBOUNCED_WAIT_MS);
+      expect(errorWake()!.text).toMatch(/API error \(rate_limit\), resets \d\d:\d\d UTC/);
+    });
+
     it("wakes again for a second failure right after a wait returned the first", async () => {
       const f = await family();
       f.busy();
@@ -265,6 +278,34 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       expect(wakeWrites(f.parentPty)).toEqual([]);
       socket.destroy();
     });
+  });
+
+  // #4199 — the cached status can predate the failure, which would drop its wake.
+  it("reads a remote child's status fresh", async () => {
+    const f = await family();
+    const child = await f.spawnChild();
+    const host = await seedHostResponse(app!, {
+      name: "mac",
+      baseUrl: "http://127.0.0.1:1",
+      token: "t",
+    });
+    const hostId = host.json().id;
+    app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, child.childId)).run();
+    const liveStatus = vi.fn().mockResolvedValue({});
+    const real = sessionBackend.resolveBackend;
+    const spy = vi
+      .spyOn(sessionBackend, "resolveBackend")
+      .mockImplementation((a, h) => (h === hostId ? ({ liveStatus } as never) : real(a, h)));
+    await readChildSnapshot(app!, String(child.childId));
+    expect(liveStatus).toHaveBeenCalledWith(
+      [String(child.childId)],
+      expect.any(Number),
+      undefined,
+      { fresh: true },
+    );
+    spy.mockRestore();
+    // The suite's database is shared: leave no live remote child behind.
+    reconcileAsExited(child.childId);
   });
 
   describe("no wake for a result the parent already has", () => {

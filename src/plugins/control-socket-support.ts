@@ -324,6 +324,18 @@ async function readRemoteSession(
   };
 }
 
+/** A child's status for the wake notifier. A remote child is read fresh: the
+ * host client's cache can still hold its status from before the hook event
+ * being handled, which would drop that event's wake (#4199). */
+export async function readChildSnapshot(
+  app: FastifyInstance,
+  id: string,
+): Promise<WaitSnapshot | null> {
+  const hostId = childHostId(app, id);
+  if (hostId === LOCAL_HOST_ID) return readDerivedStatus(app, id);
+  return (await readRemoteSession(app, id, hostId)).snapshot;
+}
+
 /**
  * Runs one server-side wait on `id` for this connection and maps the outcome
  * to a reply. Enforces MAX_WAITS_PER_CONNECTION, aborts on socket close

@@ -799,7 +799,11 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // failures in the timeline as history regardless of whether the agent
       // then recovers on its own. Only the ATTENTION ping is deferred (D1
       // below is about which kind, not whether it settles).
-      ctx.emitEvent("stop_failure", { error: sf.error, errorDetails: sf.errorDetails ?? null });
+      ctx.emitEvent("stop_failure", {
+        error: sf.error,
+        errorDetails: sf.errorDetails ?? null,
+        ...(sf.errorType ? { errorType: sf.errorType } : {}),
+      });
       // Fix: sticky needs_input (D1) — `apiError`, not `hookNotification`:
       // this is turbulence the agent's own next turn resolves, not "blocked
       // pending a human decision" — see attention-detect.ts's

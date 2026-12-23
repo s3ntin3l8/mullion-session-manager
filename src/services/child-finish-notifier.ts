@@ -618,12 +618,20 @@ export function startChildFinishNotifier(
       app.log.debug({ childId, err }, "child wake: could not read the child's final message");
     }
     let reset: Date | null = null;
-    // A gate's status carries the gate's detail, so then the event names the error.
-    const errorDetail = isApiErrorStatus(snapshot?.status)
-      ? (snapshot?.detail ?? null)
-      : readStopFailureMessage(event.payload);
-    if (outcome === "api_error" && errorDetail === "rate_limit") {
-      reset = await readReset(event, child);
+    let errorDetail: string | null = null;
+    if (event.kind === "stop_failure") {
+      // The event's own label first: a gate's status carries the gate's detail, and an
+      // unread status carries none. The payload text is a sentence, so it comes last.
+      const type = (event.payload as { errorType?: unknown }).errorType;
+      const label =
+        typeof type === "string" && type
+          ? type
+          : isApiErrorStatus(snapshot?.status)
+            ? (snapshot?.detail ?? null)
+            : null;
+      errorDetail = label ?? readStopFailureMessage(event.payload);
+      // An unlabelled failure can still state a reset.
+      if (label === null || label === "rate_limit") reset = await readReset(event, child);
     }
     // Everything above can have changed while the reads were in flight.
     const fresh = lookup(childId);
