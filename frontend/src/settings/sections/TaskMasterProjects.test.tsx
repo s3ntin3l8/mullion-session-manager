@@ -59,6 +59,7 @@ describe("Settings → Task Master: Projects (#4215)", () => {
     expect(updateProject).not.toHaveBeenCalled();
     const beta = screen.getByTestId("task-master-project-2");
     expect(within(beta).getByRole("alert")).toHaveTextContent("whole number");
+    expect(field("beta")).toHaveAttribute("aria-invalid", "true");
 
     await user.clear(field("alpha"));
     await user.type(field("alpha"), "1e{Enter}");
@@ -68,5 +69,7 @@ describe("Settings → Task Master: Projects (#4215)", () => {
     await user.click(toggle("alpha"));
     const alpha = screen.getByTestId("task-master-project-1");
     expect(await within(alpha).findByRole("alert")).toHaveTextContent("server said no");
+    // A failed toggle does not mark the limit field invalid.
+    expect(field("alpha")).toHaveAttribute("aria-invalid", "false");
   });
 });

@@ -13,18 +13,23 @@ function ProjectRow({ project }: { project: Project }) {
   const stored = project.maxConcurrentTasks ?? null;
   const [text, setText] = useState(stored === null ? "" : String(stored));
   const [error, setError] = useState<string | null>(null);
+  // Only an error of the limit field marks it invalid, not a failed toggle.
+  const [limitInvalid, setLimitInvalid] = useState(false);
   // A change from elsewhere (Edit project, another tab) replaces the draft.
   const [seen, setSeen] = useState(stored);
   if (seen !== stored) {
     setSeen(stored);
     setText(stored === null ? "" : String(stored));
     setError(null);
+    setLimitInvalid(false);
   }
 
   const save = (patch: ProjectTaskPatch) => {
     setError(null);
+    setLimitInvalid(false);
     updateProject(project.id, patch).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : String(err));
+      setLimitInvalid("maxConcurrentTasks" in patch);
     });
   };
 
@@ -32,9 +37,11 @@ function ProjectRow({ project }: { project: Project }) {
     const parsed = parseMaxTaskWorkers(text);
     if (parsed === undefined) {
       setError("Enter a whole number of 1 or more, or leave it empty for no limit.");
+      setLimitInvalid(true);
       return;
     }
     setError(null);
+    setLimitInvalid(false);
     if (parsed !== stored) save({ maxConcurrentTasks: parsed });
   };
 
@@ -67,7 +74,7 @@ function ProjectRow({ project }: { project: Project }) {
             type="text"
             inputMode="numeric"
             aria-label={`Max tasks at once for ${project.name}`}
-            aria-invalid={error !== null}
+            aria-invalid={limitInvalid}
             placeholder="no limit"
             value={text}
             onChange={(e) => setText(e.target.value)}
