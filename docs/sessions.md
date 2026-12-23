@@ -239,7 +239,8 @@ The field is added when all of these hold:
 
 - [Runway](tasks.md#runway-quota-headroom) is configured, and `runway.providerMap` maps one of its
   providers to the child's agent.
-- At least one of that provider's cards, neither stale nor unlimited, has used
+- At least one of that provider's cards, neither stale nor unlimited and whose
+  reset time has not passed, has used
   `sessions.fanOutQuotaWarnPercent` or more of its window (default 70; `0` turns
   the warning off; Settings → Sessions).
 - The parent now has two or more live children on that agent.

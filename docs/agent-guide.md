@@ -390,6 +390,10 @@ spawn) and reuse the same one when you retry after a dropped connection: within
 created, and a spawn whose outcome was unknown (503) replays with its `sessionId`.
 The same id with a different `command` or `initialPrompt` is a 409.
 
+**Quota warning.** With Runway configured, the reply may carry a `quotaWarning`:
+your live children on that agent share a nearly used provider quota. The child
+was still created; spawn fewer children, or stagger them.
+
 **Spawning in another project (a coordinator).** If your project is a _coordinator_ —
 a human turned on "This project coordinates" in Edit project, off by default — you may
 start a child in a different project: `mullion project targets` (MCP

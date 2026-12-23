@@ -26,6 +26,18 @@ export interface SpawnQuotaWarning {
   message: string;
 }
 
+// One warm-up at a time: the client's cache expiry only moves once a fetch
+// resolves, so a burst of spawns would otherwise send one request each.
+const warming = new WeakSet<FastifyInstance>();
+
+function warmRunwayCache(app: FastifyInstance): void {
+  if (warming.has(app)) return;
+  warming.add(app);
+  void fetchRunwayLimits(app)
+    .catch(() => {})
+    .finally(() => warming.delete(app));
+}
+
 function describeWindow(window: SpawnQuotaWindow): string {
   let reset = "";
   if (window.resetAt !== null) {
@@ -55,7 +67,7 @@ export function spawnQuotaWarning(
     // Nothing else refreshes the cache on an install without Task Master, so
     // each spawn warms it for the next one. A no-op while it is still fresh.
     const limits = peekRunwayLimits(app);
-    void fetchRunwayLimits(app).catch(() => {});
+    warmRunwayCache(app);
     if (limits === null) return undefined;
 
     const live = app.db

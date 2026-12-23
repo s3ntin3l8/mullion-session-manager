@@ -139,4 +139,16 @@ describe("sessions.spawn_child quota warning (issue #4202)", () => {
     expect(await spawn()).not.toHaveProperty("quotaWarning");
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it("answers while the Runway fetch is still pending, starting only one", async () => {
+    await runway([]);
+    resetRunwayCache();
+    const fetchMock = vi.fn(() => new Promise<never>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const spawn = await parent();
+
+    await spawn();
+    expect(await spawn()).not.toHaveProperty("quotaWarning");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
