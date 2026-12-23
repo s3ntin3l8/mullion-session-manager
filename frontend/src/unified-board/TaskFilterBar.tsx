@@ -6,6 +6,7 @@ import { CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
+import { TaskSlotsControl } from "./TaskSlotsControl.js";
 import { DisplayMenuPanel, FilterMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
 import {
   NO_EPIC,
@@ -38,10 +39,10 @@ function FilterToken({
 
 // The Task Master board's single filter row (epic #2847, #2840; mockup view
 // "1 · Filter bar"): facets toggle, project picker, quick-view tabs, Filter menu,
-// Display menu and New task. Active epic/agent/text filters show as removable tokens
-// under it. On phone the row collapses to [Needs you] [Filter] and everything moves
-// into a filter sheet, rendering the same panels inline; New task is the phone
-// tab bar's New entry there (#3288), which opens the same form.
+// Display menu, the worker slots button and New task. Active epic/agent/text filters
+// show as removable tokens under it. On phone the row collapses to [Needs you] [slots]
+// [Filter] and the filters move into a sheet, rendering the same panels inline; New
+// task is the phone tab bar's New entry there (#3288), which opens the same form.
 export function TaskFilterBar({
   api,
   projects,
@@ -151,6 +152,13 @@ export function TaskFilterBar({
       }
     />
   );
+  // A local-only install has no host filter to set, so its host rows are not buttons.
+  const slotsControl = (
+    <TaskSlotsControl
+      phone={phone}
+      onPickHost={api.showHostFacet ? (hostId) => api.setHosts([hostId]) : undefined}
+    />
+  );
   const quickViews = (
     <div className="task-views" role="group" aria-label="Quick views">
       {QUICK_VIEWS.map((v) => (
@@ -183,6 +191,7 @@ export function TaskFilterBar({
         >
           Needs you <span className="task-view-n">{api.counts["needs-me"]}</span>
         </button>
+        {slotsControl}
         {/* No New task here (#3288): the phone's tab bar has New, which
             opens the same form. The filter button is icon-only, its count
             a badge. */}
@@ -295,6 +304,7 @@ export function TaskFilterBar({
           <FilterPopover ariaLabel="Display" label="Display">
             {displayPanel}
           </FilterPopover>
+          {slotsControl}
         </div>
         {newBtn}
       </div>

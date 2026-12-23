@@ -226,6 +226,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     status: "ready",
     boardOrder: 0,
     sessionId: null,
+    workerHostId: null,
     seedDelivered: null,
     reviewSessionId: null,
     reviewSeedDelivered: null,

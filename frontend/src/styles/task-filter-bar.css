@@ -34,11 +34,12 @@
 }
 /* Narrower than the row needs with the label: New task becomes a "+" with
    the same name and title (TaskFilterBar.tsx). Measured in the demo, the
-   row with the label is 891px wide (controls 764 + gap 8 + button 91 +
-   padding 28), 897px with a Filter count; 900px keeps the label for as long
-   as that row fits. A longer project name or wider counts still fit: the
-   controls wrap and New task stays on the first line. */
-@container task-filter-bar (max-width: 899.98px) {
+   row with the label and the short slots button is about 1181px wide (controls
+   996 with their gaps + slots 58 + gap 8 + button 91 + padding 28), 1187px with a
+   Filter count; 1190px keeps the label for as long as that row fits. A longer project
+   name or wider counts still fit: the controls wrap and New task stays on the
+   first line. */
+@container task-filter-bar (max-width: 1189.98px) {
   .task-filter-row > .tasks-panel-new-btn {
     padding: 4px 7px;
   }
@@ -47,7 +48,7 @@
   }
 }
 @media (pointer: coarse) {
-  @container task-filter-bar (max-width: 899.98px) {
+  @container task-filter-bar (max-width: 1189.98px) {
     .task-filter-row > .tasks-panel-new-btn {
       min-width: 44px;
       min-height: 44px;
@@ -250,4 +251,200 @@
 .task-pop-note {
   color: var(--dim);
   font-size: 0.6875rem;
+}
+/* The worker slots button and its panel (TaskSlotsControl.tsx). The panel's
+   content is shared with the phone's bottom sheet. */
+/* Last in the controls and pushed right: next to New task while the row is one
+   line, at the end of the last line once the controls wrap. */
+.task-slots {
+  margin-left: auto;
+}
+/* The full button, with "paused", needs a row of about 1296px; below it, only the "5/9". */
+@container task-filter-bar (max-width: 1309.98px) {
+  .task-slots .task-slots-word,
+  .task-slots .task-slots-paused,
+  .task-slots .task-pop-btn > .task-slots-bar {
+    display: none;
+  }
+}
+.task-slots .task-pop-panel {
+  left: auto;
+  right: 0;
+  width: 340px;
+  /* Never past the left edge of a narrow board: New task sits to its right. */
+  max-width: calc(100cqw - 80px);
+  max-height: min(70vh, 640px);
+  padding: 10px;
+}
+.task-slots-count {
+  font-variant-numeric: tabular-nums;
+}
+.task-slots-paused {
+  color: var(--dim);
+}
+.task-slots--warn .task-slots-count {
+  color: var(--status-warn-fg);
+}
+.task-slots-bar {
+  display: block;
+  height: 5px;
+  border-radius: 9px;
+  background: var(--border);
+  overflow: hidden;
+}
+.task-slots-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.task-slots-bar.full i,
+.task-slots--warn .task-slots-count + .task-slots-bar i {
+  background: var(--status-warn-fg);
+}
+.task-slots-count + .task-slots-bar {
+  flex: none;
+  width: 32px;
+}
+.task-slots-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+.task-slots-head strong {
+  color: var(--fg);
+}
+.task-slots-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-slots-panel .task-pop-h {
+  padding: 12px 0 2px;
+}
+.task-slots-host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+.task-slots-host-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-slots-host-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.task-slots-host-used {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-slots-burst {
+  flex: none;
+  color: var(--dim);
+  font-size: 0.59375rem;
+}
+button.task-slots-host-name,
+.task-slots-task {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-slots-task {
+  display: block;
+  max-width: 100%;
+  padding: 2px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+}
+button.task-slots-host-name:hover,
+.task-slots-task:hover {
+  text-decoration: underline;
+}
+.task-slots-load {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.task-slots-load > div {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  align-items: center;
+}
+.task-slots-load dt {
+  color: var(--dim);
+}
+.task-slots-load dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.task-slots-load .task-slots-bar {
+  flex: none;
+  width: 72px;
+}
+.task-slots-stale {
+  color: var(--status-warn-fg);
+}
+.task-slots-reason {
+  color: var(--dim);
+}
+/* The phone's button, between "Needs you" and Filter, and its sheet. */
+.task-slots-phone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* The row (Needs you, slots, Filter) fits a 390px screen; smaller ones shorten it to
+   "5/9". "slots" and "paused" go together: "5/9 paused" is not in the button's name. */
+@media (max-width: 389.98px) {
+  .task-slots-phone-btn .task-slots-word,
+  .task-slots-phone-btn .task-slots-paused,
+  .task-slots-phone-btn > .task-slots-bar {
+    display: none;
+  }
+}
+.task-slots-sheet .task-slots-panel {
+  font-size: 0.875rem;
+}
+.task-slots-sheet .task-slots-load > div {
+  grid-template-columns: 76px 1fr;
+}
+.task-slots-sheet .host-derived-status,
+.task-slots-sheet .task-slots-burst {
+  font-size: 0.75rem;
+}
+.task-slots-sheet button.task-slots-host-name,
+.task-slots-sheet .task-slots-task {
+  min-height: 44px;
 }

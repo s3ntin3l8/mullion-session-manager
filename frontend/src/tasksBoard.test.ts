@@ -37,6 +37,7 @@ function makeTask(overrides: Partial<Task>): Task {
     status: "backlog",
     boardOrder: 0,
     sessionId: null,
+    workerHostId: null,
     seedDelivered: null,
     reviewSessionId: null,
     reviewSeedDelivered: null,

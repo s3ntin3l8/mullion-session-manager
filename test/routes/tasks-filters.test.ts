@@ -148,6 +148,26 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
     });
   });
 
+  it("GET /api/tasks and GET /api/tasks/:id include a running task's workerHostId", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/worker-host-column", "worker-host-p");
+    const running = insertTask(app, {
+      projectId,
+      title: "running",
+      status: "in_progress",
+      workerHostId: "local",
+    });
+    const ready = insertTask(app, { projectId, title: "ready", status: "ready" });
+
+    const listed = (await GET(app, `/api/tasks?projectId=${projectId}`)).json() as Array<{
+      id: number;
+      workerHostId: string | null;
+    }>;
+    expect(listed.find((t) => t.id === running.id)?.workerHostId).toBe("local");
+    expect(listed.find((t) => t.id === ready.id)?.workerHostId).toBeNull();
+    expect((await getTask(app, running.id)).json()).toMatchObject({ workerHostId: "local" });
+  });
+
   // #2234 — withApprovalState (routes/tasks.ts): an approving verdict whose
   // findings are ingested, waiting on a human (or on the auto-approve sweep).
   describe("approvalState", () => {
