@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees } from "./git-refs.js";
+import { isGitRepo } from "./git-status.js";
 import type { DeleteBranchResult } from "../shared/types.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js";
@@ -83,20 +82,12 @@ export async function deleteBranch(
   name: string,
   opts?: { force?: boolean; fromSubdirectory?: boolean },
 ): Promise<DeleteBranchResult> {
-  // CodeQL flagged this guard's `existsSync` call (alert #173, GitHub
-  // Advanced Security review on PR #505) — the same "real mitigation, not
-  // a recognized sanitizer shape" situation git-status.ts's `isGitRepo` and
-  // git-worktree.ts's own `isSafeAbsolutePath`-gated calls already document
-  // for this identical query. Dismissed in GHAS as alert #173 rather than
-  // reshaping already-verified-safe code to chase a query that doesn't
-  // model this guard as a sanitizer. (See dock-config.ts's isSymlinkPath for
-  // why a `codeql[...]` line comment here wouldn't have dismissed this on
-  // its own — this repo's codeql.yml has no step that turns a SARIF
-  // suppression into an actual Security-tab dismissal.)
-  if (
-    !isSafeAbsolutePath(cwd) ||
-    !(opts?.fromSubdirectory ? await isInRepository(cwd) : existsSync(path.join(cwd, ".git")))
-  ) {
+  // The root check goes through isGitRepo rather than a second `existsSync`
+  // on a caller-supplied path here (CodeQL js/path-injection).
+  const inRepo = opts?.fromSubdirectory
+    ? isSafeAbsolutePath(cwd) && (await isInRepository(cwd))
+    : isGitRepo(cwd);
+  if (!inRepo) {
     return { deleted: false, reason: "not-a-repo" };
   }
   if (!isValidBranchName(name)) {
