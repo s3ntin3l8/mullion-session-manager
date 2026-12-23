@@ -6,6 +6,7 @@
 // helpers live in test/helpers/pty-manager-harness.ts.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createServer } from "node:net";
 import {
   bundleSyncMock,
   cgroupInventoryMock,
@@ -638,6 +639,25 @@ describe("PtyManager", () => {
         }
       });
 
+      it("leaves an already-finished entry as it was when a sibling is interrupted", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const session = await withSubagent();
+          session.emitHookEvent({ kind: "subagent", state: "finished", agentId: "a1" });
+          const { endedAt } = session.toInfo().subagents[0];
+          session.emitHookEvent({ kind: "subagent", state: "started", agentId: "a2" });
+          vi.setSystemTime(Date.now() + 5_000);
+          session.emitHookEvent(stopFailure);
+
+          expect(session.toInfo().subagents).toMatchObject([
+            { agentId: "a1", endReason: "stopped", endedAt },
+            { agentId: "a2", endReason: "interrupted" },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
       it("closes an open subagent on session_end", async () => {
         const session = await withSubagent();
         session.emitHookEvent({ kind: "session_end", reason: "other" });
@@ -653,6 +673,23 @@ describe("PtyManager", () => {
 
         await vi.waitFor(() => expect(session.toInfo().subagents[0].endReason).toBe("interrupted"));
         expect(session.toInfo().subagentCount).toBe(0);
+      });
+
+      it("keeps subagents open when the attach client dies but the dtach master lives", async () => {
+        const session = await withSubagent();
+        const master = createServer((socket) => socket.destroy());
+        await new Promise<void>((resolve) => master.listen(session.socketPath, resolve));
+        try {
+          const probe = vi.spyOn(session, "interruptSubagentsIfProgramGone");
+          for (const cb of fakePtyChildren.at(-1)!.exitListeners) cb({ exitCode: 1 });
+          expect(probe).toHaveBeenCalledOnce();
+          await probe.mock.results[0].value;
+
+          expect(session.toInfo().subagents[0].endedAt).toBeNull();
+          expect(session.toInfo().subagentCount).toBe(1);
+        } finally {
+          await new Promise((resolve) => master.close(resolve));
+        }
       });
 
       it("keeps subagents open when Mullion only detaches", async () => {
