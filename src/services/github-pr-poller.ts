@@ -482,7 +482,11 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     activityTracker.markDirty(`${owner}/${repo}`),
   );
 
-  // On a timer rather than inline, so boot doesn't wait on the first project read.
+  // On a timer rather than inline, so boot doesn't wait on remote hosts. With no
+  // projects there is nothing to read until the next look.
+  if (app.db.select({ id: projects.id }).from(projects).all().length === 0) {
+    discoverAt = Date.now() + activityTracker.quietInterval;
+  }
   arm();
 
   return () => {
