@@ -30,7 +30,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  * reviewing   -> done, in_progress, failed  (approve / reject / give up)
  * done        -> reviewing            (a non-required check first red after approve,
  *                                       task-post-approve-ci-fix.ts)
- * cancelled   -> backlog, ready       (Retry, or the label coming back)
+ * cancelled   -> backlog, ready, claimed  (Retry, or the label coming back)
  * failed      -> backlog, ready       (explicit human retry, or an
  *                                       automatic relabel-resurrection —
  *                                       see upsertIssueTask, task-watcher.ts)

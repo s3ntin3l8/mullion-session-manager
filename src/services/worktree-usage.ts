@@ -9,10 +9,17 @@ import { isGitRepo } from "./git-status.js";
 import type { SessionLiveness } from "./session-process.js";
 import { resolveBackend } from "./session-backend.js";
 
-// Task states a worktree is still needed in (a `done`/`cancelled` task keeps its
-// `worktreePath` forever, so it must not count). Shared with routes/projects.ts's
-// worktree-removal guard, so the two can't drift.
-export const RESUMABLE_TASK_STATUSES = ["claimed", "in_progress", "reviewing", "failed"] as const;
+// Task states a worktree and branch are still needed in (a `done` task keeps its
+// `worktreePath` forever, so it must not count). `cancelled` counts: Retry resumes
+// a cancelled task's preserved branch. Shared with the branch-delete and
+// worktree-removal guards, so they can't drift.
+export const RESUMABLE_TASK_STATUSES = [
+  "claimed",
+  "in_progress",
+  "reviewing",
+  "failed",
+  "cancelled",
+] as const;
 
 /** A sweep can abandon a host whose read-only path comparison never returns. */
 export class WorktreeComparisonTimeout extends Error {}

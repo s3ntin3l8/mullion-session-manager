@@ -1682,7 +1682,7 @@ extensive design comments.
   GitPanel.** [#442](https://github.com/s3ntin3l8/mullion-session-manager/issues/442)'s
   branch-delete route refuses (`reason: "task-branch"`) a `mullion/task-<N>`
   branch belonging to a task whose status is `claimed`/`in_progress`/
-  `reviewing`/`failed` — the same set `resumeTaskWorktree` (`#483`) checks
+  `reviewing`/`failed`/`cancelled` — the same set `resumeTaskWorktree` (`#483`) checks
   out for Retry. Force overrides the refusal and **will break Retry**: once
   the branch is gone, `resumeTaskWorktree`'s `git worktree add` has nothing
   to check out and 502s `worktree-failed`, the same failure mode this

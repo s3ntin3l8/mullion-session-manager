@@ -266,8 +266,8 @@ does is skip the _warning_, not the _action_.
   cwd only, not its live one — the same gap as the live-session guard below.
 
 - **Task-branch refusal.** Deleting a `mullion/task-<N>` branch belonging
-  to a task whose status is `claimed`/`in_progress`/`reviewing`/`failed`
-  refuses (`reason: "task-branch"`, `detail: "#<taskId>"`) — the same
+  to a task whose status is `claimed`/`in_progress`/`reviewing`/`failed`/
+  `cancelled` refuses (`reason: "task-branch"`, `detail: "#<taskId>"`) — the same
   status set [Task Master's Retry](tasks.md#lifecycle) checks out for
   resuming work. `force` overrides the refusal **and will break Retry**:
   once the branch is gone, `resumeTaskWorktree`'s `git worktree add` has
