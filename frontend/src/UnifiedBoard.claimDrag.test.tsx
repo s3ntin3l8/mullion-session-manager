@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Issue #4217 — claiming and unclaiming a task by dragging it on the board.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, createEvent } from "@testing-library/react";
 import { UnifiedBoard } from "./UnifiedBoard.js";
 import { ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
@@ -83,7 +83,6 @@ describe("UnifiedBoard claim by drag", () => {
     ["a queued card", () => card("queued-b"), 3],
     ["a running card", () => card("running"), 2],
     ["the Queued divider", () => screen.getByText("Queued (top runs next)"), 2],
-    ["the space under the cards", () => column("in_progress"), null],
   ])("claims a Ready card dropped on %s", (_where, target, beforeTaskId) => {
     renderBoard();
     fireEvent.dragStart(card("waiting"), drag(4));
@@ -91,6 +90,49 @@ describe("UnifiedBoard claim by drag", () => {
     fireEvent.drop(target(), drag(4));
     expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId });
     expect(updateTask).not.toHaveBeenCalled();
+  });
+
+  // Stands in for layout: each row of the column body ends at this height.
+  function layOut(bottoms: number[]) {
+    const rows = column("in_progress").querySelector(".kanban-column-body")!.children;
+    bottoms.forEach((bottom, i) => {
+      vi.spyOn(rows[i], "getBoundingClientRect").mockReturnValue({ bottom } as DOMRect);
+    });
+  }
+  // jsdom has no DragEvent, so the pointer position is set on the event itself.
+  function dropAt(target: HTMLElement, clientY: number) {
+    const event = createEvent.drop(target, drag(4));
+    Object.defineProperty(event, "clientY", { value: clientY });
+    fireEvent(target, event);
+  }
+
+  it.each([
+    ["the header or the gap above the running card", 10, 2],
+    ["the gap above the Queued divider", 110, 2],
+    ["the gap between queued cards", 210, 3],
+    ["the space under the cards", 400, null],
+  ])("places a drop on the column itself by the pointer: %s", (_where, y, beforeTaskId) => {
+    renderBoard();
+    fireEvent.dragStart(card("waiting"), drag(4));
+    layOut([100, 130, 200, 300]);
+    dropAt(column("in_progress"), y);
+    expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId });
+  });
+
+  it("claims at the front when dropped on the stacked board's In progress header", () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 500, bottom: 0 } as DOMRect);
+    renderBoard();
+    const header = () =>
+      document.querySelector<HTMLElement>(
+        '.stacked-section[data-status="in_progress"] .stacked-section-header',
+      )!;
+    fireEvent.dragStart(card("waiting"), drag(4));
+    expect(fireEvent.dragOver(header(), drag(4))).toBe(false);
+    fireEvent.drop(header(), drag(4));
+    expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId: 2 });
+    rect.mockRestore();
   });
 
   it("shows the server's message when the claim is refused", async () => {

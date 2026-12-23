@@ -4,6 +4,7 @@ import type { TaskStatus } from "../api/index.js";
 import { prefersReducedMotion } from "../lib/motion.js";
 import { useDashboardStore } from "../store/index.js";
 import { ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
+import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { TaskStatusStrip } from "./TaskStatusStrip.js";
 import { initialOpenSections } from "./stackLayout.js";
 import type { StackSection } from "./stackLayout.js";
@@ -21,6 +22,7 @@ export function StackedBoard({
   selectedStatus,
   hideDone,
   renderBody,
+  headerDrop,
 }: {
   sections: readonly StackSection[];
   /** The selected task: picking another one re-opens its section if folded. */
@@ -30,6 +32,8 @@ export function StackedBoard({
   /** The board's "Hide done": Done and Failed show as headers only, as the lanes do. */
   hideDone: boolean;
   renderBody: (section: StackSection) => ReactNode;
+  /** The section whose header takes the dragged card, and what a drop does. */
+  headerDrop?: { id: TaskStatus; onDrop: (draggedId: number) => void };
 }) {
   const [open, setOpen] = useState(() => initialOpenSections(selectedStatus));
   // Selecting a task in a folded section (from the sidebar, a notification)
@@ -114,6 +118,17 @@ export function StackedBoard({
               aria-controls={expanded ? bodyId : undefined}
               disabled={folds(section.id)}
               onClick={() => toggle(section.id)}
+              onDragOver={(e) => {
+                if (headerDrop?.id !== section.id) return;
+                if (e.dataTransfer.types.includes(TASK_DRAG_MIME)) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (headerDrop?.id !== section.id) return;
+                const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME) || NaN);
+                if (!Number.isFinite(draggedId)) return;
+                e.preventDefault();
+                headerDrop.onDrop(draggedId);
+              }}
             >
               {expanded ? (
                 <ChevronDownIcon size={12} aria-hidden="true" />

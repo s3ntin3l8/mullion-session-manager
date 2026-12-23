@@ -10,6 +10,7 @@ import {
   boardColumnOf,
   boardColumnTasks,
   claimBeforeId,
+  FRONT_OF_QUEUE,
   dropAction,
   computeTaskReorder,
   absoluteDropIndex,
@@ -662,6 +663,15 @@ export function UnifiedBoard({
                   selectedTaskId={selectedTaskId}
                   selectedStatus={selectedStatus}
                   hideDone={hideDone}
+                  headerDrop={
+                    draggingTask &&
+                    dropAction(draggingTask.status, "in_progress", taskMasterEnabled) === "claim"
+                      ? {
+                          id: "in_progress",
+                          onDrop: (id) => applyDrop(id, "in_progress", FRONT_OF_QUEUE),
+                        }
+                      : undefined
+                  }
                   renderBody={(section) => (
                     <TaskColumn
                       title={section.title}
@@ -675,7 +685,7 @@ export function UnifiedBoard({
                         draggingTask !== null &&
                         dropAction(draggingTask.status, section.id, taskMasterEnabled) !== "refuse"
                       }
-                      claimDrop={draggingTask?.status === "ready"}
+                      claimDrop={section.id === "in_progress" && draggingTask?.status === "ready"}
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
                       onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
@@ -742,7 +752,9 @@ export function UnifiedBoard({
                               tasks={columnTasks}
                               taskMasterEnabled={taskMasterEnabled}
                               acceptsDrop={acceptsDrop}
-                              claimDrop={draggingTask?.status === "ready"}
+                              claimDrop={
+                                column.id === "in_progress" && draggingTask?.status === "ready"
+                              }
                               onOpen={(task) => openTask(task.id)}
                               onOpenSession={onOpenSession}
                               onDrop={(draggedId, index) =>

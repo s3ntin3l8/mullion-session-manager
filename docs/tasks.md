@@ -757,9 +757,10 @@ approval` (generic on purpose, no title: a notification tray is outside the
   | Anything else    | (running cards: always) | Refused                                 |
 
   A claim by drag is the same claim as the button's, plus a place in the queue
-  (`beforeTaskId`): dropped on a queued card it goes before that one; above or on
-  the running cards, or on the "Queued" divider, to the front; in the empty
-  space under the cards, to the back. If the task it was to go before has started
+  (`beforeTaskId`): dropped on a queued card, or in the gap above it, it goes
+  before that one; above or on the running cards (the column header included),
+  or on the "Queued" divider, to the front; in the empty space under the cards,
+  to the back. If the task it was to go before has started
   by then, it goes to the back. A refused claim leaves the card in Ready and
   shows the server's message. While Task Master is off, In progress takes no
   Ready card and the board says so during the drag. A blocked task can be

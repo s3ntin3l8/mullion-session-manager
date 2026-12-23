@@ -10,6 +10,23 @@ import type { ColumnItem } from "./taskLanes.js";
 import { BlockedIcon, ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
 import { Skeleton } from "../ui/Skeleton.js";
 
+// Where a claim dropped on the column itself (header, padding, a gap) lands:
+// before the first thing that ends below the pointer, or at the end.
+function claimDropIndex(column: Element, clientY: number, tasks: Task[]): number {
+  const rows = column.querySelector(".kanban-column-body")?.children ?? [];
+  for (const row of rows) {
+    if (row.getBoundingClientRect().bottom <= clientY) continue;
+    if (row.classList.contains("kanban-queue-divider")) return FRONT_OF_QUEUE;
+    const taskId = row.getAttribute("data-task-id");
+    const index =
+      taskId === null
+        ? Number(row.getAttribute("data-drop-index") ?? tasks.length)
+        : tasks.findIndex((t) => t.id === Number(taskId));
+    return index === -1 ? tasks.length : index;
+  }
+  return tasks.length;
+}
+
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
 // board (backlog/ready/claimed/...), rendering its own drop target and the
@@ -208,7 +225,7 @@ export function TaskColumn({
       item.blockers.length > 1 ? ` +${item.blockers.length - 1}` : ""
     }`;
     return (
-      <div key={`stack:${item.key}`} className="task-stack">
+      <div key={`stack:${item.key}`} className="task-stack" data-drop-index={item.firstIndex}>
         <div
           className="task-stack-head"
           // A card dragged onto the summary lands before the stack's first member.
@@ -279,7 +296,10 @@ export function TaskColumn({
         const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
         const draggedId = Number(idStr);
         if (!idStr || !Number.isFinite(draggedId)) return;
-        onDrop(draggedId, tasks.length);
+        onDrop(
+          draggedId,
+          claimDrop ? claimDropIndex(e.currentTarget, e.clientY, tasks) : tasks.length,
+        );
       }}
     >
       {!headless && header}
