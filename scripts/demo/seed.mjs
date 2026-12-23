@@ -808,8 +808,9 @@ export async function seedDemo({
         },
         {
           // Blocked by the task above: its card reads "Unblocks 1" and the
-          // Filter menu counts one task waiting for a blocker. fake-github has no
-          // issue 8 on purpose, so the issue sync leaves this row alone.
+          // Filter menu counts one task waiting for a blocker. fake-github serves
+          // this blocker (BLOCKED_BY) but lists no issue 8, so the issue sync
+          // leaves this row alone.
           title: "Paginate the orders export",
           status: "ready",
           issueNumber: 8,

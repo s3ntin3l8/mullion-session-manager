@@ -62,6 +62,11 @@ describe("fake GitHub API", () => {
     );
   });
 
+  it("serves the blocker behind the demo board's blocked task", async () => {
+    const r = await get("/repos/acme/orbit-api/issues/8/dependencies/blocked_by?per_page=100");
+    expect(r.body.map((i: Row) => [i.number, i.state])).toEqual([[3, "open"]]);
+  });
+
   it("returns issue detail with body_html and an empty comment list", async () => {
     expect((await get("/repos/acme/aurora-web/issues/7")).body.body_html).toContain("<p>");
     expect((await get("/repos/acme/aurora-web/issues/7/comments")).body).toEqual([]);
