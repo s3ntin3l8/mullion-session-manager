@@ -104,6 +104,10 @@ export interface HookAdapterContext {
    * the claude-code adapter reads it (appends `--no-chrome`). Optional,
    * absent = off. */
   claudeNoChrome?: boolean;
+  /** The taskMaster.leanLaunch setting, resolved once on the primary. Only the
+   * claude-code adapter reads it, and only for a task session (`taskId` set):
+   * it appends `--strict-mcp-config`. Optional, absent = off. */
+  leanLaunch?: boolean;
   /** The user's extra MCP servers (`AppSettings.mcpServers`, enabled entries,
    * `${VAR}` unresolved), added beside the `mullion` one by the claude-code and
    * codex adapters (resolveMcpServers, shared/mcp-servers.ts, resolves them on

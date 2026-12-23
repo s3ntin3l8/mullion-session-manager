@@ -777,6 +777,9 @@ export interface AppSettings {
   taskMaster: {
     autoClaimPaused: boolean;
     autoAdoptRebasedRemote: boolean;
+    // Launch a task session (worker or reviewer) with only Mullion's MCP
+    // server and the extra servers configured here (Claude Code only).
+    leanLaunch: boolean;
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
     // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
     // not sentinel-overridden.

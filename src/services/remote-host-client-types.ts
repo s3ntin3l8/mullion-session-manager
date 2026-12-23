@@ -72,6 +72,9 @@ export interface SessionTarget {
   // For spawn() only — see CreateSessionOptions.claudeNoChrome. An older agent
   // ignores it and launches with Claude in Chrome available.
   claudeNoChrome?: boolean;
+  // For spawn() only — see CreateSessionOptions.leanLaunch. An older agent
+  // strips it and a task session launches with every MCP server.
+  leanLaunch?: boolean;
   // For spawn() only — see CreateSessionOptions.mcpServers. An older agent
   // strips it and launches without the extra servers.
   mcpServers?: Record<string, McpServerEntry>;

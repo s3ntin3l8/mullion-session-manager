@@ -218,6 +218,8 @@ export interface SpawnOpts {
   mcpConfirm?: boolean;
   // See CreateSessionOptions.claudeNoChrome (session-types.ts).
   claudeNoChrome?: boolean;
+  // See CreateSessionOptions.leanLaunch (session-types.ts).
+  leanLaunch?: boolean;
   // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
   // forwarded verbatim.
   mcpServers?: Record<string, McpServerEntry>;

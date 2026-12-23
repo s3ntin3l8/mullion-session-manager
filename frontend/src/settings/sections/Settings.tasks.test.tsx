@@ -124,6 +124,22 @@ describe("Settings -> Task Master", () => {
     );
   });
 
+  it("shows Lean launch on by default and PATCHes it off", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const row = await screen.findByText("Lean launch");
+    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(toggle);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({ body: JSON.stringify({ taskMaster: { leanLaunch: false } }) }),
+    );
+  });
+
   it("edits Max concurrent claims and PATCHes the concrete override, not the sentinel, once the field is committed", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

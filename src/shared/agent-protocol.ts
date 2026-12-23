@@ -91,6 +91,9 @@ export const AGENT_LAUNCH_OPTIONS = [
   // `sessions.claudeNoChrome`. Not required: an agent that strips it launches
   // with Claude in Chrome available.
   "claudeNoChrome",
+  // `taskMaster.leanLaunch`. Not required: an agent that strips it launches a
+  // task session with every MCP server.
+  "leanLaunch",
   // The user's extra MCP servers (`AppSettings.mcpServers`). Not required: an
   // agent that strips it launches the session without them.
   "mcpServers",

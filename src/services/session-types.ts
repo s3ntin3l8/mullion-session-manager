@@ -143,6 +143,9 @@ export interface CreateSessionOptions {
   /** The sessions.claudeNoChrome setting, resolved on the primary —
    * HookAdapterContext.claudeNoChrome. Absent = off. */
   claudeNoChrome?: boolean;
+  /** The taskMaster.leanLaunch setting, resolved on the primary —
+   * HookAdapterContext.leanLaunch. Absent = off. */
+  leanLaunch?: boolean;
   /** The user's extra MCP servers (`AppSettings.mcpServers`), enabled entries
    * only, with `${VAR}` still unresolved — HookAdapterContext.mcpServers.
    * Resolved once on the primary and forwarded verbatim to a remote host, which

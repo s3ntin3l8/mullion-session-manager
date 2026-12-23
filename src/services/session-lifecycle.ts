@@ -869,6 +869,7 @@ async function resolveSpawnInputs(
     injectMullionBundle: resolvedInjectMullionBundle,
     mcpConfirm: resolvedMcpConfirm,
     claudeNoChrome: globalSessionSettings.claudeNoChrome,
+    leanLaunch: getStoredSettings(app.db).taskMaster.leanLaunch,
     mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,
@@ -953,6 +954,7 @@ async function spawnOrRollback(
     mcpConfirm,
     claudeNoChrome,
     mcpServers,
+    leanLaunch,
     taskId,
   } = spawnOpts;
   let spawnResult;
@@ -1031,6 +1033,17 @@ async function spawnOrRollback(
       app.log.warn(
         { sessionId, hostId: placementHost },
         "mcpServers: remote agent predates this option — this session launches without the configured extra MCP servers",
+      );
+    }
+    // Same, for `leanLaunch`, which only changes a task session's launch.
+    if (
+      taskId !== undefined &&
+      leanLaunch === true &&
+      !hostLaunchOptions(app, placementHost).includes("leanLaunch")
+    ) {
+      app.log.warn(
+        { sessionId, hostId: placementHost },
+        "leanLaunch: remote agent predates this option — this task session launches with every MCP server",
       );
     }
     // Hermes review, PR #966 — same version-skew safety net for the

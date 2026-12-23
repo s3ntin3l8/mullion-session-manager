@@ -744,6 +744,14 @@ describe("DEFAULT_SETTINGS.sessions.claudeNoChrome", () => {
   });
 });
 
+describe("DEFAULT_SETTINGS.taskMaster.leanLaunch", () => {
+  it("defaults to true, can be turned off, and ignores a type-mismatched value", () => {
+    expect(DEFAULT_SETTINGS.taskMaster.leanLaunch).toBe(true);
+    expect(mergeSettings({ taskMaster: { leanLaunch: false } }).taskMaster.leanLaunch).toBe(false);
+    expect(mergeSettings({ taskMaster: { leanLaunch: "no" } }).taskMaster.leanLaunch).toBe(true);
+  });
+});
+
 describe("DEFAULT_SETTINGS.notifications.notificationMatrix", () => {
   // Issue #428 added "background", bringing this from 14 to 15.
   // "awaiting_question" was missing entirely until issue #95's push-delivery

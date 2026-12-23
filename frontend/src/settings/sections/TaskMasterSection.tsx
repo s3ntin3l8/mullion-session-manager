@@ -88,6 +88,18 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Lean launch"
+        desc={
+          "Claude Code workers and reviewers see only Mullion's MCP server and the extra MCP" +
+          " servers configured in Mullion, not your own, claude.ai connectors or plugin servers."
+        }
+      >
+        <Toggle
+          on={tm.leanLaunch !== false}
+          onChange={(v) => updateSettings({ taskMaster: { leanLaunch: v } })}
+        />
+      </Row>
+      <Row
         label="Max concurrent claims"
         desc={`The most tasks that can run at the same time, across all hosts. Claimed tasks wait until a slot frees up. To also limit a single host, set its Max task workers in Settings → Hosts. Server default: ${env.maxConcurrent}.`}
       >
