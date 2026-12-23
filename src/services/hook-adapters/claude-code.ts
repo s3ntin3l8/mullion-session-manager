@@ -499,6 +499,14 @@ function buildNoChromeFlag(command: string, noChrome: boolean | undefined): stri
   return " --no-chrome";
 }
 
+/** ` --strict-mcp-config` for a Task Master session (worker or reviewer) with
+ * `taskMaster.leanLaunch` on: Claude Code then loads only the servers in our
+ * `--mcp-config` (`mullion` and the configured extras), not the user's own,
+ * claude.ai connectors or plugin servers. */
+function buildStrictMcpFlag(ctx: HookAdapterContext): string {
+  return ctx.leanLaunch && ctx.taskId !== undefined ? " --strict-mcp-config" : "";
+}
+
 function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   const settingsPath = claudeHooksSettingsPath(ctx.sessionsDir, ctx.sessionId);
   const settings = buildClaudeHookSettings(
@@ -576,7 +584,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
       ...bundleSettingsFiles,
     ],
     commandTransform: (command) =>
-      `${command} --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${bundleFlag}${buildModelFlag(command, ctx.model)}${buildNoChromeFlag(command, ctx.claudeNoChrome)}`,
+      `${command} --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${buildStrictMcpFlag(ctx)}${bundleFlag}${buildModelFlag(command, ctx.model)}${buildNoChromeFlag(command, ctx.claudeNoChrome)}`,
     // Claude Code has no small-model flag; its background/fast model comes
     // from ANTHROPIC_DEFAULT_HAIKU_MODEL. Re-validated here because this
     // lands in the session env verbatim — and an ALIAS ("haiku") is refused

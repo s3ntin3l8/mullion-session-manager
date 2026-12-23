@@ -236,6 +236,8 @@ export interface LaunchPlanSession {
   readonly mcpConfirm?: boolean;
   /** See HookAdapterContext.claudeNoChrome — passed through unchanged. */
   readonly claudeNoChrome?: boolean;
+  /** See HookAdapterContext.leanLaunch — passed through unchanged. */
+  readonly leanLaunch?: boolean;
   /** See HookAdapterContext.mcpServers — passed through unchanged. */
   readonly mcpServers?: Record<string, McpServerEntry>;
   readonly skipPermissions: boolean;
@@ -585,6 +587,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     injectMullionBundle: session.injectMullionBundle,
     mcpConfirm: session.mcpConfirm === true,
     claudeNoChrome: session.claudeNoChrome === true,
+    leanLaunch: session.leanLaunch === true,
     mcpServers: session.mcpServers,
     authEnabled: session.authEnabled,
     browserEnabled: session.browserEnabled,

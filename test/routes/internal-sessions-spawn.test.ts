@@ -581,11 +581,13 @@ describe("internal routes: session spawn, liveness, and attach", () => {
         cols: 80,
         rows: 24,
         claudeNoChrome: true,
+        leanLaunch: true,
       },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().claudeNoChrome).toBe(true);
     expect(app.pty.get("522")?.claudeNoChrome).toBe(true);
+    expect(app.pty.get("522")?.leanLaunch).toBe(true);
 
     await app.close();
   });

@@ -1219,6 +1219,7 @@ export class PtyManager {
         // never asks — see CreateSessionOptions.mcpConfirm.
         mcpConfirm: opts.mcpConfirm ?? false,
         claudeNoChrome: opts.claudeNoChrome ?? false,
+        leanLaunch: opts.leanLaunch ?? false,
         mcpServers: opts.mcpServers,
         skipPermissions: opts.skipPermissions,
         initialPrompt: opts.initialPrompt,

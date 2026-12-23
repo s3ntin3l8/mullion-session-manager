@@ -214,6 +214,8 @@ export interface SpawnSessionBody {
   mcpConfirm?: boolean;
   // See CreateSessionOptions.claudeNoChrome (session-types.ts).
   claudeNoChrome?: boolean;
+  // See CreateSessionOptions.leanLaunch (session-types.ts).
+  leanLaunch?: boolean;
   // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
   // `${VAR}` unresolved; validated again by the adapters. An older agent
   // strips it and the session launches without the extra servers.
@@ -339,6 +341,7 @@ export const spawnSessionSchema = {
       injectMullionBundle: { type: "boolean" },
       mcpConfirm: { type: "boolean" },
       claudeNoChrome: { type: "boolean" },
+      leanLaunch: { type: "boolean" },
       // Shape and bounds are enforced by parseMcpServers (shared/mcp-servers.ts)
       // where it is used; this only caps the size of what is accepted.
       mcpServers: { type: "object", maxProperties: 32, additionalProperties: { type: "object" } },

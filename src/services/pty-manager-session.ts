@@ -421,6 +421,8 @@ export class SessionRuntime {
   readonly mcpConfirm: boolean;
   // CreateSessionOptions.claudeNoChrome at this session's creation.
   readonly claudeNoChrome: boolean;
+  // CreateSessionOptions.leanLaunch at this session's creation.
+  readonly leanLaunch: boolean;
   // CreateSessionOptions.mcpServers at this session's creation — the extra
   // MCP servers the adapters add at launch (HookAdapterContext.mcpServers).
   readonly mcpServers: Record<string, McpServerEntry> | undefined;
@@ -913,6 +915,7 @@ export class SessionRuntime {
     injectMullionBundle?: boolean;
     mcpConfirm?: boolean;
     claudeNoChrome?: boolean;
+    leanLaunch?: boolean;
     mcpServers?: Record<string, McpServerEntry>;
     skipPermissions?: boolean;
     initialPrompt?: string;
@@ -960,6 +963,7 @@ export class SessionRuntime {
     this.injectMullionBundle = opts.injectMullionBundle ?? true;
     this.mcpConfirm = opts.mcpConfirm ?? false;
     this.claudeNoChrome = opts.claudeNoChrome ?? false;
+    this.leanLaunch = opts.leanLaunch ?? false;
     this.mcpServers = opts.mcpServers;
     this.skipPermissions = opts.skipPermissions ?? false;
     this.initialPrompt = opts.initialPrompt;
@@ -1480,6 +1484,7 @@ export class SessionRuntime {
       injectMullionBundle: this.injectMullionBundle,
       mcpConfirm: this.mcpConfirm,
       claudeNoChrome: this.claudeNoChrome,
+      leanLaunch: this.leanLaunch,
       mcpServers: this.mcpServers,
       skipPermissions: this.skipPermissions,
       initialPrompt: this.initialPrompt,

@@ -10,6 +10,7 @@ import {
   type TestApp,
 } from "../helpers/tasks-routes-harness.js";
 import fs from "node:fs";
+import { spawn as childSpawn } from "node:child_process";
 import { deriveTaskBranchName, deriveWorktreePath } from "../../src/services/git-worktree.js";
 import { tasks } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
@@ -103,6 +104,28 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
       branchName,
     });
     expect(dispatched!.claimedAt).not.toBeNull();
+  });
+
+  it("launches the claude worker with --strict-mcp-config unless leanLaunch is off", async () => {
+    const { app, projectId, task } = await claimSetup(43);
+    // The argv of the latest dtach-master launch, which carries the command.
+    const workerArgv = async (id: number) => {
+      vi.mocked(childSpawn).mockClear();
+      await claim(app, id);
+      expect((await dispatchClaimedTask(app, id)).ok).toBe(true);
+      const launches = vi.mocked(childSpawn).mock.calls.map(([, args]) => JSON.stringify(args));
+      return launches.find((argv) => argv.includes("claude "));
+    };
+
+    const lean = await workerArgv(task.id);
+    expect(lean).toContain("--mcp-config");
+    expect(lean).toContain("--strict-mcp-config");
+
+    await PATCH(app, "/api/settings", { taskMaster: { leanLaunch: false } });
+    const second = await insertTask(app, projectId, 44);
+    const full = await workerArgv(second.id);
+    expect(full).toContain("--mcp-config");
+    expect(full).not.toContain("--strict-mcp-config");
   });
 
   it("only one of two concurrent claims for the same task wins (Hermes review, PR #280)", async () => {

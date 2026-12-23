@@ -264,6 +264,27 @@ describe("claudeCodeAdapter.prepareLaunch (issue #174)", () => {
     expect(launch(undefined)).not.toContain("--no-chrome");
   });
 
+  it.each(["worker", "reviewer"])(
+    "adds --strict-mcp-config to a task %s's launch, keeping our --mcp-config",
+    (role) => {
+      // Both roles reach the adapter the same way: a spawn with `taskId` set.
+      const command = claudeCodeAdapter
+        .prepareLaunch({ ...ctx, sessionId: role, taskId: 7, leanLaunch: true })
+        .commandTransform?.("claude");
+      expect(command).toContain(
+        `--mcp-config "/tmp/mullion-sessions/${role}.mcp.json" --strict-mcp-config`,
+      );
+    },
+  );
+
+  it("adds no --strict-mcp-config for an interactive session, or with leanLaunch off", () => {
+    const launch = (extra: Partial<HookAdapterContext>) =>
+      claudeCodeAdapter.prepareLaunch({ ...ctx, ...extra }).commandTransform?.("claude");
+    expect(launch({ leanLaunch: true })).not.toContain("--strict-mcp-config");
+    expect(launch({ taskId: 7, leanLaunch: false })).not.toContain("--strict-mcp-config");
+    expect(launch({ taskId: 7 })).not.toContain("--strict-mcp-config");
+  });
+
   it("leaves a command that already chooses --chrome/--no-chrome alone", () => {
     const launch = (command: string) =>
       claudeCodeAdapter
