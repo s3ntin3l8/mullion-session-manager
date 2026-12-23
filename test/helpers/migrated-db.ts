@@ -17,5 +17,8 @@ export function seedMigratedDb(dbPath: string): void {
     image = db.serialize();
     db.close();
   }
-  fs.writeFileSync(dbPath, image);
+  // Callers pass predictable names under the shared temp dir: create the file
+  // owner-only, and never write through something already sitting at that path.
+  fs.rmSync(dbPath, { force: true });
+  fs.writeFileSync(dbPath, image, { flag: "wx", mode: 0o600 });
 }
