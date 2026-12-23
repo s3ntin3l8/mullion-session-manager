@@ -380,7 +380,8 @@ async function fetchRepoInfoAndRuns(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?branch=${encodeURIComponent(defaultBranch)}&per_page=100`,
       latestRunsByName,
     );
-    return { runs: runs.ok ? runs.data : [], openIssuesAndPrs };
+    // Copied: the stored array is shared with the poller and must not be mutated.
+    return { runs: runs.ok ? runs.data.map((r) => ({ ...r })) : [], openIssuesAndPrs };
   } catch {
     return { runs: [], openIssuesAndPrs };
   }
