@@ -164,58 +164,60 @@ function mockApp(
       // query; a projected `select({...}).where(...).all()` with NO
       // `.orderBy()` in between is EITHER upsertIssueTask's existed-check
       // (`.get()`, a different terminal) or autoClaimReadyTasks's capacity
-      // pre-count (`.all()`) — `inFlightRows`; a projected
-      // `select({...}).where(...).orderBy(...).all()` is autoClaimReadyTasks's
-      // own ready-tasks query — `readyTasks`, the only one of the three that
-      // ever chains `.orderBy()`. Every readyTasks row gets #667's new
+      // pre-count (`.all()`) — `inFlightRows`. autoClaimReadyTasks's own
+      // ready-tasks query is the same shape but projects `boardOrder` —
+      // `readyTasks` (claimOrder sorts them, not SQL). Every readyTasks row gets #667's new
       // columns defaulted to `issueNumber: null` (dependencyGate's "local
       // task, always clear" case) so a pre-#667 test's `{id}`-only row keeps
       // claiming exactly as before.
       //
       // Display-refresh pass — resolveStaleTaskBlockers' own query is a
-      // SECOND `select({...}).where(...).orderBy(...).all()` chain, told
-      // apart from autoClaimReadyTasks' by projection shape: its projection
-      // includes `blockedBy` (readyTasks), this one doesn't (blockerCandidates).
+      // `select({...}).where(...).orderBy(...).all()` chain
+      // (blockerCandidates).
       //
-      // #701 — fillParentIssueTitles' own query is a THIRD such chain,
+      // #701 — fillParentIssueTitles' own query is a second such chain,
       // told apart from blockerCandidates' by projection shape too: its
       // projection includes `parentIssueNumber`, blockerCandidates' doesn't.
       select: (projection?: Record<string, unknown>) => {
-        const isReadyTasksQuery = projection !== undefined && "blockedBy" in projection;
+        const isReadyTasksQuery = projection !== undefined && "boardOrder" in projection;
         const isParentTitleQuery = projection !== undefined && "parentIssueNumber" in projection;
         return {
           from: () => ({
             all: () => rows,
             orderBy: () => ({ all: () => rows }),
             where: (cond?: unknown) => ({
-              all: () => (projection === undefined ? trackedNonTerminal : inFlightRows),
+              all: () => {
+                if (projection === undefined) return trackedNonTerminal;
+                if (!isReadyTasksQuery) return inFlightRows;
+                lastReadyTasksWhere = cond;
+                return readyTasks.map((t) => ({
+                  projectId: 1,
+                  issueNumber: null,
+                  dependencyCount: null,
+                  blockedBy: null,
+                  blockedByCheckedAt: null,
+                  rateLimitUntil: null,
+                  boardOrder: 0,
+                  body: null,
+                  htmlUrl: null,
+                  ...t,
+                }));
+              },
               orderBy: () => ({
-                all: () => {
-                  if (isReadyTasksQuery) lastReadyTasksWhere = cond;
-                  return isReadyTasksQuery
-                    ? readyTasks.map((t) => ({
+                all: () =>
+                  isParentTitleQuery
+                    ? parentTitleCandidates.map((t) => ({
+                        projectId: 1,
+                        parentIssueNumber: null,
+                        parentIssueRepo: null,
+                        ...t,
+                      }))
+                    : blockerCandidates.map((t) => ({
                         projectId: 1,
                         issueNumber: null,
                         dependencyCount: null,
-                        blockedBy: null,
-                        blockedByCheckedAt: null,
-                        rateLimitUntil: null,
                         ...t,
-                      }))
-                    : isParentTitleQuery
-                      ? parentTitleCandidates.map((t) => ({
-                          projectId: 1,
-                          parentIssueNumber: null,
-                          parentIssueRepo: null,
-                          ...t,
-                        }))
-                      : blockerCandidates.map((t) => ({
-                          projectId: 1,
-                          issueNumber: null,
-                          dependencyCount: null,
-                          ...t,
-                        }));
-                },
+                      })),
               }),
               // upsertIssueTask's existed-check — this mock always answers
               // "doesn't exist yet" (undefined), so every ingest in these

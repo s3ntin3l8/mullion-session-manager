@@ -278,6 +278,21 @@ waiting for a free concurrency slot. It never holds a session; see the
   on the next poll, like a board drag. That's a third control next to
   `Manual: true` and the board. Details:
   [`tasks-internals.md`](tasks-internals.md#github-issue-status).
+- **Ready tasks are claimed, and queued ones dispatched, in this order**
+  (`task-claim-order.ts`), not simply in board order:
+  1. the issue body's `Priority:` directive: `high`, then `normal` (also what a
+     body without the line means), then `low`;
+  2. board order, so dragging a card still decides within a priority band;
+  3. how many other open tasks (not `done`, `failed` or archived) are
+     `blocked_by` this task's issue, most first. It counts the blockers as last
+     read from GitHub;
+  4. oldest task id first.
+
+  `Priority:` is matched like the other directives: key and value
+  case-insensitive, alone on its line, ignored inside a fenced code block,
+  first match wins. Any other value is logged and counts as `normal`. The
+  board's display order does not change.
+
 - **`claimed` is the queue, not a reconciler-observed transient state**
   (task-claim queueing, rate-limit-storm fix — see the Safety envelope
   below for the full design). A manual claim or an auto-claim candidate
@@ -1312,7 +1327,7 @@ Host: 3f2a9c1e-…
   _is_ read as the directive; the refusal names the line it came from,
   and a line behind a `- ` bullet or `> ` quote prefix is not matched). Lines
   inside a fenced code block (``` or ~~~) are ignored by every directive
-  (`Host:`, `Platform:`, `Capability:`, `Agent:`, `Model:`, `Manual:`, ...), so a quoted
+  (`Host:`, `Platform:`, `Capability:`, `Agent:`, `Model:`, `Manual:`, `Priority:`, ...), so a quoted
   snippet or HTTP example is safe; an unterminated fence ignores the rest of
   the body. A value no host reports (`mac` instead of
   `darwin`) matches nothing and is refused naming it.

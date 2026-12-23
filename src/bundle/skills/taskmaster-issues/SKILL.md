@@ -1,6 +1,6 @@
 ---
 name: taskmaster-issues
-description: "Read this before filing ANY GitHub issue from a Mullion-hosted session — a deferred follow-up, a bug you found, a spike, or a Task Master task. Covers the Conventional Commits title and the repo's scope vocabulary, attaching the issue to an existing epic as a sub-issue, and sequencing with blocked_by; and, where Task Master is enabled, the mullion-task label, the nine body directives and their exact matching rules, what the worker agent actually receives, and how to size and spec a body a worker can finish in one worktree."
+description: "Read this before filing ANY GitHub issue from a Mullion-hosted session — a deferred follow-up, a bug you found, a spike, or a Task Master task. Covers the Conventional Commits title and the repo's scope vocabulary, attaching the issue to an existing epic as a sub-issue, and sequencing with blocked_by; and, where Task Master is enabled, the mullion-task label, the ten body directives and their exact matching rules, what the worker agent actually receives, and how to size and spec a body a worker can finish in one worktree."
 ---
 
 # Filing an issue from a Mullion session
@@ -256,7 +256,7 @@ and implements on its own.
 
 ## Body directives
 
-Nine directives, each matched **case-insensitively on its own line** — a
+Ten directives, each matched **case-insensitively on its own line** — a
 directive that merely appears in prose (e.g. "remember to set `Agent:
 claude`") is deliberately not picked up, only a line matching exactly
 (whitespace aside):
@@ -272,8 +272,9 @@ claude`") is deliberately not picked up, only a line matching exactly
 | `Platform: <os>`              | The task must run on a host of that platform (`darwin`, `linux`, `win32`).                                                                                                                                                                                                         |
 | `Host: <host id>`             | The task must run on exactly that host. With `Platform:`, both must hold.                                                                                                                                                                                                          |
 | `Capability: <name>[,<name>]` | The host must report these capabilities (`xcode`, `android-emulator`), on top of the project's own requirement. A host that hasn't reported yet isn't excluded; an unknown name is refused.                                                                                        |
+| `Priority: <level>`           | `high`, `normal` (the default) or `low`: claimed before, or after, the other ready tasks. Any other value counts as `normal`. Value is case-insensitive.                                                                                                                           |
 
-Matching rules, all nine:
+Matching rules, all ten:
 
 - **The key is always case-insensitive. For `Agent:`/`ReviewAgent:`/the
   `Model:` family, the value is not.** `Agent: Claude` matches the line,

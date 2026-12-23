@@ -468,6 +468,29 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     expect(order.indexOf(first)).toBeLessThan(order.indexOf(second));
   });
 
+  it("claims the task that unblocks another one first, at equal boardOrder", async () => {
+    const projectId = await createProject();
+    const issue = (n: number) => ({
+      issueNumber: n,
+      htmlUrl: `https://github.com/test-owner/test-repo/issues/${n}`,
+    });
+    const first = insertTask(projectId, { ...issue(30), dependencyCount: 0 });
+    const second = insertTask(projectId, { ...issue(31), dependencyCount: 0 });
+    insertTask(projectId, {
+      ...issue(32),
+      status: "backlog",
+      dependencyCount: 1,
+      blockedBy: JSON.stringify([
+        { owner: "test-owner", repo: "test-repo", number: 31, title: "b", htmlUrl: null },
+      ]),
+      blockedByCheckedAt: new Date(),
+    });
+
+    await runOneSweep();
+
+    expect(mockEnqueueTask.mock.calls.map((call) => call[1])).toEqual([second, first]);
+  });
+
   it("caps dependency checks per sweep and warns when candidates exceed it", async () => {
     const projectId = await createProject();
     // A clean (non-shortfall) resolution — dependencyCount:1 matched by

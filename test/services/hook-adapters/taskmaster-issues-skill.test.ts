@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Drift guard for src/bundle/skills/taskmaster-issues/ — the skill tells
-// authors exactly what nine directives do and how they're matched. Rather
+// authors exactly what ten directives do and how they're matched. Rather
 // than re-declaring the parsers' regexes here (a copy drifts right along
 // with the source and detects nothing), this feeds the skill's own worked
 // example through the REAL production resolvers, so a future change to
@@ -112,6 +112,7 @@ const DIRECTIVE_PATTERNS = [
   { name: "Platform:", re: /^\s*Platform:\s*(\S+)\s*$/im },
   { name: "Host:", re: /^\s*Host:\s*(\S+)\s*$/im },
   { name: "Capability:", re: /^\s*Capability:\s*(\S+)\s*$/im },
+  { name: "Priority:", re: /^\s*Priority:\s*(\S+)\s*$/im },
 ];
 
 function countDirectiveLines(text: string, re: RegExp): number {
@@ -121,7 +122,7 @@ function countDirectiveLines(text: string, re: RegExp): number {
 
 describe("taskmaster-issues skill — SKILL.md's own prose never doubles as a directive", () => {
   // Mirrors task-prompt.test.ts's "directive-line collisions" guard on the
-  // preamble text, extended to all nine directives this skill documents.
+  // preamble text, extended to all ten directives this skill documents.
   // Not a live hazard (nothing parses SKILL.md), but a skill that
   // illustrates a directive on its own line would be teaching the wrong
   // lesson about what "on its own line" means.
@@ -195,6 +196,7 @@ describe("taskmaster-issues skill — worked-example.md carries exactly its two 
     "Platform:": 0,
     "Host:": 0,
     "Capability:": 0,
+    "Priority:": 0,
   };
 
   for (const { name, re } of DIRECTIVE_PATTERNS) {
