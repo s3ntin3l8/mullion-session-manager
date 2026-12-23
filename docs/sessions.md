@@ -233,9 +233,10 @@ lower of the two quotas. Sessions a human starts are unchanged.
   setting. Only a systemd host has these limits; an agent host on a build that
   predates them still starts the child, without them.
 - Relaunching a child from its row (a re-attach that finds its process gone,
-  promote, restore) keeps the limits. A child whose parent was killed with
+  promote, restore) keeps the limits, and so does a handoff or side session
+  started from it. A child whose parent was killed with
   "detach" no longer has a parent, so a later relaunch is unconstrained.
-- A restore or promote replacement has no parent of its own, so it is
+- A restore, promote or handoff session has no parent of its own, so it is
   unconstrained if it is relaunched again later.
 - Scopes that are already running are not changed.
 
