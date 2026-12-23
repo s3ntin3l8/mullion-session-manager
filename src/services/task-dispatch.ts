@@ -26,6 +26,7 @@ import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
+import { refreshReviewCapHolds } from "./task-review-cap.js";
 
 // Same backoff shape as task-reconciler.ts's retryStrandedDraftPRs /
 // draftPrRetryBackoff — process-local, not a DB column (a restart resetting
@@ -87,6 +88,12 @@ export function clearDispatchBackoff(taskId: number): void {
  * cases/files that re-import this module. */
 export function resetDispatchBackoffForTests(): void {
   dispatchBackoffState.clear();
+}
+
+/** Issue #4239 — starts the next tasks once the review limit no longer holds
+ * them. Cheap when nothing is held. */
+export async function dispatchReviewCapHeld(app: FastifyInstance): Promise<void> {
+  if (refreshReviewCapHolds(app)) await dispatchQueuedTasks(app);
 }
 
 // Coalescing reentrancy guard: `dispatchQueuedTasks` can be triggered many
@@ -231,6 +238,12 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       // host never blocks a later task that fits another host. It is a
       // capacity wait — no backoff and no give-up clock (the hold cleared
       // `dispatchFailingSince`), and it applies to a queued retry too.
+      continue;
+    }
+    if (outcome.reason === "review-cap") {
+      // Issue #4239 — enough tasks are in review. `continue`, never `return`:
+      // a queued retry further down finishes existing work and must still
+      // start. A capacity wait: no backoff, no give-up clock.
       continue;
     }
     if (outcome.reason === "codex-trust-held") {
@@ -484,7 +497,8 @@ function scheduleDispatchSweep(app: FastifyInstance): void {
 }
 
 registerTaskTransitionListener((app, { from, to }) => {
-  if (to !== "claimed" && from !== "in_progress") return;
+  // Leaving `reviewing` can lift the review limit (task-review-cap.ts).
+  if (to !== "claimed" && from !== "in_progress" && from !== "reviewing") return;
   // Deferred via setImmediate, not called inline — recordTaskTransition
   // runs synchronously inside enqueueTask/dispatchClaimedTask's own
   // transactions (better-sqlite3), and dispatchQueuedTasks's own DB reads

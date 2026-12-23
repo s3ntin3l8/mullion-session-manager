@@ -363,3 +363,12 @@ export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider res
 // code must not mistake for its own (task-claim-dispatch.ts's blockedHold).
 // The board keeps such a task's queue number. One string, both sides.
 export const WORKER_SLOT_WAIT_PREFIX = "Waiting for a free worker slot on ";
+
+// ---------------------------------------------------------------------------
+// task-review-cap.ts — REVIEW_CAP_WAIT_PREFIX (#4239)
+// ---------------------------------------------------------------------------
+//
+// The failureReason of a task held by `taskMaster.maxInReview`, followed by
+// "<n> of <limit>)". A capacity wait like the one above, and it shares the
+// blocked hold's "Waiting for " prefix in the same way.
+export const REVIEW_CAP_WAIT_PREFIX = "Waiting for reviews to finish (";

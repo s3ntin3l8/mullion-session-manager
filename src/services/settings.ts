@@ -339,6 +339,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // The review loop now ends on an approval, not on exhausting a budget, so
     // the cap is only a backstop against a loop that never converges.
     maxAutoReturnRounds: 10,
+    maxInReview: 0,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
   },
@@ -823,6 +824,14 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 100,
         fallback: DEFAULT_SETTINGS.taskMaster.maxAutoReturnRounds,
       }),
+      // Whole tasks only; 0 = no limit.
+      maxInReview: Number.isInteger(settings.taskMaster.maxInReview)
+        ? safeNumber(settings.taskMaster.maxInReview, {
+            min: 0,
+            max: 100,
+            fallback: DEFAULT_SETTINGS.taskMaster.maxInReview,
+          })
+        : DEFAULT_SETTINGS.taskMaster.maxInReview,
     },
     reviewRelay: {
       provider: settings.reviewRelay.provider === "hermes" ? "hermes" : "none",

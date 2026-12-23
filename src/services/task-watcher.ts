@@ -1,5 +1,17 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+  like,
+} from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { resolveGitHubToken, resolveOwnBotLogin } from "./github-integration.js";
 import { pickRepoOwners, repoKey, resolveRepoKeys, type ResolvedRepo } from "./repo-key.js";
@@ -38,6 +50,8 @@ import {
 } from "./task-dependencies.js";
 import { nextBoardOrder } from "./task-store.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
+import { reviewCapReached } from "./task-review-cap.js";
+import { REVIEW_CAP_WAIT_PREFIX } from "../shared/constants.js";
 
 // Read-back (6.4/#217) — how many previously-tracked-but-now-missing
 // issues get an individual GET check per project per sweep. Bounded so a
@@ -734,7 +748,15 @@ export function countOccupiedSlots(app: FastifyInstance): number {
     .where(
       or(
         eq(tasks.status, "in_progress"),
-        and(eq(tasks.status, "claimed"), eq(tasks.dispatchHeld, false)),
+        and(
+          eq(tasks.status, "claimed"),
+          // #4239 — a review-limit hold is global, not one host being away, so
+          // it does use up the pacing budget.
+          or(
+            eq(tasks.dispatchHeld, false),
+            like(tasks.failureReason, `${REVIEW_CAP_WAIT_PREFIX}%`),
+          ),
+        ),
       ),
     )
     .all().length;
@@ -1121,10 +1143,15 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         boardOrder: tasks.boardOrder,
         body: tasks.body,
         htmlUrl: tasks.htmlUrl,
+        resumeQueued: tasks.resumeQueued,
       })
       .from(tasks)
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
       .all();
+
+    // #4239 — at the review limit nothing new is claimed; a park's resume
+    // (`resumeQueued`) finishes existing work and still goes through.
+    const reviewFull = reviewCapReached(app) !== null;
 
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
@@ -1139,6 +1166,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       const resumesPark =
         row.failureReason === RATE_LIMIT_PARK_REASON && row.rateLimitUntil != null;
       if (paused && !resumesPark) continue;
+      if (reviewFull && !row.resumeQueued) continue;
 
       let gateRow: DependencyGateRow = row;
       let gate = dependencyGate(gateRow);

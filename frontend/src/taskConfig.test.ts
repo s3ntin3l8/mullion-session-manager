@@ -27,6 +27,7 @@ describe("resolveTaskMaster", () => {
       reviewProviderAutoRetry: false,
       workerStartTimeoutMinutes: 10,
       maxAutoReturnRounds: 10,
+      maxInReview: 0,
     });
   });
 

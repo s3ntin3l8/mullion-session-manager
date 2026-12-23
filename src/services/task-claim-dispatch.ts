@@ -73,6 +73,8 @@ import {
   WORKER_SLOT_WAIT_PREFIX,
   workerSlotWaitDetail,
 } from "./task-worker-slots.js";
+import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
+import { REVIEW_CAP_WAIT_PREFIX } from "../shared/constants.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -155,11 +157,12 @@ async function blockedHold(
     return { ok: false, reason: "blocked-held", detail };
   }
   // Gate is clear: drop a hold text left by an earlier sweep.
-  // (Worker-slot and quota waits also start "Waiting for ", but they are not
-  // this gate's to drop — task-worker-slots.ts and task-runway-hold.ts own them.)
+  // (Worker-slot, review-limit and quota waits also start "Waiting for ", but
+  // they are not this gate's to drop — task-worker-slots.ts,
+  // task-review-cap.ts and task-runway-hold.ts own them.)
   if (
     task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !task.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX) &&
+    !isCapacityWait(task.failureReason) &&
     !isQuotaHoldDetail(task.failureReason)
   ) {
     app.db
@@ -175,6 +178,15 @@ async function blockedHold(
     });
   }
   return null;
+}
+
+/** A wait the reservation itself resolves or re-writes: a full host, or the
+ * review limit. */
+function isCapacityWait(reason: string | null | undefined): boolean {
+  return (
+    !!reason &&
+    (reason.startsWith(WORKER_SLOT_WAIT_PREFIX) || reason.startsWith(REVIEW_CAP_WAIT_PREFIX))
+  );
 }
 
 /** A host's display name for a card, its id when none is known. */
@@ -468,8 +480,8 @@ export async function dispatchClaimedTask(
   if (task.failureReason === CODEX_TRUST_HOLD_DETAIL || isQuotaHoldDetail(task.failureReason)) {
     // codexTrustHold / runwayQuotaHold already cleared the hold columns and broadcast the event.
     failingSince = null;
-  } else if (task.dispatchHeld && !task.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)) {
-    // (A worker-slot wait is left for the reservation below: it either
+  } else if (task.dispatchHeld && !isCapacityWait(task.failureReason)) {
+    // (A capacity wait is left for the reservation below: it either
     // resolves it or re-holds it with the same text, writing nothing.)
     const cleared = app.db
       .update(tasks)
@@ -519,6 +531,10 @@ export async function dispatchClaimedTask(
     if (inFlight.length >= maxConcurrent) {
       return { reserved: false as const, capped: true as const };
     }
+    // Issue #4239 — the review limit, between the global and the host one.
+    // Fresh starts only: dispatchQueuedRetry does not ask.
+    const reviewFull = reviewCapReached(app);
+    if (reviewFull !== null) return { reserved: false as const, reviewFull };
     // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
     // still answers "cap". Counted here, in the transaction that records the
     // slot (`workerHostId`), so two dispatches cannot both see the host free.
@@ -530,8 +546,8 @@ export async function dispatchClaimedTask(
         claimedAt: new Date(),
         startedAt: new Date(),
         workerHostId: placement.hostId,
-        // A worker-slot wait ends with the reservation that resolves it.
-        ...(current.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)
+        // A capacity wait ends with the reservation that resolves it.
+        ...(isCapacityWait(current.failureReason)
           ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
           : {}),
       })
@@ -543,6 +559,12 @@ export async function dispatchClaimedTask(
   if (!reservation.reserved) {
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
+    }
+    if ("reviewFull" in reservation && reservation.reviewFull) {
+      const { inReview, limit } = reservation.reviewFull;
+      const detail = reviewCapDetail(inReview, limit);
+      holdSlotWait(detail);
+      return { ok: false, reason: "review-cap", limit, detail };
     }
     if ("hostFull" in reservation && reservation.hostFull) {
       const { hostId, limit } = reservation.hostFull;

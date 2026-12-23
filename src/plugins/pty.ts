@@ -43,6 +43,7 @@ import { detectCodexRateLimits } from "../services/codex-rate-limit.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
 import { runAsGitHubCaller } from "../services/github-request-stats.js";
+import { dispatchReviewCapHeld } from "../services/task-dispatch.js";
 
 const DEFAULT_RECONCILE_INTERVAL_MS = DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds * 1000;
 const MIN_RECONCILE_INTERVAL_MS = 1000;
@@ -983,6 +984,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       if (!taskReconcileRunning) {
         taskReconcileRunning = true;
         reconcileTasks(app)
+          // #4239 — the pass may have moved a task out of review or onto a human.
+          .then(() => runAsGitHubCaller("task-reconciler", () => dispatchReviewCapHeld(app)))
           .catch((err) => {
             app.log.error({ err }, "task reconciliation failed");
           })
