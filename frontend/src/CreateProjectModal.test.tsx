@@ -278,9 +278,9 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     expect(screen.getByRole("group", { name: "Paths on other hosts" })).toHaveTextContent(
       "Absolute path of this project's checkout on each host. If a path is empty, Mullion clones " +
         "a Git project there the first time it is needed, when the host has projects roots. " +
-        "A project that is not a Git repository only runs on hosts with a path. Moving a session " +
-        "to another host needs a path there already. To keep a project off a host, use Placement " +
-        "flags.",
+        "A project that is not a Git repository only runs on hosts with a path. Continuing a " +
+        "session on another host (Continue in…) needs a path there already. To keep a project off " +
+        "a host, use Placement flags.",
     );
     expect(screen.getByRole("textbox", { name: "Path on macbook" })).toHaveAttribute(
       "placeholder",

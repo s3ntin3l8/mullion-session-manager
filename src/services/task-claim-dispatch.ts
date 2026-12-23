@@ -399,8 +399,9 @@ export async function dispatchClaimedTask(
       return refuseClaim(
         `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
           "but no eligible host matches: a host " +
-          "has to be online, not parked, report its capacity, and have a path for this project " +
-          `(Edit project → Also lives on), and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
+          "has to be online, not parked, report its capacity, have a path for this project " +
+          "(Edit project → Also lives on) or a projects root it can clone a Git project into, " +
+          `and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
           "Fix that, then move the task back to ready.",
         null,
         // The failure came before any worktree was cut, so the branch and
@@ -432,7 +433,7 @@ export async function dispatchClaimedTask(
         );
       }
       return refuseClaim(
-        `${auto.refusal.detail}. Change the flags (Edit project → Placement), or add a matching host with a path for this project, then move the task back to ready.`,
+        `${auto.refusal.detail}. Change the flags (Edit project → Placement), or add a matching host with a path for this project (or, for a Git project, a projects root to clone it into), then move the task back to ready.`,
         null,
         { placementRequirement: requirementJson, worktreePath: null, branchName: null },
       );
