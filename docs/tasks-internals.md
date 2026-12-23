@@ -868,11 +868,11 @@ reviewing` transition itself — `task-reconciler.ts`'s
   was unfinished, and the review dispatches at once. A thrown lookup and an
   uncomputed mergeability still wait, as above. CI still gates the merge: the
   auto-approve gate holds until it is green, and the red-CI return takes a
-  head that fails. A review still in flight is then discarded: a
-  session reviewer is terminated before the worker is re-seeded (they would
-  share the worktree; a failed terminate abandons the return for a later tick),
-  and a Hermes run is stopped once the round has started. One that already
-  approved is carried.
+  head that fails. Any auto-return that finds the review still in
+  flight (red CI, a PR comment) discards it: a session reviewer is terminated
+  before the worker is re-seeded (they would share the worktree; a failed
+  terminate abandons the return for a later tick), and a Hermes run is stopped
+  once the round has started. A red-CI return carries an earlier approval.
 
   **A conflicting PR is not reviewed (#3339).** The same lookup reads the PR's
   `mergeableState`. GitHub runs no `pull_request` workflows on a PR it cannot

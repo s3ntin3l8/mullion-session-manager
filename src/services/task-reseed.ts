@@ -188,6 +188,9 @@ export async function promptLiveTaskWorker(
  * CLI's current, possibly-mid-tool-call UI state (`promptLiveTaskWorker`
  * only does so after reading its derived status).
  *
+ * `opts.endReviewSessionId` — a reviewer still running in this worktree. It is
+ * terminated before the worker is touched; if that fails, nothing is re-seeded.
+ *
  * Returns whether it actually re-seeded (assigned a new `sessionId`) —
  * `false` covers every early-return below (no-op, terminate failure, spawn
  * failure, lost CAS race). Callers that spend a limited resource on the

@@ -281,9 +281,11 @@ export async function autoReturnTask(
     via: AUTO_RETURN_VIA[opts.reason],
   });
 
-  // #4161 — with reviews running beside CI, a red check can return the worker
-  // while the review is still going. Its result would never be ingested.
-  const reviewInFlight = opts.reason === "ci" && !hasIngestedCurrentReview(task);
+  // #4161 — a red check or a new PR comment can return the worker while the
+  // review is still going. Its result would never be ingested. Read afresh:
+  // the ingest path's `task` predates its own ingest marker.
+  const current = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
+  const reviewInFlight = !hasIngestedCurrentReview(current);
 
   // force: true — nobody is watching an automated auto-return round the way
   // a human reviewing a reject is; see reseedTaskIfSessionExited's own doc
@@ -294,11 +296,11 @@ export async function autoReturnTask(
     project,
     opts.seedPrompt,
     `task auto-return (${opts.reason})`,
-    { force: true, endReviewSessionId: reviewInFlight ? task.reviewSessionId : null },
+    { force: true, endReviewSessionId: reviewInFlight ? current.reviewSessionId : null },
   );
   // An external run holds no worktree, so it is stopped only once the round
   // has really started: a rolled-back return keeps waiting on it.
-  if (reseeded && reviewInFlight) stopHermesRunQuietly(app, task.reviewRunId);
+  if (reseeded && reviewInFlight) stopHermesRunQuietly(app, current.reviewRunId);
   if (!reseeded) {
     const rolledBack = app.db
       .update(tasks)

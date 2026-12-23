@@ -360,11 +360,14 @@ describe("reconcileTasks — auto-approve sweep", () => {
     );
 
     it.each([
-      { reseeded: true, stops: 1 },
-      { reseeded: false, stops: 0 },
-    ])(
-      "stops an in-flight Hermes run only once the red-CI round starts (re-seeded $reseeded)",
-      async ({ reseeded, stops }) => {
+      { reason: "ci", reseeded: true, ingested: false, stops: 1 },
+      { reason: "ci", reseeded: false, ingested: false, stops: 0 },
+      { reason: "pr-comment", reseeded: true, ingested: false, stops: 1 },
+      // The ingest path's row is older than the marker it just wrote.
+      { reason: "review", reseeded: true, ingested: true, stops: 0 },
+    ] as const)(
+      "stops only a still-running Hermes run, once the $reason round starts (re-seeded $reseeded)",
+      async ({ reason, reseeded, ingested, stops }) => {
         const app = await openApp();
         const { taskId } = await returnableCandidate(app);
         await setTask(app, taskId, {
@@ -380,8 +383,9 @@ describe("reconcileTasks — auto-approve sweep", () => {
           .where(eq(projects.id, task.projectId))
           .get()!;
         reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(reseeded);
+        if (ingested) await setTask(app, taskId, { reviewRunIngestedId: "run-1" });
 
-        await autoReturnTask(app, task, project, { reason: "ci", seedPrompt: "fix CI" });
+        await autoReturnTask(app, task, project, { reason, seedPrompt: "go again" });
 
         expect(mockStopHermesRun).toHaveBeenCalledTimes(stops);
       },
