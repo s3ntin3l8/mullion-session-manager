@@ -71,5 +71,17 @@ EnvironmentFile=/home/CHANGEME/opt/mullion/.env
 Restart=on-failure
 RestartSec=2
 
+# Resource priority: the server must stay responsive while the sessions it
+# hosts run flat out. The weights only matter under contention (default is 100,
+# the same as each session scope in this user's app.slice) and are harmless
+# where the cpu/io controller is not delegated to the user manager (systemd
+# ignores them there). MemoryMax bounds a runaway server. Sessions run in their
+# own crs-session-* scopes, outside this cgroup, so an OOM kill of the server
+# does not touch them; Restart=on-failure brings the server back.
+# Override with a drop-in, see deploy/README.md.
+CPUWeight=1000
+IOWeight=1000
+MemoryMax=8G
+
 [Install]
 WantedBy=default.target

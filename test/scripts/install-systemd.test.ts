@@ -49,6 +49,11 @@ describeOnLinux("deploy/install.sh", () => {
         new RegExp(`^EnvironmentFile=${escapeRegExp(path.join(homeReal, ".env"))}$`, "m"),
       );
 
+      // The resource-priority settings reach the installed unit unchanged.
+      for (const setting of ["CPUWeight=1000", "IOWeight=1000", "MemoryMax=8G"]) {
+        expect(nonCommentLines).toContain(setting);
+      }
+
       expect(fs.readlinkSync(path.join(mullionHome, "current"))).toBe(
         path.join(homeReal, "releases", "9.9.9"),
       );
@@ -83,6 +88,9 @@ describeOnLinux("deploy/install.sh", () => {
       const nonCommentLines = unit.split("\n").filter((line) => !line.trimStart().startsWith("#"));
       for (const line of nonCommentLines) {
         expect(line).not.toContain("CHANGEME");
+      }
+      for (const setting of ["CPUWeight=1000", "IOWeight=1000", "MemoryMax=8G"]) {
+        expect(nonCommentLines).toContain(setting);
       }
     });
   });
