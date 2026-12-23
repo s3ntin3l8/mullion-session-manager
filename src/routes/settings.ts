@@ -6,6 +6,7 @@ import type { HostAddresses } from "../shared/api-types/settings.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
+import { dispatchReviewCapHeld } from "../services/task-dispatch.js";
 
 // The whole preferences blob is one JSON body — additionalProperties: true
 // (rather than a strict per-field schema) because `mergeSettings` already
@@ -100,6 +101,10 @@ export async function settingsRoute(app: FastifyInstance) {
       // routes/bundle-sync.ts's POST /remove (issue #945), which flips
       // sessions.injectMullionBundle off through this exact same path.
       applySettingsPatch(app, request.body);
+      // #4239 — a raised or removed review limit starts the held tasks now.
+      void dispatchReviewCapHeld(app).catch((err: unknown) => {
+        app.log.error({ err }, "dispatch after a settings change failed");
+      });
 
       // Explicit content-type: this is a JSON API response, not an HTML
       // page — settings values (e.g. a stored session-name pattern) must

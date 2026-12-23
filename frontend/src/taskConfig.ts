@@ -42,5 +42,6 @@ export function resolveTaskMaster(
     reviewDuringCi: taskMaster.reviewDuringCi,
     reviewProviderAutoRetry: taskMaster.reviewProviderAutoRetry,
     maxAutoReturnRounds: taskMaster.maxAutoReturnRounds,
+    maxInReview: taskMaster.maxInReview,
   };
 }

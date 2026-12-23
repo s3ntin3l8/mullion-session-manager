@@ -334,6 +334,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     reviewDuringCi: true,
     reviewProviderAutoRetry: false,
     maxAutoReturnRounds: 10,
+    maxInReview: 0,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
   },

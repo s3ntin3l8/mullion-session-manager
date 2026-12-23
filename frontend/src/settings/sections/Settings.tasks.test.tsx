@@ -314,6 +314,33 @@ describe("Settings -> Task Master", () => {
     );
   });
 
+  it("shows Max tasks in review as no limit by default, and PATCHes a clamped limit", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const label = await screen.findByText("Max tasks in review");
+    const row = label.closest(".settings-row") as HTMLElement;
+    const input = row.querySelector("input[type=number]") as HTMLInputElement;
+    expect(input).toHaveValue(0);
+    expect(row).toHaveTextContent("no limit");
+    expect(row).toHaveTextContent("Fix rounds and retries are never held.");
+
+    await user.clear(input);
+    await user.type(input, "250");
+    await user.tab();
+
+    expect(useDashboardStore.getState().settings.taskMaster.maxInReview).toBe(100);
+    expect(row).not.toHaveTextContent("no limit");
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ taskMaster: { maxInReview: 100 } }),
+      }),
+    );
+  });
+
   it("does not persist a cleared budget field's transient 0 until the field is committed (blur/Enter)", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

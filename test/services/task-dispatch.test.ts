@@ -47,10 +47,17 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
-const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
-  await import("../../src/services/task-dispatch.js");
+const {
+  dispatchQueuedTasks,
+  dispatchReviewCapHeld,
+  resetDispatchBackoffForTests,
+  resetDispatchStateForTests,
+} = await import("../../src/services/task-dispatch.js");
+const { applySettingsPatch } = await import("../../src/services/settings.js");
+const { recordTaskTransition } = await import("../../src/services/task-state.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
+const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-dispatch-test-${process.pid}.db`);
 
@@ -345,6 +352,165 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
   });
 
   // Issue #2364 — a claimed task with an open GitHub blocker waits.
+  describe("the review limit (#4239)", () => {
+    async function setup(maxInReview: number, inReview: number) {
+      process.env.MULLION_TASK_MAX_CONCURRENT = "5";
+      const app = await buildApp();
+      const cwd = createGitRepo();
+      const projectId = await createProject(app, cwd);
+      app.db.update(projects).set({ defaultReviewAgent: "claude" }).run();
+      applySettingsPatch(app, { taskMaster: { maxInReview } });
+      const reviewing = Array.from({ length: inReview }, (_, i) => {
+        const [row] = app.db
+          .insert(tasks)
+          .values({
+            projectId,
+            issueNumber: 500 + i,
+            title: "r",
+            status: "reviewing",
+            worktreePath: "/tmp/review-wt",
+            prNumber: 1,
+          })
+          .returning()
+          .all();
+        return row;
+      });
+      const queue = (issueNumber: number, boardOrder = 0) => {
+        const [row] = app.db
+          .insert(tasks)
+          .values({
+            projectId,
+            issueNumber,
+            title: "t",
+            status: "claimed",
+            boardOrder,
+            queuedAt: new Date(),
+          })
+          .returning()
+          .all();
+        return row;
+      };
+      const done = async () => {
+        await app.close();
+        fs.rmSync(cwd, { recursive: true, force: true });
+        delete process.env.MULLION_TASK_MAX_CONCURRENT;
+      };
+      return { app, projectId, reviewing, queue, done };
+    }
+
+    it("holds a fresh task at the limit and starts it when a review finishes", async () => {
+      const { app, projectId, reviewing, queue, done } = await setup(1, 1);
+      const task = queue(1);
+
+      await dispatchQueuedTasks(app);
+      expect(getTask(app, task.id)).toMatchObject({
+        status: "claimed",
+        failureReason: "Waiting for reviews to finish (1 of 1)",
+        dispatchHeld: true,
+        dispatchFailingSince: null,
+      });
+
+      app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, reviewing[0].id)).run();
+      recordTaskTransition(app, {
+        taskId: reviewing[0].id,
+        projectId,
+        from: "reviewing",
+        to: "done",
+        via: "test",
+      });
+      await waitFor(() => getTask(app, task.id).sessionId !== null);
+      expect(getTask(app, task.id).failureReason).toBeNull();
+      await done();
+    });
+
+    it("starts the held task when a review moves to waiting for a human", async () => {
+      const { app, reviewing, queue, done } = await setup(1, 1);
+      const task = queue(1);
+      await dispatchQueuedTasks(app);
+      expect(getTask(app, task.id).status).toBe("claimed");
+
+      app.db
+        .update(tasks)
+        .set({ needsHumanReason: "cap" })
+        .where(eq(tasks.id, reviewing[0].id))
+        .run();
+      await dispatchReviewCapHeld(app);
+      expect(getTask(app, task.id).status).toBe("in_progress");
+      await done();
+    });
+
+    it("starts a queued retry behind a held task", async () => {
+      const { app, projectId, queue, done } = await setup(1, 1);
+      const held = queue(1, 0);
+      const retry = insertReadyTask(app, projectId, 2, 1);
+      app.db
+        .update(tasks)
+        .set({ status: "claimed", resumeQueued: true, branchName: "mullion/retry" })
+        .where(eq(tasks.id, retry.id))
+        .run();
+      // A retry that reaches the reservation is not held by the review limit,
+      // whatever it then makes of the missing worktree.
+      await dispatchQueuedTasks(app);
+      expect(getTask(app, held.id).status).toBe("claimed");
+      expect(getTask(app, retry.id).failureReason ?? "").not.toContain("Waiting for reviews");
+      expect(getTask(app, retry.id).status).not.toBe("claimed");
+      await done();
+    });
+
+    it("holds both of two concurrent reservations at the limit", async () => {
+      const { app, queue, done } = await setup(1, 1);
+      const a = queue(1);
+      const b = queue(2, 1);
+      const outcomes = await Promise.all([
+        dispatchClaimedTask(app, a.id),
+        dispatchClaimedTask(app, b.id),
+      ]);
+      expect(outcomes.map((o) => (o.ok ? "ok" : o.reason))).toEqual(["review-cap", "review-cap"]);
+      await done();
+    });
+
+    it("starts as before with no limit", async () => {
+      const { app, queue, done } = await setup(0, 3);
+      const task = queue(1);
+      await dispatchQueuedTasks(app);
+      expect(getTask(app, task.id).status).toBe("in_progress");
+      await done();
+    });
+
+    it("lets auto-claim take nothing while the limit is reached", async () => {
+      process.env.MULLION_TASK_MASTER_ENABLED = "true";
+      const { app, projectId, done } = await setup(1, 1);
+      const ready = insertReadyTask(app, projectId, 1);
+      // A park's resume finishes existing work, so it is still taken.
+      const parked = insertReadyTask(app, projectId, 2, 1);
+      app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.status, "ready")).run();
+      app.db
+        .update(tasks)
+        .set({
+          resumeQueued: true,
+          branchName: "mullion/parked",
+          failureReason: RATE_LIMIT_PARK_REASON,
+          rateLimitUntil: new Date(Date.now() - 1000),
+        })
+        .where(eq(tasks.id, parked.id))
+        .run();
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+      const stop = startTaskWatcher(app);
+      try {
+        await vi.advanceTimersByTimeAsync(app.config.MULLION_TASK_POLL_INTERVAL * 2000 + 10_000);
+        vi.useRealTimers();
+        await waitFor(() => getTask(app, parked.id).status !== "ready");
+      } finally {
+        vi.useRealTimers();
+        stop();
+      }
+      expect(getTask(app, ready.id).status).toBe("ready");
+      await done();
+      delete process.env.MULLION_TASK_MASTER_ENABLED;
+    });
+  });
+
   describe("holding a claimed task until its blockers close (#2364)", () => {
     const blocker = JSON.stringify([
       { owner: "o", repo: "r", number: 2346, title: "dep", htmlUrl: null },

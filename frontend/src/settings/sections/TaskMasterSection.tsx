@@ -37,6 +37,7 @@ export function TaskMasterSection() {
   // fires from `onCommit` (blur/Enter) instead, so a momentarily-cleared
   // field never reaches the debounced patch as a persisted "0".
   const [maxConcurrentDraft, setMaxConcurrentDraft] = useState<number | null>(null);
+  const [inReviewDraft, setInReviewDraft] = useState<number | null>(null);
   const [startDraft, setStartDraft] = useState<number | null>(null);
   const [budgetDraft, setBudgetDraft] = useState<number | null>(null);
   const [throttleDraft, setThrottleDraft] = useState<number | null>(null);
@@ -121,6 +122,25 @@ export function TaskMasterSection() {
             // event, so there's no next keystroke for a snap-to-1 to
             // corrupt the way there would be on every keystroke.
             updateSettings({ taskMaster: { maxConcurrent: clampNumberFieldOnCommit(v, 1, 20) } });
+          }}
+        />
+      </Row>
+      <Row
+        label="Max tasks in review"
+        desc="Queued tasks wait while this many are in review. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
+      >
+        <NumberField
+          value={inReviewDraft ?? resolved.maxInReview}
+          min={0}
+          max={100}
+          width={46}
+          suffix={(inReviewDraft ?? resolved.maxInReview) === 0 ? "no limit" : "tasks"}
+          onChange={setInReviewDraft}
+          onCommit={(v) => {
+            setInReviewDraft(null);
+            updateSettings({
+              taskMaster: { maxInReview: Math.round(clampNumberFieldOnCommit(v, 0, 100)) },
+            });
           }}
         />
       </Row>
