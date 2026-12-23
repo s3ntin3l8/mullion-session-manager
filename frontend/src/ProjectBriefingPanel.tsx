@@ -665,10 +665,10 @@ function SetupRecipeField({ projectId, saved }: { projectId: number; saved: stri
   return (
     <div className="agent-rules-panel-notice project-briefing-setup-recipe">
       <span>
-        Setup recipe — run with <code>sh -c</code> in a new worktree or clone, on its host (e.g.{" "}
-        <code>npm ci &amp;&amp; (cd frontend &amp;&amp; npm ci)</code>). An agent session never
-        waits for it; a Dock dev server or branch preview does, and a failure stops its start. The
-        log stays one click away:
+        Setup recipe — run with <code>sh -c</code> (Git Bash on Windows) in a new worktree or clone,
+        on its host (e.g. <code>npm ci &amp;&amp; (cd frontend &amp;&amp; npm ci)</code>). An agent
+        session never waits for it; a Dock dev server or branch preview does, and a failure stops
+        its start. The log stays one click away:
       </span>
       <textarea
         className="project-setup-recipe-input"

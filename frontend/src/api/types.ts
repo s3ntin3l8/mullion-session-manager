@@ -184,7 +184,7 @@ export interface Project {
   // Per-project git identity override (beats settings.sessions.gitIdentity);
   // null = use the global one. Optional for older servers and fixtures.
   gitIdentity?: { name: string; email: string } | null;
-  // Issue #2245 — shell command (`sh -c`, max 4096 chars) run in a freshly cut
+  // Issue #2245 — shell command (`sh -c`; Git Bash on Windows, max 4096 chars) run in a freshly cut
   // worktree or cloned checkout to install dependencies; null = none. Optional
   // for older servers and fixtures.
   setupRecipe?: string | null;

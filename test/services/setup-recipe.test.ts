@@ -61,9 +61,19 @@ describe("recipeShell and killRecipeTree", () => {
   });
 
   it("kills a child that has no pid directly", () => {
+    const group = vi.spyOn(process, "kill").mockReturnValue(true);
     const kill = vi.fn();
     killRecipeTree({ pid: undefined, kill }, "linux");
     expect(kill).toHaveBeenCalledWith("SIGKILL");
+    expect(group).not.toHaveBeenCalled();
+  });
+
+  it("kills the process group off Windows", () => {
+    const group = vi.spyOn(process, "kill").mockReturnValue(true);
+    const kill = vi.fn();
+    killRecipeTree({ pid: 999999, kill }, "linux");
+    expect(group).toHaveBeenCalledWith(-999999, "SIGKILL");
+    expect(kill).not.toHaveBeenCalled();
   });
 
   it("falls back to a direct kill when taskkill cannot run", async () => {
@@ -89,7 +99,8 @@ describe("execSetupRecipe", () => {
       expect(res).toMatchObject({ outcome: "failed", exitCode: null });
       expect(fs.readFileSync(res.logPath, "utf8")).toContain("could not start the setup shell");
     } finally {
-      process.env.PATH = path_;
+      if (path_ === undefined) delete process.env.PATH;
+      else process.env.PATH = path_;
       vi.unstubAllEnvs();
     }
   });
