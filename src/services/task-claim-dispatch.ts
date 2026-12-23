@@ -90,6 +90,16 @@ function blockedHoldDetail(blockedBy: string | null): string {
   return `${BLOCKED_HOLD_PREFIX}${names.join(", ")} to close`;
 }
 
+/** Is `reason` this gate's own hold text? Capacity and quota waits share the
+ * "Waiting for " prefix and are not it. */
+export function isBlockedHoldDetail(reason: string): boolean {
+  return (
+    reason.startsWith(BLOCKED_HOLD_PREFIX) &&
+    !isCapacityWait(reason) &&
+    !isQuotaHoldDetail(reason)
+  );
+}
+
 /**
  * Issue #2364 — the dependency gate for a task that is already `claimed`.
  * Returns a "blocked-held" outcome while the issue has an open blocker, else
@@ -157,14 +167,10 @@ async function blockedHold(
     return { ok: false, reason: "blocked-held", detail };
   }
   // Gate is clear: drop a hold text left by an earlier sweep.
-  // (Worker-slot, review-limit and quota waits also start "Waiting for ", but
-  // they are not this gate's to drop — task-worker-slots.ts,
-  // task-review-cap.ts and task-runway-hold.ts own them.)
-  if (
-    task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !isCapacityWait(task.failureReason) &&
-    !isQuotaHoldDetail(task.failureReason)
-  ) {
+  // (Capacity and quota waits also start "Waiting for ", but they are not this
+  // gate's to drop — task-worker-slots.ts, task-review-cap.ts and
+  // task-runway-hold.ts own them.)
+  if (task.failureReason && isBlockedHoldDetail(task.failureReason)) {
     app.db
       .update(tasks)
       .set({ failureReason: null })

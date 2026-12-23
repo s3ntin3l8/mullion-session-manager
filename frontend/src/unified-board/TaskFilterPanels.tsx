@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { SearchInput, Segmented } from "../ui/primitives.js";
-import type { EpicOption, FacetsSetting, HostOption } from "./taskFilters.js";
-import { NO_EPIC } from "./taskFilters.js";
+import type { EpicOption, FacetsSetting, HostOption, TitleOption } from "./taskFilters.js";
+import { NO_EPIC, WAIT_KINDS } from "./taskFilters.js";
+import type { TaskWaitKind } from "../../../src/shared/types.js";
 
 // The contents of the board's three menus (#2840): the project picker, the Filter menu
 // and the Display menu. Each is rendered inside a FilterPopover on desktop and inline
@@ -163,6 +164,17 @@ export function FilterMenuPanel({
   hostOpts = [],
   selectedHosts = [],
   onToggleHost,
+  waitCounts,
+  selectedWaitKinds,
+  onToggleWaitKind,
+  typeOpts,
+  selectedTypes,
+  onToggleType,
+  areaOpts,
+  selectedAreas,
+  onToggleArea,
+  unblocking,
+  onUnblocking,
   text,
   onText,
 }: {
@@ -177,6 +189,17 @@ export function FilterMenuPanel({
   hostOpts?: HostOption[];
   selectedHosts?: string[];
   onToggleHost?: (value: string) => void;
+  waitCounts: Record<TaskWaitKind, number>;
+  selectedWaitKinds: TaskWaitKind[];
+  onToggleWaitKind: (value: TaskWaitKind) => void;
+  typeOpts: TitleOption[];
+  selectedTypes: string[];
+  onToggleType: (value: string) => void;
+  areaOpts: TitleOption[];
+  selectedAreas: string[];
+  onToggleArea: (value: string) => void;
+  unblocking: boolean;
+  onUnblocking: (next: boolean) => void;
   text: string;
   onText: (value: string) => void;
 }) {
@@ -189,6 +212,32 @@ export function FilterMenuPanel({
         aria-label="Search tasks"
         value={text}
         onChange={(e) => onText(e.target.value)}
+      />
+      <CheckItem checked={unblocking} onChange={() => onUnblocking(!unblocking)}>
+        Unblocks others
+      </CheckItem>
+      <div className="task-pop-h">Waiting for</div>
+      {WAIT_KINDS.map((k) => (
+        <CheckItem
+          key={k.id}
+          checked={selectedWaitKinds.includes(k.id)}
+          onChange={() => onToggleWaitKind(k.id)}
+          count={waitCounts[k.id]}
+        >
+          {k.label}
+        </CheckItem>
+      ))}
+      <TitleChecklist
+        heading="Type"
+        options={typeOpts}
+        selected={selectedTypes}
+        onToggle={onToggleType}
+      />
+      <TitleChecklist
+        heading="Area"
+        options={areaOpts}
+        selected={selectedAreas}
+        onToggle={onToggleArea}
       />
       <EpicChecklist
         epicOpts={epicOpts}
@@ -214,6 +263,35 @@ export function FilterMenuPanel({
       {onToggleHost && (
         <HostChecklist hostOpts={hostOpts} selected={selectedHosts} onToggle={onToggleHost} />
       )}
+    </>
+  );
+}
+
+function TitleChecklist({
+  heading,
+  options,
+  selected,
+  onToggle,
+}: {
+  heading: string;
+  options: TitleOption[];
+  selected: string[];
+  onToggle: (value: string) => void;
+}) {
+  if (options.length === 0) return null;
+  return (
+    <>
+      <div className="task-pop-h">{heading}</div>
+      {options.map((o) => (
+        <CheckItem
+          key={o.value}
+          checked={selected.includes(o.value)}
+          onChange={() => onToggle(o.value)}
+          count={o.count}
+        >
+          {o.label}
+        </CheckItem>
+      ))}
     </>
   );
 }

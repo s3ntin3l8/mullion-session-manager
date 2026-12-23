@@ -24,6 +24,7 @@ import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { withTaskDerived } from "../services/task-row-derive.js";
+import { withWaitKind } from "../services/task-wait-kind.js";
 import { recordTaskTransition, type TaskStatus } from "../services/task-state.js";
 import { isIssueStillTrackable } from "../services/task-github-sync.js";
 import { dependencyGate, parseBlockedBy } from "../services/task-dependencies.js";
@@ -359,11 +360,13 @@ export async function tasksRoute(app: FastifyInstance) {
       const taskMaster = resolveTaskMasterConfig(app);
       const taskMasterEnabled = taskMaster.enabled;
       return rows.map((row) =>
-        withBlockedState(
-          withApprovalState(
-            app,
-            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-            taskMasterEnabled,
+        withWaitKind(
+          withBlockedState(
+            withApprovalState(
+              app,
+              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+              taskMasterEnabled,
+            ),
           ),
         ),
       );
@@ -379,11 +382,13 @@ export async function tasksRoute(app: FastifyInstance) {
     const row = getTaskRowById(app, taskId);
     const taskMaster = resolveTaskMasterConfig(app);
     return row
-      ? withBlockedState(
-          withApprovalState(
-            app,
-            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-            taskMaster.enabled,
+      ? withWaitKind(
+          withBlockedState(
+            withApprovalState(
+              app,
+              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+              taskMaster.enabled,
+            ),
           ),
         )
       : null;

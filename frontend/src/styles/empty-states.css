@@ -3303,8 +3303,9 @@ button.github-panel-row.gh-issue-row {
   color: var(--warning, #d9a400);
 }
 
-/* A queued task's place in line (#4148). */
-.task-card-queue {
+/* A queued task's place in line (#4148), and how many tasks it blocks (#4224). */
+.task-card-queue,
+.task-card-unblocks {
   font-size: 0.625rem;
   padding: 1px 6px;
   border-radius: 8px;

@@ -586,16 +586,35 @@ The strip is on every layout, phone included.
   while there is none. On phone, which has no visible sidebar, it reads "Follow
   the active project" (`#2864`) and follows the project of the focused panel, the
   same one the shell resolves for the right sidebar on every layout, and is absent
-  until a panel has had focus; **quick views** — All, Needs me, Running, Blocked,
-  Not blocked, Awaiting merge — each with a count taken over every other filter; a **Filter** menu
-  (epic, agent, and a text search over title, issue number and PR number) whose
+  until a panel has had focus; **quick views** — All, Needs me, Can start now,
+  Running, Blocked, Not blocked, Awaiting merge — each with a count taken over every
+  other filter; a **Filter** menu (`#4224`: "Unblocks others", "Waiting for",
+  Type and Area, then epic, agent, host, and a text search over title, issue
+  number and PR number; see below) whose
   active choices show as removable tokens under the row; and a **Display** menu
   (Hide Done & Failed, Show archived, the facets panel setting, Clear done).
   "Needs me", "Running" and "Awaiting merge" use the same definitions as the
   Tasks sidebar (`needsYouReason` / `taskBucket` in `github/taskMasterSummary.ts`,
   `isAwaitingMerge`), so the board and the sidebar agree; "Not blocked" is the
   exact complement of "Blocked" (every task whose `blockedState` is not
-  `"blocked"`, i.e. `"clear"` and `"unresolved"`). The **epic** filter
+  `"blocked"`, i.e. `"clear"` and `"unresolved"`). "Can start now" is narrower:
+  `ready`, blockers checked and clear, not archived, not a proposal waiting for
+  approval and not parked by a usage limit, which is exactly the Ready cards that
+  show a queue number. **Waiting for** filters on the server's `waitKind`
+  (`services/task-wait-kind.ts`), with a count per kind: **Blocker** (a Ready or
+  Claimed task with an open blocker), **Blocker check** (its blockers are not
+  known yet), **Free slot** (Claimed and waiting for a global, host or project
+  slot), **Usage limit** (a provider quota or usage limit) and **Other** (any
+  other hold or failed dispatch of a Claimed task). **Type** and **Area** come
+  from a Conventional Commits title (`type(scope)!: summary`, case ignored): the
+  types and scopes present, most used first, plus "None". **Unblocks others**
+  keeps only the tasks that are a direct open blocker of another unfinished,
+  unarchived task (matched by repository and issue number across projects, the
+  same count as the card's "Unblocks N" chip; every status but Done and Cancelled counts as
+  unfinished) and lists each column by that count instead of by queue order.
+  While it is on, dragging cannot reorder a column; a drop on another column
+  still moves the task, to the end of its queue order, and blocked cards are not
+  stacked. Choices inside one group are OR, groups are AND. The **epic** filter
   was the "Phase" select (`#701`): the parent issue, shown as `#N title` with the
   epic's own sub-issue progress (`closed/total`, read from the epic issue itself —
   Task Master refreshes each distinct parent's state and `sub_issues_summary`
@@ -614,7 +633,8 @@ The strip is on every layout, phone included.
   (`absoluteDropIndex`, `#610`). Filter state is saved per browser:
   `crs.taskProjectFilter`, `crs.taskQuickView`, `crs.taskEpicFilter`,
   `crs.taskAgentFilter`, `crs.taskHideDone`, `crs.taskShowArchived`,
-  `crs.taskFacets`. The earlier "Blocked only", "Awaiting merge" and "Phase"
+  `crs.taskFacets`, `crs.taskHostFilter`, `crs.taskWaitFilter`,
+  `crs.taskTypeFilter`, `crs.taskAreaFilter`, `crs.taskUnblocking`. The earlier "Blocked only", "Awaiting merge" and "Phase"
   keys (`crs.taskBlockedOnlyFilter`, `crs.taskAwaitingMergeOnly`,
   `crs.taskParentFilter`) are migrated into the quick view and the epic filter
   the first time the board loads, then removed.

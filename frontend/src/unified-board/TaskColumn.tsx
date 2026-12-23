@@ -56,6 +56,8 @@ export function TaskColumn({
   status,
   queuePositions,
   claimDrop = false,
+  unblocks,
+  sortedByUnblocks = false,
 }: {
   title: string;
   tasks: Task[];
@@ -93,12 +95,22 @@ export function TaskColumn({
   // The dragged card is being claimed, so running cards take the drop (it means
   // "front of the queue"); they refuse any other.
   claimDrop?: boolean;
+  // Also over the whole board: how many tasks each one is an open blocker of.
+  unblocks?: ReadonlyMap<number, number>;
+  // `tasks` is in dependent-count order, which a blocked stack would break.
+  sortedByUnblocks?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
   // stack is a view of the list, not state anyone else reads.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(new Set());
-  const items = useMemo(() => columnItems(tasks), [tasks]);
+  const items = useMemo(
+    (): ColumnItem[] =>
+      sortedByUnblocks
+        ? tasks.map((task, index) => ({ kind: "card", task, index }))
+        : columnItems(tasks),
+    [tasks, sortedByUnblocks],
+  );
   const proposedCount = tasks.filter((t) => t.proposalState === "proposed").length;
   // Only a mix needs a heading to tell the groups apart.
   const showGroups = proposedCount > 0;
@@ -174,6 +186,7 @@ export function TaskColumn({
       selected={selectedTaskId === task.id}
       inStack={inStack}
       queuePosition={queuePositions?.get(task.id)}
+      unblocksCount={unblocks?.get(task.id)}
       refusesDrop={task.status === "in_progress" && !claimDrop}
     />
   );
