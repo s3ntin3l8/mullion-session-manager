@@ -97,6 +97,9 @@ never skipped. Add a new backend test that reads the real `frontend/` tree to
 that list, unless a `check:*` lint script already covers the same assertion.
 When the frontend starts to import or read a new file outside `frontend/`, add
 it to the shared files in the script.
+`test/scripts/ci-changed-workspaces-boundary.test.ts`, itself in that list,
+fails when either is forgotten. It matches the path shapes the tree uses today,
+so a path assembled another way can still slip past it.
 
 `scaffold-bwrap-latest`, `test-e2e`, `test-windows` and `patch-coverage` are
 skipped on a release-please pull request (#4254): it changes only versions, the

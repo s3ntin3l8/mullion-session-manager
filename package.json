@@ -34,7 +34,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts",
-    "check:frontend-readers": "vitest run test/scripts/check-font-size-rem.test.ts test/scripts/check-token-contrast.test.ts test/scripts/ended-session-label-contrast.test.ts test/scripts/session-meta-line-contrast.test.ts test/scripts/tasks-phone-adhoc-strip.test.ts test/scripts/webmanifest-screenshots.test.ts test/scripts/review-references-index.test.ts test/services/background-tasks.test.ts test/services/hook-adapters/opencode.test.ts",
+    "check:frontend-readers": "vitest run test/scripts/ci-changed-workspaces-boundary.test.ts test/scripts/check-font-size-rem.test.ts test/scripts/check-token-contrast.test.ts test/scripts/ended-session-label-contrast.test.ts test/scripts/session-meta-line-contrast.test.ts test/scripts/tasks-phone-adhoc-strip.test.ts test/scripts/webmanifest-screenshots.test.ts test/scripts/review-references-index.test.ts test/services/background-tasks.test.ts test/services/hook-adapters/opencode.test.ts",
     "check:env-docs": "node scripts/check-env-docs.mjs",
     "check:scaffold-region-sync": "node scripts/check-scaffold-region-sync.mjs",
     "check:review-protocol-sync": "node scripts/check-review-protocol-sync.mjs",
