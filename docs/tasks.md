@@ -301,6 +301,15 @@ waiting for a free concurrency slot. It never holds a session; see the
   are suppressed. The board's display order and its queue numbers do not take
   `Priority:` or the blocker count into account.
 
+- **Claiming a blocked task queues it, and can queue what it waits for**
+  (#4218). The task stays `claimed` until its GitHub blockers close. When some of
+  them would not start by themselves (or cannot be queued), Claim first opens
+  "#N is waiting for K other tasks": the prerequisites in run order, with the
+  `ready` ones ticked and the Backlog ones not. **Queue all** queues the ticked
+  ones ahead of the task; **Only #N** claims just the task, which then waits.
+  A task whose blockers cannot be read from GitHub is held too, not started (a
+  project without a repository or token is the exception).
+
 - **`claimed` is the queue, not a reconciler-observed transient state**
   (task-claim queueing, rate-limit-storm fix — see the Safety envelope
   below for the full design). A manual claim or an auto-claim candidate

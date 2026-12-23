@@ -476,7 +476,40 @@ async function stubTaskSlots(context) {
   }));
 }
 
+// The claim dialog's list (#4218). Stubbed: rows with every state would have to
+// be seeded as tasks, which every other board scene would then show too.
+const CLAIM_PREREQUISITES = {
+  truncated: false,
+  blockersUnknown: false,
+  prerequisites: [
+    { issueNumber: 3, title: "Orders list is slow with >10k rows", state: "queueable" },
+    { issueNumber: 4, title: "Add an index on orders.created_at", state: "backlog", after: 3 },
+    {
+      issueNumber: 6,
+      title: "Choose the export file format",
+      state: "unavailable",
+      reason: "No task for this issue",
+    },
+  ].map(({ after, ...p }) => ({
+    key: `acme/orbit-api#${p.issueNumber}`,
+    htmlUrl: null,
+    projectId: null,
+    projectName: p.state === "unavailable" ? null : "orbit-api",
+    taskId: p.state === "unavailable" ? null : p.issueNumber,
+    waitsFor: after ? [{ key: `acme/orbit-api#${after}`, issueNumber: after }] : [],
+    reason: null,
+    blockersUnknown: false,
+    ...p,
+  })),
+};
+
 export async function beforeScene({ context, page, scene, cfg }) {
+  if (scene.name === "tasks-claim-prerequisites") {
+    await page.route(
+      (url) => /^\/api\/tasks\/\d+\/prerequisites$/.test(url.pathname),
+      (route) => route.fulfill({ json: CLAIM_PREREQUISITES }),
+    );
+  }
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
     await stubTaskSlots(context);

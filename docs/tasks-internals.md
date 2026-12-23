@@ -26,12 +26,34 @@ A **manual** claim of a blocked task is accepted but queued and held (#2364):
 task stays `claimed` (no worktree, session or `in_progress` transition) with
 "Waiting for #N to close" in `failureReason`, which the card's "Not dispatched
 yet" notice shows. It takes no `maxConcurrent` slot, never delays the tasks
-behind it, and has no backoff or give-up clock. Never-observed blockers are
-refreshed once; if that fails the task dispatches anyway (fail-open). The
-blocker-close and `blocked_by_*` webhooks run a dispatch sweep right after
-refreshing, and the watcher tick's sweep re-checks a held task's blockers at
-most every 5 minutes. A worker that still ends with no commits while the task
-has open blockers records "blocked by #N" in its failure reason.
+behind it, and has no backoff or give-up clock. The blocker-close and
+`blocked_by_*` webhooks run a dispatch sweep right after refreshing, and the
+watcher tick's sweep re-checks a held task's blockers at most every 5 minutes. A
+worker that still ends with no commits while the task has open blockers records
+"blocked by #N" in its failure reason.
+
+Blockers that were never observed are read before dispatching. While that read
+fails the task is held the same way, as "Waiting to check this task's blockers on
+GitHub", and read again at most once a minute (#4218): an unknown state does not
+start a task, so a GitHub outage delays it. The one exception is a project with
+no repository or no GitHub token, where the check can never succeed: that task is
+dispatched with a logged warning. An unreachable remote host or a transiently
+failing App token mint is not that case, and holds.
+
+**Queueing the prerequisites (#4218).** `GET /api/tasks/:id/prerequisites`
+(`task-prerequisites.ts`) walks a task's open blockers, then theirs, and returns
+each once, deepest first. A stored blocker (`owner`, `repo`, `number`) is matched
+to a task by the project's repository and the issue number, across projects,
+ignoring archived and superseded rows. The walk skips what it has seen (so a
+cycle ends) and stops after 50 tasks (`truncated`). It reads unobserved blockers
+from GitHub first, for at most 10 tasks per request. Each entry is `underway`,
+`automatic` (ready, and auto-claim will take it), `queueable`, `backlog` or
+`unavailable` with a reason. The claim body's `prerequisiteTaskIds` must name
+`queueable` or `backlog` entries of a freshly computed list (an `underway` one is
+skipped); they are queued in list order with `enqueueTask`, moving a `backlog`
+one to `ready` first, and then the task itself. A `beforeTaskId` places the whole
+group. If one cannot be queued, the earlier ones stay queued, the task is not
+claimed and the 409 says which one failed.
 
 The gate is a three-way read off two columns on `tasks`:
 `dependencyCount` (GitHub's `issue_dependencies_summary.total_blocked_by`,
@@ -140,10 +162,9 @@ It differs from the claim-gate check in every dimension that check is
 deliberately narrow:
 
 - **Scope**: any status short of `done`/`failed`/`cancelled`, not just `ready` — a
-  manually-claimed task never goes through `dependencyGate` at all (claiming
-  bypasses the gate), so it can sit in `claimed`/`in_progress`/`reviewing`
-  with a never-resolved dependency state and the board has no other path to
-  ever check it.
+  task past `ready` is not looked at by the claim-gate check, and one in
+  `in_progress`/`reviewing` is past `dispatchClaimedTask`'s too, so the board
+  has no other path to ever check it.
 - **TTL**: a separate, longer `BLOCKER_DISPLAY_TTL_MS` (30 minutes vs. the
   claim gate's 5) — a badge can tolerate more staleness than a claim
   decision, and a blocker that closes is already pushed near-real-time by

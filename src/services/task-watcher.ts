@@ -1229,11 +1229,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // own comment for why) — resolves blockers for the sake of the board's
   // badge, independent of autoClaimReadyTasks' own claim-gate check. Any
   // status a task can sit in pre-`done`/`failed` is a candidate, not just
-  // `ready`: a manually-claimed task never goes through dependencyGate at
-  // all (claiming bypasses the gate — see docs/tasks-internals.md's
-  // "Dependency-aware claiming" section), so it can be
-  // sitting in `claimed`/`in_progress`/`reviewing` with a never-resolved
-  // dependency state and the board has no other path to ever check it.
+  // `ready`: a task sitting in `claimed`/`in_progress`/`reviewing` is past the
+  // claim-gate check above (see docs/tasks-internals.md's "Dependency-aware
+  // claiming" section), so it can have a never-resolved dependency state and
+  // the board has no other path to ever check it.
   async function resolveStaleTaskBlockers(
     githubContext: Map<number, { owner: string; repo: string; token: string }>,
     // Ids autoClaimReadyTasks already called refreshTaskBlockers on this

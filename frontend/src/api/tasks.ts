@@ -1,7 +1,7 @@
 // Task Master CRUD + lifecycle transitions. Split out of the former flat
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
-import type { Task, ClearDoneResult, TaskPlacementPreview } from "./types.js";
+import type { Task, ClearDoneResult, TaskPlacementPreview, TaskPrerequisiteList } from "./types.js";
 import type {
   BlockingAlertDismissReason,
   BlockingAlertsResponse,
@@ -112,12 +112,22 @@ export const tasksApi = {
   // drop position); without it, or once that one started, it goes to the back.
   claimTask: (
     id: number,
-    opts?: { agent?: string | null; reviewAgent?: string | null; beforeTaskId?: number | null },
+    opts?: {
+      agent?: string | null;
+      reviewAgent?: string | null;
+      beforeTaskId?: number | null;
+      // #4218 — queued first, in run order.
+      prerequisiteTaskIds?: number[];
+    },
   ) =>
     request<Task>(`/api/tasks/${id}/claim`, {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
+
+  // #4218 — what a blocked task still waits for, prerequisites first.
+  getTaskPrerequisites: (id: number) =>
+    request<TaskPrerequisiteList>(`/api/tasks/${id}/prerequisites`),
 
   // claimed -> ready. 409 once the task has started.
   unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),
