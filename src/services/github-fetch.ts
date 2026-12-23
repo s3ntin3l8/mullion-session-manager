@@ -9,6 +9,8 @@
 // which error class to throw) at its own call sites — only the mechanics
 // below are shared.
 
+import { githubFetch } from "./github-connection.js";
+
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
@@ -255,16 +257,10 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      // CodeQL's js/file-access-to-http flags the fetch below (alert #581):
-      // callers pass paths/bodies derived from local repo metadata (e.g.
-      // `.git/config` owner/repo). That is the intended shape of a GitHub
-      // integration — `githubApiBaseUrl` is operator config set once at boot
-      // (never request-derived), and callers validate/encode their repo refs
-      // (see github-request.ts and github-app.ts for the same won't-fix note).
-      // Wrapping `fetch` in the retry loop re-anchored the alert; this repo's
-      // codeql.yml has no SARIF dismissal step, so GHAS dismissal happens via
-      // the Security tab/API rather than an inline suppression.
-      res = await fetch(`${githubApiBaseUrl}${path}`, {
+      // Callers pass paths and bodies derived from local repo metadata, and
+      // validate/encode their repo refs. CodeQL's js/file-access-to-http note
+      // for this request is at the fetch in github-connection.ts.
+      res = await githubFetch(`${githubApiBaseUrl}${path}`, {
         ...init,
         headers: {
           Accept: "application/vnd.github+json",
