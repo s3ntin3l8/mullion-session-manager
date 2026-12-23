@@ -9,6 +9,8 @@
 // which error class to throw) at its own call sites — only the mechanics
 // below are shared.
 
+import { githubFetch } from "./github-connection.js";
+
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
@@ -264,7 +266,7 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
       // Wrapping `fetch` in the retry loop re-anchored the alert; this repo's
       // codeql.yml has no SARIF dismissal step, so GHAS dismissal happens via
       // the Security tab/API rather than an inline suppression.
-      res = await fetch(`${githubApiBaseUrl}${path}`, {
+      res = await githubFetch(`${githubApiBaseUrl}${path}`, {
         ...init,
         headers: {
           Accept: "application/vnd.github+json",

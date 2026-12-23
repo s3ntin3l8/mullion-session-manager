@@ -42,6 +42,7 @@ import {
   githubRetryDelayMs,
   sleepMs,
 } from "./github-fetch.js";
+import { githubFetch } from "./github-connection.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
@@ -116,7 +117,7 @@ export async function githubRequest<T>(
       // github-fetch.ts's own notes for the same finding on their requests.
       // This repo's codeql.yml has no SARIF dismissal step, so GHAS dismissal
       // happens via the Security tab/API rather than an inline suppression.
-      res = await fetch(`${githubApiBase()}${path}`, {
+      res = await githubFetch(`${githubApiBase()}${path}`, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,

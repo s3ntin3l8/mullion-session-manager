@@ -22,6 +22,7 @@ import {
   type PROrWithChecks,
 } from "./github.js";
 import { githubApiBase, isGitHubRateLimited } from "./github-fetch.js";
+import { githubFetch } from "./github-connection.js";
 import { cachedBehindBy, peekBehindBy } from "./github-compare.js";
 import type { PrMergeable, PrReviewDecision } from "./github-pr-phase.js";
 import {
@@ -178,7 +179,7 @@ export async function graphql<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${githubApiBase()}/graphql`, {
+    res = await githubFetch(`${githubApiBase()}/graphql`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,

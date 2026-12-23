@@ -1,6 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { setGitHubApiBase } from "../services/github-fetch.js";
+import { setGitHubConnectionLogger } from "../services/github-connection.js";
 
 // Applies MULLION_GITHUB_API_URL to the process-wide GitHub API base. Runs
 // right after envPlugin so every later plugin and route sees it. The base is
@@ -17,4 +18,5 @@ export const githubApiBasePlugin = fp(async (app: FastifyInstance) => {
     }
   }
   setGitHubApiBase(url);
+  setGitHubConnectionLogger(app.log);
 });
