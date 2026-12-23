@@ -584,7 +584,7 @@ in **Edit project → Placement flags** or `placementConstraints` on
 clears it; the object replaces the stored one, so send every field):
 
 ```json
-{ "platform": ["darwin"], "allowBurst": false, "capabilities": ["xcode"] }
+{ "platform": ["darwin"], "allowBurst": false, "capabilities": ["xcode"], "hosts": ["local"] }
 ```
 
 - `platform` — an allow-list of `darwin`, `linux` and `win32`. Empty or absent
@@ -599,19 +599,29 @@ clears it; the object replaces the stored one, so send every field):
   KNOWN to lack one (see "Host capabilities") is excluded as
   `host lacks capability: xcode`; a host that has not reported its capabilities
   is still tried, and the preview notes `capabilities unknown`.
+- `hosts` (#4209) — an allow-list of host ids, `local` being the primary (the
+  dialog's "Allowed hosts" boxes, "This machine"). Empty or absent means any
+  host. At most 64 ids; an id that is not a registered host answers 400, except
+  one already stored for the project. A host outside the list is excluded as
+  `project does not allow this host`. A **burst** host named in the list is
+  eligible without `allowBurst`. The other flags still apply: a host must be in
+  the list and match `platform` and `capabilities`. A removed host's id stays in
+  the list and matches nothing, so the list never widens (the dialog shows it as
+  "Removed host"). Pre-provisioning skips hosts outside the list too.
 
 The flags steer **automatic** placement: an Auto launch (including a per-launch
 Auto on a pinned project) and unattended Task Master. A `pinned` project still
 runs on its own host. Where they meet an explicit request:
 
-- **A task's `Platform:` / `Host:` directive overrides `platform` and
-  `allowBurst`, but not `capabilities`.** A capability is a requirement, applied
+- **A task's `Platform:` / `Host:` directive, or its Task Details host choice,
+  overrides `platform`, `hosts` and `allowBurst`, but not `capabilities`.** (A
+  `Capability:` line alone names no host, so the `hosts` list still applies.) A capability is a requirement, applied
   like the agent CLI a session needs: Auto, an explicit launcher/caller target
   and a task directive all check it, so `Platform: darwin` on an `xcode` project
   is refused on a Mac without Xcode. (A pinned project still checks nothing for
   an untargeted launch.)
 - **An explicit launcher host or `targetHostId` / `targetPlatform` is checked
-  against `platform` and `capabilities`.** The launcher's host chip disables a
+  against `platform`, `hosts` and `capabilities`.** The launcher's host chip disables a
   host a flag rules out and says why. Naming a burst host stays the opt-in to burst hosts, so
   `allowBurst` does not apply to an explicit target.
   This holds for a pinned project too: the flag is checked whenever a host is

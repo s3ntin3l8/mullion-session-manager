@@ -162,6 +162,9 @@ const PLACEMENT_CONSTRAINTS_SCHEMA = {
       maxItems: PLACEMENT_CAPABILITIES.length,
       uniqueItems: true,
     },
+    // Host ids (issue #4209); empty = any host. Duplicates are dropped on save,
+    // and an unregistered id is refused by the handler.
+    hosts: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 64 },
   },
 } as const;
 
@@ -377,6 +380,18 @@ async function findDuplicateProject(
     if (match) return match.project;
   }
   return null;
+}
+
+/** The first `placementConstraints.hosts` id that is neither registered nor already stored. */
+function unknownPlacementHost(
+  app: FastifyInstance,
+  hosts: readonly string[] | undefined,
+  stored: readonly string[],
+): string | null {
+  const unknown = (hosts ?? []).find(
+    (id) => id !== LOCAL_HOST_ID && !stored.includes(id) && !getHostRow(app, id),
+  );
+  return unknown ?? null;
 }
 
 const createProjectSchema = {
@@ -855,6 +870,10 @@ export async function projectsRoute(app: FastifyInstance) {
       if (unknownHost !== null) {
         return reply.badRequest(unknownHostMessage(app, unknownHost));
       }
+      const badHost = unknownPlacementHost(app, placementConstraints?.hosts, []);
+      if (badHost !== null) {
+        return reply.badRequest(`placementConstraints.hosts names an unknown host: ${badHost}`);
+      }
       const hostId = request.body.hostId ?? LOCAL_HOST_ID;
       const targetHost = hostId !== LOCAL_HOST_ID ? getHostRow(app, hostId) : undefined;
       if (hostId !== LOCAL_HOST_ID && !targetHost) {
@@ -1099,6 +1118,14 @@ export async function projectsRoute(app: FastifyInstance) {
       const unknownHost = unknownHostInCwds(app, hostCwds);
       if (unknownHost !== null) {
         return reply.badRequest(unknownHostMessage(app, unknownHost));
+      }
+      const badHost = unknownPlacementHost(
+        app,
+        placementConstraints?.hosts,
+        parsePlacementConstraints(existing.placementConstraints).hosts,
+      );
+      if (badHost !== null) {
+        return reply.badRequest(`placementConstraints.hosts names an unknown host: ${badHost}`);
       }
       if (
         devServerUrl !== undefined &&

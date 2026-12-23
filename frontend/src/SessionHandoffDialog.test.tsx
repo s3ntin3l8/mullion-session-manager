@@ -181,14 +181,40 @@ describe("handoffHostOptions", () => {
     ["no capacity reported", { capacity: null }, {}],
     ["no checkout of this project", {}, { hostCwds: {} }],
     [
+      "project does not allow this host",
+      {},
+      {
+        placementConstraints: {
+          platform: [],
+          allowBurst: false,
+          capabilities: [],
+          hosts: ["local"],
+        },
+      },
+    ],
+    [
       "platform not reported",
       { platform: null },
-      { placementConstraints: { platform: ["darwin"], allowBurst: false, capabilities: [] } },
+      {
+        placementConstraints: {
+          platform: ["darwin"],
+          allowBurst: false,
+          capabilities: [],
+          hosts: [],
+        },
+      },
     ],
     [
       "host lacks capability: xcode",
       { capabilities: [] },
-      { placementConstraints: { platform: [], allowBurst: false, capabilities: ["xcode"] } },
+      {
+        placementConstraints: {
+          platform: [],
+          allowBurst: false,
+          capabilities: ["xcode"],
+          hosts: [],
+        },
+      },
     ],
     [
       "needs a Mullion update",

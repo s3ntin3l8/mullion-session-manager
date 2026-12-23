@@ -620,6 +620,50 @@ describe("claimTask", () => {
 
       await app.close();
     });
+
+    it("holds the task while no listed host is available (#4209)", async () => {
+      const { app, mac, task, fakeBackend } = await setup(null, {});
+      app.db
+        .update(projects)
+        .set({ placementConstraints: JSON.stringify({ hosts: [mac] }) })
+        .run();
+      app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, mac)).run();
+
+      const held = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(held).toMatchObject({ ok: false, reason: "placement-held" });
+      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).failureReason).not.toContain(mac);
+      expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
+
+      await app.close();
+    });
+
+    it("lets a Host: directive override the project's host list (#4209)", async () => {
+      const { app, mac, linux, task } = await setup("placeholder", {});
+      app.db
+        .update(projects)
+        .set({ placementConstraints: JSON.stringify({ hosts: [mac] }) })
+        .run();
+      app.db
+        .update(tasks)
+        .set({ body: `Host: ${linux}` })
+        .where(eq(tasks.id, task.id))
+        .run();
+
+      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(outcome.ok).toBe(true);
+      const { sessions } = await import("../../src/db/schema.js");
+      const [session] = app.db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, getTask(app, task.id).sessionId as number))
+        .all();
+      expect(session?.hostId).toBe(linux);
+
+      await app.close();
+    });
   });
 
   // Issue #2006 / #1997 — a required host that EXISTS but is not eligible yet

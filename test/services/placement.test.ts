@@ -533,13 +533,13 @@ describe("required agent CLI (issue #2240)", () => {
 
 describe("project steering flags (issue #2241)", () => {
   it("parses the column leniently and serializes default flags to null", () => {
-    const none = { platform: [], allowBurst: false, capabilities: [] };
+    const none = { platform: [], allowBurst: false, capabilities: [], hosts: [] };
     expect(parsePlacementConstraints(null)).toEqual(none);
     expect(parsePlacementConstraints("not json")).toEqual(none);
     expect(parsePlacementConstraints("[1]")).toEqual(none);
     expect(
       parsePlacementConstraints('{"platform":["win32","plan9","darwin"],"allowBurst":true}'),
-    ).toEqual({ platform: ["darwin", "win32"], allowBurst: true, capabilities: [] });
+    ).toEqual({ platform: ["darwin", "win32"], allowBurst: true, capabilities: [], hosts: [] });
     expect(serializePlacementConstraints(null)).toBeNull();
     expect(serializePlacementConstraints({ platform: [], allowBurst: false })).toBeNull();
     expect(serializePlacementConstraints({ platform: ["linux"] })).toBe(

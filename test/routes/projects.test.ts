@@ -183,6 +183,7 @@ describe("projects route", () => {
       platform: ["darwin"],
       allowBurst: true,
       capabilities: ["xcode"],
+      hosts: [],
     });
     const { id } = created.json();
 
@@ -191,6 +192,7 @@ describe("projects route", () => {
       platform: ["darwin"],
       allowBurst: true,
       capabilities: ["xcode"],
+      hosts: [],
     });
 
     // A partial object fills the defaults.
@@ -202,6 +204,7 @@ describe("projects route", () => {
       platform: ["linux", "win32"],
       allowBurst: false,
       capabilities: [],
+      hosts: [],
     });
 
     // Capabilities alone are a real flag, and an unknown one is rejected.
@@ -226,6 +229,7 @@ describe("projects route", () => {
       platform: [],
       allowBurst: false,
       capabilities: [],
+      hosts: [],
     });
   });
 

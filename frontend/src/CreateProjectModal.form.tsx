@@ -237,6 +237,8 @@ export function useCreateProjectModalForm({
   const [flagCapabilities, setFlagCapabilities] = useState<PlacementCapability[]>(
     initialPlacementConstraints?.capabilities ?? [],
   );
+  // Issue #4209 — the allowed host ids. None ticked = any host.
+  const [flagHosts, setFlagHosts] = useState<string[]>(initialPlacementConstraints?.hosts ?? []);
   const [preProvision, setPreProvision] = useState<PreProvision>(initialPreProvision);
   const [preview, setPreview] = useState<PlacementPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -604,7 +606,9 @@ export function useCreateProjectModalForm({
     const flagsChanged =
       flagAllowBurst !== (initialPlacementConstraints?.allowBurst ?? false) ||
       flagPlatforms.join(",") !== (initialPlacementConstraints?.platform ?? []).join(",") ||
-      flagCapabilities.join(",") !== (initialPlacementConstraints?.capabilities ?? []).join(",");
+      flagCapabilities.join(",") !== (initialPlacementConstraints?.capabilities ?? []).join(",") ||
+      [...flagHosts].sort().join() !==
+        [...(initialPlacementConstraints?.hosts ?? [])].sort().join();
     const preProvisionChanged =
       JSON.stringify(preProvision) !== JSON.stringify(initialPreProvision);
     setSubmitting(true);
@@ -698,6 +702,7 @@ export function useCreateProjectModalForm({
                 platform: flagPlatforms,
                 allowBurst: flagAllowBurst,
                 capabilities: flagCapabilities,
+                hosts: flagHosts,
               },
             }
           : {}),
@@ -818,6 +823,7 @@ export function useCreateProjectModalForm({
     errorRef,
     flagAllowBurst,
     flagCapabilities,
+    flagHosts,
     flagPlatforms,
     gitInit,
     gitInitFailed,
@@ -872,6 +878,7 @@ export function useCreateProjectModalForm({
     setError,
     setFlagAllowBurst,
     setFlagCapabilities,
+    setFlagHosts,
     setFlagPlatforms,
     setGitInit,
     setHostId,

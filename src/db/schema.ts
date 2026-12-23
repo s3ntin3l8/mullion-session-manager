@@ -323,12 +323,13 @@ export const projects = sqliteTable("projects", {
   // nothing changes until an operator fills it in.
   hostCwds: text("host_cwds"),
   // Issue #2241 — placement STEERING flags, a JSON object
-  // `{ "platform": ["darwin", ...], "allowBurst": true }`. They bound where
+  // `{ "platform": ["darwin", ...], "allowBurst": true, "hosts": [...] }`. They bound where
   // AUTOMATIC placement (Auto launches, unattended Task Master) may go:
   // `platform` is an allow-list (empty/absent = any), `allowBurst` lets "burst"
-  // hosts (#2239) take Auto work (absent = false). A task's `Platform:` /
+  // hosts (#2239) take Auto work (absent = false), `hosts` (#4209) is an
+  // allow-list of host ids (absent = any). A task's `Platform:` /
   // `Host:` directive overrides them; an explicit launcher host is checked
-  // against `platform`. Nullable: null = no flags, which is every project as of
+  // against `platform` and `hosts`. Nullable: null = no flags, which is every project as of
   // this migration. Read it through `parsePlacementConstraints`.
   placementConstraints: text("placement_constraints"),
   // Pre-provisioning of Mullion-managed checkouts: JSON `"all"` or an array of

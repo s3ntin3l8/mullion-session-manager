@@ -44,6 +44,17 @@ export function platformFlagViolation(
     : `project allows only ${allowed.join(" or ")} hosts`;
 }
 
+/** Issue #4209 — why the project's host list rules a host out, or null. */
+export function hostFlagViolation(
+  hostId: string,
+  constraints: PlacementConstraints | undefined,
+): string | null {
+  const allowed = constraints?.hosts ?? [];
+  return allowed.length === 0 || allowed.includes(hostId)
+    ? null
+    : "project does not allow this host";
+}
+
 /**
  * Issue #2306 — why a required capability rules a host out, or null. Only a
  * host KNOWN to lack one counts: a host that has not reported its capabilities
@@ -81,7 +92,8 @@ export function buildHostTargetOptions(
   // is an explicit target, which the server checks against the flags.
   const ownViolation =
     project.placement === "auto"
-      ? (platformFlagViolation(byId.get(own), project.placementConstraints) ??
+      ? (hostFlagViolation(own, project.placementConstraints) ??
+        platformFlagViolation(byId.get(own), project.placementConstraints) ??
         capabilityFlagViolation(byId.get(own), project.placementConstraints))
       : null;
   const ownLabel = own === LOCAL_HOST_ID ? "this server" : nameOf(own);
@@ -102,6 +114,7 @@ export function buildHostTargetOptions(
     if (hosts.length > 0 && !byId.has(id)) continue;
     const state =
       unavailableState(byId.get(id)) ??
+      hostFlagViolation(id, project.placementConstraints) ??
       platformFlagViolation(byId.get(id), project.placementConstraints) ??
       capabilityFlagViolation(byId.get(id), project.placementConstraints);
     options.push({
@@ -145,16 +158,20 @@ export function resolveHostChoice(
   // launcher's memory for this open session, so it is passed as `inSession`.
   if (remembered === AUTO_VALUE)
     return project.placement === "auto" || inSession ? AUTO_VALUE : fallback;
-  if (remembered === project.hostId) return project.placement === "auto" ? remembered : null;
+  if (remembered === project.hostId) {
+    if (project.placement !== "auto") return null;
+    return hostFlagViolation(remembered, project.placementConstraints) ? fallback : remembered;
+  }
   if (!Object.hasOwn(project.hostCwds ?? {}, remembered)) return fallback;
   const host = hosts.find((h) => h.id === remembered);
   // A removed host is as gone as an offline one. Empty `hosts` = not loaded yet
   // (a loaded list always holds the undeletable `local` host); same proxy as
   // `buildHostTargetOptions`.
   if (hosts.length > 0 && !host) return fallback;
-  // Issue #2241 — a host the project's platform flag now forbids is as gone as an offline one.
+  // Issue #2241 / #4209 — a host the project's flags now forbid is as gone as an offline one.
   const usable =
     unavailableState(host) === null &&
+    hostFlagViolation(remembered, project.placementConstraints) === null &&
     platformFlagViolation(host, project.placementConstraints) === null &&
     capabilityFlagViolation(host, project.placementConstraints) === null;
   return usable ? remembered : fallback;
