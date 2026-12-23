@@ -319,3 +319,43 @@ describe("parseWaitTimeout", () => {
     expect(parseWaitTimeout(raw)).toMatchObject({ ok: false });
   });
 });
+
+describe("waitForSession: the hook watchdog's silence", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const quiet = (detail: string, hasHooks: boolean): WaitSnapshot => ({
+    ...snap("needs_input", "waiting", detail),
+    hasHooks,
+  });
+  const defaults = {
+    until: new Set(DEFAULT_WAIT_UNTIL),
+    timeoutMs: 3_000,
+    ignoreHookSilence: true,
+  };
+
+  it("does not end a default wait on a hook-covered session, but a timeout reports it", async () => {
+    const f = makeDeps(quiet("silence", true));
+    const p = waitForSession(defaults, f.deps);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await p).toEqual({
+      timedOut: true,
+      status: "needs_input",
+      severity: "waiting",
+      detail: "silence",
+    });
+  });
+
+  it.each([
+    ["a hookless session's silence", quiet("silence", false), defaults],
+    ["a hook-covered session's bell", quiet("bell", true), defaults],
+    [
+      "silence with an explicit until",
+      quiet("silence", true),
+      { ...defaults, until: until("waiting"), ignoreHookSilence: false },
+    ],
+  ])("matches %s", async (_name, snapshot, opts) => {
+    const result = await waitForSession(opts, makeDeps(snapshot).deps);
+    expect(result).toMatchObject({ timedOut: false, status: "needs_input" });
+  });
+});

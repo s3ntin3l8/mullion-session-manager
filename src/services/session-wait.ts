@@ -36,6 +36,9 @@ export interface WaitSnapshot {
    * the wait itself; the control-socket op turns it into the result's
    * final-message fields (services/wait-final-message.ts). */
   lastAssistantMessage?: string | null;
+  /** The session's agent CLI reports through hooks (`hookEmits` is non-empty).
+   * See WaitOptions.ignoreHookSilence. */
+  hasHooks?: boolean;
 }
 
 export interface WaitDeps {
@@ -61,6 +64,11 @@ export interface WaitOptions {
    * AHEAD of the session's head is stale (event seqs reset when the server
    * restarts) and is ignored, so a saved cursor can't wedge the wait. */
   afterSeq?: number;
+  /** Set when the caller passed no `until`: a hook-covered session's
+   * `needs_input` from `silence` does not match. That signal is the watchdog for
+   * a dead hook pipeline, not a request for input (a real one arrives as
+   * `finished` or `awaiting_*`). It is still what a timeout reports. */
+  ignoreHookSilence?: boolean;
 }
 
 export type WaitResult =
@@ -151,7 +159,13 @@ export function waitForSession(opts: WaitOptions, deps: WaitDeps): Promise<WaitR
             return;
           }
           last = snapshot;
-          const matches = opts.until.has(snapshot.status) || opts.until.has(snapshot.severity);
+          const hookSilence =
+            opts.ignoreHookSilence === true &&
+            snapshot.hasHooks === true &&
+            snapshot.status === "needs_input" &&
+            snapshot.detail === "silence";
+          const matches =
+            !hookSilence && (opts.until.has(snapshot.status) || opts.until.has(snapshot.severity));
           // head > afterSeq: a newer event arrived. head < afterSeq: stale
           // cursor from before a restart. Only head === afterSeq holds back.
           const turnStarted =

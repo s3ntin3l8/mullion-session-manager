@@ -434,6 +434,13 @@ statuses — e.g. `finished`, `awaiting_permission`, `exited` — and/or
 severities — `done`, `blocked`, `waiting`, `failed`, `gone`, `busy`,
 `dormant`; default `done`/`blocked`/`waiting`/`failed`/`gone`, i.e. anything
 needing attention), `timeoutMs` (default 600000, max 3600000) and `afterSeq`.
+The default ignores one case: `needs_input` with `detail: "silence"` on a session
+whose agent CLI has hooks. That is the watchdog for a dead hook pipeline, not a
+request for input (that arrives as `finished` or `awaiting_*`), so the wait keeps
+going and reports the state only if it times out. An explicit `until` naming
+`needs_input` or `waiting` matches it, and a hookless session or any other signal
+(bell, notification, ...) matches as usual. The `wait` of `sessions.prompt`
+follows the same rule.
 The reply is `{status, severity, detail, timedOut, eventSeq}`; on a timeout
 `timedOut` is `true` and the status fields are the last observed values.
 When the match has severity `done` or `gone` and the child reported a final

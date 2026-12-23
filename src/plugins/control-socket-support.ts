@@ -210,6 +210,7 @@ export type WaitBodyOpts = {
   until: Set<string>;
   timeoutMs: number;
   afterSeq?: number;
+  ignoreHookSilence?: boolean;
 };
 
 /** Parses sessions.wait's (and sessions.prompt's `wait`) until/timeoutMs[/afterSeq]. */
@@ -233,6 +234,8 @@ export function parseWaitBody(
     opts: {
       until: until.until,
       timeoutMs: timeout.timeoutMs,
+      // Only the default `until` ignores it: a caller naming its own states gets them.
+      ignoreHookSilence: body?.until === undefined || body.until === null,
       ...(afterSeq !== undefined ? { afterSeq } : {}),
     },
   };
@@ -259,12 +262,14 @@ export async function readDerivedStatus(
     sessionStatusSeverity: SessionSeverity;
     sessionStatusDetail: string | null;
     lastAssistantMessage?: string | null;
+    hookEmits: readonly string[];
   };
   return {
     status: row.sessionStatus,
     severity: row.sessionStatusSeverity,
     detail: row.sessionStatusDetail ?? null,
     lastAssistantMessage: row.lastAssistantMessage ?? null,
+    hasHooks: row.hookEmits.length > 0,
   };
 }
 
@@ -308,6 +313,7 @@ async function readRemoteSession(
       severity: view.sessionStatusSeverity,
       detail: view.sessionStatusDetail ?? null,
       lastAssistantMessage: view.lastAssistantMessage ?? null,
+      hasHooks: view.hookEmits.length > 0,
     },
     eventSeqHead: live.info?.eventSeqHead,
     turnInFlight: live.info?.agentTurnInFlight === true,
@@ -394,9 +400,11 @@ export async function runWait(
     const guardDisabled =
       extra.expectGuard === true && remote && (opts.afterSeq === undefined || !headSeen);
     // The child's answer rides along on a done/gone match (never on a timeout).
-    const { lastAssistantMessage, ...rest } = result as typeof result & {
-      lastAssistantMessage?: string | null;
-    };
+    const {
+      lastAssistantMessage,
+      hasHooks: _hasHooks,
+      ...rest
+    } = result as typeof result & Pick<WaitSnapshot, "lastAssistantMessage" | "hasHooks">;
     const finalMessage =
       "timedOut" in rest && rest.timedOut === false
         ? finalMessageFields(rest.severity, lastAssistantMessage)

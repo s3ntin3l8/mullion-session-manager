@@ -331,7 +331,9 @@ const waitForSession = {
         description:
           "Statuses (e.g. 'finished', 'awaiting_permission', 'exited') and/or severities " +
           "('done','blocked','waiting','failed','gone','busy','dormant') to stop at. Default: " +
-          "done, blocked, waiting, failed, gone.",
+          "done, blocked, waiting, failed, gone. The default ignores 'needs_input' from the " +
+          "'silence' watchdog on an agent with hooks (a child quiet for a minute is not asking " +
+          "for input); naming 'needs_input' or 'waiting' here matches it.",
       },
       timeoutSeconds: WAIT_TIMEOUT_PROP,
       afterSeq: {

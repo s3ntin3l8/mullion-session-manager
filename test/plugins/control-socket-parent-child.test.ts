@@ -630,6 +630,42 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       socket.destroy();
     });
 
+    it("a hook-covered child going quiet does not end a default wait; its turn end does", async () => {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      const childPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
+      const session = app.pty.get(String(childId))!;
+      // A sustained work streak, then silence past the 60 s watchdog.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        childPty.emitData("agent output 1");
+        vi.setSystemTime(start + 1_200);
+        childPty.emitData("agent output 2");
+        session.tick(start + 1_200 + 60_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(session.toInfo().attentionKind).toBe("silence");
+
+      const socket = await sessionScopeSocket(app!, hookToken);
+      const quiet = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 100 });
+      expect(quiet.result).toMatchObject({
+        timedOut: true,
+        status: "needs_input",
+        detail: "silence",
+      });
+      const named = await ask(socket, "sessions.wait", { sessionId: childId, until: ["waiting"] });
+      expect(named.result).toMatchObject({ timedOut: false, detail: "silence" });
+
+      const pending = ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 5_000 });
+      session.emitHookEvent({ kind: "progress", phase: "done" });
+      expect((await pending).result).toMatchObject({ timedOut: false, status: "finished" });
+      socket.destroy();
+    });
+
     it("times out with timedOut:true when the status never matches", async () => {
       app = await buildApp();
       await app.ready();
