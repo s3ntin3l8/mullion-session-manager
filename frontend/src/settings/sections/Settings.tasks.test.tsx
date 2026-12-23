@@ -144,6 +144,31 @@ describe("Settings -> Task Master", () => {
     );
   });
 
+  it("turns Review while CI runs off from its default of on, and PATCHes it", async () => {
+    const user = userEvent.setup();
+    useDashboardStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
+      },
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const label = await screen.findByText("Review while CI runs");
+    const row = label.closest(".settings-row") as HTMLElement;
+    await user.click(row.querySelector("button") as HTMLElement);
+
+    expect(useDashboardStore.getState().settings.taskMaster.reviewDuringCi).toBe(false);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ taskMaster: { reviewDuringCi: false } }),
+      }),
+    );
+  });
+
   it("edits the rate-limit grace period and shows its server default", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

@@ -218,8 +218,18 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Review while CI runs"
+        desc="Start the review as soon as the task reaches review, even while CI is still running or has not started. CI still gates the merge. Off: the review waits, up to the CI wait below."
+      >
+        <Toggle
+          on={tm.reviewDuringCi}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { reviewDuringCi: v } })}
+        />
+      </Row>
+      <Row
         label="Review-agent CI wait"
-        desc="How long the review agent waits for CI results on the pull request before it starts, so the review sees real pass/fail results. 0 starts the review immediately."
+        desc="How long the review agent waits for CI results on the pull request before it starts, so the review sees real pass/fail results. 0 starts the review immediately. With “Review while CI runs” on, it still bounds the wait when GitHub cannot yet say whether the pull request can merge, or the lookup fails."
       >
         <NumberField
           value={ciWaitDraft ?? resolved.reviewCiWaitMinutes}

@@ -146,6 +146,12 @@ export async function fetchCurrentCiStatus(
  * the deadline instead of instantly — and is what actually closes the gap
  * for the common case of a CI-having repo whose runs simply haven't shown
  * up yet.
+ *
+ * `reviewDuringCi` (`taskMaster.reviewDuringCi`, on by default) drops that
+ * wait: an `in_progress` or `null` head is reported at once, with a note, so
+ * the review runs beside CI. The CI verdict still gates the merge (the
+ * auto-approve gate and the red-CI return). The conflict hold, the
+ * mergeability wait and the retry of a thrown lookup are unaffected.
  */
 export async function resolveReviewCi(
   app: FastifyInstance,
@@ -153,6 +159,7 @@ export async function resolveReviewCi(
   project: typeof projects.$inferSelect,
   waitMinutes: number,
   now: number,
+  reviewDuringCi: boolean,
 ): Promise<"wait" | ReviewConflict | ReviewCiInfo | undefined> {
   if (task.prNumber === null) return undefined;
 
@@ -177,6 +184,16 @@ export async function resolveReviewCi(
 
     if (status !== "in_progress" && status !== null) {
       return { headSha, status, runs: runSummaries };
+    }
+
+    if (reviewDuringCi) {
+      const note =
+        status !== null
+          ? "CI was still running when the review started"
+          : runsAnswered
+            ? "no CI checks had started when the review started"
+            : "CI status could not be read (the Actions lookup failed)";
+      return { headSha, status, runs: runSummaries, note };
     }
 
     // `waitMinutes === 0` disables waiting entirely — `now - reviewingAt`

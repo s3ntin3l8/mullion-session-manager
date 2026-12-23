@@ -60,6 +60,7 @@ export function resolveTaskMaster(
     // No sentinel, no env counterpart — settings.ts's own doc comment on
     // this field explains why.
     reviewCiWaitMinutes: taskMaster.reviewCiWaitMinutes,
+    reviewDuringCi: taskMaster.reviewDuringCi,
     reviewProviderAutoRetry: taskMaster.reviewProviderAutoRetry,
     maxAutoReturnRounds: taskMaster.maxAutoReturnRounds,
   };

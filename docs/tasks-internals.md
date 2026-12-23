@@ -862,6 +862,16 @@ reviewing` transition itself — `task-reconciler.ts`'s
   #742) given this pass has no per-task backoff, acceptable at this tool's
   scale.
 
+  **Review during CI (`taskMaster.reviewDuringCi`, default on).** The wait
+  above on `in_progress` and `null` applies only with the setting off. With it
+  on, `resolveReviewCi` returns the head's CI as it stands, with a note that it
+  was unfinished, and the review dispatches at once. A thrown lookup and an
+  uncomputed mergeability still wait, as above. CI still gates the merge: the
+  auto-approve gate holds until it is green, and the red-CI return takes a
+  head that fails. A review still in flight is then discarded (its session is
+  ended, so it never shares the worktree with the re-seeded worker); one that
+  already approved is carried.
+
   **A conflicting PR is not reviewed (#3339).** The same lookup reads the PR's
   `mergeableState`. GitHub runs no `pull_request` workflows on a PR it cannot
   merge, so a `dirty` PR has no CI to wait for and a review of its stale head

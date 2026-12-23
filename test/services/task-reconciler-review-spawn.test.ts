@@ -190,12 +190,22 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         payload: { taskMaster: { reviewCiWaitMinutes } },
       });
 
+    // The wait cases below are `reviewDuringCi: false`; the setting outlives
+    // the test that wrote it, so every claim states it.
+    const setReviewDuringCi = (app: TestApp, reviewDuringCi: boolean) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { reviewDuringCi } },
+      });
+
     // "in_progress", not "claimed" (see above). Targeted, not a blanket
     // "every session is finished" mock: once a review session spawns, a
     // blanket mock would make IT look "finished" too on the very next tick,
     // dragging processReviewingTasks into ingesting it — and a REAL
     // createPullRequestReview network call. Only the worker is finished here.
-    async function claimWithPR(app: TestApp) {
+    async function claimWithPR(app: TestApp, reviewDuringCi = false) {
+      await setReviewDuringCi(app, reviewDuringCi);
       const { taskId, sessionId: workerSessionId } = await createSessionAndTaskWithReviewAgent(
         app,
         "in_progress",
@@ -234,6 +244,27 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         deadlineWarn: "still failing past the wait deadline",
       },
     } as const;
+
+    it.each([
+      ["no runs registered yet", lookups.noRuns],
+      ["a run still going", lookups.inProgress],
+    ] as const)(
+      "with reviewDuringCi on, spawns the review on the first tick with %s (#4161)",
+      async (_title, lookup) => {
+        const app = await openApp();
+        try {
+          const { taskId } = await claimWithPR(app, true);
+          lookup.first();
+
+          const row = await tick(app, taskId);
+
+          expect(row.status).toBe("reviewing");
+          expect(row.reviewSessionId).not.toBeNull();
+        } finally {
+          await setReviewDuringCi(app, true);
+        }
+      },
+    );
 
     // Hermes review, PR #742 — no runs (GitHub has not registered the
     // just-pushed head's runs yet), a run in progress, and a thrown lookup
