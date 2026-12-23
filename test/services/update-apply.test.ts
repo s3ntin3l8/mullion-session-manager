@@ -16,6 +16,7 @@ import path from "node:path";
 import type * as ChildProcess from "node:child_process";
 import type * as SessionShell from "../../src/services/session-shell.js";
 import type { SpawnSelfUpdateResult } from "../../src/services/update-apply.js";
+import { runOnFakeClock, useFakeClock } from "../helpers/fake-clock.js";
 
 /**
  * spawnSelfUpdate's result is a discriminated union — the failure branch
@@ -184,6 +185,7 @@ describe("spawnSelfUpdate", async () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
   });
 
@@ -537,6 +539,7 @@ describe("spawnSelfUpdate", async () => {
 
   it("does not start the update when the label never unloads", async () => {
     setPlatform("darwin");
+    useFakeClock();
     // The label never finishes unloading. The bootstrap would be refused
     // with launchd's own opaque "Input/output error" — so the update must
     // NOT start, and must say why instead.
@@ -545,11 +548,13 @@ describe("spawnSelfUpdate", async () => {
     try {
       stubSelfUpdateScript(home);
       const startedAt = Date.now();
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       const elapsed = Date.now() - startedAt;
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
@@ -565,7 +570,7 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("does not start the update when the label probe never answers", async () => {
     // The load-bearing distinction: a probe that NEVER RAN is not the same
@@ -574,15 +579,18 @@ describe("spawnSelfUpdate", async () => {
     // and the bootstrap would then be refused by launchd with the very
     // opaque error this wait exists to prevent.
     setPlatform("darwin");
+    useFakeClock();
     launchctlHangsOn = ["print"];
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-probe-hung-"));
     try {
       stubSelfUpdateScript(home);
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
       // The message says the probe never answered — NOT that the label is
@@ -597,7 +605,7 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("reports a launchctl refusal instead of claiming the update started", async () => {
     // A refusal that is swallowed would be a 202 and a UI that says
@@ -624,16 +632,19 @@ describe("spawnSelfUpdate", async () => {
     // A hung launchctl would leave the UI's "Update now" button spinning with
     // no answer: the route waits for the spawn. The wait is bounded.
     setPlatform("darwin");
+    useFakeClock();
     launchctlHangsOn = ["bootstrap"];
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-hung-"));
     try {
       stubSelfUpdateScript(home);
       const startedAt = Date.now();
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       const elapsed = Date.now() - startedAt;
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
@@ -645,7 +656,7 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("spends ONE deadline on the whole launch, not one per launchctl call", async () => {
     // The bootout hangs and eats the whole budget: the bootstrap must then be
@@ -653,6 +664,7 @@ describe("spawnSelfUpdate", async () => {
     // given a fresh 10s of its own — and rather than being spawned and
     // killed at once, which could still register the job.
     setPlatform("darwin");
+    useFakeClock();
     // BOTH calls hang: with a shared budget the pair waits ONE deadline
     // (~10s); with a per-call budget it would wait two (~20s). The elapsed
     // time is what states the requirement — the message is incidental.
@@ -661,11 +673,13 @@ describe("spawnSelfUpdate", async () => {
     try {
       stubSelfUpdateScript(home);
       const startedAt = Date.now();
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       const elapsed = Date.now() - startedAt;
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
@@ -681,7 +695,7 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   // Issue #1791 — the budget the message reports, and the floor's value.
   //
@@ -692,6 +706,7 @@ describe("spawnSelfUpdate", async () => {
   // spawned at all.
   it("reports the PARTIAL budget a slow bootout left, not the whole one", async () => {
     setPlatform("darwin");
+    useFakeClock();
     // 4s of the 10s budget: the bootstrap is left with ~6s — comfortably
     // above the floor (1s) even when a loaded runner overshoots the delay by
     // a second or two, and comfortably below the whole budget.
@@ -702,11 +717,13 @@ describe("spawnSelfUpdate", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-partial-"));
     try {
       stubSelfUpdateScript(home);
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
       // The budget the call was LEFT with, parsed out of the message and
@@ -727,10 +744,11 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 40_000);
+  });
 
   it("short-circuits when a slow bootout left less than the floor", async () => {
     setPlatform("darwin");
+    useFakeClock();
     // 9.5s of the 10s budget: the bootstrap is left with ~500ms — under the
     // floor — so it must NOT be spawned at all (starting it and killing it
     // at once could still register the job).
@@ -738,11 +756,13 @@ describe("spawnSelfUpdate", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-floor-"));
     try {
       stubSelfUpdateScript(home);
-      const result = await spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
-        version: "9.9.9",
-        assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
-        checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
-      });
+      const result = await runOnFakeClock(
+        spawnSelfUpdate(fakeApp({ MULLION_HOME: home }), {
+          version: "9.9.9",
+          assetUrl: "https://example.invalid/mullion-9.9.9.tgz",
+          checksumUrl: "https://example.invalid/mullion-9.9.9.tgz.sha256",
+        }),
+      );
       expect(result.ok).toBe(false);
       expect(result.status).toBe(500);
       expect(asFailure(result).message).toMatch(/already exhausted/);
@@ -758,7 +778,7 @@ describe("spawnSelfUpdate", async () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }, 40_000);
+  });
 
   it("still uses systemd-run on linux", async () => {
     setPlatform("linux");

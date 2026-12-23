@@ -1,3 +1,4 @@
+import "../helpers/no-github-retry-delay.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "node:crypto";
 import {

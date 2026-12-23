@@ -8,6 +8,7 @@
 // poller's warm cache, with an optional ?branch= filter.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import "../helpers/no-github-retry-delay.js";
 import { pairedAgentEnv } from "../helpers/agent-identity.js";
 // Must come before any import below that could itself trigger loading
 // "node-pty" — see mock-pty.ts's header comment for the empirically

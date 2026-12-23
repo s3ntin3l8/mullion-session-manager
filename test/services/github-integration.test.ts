@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import crypto from "node:crypto";
+import "../helpers/no-github-retry-delay.js";
 import type * as GithubAppModule from "../../src/services/github-app.js";
 
 const mockGetInstallationToken = vi.hoisted(() => vi.fn());

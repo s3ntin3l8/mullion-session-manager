@@ -30,6 +30,14 @@ vi.mock("node:child_process", async (importOriginal) =>
 );
 
 const { buildApp } = await import("../../src/app.js");
+const { setChildNotifierTimingForTests } =
+  await import("../../src/services/child-finish-notifier.js");
+setChildNotifierTimingForTests({
+  exitPollMs: 50,
+  remoteSyncMs: 50,
+  reconcileMs: 50,
+  gatePollMs: 50,
+});
 const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
@@ -361,7 +369,8 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     f.idle();
     const child = await f.spawnChild();
     for (const cb of child.pty.exitListeners) cb({ exitCode: 0 });
-    await new Promise((r) => setTimeout(r, 2_500));
+    // Several exit polls (50 ms each here), so a wrong confirmation would have landed.
+    await new Promise((r) => setTimeout(r, 250));
     await settle();
     expect(f.queued()).toEqual([]);
     expect(wakeWrites(f.parentPty)).toEqual([]);

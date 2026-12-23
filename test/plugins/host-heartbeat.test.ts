@@ -6,6 +6,7 @@ import Fastify from "fastify";
 import { eq } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client-core.js";
 
 // Exercises the real background timer wiring end-to-end (plugin -> service
 // -> a genuine unreachable-host ping) — test/routes/hosts.test.ts covers
@@ -30,7 +31,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_ROLE = "primary";
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "1";
+    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
   });
 
   afterAll(() => {
@@ -94,7 +95,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
         8000,
       );
     } finally {
-      process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "1";
+      process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
     }
   });
 
@@ -114,8 +115,8 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       .returning()
       .all();
 
-    // Long enough for several real sweep ticks (1s interval) to have run.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // Long enough for several real sweep ticks (0.1s interval) to have run.
+    await new Promise((resolve) => setTimeout(resolve, 500));
     expect(app.hostHeartbeatTracker?.getHealth(row.id).status).toBe("pending");
   });
 
@@ -123,6 +124,9 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     const slowAgent = Fastify();
     slowAgent.get("/internal/protocol", () => new Promise(() => {}));
     await slowAgent.ready();
+    // The ping times out after 2s here and sweeps tick every 0.25s.
+    const restoreTimeout = overrideDefaultRequestTimeoutForTests(2000);
+    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.25";
     try {
       const app = await buildTestApp();
       const created = await seedHostResponse(app, {
@@ -135,23 +139,20 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       // Anchor on the first real result instead of a fixed absolute
       // sleep — less sensitive to scheduling jitter between test start
       // and the first tick firing. The first sweep's ping times out
-      // after ~5s (bounded by RemoteHostClient's REQUEST_TIMEOUT_MS), so
-      // this is the first miss.
+      // after ~2s (the request timeout above), so this is the first miss.
       await waitUntil(() => app.hostHeartbeatTracker?.getHealth(id).status !== "pending", 8000);
       expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("degraded");
 
-      // Without the guard, ticks at t=1/2/3s each start their own
-      // independent ping, so a 2nd and 3rd miss land within ~1-2s of the
-      // first (each of those pings started only 1-2s later, so times
-      // out only 1-2s later) — reaching "offline" almost immediately
-      // after this point. With the guard, only one sweep runs at a
-      // time, so the next miss can't land until a full ~5s ping cycle
-      // after this one, well outside this window — the 3s wait
-      // discriminates the two outcomes without needing to predict
-      // exactly when either miss lands.
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      // Without the guard, every 0.25s tick starts its own independent
+      // ping, so a 2nd and 3rd miss land 0.25s and 0.5s after the first —
+      // reaching "offline" within this wait. With the guard, only one
+      // sweep runs at a time, so the next miss can't land until a full ~2s
+      // ping cycle after this one, well outside this window.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
       expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("degraded");
     } finally {
+      restoreTimeout();
+      process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
       await slowAgent.close();
     }
   }, 20000);
@@ -175,7 +176,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_ROLE = "primary";
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "1";
+    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
   });
 
   afterAll(() => {

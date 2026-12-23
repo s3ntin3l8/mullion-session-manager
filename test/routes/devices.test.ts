@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, onTestFinished, afterEach, vi } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see mock-pty.ts's header comment for the
 // empirically confirmed hoisting/ordering failure mode.
@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { makePng } from "../helpers/png.js";
+import { runOnFakeClock, useFakeClock } from "../helpers/fake-clock.js";
 import { devices } from "../../src/db/schema.js";
 import { listAvds } from "../../src/services/avd-manager.js";
 import { REVERSE_REMOVE_TIMEOUT_MS } from "../../src/services/device-manager.js";
@@ -909,6 +910,9 @@ describe("devices routes", () => {
         });
         for (const port of [3000, 5173, 8080]) await (device as Device).reversePort(port);
 
+        // The 2 s removal bound elapses on a fake clock.
+        useFakeClock();
+        onTestFinished(() => void vi.useRealTimers());
         const stopping = app.inject({ method: "POST", url: `/api/devices/${id}/stop` });
         // All three removals start together, well inside the first bound: run
         // one after another, only the first would have started by now.
@@ -917,7 +921,7 @@ describe("devices routes", () => {
         });
         // And the hanging removals do not hang the stop, nor are they repeated
         // by an overlapping teardown.
-        expect((await stopping).statusCode).toBe(204);
+        expect((await runOnFakeClock(Promise.resolve(stopping))).statusCode).toBe(204);
         expect(remove).toHaveBeenCalledTimes(3);
       });
 

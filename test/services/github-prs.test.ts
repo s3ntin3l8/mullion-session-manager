@@ -1,3 +1,4 @@
+import "../helpers/no-github-retry-delay.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
 import {

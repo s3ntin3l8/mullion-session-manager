@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty" — see mock-pty.ts's header comment for the empirically
 // confirmed hoisting/ordering failure mode.
+import "../helpers/no-github-retry-delay.js";
 import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import os from "node:os";
 import path from "node:path";

@@ -18,6 +18,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { placeNodeBinary } from "./node-binary.js";
 
 export const execFileAsync = promisify(execFile);
 
@@ -272,13 +273,12 @@ else
 fi
 `,
   );
-  // Copying (not symlinking) the real node binary — same reasoning as
+  // A real file (not a symlink) for the node binary — same reasoning as
   // self-update.test.ts's own writeShims: a symlinked binary can resolve
   // its own sibling paths differently, and this also gives the prereq
   // check's \`command -v node\` a binary that lives inside binDir, which the
   // CHANGEME-substitution assertions below rely on.
-  fs.copyFileSync(process.execPath, path.join(binDir, "node"));
-  fs.chmodSync(path.join(binDir, "node"), 0o755);
+  placeNodeBinary(path.join(binDir, "node"));
 }
 
 // This suite may itself be running inside a Mullion-hosted session, which

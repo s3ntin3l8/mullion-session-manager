@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import "../helpers/no-github-retry-delay.js";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp, buildTeardownApp } from "../helpers/app.js";
