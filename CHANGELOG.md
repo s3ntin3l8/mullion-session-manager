@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.85](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.84...v0.3.85) (2026-12-23)
+
+
+### Features
+
+* **tasks:** pick the worker model per round type ([b36dfae](https://github.com/s3ntin3l8/mullion-session-manager/commit/b36dfaecdde2f1af969ca0ed79e1855f7068c6cf))
+* **tasks:** show used worker slots and host load on the Tasks board ([9365d40](https://github.com/s3ntin3l8/mullion-session-manager/commit/9365d4078296ffac9ebcffd9ae3ec78802a19aa2))
+
+
+### Bug Fixes
+
+* **github:** poll each repository at its own pace and with conditional requests ([a2bc5c1](https://github.com/s3ntin3l8/mullion-session-manager/commit/a2bc5c1b460cf4d8b2783cb0ec6e75947d817d0d))
+* **projects:** correct the "Also lives on" hint about hosts without a path ([682b347](https://github.com/s3ntin3l8/mullion-session-manager/commit/682b347f767b5e75663c98a015b2d9de306982b7))
+
 ## [0.3.84](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.83...v0.3.84) (2026-12-23)
 
 
