@@ -128,6 +128,14 @@ describe("hostLoad1m and its sampler", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("unrefs its timer so it cannot keep the process alive", () => {
+    vi.useRealTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    start();
+    const handle = setIntervalSpy.mock.results[0].value as NodeJS.Timeout;
+    expect(handle.hasRef()).toBe(false);
+  });
+
   it("starts no timer on Linux, and reads os.loadavg() there", () => {
     setPlatform("linux");
     vi.spyOn(os, "loadavg").mockReturnValue([1.5, 0, 0]);
