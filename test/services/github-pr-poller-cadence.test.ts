@@ -45,6 +45,10 @@ import {
 import { registerGitHubTokenIdentity } from "../../src/services/github-token-identity.js";
 import { githubRequest } from "../../src/services/github-request.js";
 import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
+import {
+  githubRequestStats,
+  resetGitHubRequestStatsForTests,
+} from "../../src/services/github-request-stats.js";
 
 interface Call {
   path: string;
@@ -135,6 +139,7 @@ beforeEach(() => {
   clearConditionalStoreForTests();
   clearDefaultBranchNameCacheForTests();
   resetGitHubRateLimitForTests();
+  resetGitHubRequestStatsForTests();
 });
 
 afterEach(() => {
@@ -145,6 +150,16 @@ afterEach(() => {
 });
 
 describe("per-repository cadence", () => {
+  it("counts every poll request as the pr-poller caller", async () => {
+    addRepo("a");
+    start();
+    await advance(61_000);
+
+    const { requests } = githubRequestStats();
+    expect(requests.length).toBeGreaterThan(0);
+    expect(new Set(requests.map((r) => r.caller))).toEqual(new Set(["pr-poller"]));
+  });
+
   it("costs under 15% of one shared timer for 1 active and 22 quiet repositories", async () => {
     openPr.add("busy");
     addRepo("busy");

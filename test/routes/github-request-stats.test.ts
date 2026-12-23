@@ -83,8 +83,9 @@ describe("GET /api/github/request-stats", () => {
       "GET /repos/:owner/:repo/pulls/:n",
     );
 
-    // The poller's own timers: the staggered first fetch, then the sweep tick.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // The poller's own timers: the first fetch, then the next due one. Date is
+    // faked too, because each repo's due time is read from the clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const stop = startGitHubPRPoller(app);
     try {
       await vi.advanceTimersByTimeAsync(0);
