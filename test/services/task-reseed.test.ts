@@ -217,6 +217,52 @@ describe("reseedTaskIfSessionExited", () => {
     expect(updated.sessionId).toBe(task.sessionId);
   });
 
+  // #4161 — the red-CI return must not start a worker beside a live reviewer.
+  function withReviewer() {
+    const { task, sessionId } = insertTaskWithSession("active");
+    const reviewSessionId = insertSessionRow("active").id;
+    app.db.update(tasks).set({ reviewSessionId }).where(eq(tasks.id, task.id)).run();
+    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    return { task: row, sessionId, reviewSessionId };
+  }
+
+  const reseedEndingReviewer = (task: typeof tasks.$inferSelect, reviewSessionId: number) =>
+    reseedTaskIfSessionExited(app, task, project, "prompt", "test", {
+      force: true,
+      endReviewSessionId: reviewSessionId,
+    });
+
+  const sessionStatus = (id: number) =>
+    app.db.select().from(sessions).where(eq(sessions.id, id)).get()?.status;
+
+  it("terminates the in-flight reviewer before the replacement worker spawns", async () => {
+    const { task, sessionId, reviewSessionId } = withReviewer();
+    mockSuccessfulSpawn();
+
+    expect(await reseedEndingReviewer(task, reviewSessionId)).toBe(true);
+
+    expect(mockTerminate.mock.calls).toEqual([[String(reviewSessionId)], [String(sessionId)]]);
+    expect(Math.max(...mockTerminate.mock.invocationCallOrder)).toBeLessThan(
+      mockCreateSessionRecord.mock.invocationCallOrder[0],
+    );
+    expect(sessionStatus(reviewSessionId)).toBe("killed");
+    const [updated] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    expect(updated.reviewSessionId).toBeNull();
+  });
+
+  it("starts nothing when the reviewer cannot be terminated", async () => {
+    const { task, sessionId, reviewSessionId } = withReviewer();
+    mockTerminate.mockRejectedValueOnce(new Error("host down"));
+
+    expect(await reseedEndingReviewer(task, reviewSessionId)).toBe(false);
+
+    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
+    expect(sessionStatus(sessionId)).toBe("active");
+    expect(sessionStatus(reviewSessionId)).toBe("active");
+    const [updated] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    expect(updated.reviewSessionId).toBe(reviewSessionId);
+  });
+
   it("with force: true — terminates the still-active session, then spawns fresh", async () => {
     const { task, sessionId } = insertTaskWithSession("active");
     const newSessionId = mockSuccessfulSpawn();

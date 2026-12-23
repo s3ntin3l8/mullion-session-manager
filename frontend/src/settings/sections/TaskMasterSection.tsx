@@ -335,7 +335,7 @@ export function TaskMasterSection() {
       </Row>
       <Row
         label="Reset to server defaults"
-        desc="Return Enable, Max concurrent claims, Per-task budget, Progress-comment throttle, Rate-limit grace period, and Skip permissions to the server's defaults. Pause auto-claim and Review-agent CI wait are left as they are."
+        desc="Return Enable, Max concurrent claims, Per-task budget, Progress-comment throttle, Rate-limit grace period, and Skip permissions to the server's defaults. Pause auto-claim, Review while CI runs and Review-agent CI wait are left as they are."
       >
         <SecondaryButton
           onClick={() => {

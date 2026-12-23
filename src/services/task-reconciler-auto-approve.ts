@@ -8,7 +8,6 @@ import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
-import { killSession } from "./session-lifecycle.js";
 import { clearDirtyWorktreeHold, noteAutoApproveWorktree } from "./task-dirty-worktree.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
@@ -425,22 +424,6 @@ async function attemptReturnRedCiToWorker(
       .set({ ciReturnHeadSha: current.headSha, ciRerunCount: 0 })
       .where(eq(tasks.id, task.id))
       .run();
-    // #4161 — with reviews running beside CI, a session reviewer may still be
-    // in this worktree: end it, never two agents there. Only after the worker
-    // was re-seeded (a rolled-back return keeps its review); the hand-back
-    // clears the handle and dispatches a fresh review.
-    if (
-      resolvedTaskMaster.reviewDuringCi &&
-      task.reviewSessionId !== null &&
-      !hasIngestedCurrentReview(task)
-    ) {
-      void killSession(app, task.reviewSessionId).catch((err) => {
-        app.log.warn(
-          { err, taskId: task.id, reviewSessionId: task.reviewSessionId },
-          "task reconcile: failed to end the in-flight review session on a red-CI return",
-        );
-      });
-    }
   }
   return true;
 }

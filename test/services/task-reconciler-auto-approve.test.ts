@@ -33,7 +33,7 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks, autoReturnTask, resetAutoApproveBackoff } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, projects, sessions } = await import("../../src/db/schema.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const reviewEnd = await import("../../src/services/task-review-end.js");
 const { resetCiApprovalGateLogsForTests } =
@@ -325,35 +325,67 @@ describe("reconcileTasks — auto-approve sweep", () => {
       expect(reconcilerMocks.mockMergePullRequest).not.toHaveBeenCalled();
     });
 
-    it("ends a session review still in flight when a red CI returns the worker (#4161)", async () => {
-      const app = await openApp();
-      const { taskId, projectId } = await returnableCandidate(app);
-      const reviewer = await app.inject({
-        method: "POST",
-        url: "/api/sessions",
-        payload: { projectId, command: "bash" },
-      });
-      const reviewSessionId = reviewer.json().id as number;
-      await setTask(app, taskId, {
-        reviewSessionId,
-        lastReviewVerdict: null,
-        reviewFindingsIngestedSessionId: null,
-      });
-      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
-      mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
-      mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "failure" }]);
-      reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(true);
+    it.each([true, false])(
+      "hands the in-flight reviewer to the re-seed to end on a red-CI return (reviewDuringCi %s)",
+      async (reviewDuringCi) => {
+        const app = await openApp();
+        const { taskId, projectId } = await returnableCandidate(app);
+        await app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { taskMaster: { reviewDuringCi } },
+        });
+        const reviewer = await app.inject({
+          method: "POST",
+          url: "/api/sessions",
+          payload: { projectId, command: "bash" },
+        });
+        const reviewSessionId = reviewer.json().id as number;
+        await setTask(app, taskId, {
+          reviewSessionId,
+          lastReviewVerdict: null,
+          reviewFindingsIngestedSessionId: null,
+        });
+        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
+        mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
+        mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "failure" }]);
+        reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(true);
 
-      expect((await tick(app, taskId)).status).toBe("in_progress");
-      await vi.waitFor(() => {
-        const reviewSession = app.db
+        expect((await tick(app, taskId)).status).toBe("in_progress");
+        expect(reconcilerMocks.mockReseedTaskIfSessionExited.mock.calls[0]?.[5]).toEqual({
+          force: true,
+          endReviewSessionId: reviewSessionId,
+        });
+      },
+    );
+
+    it.each([
+      { reseeded: true, stops: 1 },
+      { reseeded: false, stops: 0 },
+    ])(
+      "stops an in-flight Hermes run only once the red-CI round starts (re-seeded $reseeded)",
+      async ({ reseeded, stops }) => {
+        const app = await openApp();
+        const { taskId } = await returnableCandidate(app);
+        await setTask(app, taskId, {
+          reviewSessionId: null,
+          reviewRunId: "run-1",
+          lastReviewVerdict: null,
+          reviewFindingsIngestedSessionId: null,
+        });
+        const task = await getTask(app, taskId);
+        const project = app.db
           .select()
-          .from(sessions)
-          .where(eq(sessions.id, reviewSessionId))
-          .get();
-        expect(reviewSession?.status).toBe("killed");
-      });
-    });
+          .from(projects)
+          .where(eq(projects.id, task.projectId))
+          .get()!;
+        reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(reseeded);
+
+        await autoReturnTask(app, task, project, { reason: "ci", seedPrompt: "fix CI" });
+
+        expect(mockStopHermesRun).toHaveBeenCalledTimes(stops);
+      },
+    );
 
     it.each([
       { latest: "cancelled", older: "success", expectedStatus: "reviewing" },

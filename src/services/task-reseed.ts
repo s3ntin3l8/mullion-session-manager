@@ -201,13 +201,21 @@ export async function reseedTaskIfSessionExited(
   project: ProjectRow,
   prompt: string,
   logContext: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; endReviewSessionId?: number | null } = {},
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return false;
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
   const wasActive = session?.status === "active";
+  if (wasActive && !opts.force) return false;
+  // #4161 — a reviewer still in this worktree ends first: never two agents
+  // there. Before the worker is touched, so a failure leaves both as they were.
+  if (
+    opts.endReviewSessionId != null &&
+    !(await endInFlightReviewSession(app, task.id, opts.endReviewSessionId, logContext))
+  ) {
+    return false;
+  }
   if (wasActive) {
-    if (!opts.force) return false;
     // Issue #988's investigation: `terminate()` below awaits `stopScope()`
     // (session-process.ts), which awaits `systemctl --user stop` — this can
     // take up to systemd's own `DefaultTimeoutStopSec` (90s in the incident
@@ -410,6 +418,52 @@ export async function reseedTaskIfSessionExited(
       ? `${logContext}: force-terminated the still-active session and re-seeded a fresh one in the same worktree`
       : `${logContext}: re-seeded a fresh session in the same worktree (previous session had exited)`,
   );
+  return true;
+}
+
+/**
+ * Terminates a task's still-running review session and drops the task's handle
+ * to it, so a later pass spawns a fresh reviewer even if the re-seed that
+ * follows fails. Returns false when the terminate was not confirmed: the
+ * reviewer may still be writing, so nothing else may start in the worktree.
+ * Flips the row to "killed" before the await, like the worker path below.
+ */
+async function endInFlightReviewSession(
+  app: FastifyInstance,
+  taskId: number,
+  reviewSessionId: number,
+  logContext: string,
+): Promise<boolean> {
+  const [session] = app.db.select().from(sessions).where(eq(sessions.id, reviewSessionId)).all();
+  const claimedKilled = app.db
+    .update(sessions)
+    .set({ status: "killed" })
+    .where(and(eq(sessions.id, reviewSessionId), eq(sessions.status, "active")))
+    .run();
+  if (session && claimedKilled.changes > 0) {
+    try {
+      await resolveBackend(app, resolveSessionHostId(app, session)).terminate(
+        String(reviewSessionId),
+      );
+      closeSessionBrowserBindings(app, reviewSessionId);
+    } catch (err) {
+      app.db
+        .update(sessions)
+        .set({ status: "active" })
+        .where(and(eq(sessions.id, reviewSessionId), eq(sessions.status, "killed")))
+        .run();
+      app.log.warn(
+        { err, taskId, reviewSessionId },
+        `${logContext}: failed to terminate the in-flight review session, not re-seeding`,
+      );
+      return false;
+    }
+  }
+  app.db
+    .update(tasks)
+    .set({ reviewSessionId: null, reviewSeedDelivered: null, reviewSpawnClaimedAt: null })
+    .where(and(eq(tasks.id, taskId), eq(tasks.reviewSessionId, reviewSessionId)))
+    .run();
   return true;
 }
 
