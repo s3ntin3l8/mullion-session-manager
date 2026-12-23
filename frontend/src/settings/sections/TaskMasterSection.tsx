@@ -17,6 +17,7 @@ import {
   reviewAgentOptions,
   withCurrentReviewAgent,
 } from "../agentOptions.js";
+import { TaskMasterProjects } from "./TaskMasterProjects.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
 // is surfaced at all (it previously only had a backend/API surface). Every
@@ -62,8 +63,8 @@ export function TaskMasterSection() {
         label="Pause auto-claim"
         desc={
           "Stop claiming new ready tasks. Tasks already running are unaffected, tasks parked" +
-          " on a provider rate limit still resume after their reset, and you can still claim a" +
-          " task manually from the Tasks panel." +
+          " on a provider rate limit still resume after their reset (unless their project has" +
+          " auto-claim off), and you can still claim a task manually from the Tasks panel." +
           (resolved.enabled ? "" : " Has no effect while Task Master is off.")
         }
       >
@@ -393,6 +394,8 @@ export function TaskMasterSection() {
           Reset
         </SecondaryButton>
       </Row>
+
+      <TaskMasterProjects />
 
       <Eyebrow
         title="Server settings"

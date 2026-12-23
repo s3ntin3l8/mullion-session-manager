@@ -187,8 +187,9 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       const task = await api.unclaimTask(id);
       void get().refreshTasks();
       // Said here so the drag and both buttons all say it.
-      const { taskMasterEnabled, settings, pushToast } = get();
-      if (taskMasterEnabled && settings.taskMaster?.autoClaimPaused !== true) {
+      const { taskMasterEnabled, settings, projects, pushToast } = get();
+      const projectOff = projects.find((p) => p.id === task.projectId)?.autoClaim === false;
+      if (taskMasterEnabled && settings.taskMaster?.autoClaimPaused !== true && !projectOff) {
         pushToast({
           kind: "info",
           message: "Auto-claim can queue this again. Move it to Backlog to keep it out.",

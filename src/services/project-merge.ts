@@ -65,6 +65,8 @@ const FILLABLE_SETTINGS = [
   "defaultReviewAgent",
   "setupRecipe",
   "maxAutoReturnRounds",
+  "autoClaim",
+  "maxConcurrentTasks",
   "conventionalCommitTitles",
   "autoTagRelease",
   "injectAgentGuide",

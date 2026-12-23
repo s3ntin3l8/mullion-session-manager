@@ -50,6 +50,8 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
 import { CONCURRENCY_CAPPED_STATUSES, recordTaskTransition } from "./task-state.js";
+import { projectSlotRefusal } from "./task-project-slots.js";
+import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import {
   resolveAgentCommand,
   resolveReviewAgentCommand,
@@ -67,14 +69,8 @@ import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
-import {
-  holdForWorkerSlot,
-  hostSlotRefusal,
-  WORKER_SLOT_WAIT_PREFIX,
-  workerSlotWaitDetail,
-} from "./task-worker-slots.js";
+import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
-import { REVIEW_CAP_WAIT_PREFIX } from "../shared/constants.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -94,7 +90,9 @@ function blockedHoldDetail(blockedBy: string | null): string {
  * "Waiting for " prefix and are not it. */
 export function isBlockedHoldDetail(reason: string): boolean {
   return (
-    reason.startsWith(BLOCKED_HOLD_PREFIX) && !isCapacityWait(reason) && !isQuotaHoldDetail(reason)
+    reason.startsWith(BLOCKED_HOLD_PREFIX) &&
+    !isSlotWaitDetail(reason) &&
+    !isQuotaHoldDetail(reason)
   );
 }
 
@@ -166,8 +164,8 @@ async function blockedHold(
   }
   // Gate is clear: drop a hold text left by an earlier sweep.
   // (Capacity and quota waits also start "Waiting for ", but they are not this
-  // gate's to drop — task-worker-slots.ts, task-review-cap.ts and
-  // task-runway-hold.ts own them.)
+  // gate's to drop — task-worker-slots.ts, task-project-slots.ts,
+  // task-review-cap.ts and task-runway-hold.ts own them.)
   if (task.failureReason && isBlockedHoldDetail(task.failureReason)) {
     app.db
       .update(tasks)
@@ -182,15 +180,6 @@ async function blockedHold(
     });
   }
   return null;
-}
-
-/** A wait the reservation itself resolves or re-writes: a full host, or the
- * review limit. */
-function isCapacityWait(reason: string | null | undefined): boolean {
-  return (
-    !!reason &&
-    (reason.startsWith(WORKER_SLOT_WAIT_PREFIX) || reason.startsWith(REVIEW_CAP_WAIT_PREFIX))
-  );
 }
 
 /** A host's display name for a card, its id when none is known. */
@@ -484,7 +473,7 @@ export async function dispatchClaimedTask(
   if (task.failureReason === CODEX_TRUST_HOLD_DETAIL || isQuotaHoldDetail(task.failureReason)) {
     // codexTrustHold / runwayQuotaHold already cleared the hold columns and broadcast the event.
     failingSince = null;
-  } else if (task.dispatchHeld && !isCapacityWait(task.failureReason)) {
+  } else if (task.dispatchHeld && !isSlotWaitDetail(task.failureReason)) {
     // (A capacity wait is left for the reservation below: it either
     // resolves it or re-holds it with the same text, writing nothing.)
     const cleared = app.db
@@ -535,8 +524,12 @@ export async function dispatchClaimedTask(
     if (inFlight.length >= maxConcurrent) {
       return { reserved: false as const, capped: true as const };
     }
-    // Issue #4239 — the review limit, between the global and the host one.
-    // Fresh starts only: dispatchQueuedRetry does not ask.
+    // Issue #4215 — the project limit, then the review limit, between the global
+    // and the host one. Project first: a full project's task then keeps the
+    // project wait, which never counts as an occupied global slot.
+    const projectFull = projectSlotRefusal(tx, current.projectId);
+    if (projectFull !== null) return { reserved: false as const, projectFull };
+    // Issue #4239 — fresh starts only: dispatchQueuedRetry does not ask.
     const reviewFull = reviewCapReached(app);
     if (reviewFull !== null) return { reserved: false as const, reviewFull };
     // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
@@ -551,7 +544,7 @@ export async function dispatchClaimedTask(
         startedAt: new Date(),
         workerHostId: placement.hostId,
         // A capacity wait ends with the reservation that resolves it.
-        ...(isCapacityWait(current.failureReason)
+        ...(isSlotWaitDetail(current.failureReason)
           ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
           : {}),
       })
@@ -563,6 +556,11 @@ export async function dispatchClaimedTask(
   if (!reservation.reserved) {
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
+    }
+    if ("projectFull" in reservation && reservation.projectFull) {
+      const { limit } = reservation.projectFull;
+      holdSlotWait(PROJECT_SLOT_WAIT_DETAIL);
+      return { ok: false, reason: "project-cap", limit, detail: PROJECT_SLOT_WAIT_DETAIL };
     }
     if ("reviewFull" in reservation && reservation.reviewFull) {
       const { inReview, limit } = reservation.reviewFull;

@@ -42,12 +42,15 @@ export function TaskStatusBlock({
   // Optional: board tests stub `settings` without `taskMaster`. Missing means
   // not paused, which is also the setting's default.
   const autoClaimPaused = useDashboardStore((s) => s.settings.taskMaster?.autoClaimPaused === true);
+  const projectAutoClaimOff = useDashboardStore(
+    (s) => s.projects?.find((p) => p.id === task.projectId)?.autoClaim === false,
+  );
   const badge = taskStatusBadge(task);
   const since = statusSince(task);
   const sinceMs = since ? Date.parse(since) : NaN;
   const attention = needsYouReason(task);
   const step = taskStepIndex(task);
-  const next = taskNextStep(task, { autoClaimPaused });
+  const next = taskNextStep(task, { autoClaimPaused, projectAutoClaimOff });
   return (
     <div className="sb-taskstatus" data-testid="task-status-block">
       <div className="sb-taskstatus-head">

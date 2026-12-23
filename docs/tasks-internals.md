@@ -3499,7 +3499,8 @@ The park leaves the branch with `resumeQueued`, so the claim after the reset
 resumes it through `dispatchQueuedRetry`. The auto-claim sweep makes that
 claim even while auto-claim is paused (`#4184`): it takes a `ready` row whose
 `failureReason` is `RATE_LIMIT_PARK_REASON` and whose `rateLimitUntil` has
-passed, and no other. When the park interrupted an
+passed, and no other. A project with auto-claim off (`projects.autoClaim`) is
+skipped even then. When the park interrupted an
 auto-return round, the row still holds that round's `resumeSeedPrompt` (see
 [Review agent mechanics](#review-agent-mechanics)), and the dispatch spawns
 with it instead of the retry prompt and keeps `approvalCarriedAt`, so a

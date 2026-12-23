@@ -17,6 +17,9 @@ export type DispatchTaskOutcome =
         | "host-cap"
         // Issue #4239 — `maxInReview` tasks are in review; a fresh start waits.
         | "review-cap"
+        // Issue #4215 — the task's project is at its task limit; the task
+        // stays `claimed` with a capacity wait on it (`limit`).
+        | "project-cap"
         | "worktree-failed"
         | "spawn-failed"
         | "placement-refused"
@@ -33,7 +36,7 @@ export type DispatchTaskOutcome =
         // queued; the task stays `claimed` until the quarantine lifts.
         | "quota-held";
       detail?: string;
-      /** Only set for "cap", "host-cap" and "review-cap" — the concurrency limit that was hit. */
+      /** Only set for "cap", "host-cap", "project-cap" and "review-cap" — the concurrency limit that was hit. */
       limit?: number;
       /** Only set for "host-cap" — the host that is full. */
       hostId?: string;

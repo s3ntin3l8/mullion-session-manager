@@ -1565,6 +1565,27 @@
       "settle": 500
     },
     {
+      "name": "settings-task-master",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Task Master\")"
+        },
+        {
+          "waitFor": "[data-testid^=\"task-master-project-\"] >> nth=0"
+        },
+        {
+          "hover": "[data-testid^=\"task-master-project-\"] >> nth=-1"
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-mcp-servers",
       "path": "/",
       "tags": ["check", "audit"],

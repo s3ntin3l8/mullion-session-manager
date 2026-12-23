@@ -42,6 +42,8 @@ import { ensureRemoteHostProtocols } from "./host-agents.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { CONCURRENCY_CAPPED_STATUSES, recordTaskTransition } from "./task-state.js";
+import { projectSlotRefusal } from "./task-project-slots.js";
+import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import {
   resolveAgentCommand,
   resolveReviewAgentCommand,
@@ -60,12 +62,7 @@ import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS } from "./task-claim-types.js";
-import {
-  holdForWorkerSlot,
-  hostSlotRefusal,
-  WORKER_SLOT_WAIT_PREFIX,
-  workerSlotWaitDetail,
-} from "./task-worker-slots.js";
+import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 
 export type RetryTaskOutcome =
   | { ok: true; session: Awaited<ReturnType<typeof withLiveStatus>>; seedDelivered: boolean }
@@ -78,6 +75,7 @@ export type RetryTaskOutcome =
         // Issue #4016 — the retry's host is at its per-host worker limit; the
         // retry stays `claimed` with a capacity wait and starts once a slot frees.
         | "host-cap"
+        | "project-cap"
         | "no-worktree"
         | "remote-not-supported"
         | "worktree-failed"
@@ -102,7 +100,7 @@ export type RetryTaskOutcome =
         // queued; the retry stays `claimed` until the quarantine lifts.
         | "quota-held";
       detail?: string;
-      /** Only set for "cap" and "host-cap" — mirrors claimTask's own shape. */
+      /** Only set for "cap", "host-cap" and "project-cap" — mirrors claimTask's own shape. */
       limit?: number;
       /** Only set for "host-cap" — the host that is full. */
       hostId?: string;
@@ -358,6 +356,8 @@ export async function dispatchQueuedRetry(
     }
     // Issue #4016 — the per-host gate, after the global one; see
     // dispatchClaimedTask's reservation.
+    const projectFull = projectSlotRefusal(tx, current.projectId);
+    if (projectFull !== null) return { reserved: false as const, projectFull };
     const hostFull = hostSlotRefusal(tx, workerHostId);
     if (hostFull !== null) return { reserved: false as const, hostFull };
     tx.update(tasks)
@@ -366,7 +366,7 @@ export async function dispatchQueuedRetry(
         claimedAt: new Date(),
         startedAt: new Date(),
         workerHostId,
-        ...(current.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX)
+        ...(isSlotWaitDetail(current.failureReason)
           ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
           : {}),
         resumeQueued: false,
@@ -383,6 +383,16 @@ export async function dispatchQueuedRetry(
   if (!reservation.reserved) {
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
+    }
+    if ("projectFull" in reservation && reservation.projectFull) {
+      const { limit } = reservation.projectFull;
+      holdForWorkerSlot(app, task, PROJECT_SLOT_WAIT_DETAIL, {
+        placementRequirement: requirementJson,
+        // No longer waiting on the original host, so drop its Start fresh offer.
+        retryHostId: null,
+        retryStrandedOnHost: false,
+      });
+      return { ok: false, reason: "project-cap", limit, detail: PROJECT_SLOT_WAIT_DETAIL };
     }
     if ("hostFull" in reservation && reservation.hostFull) {
       const { hostId, limit } = reservation.hostFull;

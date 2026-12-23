@@ -40,6 +40,8 @@ export function ProjectEditModal({
       initialAcceptsMessagesFrom={project.acceptsMessagesFrom}
       initialAcceptsMessagesFromList={project.acceptsMessagesFromList}
       initialMaxAutoReturnRounds={project.maxAutoReturnRounds}
+      initialAutoClaim={project.autoClaim}
+      initialMaxConcurrentTasks={project.maxConcurrentTasks}
       initialConventionalCommitTitles={project.conventionalCommitTitles}
       initialAutoTagRelease={project.autoTagRelease}
       // Issue #1726 / roadmap 8.12 — the project's own placement
@@ -70,6 +72,8 @@ export function ProjectEditModal({
         acceptsMessagesFrom,
         acceptsMessagesFromList,
         maxAutoReturnRounds,
+        autoClaim,
+        maxConcurrentTasks,
         conventionalCommitTitles,
         autoTagRelease,
         createDir,
@@ -96,6 +100,8 @@ export function ProjectEditModal({
           acceptsMessagesFrom,
           acceptsMessagesFromList,
           maxAutoReturnRounds,
+          autoClaim,
+          maxConcurrentTasks,
           conventionalCommitTitles,
           autoTagRelease,
           createDir,

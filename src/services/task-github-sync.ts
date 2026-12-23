@@ -25,7 +25,7 @@
 import { trimDiagnosticsForComment } from "./task-failure-diagnostics.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
-import { tasks } from "../db/schema.js";
+import { projects, tasks } from "../db/schema.js";
 import { mergeRecordedSet } from "./task-merge-human.js";
 import {
   getIntegration,
@@ -296,6 +296,23 @@ async function runSync(
       // #2940 — a parked worker resumes by itself, so this is a pause notice
       // (not the terminal failure above); the claim on resume re-adds the label.
       await removeLabel(token, owner, repo, issueNumber, LABEL_CLAIMED);
+      // #4215 — nothing resumes a park while the project's auto-claim is off.
+      const [parkProject] = app.db
+        .select({ autoClaim: projects.autoClaim })
+        .from(projects)
+        .where(eq(projects.id, task.projectId))
+        .all();
+      if (parkProject?.autoClaim === false) {
+        await createComment(
+          token,
+          owner,
+          repo,
+          issueNumber,
+          "Paused: the agent hit its provider usage limit. Auto-claim is off for this project, so it will not resume by itself.",
+        );
+        lastProgressCommentAt.delete(task.id);
+        break;
+      }
       await createComment(
         token,
         owner,

@@ -488,6 +488,12 @@ export const projects = sqliteTable("projects", {
   // sensible default that works for every project, so a global fallback is
   // useful here where it wasn't for those two.
   maxAutoReturnRounds: integer("max_auto_return_rounds"),
+  // Issue #4215 — whether the auto-claim sweep picks up this project's ready
+  // tasks. Null means on. Claiming by hand is never affected.
+  autoClaim: integer("auto_claim", { mode: "boolean" }),
+  // Issue #4215 — the most `in_progress` tasks of this project at once, on top
+  // of the global and per-host limits. Null means no project limit.
+  maxConcurrentTasks: integer("max_concurrent_tasks"),
   // #761 — opt-in per project, same no-install-wide-tier posture as
   // mergeOnApprove/autoApprove above: whether this repo's own commit
   // history follows Conventional Commits is a property of that repo's own

@@ -10,7 +10,7 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { GET } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
-import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+import { PROJECT_SLOT_WAIT_DETAIL, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { quotaHoldDetail } from "../../src/services/task-runway-hold.js";
 import { reviewCapDetail } from "../../src/services/task-review-cap.js";
 import { workerSlotWaitDetail } from "../../src/services/task-worker-slots.js";
@@ -43,6 +43,7 @@ const CASES = [
   ["slot", "no reason (global cap)", claimed(null)],
   ["slot", "a full host", claimed(workerSlotWaitDetail(["build-1"]))],
   ["slot", "the review limit", claimed(reviewCapDetail(2, 2))],
+  ["slot", "a full project", claimed(PROJECT_SLOT_WAIT_DETAIL)],
   ["slot", "a blocker hold whose blocker closed", claimed("Waiting for #12 to close")],
   ["limit", "a quota hold", claimed(quota)],
   ["limit", "a rate-limit park", { status: "ready", rateLimitUntil: inAnHour }],
