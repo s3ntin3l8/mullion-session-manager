@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.3.84](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.83...v0.3.84) (2026-12-23)
+
+
+### Features
+
+* **github:** count GitHub API requests by caller and route ([7e31114](https://github.com/s3ntin3l8/mullion-session-manager/commit/7e311141ee4e087d89c542c3b59be7c6e01fea0d))
+* **hooks:** launch Task Master workers and reviewers with a lean context ([b703759](https://github.com/s3ntin3l8/mullion-session-manager/commit/b7037599cf667418332923528e87b848b015f635))
+* **projects:** choose which hosts a project may run on ([39b00ea](https://github.com/s3ntin3l8/mullion-session-manager/commit/39b00ea174b64c05aa251fd5c5271b1fb73628ad)), refs [#4209](https://github.com/s3ntin3l8/mullion-session-manager/issues/4209)
+* **sessions:** filter list_child_sessions and return a compact view by default ([99e6f8c](https://github.com/s3ntin3l8/mullion-session-manager/commit/99e6f8c05ef28f43e69cc2e1299bab095b90bb56))
+* **sessions:** report a rate-limited session as rate_limited with its reset time ([384d0ba](https://github.com/s3ntin3l8/mullion-session-manager/commit/384d0bab2a1cbab0d4c9d837a5e70bc4a2223b12))
+* **sessions:** share one CPU and memory limit across all background sessions on a host ([faf8079](https://github.com/s3ntin3l8/mullion-session-manager/commit/faf8079b91fc29c17d2eba621addf79856bb4086))
+* **sessions:** warn in spawn_child_session when live children share a nearly used provider quota ([#4231](https://github.com/s3ntin3l8/mullion-session-manager/issues/4231)) ([0cf1df2](https://github.com/s3ntin3l8/mullion-session-manager/commit/0cf1df289e62c12a404c10385e2d4de95ff34d69))
+* **tasks:** claim and unclaim tasks by dragging them on the board ([07d9163](https://github.com/s3ntin3l8/mullion-session-manager/commit/07d91632ac8db27edbeec48dbd6fbde76062c949))
+* **tasks:** claim ready tasks by priority and by how many tasks they unblock ([ba3757c](https://github.com/s3ntin3l8/mullion-session-manager/commit/ba3757cfd8f700e36a37776377f27e058ebfb6c3))
+* **tasks:** count a review suggestion tagged as a defect as a warning ([2cf316d](https://github.com/s3ntin3l8/mullion-session-manager/commit/2cf316d5632d843771f97d71bb775a7c16083fc6))
+* **tasks:** filter the board by startable, waiting reason, type, area and unblocking tasks ([8879821](https://github.com/s3ntin3l8/mullion-session-manager/commit/88798210e9a606f53d172d1f56d24432cdc92230))
+* **tasks:** limit how many tasks are in review before new ones start ([61f4165](https://github.com/s3ntin3l8/mullion-session-manager/commit/61f416591e602d40c9e52a33c50ff790f9e98825))
+* **tasks:** set auto-claim and a task limit per project ([832bd7f](https://github.com/s3ntin3l8/mullion-session-manager/commit/832bd7f13cd337146ec625d0d74c507cc30d4212))
+* **tasks:** start the task review while CI is still running ([640b14c](https://github.com/s3ntin3l8/mullion-session-manager/commit/640b14c2862cf35f87367799d682164e5855fbf5))
+
+
+### Bug Fixes
+
+* **github:** replace the GitHub connection pool after repeated network failures ([f598322](https://github.com/s3ntin3l8/mullion-session-manager/commit/f59832286423b9ee26a435fd9ee618590d4f5273))
+* **hosts:** show why an agent update is unavailable in the host row ([4be3c3f](https://github.com/s3ntin3l8/mullion-session-manager/commit/4be3c3f9c123dcf8e2ab5ca70c241f869c1ec2f8))
+* **sessions:** don't end a default wait_for_session on a hook-covered child's silence watchdog ([e7e5738](https://github.com/s3ntin3l8/mullion-session-manager/commit/e7e57388c12f47771fb05ef1d775a30a162c9601))
+* **sessions:** keep a stop_failure's api_error through idle_prompt and tell the parent ([7ccc302](https://github.com/s3ntin3l8/mullion-session-manager/commit/7ccc3029fad956e08d103a3d6586651ba1310888))
+* **sessions:** reconcile cross-host handoffs after disconnects ([b702d49](https://github.com/s3ntin3l8/mullion-session-manager/commit/b702d4976e7edb22c2071cd01be35a7f1ba9ef2d))
+* **sessions:** run child sessions with the Task Master worker CPU limits ([ab43894](https://github.com/s3ntin3l8/mullion-session-manager/commit/ab43894b92b617955df1d711d4c9b6cd9b8a5981))
+* **tasks:** cancel, not fail, a task whose issue is closed or loses its label ([3ef0815](https://github.com/s3ntin3l8/mullion-session-manager/commit/3ef08152be1b0a6ca1133820ede489210639fcbb))
+* **windows:** read the initial prompt from a file so Git Bash does not truncate it ([#4273](https://github.com/s3ntin3l8/mullion-session-manager/issues/4273)) ([2148ab8](https://github.com/s3ntin3l8/mullion-session-manager/commit/2148ab8a57e7898138d1a5192fe78f9801f1f554))
+* **windows:** run the setup recipe in Git Bash and log a shell that cannot start ([#4264](https://github.com/s3ntin3l8/mullion-session-manager/issues/4264)) ([a284dfa](https://github.com/s3ntin3l8/mullion-session-manager/commit/a284dfa7092f83dd569b1fa552a865f9da6b758b))
+
 ## [0.3.83](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.82...v0.3.83) (2026-12-23)
 
 
