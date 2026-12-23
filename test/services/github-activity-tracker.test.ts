@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { ActivityTracker } from "../../src/services/github-activity-tracker.js";
+import { buildApp } from "../../src/app.js";
 
 describe("ActivityTracker", () => {
   let tracker: ActivityTracker;
@@ -69,12 +70,12 @@ describe("ActivityTracker", () => {
     });
 
     it("resets stalled repo to active", () => {
-      tracker.recordPollResult("o/r", false);
+      tracker.recordPollResult("o/r", true);
       vi.advanceTimersByTime(310_000);
       expect(tracker.getIntervalFor("o/r")).toBe(30_000);
       expect(tracker.getStateForTests("o/r")).toBe("stalled");
 
-      tracker.recordWebhook("o/r");
+      tracker.recordWebhook("O/R");
       expect(tracker.getStateForTests("o/r")).toBe("active");
       expect(tracker.getIntervalFor("o/r")).toBe(15_000);
     });
@@ -88,37 +89,35 @@ describe("ActivityTracker", () => {
   });
 
   describe("stalled state transitions", () => {
-    it("enters stalled after staleThresholdMs without webhook activity", () => {
-      tracker.recordPollResult("o/r", false);
-      expect(tracker.getStateForTests("o/r")).toBe("quiet");
-
-      vi.advanceTimersByTime(310_000);
-      expect(tracker.getIntervalFor("o/r")).toBe(30_000);
-      expect(tracker.getStateForTests("o/r")).toBe("stalled");
-    });
-
-    it("returns aggressive interval when stalled", () => {
-      tracker.recordPollResult("o/r", false);
-      vi.advanceTimersByTime(310_000);
-      expect(tracker.getIntervalFor("o/r")).toBe(30_000);
-    });
-
-    it("keeps aggressive interval when stalled — only a webhook resets lastWebhookAt", () => {
-      tracker.recordPollResult("o/r", false);
-      vi.advanceTimersByTime(310_000);
-      tracker.getIntervalFor("o/r");
-
+    it("polls an active repo at twice the interval once webhooks fall silent", () => {
       tracker.recordPollResult("o/r", true);
-      expect(tracker.getStateForTests("o/r")).toBe("active");
-      // Poll activity doesn't reset lastWebhookAt — interval stays aggressive
-      // until an actual webhook arrives, so stalled detection isn't masked.
+      vi.advanceTimersByTime(310_000);
+      tracker.recordPollResult("o/r", true);
+      expect(tracker.getStateForTests("o/r")).toBe("stalled");
       expect(tracker.getIntervalFor("o/r")).toBe(30_000);
+    });
+
+    it("never speeds up a quiet repo for being silent", () => {
+      tracker.recordPollResult("o/r", false);
+      vi.advanceTimersByTime(3_600_000);
+      expect(tracker.getIntervalFor("o/r")).toBe(60_000);
+      expect(tracker.getStateForTests("o/r")).toBe("quiet");
+    });
+
+    it("slows a quiet repo that has sent a webhook to the webhook interval", () => {
+      tracker.recordWebhook("o/r");
+      tracker.recordPollResult("o/r", false);
+      expect(tracker.getIntervalFor("o/r")).toBe(15_000);
+      vi.advanceTimersByTime(3_600_000);
+      expect(tracker.getIntervalFor("o/r")).toBe(300_000);
     });
   });
 
   describe("active timeout", () => {
     it("falls back to quiet after activeTimeoutMs without new activity", () => {
       tracker.recordPollResult("o/r", true);
+      // The PR has since closed; only the recent activity keeps it active.
+      tracker.recordPollResult("o/r", false);
       expect(tracker.getStateForTests("o/r")).toBe("active");
 
       vi.advanceTimersByTime(130_000);
@@ -162,5 +161,29 @@ describe("ActivityTracker.markDirty", () => {
     expect(tracker.hasDirty()).toBe(true);
     tracker.clearForTests();
     expect(tracker.hasDirty()).toBe(false);
+  });
+});
+
+describe("a settings patch", () => {
+  it("retunes the running quiet-with-webhooks interval when only that field changes", async () => {
+    const app = await buildApp();
+    await app.ready();
+    const tracker = app.githubActivityTracker!;
+    tracker.recordWebhook("o/hooked");
+    // Past the activity window, so the repo counts as quiet.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 180_000);
+    const patch = (seconds: number) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { github: { pollQuietWebhookSeconds: seconds } },
+      });
+
+    await patch(420);
+    expect(tracker.getIntervalFor("o/hooked")).toBe(420_000);
+
+    await patch(-1);
+    clock.mockRestore();
+    await app.close();
   });
 });

@@ -110,6 +110,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   github: {
     pollActiveSeconds: -1,
     pollQuietSeconds: -1,
+    pollQuietWebhookSeconds: -1,
     pollStaleThresholdSeconds: -1,
   },
   hosts: {
@@ -688,6 +689,11 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         min: 5,
         max: 3600,
       }),
+      pollQuietWebhookSeconds: safeSentinelNumber(settings.github.pollQuietWebhookSeconds, {
+        sentinel: -1,
+        min: 5,
+        max: 3600,
+      }),
       pollStaleThresholdSeconds: safeSentinelNumber(settings.github.pollStaleThresholdSeconds, {
         sentinel: -1,
         min: 30,
@@ -1190,6 +1196,7 @@ export function applySettingsPatch(
   if (
     next.github.pollActiveSeconds !== previous.github.pollActiveSeconds ||
     next.github.pollQuietSeconds !== previous.github.pollQuietSeconds ||
+    next.github.pollQuietWebhookSeconds !== previous.github.pollQuietWebhookSeconds ||
     next.github.pollStaleThresholdSeconds !== previous.github.pollStaleThresholdSeconds
   ) {
     app.githubActivityTracker?.setIntervals(toActivityIntervals(resolveGitHubPoll(next, app)));

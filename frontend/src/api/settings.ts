@@ -258,6 +258,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   github: {
     pollActiveSeconds: -1,
     pollQuietSeconds: -1,
+    pollQuietWebhookSeconds: -1,
     pollStaleThresholdSeconds: -1,
   },
   hosts: {

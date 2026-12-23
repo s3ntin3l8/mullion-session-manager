@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { validateGitHubRepoRef } from "./github.js";
 import { githubApiFetch } from "./github-fetch.js";
+import { registerGitHubTokenIdentity } from "./github-token-identity.js";
 
 // #489 — GitHub App installation tokens, configured independently of the
 // shared PAT/OAuth token in github-integration.ts. This is a deliberate,
@@ -658,6 +659,7 @@ export async function getInstallationToken(
     const minted = await mintInstallationToken(appJwt, installationId, owner, repo, scope);
     pruneExpiredTokens();
     tokenCache.set(key, { ok: true, token: minted.token, expiresAt: minted.expiresAt });
+    registerGitHubTokenIdentity(minted.token, `app:${key}`);
     return { token: minted.token, installationsChecked: null };
   } catch (err) {
     pruneExpiredTokens();

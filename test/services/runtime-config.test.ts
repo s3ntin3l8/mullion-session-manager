@@ -18,6 +18,7 @@ const app = {
   config: {
     GITHUB_POLL_INTERVAL_ACTIVE: 15,
     GITHUB_POLL_INTERVAL_QUIET: 60,
+    GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: 300,
     GITHUB_POLL_STALE_THRESHOLD: 300,
     HOST_HEARTBEAT_INTERVAL_SECONDS: 30,
     BROWSER_FRAMERATE: 10,
@@ -39,6 +40,7 @@ describe("runtime-config", () => {
     expect(runtimeEnvDefaults(app)).toEqual({
       githubPollActiveSeconds: 15,
       githubPollQuietSeconds: 60,
+      githubPollQuietWebhookSeconds: 300,
       githubPollStaleThresholdSeconds: 300,
       hostHeartbeatSeconds: 30,
       browserFramerate: 10,
@@ -55,6 +57,7 @@ describe("runtime-config", () => {
     expect(resolveGitHubPoll(DEFAULT_SETTINGS, app)).toEqual({
       activeSeconds: 15,
       quietSeconds: 60,
+      quietWebhookSeconds: 300,
       staleThresholdSeconds: 300,
     });
     expect(resolveHeartbeatSeconds(DEFAULT_SETTINGS, app)).toBe(30);
@@ -64,7 +67,12 @@ describe("runtime-config", () => {
 
   it("lets a settings value win over env", () => {
     const s = withOverrides({
-      github: { pollActiveSeconds: 20, pollQuietSeconds: 120, pollStaleThresholdSeconds: 600 },
+      github: {
+        pollActiveSeconds: 20,
+        pollQuietSeconds: 120,
+        pollQuietWebhookSeconds: 900,
+        pollStaleThresholdSeconds: 600,
+      },
       hosts: { heartbeatSeconds: 0, staleAfterDays: 30, publicUrl: "", agentUrl: "" },
       browser: { ...DEFAULT_SETTINGS.browser, framerate: 24, maxInstances: 8 },
       devices: { ...DEFAULT_SETTINGS.devices, discoveryEnabled: "off" },
@@ -73,6 +81,7 @@ describe("runtime-config", () => {
     expect(resolveGitHubPoll(s, app)).toEqual({
       activeSeconds: 20,
       quietSeconds: 120,
+      quietWebhookSeconds: 900,
       staleThresholdSeconds: 600,
     });
     expect(resolveHeartbeatSeconds(s, app)).toBe(0);
@@ -89,8 +98,18 @@ describe("runtime-config", () => {
 
   it("converts poll seconds to tracker milliseconds", () => {
     expect(
-      toActivityIntervals({ activeSeconds: 15, quietSeconds: 60, staleThresholdSeconds: 300 }),
-    ).toEqual({ activeIntervalMs: 15_000, quietIntervalMs: 60_000, staleThresholdMs: 300_000 });
+      toActivityIntervals({
+        activeSeconds: 15,
+        quietSeconds: 60,
+        quietWebhookSeconds: 300,
+        staleThresholdSeconds: 300,
+      }),
+    ).toEqual({
+      activeIntervalMs: 15_000,
+      quietIntervalMs: 60_000,
+      quietWebhookIntervalMs: 300_000,
+      staleThresholdMs: 300_000,
+    });
   });
 
   it("resolves the boot-time knobs against env", () => {

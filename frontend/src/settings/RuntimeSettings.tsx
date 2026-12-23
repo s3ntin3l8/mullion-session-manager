@@ -40,8 +40,18 @@ export function GitHubPollingSettings() {
         onChange={(v) => updateSettings({ github: { pollQuietSeconds: v } })}
       />
       <ServerDefaultNumberRow
+        label="Quiet, with webhooks"
+        desc="Repositories with nothing in progress that have sent a webhook."
+        value={g.pollQuietWebhookSeconds}
+        serverDefault={env.githubPollQuietWebhookSeconds}
+        min={5}
+        max={3600}
+        suffix="seconds"
+        onChange={(v) => updateSettings({ github: { pollQuietWebhookSeconds: v } })}
+      />
+      <ServerDefaultNumberRow
         label="Webhook silence limit"
-        desc="Check more often when no webhook has arrived for this long."
+        desc="Check active repositories less often when no webhook has arrived for this long."
         value={g.pollStaleThresholdSeconds}
         serverDefault={env.githubPollStaleThresholdSeconds}
         min={30}

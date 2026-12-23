@@ -10,6 +10,7 @@ import { DEFAULT_DEVICE_EMULATOR_GPU } from "./device-defaults.js";
 export interface RuntimeEnvDefaults {
   githubPollActiveSeconds: number;
   githubPollQuietSeconds: number;
+  githubPollQuietWebhookSeconds: number;
   githubPollStaleThresholdSeconds: number;
   hostHeartbeatSeconds: number;
   browserFramerate: number;
@@ -27,6 +28,7 @@ export function runtimeEnvDefaults(app: ConfigSource): RuntimeEnvDefaults {
   return {
     githubPollActiveSeconds: app.config.GITHUB_POLL_INTERVAL_ACTIVE,
     githubPollQuietSeconds: app.config.GITHUB_POLL_INTERVAL_QUIET,
+    githubPollQuietWebhookSeconds: app.config.GITHUB_POLL_INTERVAL_QUIET_WEBHOOK,
     githubPollStaleThresholdSeconds: app.config.GITHUB_POLL_STALE_THRESHOLD,
     hostHeartbeatSeconds: app.config.HOST_HEARTBEAT_INTERVAL_SECONDS,
     browserFramerate: app.config.BROWSER_FRAMERATE,
@@ -46,6 +48,7 @@ function inherit(value: number, fallback: number): number {
 export interface GitHubPollIntervals {
   activeSeconds: number;
   quietSeconds: number;
+  quietWebhookSeconds: number;
   staleThresholdSeconds: number;
 }
 
@@ -54,6 +57,10 @@ export function resolveGitHubPoll(settings: AppSettings, app: ConfigSource): Git
   return {
     activeSeconds: inherit(settings.github.pollActiveSeconds, env.githubPollActiveSeconds),
     quietSeconds: inherit(settings.github.pollQuietSeconds, env.githubPollQuietSeconds),
+    quietWebhookSeconds: inherit(
+      settings.github.pollQuietWebhookSeconds,
+      env.githubPollQuietWebhookSeconds,
+    ),
     staleThresholdSeconds: inherit(
       settings.github.pollStaleThresholdSeconds,
       env.githubPollStaleThresholdSeconds,
@@ -64,11 +71,13 @@ export function resolveGitHubPoll(settings: AppSettings, app: ConfigSource): Git
 export function toActivityIntervals(poll: GitHubPollIntervals): {
   activeIntervalMs: number;
   quietIntervalMs: number;
+  quietWebhookIntervalMs: number;
   staleThresholdMs: number;
 } {
   return {
     activeIntervalMs: poll.activeSeconds * 1000,
     quietIntervalMs: poll.quietSeconds * 1000,
+    quietWebhookIntervalMs: poll.quietWebhookSeconds * 1000,
     staleThresholdMs: poll.staleThresholdSeconds * 1000,
   };
 }

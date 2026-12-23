@@ -37,6 +37,7 @@ vi.mock("../../src/services/github.js", () => ({
     unknown: 0,
   }),
   refreshDefaultBranchCi: mockRefreshDefaultBranchCi,
+  setRepoPollInterval: vi.fn(),
   getPullRequestMergeState: mockMergeState,
 }));
 
@@ -102,6 +103,7 @@ function mockApp(rows: { id: number; cwd: string; hostId: string }[]): FastifyIn
       MULLION_ROLE: "primary",
       GITHUB_POLL_INTERVAL_ACTIVE: 15,
       GITHUB_POLL_INTERVAL_QUIET: 60,
+      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: 300,
       GITHUB_POLL_STALE_THRESHOLD: 300,
     },
   } as unknown as FastifyInstance;
@@ -176,13 +178,13 @@ describe("startGitHubPRPoller", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(1);
 
-    // Fire the second staggered timer.
+    // Both rows are one repo, so there is no second refresh until it is due.
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(2);
+    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(1);
 
     // Default-branch CI rides the same per-repo poll (right-sidebar badge).
     expect(mockRefreshDefaultBranchCi).toHaveBeenCalledWith("ghp_token", "test-owner", "test-repo");
-    expect(mockRefreshDefaultBranchCi).toHaveBeenCalledTimes(2);
+    expect(mockRefreshDefaultBranchCi).toHaveBeenCalledTimes(1);
 
     cleanup();
     vi.useRealTimers();
@@ -313,12 +315,11 @@ describe("startGitHubPRPoller", () => {
     });
     mockBroadcast.mockClear();
 
-    // Sweep poll: identical snapshot, still no push.
-    await vi.advanceTimersByTimeAsync(120_000);
+    // Second poll (open PRs: the 15s cadence): identical snapshot, no push.
+    await vi.advanceTimersByTimeAsync(16_000);
     expect(mockBroadcast).not.toHaveBeenCalled();
 
-    // Next poll (a repo with open PRs is polled on the active cadence, 15s):
-    // CI flipped red → one push for the project.
+    // Next poll: CI flipped red → one push for the project.
     mockGetRepoPRsStatus.mockResolvedValue(status("failure"));
     await vi.advanceTimersByTimeAsync(16_000);
     expect(mockBroadcast).toHaveBeenCalledTimes(1);
@@ -355,25 +356,8 @@ describe("startGitHubPRPoller", () => {
     vi.useRealTimers();
   });
 
-  // Two projects on one repo: the initial per-project sweep may only have
-  // covered one of them, so it seeds a baseline but never pushes a diff (only
-  // the empty first-poll refetch nudge).
-  it("never pushes a diff from the initial sweep, even when projects share a repo", async () => {
+  it("refreshes a shared repo once and tells every project on it", async () => {
     mockResolveGitHubToken.mockReturnValue("ghp_token");
-    const prWith = (ciStatus: string) => ({
-      number: 7,
-      headSha: "abc",
-      isDraft: false,
-      ciStatus,
-      reviewDecision: null,
-      mergeable: null,
-      unresolvedThreads: null,
-      commentCount: null,
-      prPhase: "ready_to_merge",
-    });
-    mockGetRepoPRsStatus
-      .mockResolvedValueOnce({ prs: [prWith("success")], prSummary: { total: 1 } })
-      .mockResolvedValueOnce({ prs: [prWith("failure")], prSummary: { total: 1 } });
     const app = mockApp([
       { id: 1, cwd: "/tmp/one", hostId: "local" },
       { id: 2, cwd: "/tmp/two", hostId: "local" },
@@ -381,10 +365,8 @@ describe("startGitHubPRPoller", () => {
     vi.useFakeTimers();
     const cleanup = startGitHubPRPoller(app);
 
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(2);
-    // Each project's own sweep nudges its browser once, with no diff.
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(1);
     expect(mockBroadcast).toHaveBeenCalledTimes(2);
     for (const pid of ["1", "2"]) {
       expect(mockBroadcast).toHaveBeenCalledWith(
@@ -392,39 +374,6 @@ describe("startGitHubPRPoller", () => {
         expect.objectContaining({ pr: { changed: [] } }),
       );
     }
-
-    cleanup();
-    vi.useRealTimers();
-  });
-
-  it("sweepTimer fires after margin then sets up interval", async () => {
-    mockResolveGitHubToken.mockReturnValue("ghp_token");
-    const rows = [
-      { id: 1, cwd: "/tmp/one", hostId: "local" },
-      { id: 2, cwd: "/tmp/two", hostId: "local" },
-    ];
-    const app = mockApp(rows);
-    vi.useFakeTimers();
-    const cleanup = startGitHubPRPoller(app);
-
-    // Fire all staggered timers first.
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.advanceTimersByTimeAsync(2_000);
-    // Each staggered timer calls getRepoPRsStatus once for its single row.
-    const staggeredCalls = mockGetRepoPRsStatus.mock.calls.length;
-    expect(staggeredCalls).toBe(2);
-
-    // Advance to sweep margin: (2-1)*2000 + 60000*2 = 122000ms.
-    // At 2001ms now, advance 119999ms.
-    await vi.advanceTimersByTimeAsync(119_999);
-    // sweepTimer fires pollOnce; both rows share one repo, so it is
-    // refreshed once, not once per project.
-    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(staggeredCalls + 1);
-
-    // Interval fires after 60s — one more refresh of the shared repo.
-    const intervalFiredAt = mockGetRepoPRsStatus.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(mockGetRepoPRsStatus).toHaveBeenCalledTimes(intervalFiredAt + 1);
 
     cleanup();
     vi.useRealTimers();

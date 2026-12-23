@@ -77,6 +77,7 @@ export const FALLBACK_TASK_MASTER_ENV: ServerInfo["taskMasterEnv"] = {
 export const FALLBACK_RUNTIME_ENV: ServerInfo["runtimeEnv"] = {
   githubPollActiveSeconds: 15,
   githubPollQuietSeconds: 60,
+  githubPollQuietWebhookSeconds: 300,
   githubPollStaleThresholdSeconds: 300,
   hostHeartbeatSeconds: 30,
   browserFramerate: 10,

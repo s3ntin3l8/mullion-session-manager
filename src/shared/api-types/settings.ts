@@ -560,9 +560,11 @@ export interface AppSettings {
   // shape as taskMaster below: -1 / "inherit" means "use the env default"
   // (resolved in services/runtime-config.ts), anything else wins over it.
   github: {
-    // GITHUB_POLL_INTERVAL_ACTIVE / _QUIET / GITHUB_POLL_STALE_THRESHOLD.
+    // GITHUB_POLL_INTERVAL_ACTIVE / _QUIET / _QUIET_WEBHOOK /
+    // GITHUB_POLL_STALE_THRESHOLD.
     pollActiveSeconds: number;
     pollQuietSeconds: number;
+    pollQuietWebhookSeconds: number;
     pollStaleThresholdSeconds: number;
   };
   hosts: {

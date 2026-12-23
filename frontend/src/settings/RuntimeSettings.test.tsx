@@ -82,6 +82,17 @@ describe("runtime settings controls", () => {
     expect(useDashboardStore.getState().settings.github.pollActiveSeconds).toBe(5);
   });
 
+  it("edits the interval for quiet repositories that send webhooks", async () => {
+    const user = userEvent.setup();
+    render(<GitHubPollingSettings />);
+    const input = within(rowFor("Quiet, with webhooks")).getByRole("spinbutton");
+    expect(input).toHaveValue(300);
+    await user.clear(input);
+    await user.type(input, "9999");
+    await user.tab();
+    expect(useDashboardStore.getState().settings.github.pollQuietWebhookSeconds).toBe(3600);
+  });
+
   it("does not save the server default when a field is only focused and left", async () => {
     const user = userEvent.setup();
     render(<GitHubPollingSettings />);

@@ -885,6 +885,7 @@ describe("sanitizeSettings: runtime env overrides", () => {
     expect(s.github).toEqual({
       pollActiveSeconds: -1,
       pollQuietSeconds: -1,
+      pollQuietWebhookSeconds: -1,
       pollStaleThresholdSeconds: -1,
     });
     expect(s.hosts.heartbeatSeconds).toBe(-1);
@@ -894,10 +895,16 @@ describe("sanitizeSettings: runtime env overrides", () => {
 
   it("clamps poll intervals into range and keeps the sentinel", () => {
     const s = mergeSettings({
-      github: { pollActiveSeconds: 1, pollQuietSeconds: 99999, pollStaleThresholdSeconds: -1 },
+      github: {
+        pollActiveSeconds: 1,
+        pollQuietSeconds: 99999,
+        pollQuietWebhookSeconds: 1,
+        pollStaleThresholdSeconds: -1,
+      },
     });
     expect(s.github.pollActiveSeconds).toBe(5);
     expect(s.github.pollQuietSeconds).toBe(3600);
+    expect(s.github.pollQuietWebhookSeconds).toBe(5);
     expect(s.github.pollStaleThresholdSeconds).toBe(-1);
   });
 

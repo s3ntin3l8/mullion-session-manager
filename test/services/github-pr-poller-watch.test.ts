@@ -18,6 +18,7 @@ const mockMergeState = vi.hoisted(() => vi.fn());
 vi.mock("../../src/services/github.js", () => ({
   GitHubApiError: class extends Error {},
   getRepoPRsStatus: mockGetRepoPRsStatus,
+  setRepoPollInterval: vi.fn(),
   setRepoPRsStatus: vi.fn(),
   computePRSummary: (prs: unknown[]) => ({
     total: prs.length,
@@ -98,13 +99,16 @@ async function run(first: unknown, second: unknown, watching = true) {
       MULLION_ROLE: "primary",
       GITHUB_POLL_INTERVAL_ACTIVE: 15,
       GITHUB_POLL_INTERVAL_QUIET: 60,
+      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: 300,
       GITHUB_POLL_STALE_THRESHOLD: 300,
     },
   } as unknown as FastifyInstance;
   const notifier = startPrWatchNotifier(app, { queue });
   mockGetRepoPRsStatus.mockReset();
   mockGetRepoPRsStatus.mockResolvedValueOnce(first).mockResolvedValue(second);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+  });
   const cleanup = startGitHubPRPoller(app);
   await vi.advanceTimersByTimeAsync(1);
   await vi.advanceTimersByTimeAsync(120_000);
