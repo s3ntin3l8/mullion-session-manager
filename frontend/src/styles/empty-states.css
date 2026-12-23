@@ -227,6 +227,20 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--border-soft);
 }
+/* Why In progress takes no card just now. Floats, so nothing moves mid-drag. */
+.tasks-drag-note {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
 /* The text-button look for "Clear" / "Clear all" next to the board's filters (and
    inside its menus). */
 .tasks-panel-filter-clear {

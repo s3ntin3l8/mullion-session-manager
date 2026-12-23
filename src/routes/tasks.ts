@@ -19,6 +19,7 @@ import {
 } from "../services/task-store.js";
 import * as mergeHuman from "../services/task-merge-human.js";
 import { enqueueTask } from "../services/task-claim.js";
+import { unclaimTask } from "../services/task-unclaim.js";
 import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
@@ -185,6 +186,17 @@ const claimTaskSchema = {
 };
 
 const retryTaskSchema = claimTaskSchema;
+
+// Claim alone takes a queue position: the board's drop on In progress.
+const claimAtSchema = {
+  body: {
+    ...claimTaskSchema.body,
+    properties: {
+      ...claimTaskSchema.body.properties,
+      beforeTaskId: { type: ["integer", "null"] },
+    },
+  },
+};
 
 // Phase 2.5 Task Master, Thin Slice (issue #219/#227) — read endpoint for
 // the sidebar's Tasks section. Always registered, regardless of Task Master
@@ -1226,9 +1238,9 @@ export async function tasksRoute(app: FastifyInstance) {
   // Before this check, a task created via the (deliberately un-gated) local
   // board with `status: "ready"` could reach claim with Task Master off —
   // the exact bypass the gate exists to prevent.
-  app.post<{ Params: { id: string }; Body: ClaimTaskBody }>(
+  app.post<{ Params: { id: string }; Body: ClaimTaskBody & { beforeTaskId?: number | null } }>(
     "/api/tasks/:id/claim",
-    { schema: claimTaskSchema },
+    { schema: claimAtSchema },
     async (request, reply) => {
       if (!resolveTaskMasterConfig(app).enabled) {
         return reply.forbidden(
@@ -1245,6 +1257,7 @@ export async function tasksRoute(app: FastifyInstance) {
         auto: false,
         agent: body.agent,
         reviewAgent: body.reviewAgent,
+        beforeTaskId: body.beforeTaskId,
       });
       if (!outcome.ok) {
         switch (outcome.reason) {
@@ -1263,6 +1276,18 @@ export async function tasksRoute(app: FastifyInstance) {
       return selectTaskRow(taskId);
     },
   );
+
+  // #4217 — the reverse of claim. Not gated on Task Master being enabled: it
+  // only takes work out of the queue.
+  app.post<{ Params: { id: string } }>("/api/tasks/:id/unclaim", async (request, reply) => {
+    const taskId = Number(request.params.id);
+    if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
+    const outcome = unclaimTask(app, taskId);
+    if (!outcome.ok) {
+      return outcome.reason === "not-found" ? reply.notFound() : reply.conflict(outcome.detail);
+    }
+    return selectTaskRow(taskId);
+  });
 
   // #483 — retries a "failed" task by queueing a resume on its preserved
   // branch (task-retry.ts's enqueueRetry); the dispatch sweep starts it when a

@@ -3,6 +3,7 @@ import type { DragEvent } from "react";
 import type { Project, Session, Task, TaskStatus } from "../api/index.js";
 import type { ResolvedTheme } from "../store/index.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
+import { FRONT_OF_QUEUE } from "../tasksBoard.js";
 import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
 import type { ColumnItem } from "./taskLanes.js";
@@ -37,6 +38,7 @@ export function TaskColumn({
   headless = false,
   status,
   queuePositions,
+  claimDrop = false,
 }: {
   title: string;
   tasks: Task[];
@@ -71,6 +73,9 @@ export function TaskColumn({
   status?: TaskStatus;
   // Computed over the whole board, not this column's (possibly filtered) list.
   queuePositions?: ReadonlyMap<number, number>;
+  // The dragged card is being claimed, so running cards take the drop (it means
+  // "front of the queue"); they refuse any other.
+  claimDrop?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
@@ -152,7 +157,7 @@ export function TaskColumn({
       selected={selectedTaskId === task.id}
       inStack={inStack}
       queuePosition={queuePositions?.get(task.id)}
-      refusesDrop={task.status === "in_progress"}
+      refusesDrop={task.status === "in_progress" && !claimDrop}
     />
   );
 
@@ -181,7 +186,7 @@ export function TaskColumn({
         if (!Number.isFinite(draggedId)) return;
         e.preventDefault();
         e.stopPropagation();
-        onDrop(draggedId, runningCount);
+        onDrop(draggedId, FRONT_OF_QUEUE);
       }}
     >
       Queued (top runs next)

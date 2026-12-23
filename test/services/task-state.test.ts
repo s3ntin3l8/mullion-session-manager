@@ -20,6 +20,7 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["claimed", "in_progress"],
   ["claimed", "reviewing"],
   ["claimed", "failed"],
+  ["claimed", "ready"],
   ["in_progress", "reviewing"],
   ["in_progress", "failed"],
   ["in_progress", "ready"],

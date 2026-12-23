@@ -240,7 +240,10 @@ describe("transcriptEndPattern", () => {
 // state the seed reads back (`paused: false` simulates a lost pause).
 const stubApi =
   (paused = true) =>
-  async () => ({ id: 1, taskMaster: { enabled: "on", autoClaimPaused: paused } });
+  async () => ({
+    id: 1,
+    taskMaster: { enabled: "on", autoClaimPaused: paused, maxConcurrent: 1 },
+  });
 
 describe("seedDemo holdTranscripts", () => {
   // Seeds against a stub API (every call answers with an id) so only the
@@ -279,7 +282,7 @@ describe("seedDemo sessions", () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     const api = async (url: string, init?: { body?: string }) => {
       calls.push({ url, body: init?.body ? JSON.parse(init.body) : {} });
-      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
     };
     await seedDemo({ api, root });
     const sessions = calls.filter((c) => c.url === "/api/sessions").map((c) => c.body);
@@ -327,7 +330,7 @@ describe("seedDemo workspace groups", () => {
     const api = async (url: string, init?: { method?: string; body?: string }) => {
       calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : {} });
       if (init?.method === "POST" && url in nextId) return { id: ++nextId[url] };
-      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
     };
     await seedDemo({ api, root });
     const groups = calls.filter((c) => c.url === "/api/groups").map((c) => c.body.name);
@@ -353,7 +356,7 @@ describe("seedDemo git depth and dock", () => {
     const calls: { url: string; method?: string; body: Record<string, unknown> }[] = [];
     const api = async (url: string, init?: { method?: string; body?: string }) => {
       calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : {} });
-      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
     };
     await seedDemo({ api, root });
     const aurora = path.join(root, "aurora-web");
@@ -405,7 +408,7 @@ describe("seedDemo held sessions", () => {
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     const api = async (url: string, init?: { body?: string }) => {
       calls.push({ url, body: init?.body ? JSON.parse(init.body) : {} });
-      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
     };
     const seeded = await seedDemo({ api, root, ...opts });
     return { calls, seeded };
@@ -452,7 +455,7 @@ describe("seedDemo remote host", () => {
     const api = async (url: string, init?: { method?: string }) => {
       calls.push({ url, method: init?.method });
       if (hostsError && url === "/api/demo/fixtures/hosts") throw new Error(hostsError);
-      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true } };
+      return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
     };
     await seedDemo({ api, root });
     return calls;

@@ -317,6 +317,32 @@ export function nextBoardOrder(db: Pick<FastifyInstance["db"], "select">, status
   return (row?.max ?? -1) + 1;
 }
 
+/**
+ * Makes room directly before the queued task `beforeTaskId` (issue #4217) and
+ * returns the freed `boardOrder`, or null when that task is not queued. The
+ * queue is renumbered in dispatch order `(boardOrder, id)`, so equal values
+ * cannot put the newcomer behind its target. Call inside the claim transaction.
+ */
+export function queueSlotBefore(
+  db: Pick<FastifyInstance["db"], "select" | "update">,
+  beforeTaskId: number,
+): number | null {
+  const queue = db
+    .select({ id: tasks.id, boardOrder: tasks.boardOrder })
+    .from(tasks)
+    .where(eq(tasks.status, "claimed"))
+    .orderBy(tasks.boardOrder, tasks.id)
+    .all();
+  const slot = queue.findIndex((t) => t.id === beforeTaskId);
+  if (slot === -1) return null;
+  queue.forEach((t, index) => {
+    const boardOrder = index < slot ? index : index + 1;
+    if (boardOrder === t.boardOrder) return;
+    db.update(tasks).set({ boardOrder }).where(eq(tasks.id, t.id)).run();
+  });
+  return slot;
+}
+
 export function insertTask(app: FastifyInstance, values: NewTask): TaskRow | undefined {
   const [created] = app.db.insert(tasks).values(values).returning().all();
   return created;

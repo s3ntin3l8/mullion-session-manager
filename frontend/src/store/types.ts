@@ -482,8 +482,10 @@ export interface TasksSlice {
   // status via refreshTasks()/the /ws/tasks channel for when it starts.
   claimTask: (
     id: number,
-    opts?: { agent?: string | null; reviewAgent?: string | null },
+    opts?: { agent?: string | null; reviewAgent?: string | null; beforeTaskId?: number | null },
   ) => Promise<Task>;
+  // claimed -> ready: takes a queued task out of the queue.
+  unclaimTask: (id: number) => Promise<Task>;
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic warning (#1020 advisory,
   // server returns 409 for an approve that would close a tracking epic with

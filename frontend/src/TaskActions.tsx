@@ -299,9 +299,25 @@ export function TaskActions({
   // and run the task from scratch. Only a wait whose branch is CONFIRMED
   // stranded on that host — not on origin — is deliberately never failed for
   // waiting; every other wait keeps the dispatch give-up.
-  if (task.status === "claimed" && Boolean(task.retryHostId)) {
+  // #4217 — out of the queue again. Not gated on Task Master: it starts nothing.
+  const unclaim = (
+    <button className="notif-gate-btn" disabled={submitting} onClick={() => void actions.unclaim()}>
+      Back to Ready
+    </button>
+  );
+  if (task.status === "claimed" && !task.retryHostId) {
     return (
       <div className="task-detail-actions">
+        {unclaim}
+        {error && <span className="task-detail-error">{error}</span>}
+      </div>
+    );
+  }
+
+  if (task.status === "claimed") {
+    return (
+      <div className="task-detail-actions">
+        {unclaim}
         <button
           className="notif-gate-btn notif-gate-deny"
           disabled={submitting || !taskMasterEnabled}

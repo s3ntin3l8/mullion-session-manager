@@ -24,7 +24,7 @@ import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 export { CODEX_TRUST_HOLD_DETAIL };
 import { syncTaskTransition } from "./task-github-sync.js";
 import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
-import { nextBoardOrder } from "./task-store.js";
+import { nextBoardOrder, queueSlotBefore } from "./task-store.js";
 
 export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect }
@@ -73,7 +73,13 @@ export type EnqueueTaskOutcome =
 export async function enqueueTask(
   app: FastifyInstance,
   taskId: number,
-  opts: { auto: boolean; agent?: string | null; reviewAgent?: string | null },
+  opts: {
+    auto: boolean;
+    agent?: string | null;
+    reviewAgent?: string | null;
+    /** Queue directly before this task, while it is still `claimed`. */
+    beforeTaskId?: number | null;
+  },
 ): Promise<EnqueueTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
@@ -176,11 +182,13 @@ export async function enqueueTask(
       return { reserved: false as const, currentStatus: current?.status };
     }
     const keptBranch = current.resumeQueued === true ? current.branchName : null;
+    const slot = opts.beforeTaskId != null ? queueSlotBefore(tx, opts.beforeTaskId) : null;
     const patch: Partial<typeof tasks.$inferInsert> = {
       status: "claimed",
       // Back of the queue, so nothing already waiting is overtaken. Auto-claim
       // walks "ready" top-down, which keeps the order between those it takes.
-      boardOrder: nextBoardOrder(tx, "claimed"),
+      // Only a drop on the board (`beforeTaskId`) asks for another place.
+      boardOrder: slot ?? nextBoardOrder(tx, "claimed"),
       queuedAt: new Date(),
       resumeQueued: keptBranch !== null,
       worktreePath: keptBranch !== null ? current.worktreePath : predictedWorktreePath,

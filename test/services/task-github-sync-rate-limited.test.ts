@@ -81,6 +81,24 @@ describe("task-github-sync rate_limited (#2940)", () => {
     );
   });
 
+  it("drops the claimed label when a queued task is taken back (#4217)", async () => {
+    await syncTaskTransition(app, task, project, "unclaimed");
+    expect(mockRemoveLabel).toHaveBeenCalledWith(
+      "ghp_token",
+      "test-owner",
+      "test-repo",
+      5,
+      LABEL_CLAIMED,
+    );
+    expect(mockCreateComment).toHaveBeenCalledWith(
+      "ghp_token",
+      "test-owner",
+      "test-repo",
+      5,
+      "Task returned to Ready.",
+    );
+  });
+
   it("still posts a pause notice when no reset time is known", async () => {
     await syncTaskTransition(app, task, project, "rate_limited");
     expect(mockCreateComment).toHaveBeenCalledWith(

@@ -234,7 +234,7 @@ Eight states:
 ```
 backlog     → ready, failed, cancelled
 ready       → claimed, backlog, failed, cancelled
-claimed     → in_progress, reviewing, failed
+claimed     → in_progress, reviewing, failed, ready (unclaim)
 in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
 done        → reviewing   (only for a check that first went red after approve)
@@ -630,6 +630,8 @@ The strip is on every layout, phone included.
   order it took them in within a priority band. A new task, typed in or ingested from an issue, lands at
   the bottom of its column. Running tasks have no place in the queue and cannot
   be reordered; a claimed card dropped on the "Queued" divider goes to the front.
+  A Ready card claimed by dropping it on In progress takes the place it was
+  dropped at instead (see "Drag rules").
   Blocked, rate-limit-parked, held and dispatch-failing tasks (and Ready ones whose
   blockers are not checked yet) are
   skipped: they show no number and do not hold a place. The exception is a
@@ -642,7 +644,8 @@ The strip is on every layout, phone included.
   In progress after the running ones, with its "Queued — waiting for a free
   slot" hint, so the column holds everything a worker has been given. This is
   display only — the status, the drag rules and every server transition are
-  unchanged. A column with no tasks shrinks to a narrow rail (its name and a
+  unchanged. A queued task's actions include **Back to Ready** (task detail, and
+  the GitHub sidebar's row actions). A column with no tasks shrinks to a narrow rail (its name and a
   zero count) and opens again while a card that can land there is dragged. Cards
   that are blocked by the same task(s) collapse into one "N blocked by #B"
   summary once there are three of them; the summary links to the blocker, expands
@@ -656,7 +659,7 @@ The strip is on every layout, phone included.
   fetched `n/m closed` sub-issue counts (the same figure as the epic filter),
   else the epic task's own counts when that task is on the board, else the done
   share of its child tasks — and a final "No epic" lane. A
-  card can be dragged between Backlog and Ready inside its lane, never into
+  card can be dragged as "Drag rules" says inside its lane, never into
   another lane (that would change its parent or project). The phone board stays
   flat. **Card density** (`crs.taskDensity`): Compact (default) or Comfortable.
 - **Stacked when narrow** (`#3011`): when the board's own measured width has
@@ -738,17 +741,41 @@ approval` (generic on purpose, no title: a notification tray is outside the
   notifies again. An `auto-pending` task never pushes (even if the auto-approve
   sweep keeps declining it, e.g. red CI; only the board shows that), and neither does a
   task on an install with Task Master off. At most 20 pushes per sweep.
-- Drag-and-drop uses its own `application/x-mullion-task` MIME type (not
-  the session grid's `application/x-mullion-session`), so a task card can't
-  be dropped into a terminal panel's dockview area. Only `backlog↔ready`
-  is a valid drag target on **both** ends — every other column change goes
-  through the actions below instead, since those are the only
-  transitions the plain `PATCH /api/tasks/:id` endpoint accepts (dragging a
-  card between any two other columns is rejected client-side before the
-  request is even sent). Reordering within a column works, except for running
-  (`in_progress`) cards, which are not draggable. `boardOrder` has no GitHub
-  representation, so it's editable regardless of status; for `ready` and
-  `claimed` it is the queue order (see "Queue order" above).
+- **Drag rules** (`#4217`): drag-and-drop uses its own
+  `application/x-mullion-task` MIME type (not the session grid's
+  `application/x-mullion-session`), so a task card can't be dropped into a
+  terminal panel's dockview area. One rule (`dropAction` in
+  `frontend/src/tasksBoard.ts`) decides both which columns highlight and what a
+  drop does:
+
+  | Card             | Dropped on              | Result                                  |
+  | ---------------- | ----------------------- | --------------------------------------- |
+  | Backlog or Ready | the other one           | Status change (`PATCH /api/tasks/:id`)  |
+  | Ready            | In progress             | Claim (`POST /api/tasks/:id/claim`)     |
+  | Queued           | Ready                   | Unclaim (`POST /api/tasks/:id/unclaim`) |
+  | Any but running  | its own column          | Reorder                                 |
+  | Anything else    | (running cards: always) | Refused                                 |
+
+  A claim by drag is the same claim as the button's, plus a place in the queue
+  (`beforeTaskId`): dropped on a queued card it goes before that one; above or on
+  the running cards, or on the "Queued" divider, to the front; in the empty
+  space under the cards, to the back. If the task it was to go before has started
+  by then, it goes to the back. A refused claim leaves the card in Ready and
+  shows the server's message. While Task Master is off, In progress takes no
+  Ready card and the board says so during the drag. A blocked task can be
+  dropped there: it waits in the queue with "Waiting for #N to close".
+
+  Unclaim moves a queued task back to Ready, at the dropped position, unless it
+  has started meanwhile (409, "This task has already started"). A queued retry
+  keeps its branch, worktree and resume prompt, so claiming it again resumes the
+  same work. The issue loses its `mullion-claimed` label. With auto-claim on, the
+  board notes that auto-claim can queue the task again; move it to Backlog to
+  keep it out.
+
+  `boardOrder` has no GitHub representation, so it's editable regardless of
+  status; for `ready` and `claimed` it is the queue order (see "Queue order"
+  above). Dragging is not available on the phone layout; use the buttons.
+
 - Clicking a card opens its detail in the right sidebar's Tasks view (the
   board has no drawer of its own; see "The Tasks sidebar" below), and the
   board rings the selected card. The detail carries the worker session's

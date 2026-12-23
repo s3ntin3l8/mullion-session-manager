@@ -9,6 +9,7 @@ import {
   RefreshIcon,
   RotateIcon,
   TerminalPromptIcon,
+  UndoIcon,
 } from "../ui/icons.js";
 import { IconButton } from "../ui/sidebar/IconButton.js";
 import { useTaskActions } from "../useTaskActions.js";
@@ -19,7 +20,8 @@ const OFF_HINT = " — Task Master is off";
 
 /**
  * A task's quick actions on a GitHub sidebar row (#2461), revealed on hover or
- * focus with the row's other `sb-row-actions`: Claim when ready, Retry when
+ * focus with the row's other `sb-row-actions`: Claim when ready, Back to Ready
+ * when queued, Retry when
  * failed, Approve / Re-review while reviewing, Open session while it runs.
  * The same handlers as the task panel's `TaskActions` (`useTaskActions`), and
  * the same gating: Claim, Retry and Approve need Task Master on; Approve is
@@ -58,7 +60,9 @@ function TaskRowButtons({
   const actions = useTaskActions(task, { onError });
   // Which action is in flight: its button spins (`busy`, which also ignores
   // clicks) rather than going inert, and the row's other actions wait.
-  const [running, setRunning] = useState<"claim" | "retry" | "reReview" | "approve" | null>(null);
+  const [running, setRunning] = useState<
+    "claim" | "unclaim" | "retry" | "reReview" | "approve" | null
+  >(null);
   const run = async <T,>(name: NonNullable<typeof running>, action: () => Promise<T>) => {
     setRunning(name);
     try {
@@ -69,6 +73,14 @@ function TaskRowButtons({
   };
   const waiting = (name: NonNullable<typeof running>) => running !== null && running !== name;
   const hint = tmOn ? "" : OFF_HINT;
+  const openSession = (sessionId: number) => (
+    <IconButton
+      label="Open session"
+      onClick={() => useDashboardStore.getState().requestOpenSession(sessionId)}
+    >
+      <TerminalPromptIcon size={14} />
+    </IconButton>
+  );
 
   switch (task.status) {
     case "ready":
@@ -133,17 +145,20 @@ function TaskRowButtons({
         </>
       );
     case "claimed":
-    case "in_progress":
-      // A retry waiting for its host has no session yet ("Start fresh" is the
-      // task panel's call to make).
-      return task.sessionId != null && !task.retryHostId ? (
+      // Queued, so normally session-less; one with a session has started.
+      if (task.sessionId != null && !task.retryHostId) return openSession(task.sessionId);
+      return (
         <IconButton
-          label="Open session"
-          onClick={() => useDashboardStore.getState().requestOpenSession(task.sessionId!)}
+          label="Back to Ready"
+          busy={running === "unclaim"}
+          disabled={waiting("unclaim")}
+          onClick={() => void run("unclaim", actions.unclaim)}
         >
-          <TerminalPromptIcon size={14} />
+          <UndoIcon size={14} />
         </IconButton>
-      ) : null;
+      );
+    case "in_progress":
+      return task.sessionId != null ? openSession(task.sessionId) : null;
     default:
       return null;
   }

@@ -82,6 +82,8 @@ export type TaskSyncEvent =
   | "cancelled"
   | "rejected"
   | "rate_limited"
+  // claimed -> ready (task-unclaim.ts): the issue is no longer claimed.
+  | "unclaimed"
   // done -> reviewing (task-post-approve-ci-fix.ts): unlike "reviewing", it
   // must take back the `mullion-done` label approve just added.
   | "reopened";
@@ -303,6 +305,12 @@ async function runSync(
           ? `Paused: the agent hit its provider usage limit${extra.message ? ` (${extra.message})` : ""}. It resumes automatically after ${extra.resumeAt.toISOString().replace(/\.\d{3}Z$/, "Z")}.`
           : "Paused: the agent hit its provider usage limit. It resumes automatically after the reset.",
       );
+      lastProgressCommentAt.delete(task.id);
+      break;
+    }
+    case "unclaimed": {
+      await removeLabel(token, owner, repo, issueNumber, LABEL_CLAIMED);
+      await createComment(token, owner, repo, issueNumber, "Task returned to Ready.");
       lastProgressCommentAt.delete(task.id);
       break;
     }

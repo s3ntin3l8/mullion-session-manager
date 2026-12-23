@@ -30,6 +30,7 @@ export function useTaskActions(
   opts: { onError?: (message: string | null) => void } = {},
 ) {
   const claimTask = useDashboardStore((s) => s.claimTask);
+  const unclaimTask = useDashboardStore((s) => s.unclaimTask);
   const retryTask = useDashboardStore((s) => s.retryTask);
   const approveTask = useDashboardStore((s) => s.approveTask);
   const reReviewTask = useDashboardStore((s) => s.reReviewTask);
@@ -87,6 +88,7 @@ export function useTaskActions(
     trackingEpicWarning,
     setTrackingEpicWarning,
     claim: () => run(() => claimTask(task.id), "Failed to claim task"),
+    unclaim: () => run(() => unclaimTask(task.id), "Failed to move the task back to Ready"),
     retry: () => run(() => retryTask(task.id), "Failed to retry task", true),
     reReview: () => run(() => reReviewTask(task.id), "Failed to re-review task"),
     approve,
