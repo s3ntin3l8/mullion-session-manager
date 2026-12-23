@@ -2363,13 +2363,13 @@ export class SessionRuntime {
   /**
    * Issue #320 — the blocked/busy staleness backstop. Sweeps every
    * blocked/busy latch (permissionState, planState, gateState, promoteState,
-   * elicitationState, compactState, subagentCount) and degrades any that
+   * elicitationState, compactState, subagentCount, toolInFlight) and degrades any that
    * have been non-idle for longer than its own TTL without intervening PTY
    * activity. blockedMaxAgeMs applies to the blocked latches (permission/
    * plan/gate/promote/elicitation) — the agent is waiting on a human
    * decision, so a short backstop is right. busyMaxAgeMs applies to the busy
-   * latches (compact/subagent) instead — separate and longer-default (issue
-   * #320 follow-up), since a genuinely long compaction or subagent run is
+   * latches (compact/subagent/tool in flight) instead — separate and longer-default (issue
+   * #320 follow-up), since a genuinely long compaction, subagent run or tool call is
    * ongoing work, not evidence something silently failed, and shouldn't be
    * degraded out from under a still-busy session just because it outran the
    * much shorter blocked-state TTL. A latch is only cleared when the agent

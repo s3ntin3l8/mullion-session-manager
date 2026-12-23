@@ -27,6 +27,14 @@ describe("mapMcodeEvent (issue: mcode support)", () => {
     expect(list.some((m) => m.kind === "file_change")).toBe(true);
   });
 
+  // mcode has no PostToolUseFailure, so a tool_start from it could leave the
+  // in-flight latch unreleased (#4197).
+  it("maps no tool_start from a PreToolUse", () => {
+    expect(
+      mapMcodeEvent("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }),
+    ).toBeNull();
+  });
+
   it("maps a PermissionRequest to a review_gate (the blocking gate)", () => {
     const mapped = mapMcodeEvent("PermissionRequest", {
       tool_name: "Bash",

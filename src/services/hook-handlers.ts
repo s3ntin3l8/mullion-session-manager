@@ -1187,6 +1187,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.permissionAt = null;
       ctx.pendingPermissionTool = null;
       ctx.clearIfConfirmedKind("permissionRequest");
+      // The clear above may emit no event, so flush the cleared latch here.
+      ctx.markStateDirty();
     },
   ],
   [

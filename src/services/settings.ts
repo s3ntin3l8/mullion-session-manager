@@ -271,8 +271,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // pty-manager.ts for the replacement), 10 minutes was short enough to
     // erase an error the user had simply stepped away from for a bit.
     staleErrorSeconds: 1800,
-    // 4x staleErrorSeconds — a compaction or subagent run can legitimately
-    // take much longer than an unresolved error should ever sit unnoticed.
+    // 4x staleErrorSeconds — a compaction, subagent run or tool call can
+    // legitimately take much longer than an unresolved error should ever sit unnoticed.
     staleBusySeconds: 7200,
     gitAutoFetchIntervalSeconds: 300,
     eventPersistence: false,
