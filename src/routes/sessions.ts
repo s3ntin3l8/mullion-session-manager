@@ -77,6 +77,7 @@ import {
 import { sessionCwdOnHost } from "../services/session-host.js";
 import { noteHostReachable, warnHostThrottled } from "../services/host-warn-throttle.js";
 import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
+import { readRateLimitResetAt } from "../services/rate-limit-reset.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const LIVE_STATUS_BUSY_MESSAGE = "host busy, reporting default live status for its sessions";
@@ -447,11 +448,14 @@ export async function sessionsRoute(app: FastifyInstance) {
         const hostId = sessionHostIds.get(row.id) ?? LOCAL_HOST_ID;
         const info = liveByHost.get(hostId)?.[String(row.id)];
         const failed = failedHosts.get(hostId);
-        return withLiveInfo(app, row, info, hostId, {
+        const view = withLiveInfo(app, row, info, hostId, {
           hostReachable: !failedHosts.has(hostId),
           hostRefusedStatus: failed?.refusedStatus,
           hostBusy: failed?.busy === true,
         });
+        // #4198 — a parent's listing also says when a rate-limited child's quota returns.
+        if (parentSessionId === undefined || view.sessionStatus !== "rate_limited") return view;
+        return { ...view, rateLimitResetAt: readRateLimitResetAt(app, row.id) };
       });
     },
   );

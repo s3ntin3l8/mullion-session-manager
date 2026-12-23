@@ -42,7 +42,8 @@ export type SessionStatus =
   | "awaiting_promote" // a worktree-isolation promote request is waiting
   | "awaiting_question" // the agent's `question` tool is blocking on a user decision
   | "awaiting_elicitation" // an MCP server is asking the human for input
-  | "api_error" // turn ended on an API error (StopFailure hook)
+  | "rate_limited" // turn ended on the provider's usage limit: recoverable, waits for the reset
+  | "api_error" // turn ended on any other API error (StopFailure hook)
   | "tool_failure" // a tool call failed and the agent has since stalled (PostToolUseFailure hook)
   | "finished" // the agent's turn is over; process alive, your move
   | "needs_input" // byte-heuristic attention (bell/notification/title/silence) — a guess

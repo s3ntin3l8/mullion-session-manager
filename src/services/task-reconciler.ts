@@ -15,7 +15,11 @@ import { decideDirtyWorktree } from "./task-dirty-worktree.js";
 import { TASK_WORKER_STATUSES } from "./session-adopt.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
 import { resolveBackend } from "./session-backend.js";
-import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
+import {
+  defaultDeriveStatusInfo,
+  deriveSessionStatus,
+  turnEndedOnApiError,
+} from "./session-status.js";
 import { isShellTailHandoff, turnFinishedSinceClaim } from "./task-turn-signals.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -460,7 +464,7 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
             task.status === "in_progress" &&
             (derived.status === "finished" ||
               shellTail ||
-              derived.status === "api_error" ||
+              turnEndedOnApiError(derived.status) ||
               // Hermes review (PR #1027, round 2) — the durable
               // lastRateLimitAt column is the only signal that
               // survives PtyManager.clearStaleErrorIfOlderThan (default
@@ -490,7 +494,7 @@ export async function reconcileTasks(app: FastifyInstance): Promise<void> {
             // mutated by the session's in-memory sweep.
             (derived.status === "finished"
               ? turnFinishedSinceClaim(info, task)
-              : derived.status === "api_error"
+              : turnEndedOnApiError(derived.status)
                 ? info.errorAt !== null
                 : true)
           ) {

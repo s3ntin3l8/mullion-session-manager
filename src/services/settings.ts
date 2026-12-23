@@ -228,6 +228,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       // silently without this line (the same shape as the
       // awaiting_question gap above).
       suspended: { notify: false, sound: false, autoFocus: false },
+      rate_limited: { notify: true, sound: false, autoFocus: false },
       api_error: { notify: true, sound: false, autoFocus: false },
       tool_failure: { notify: true, sound: false, autoFocus: false },
       awaiting_permission: { notify: true, sound: false, autoFocus: false },
