@@ -96,7 +96,9 @@ it was delivered, refused or expired; it cannot read the reply (use the shared i
 To block until a child needs you — instead of polling — use
 `mullion session wait <childId>` / `wait_for_session`: it returns when the
 child finishes its turn, asks for permission/a plan decision/an answer, errors,
-or exits (or on timeout, `timedOut: true` — just call it again). Pass the
+or exits (or on timeout, `timedOut: true` — just call it again). Without
+`until`, a child with hooks that merely went quiet (`needs_input`, detail
+`silence`) does not end the wait; name `waiting` in `until` if it should. Pass the
 previous result's `eventSeq` as `--after-seq`/`afterSeq` to ignore a status
 you've already seen. When the child is done or gone, the result also carries
 `lastAssistantMessage` (its final message of the turn, capped at 8 KiB, with

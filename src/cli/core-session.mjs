@@ -192,6 +192,7 @@ const sessionCommands = {
   },
   // Server-side wait on a child's derived status. --timeout is in SECONDS
   // (default 600, max 3600); the socket request timeout is stretched past it.
+  // Without --until the server ignores the hook watchdog's `silence`.
   async wait(client, args, opts) {
     const { flags, rest } = extractFlags(args, SESSION_WAIT_SPEC);
     const id = rest[0] ?? opts.session;
