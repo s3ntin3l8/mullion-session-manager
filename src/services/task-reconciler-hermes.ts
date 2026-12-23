@@ -193,6 +193,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         project,
         resolvedTaskMaster.reviewCiWaitMinutes,
         now,
+        resolvedTaskMaster.reviewDuringCi,
       );
       if (ci === "wait") return;
       if (ci !== undefined && "conflict" in ci) {

@@ -229,6 +229,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           project,
           resolvedTaskMaster.reviewCiWaitMinutes,
           now,
+          resolvedTaskMaster.reviewDuringCi,
         );
         if (ci === "wait") continue;
         if (ci !== undefined && "conflict" in ci) {

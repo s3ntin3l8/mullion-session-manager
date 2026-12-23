@@ -332,6 +332,8 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "tasks", text: "max concurrent claims cap in flight" },
   { section: "tasks", text: "per-task budget minutes timeout" },
   { section: "tasks", text: "progress comment throttle github issue" },
+  { section: "tasks", text: "review while ci runs" },
+  { section: "tasks", text: "review during ci" },
   { section: "tasks", text: "review agent ci wait" },
   { section: "tasks", text: "rate limit grace period quota" },
   { section: "tasks", text: "skip permissions unattended spawns" },

@@ -722,21 +722,34 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         expect(again.enteredAt).not.toBe(first.enteredAt);
       });
 
+      const setReviewDuringCi = (app: TestApp, reviewDuringCi: boolean) =>
+        app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { taskMaster: { reviewDuringCi } },
+        });
+      const ciRunning = () =>
+        mockFetchRunsForHead.mockResolvedValue([
+          { name: "CI", status: "in_progress", conclusion: null, htmlUrl: "", headSha: "sha1" },
+        ]);
+
+      it("starts the run while CI is still running, telling the reviewer so (#4161)", async () => {
+        const { app, taskId } = await hermesTask();
+        ciRunning();
+
+        await reconcileTasks(app);
+
+        expect((await getTask(app, taskId)).reviewRunId).toBe("run_1");
+        const [, call] = mockDispatchTaskReview.mock.calls[0];
+        expect(call.prompt).toContain("CI was still running when the review started");
+      });
+
       // Nothing is dispatched, and no run is recorded.
       it.each([
         [
           "does nothing when Hermes is not usable",
           () => {
             mockHermesUsable.mockReturnValue(false);
-            return {};
-          },
-        ],
-        [
-          "waits for CI like the session spawn does",
-          () => {
-            mockFetchRunsForHead.mockResolvedValue([
-              { name: "CI", status: "in_progress", conclusion: null, htmlUrl: "", headSha: "sha1" },
-            ]);
             return {};
           },
         ],
@@ -749,6 +762,21 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
         expect(mockDispatchTaskReview).not.toHaveBeenCalled();
         expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+      });
+
+      it("waits for CI like the session spawn does with reviewDuringCi off", async () => {
+        const { app, taskId } = await hermesTask();
+        ciRunning();
+        try {
+          await setReviewDuringCi(app, false);
+
+          await reconcileTasks(app);
+
+          expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+          expect((await getTask(app, taskId)).reviewRunId).toBeNull();
+        } finally {
+          await setReviewDuringCi(app, true);
+        }
       });
 
       it("never lets the session spawn pass take a Hermes task", async () => {

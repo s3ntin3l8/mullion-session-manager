@@ -95,7 +95,8 @@ describe("Hermes review provider rate limit", () => {
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
-      payload: { taskMaster: { reviewProviderAutoRetry: autoRetry } },
+      // These cases step through the CI wait, so keep it on.
+      payload: { taskMaster: { reviewProviderAutoRetry: autoRetry, reviewDuringCi: false } },
     });
     const project = await app.inject({
       method: "POST",

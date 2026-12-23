@@ -330,6 +330,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     skipPermissions: "inherit",
     trustedLogins: [],
     reviewCiWaitMinutes: 15,
+    reviewDuringCi: true,
     reviewProviderAutoRetry: false,
     maxAutoReturnRounds: 10,
     defaultAgent: "claude",

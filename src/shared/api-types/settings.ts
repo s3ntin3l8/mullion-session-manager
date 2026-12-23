@@ -57,6 +57,8 @@ export interface ResolvedTaskMasterConfig {
   rateLimitMaxParkHours: number;
   skipPermissions: boolean;
   reviewCiWaitMinutes: number;
+  /** Start the review without waiting for unfinished CI. See settings.ts. */
+  reviewDuringCi: boolean;
   /** Re-request a review once after the provider's rate limit resets. */
   reviewProviderAutoRetry: boolean;
   /** Install-wide round cap; 0 = unlimited. See settings.ts. */
@@ -830,6 +832,10 @@ export interface AppSettings {
     // repo with Actions disabled or no workflows needs `0` (spawn
     // immediately, never wait) to be reachable without env-var surgery.
     reviewCiWaitMinutes: number;
+    // #4161 — start the review while the head's CI is still running or has
+    // not registered, instead of waiting `reviewCiWaitMinutes`. On by default:
+    // CI already gates the merge. Plain boolean, no env counterpart.
+    reviewDuringCi: boolean;
     // #4096 — when the review provider is rate-limited, re-request the review
     // once at the reset time plus a small margin. Off by default: a retry made
     // while a human is already handling the outage would race them. Plain
