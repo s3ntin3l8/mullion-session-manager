@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
-import { HostOutcomeUnknownError } from "../../src/services/remote-host-errors.js";
+import { HostOutcomeUnknownError, HostRequestError } from "../../src/services/remote-host-errors.js";
 import type { App } from "../helpers/handoff-transfer.js";
 
 vi.mock("node-pty", () => ({
@@ -278,6 +278,55 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
       "main",
       taken,
     ]);
+  });
+
+  it("deletes the created branch when the import response was lost", async () => {
+    const t = await openTransfer();
+    const realImport = t.targetBackend.importWorktreeState.getMockImplementation()!;
+    let taken = "";
+    t.targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
+      taken = `mullion/${opts.seed}`;
+      git(t.targetCwd, "branch", taken);
+      await realImport(opts);
+      throw lost(t);
+    });
+    expect((await t.handoff()).statusCode).toBe(503);
+    settleNow(t.app);
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+    expect(git(t.targetCwd, "branch", "--list", "--format=%(refname:short)").split("\n")).toEqual([
+      "main",
+      taken,
+    ]);
+  });
+
+  /** Like the agent's route: a path outside its roots is a 400. */
+  function confineToRoots(t: Transfer, roots: string[]) {
+    const real = t.targetBackend.listWorktrees.getMockImplementation()!;
+    t.targetBackend.listWorktrees.mockImplementation(async (dir: string) => {
+      if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
+        throw new HostRequestError(t.targetHostId, 400, "outside roots");
+      return real(dir);
+    });
+  }
+
+  it("drops the record of a deleted repository despite the agent's roots", async () => {
+    const t = await openTransfer();
+    const root = fs.realpathSync(t.targetCwd);
+    confineToRoots(t, [path.dirname(root)]);
+    t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
+    t.targetBackend.deleteBranch.mockRejectedValueOnce(lost(t));
+    expect((await t.handoff()).statusCode).toBe(502);
+    fs.rmSync(root, { recursive: true, force: true });
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+  });
+
+  it("hands off a project below its repository root when the agent's roots stop there", async () => {
+    const t = await openTransfer();
+    const sub = useSubdirectory(t);
+    confineToRoots(t, [sub, fs.realpathSync(t.targetCwd)]);
+    expect((await t.handoff()).statusCode).toBe(201);
   });
 
   it.each(["unreachable", "not found"])("sends nothing when the repository is %s", async (why) => {

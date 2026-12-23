@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 import { projects, sessionHandoffs, sessions } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
+import { HostRequestError } from "./remote-host-errors.js";
 import {
   findImportedWorktree,
   WORKTREE_EXPORT_TIMEOUT_MS,
@@ -70,7 +71,15 @@ export function releaseHandoff(id: string): void {
 async function findRepository(app: FastifyInstance, hostId: string, cwd: string) {
   const paths = /^([A-Za-z]:|\\\\)/.test(cwd) ? path.win32 : path.posix;
   for (let dir = cwd; ; dir = paths.dirname(dir)) {
-    const worktrees = await resolveBackend(app, hostId).listWorktrees(dir);
+    let worktrees;
+    try {
+      worktrees = await resolveBackend(app, hostId).listWorktrees(dir);
+    } catch (err) {
+      // The agent refuses paths outside its project roots: nothing at or above
+      // here is reachable. A connection failure still propagates, to retry.
+      if (err instanceof HostRequestError) return null;
+      throw err;
+    }
     if (worktrees !== null) {
       return { root: worktrees.find((w) => w.isMain)?.path ?? dir, worktrees };
     }
@@ -140,6 +149,8 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
   }
   let listed = false;
   let repoRoot = row.repoCwd;
+  // The branch the import actually created: a collision suffixes it.
+  let branch = row.branch;
   try {
     const found = await findRepository(app, row.hostId, row.repoCwd);
     listed = found !== null;
@@ -151,6 +162,12 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
     const imported =
       findImportedWorktree(worktrees, row.id) ??
       worktrees.find((w) => !w.isMain && w.path === row.worktreePath);
+    // Remembered, so a later pass that finds the checkout gone still deletes
+    // the branch the import made and not the one a collision made it skip.
+    if (imported?.branch && imported.branch !== branch) {
+      branch = imported.branch;
+      update(app, row.id, { branch });
+    }
     if (imported) {
       const removed = await forceRemoveCheckout(
         app,
@@ -166,7 +183,7 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
     log(err, "worktree removal");
   }
   try {
-    const result = await backend().deleteBranch(repoRoot, row.branch, { force: true });
+    const result = await backend().deleteBranch(repoRoot, branch, { force: true });
     // An unreadable worktree list proves nothing unless the whole repository
     // is gone, and the branch with it.
     const gone = listed
