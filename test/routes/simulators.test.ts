@@ -12,6 +12,7 @@ import { createPairedHost } from "../../src/services/host-registry.js";
 import { HostRequestError, HostUnreachableError } from "../../src/services/remote-host-errors.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 import { agentAuth } from "../helpers/agent-identity.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -88,6 +89,7 @@ describe("GET /api/simulators and GET /internal/simulators", () => {
     fs.writeFileSync(companion, "#!/bin/sh\n", { mode: 0o755 });
 
     Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_IOS_ENABLED = "true";

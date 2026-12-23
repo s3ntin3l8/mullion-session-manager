@@ -12,6 +12,7 @@ import { eq } from "drizzle-orm";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { makePng } from "../helpers/png.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 import { runOnFakeClock, useFakeClock } from "../helpers/fake-clock.js";
 import { devices } from "../../src/db/schema.js";
 import { listAvds } from "../../src/services/avd-manager.js";
@@ -100,6 +101,7 @@ describe("devices routes", () => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
   });
   beforeEach(() => {
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     vi.mocked(listAvds).mockReset().mockResolvedValue(["dev35"]);
   });

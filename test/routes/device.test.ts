@@ -14,6 +14,7 @@ import { listAvds } from "../../src/services/avd-manager.js";
 import { eq } from "drizzle-orm";
 import { attachSocketToDevice } from "../../src/routes/device.js";
 import type { AttachDeviceParams } from "../../src/routes/device.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 import { AndroidMotionEventAction } from "@yume-chan/scrcpy";
 import type { ScrcpyMediaStreamPacket } from "@yume-chan/scrcpy";
 
@@ -74,6 +75,7 @@ describe("device route (/ws/device/:deviceId)", () => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
   });
   beforeEach(() => {
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
   });
 

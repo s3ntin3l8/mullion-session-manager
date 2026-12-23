@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { buildFakeRelease } from "../helpers/fake-release.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
+import { placeNodeBinary } from "../helpers/node-binary.js";
 import { sha256File as sha256, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
 
 const execFileAsync = promisify(execFile);
@@ -85,12 +86,10 @@ exit 0
   // aren't reliably on it — see the script's own header comment) would
   // otherwise prepend a real node install's bin/ dir — which, under nvm,
   // ALSO bundles a real npm/npx — ahead of this shim dir, defeating the
-  // npm/npx shims above. Copying (not symlinking — a symlinked binary can
-  // resolve its own sibling paths differently) the real node binary into
-  // this same dir makes dirname(NODE_EXEC_PATH) resolve to binDir itself,
+  // npm/npx shims above. Placing the real node binary (not a symlink, which
+  // can resolve its own sibling paths differently) into this same dir makes dirname(NODE_EXEC_PATH) resolve to binDir itself,
   // so the prepend is a harmless no-op duplicate and the shims stay first.
-  fs.copyFileSync(process.execPath, path.join(binDir, "node"));
-  fs.chmodSync(path.join(binDir, "node"), 0o755);
+  placeNodeBinary(path.join(binDir, "node"));
 }
 
 describeOnLinux("scripts/self-update.sh", () => {
@@ -328,6 +327,10 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
         signatureValid: true,
         stale: true,
       });
+      // The placed binary is shared by every test: replace it with a private copy.
+      fs.rmSync(path.join(binDir, "node"));
+      fs.copyFileSync(process.execPath, path.join(binDir, "node"));
+      fs.chmodSync(path.join(binDir, "node"), 0o755);
       fs.appendFileSync(path.join(binDir, "node"), "\n");
       const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
 

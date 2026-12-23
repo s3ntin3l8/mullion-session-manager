@@ -24,6 +24,7 @@ import { MullionSocketClient } from "../../src/cli/client.mjs";
 import { MullionClient } from "../../src/mcp/client.mjs";
 import { TOOLS } from "../../src/mcp/tools.mjs";
 import { agentAuth } from "../helpers/agent-identity.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 // Creating, placing, running and tearing down an iOS Simulator device through
 // the real entry points (#1943). The engine is a fake driver behind
@@ -197,6 +198,7 @@ describe("iOS Simulator devices (#1943)", () => {
     const companion = path.join(tmpDir, "idb_companion");
     fs.writeFileSync(companion, "#!/bin/sh\n", { mode: 0o755 });
     Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_IOS_ENABLED = "true";

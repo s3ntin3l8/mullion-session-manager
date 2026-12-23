@@ -42,6 +42,7 @@ import {
   fetchMock,
   jsonResponse,
   useGithubIntegrationSuite,
+  suiteApp,
 } from "../helpers/github-integration-suite.js";
 
 // A real, disposable RSA keypair, generated per test run (never a checked-in
@@ -69,7 +70,7 @@ describe("github-integration service", () => {
 
     it("reports a denied scope that fell back to the PAT, and omits a scope that minted fine", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       // From here the only GitHub call is the status's installation count.
@@ -96,12 +97,11 @@ describe("github-integration service", () => {
           fellBackToPat: true,
         }),
       ]);
-      await app.close();
     });
 
     it("does not list an App that simply does not cover a repo (not installed, or a 404 mismatch), but does list a negative-cached refusal, and clears on a later success", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
@@ -137,12 +137,11 @@ describe("github-integration service", () => {
       });
       await resolveGitHubToken(app, repo, "write");
       expect((await getGitHubAppStatus(app)).mintOutcomes).toBeUndefined();
-      await app.close();
     });
 
     it("healthy mints take no slot, so they can never push a real failure out of the map", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
@@ -160,11 +159,10 @@ describe("github-integration service", () => {
       expect((await getGitHubAppStatus(app)).mintOutcomes).toEqual([
         expect.objectContaining({ scope: "dispatch", repo: "broken", state: "denied" }),
       ]);
-      await app.close();
     });
 
     it("calls a non-refusal mint failure an error, and does not claim a PAT fallback when there is none (#2104)", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
       mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("GitHub is down", 502));
@@ -180,12 +178,11 @@ describe("github-integration service", () => {
           fellBackToPat: false,
         }),
       ]);
-      await app.close();
     });
 
     it("keeps one outcome per repo, so a success elsewhere does not hide a failure (#2104)", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
@@ -201,11 +198,10 @@ describe("github-integration service", () => {
       expect((await getGitHubAppStatus(app)).mintOutcomes).toEqual([
         expect.objectContaining({ repo: "broken", state: "denied", status: 403 }),
       ]);
-      await app.close();
     });
 
     it("records the workflows scope (no PAT fallback) when its mint is refused", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
       mockMintWorkflowWriteToken.mockResolvedValueOnce({ ok: false, status: 422, detail: "nope" });
@@ -225,13 +221,12 @@ describe("github-integration service", () => {
       mockMintWorkflowWriteToken.mockResolvedValueOnce({ ok: true, token: "ghs_wf" });
       await resolveWorkflowWriteToken(app, { owner: "acme", repo: "widgets" });
       expect((await getGitHubAppStatus(app)).mintOutcomes).toBeUndefined();
-      await app.close();
     });
   });
 
   describe("getGitHubAppStatus (#489)", () => {
     it("reports not configured when no App is set", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       const status = await getGitHubAppStatus(app);
       expect(status).toEqual({
         configured: false,
@@ -240,11 +235,10 @@ describe("github-integration service", () => {
         keyFingerprint: null,
         keyRotatedAt: null,
       });
-      await app.close();
     });
 
     it("reports the appId and a live installation count when configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(
         jsonResponse(200, [
@@ -258,13 +252,12 @@ describe("github-integration service", () => {
       expect(status.configured).toBe(true);
       expect(status.appId).toBe("555");
       expect(status.installationCount).toBe(2);
-      await app.close();
     });
 
     // #514 — the key fingerprint/rotation-timestamp fields, which let an
     // operator confirm a rotation actually landed.
     it("reports the current key's fingerprint and rotation timestamp when configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
 
@@ -274,7 +267,6 @@ describe("github-integration service", () => {
       // An ISO string, what the route's JSON always carried (#2412).
       expect(status.keyRotatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
       expect(Date.parse(status.keyRotatedAt!)).toBeCloseTo(Date.now(), -4);
-      await app.close();
     });
 
     it("degrades keyFingerprint to null (rather than throwing) when the stored key can't be decrypted", async () => {
@@ -296,18 +288,17 @@ describe("github-integration service", () => {
     });
 
     it("never returns the private key, only the public appId", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, []));
 
       const status = await getGitHubAppStatus(app);
 
       expect(JSON.stringify(status)).not.toContain("PRIVATE KEY");
-      await app.close();
     });
 
     it("reports configured with a null installation count when the live list call fails", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(500, { message: "boom" }));
 
@@ -320,11 +311,10 @@ describe("github-integration service", () => {
       // installationCount; a network failure fetching installations must
       // not also blank it out.
       expect(status.keyFingerprint).toBe(computeKeyFingerprint(REAL_APP_PRIVATE_KEY));
-      await app.close();
     });
 
     it("reports configured with a null installation count when the stored key can't be used to sign", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", FAKE_APP_PRIVATE_KEY);
 
       const status = await getGitHubAppStatus(app);
@@ -334,7 +324,6 @@ describe("github-integration service", () => {
       expect(status.installationCount).toBeNull();
       expect(status.keyFingerprint).toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
-      await app.close();
     });
 
     // Hermes review, PR #512 — GET /api/integrations/github calls this on
@@ -342,7 +331,7 @@ describe("github-integration service", () => {
     // stalling the Settings page on a slow GitHub and flickering the count
     // on a transient blip. A short cache fixes both.
     it("serves a repeat call within the cache TTL without a second live fetch", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
 
@@ -358,11 +347,10 @@ describe("github-integration service", () => {
       expect(first.keyFingerprint).toBe(computeKeyFingerprint(REAL_APP_PRIVATE_KEY));
       expect(second).toEqual(first);
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("does not cache a failed live call — the next call retries", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValueOnce(jsonResponse(500, { message: "boom" }));
       fetchMock.mockResolvedValueOnce(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
@@ -373,11 +361,10 @@ describe("github-integration service", () => {
       expect(first.installationCount).toBeNull();
       expect(second.installationCount).toBe(1);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      await app.close();
     });
 
     it("re-fetches after re-configuring the App instead of serving the old App's cached count", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
       await getGitHubAppStatus(app);
@@ -396,7 +383,6 @@ describe("github-integration service", () => {
 
       expect(status.installationCount).toBe(2);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      await app.close();
     });
 
     afterEach(() => {
@@ -411,7 +397,7 @@ describe("github-integration service", () => {
 
     it("is the connected account whenever there is one, even with an App installed", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: "ghs_app", installationsChecked: null });
@@ -420,11 +406,10 @@ describe("github-integration service", () => {
 
       expect(id).toEqual({ token: "ghp_shared", kind: "user", login: "octocat" });
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("is the App, with its login memoised, when no account is connected", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: "ghs_app", installationsChecked: null });
       fetchMock.mockResolvedValue(
@@ -437,11 +422,10 @@ describe("github-integration service", () => {
       expect(first).toEqual({ token: "ghs_app", kind: "app", login: "mullion-session-manager" });
       expect(second).toEqual(first);
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("keeps the App as the identity, with no login, when its lookup fails", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: "ghs_app", installationsChecked: null });
       fetchMock.mockResolvedValue(jsonResponse(500, {}));
@@ -451,11 +435,10 @@ describe("github-integration service", () => {
         kind: "app",
         login: null,
       });
-      await app.close();
     });
 
     it("does not memoise a failed lookup, so the next read retries", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: "ghs_app", installationsChecked: null });
       fetchMock.mockResolvedValueOnce(jsonResponse(500, {}));
@@ -464,11 +447,10 @@ describe("github-integration service", () => {
         jsonResponse(200, { data: { viewer: { login: "mullion-session-manager[bot]" } } }),
       );
       expect((await resolveSidebarWriteIdentity(app, repo))?.login).toBe("mullion-session-manager");
-      await app.close();
     });
 
     it("describes the identity for a read without minting a write token", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: "ghs_app", installationsChecked: null });
       // A fresh Response per call: a body can only be read once.
@@ -489,7 +471,6 @@ describe("github-integration service", () => {
       expect(mockGetInstallationToken.mock.calls.every((c) => c[4] === "read")).toBe(true);
       await setPat(app, "ghp_x");
       expect((await describeSidebarWriteIdentity(app, repo))?.kind).toBe("user");
-      await app.close();
     });
 
     describe("connected token write access (#2285)", () => {
@@ -497,7 +478,7 @@ describe("github-integration service", () => {
         fetchMock.mockResolvedValue(
           jsonResponse(200, { login: "octocat" }, scopes ? { "x-oauth-scopes": scopes } : {}),
         );
-        const app = await buildApp();
+        const app = await suiteApp();
         await setPat(app, "ghp_x");
         return app;
       };
@@ -601,10 +582,9 @@ describe("github-integration service", () => {
     });
 
     it("is null when nothing can write", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       expect(await resolveSidebarWriteIdentity(app, repo)).toBeNull();
       expect(await describeSidebarWriteIdentity(app, repo)).toBeNull();
-      await app.close();
     });
   });
 });

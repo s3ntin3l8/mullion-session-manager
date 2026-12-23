@@ -431,6 +431,8 @@ it is:
 | A long span of fake time runs every tick of a 1 s watcher                                                                                                | Jump with `vi.setSystemTime()` and run one tick, where only the elapsed time matters                                                     |
 | Each install sandbox copies the ~150 MB `node` binary                                                                                                    | `placeNodeBinary()` from `test/helpers/node-binary.ts` (one copy per file, hard-linked)                                                  |
 | Each test builds the same git repositories with a dozen git processes                                                                                    | Build a template in `beforeAll` and `fs.cpSync` it per test (see `git-fetch-orphans.test.ts`)                                            |
+| Each test needs a fresh database, and every app build runs all the migrations                                                                            | `seedMigratedDb(path)` from `test/helpers/migrated-db.ts` before the build                                                               |
+| Tests need an app but only a few database rows reset between them                                                                                        | Share one app per file (`suiteApp()` in `test/helpers/github-integration-suite.ts`); a test that depends on env at build builds its own  |
 
 A production delay keeps its value: a test seam defaults to the same constant.
 Never assert an upper limit on real elapsed time.

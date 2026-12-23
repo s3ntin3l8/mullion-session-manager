@@ -2,6 +2,7 @@
 // symlink: a symlinked binary resolves its sibling paths differently). The
 // binary is ~150 MB, so it is copied once per test file and hard-linked into
 // each sandbox. Never write to the placed file: every sandbox shares it.
+// A test that must change it unlinks it and copies its own.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

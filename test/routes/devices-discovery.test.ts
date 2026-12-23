@@ -11,6 +11,7 @@ import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import type { DeviceDiscoveryService } from "../../src/services/device-discovery.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 // `bonjour-service` opens a UDP multicast socket on construction — the
 // same reason AGENTS.md mocks `node:child_process` for tests, applied
@@ -72,6 +73,7 @@ describe("devices discovery + pair-and-connect routes", () => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
   });
   beforeEach(() => {
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
   });

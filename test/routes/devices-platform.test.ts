@@ -11,6 +11,7 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { listDeviceRows } from "../../src/services/device-store.js";
 import { listAvds } from "../../src/services/avd-manager.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 // `devices.platform` / `devices.udid` through the REST API (#3202): an Android
 // device reads back as such, each platform takes only its own fields, and iOS
@@ -35,6 +36,7 @@ describe("devices platform and udid (#3202)", () => {
     await warmSqliteBinding();
     originalPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";

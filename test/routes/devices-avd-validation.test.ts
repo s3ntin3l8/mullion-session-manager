@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { listAvds } from "../../src/services/avd-manager.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -27,6 +28,7 @@ const tmpDb = path.join(os.tmpdir(), `devices-avd-validation-test-${process.pid}
 describe("POST /api/devices AVD validation (#3968)", () => {
   beforeEach(async () => {
     await warmSqliteBinding();
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";
