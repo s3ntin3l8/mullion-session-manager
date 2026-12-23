@@ -416,7 +416,7 @@ export const projects = sqliteTable("projects", {
   // /api/projects/:id treats `undefined` as "leave unchanged" and `null`
   // as "clear it."
   defaultAgent: text("default_agent"),
-  // Issue #2245 — a shell command string (`sh -c`, capped at
+  // Issue #2245 — a shell command string (`sh -c`; Git Bash on Windows, capped at
   // SETUP_RECIPE_MAX_LENGTH) run in a freshly cut worktree or a freshly cloned
   // checkout, on the host that owns it, to install dependencies. Nullable: null
   // means no recipe, nothing runs. Per project, never inferred.

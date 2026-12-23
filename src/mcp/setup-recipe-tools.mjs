@@ -7,7 +7,7 @@ const projectIdProp = {
 export const getSetupRecipe = {
   name: "get_setup_recipe",
   description:
-    "Your project's setup recipe ({projectId, setupRecipe}): the shell command (`sh -c`) Mullion " +
+    "Your project's setup recipe ({projectId, setupRecipe}): the shell command (`sh -c`; Git Bash on Windows) Mullion " +
     "runs to install dependencies in a fresh worktree or a new checkout on another host. null = none.",
   inputSchema: { type: "object", properties: { projectId: projectIdProp } },
   async handler(args, client) {
@@ -18,7 +18,7 @@ export const getSetupRecipe = {
 export const setSetupRecipe = {
   name: "set_setup_recipe",
   description:
-    "Set your project's setup recipe: the shell command (`sh -c`) Mullion runs in every fresh " +
+    "Set your project's setup recipe: the shell command (`sh -c`; Git Bash on Windows) Mullion runs in every fresh " +
     "worktree and new checkout (e.g. `npm ci`), so dev servers and branch previews there have their " +
     "dependencies. `recipe` is the command (trimmed; at most 4096 characters), null or '' clears it. " +
     "Validated like Settings → Edit project. With `run: true` the saved recipe also runs once in " +

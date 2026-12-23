@@ -210,7 +210,7 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     },
   );
 
-  // Issue #2245 — runs a project's setup recipe (`sh -c`) in a freshly cut
+  // Issue #2245 — runs a project's setup recipe (`sh -c`; Git Bash on Windows) in a freshly cut
   // worktree or cloned checkout on THIS agent, output to
   // `<sessionsDir>/<logKey>.setup.log`. Always 200 with a typed `outcome`
   // (ok | failed | timeout | busy) — like run-generation-turn, so the primary's

@@ -1,4 +1,5 @@
-// Issue #2245 — the per-project setup recipe: a shell command (`sh -c`) that
+// Issue #2245 — the per-project setup recipe: a shell command (`sh -c`; Git
+// Bash's `bash -c` on Windows) that
 // installs dependencies in a freshly cut worktree or a freshly cloned checkout.
 //
 // Two halves, deliberately split the way scaffold generation is:
@@ -14,7 +15,7 @@
 //    recipe before its command runs, and a failed recipe fails its start —
 //    see dock-setup.ts.
 
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import {
   closeSync,
   constants as fsConstants,
@@ -24,6 +25,7 @@ import {
   readSync,
   realpathSync,
   statSync,
+  writeSync,
 } from "node:fs";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
@@ -34,6 +36,7 @@ type ProjectRow = typeof projects.$inferSelect;
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote } from "./host-git.js";
 import { buildSessionEnv } from "./session-env.js";
+import { sessionShell } from "./session-shell.js";
 import {
   DEFAULT_SETUP_TIMEOUT_MS,
   SETUP_LOG_TAIL_BYTES,
@@ -132,7 +135,7 @@ export interface ExecSetupOptions {
   withinRoots?: string[];
 }
 
-/** Runs `recipe` with `sh -c` in `cwd`, output to the log. Never throws. */
+/** Runs `recipe` with `recipeShell() -c` in `cwd`, output to the log. Never throws. */
 export async function execSetupRecipe(opts: ExecSetupOptions): Promise<SetupRunResult> {
   let logPath: string;
   try {
@@ -179,6 +182,38 @@ function recipeEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+/** The shell that runs a recipe. Windows has no `sh` on PATH (Git for Windows
+ * adds only its `cmd` directory), so it is the session shell there, Git Bash.
+ * Throws where a Windows host has none. */
+export function recipeShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists?: (p: string) => boolean,
+): string {
+  return platform === "win32" ? sessionShell(env, platform, exists) : "sh";
+}
+
+/** Kills the recipe's whole tree (npm and its children), not just the shell:
+ * the process group on Unix, `taskkill /T` on Windows, which has no groups. */
+export function killRecipeTree(
+  child: Pick<ChildProcess, "pid" | "kill">,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (child.pid === undefined) {
+    child.kill("SIGKILL");
+  } else if (platform === "win32") {
+    execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true }, (err) => {
+      if (err) child.kill("SIGKILL");
+    });
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      child.kill("SIGKILL");
+    }
+  }
+}
+
 function spawnRecipe(
   opts: ExecSetupOptions,
   cwd: string,
@@ -206,6 +241,11 @@ function spawnRecipe(
     }
     let settled = false;
     let timedOut = false;
+    let child: ChildProcess | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (child) killRecipeTree(child);
+    }, timeoutMs);
     const finish = (result: SetupRunResult): void => {
       if (settled) return;
       settled = true;
@@ -217,30 +257,37 @@ function spawnRecipe(
       }
       resolve(result);
     };
+    // A shell that never started wrote nothing, so the reason goes in the log:
+    // it is all the dashboard can show for the failure.
+    const failToStart = (err: unknown): void => {
+      const detail = `could not start the setup shell: ${err instanceof Error ? err.message : String(err)}`;
+      try {
+        writeSync(fd, `${detail}\n`);
+      } catch {
+        // The outcome still carries the reason.
+      }
+      finish({ outcome: "failed", exitCode: null, logPath, detail });
+    };
     // The recipe IS a shell command by design (a project setting, set by the
     // authenticated operator); the request-reachable path is the token-gated
     // `/internal/run-setup`. CodeQL's js/command-line-injection on this spawn is
     // the feature itself, not an injection: `cwd` is containment-checked above
     // and the recipe never gets interpolated into anything else.
-    // `detached` puts the shell in its own process group so a timeout can kill
-    // the whole install tree (npm and its children), not just `sh`.
-    const child = spawn("sh", ["-c", opts.recipe], {
-      cwd,
-      stdio: ["ignore", fd, fd],
-      env: recipeEnv(),
-      detached: true,
-    });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
-    }, timeoutMs);
-    child.on("error", (err) =>
-      finish({ outcome: "failed", exitCode: null, logPath, detail: err.message }),
-    );
+    // `detached` puts the shell in its own process group for killRecipeTree;
+    // on Windows it would open a console window instead.
+    try {
+      child = spawn(recipeShell(), ["-c", opts.recipe], {
+        cwd,
+        stdio: ["ignore", fd, fd],
+        env: recipeEnv(),
+        detached: process.platform !== "win32",
+        windowsHide: true,
+      });
+    } catch (err) {
+      failToStart(err);
+      return;
+    }
+    child.on("error", failToStart);
     child.on("close", (code) => {
       if (timedOut) {
         finish({

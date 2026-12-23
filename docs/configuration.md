@@ -219,7 +219,7 @@ runs for you:
 
 - **Where:** the project's panel (Agent context & skills → the "Setup recipe" field,
   `projects.setup_recipe`, PATCH `/api/projects/:id` `setupRecipe`). One shell command
-  string, at most 4096 characters, run with `sh -c` in the new tree — e.g.
+  string, at most 4096 characters, run with `sh -c` (Git Bash's `bash -c` on Windows) in the new tree — e.g.
   `npm ci && (cd frontend && npm ci)`. Blank clears it; with no recipe nothing runs
   and nothing is flagged. Mullion never infers one.
   An agent session can read and set its **own** project's recipe without full scope:
