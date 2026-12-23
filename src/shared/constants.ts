@@ -36,6 +36,9 @@ export const TASK_STATUSES = [
   "reviewing",
   "done",
   "failed",
+  // A task withdrawn before it was claimed (its issue closed or lost its
+  // label): no work was lost, so it is not a failure.
+  "cancelled",
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 

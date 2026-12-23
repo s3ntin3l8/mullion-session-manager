@@ -12,9 +12,11 @@ import type { TaskStatus } from "../../src/db/schema.js";
 const LEGAL: [TaskStatus, TaskStatus][] = [
   ["backlog", "ready"],
   ["backlog", "failed"],
+  ["backlog", "cancelled"],
   ["ready", "claimed"],
   ["ready", "backlog"],
   ["ready", "failed"],
+  ["ready", "cancelled"],
   ["claimed", "in_progress"],
   ["claimed", "reviewing"],
   ["claimed", "failed"],
@@ -29,6 +31,8 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["failed", "backlog"],
   ["failed", "ready"],
   ["failed", "claimed"],
+  ["cancelled", "backlog"],
+  ["cancelled", "ready"],
 ];
 
 describe("task-state canTransition", () => {

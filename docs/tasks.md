@@ -65,8 +65,9 @@ title, spec (issue body), and the final PR link.
   never hands the repo to another project.
 
   An issue that loses the `mullion-task` label (or closes) while its task
-  is still `backlog`/`ready` is **not** left untouched: the task fails
-  rather than sitting in `ready` forever eligible for auto-claim on an
+  is still `backlog`/`ready` is **not** left untouched: the task is
+  **cancelled** (not failed: it was never claimed, a human withdrew it, and
+  no work was lost) rather than sitting in `ready` forever eligible for auto-claim on an
   issue that's no longer trackable. The recorded `failureReason`
   distinguishes the two triggers — `"GitHub issue lost its tracking
 label"` vs. `"GitHub issue was closed"` — even though both route
@@ -78,7 +79,7 @@ label"` vs. `"GitHub issue was closed"` — even though both route
   recorded as merged and archived (no "needs merge" badge)
   (transition `via: "github-sync-closed-manually"`), with no GitHub comment
   or label write-back. A closing-PR lookup that finds nothing or errors
-  falls back to `failed`. A task that's already `claimed`/`in_progress`/`reviewing` —
+  falls back to `cancelled`. A task that's already `claimed`/`in_progress`/`reviewing` —
   real work behind it, a worktree, maybe a branch — is left strictly
   alone either way; silently failing it out from under a label removal
   would be destructive. Both the webhook `unlabeled`/`closed` handlers (for `backlog`/`ready` tasks)
@@ -86,12 +87,12 @@ label"` vs. `"GitHub issue was closed"` — even though both route
   shared function, so the two can't produce different outcomes for the
   same issue.
 
-  A task that failed this way was never claimed, so it has no preserved
+  A task cancelled this way was never claimed, so it has no preserved
   branch — Retry has nothing to resume, so it resets the task to `ready`
   instead. Before that, such a task was left permanently orphaned: not local
   (so the delete route refused it), and past `backlog`/`ready` (so did the
   delete route's other guard). `DELETE /api/tasks/:id` (#729) carves out
-  exactly this case: a `failed` GitHub-linked task with **no preserved
+  exactly this case: a `cancelled` (or older `failed`) GitHub-linked task with **no preserved
   branch** (`branchName === null`) can be deleted once a fresh read of the
   linked issue confirms it's genuinely no longer trackable (closed, or open
   but missing the label) — the same check the read-back above uses, so
@@ -190,21 +191,20 @@ remaining }`) is modeled on `git-worktree.ts`'s own
   across this repo's own developer worktrees have twice corrupted shared
   objects.
 
-  A label-lost failure — never a close — also self-heals on its own,
+  A label-lost cancellation — never a close — also self-heals on its own,
   without needing the delete-and-recreate path above: if the same issue
   is re-sighted still open and labeled again, and the task never had a
-  branch or worktree (i.e. it failed while still `backlog`/`ready`),
+  branch or worktree (i.e. it was cancelled while still `backlog`/`ready`),
   `upsertIssueTask` (`task-watcher.ts`) springs it back to
   `ready`/`backlog` automatically on the next poll tick or `labeled`
   webhook delivery — no separate trigger needed, since it lands on the
   same shared ingest path every re-sighting already goes through.
   Deliberately local-only: no comment is posted and nothing is restored
-  on the issue itself, so its last comment still reads "Task failed:
-  GitHub issue lost its tracking label" after recovery. Retry (`failed →
-claimed`, below) does not help here in practice even though the table
-  allows `failed → backlog`/`ready`: Retry requires a preserved
-  `mullion/task-<id>-<slug>` branch, which a task that failed while still
-  `backlog`/`ready` never had.
+  on the issue itself, so its last comment still reads "Task cancelled:
+  GitHub issue lost its tracking label" after recovery. Retry on a
+  `cancelled` task resets it to `ready` (it has no branch to resume). Rows
+  that were failed with these two reasons before `cancelled` existed stay
+  `failed`; there is no data migration.
 
 - **Local task**: created directly on the board (`POST /api/tasks`), no
   GitHub issue at all. Works with the flag off. Local-board editing has
@@ -227,16 +227,17 @@ claimed`, below) does not help here in practice even though the table
 
 ## Lifecycle
 
-Seven states:
+Eight states:
 
 ```
-backlog     → ready, failed
-ready       → claimed, backlog, failed
+backlog     → ready, failed, cancelled
+ready       → claimed, backlog, failed, cancelled
 claimed     → in_progress, reviewing, failed
 in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
 done        → reviewing   (only for a check that first went red after approve)
 failed      → backlog, ready
+cancelled   → backlog, ready   (Retry, or the label coming back)
 ```
 
 `claimed` is the **queue** state (task-claim queueing, rate-limit-storm

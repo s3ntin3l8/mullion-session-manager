@@ -39,13 +39,18 @@ const STACK_RANK: Record<TaskStatus, number | null> = {
   failed: 3,
   backlog: 4,
   done: 5,
+  cancelled: 6,
   claimed: null,
 };
 export const STACK_ORDER: readonly TaskStatus[] = (Object.keys(STACK_RANK) as TaskStatus[])
   .filter((id) => STACK_RANK[id] !== null)
   .sort((a, b) => (STACK_RANK[a] ?? 0) - (STACK_RANK[b] ?? 0));
 
-const COLLAPSED_BY_DEFAULT: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["backlog", "done"]);
+const COLLAPSED_BY_DEFAULT: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
+  "backlog",
+  "done",
+  "cancelled",
+]);
 
 /** One status of the board: the entry the strip, the left rail and the sections list. */
 export interface StatusEntry {
@@ -74,7 +79,7 @@ export function stackSections(tasks: Task[]): StackSection[] {
   const sections: StackSection[] = [];
   for (const id of STACK_ORDER) {
     const sectionTasks = boardColumnTasks(tasks, id);
-    if (id === "failed" && sectionTasks.length === 0) continue;
+    if ((id === "failed" || id === "cancelled") && sectionTasks.length === 0) continue;
     const needsYouCount = sectionTasks.filter((t) => needsYouReason(t) !== null).length;
     sections.push({
       id,

@@ -89,7 +89,7 @@ export async function taskProposalsRoute(app: FastifyInstance) {
         app,
         taskId,
         {
-          status: "failed",
+          status: "cancelled",
           failureReason: FAILURE_REASON_ISSUE_CLOSED,
           completedAt: now,
           archivedAt: now,
@@ -101,7 +101,7 @@ export async function taskProposalsRoute(app: FastifyInstance) {
           taskId,
           projectId: updated.projectId,
           from: "backlog",
-          to: "failed",
+          to: "cancelled",
           via: "proposal-dismissed",
         });
       }

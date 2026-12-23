@@ -73,7 +73,7 @@ export async function enqueueRetry(
 
   const reservation = app.db.transaction((tx) => {
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (!current || current.status !== "failed") {
+    if (!current || (current.status !== "failed" && current.status !== "cancelled")) {
       return { reserved: false as const, currentStatus: current?.status };
     }
     // Retrying must not start a task from Mullion's own bot that no human has
@@ -86,7 +86,9 @@ export async function enqueueRetry(
     if (current.supersededAt !== null) {
       return { reserved: false as const, superseded: true as const };
     }
-    const hasBranch = Boolean(current.branchName);
+    // A cancelled task was withdrawn before any claim, so it has nothing to
+    // resume: Retry always puts it back to ready.
+    const hasBranch = current.status === "failed" && Boolean(current.branchName);
     const patch: Partial<typeof tasks.$inferInsert> = {
       // No branch means the run died before it ever got a worktree (e.g. no
       // agent host could take it), so there is nothing to resume: put the task
@@ -149,9 +151,9 @@ export async function enqueueRetry(
     Object.assign(patch, agentChangeModelPatch);
     tx.update(tasks)
       .set(patch)
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "failed")))
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, current.status)))
       .run();
-    return { reserved: true as const, resetToReady: !hasBranch };
+    return { reserved: true as const, resetToReady: !hasBranch, from: current.status };
   });
 
   if (!reservation.reserved) {
@@ -180,7 +182,7 @@ export async function enqueueRetry(
     recordTaskTransition(app, {
       taskId,
       projectId: project.id,
-      from: "failed",
+      from: reservation.from as "failed" | "cancelled",
       to: "ready",
       via: "retry-reset",
     });

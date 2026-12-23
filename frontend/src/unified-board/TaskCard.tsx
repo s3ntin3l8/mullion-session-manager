@@ -583,6 +583,13 @@ export function TaskCard({
           {task.failureReason}
         </div>
       )}
+      {/* A cancelled task was withdrawn (issue closed or unlabelled), not broken:
+          the reason, without the failure warning. */}
+      {task.status === "cancelled" && task.failureReason && (
+        <div className="task-card-failure-reason" title={task.failureReason}>
+          {task.failureReason}
+        </div>
+      )}
       {/* #1997 — a QUEUED task that keeps failing to dispatch (an unreachable
           host, a worktree git cannot cut, a required host that is not
           eligible yet) is still retried, so this is a waiting notice, not the

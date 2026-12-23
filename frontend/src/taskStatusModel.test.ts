@@ -68,6 +68,12 @@ describe("taskStepIndex", () => {
 });
 
 describe("taskStatusBadge", () => {
+  it("labels a cancelled task Cancelled, not Failed", () => {
+    expect(taskStatusBadge(task({ status: "cancelled" }))).toEqual({
+      label: "CANCELLED",
+      tone: "neutral",
+    });
+  });
   it("reads blocked, queued, waiting and merged states", () => {
     expect(taskStatusBadge(task({ blockedState: "blocked" })).label).toBe("BLOCKED");
     expect(taskStatusBadge(task()).label).toBe("READY");

@@ -12,7 +12,8 @@ export function canDeleteTask(task: Pick<Task, "issueNumber" | "status">): boole
       task.status === "backlog" ||
       task.status === "ready" ||
       task.status === "done" ||
-      task.status === "failed"
+      task.status === "failed" ||
+      task.status === "cancelled"
     );
-  return task.status === "failed" || task.status === "done";
+  return task.status === "failed" || task.status === "done" || task.status === "cancelled";
 }

@@ -108,6 +108,7 @@ describe("TASK_COLUMNS", () => {
       "reviewing",
       "done",
       "failed",
+      "cancelled",
     ];
     expect(ids).toEqual(expected);
   });
@@ -284,6 +285,7 @@ describe("phone segments", () => {
     reviewing: 0,
     done: 0,
     failed: 0,
+    cancelled: 0,
     ...over,
   });
   const ALL: PhoneSegmentId[] = ["backlog", "ready", "active", "done"];
@@ -329,7 +331,12 @@ describe("Claimed folded into In progress (#2841)", () => {
       "reviewing",
       "done",
       "failed",
+      "cancelled",
     ]);
+  });
+
+  it("labels the withdrawn status Cancelled", () => {
+    expect(statusLabel("cancelled")).toBe("Cancelled");
   });
 
   it("shows a claimed task in the In progress column and every other status in its own", () => {
@@ -367,6 +374,7 @@ describe("Claimed folded into In progress (#2841)", () => {
       reviewing: 5,
       done: 6,
       failed: 7,
+      cancelled: 8,
     };
     expect(foldClaimedCounts(counts)).toEqual({ ...counts, claimed: 0, in_progress: 7 });
   });

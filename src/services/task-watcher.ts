@@ -646,7 +646,7 @@ export function upsertIssueTask(
   //    its own cleanup story; this must never short-circuit that.
   if (
     existingRow !== undefined &&
-    existingRow.status === "failed" &&
+    existingRow.status === "cancelled" &&
     existingRow.failureReason === FAILURE_REASON_LABEL_LOST &&
     existingRow.branchName === null &&
     existingRow.worktreePath === null
@@ -670,7 +670,7 @@ export function upsertIssueTask(
       .where(
         and(
           eq(tasks.id, existingRow.id),
-          eq(tasks.status, "failed" satisfies TaskStatus),
+          eq(tasks.status, "cancelled" satisfies TaskStatus),
           eq(tasks.failureReason, FAILURE_REASON_LABEL_LOST),
           isNull(tasks.branchName),
           isNull(tasks.worktreePath),
@@ -681,7 +681,7 @@ export function upsertIssueTask(
       recordTaskTransition(app, {
         taskId: existingRow.id,
         projectId,
-        from: "failed",
+        from: "cancelled",
         to: resurrectableStatus,
         via: "github-sync-relabeled",
         context: { issueNumber: issue.number },
@@ -939,7 +939,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           and(
             eq(tasks.projectId, projectId),
             isNotNull(tasks.issueNumber),
-            notInArray(tasks.status, ["done", "failed"]),
+            notInArray(tasks.status, ["done", "failed", "cancelled"]),
           ),
         )
         .all();
@@ -1238,7 +1238,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       .from(tasks)
       .where(
         and(
-          notInArray(tasks.status, ["done", "failed"]),
+          notInArray(tasks.status, ["done", "failed", "cancelled"]),
           isNotNull(tasks.issueNumber),
           // Only rows a check could actually change — dependencyGate
           // short-circuits `dependencyCount === 0` to "clear" without ever
@@ -1333,7 +1333,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           // relevance is already winding down, and re-checking it forever
           // would cost a permanent trickle of GitHub calls for a cosmetic
           // detail on a task nobody is actively looking at anymore.
-          notInArray(tasks.status, ["done", "failed"]),
+          notInArray(tasks.status, ["done", "failed", "cancelled"]),
           isNotNull(tasks.parentIssueNumber),
           isNotNull(tasks.parentIssueRepo),
           isNull(tasks.parentIssueTitle),
@@ -1549,7 +1549,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       }
       g.projectIds.add(row.projectId);
       if (row.parentIssueState === null) g.never = true;
-      if (row.status !== "done" && row.status !== "failed") g.settled = false;
+      if (row.status !== "done" && row.status !== "failed" && row.status !== "cancelled")
+        g.settled = false;
     }
     // Never-fetched parents first (a fresh install converges before refreshes),
     // then the least recently fetched.

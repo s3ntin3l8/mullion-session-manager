@@ -22,13 +22,15 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  * to the schema.ts union without a matching row here — a missing case is a
  * `make typecheck` failure, not a runtime surprise.
  *
- * backlog     -> ready, failed        (drag-to-ready / user-marked abandoned)
- * ready       -> claimed, backlog, failed
+ * backlog     -> ready, failed, cancelled (drag-to-ready / user-marked abandoned /
+ *                                       issue closed or unlabelled)
+ * ready       -> claimed, backlog, failed, cancelled
  * claimed     -> in_progress, reviewing, failed
  * in_progress -> reviewing, failed, ready  (turn ended / session died / rate-limit park)
  * reviewing   -> done, in_progress, failed  (approve / reject / give up)
  * done        -> reviewing            (a non-required check first red after approve,
  *                                       task-post-approve-ci-fix.ts)
+ * cancelled   -> backlog, ready       (Retry, or the label coming back)
  * failed      -> backlog, ready       (explicit human retry, or an
  *                                       automatic relabel-resurrection —
  *                                       see upsertIssueTask, task-watcher.ts)
@@ -53,14 +55,16 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  * an explicit human "give up" action, not automatically.
  */
 const TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
-  backlog: ["ready", "failed"],
-  ready: ["claimed", "backlog", "failed"],
+  backlog: ["ready", "failed", "cancelled"],
+  ready: ["claimed", "backlog", "failed", "cancelled"],
   claimed: ["in_progress", "reviewing", "failed"],
   in_progress: ["reviewing", "failed", "ready"],
   reviewing: ["done", "in_progress", "failed"],
   done: ["reviewing"],
   // claimed: Retry queues a resume of the preserved branch (task-retry.ts).
   failed: ["backlog", "ready", "claimed"],
+  // Retry, or the label coming back (task-watcher.ts).
+  cancelled: ["backlog", "ready"],
 };
 
 export function canTransition(from: TaskStatus, to: TaskStatus): boolean {

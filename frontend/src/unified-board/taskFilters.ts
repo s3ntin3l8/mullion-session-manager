@@ -228,7 +228,9 @@ export function epicOptions(tasks: Task[]): EpicOption[] {
       done,
       total,
       closed: children.every(
-        (t) => t.parentIssueState === "closed" && (t.status === "done" || t.status === "failed"),
+        (t) =>
+          t.parentIssueState === "closed" &&
+          (t.status === "done" || t.status === "failed" || t.status === "cancelled"),
       ),
     });
   }

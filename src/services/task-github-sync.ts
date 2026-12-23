@@ -82,6 +82,8 @@ export type TaskSyncEvent =
   | "reviewing"
   | "done"
   | "failed"
+  // backlog/ready -> cancelled: the issue was closed or lost its label.
+  | "cancelled"
   | "rejected"
   | "rate_limited"
   // done -> reviewing (task-post-approve-ci-fix.ts): unlike "reviewing", it
@@ -271,6 +273,23 @@ async function runSync(
         `Task failed: ${task.failureReason ?? "unknown reason"}${
           task.failureDiagnostics ? trimDiagnosticsForComment(task.failureDiagnostics) : ""
         }`,
+      );
+      lastProgressCommentAt.delete(task.id);
+      break;
+    }
+    case "cancelled": {
+      // The issue was closed or lost its label before any work started, so
+      // there is nothing to report as a failure: drop the active labels
+      // (a no-op for a never-claimed task) and say why it was withdrawn.
+      for (const label of ACTIVE_LABELS) {
+        await removeLabel(token, owner, repo, issueNumber, label);
+      }
+      await createComment(
+        token,
+        owner,
+        repo,
+        issueNumber,
+        `Task cancelled: ${task.failureReason ?? "withdrawn"}`,
       );
       lastProgressCommentAt.delete(task.id);
       break;
@@ -729,7 +748,7 @@ export async function syncUnlabeledIssueToLocal(
   // caller's snapshot of `task` may be stale by the time this write lands.
   const updated = app.db
     .update(tasks)
-    .set({ status: "failed", failureReason, completedAt: now })
+    .set({ status: "cancelled", failureReason, completedAt: now })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, task.status)))
     .run();
   if (updated.changes === 0) return;
@@ -739,16 +758,16 @@ export async function syncUnlabeledIssueToLocal(
     taskId: task.id,
     projectId: task.projectId,
     from: fromStatus,
-    to: "failed",
+    to: "cancelled",
     via: "github-sync-unlabeled",
     context: { issueNumber: task.issueNumber },
   });
 
   await syncTaskTransition(
     app,
-    { ...task, status: "failed", failureReason, completedAt: now },
+    { ...task, status: "cancelled", failureReason, completedAt: now },
     project,
-    "failed",
+    "cancelled",
   );
 }
 

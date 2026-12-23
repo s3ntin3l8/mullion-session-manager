@@ -17,6 +17,7 @@ export const TASK_COLUMNS: { id: TaskStatus; title: string }[] = [
   { id: "reviewing", title: "Reviewing" },
   { id: "done", title: "Done" },
   { id: "failed", title: "Failed" },
+  { id: "cancelled", title: "Cancelled" },
 ];
 
 // #2841 — Claimed is a transient state ("queued, waiting for a free slot"), not a
@@ -54,6 +55,8 @@ export function statusLabel(status: TaskStatus): string {
       return "Done";
     case "failed":
       return "Failed";
+    case "cancelled":
+      return "Cancelled";
   }
 }
 
@@ -214,7 +217,7 @@ export function absoluteDropIndex(
 
 // Phone board: four segments instead of one chip per status. Active folds In
 // Progress (which already holds the queued tasks) and Reviewing, Done folds
-// Failed, so the control fits a 390px phone without scrolling. A segment shows
+// Failed and Cancelled, so the control fits a 390px phone without scrolling. A segment shows
 // all of its statuses' columns, stacked (mobile.css stacks .kanban-unified-columns).
 export type PhoneSegmentId = "backlog" | "ready" | "active" | "done";
 
@@ -226,7 +229,7 @@ export const PHONE_SEGMENTS: readonly {
   { id: "backlog", title: "Backlog", statuses: ["backlog"] },
   { id: "ready", title: "Ready", statuses: ["ready"] },
   { id: "active", title: "Active", statuses: ["in_progress", "reviewing"] },
-  { id: "done", title: "Done", statuses: ["done", "failed"] },
+  { id: "done", title: "Done", statuses: ["done", "failed", "cancelled"] },
 ];
 
 /** Tasks in a segment, from per-status counts that already fold Claimed. */

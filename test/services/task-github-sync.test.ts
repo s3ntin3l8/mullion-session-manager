@@ -320,6 +320,29 @@ describe("task-github-sync", () => {
       );
     });
 
+    it("cancelled: removes the active labels and comments the reason", async () => {
+      await syncTaskTransition(
+        app,
+        baseTask({ status: "cancelled", failureReason: "GitHub issue was closed" }),
+        project,
+        "cancelled",
+      );
+      expect(mockRemoveLabel).toHaveBeenCalledWith(
+        "ghp_token",
+        "test-owner",
+        "test-repo",
+        5,
+        LABEL_CLAIMED,
+      );
+      expect(mockCreateComment).toHaveBeenCalledWith(
+        "ghp_token",
+        "test-owner",
+        "test-repo",
+        5,
+        "Task cancelled: GitHub issue was closed",
+      );
+    });
+
     it("failed: removes both active labels and comments the failure reason", async () => {
       await syncTaskTransition(
         app,
@@ -699,12 +722,12 @@ describe("task-github-sync", () => {
       return row;
     }
 
-    it("fails a backlog task and syncs the failure to GitHub", async () => {
+    it("cancels a backlog task and syncs the cancellation to GitHub", async () => {
       const task = insertTask("backlog", 401);
       await syncUnlabeledIssueToLocal(app, task, project);
 
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(row.failureReason).toBe("GitHub issue lost its tracking label");
       expect(row.completedAt).not.toBeNull();
       expect(mockCreateComment).toHaveBeenCalledWith(
@@ -712,16 +735,16 @@ describe("task-github-sync", () => {
         "test-owner",
         "test-repo",
         401,
-        expect.stringContaining("GitHub issue lost its tracking label"),
+        expect.stringContaining("Task cancelled: GitHub issue lost its tracking label"),
       );
     });
 
-    it("fails a ready task the same way", async () => {
+    it("cancels a ready task the same way", async () => {
       const task = insertTask("ready", 402);
       await syncUnlabeledIssueToLocal(app, task, project);
 
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
     });
 
     it.each<[string, number]>([
@@ -762,7 +785,7 @@ describe("task-github-sync", () => {
       await syncUnlabeledIssueToLocal(app, task, project, "GitHub issue was closed");
 
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(row.failureReason).toBe("GitHub issue was closed");
       expect(mockCreateComment).toHaveBeenCalledWith(
         "ghp_token",
@@ -814,20 +837,20 @@ describe("task-github-sync", () => {
       },
     );
 
-    it("fails the task when no merged PR closed the issue", async () => {
+    it("cancels the task when no merged PR closed the issue", async () => {
       const task = insertTask("backlog", 703);
       await syncUnlabeledIssueToLocal(app, task, project, CLOSED);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(row.failureReason).toBe(CLOSED);
     });
 
-    it("fails the task when the closing-PR lookup errors", async () => {
+    it("cancels the task when the closing-PR lookup errors", async () => {
       const task = insertTask("ready", 704);
       mockGetMergedClosingPullRequest.mockRejectedValue(new Error("boom"));
       await syncUnlabeledIssueToLocal(app, task, project, CLOSED);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(row.failureReason).toBe(CLOSED);
     });
 
@@ -836,7 +859,7 @@ describe("task-github-sync", () => {
       mockGetMergedClosingPullRequest.mockResolvedValue({ number: 78, mergedAt: null });
       await syncUnlabeledIssueToLocal(app, task, project);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(mockGetMergedClosingPullRequest).not.toHaveBeenCalled();
     });
 
