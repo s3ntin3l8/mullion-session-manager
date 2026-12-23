@@ -1423,6 +1423,7 @@ export interface ServerInfo {
   runtimeEnv: {
     githubPollActiveSeconds: number;
     githubPollQuietSeconds: number;
+    githubPollQuietWebhookSeconds: number;
     githubPollStaleThresholdSeconds: number;
     hostHeartbeatSeconds: number;
     browserFramerate: number;

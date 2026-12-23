@@ -7,6 +7,8 @@
 // independently testable).
 
 import { githubApiBase, githubApiFetch, GitHubApiError } from "./github-fetch.js";
+import { conditionalGet } from "./github-conditional.js";
+import { githubTokenIdentity } from "./github-token-identity.js";
 import { forkPreviewBranch } from "../shared/constants.js";
 import type {
   GitHubCiStatus,
@@ -297,6 +299,28 @@ export function parseOtherChecks(
   return out;
 }
 
+/** The latest run per workflow name in a runs-list response. */
+function latestRunsByName(body: unknown): GitHubActionsRun[] {
+  const seen = new Set<string>();
+  const latest: GitHubActionsRun[] = [];
+  // GitHub returns these ordered most-recent-first, so the first time a given
+  // name is seen is already its latest run.
+  const data = body as { workflow_runs?: GitHubWorkflowRunApiItem[] };
+  for (const run of data.workflow_runs ?? []) {
+    const name = run.name ?? "workflow";
+    if (seen.has(name)) continue;
+    seen.add(name);
+    latest.push({
+      name,
+      status: run.status,
+      conclusion: run.conclusion,
+      htmlUrl: run.html_url,
+      headSha: run.head_sha,
+    });
+  }
+  return latest;
+}
+
 /**
  * Best-effort latest-run-per-workflow lookup for the default branch —
  * never throws: Actions being disabled, a repo with no runs yet, or the
@@ -356,25 +380,7 @@ async function fetchRepoInfoAndRuns(
       { headers },
     );
     if (!runsRes.ok) return { runs: [], openIssuesAndPrs };
-    const runsData = (await runsRes.json()) as { workflow_runs?: GitHubWorkflowRunApiItem[] };
-
-    const seen = new Set<string>();
-    const latest: GitHubActionsRun[] = [];
-    // GitHub returns these ordered most-recent-first, so the first time a
-    // given name is seen is already its latest run.
-    for (const run of runsData.workflow_runs ?? []) {
-      const name = run.name ?? "workflow";
-      if (seen.has(name)) continue;
-      seen.add(name);
-      latest.push({
-        name,
-        status: run.status,
-        conclusion: run.conclusion,
-        htmlUrl: run.html_url,
-        headSha: run.head_sha,
-      });
-    }
-    return { runs: latest, openIssuesAndPrs };
+    return { runs: latestRunsByName(await runsRes.json()), openIssuesAndPrs };
   } catch {
     return { runs: [], openIssuesAndPrs };
   }
@@ -396,11 +402,58 @@ interface DefaultBranchCiEntry {
 
 const defaultBranchCiCache = new Map<string, DefaultBranchCiEntry>();
 
+const DEFAULT_BRANCH_NAME_TTL_MS = 60 * 60_000;
+const defaultBranchNameCache = new Map<string, { ts: number; branch: string }>();
+
+export function clearDefaultBranchNameCacheForTests(): void {
+  defaultBranchNameCache.clear();
+}
+
+/**
+ * The poller's own default-branch runs lookup: the branch name is cached for an
+ * hour (and re-read early if the runs lookup 404s), and the runs list is a
+ * conditional request. Never throws; any failure is `[]`.
+ */
+async function fetchDefaultBranchRuns(
+  token: string,
+  owner: string,
+  repo: string,
+): Promise<GitHubActionsRun[]> {
+  const key = `${githubTokenIdentity(token)} ${owner}/${repo}`;
+  try {
+    for (;;) {
+      const cached = defaultBranchNameCache.get(key);
+      const fresh = cached && Date.now() - cached.ts < DEFAULT_BRANCH_NAME_TTL_MS;
+      const branch = fresh ? cached.branch : await getDefaultBranch(token, owner, repo);
+      if (!fresh) {
+        defaultBranchNameCache.delete(key);
+        if (defaultBranchNameCache.size >= MAX_CACHE_ENTRIES) {
+          const oldestKey = defaultBranchNameCache.keys().next().value;
+          if (oldestKey !== undefined) defaultBranchNameCache.delete(oldestKey);
+        }
+        defaultBranchNameCache.set(key, { ts: Date.now(), branch });
+      }
+      const result = await conditionalGet(
+        token,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`,
+        latestRunsByName,
+      );
+      if (result.ok) return result.data;
+      // A 404 for a remembered name: forget it and ask once more.
+      if (result.status !== 404) return [];
+      defaultBranchNameCache.delete(key);
+      if (!fresh) return [];
+    }
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Re-reads the default branch's CI and caches it; called by the background
- * poller. fetchActionsRuns degrades every failure (rate limit, network blip)
- * to `[]`, which is indistinguishable from "no CI" — so a `null` result never
- * overwrites a known status, or one failed tick would clear a red badge. A
+ * poller. fetchDefaultBranchRuns degrades every failure (rate limit, network
+ * blip) to `[]`, which is indistinguishable from "no CI" — so a `null` result
+ * never overwrites a known status, or one failed tick would clear a red badge. A
  * repo that genuinely lost its CI just ages out via the max-age instead.
  */
 export async function refreshDefaultBranchCi(
@@ -408,16 +461,42 @@ export async function refreshDefaultBranchCi(
   owner: string,
   repo: string,
 ): Promise<void> {
-  const status = computeCiStatus(await fetchActionsRuns(token, owner, repo), {
+  validateGitHubRepoRef(owner, repo);
+  const status = computeCiStatus(await fetchDefaultBranchRuns(token, owner, repo), {
     approvalPending: true,
   });
   if (status === null && getCachedDefaultBranchCi(owner, repo)) return;
   setDefaultBranchCi(owner, repo, status);
 }
 
+// How often the poller currently refreshes each repo, so the caches below can
+// judge an entry's age against it rather than against a fixed number.
+const repoPollIntervals = new Map<string, number>();
+// Room for the refresh itself, so an entry isn't flagged while its successor is
+// being fetched.
+const STALE_GRACE_MS = 10_000;
+
+function repoKeyFor(owner: string, repo: string): string {
+  return `${owner}/${repo}`.toLowerCase();
+}
+
+export function setRepoPollInterval(owner: string, repo: string, intervalMs: number): void {
+  const key = repoKeyFor(owner, repo);
+  if (!repoPollIntervals.has(key) && repoPollIntervals.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = repoPollIntervals.keys().next().value;
+    if (oldestKey !== undefined) repoPollIntervals.delete(oldestKey);
+  }
+  repoPollIntervals.set(key, intervalMs);
+}
+
+/** Never drop an entry the poller is still due to replace. */
+function maxAgeFor(owner: string, repo: string, floorMs: number): number {
+  return Math.max(floorMs, 3 * (repoPollIntervals.get(repoKeyFor(owner, repo)) ?? 0));
+}
+
 /** Writes the default-branch CI aggregate; called by the background poller. */
 export function setDefaultBranchCi(owner: string, repo: string, status: GitHubCiStatus): void {
-  const key = `${owner}/${repo}`;
+  const key = repoKeyFor(owner, repo);
   if (!defaultBranchCiCache.has(key) && defaultBranchCiCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = defaultBranchCiCache.keys().next().value;
     if (oldestKey !== undefined) defaultBranchCiCache.delete(oldestKey);
@@ -431,10 +510,10 @@ export function setDefaultBranchCi(owner: string, repo: string, status: GitHubCi
  * no CI signal").
  */
 export function getCachedDefaultBranchCi(owner: string, repo: string): GitHubCiStatus | undefined {
-  const key = `${owner}/${repo}`;
+  const key = repoKeyFor(owner, repo);
   const entry = defaultBranchCiCache.get(key);
   if (!entry) return undefined;
-  if (Date.now() - entry.ts > DEFAULT_BRANCH_CI_MAX_AGE_MS) {
+  if (Date.now() - entry.ts > maxAgeFor(owner, repo, DEFAULT_BRANCH_CI_MAX_AGE_MS)) {
     defaultBranchCiCache.delete(key);
     return undefined;
   }
@@ -837,14 +916,6 @@ function prsCacheSet(key: string, entry: PRsCacheEntry): void {
   prsCache.set(key, entry);
 }
 
-interface GitHubWorkflowRunItem {
-  name: string | null;
-  status: string;
-  conclusion: string | null;
-  html_url: string;
-  head_sha: string;
-}
-
 export function validateGitHubRepoRef(owner: string, repo: string): void {
   if (!OWNER_RE.test(owner)) throw new GitHubApiError(`Invalid GitHub owner: ${owner}`, 400);
   if (!REPO_RE.test(repo)) throw new GitHubApiError(`Invalid GitHub repo name: ${repo}`, 400);
@@ -852,20 +923,17 @@ export function validateGitHubRepoRef(owner: string, repo: string): void {
 
 async function fetchOpenPRs(token: string, owner: string, repo: string): Promise<PROrWithChecks[]> {
   validateGitHubRepoRef(owner, repo);
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-  };
-
-  const res = await githubApiFetch(
+  const res = await conditionalGet(
+    token,
     `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=100`,
-    { headers },
+    (body) => body as GitHubPullApiItem[],
   );
 
   if (!res.ok) {
     throw new GitHubApiError(`GitHub API error for PRs (HTTP ${res.status})`, res.status);
   }
 
-  const items = (await res.json()) as GitHubPullApiItem[];
+  const items = res.data;
   const baseRepo = `${owner}/${repo}`.toLowerCase();
   return items.map((item) => {
     const headRepo = item.head.repo;
@@ -957,36 +1025,15 @@ export async function fetchRunsForHeadChecked(
   headSha: string,
 ): Promise<{ ok: boolean; runs: GitHubActionsRun[] }> {
   validateGitHubRepoRef(owner, repo);
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-  };
-
   try {
-    const runsRes = await githubApiFetch(
+    const res = await conditionalGet(
+      token,
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?head_sha=${encodeURIComponent(headSha)}&per_page=100`,
-      { headers },
+      latestRunsByName,
     );
-    if (!runsRes.ok) return { ok: false, runs: [] };
-    const runsData = (await runsRes.json()) as { workflow_runs?: GitHubWorkflowRunItem[] };
-
-    // GitHub returns these ordered most-recent-first, so the first time a
-    // given name is seen is already its latest run (same assumption the
-    // existing fetchActionsRuns above documents — see line 193).
-    const seen = new Set<string>();
-    const latest: GitHubActionsRun[] = [];
-    for (const run of runsData.workflow_runs ?? []) {
-      const name = run.name ?? "workflow";
-      if (seen.has(name)) continue;
-      seen.add(name);
-      latest.push({
-        name,
-        status: run.status,
-        conclusion: run.conclusion,
-        htmlUrl: run.html_url,
-        headSha: run.head_sha,
-      });
-    }
-    return { ok: true, runs: latest };
+    if (!res.ok) return { ok: false, runs: [] };
+    // A copy: the stored result is also what a later 304 returns.
+    return { ok: true, runs: res.data.map((run) => ({ ...run })) };
   } catch {
     return { ok: false, runs: [] };
   }
@@ -1354,7 +1401,7 @@ export async function getRepoPRsStatus(
 
 /** Cache key for the per-PR status data. */
 function prsCacheKey(owner: string, repo: string): string {
-  return `${owner}/${repo}/prs`;
+  return `${repoKeyFor(owner, repo)}/prs`;
 }
 
 /** Drops cached per-PR status so the next REST read goes live. */
@@ -1416,18 +1463,21 @@ export function patchCachedPrRuns(
 }
 
 /**
- * Reads per-PR status from the cache, stale-while-revalidate: an entry past
- * CACHE_TTL_MS is still returned (flagged `stale: true`) because the poller
+ * Reads per-PR status from the cache, stale-while-revalidate: an entry older
+ * than that repo's own poll interval (CACHE_TTL_MS before the poller has set
+ * one) is still returned (flagged `stale: true`) because the poller
  * is already refreshing it, and a slightly old CI answer beats a blank one.
  * Returns null when the repo was never polled, or its entry is older than
- * PRS_MAX_STALE_MS (the route degrades to 204).
+ * PRS_MAX_STALE_MS, or three intervals if longer (the route degrades to 204).
  */
 export function getPRsStatus(owner: string, repo: string): GitHubPRsStatus | null {
   const cached = prsCache.get(prsCacheKey(owner, repo));
   if (!cached) return null;
   const age = Date.now() - cached.ts;
-  if (age > PRS_MAX_STALE_MS) return null;
-  if (age > CACHE_TTL_MS) return { ...cached.data, stale: true };
+  if (age > maxAgeFor(owner, repo, PRS_MAX_STALE_MS)) return null;
+  const interval = repoPollIntervals.get(repoKeyFor(owner, repo));
+  const freshFor = interval === undefined ? CACHE_TTL_MS : interval + STALE_GRACE_MS;
+  if (age > freshFor) return { ...cached.data, stale: true };
   return cached.data;
 }
 

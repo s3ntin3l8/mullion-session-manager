@@ -11,8 +11,10 @@ import {
   computePRSummary,
   getRepoPRsStatus,
   refreshDefaultBranchCi,
+  setRepoPollInterval,
   setRepoPRsStatus,
 } from "./github.js";
+import { onGitHubPrWrite } from "./github-pr-write-events.js";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { ActivityTracker } from "./github-activity-tracker.js";
 import { enrichPrsWithReviewState } from "./github-pr-reviews.js";
@@ -84,39 +86,39 @@ function repoHasActivity(status: { prSummary: { total: number } }): boolean {
   return status.prSummary.total > 0;
 }
 
-function computeNextInterval(
-  tracker: ActivityTracker,
-  rows: { repoRef: GitHubRepoRef | null }[],
-  quietIntervalMs: number,
-): number {
-  let next = quietIntervalMs;
-  for (const row of rows) {
-    if (!row.repoRef) continue;
-    const interval = tracker.getIntervalFor(`${row.repoRef.owner}/${row.repoRef.repo}`);
-    if (interval < next) next = interval;
-  }
-  return next;
-}
-
-// A webhook marks a repo dirty and the next poll is pulled forward to this,
+// A webhook marks a repo dirty and its refresh is pulled forward to this,
 // a debounce so a burst of deliveries (push + check runs) costs one refresh.
 const PULL_FORWARD_MS = 2_000;
+// Newly found repos start this far apart, so a boot with many of them doesn't
+// fire every request at once.
+const STAGGER_MS = 2_000;
+
+interface RepoPoll {
+  repoRef: GitHubRepoRef;
+  // Every project on this repo; one refresh serves them all.
+  projectIds: number[];
+  // Infinity while its refresh is running.
+  dueAt: number;
+  lastPolledAt: number | null;
+}
 
 export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTracker): () => void {
   // Env defaults, overridable from Settings → Integrations (see
   // runtime-config.ts). A later settings change retunes the tracker in place
   // via ActivityTracker.setIntervals (settings.ts's applySettingsPatch).
-  const intervals = toActivityIntervals(resolveGitHubPoll(getStoredSettings(app.db), app));
-  const quietIntervalMs = intervals.quietIntervalMs;
-
-  const activityTracker = tracker ?? new ActivityTracker(intervals);
+  const activityTracker =
+    tracker ??
+    new ActivityTracker(toActivityIntervals(resolveGitHubPoll(getStoredSettings(app.db), app)));
   app.githubActivityTracker = activityTracker;
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
-  let pollDueAt = Infinity;
   let running = false;
   let cleanupCalled = false;
-  const pendingTimers: ReturnType<typeof setTimeout>[] = [];
+  // Keyed by lower-cased "owner/repo".
+  const repos = new Map<string, RepoPoll>();
+  // When the project list is next re-read, so an added, removed or re-pointed
+  // repo is noticed even while every known one is on a long interval.
+  let discoverAt = 0;
 
   // Last poll's per-PR snapshot for each repo, so a poll that changed
   // something (a review landed, CI flipped) can push the browser instead of
@@ -126,8 +128,6 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   // The branch/title/url of each open PR at the last poll: a PR that vanished
   // from the open list has no live row left to read them from.
   const lastPrMeta = new Map<string, Map<number, PrMeta>>();
-  // Projects whose browser got the first-poll nudge.
-  const nudged = new Set<number>();
 
   async function resolveAllRepos(): Promise<
     { repoRef: GitHubRepoRef | null; projectId: number }[]
@@ -156,13 +156,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     owner: string,
     repo: string,
     repoKey: string,
-    // null = the initial per-project sweep: it may cover only one of several
-    // projects sharing this repo, so it may seed a baseline but never push.
-    projectIds: number[] | null,
-    // The initial sweep's own project: told to refetch after the repo's FIRST
-    // poll (it may have loaded before the cache filled), though the sweep
-    // never diffs or emits session events.
-    sweepProjectId?: number,
+    projectIds: number[],
   ): Promise<void> {
     const status = await getRepoPRsStatus(token, owner, repo);
     // Review state (GraphQL) is best-effort and never throws. It carries the
@@ -188,8 +182,8 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     // summary computed from the Actions runs alone is stale by now.
     status.prSummary = computePRSummary(status.prs);
     setRepoPRsStatus(owner, repo, status);
-    const changes = pushPrChanges(repoKey, status.prs, projectIds, sweepProjectId);
-    if (changes.length > 0 && projectIds) {
+    const changes = pushPrChanges(repoKey, status.prs, projectIds);
+    if (changes.length > 0) {
       // Notifications are a side channel: they must never cost the poll its
       // activity bookkeeping or the default-branch refresh below.
       // Not awaited either: merge lookups and git probes are I/O the poll
@@ -207,24 +201,10 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   function pushPrChanges(
     repoKey: string,
     prs: (Parameters<typeof snapshotPr>[0] & PrMeta)[],
-    projectIds: number[] | null,
-    sweepProjectId?: number,
+    projectIds: number[],
   ): PrChange[] {
     const next = prs.map(snapshotPr);
     const prev = lastSnapshots.get(repoKey);
-    if (projectIds === null) {
-      if (!prev) {
-        lastSnapshots.set(repoKey, new Map(next.map((p) => [p.number, p])));
-        lastPrMeta.set(repoKey, metaOf(prs));
-      }
-      // Each project's own sweep nudges its browser once, even when a sibling
-      // project on the same repo already seeded the baseline.
-      if (sweepProjectId !== undefined && !nudged.has(sweepProjectId)) {
-        nudged.add(sweepProjectId);
-        pushSync([sweepProjectId], []);
-      }
-      return [];
-    }
     lastSnapshots.set(repoKey, new Map(next.map((p) => [p.number, p])));
     const prevMeta = lastPrMeta.get(repoKey) ?? new Map<number, PrMeta>();
     const nextMeta = metaOf(prs);
@@ -368,153 +348,149 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     return [...ids];
   }
 
-  function projectIdsFor(
-    repoRows: { repoRef: GitHubRepoRef | null; projectId: number }[],
-    owner: string,
-    repo: string,
-  ): number[] {
-    return repoRows
-      .filter((r) => r.repoRef?.owner === owner && r.repoRef?.repo === repo)
-      .map((r) => r.projectId);
+  // Reconciles the schedule with the projects as they are now.
+  async function discover(): Promise<void> {
+    const rows = await resolveAllRepos();
+    const found = new Map<string, { repoRef: GitHubRepoRef; projectIds: number[] }>();
+    for (const { repoRef, projectId } of rows) {
+      if (!repoRef) continue;
+      const key = `${repoRef.owner}/${repoRef.repo}`.toLowerCase();
+      const known = found.get(key);
+      if (known) known.projectIds.push(projectId);
+      else found.set(key, { repoRef, projectIds: [projectId] });
+    }
+    let added = 0;
+    for (const [key, group] of found) {
+      const state = repos.get(key);
+      if (state) Object.assign(state, group);
+      else {
+        repos.set(key, {
+          ...group,
+          dueAt: Date.now() + added++ * STAGGER_MS,
+          lastPolledAt: null,
+        });
+      }
+    }
+    for (const key of repos.keys()) {
+      if (found.has(key)) continue;
+      repos.delete(key);
+      activityTracker.clearDirty(key);
+    }
   }
 
-  async function pollOnce(
-    repoRows: { repoRef: GitHubRepoRef | null; projectId: number }[],
-  ): Promise<void> {
-    if (running) return;
-    running = true;
-    activityTracker.clearDirty();
+  async function pollRepo(key: string, state: RepoPoll): Promise<void> {
+    const { owner, repo } = state.repoRef;
+    state.dueAt = Infinity;
+    activityTracker.clearDirty(key);
     try {
-      // One refresh per repo per tick: several projects can share a repo, and
-      // projectIdsFor() already fans the push out to all of them.
-      const polled = new Set<string>();
-      for (const row of repoRows) {
-        if (!row.repoRef) continue;
-        const { owner, repo } = row.repoRef;
-        const repoKey = `${owner}/${repo}`;
-        if (polled.has(repoKey)) continue;
-        polled.add(repoKey);
-
-        // #489 remaining scope — resolved per-repo, "read" scope (an App
-        // installation token is scoped to a single repo, so there's no
-        // longer one token to resolve for the whole poll). Falls back to
-        // the shared PAT/OAuth token when no App covers this repo or none
-        // is configured.
-        const token = await resolveGitHubToken(app, row.repoRef, "read");
-        if (!token) {
-          app.log.debug({ owner, repo }, "[github-pr-poller] no GitHub token available, skipping");
-          continue;
-        }
-
-        try {
-          await refreshRepo(token, owner, repo, repoKey, projectIdsFor(repoRows, owner, repo));
-        } catch (err) {
-          if (err instanceof GitHubApiError) {
-            app.log.warn(
-              { owner, repo, statusCode: err.statusCode },
-              "[github-pr-poller] GitHub API error",
-            );
-          } else {
-            app.log.error({ err, owner, repo }, "[github-pr-poller] unexpected error");
-          }
-        }
+      // #489 remaining scope — resolved per-repo, "read" scope (an App
+      // installation token is scoped to a single repo, so there's no
+      // longer one token to resolve for the whole poll). Falls back to
+      // the shared PAT/OAuth token when no App covers this repo or none
+      // is configured.
+      const token = await resolveGitHubToken(app, state.repoRef, "read");
+      if (token) await refreshRepo(token, owner, repo, key, state.projectIds);
+      else {
+        app.log.debug({ owner, repo }, "[github-pr-poller] no GitHub token available, skipping");
       }
+    } catch (err) {
+      if (err instanceof GitHubApiError) {
+        app.log.warn(
+          { owner, repo, statusCode: err.statusCode },
+          "[github-pr-poller] GitHub API error",
+        );
+      } else {
+        app.log.error({ err, owner, repo }, "[github-pr-poller] unexpected error");
+      }
+    } finally {
+      // Rescheduled whatever happened. `min`, so a webhook that landed during
+      // the refresh keeps its earlier due time.
+      state.lastPolledAt = Date.now();
+      const interval = activityTracker.getIntervalFor(key);
+      setRepoPollInterval(owner, repo, interval);
+      state.dueAt = Math.min(state.dueAt, state.lastPolledAt + interval);
+    }
+  }
+
+  async function sweep(): Promise<void> {
+    discoverAt = Date.now() + activityTracker.quietInterval;
+    // Its own catch: the repos already known must still be refreshed (and
+    // rescheduled), or they would stay due and re-fire the timer at once.
+    try {
+      await discover();
+    } catch (err) {
+      app.log.error({ err }, "[github-pr-poller] could not re-read the project list");
+    }
+    const now = Date.now();
+    const due = [...repos].filter(([, state]) => state.dueAt <= now);
+    for (const [key, state] of due) {
+      if (cleanupCalled) break;
+      await pollRepo(key, state);
+    }
+  }
+
+  // One sweep at a time: refreshes only the repos that are due.
+  async function tick(): Promise<void> {
+    if (cleanupCalled || running) return;
+    running = true;
+    try {
+      // Labelled here and not around arm(): a timer keeps the scope it was made in.
+      await runAsGitHubCaller("pr-poller", sweep);
     } catch (err) {
       app.log.error({ err }, "[github-pr-poller] poll cycle failed");
     } finally {
       running = false;
+      arm();
     }
-  }
-
-  async function tick(): Promise<void> {
-    if (cleanupCalled) return;
-    const repoRows = await resolveAllRepos();
-    if (cleanupCalled) return;
-
-    await runAsGitHubCaller("pr-poller", () => pollOnce(repoRows));
-    if (cleanupCalled) return;
-
-    scheduleNext(
-      activityTracker.hasDirty()
-        ? PULL_FORWARD_MS
-        : computeNextInterval(activityTracker, repoRows, activityTracker.quietInterval),
-    );
   }
 
   // The only place the poll timer is set: replacing (not stacking) it keeps
   // one chain alive however many pull-forwards and sweeps race.
-  function scheduleNext(ms: number): void {
-    if (cleanupCalled) return;
+  function arm(): void {
+    if (cleanupCalled || running) return;
     if (pollTimer) clearTimeout(pollTimer);
-    pollDueAt = Date.now() + ms;
-    pollTimer = setTimeout(tick, ms);
+    let next = discoverAt;
+    for (const state of repos.values()) next = Math.min(next, state.dueAt);
+    pollTimer = setTimeout(tick, Math.max(0, next - Date.now()));
     pollTimer.unref();
   }
 
-  activityTracker.onPullForward(() => {
-    if (pollDueAt <= Date.now() + PULL_FORWARD_MS) return;
-    scheduleNext(PULL_FORWARD_MS);
-  });
-
-  // Staggered initial sweep.
-  async function start(): Promise<void> {
-    const rows = app.db
-      .select({ id: projects.id, cwd: projects.cwd, hostId: projects.hostId })
-      .from(projects)
-      .all();
-
-    if (rows.length === 0) {
-      scheduleNext(quietIntervalMs);
-      return;
-    }
-
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const t = setTimeout(() => {
-        void runAsGitHubCaller("pr-poller", async () => {
-          if (cleanupCalled) return;
-          try {
-            const repoRef =
-              row.hostId === LOCAL_HOST_ID
-                ? parseGitRemote(row.cwd)
-                : await resolveRemoteRepoRef(app, row);
-            if (!repoRef) return;
-            // #489 remaining scope — see pollOnce's own comment above.
-            const token = await resolveGitHubToken(app, repoRef, "read");
-            if (!token) return;
-            const repoKey = `${repoRef.owner}/${repoRef.repo}`;
-            await refreshRepo(token, repoRef.owner, repoRef.repo, repoKey, null, row.id);
-          } catch (err) {
-            app.log.warn(
-              { err, hostId: row.hostId, cwd: row.cwd },
-              "[github-pr-poller] initial fetch failed",
-            );
-          }
-        });
-      }, i * 2_000);
-      t.unref();
-      timers.push(t);
-    }
-
-    const longestDelay = (rows.length - 1) * 2_000;
-    const margin = Math.max(quietIntervalMs * 2, 10_000);
-    const sweepTimer = setTimeout(() => {
-      if (cleanupCalled) return;
-      for (const t of timers) clearTimeout(t);
-      tick();
-    }, longestDelay + margin);
-    sweepTimer.unref();
-    pendingTimers.push(sweepTimer);
+  function pullForward(key: string): void {
+    const soon = Date.now() + PULL_FORWARD_MS;
+    const state = repos.get(key);
+    if (state) state.dueAt = Math.min(state.dueAt, soon);
+    // Possibly a project added since the last look.
+    else discoverAt = Math.min(discoverAt, soon);
+    arm();
   }
 
-  start();
+  // Settings changed: re-time every repo from its last refresh.
+  function retune(): void {
+    for (const [key, state] of repos) {
+      const interval = activityTracker.getIntervalFor(key);
+      setRepoPollInterval(state.repoRef.owner, state.repoRef.repo, interval);
+      if (state.lastPolledAt === null || state.dueAt === Infinity) continue;
+      if (!activityTracker.isDirty(key)) state.dueAt = state.lastPolledAt + interval;
+    }
+    discoverAt = Math.min(discoverAt, Date.now() + activityTracker.quietInterval);
+    arm();
+  }
+
+  activityTracker.onPullForward(pullForward);
+  activityTracker.onRetune(retune);
+  const stopWriteListener = onGitHubPrWrite((owner, repo) =>
+    activityTracker.markDirty(`${owner}/${repo}`),
+  );
+
+  // On a timer rather than inline, so boot doesn't wait on the first project read.
+  arm();
 
   return () => {
     cleanupCalled = true;
     activityTracker.onPullForward(null);
+    activityTracker.onRetune(null);
+    stopWriteListener();
     if (pollTimer) clearTimeout(pollTimer);
-    for (const t of pendingTimers) clearTimeout(t);
     app.githubActivityTracker = undefined;
   };
 }

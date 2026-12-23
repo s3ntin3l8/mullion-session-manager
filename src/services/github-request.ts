@@ -44,6 +44,7 @@ import {
 } from "./github-fetch.js";
 import { githubFetch } from "./github-connection.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
+import { notifyGitHubPrWrite } from "./github-pr-write-events.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
@@ -159,6 +160,10 @@ export async function githubRequest<T>(
       `GitHub API error (HTTP ${res.status}) for ${method} ${path}: ${responseBody}`,
       res.status,
     );
+  }
+  // Issue writes (labels, comments) change nothing the PR poller reads.
+  if (method !== "GET" && /^\/(pulls|actions|merges)(\/|$)/.test(pathSuffix)) {
+    notifyGitHubPrWrite(owner, repo);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

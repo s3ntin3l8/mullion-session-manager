@@ -647,9 +647,15 @@ export const schema = {
       type: "number",
       default: 60,
     },
-    // Seconds without a webhook delivery before the poller goes into stalled
-    // mode (a safety-net re-sync at 30s). Once a webhook is received, the
-    // poller returns to active/quiet as appropriate.
+    // Refresh interval for a quiet repo that has delivered a webhook since the
+    // server started: its changes arrive by webhook, so this is a safety net.
+    GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: {
+      type: "number",
+      default: 300,
+    },
+    // Seconds without a webhook delivery before an active repo is considered
+    // stalled and polled at twice the active interval. Never speeds up a quiet
+    // repo.
     GITHUB_POLL_STALE_THRESHOLD: {
       type: "number",
       default: 300,
@@ -1211,6 +1217,7 @@ declare module "fastify" {
       MULLION_WEBHOOK_SECRET: string;
       GITHUB_POLL_INTERVAL_ACTIVE: number;
       GITHUB_POLL_INTERVAL_QUIET: number;
+      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: number;
       GITHUB_POLL_STALE_THRESHOLD: number;
     };
   }
