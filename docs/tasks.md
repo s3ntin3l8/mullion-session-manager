@@ -282,17 +282,21 @@ waiting for a free concurrency slot. It never holds a session; see the
   (`task-claim-order.ts`), not simply in board order:
   1. the issue body's `Priority:` directive: `high`, then `normal` (also what a
      body without the line means), then `low`;
-  2. board order, so dragging a card still decides within a priority band;
+  2. board order (the queue position, see "Queue order" below), so dragging a
+     card still decides within a priority band;
   3. how many other open tasks (not `done`, `failed` or archived) are
      `blocked_by` this task's issue, most first. It counts the blockers as last
-     read from GitHub;
+     read from GitHub. It only separates tasks with the same board order, and a
+     newly created or ingested task gets its own position at the bottom of its
+     column, so this mostly applies to tasks that predate queue positions;
   4. oldest task id first.
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
   first match wins. Any other value counts as `normal` and is logged once per
   task and value per process; after 1000 such warnings, one line says the rest
-  are suppressed. The board's display order does not change.
+  are suppressed. The board's display order and its queue numbers do not take
+  `Priority:` or the blocker count into account.
 
 - **`claimed` is the queue, not a reconciler-observed transient state**
   (task-claim queueing, rate-limit-storm fix — see the Safety envelope
@@ -613,13 +617,14 @@ The strip is on every layout, phone included.
   the first time the board loads, then removed.
 - **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
   carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
-  come first, in `(boardOrder, id)` order, which is the order dispatch starts
-  them; Ready tasks follow in the same order, which is the order auto-claim
-  takes them. Dragging a card within Ready, or among the queued cards in In
+  come first, in `(boardOrder, id)` order, and Ready tasks follow in the same
+  order. Dispatch and auto-claim follow it too, except that a `Priority:`
+  directive goes ahead of board order and tasks with the same board order are
+  taken by how many tasks they unblock (see "Ready tasks are claimed" above). Dragging a card within Ready, or among the queued cards in In
   progress, changes its place. Claiming (by hand, by auto-claim or by Retry)
-  puts a task at the back of the Claimed queue, so it never overtakes one
-  already waiting, and auto-claim, which works from the top of Ready, keeps
-  their relative order. A new task, typed in or ingested from an issue, lands at
+  puts a task at the back of the Claimed queue, so it overtakes one already
+  waiting only through `Priority:`, and the tasks auto-claim takes keep the
+  order it took them in within a priority band. A new task, typed in or ingested from an issue, lands at
   the bottom of its column. Running tasks have no place in the queue and cannot
   be reordered; a claimed card dropped on the "Queued" divider goes to the front.
   Blocked, rate-limit-parked, held and dispatch-failing tasks (and Ready ones whose
@@ -627,8 +632,8 @@ The strip is on every layout, phone included.
   skipped: they show no number and do not hold a place. The exception is a
   task waiting only for a worker slot on a full host: it keeps its number,
   though a later task that fits another host can start before it. The number
-  is the board order only: it does not account for free slots, a paused auto-claim or Task
-  Master being off.
+  is the board order only: it does not account for `Priority:`, the blocker
+  count, free slots, a paused auto-claim or Task Master being off.
 - **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
   `claimed` (the queue state) is **not** a column: a queued task is listed in
   In progress after the running ones, with its "Queued — waiting for a free

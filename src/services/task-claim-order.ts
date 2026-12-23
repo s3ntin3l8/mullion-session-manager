@@ -1,5 +1,5 @@
 // The order ready tasks are auto-claimed, and queued ones dispatched, in:
-// `Priority:` directive, then `boardOrder` (a human drag), then how many open
+// `Priority:` directive, then `boardOrder` (the queue position, which a drag changes), then how many open
 // tasks each one unblocks, then id.
 
 import { and, isNull, notInArray } from "drizzle-orm";
