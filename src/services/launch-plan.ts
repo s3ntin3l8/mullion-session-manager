@@ -52,6 +52,7 @@ import {
 } from "./host-resources.js";
 import { sessionShell } from "./session-shell.js";
 import { isPipePath } from "../cli/ipc-path.mjs";
+import { windowsPromptCommand } from "./windows-prompt-file.js";
 
 // dtach sets the socket's owner-execute bit when it has an attached client.
 // Wait before starting even the login shell, whose startup files can print.
@@ -657,9 +658,19 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   const initialPromptArgs = session.initialPrompt
     ? getAdapterInitialPromptArgs(session.command, session.initialPrompt)
     : null;
-  const finalCommand = initialPromptArgs
-    ? `${withResume} ${initialPromptArgs}`.trimEnd()
-    : withResume;
+  // On Windows the prompt is read from a file (#4258): see windows-prompt-file.ts.
+  const finalCommand =
+    process.platform === "win32"
+      ? windowsPromptCommand({
+          sessionsDir: session.sessionsDir,
+          id: session.id,
+          command: withResume,
+          initialPromptArgs,
+          prompt: session.initialPrompt,
+        })
+      : initialPromptArgs
+        ? `${withResume} ${initialPromptArgs}`.trimEnd()
+        : withResume;
 
   const isTaskSession = session.taskId !== undefined;
   const totalCores = getAvailableHostCores();

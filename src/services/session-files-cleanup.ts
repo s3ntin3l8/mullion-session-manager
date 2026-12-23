@@ -21,6 +21,7 @@ import {
   claudeMcpConfigPath,
   claudeSessionBundleDir,
 } from "./hook-adapters/claude-code.js";
+import { sessionPromptPath } from "./windows-prompt-file.js";
 
 /**
  * Path to this session's isolated temporary directory (`<sessionsDir>/<id>.tmp`).
@@ -70,6 +71,7 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
     fsPromises.unlink(sessionAgentGuidePath(sessionsDir, id)),
     fsPromises.unlink(sessionWorkflowConventionsPath(sessionsDir, id)),
     fsPromises.unlink(sessionBriefingPath(sessionsDir, id)),
+    fsPromises.unlink(sessionPromptPath(sessionsDir, id)),
     fsPromises.unlink(opencodeTier0Path(sessionsDir, id)),
     fsPromises.unlink(opencodeSeedPath(sessionsDir, id)),
     // The Claude Code adapter's per-session settings and MCP config. These were
@@ -104,7 +106,7 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
  * absent — the liveness check, not the file's presence, decides a session is dead.
  */
 const SESSION_ARTIFACT_RE =
-  /^([^./]+)\.(?:tmp|opencode-config|mullion-bundle|opencode-tier0\.md|opencode-seed\.md|hooks\.json|mcp\.json|token|pty-token|state\.json|agent-guide\.md|workflow-conventions\.md|briefing\.md)$/;
+  /^([^./]+)\.(?:tmp|opencode-config|mullion-bundle|opencode-tier0\.md|opencode-seed\.md|hooks\.json|mcp\.json|token|pty-token|state\.json|agent-guide\.md|workflow-conventions\.md|briefing\.md|prompt\.txt)$/;
 
 /** Artifacts that are directories; every other suffix is a plain file. */
 const DIRECTORY_ARTIFACT_SUFFIXES = new Set(["tmp", "opencode-config", "mullion-bundle"]);

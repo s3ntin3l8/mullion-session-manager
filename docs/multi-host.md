@@ -1440,6 +1440,12 @@ What is specific to them:
   that is a real Windows path, then the standard install locations, then
   next to the `git` on `PATH`. A host with none refuses to launch sessions
   and says so.
+- **The initial prompt is read from a file.** Git Bash truncates its `-c`
+  argument at about 8,190 characters, so a Windows host writes a session's
+  initial prompt to `<sessionsDir>/<id>.prompt.txt` and the launch command reads
+  it with `"$(cat …)"`. The file is removed with the session's other files. A
+  launch that still cannot fit (the command over 8,189 characters, or the
+  agent's command line over Windows' 32,767) fails with the length in the error.
 - **Sessions inherit the Windows `PATH`.** Git for Windows' login profile
   (`/etc/profile`) would otherwise rebuild `PATH` from Git Bash's own
   directories only, so `claude`, `node` and `powershell.exe` would not be
