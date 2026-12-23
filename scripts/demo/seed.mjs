@@ -661,11 +661,19 @@ export async function seedDemo({
   // lost the pause would turn the demo into an auto-claiming instance.
   await api("/api/settings", {
     method: "PATCH",
-    body: JSON.stringify({ taskMaster: { enabled: "on", autoClaimPaused: true } }),
+    // maxConcurrent 1, under the fixtures' running tasks, keeps the queued
+    // fixture (tasks-queued scene) waiting: dispatch must never start it.
+    body: JSON.stringify({
+      taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 },
+    }),
   });
   const { taskMaster } = await api("/api/settings");
-  if (taskMaster?.enabled !== "on" || taskMaster?.autoClaimPaused !== true)
-    throw new Error("demo seed: Task Master must be on with auto-claim paused");
+  if (
+    taskMaster?.enabled !== "on" ||
+    taskMaster?.autoClaimPaused !== true ||
+    taskMaster?.maxConcurrent !== 1
+  )
+    throw new Error("demo seed: Task Master must be on with auto-claim paused and one worker slot");
 
   const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
   const issueUrl = (repo, n) => `https://github.com/${DEMO_GITHUB_OWNER}/${repo}/issues/${n}`;
@@ -698,6 +706,11 @@ export async function seedDemo({
           // "Nudged the worker to continue (1/2)" note (#3179, kanban scene).
           nudgeCount: 1,
           lastNudgedAt: ago(4),
+        },
+        {
+          // Queued behind the running tasks (tasks-queued scene).
+          title: "Expire idle sessions after a week",
+          status: "claimed",
         },
         {
           title: "Cache the session lookup",

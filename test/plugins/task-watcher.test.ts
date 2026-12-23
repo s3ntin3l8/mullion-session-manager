@@ -66,8 +66,10 @@ describe("taskWatcherPlugin: boot-time orphan worktree sweep (6.8/#283)", () => 
     const { createWorktree } = await import("../../src/services/git-worktree.js");
     const orphan = await createWorktree({ cwd, baseRef: "main", seed: "mullion/task-orphan" });
     const active = await createWorktree({ cwd, baseRef: "main", seed: "mullion/task-active" });
+    const unclaimed = await createWorktree({ cwd, baseRef: "main", seed: "mullion/task-kept" });
     expect(orphan).not.toBeNull();
     expect(active).not.toBeNull();
+    expect(unclaimed).not.toBeNull();
     // `path` is only set when the creation actually succeeded — it did.
     const orphanPath = orphan!.path!;
     const activePath = active!.path!;
@@ -92,12 +94,24 @@ describe("taskWatcherPlugin: boot-time orphan worktree sweep (6.8/#283)", () => 
         worktreePath: activePath,
       })
       .run();
+    // #4217 — a queued retry taken back to Ready keeps its worktree.
+    app.db
+      .insert(tasks)
+      .values({
+        projectId: project.id,
+        title: "unclaimed retry",
+        status: "ready",
+        resumeQueued: true,
+        worktreePath: unclaimed!.path!,
+      })
+      .run();
 
     await app.ready();
     await waitUntil(() => !fs.existsSync(orphanPath));
 
     expect(fs.existsSync(orphanPath)).toBe(false);
     expect(fs.existsSync(activePath)).toBe(true);
+    expect(fs.existsSync(unclaimed!.path!)).toBe(true);
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 

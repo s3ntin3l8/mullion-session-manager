@@ -9,7 +9,9 @@ import {
   TASK_COLUMNS,
   boardColumnOf,
   boardColumnTasks,
-  canDragToColumn,
+  claimBeforeId,
+  FRONT_OF_QUEUE,
+  dropAction,
   computeTaskReorder,
   absoluteDropIndex,
   PHONE_SEGMENTS,
@@ -367,8 +369,8 @@ export function UnifiedBoard({
   // for why, and why that's provably a no-op when no filter is active.
   // `scope` is the task list the dropped-on column rendered from: every visible task,
   // or one lane's tasks when the board is grouped. `laneKey` is that lane's key (null
-  // when ungrouped). In progress also lists Claimed tasks, so a drop there is re-aimed
-  // at the dragged task's own status before the index is translated.
+  // when ungrouped). In progress also lists Claimed tasks, so a queued card's reorder
+  // there is re-aimed at its own status before the index is translated.
   const applyDrop = (
     draggedId: number,
     columnId: TaskStatus,
@@ -381,24 +383,46 @@ export function UnifiedBoard({
     // A lane is an epic or a project: dropping into another one would change the
     // parent (or the project), which dragging never does. Refused, nothing written.
     if (laneKey !== null && laneKeyOf(dragged, groupBy) !== laneKey) return;
+    const action = dropAction(dragged.status, columnId, taskMasterEnabled);
+    if (action === "refuse") return;
+    setDragError(null);
+    const fail = (fallback: string) => (err: unknown) => {
+      setDragError(err instanceof ApiError ? err.message : fallback);
+      void useDashboardStore.getState().refreshTasks();
+    };
+    // A claim has its own endpoint, which also takes the place in the queue.
+    // No optimistic move: a refused claim leaves the card in Ready.
+    if (action === "claim") {
+      useDashboardStore
+        .getState()
+        .claimTask(draggedId, { beforeTaskId: claimBeforeId(tasks, scope, visibleIndex) })
+        .catch(fail("Failed to claim task"));
+      return;
+    }
     let targetStatus = columnId;
     let columnIndex = visibleIndex;
-    // Running tasks have no queue position.
-    if (dragged.status === "in_progress") return;
-    if (columnId === "in_progress" && dragged.status === "claimed") {
+    if (columnId === "in_progress") {
       const running = scope.filter((t) => t.status === "in_progress").length;
       targetStatus = "claimed";
       columnIndex = Math.max(0, visibleIndex - running);
     }
-    if (
-      dragged.status !== targetStatus &&
-      !(canDragToColumn(dragged.status) && canDragToColumn(targetStatus))
-    ) {
-      return;
-    }
-    setDragError(null);
     const targetIndex = absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
+    const saveFailed = fail("Failed to save the reordered task");
+    if (action === "unclaim") {
+      // Leave the queue first; only then give the card its place in Ready.
+      const { unclaimTask, updateTask } = useDashboardStore.getState();
+      unclaimTask(draggedId).then(
+        () =>
+          Promise.all(
+            updates
+              .filter((u) => u.status === "ready")
+              .map((u) => updateTask(u.id, { boardOrder: u.boardOrder })),
+          ).catch(saveFailed),
+        fail("Failed to move the task back to Ready"),
+      );
+      return;
+    }
     for (const update of updates) {
       const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
         boardOrder: update.boardOrder,
@@ -406,13 +430,7 @@ export function UnifiedBoard({
       if (update.id === draggedId && update.status !== dragged.status) {
         patch.status = update.status as "backlog" | "ready";
       }
-      useDashboardStore
-        .getState()
-        .updateTask(update.id, patch)
-        .catch((err) => {
-          setDragError(err instanceof ApiError ? err.message : "Failed to save the reordered task");
-          void useDashboardStore.getState().refreshTasks();
-        });
+      useDashboardStore.getState().updateTask(update.id, patch).catch(saveFailed);
     }
   };
 
@@ -613,6 +631,13 @@ export function UnifiedBoard({
               {dragError}
             </div>
           )}
+          {!taskMasterEnabled && draggingTask?.status === "ready" && (
+            // Over the columns, not above them: a layout shift as a drag starts
+            // can end the drag in Chrome.
+            <div className="tasks-drag-note" role="status">
+              Claiming is disabled — Task Master is off
+            </div>
+          )}
           {/* Audit finding 15 — a FAILED task fetch is NOT an empty task
               list. When the tasks ARE on screen (the columns below are the
               last known good ones), the failure is a centred line above the
@@ -638,6 +663,15 @@ export function UnifiedBoard({
                   selectedTaskId={selectedTaskId}
                   selectedStatus={selectedStatus}
                   hideDone={hideDone}
+                  headerDrop={
+                    draggingTask &&
+                    dropAction(draggingTask.status, "in_progress", taskMasterEnabled) === "claim"
+                      ? {
+                          id: "in_progress",
+                          onDrop: (id) => applyDrop(id, "in_progress", FRONT_OF_QUEUE),
+                        }
+                      : undefined
+                  }
                   renderBody={(section) => (
                     <TaskColumn
                       title={section.title}
@@ -649,9 +683,9 @@ export function UnifiedBoard({
                       taskMasterEnabled={taskMasterEnabled}
                       acceptsDrop={
                         draggingTask !== null &&
-                        (boardColumnOf(draggingTask.status) === section.id ||
-                          (canDragToColumn(draggingTask.status) && canDragToColumn(section.id)))
+                        dropAction(draggingTask.status, section.id, taskMasterEnabled) !== "refuse"
                       }
+                      claimDrop={section.id === "in_progress" && draggingTask?.status === "ready"}
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
                       onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
@@ -705,8 +739,8 @@ export function UnifiedBoard({
                           const acceptsDrop =
                             draggingTask !== null &&
                             (!grouped || laneKeyOf(draggingTask, groupBy) === lane.key) &&
-                            (boardColumnOf(draggingTask.status) === column.id ||
-                              (canDragToColumn(draggingTask.status) && canDragToColumn(column.id)));
+                            dropAction(draggingTask.status, column.id, taskMasterEnabled) !==
+                              "refuse";
                           return (
                             <TaskColumn
                               key={column.id}
@@ -718,6 +752,9 @@ export function UnifiedBoard({
                               tasks={columnTasks}
                               taskMasterEnabled={taskMasterEnabled}
                               acceptsDrop={acceptsDrop}
+                              claimDrop={
+                                column.id === "in_progress" && draggingTask?.status === "ready"
+                              }
                               onOpen={(task) => openTask(task.id)}
                               onOpenSession={onOpenSession}
                               onDrop={(draggedId, index) =>

@@ -79,7 +79,7 @@ function recordDispatchFailure(taskId: number, now: number): void {
   dispatchBackoffState.set(taskId, { nextAttemptAt: now + dispatchBackoffMs(attempts), attempts });
 }
 
-function clearDispatchBackoff(taskId: number): void {
+export function clearDispatchBackoff(taskId: number): void {
   dispatchBackoffState.delete(taskId);
 }
 

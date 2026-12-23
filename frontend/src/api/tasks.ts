@@ -108,11 +108,19 @@ export const tasksApi = {
   // the agent) happens asynchronously once a concurrency slot is free —
   // watch the task's own status via refreshTasks()/`/ws/tasks` rather than
   // this response for when it actually starts.
-  claimTask: (id: number, opts?: { agent?: string | null; reviewAgent?: string | null }) =>
+  // `beforeTaskId` queues the task directly before that queued one (the board's
+  // drop position); without it, or once that one started, it goes to the back.
+  claimTask: (
+    id: number,
+    opts?: { agent?: string | null; reviewAgent?: string | null; beforeTaskId?: number | null },
+  ) =>
     request<Task>(`/api/tasks/${id}/claim`, {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
+
+  // claimed -> ready. 409 once the task has started.
+  unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),
 
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic-with-open-sub-issues warning

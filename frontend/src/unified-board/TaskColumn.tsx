@@ -3,11 +3,29 @@ import type { DragEvent } from "react";
 import type { Project, Session, Task, TaskStatus } from "../api/index.js";
 import type { ResolvedTheme } from "../store/index.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
+import { FRONT_OF_QUEUE } from "../tasksBoard.js";
 import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
 import type { ColumnItem } from "./taskLanes.js";
 import { BlockedIcon, ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
 import { Skeleton } from "../ui/Skeleton.js";
+
+// Where a claim dropped on the column itself (header, padding, a gap) lands:
+// before the first thing that ends below the pointer, or at the end.
+function claimDropIndex(column: Element, clientY: number, tasks: Task[]): number {
+  const rows = column.querySelector(".kanban-column-body")?.children ?? [];
+  for (const row of rows) {
+    if (row.getBoundingClientRect().bottom <= clientY) continue;
+    if (row.classList.contains("kanban-queue-divider")) return FRONT_OF_QUEUE;
+    const taskId = row.getAttribute("data-task-id");
+    const index =
+      taskId === null
+        ? Number(row.getAttribute("data-drop-index") ?? tasks.length)
+        : tasks.findIndex((t) => t.id === Number(taskId));
+    return index === -1 ? tasks.length : index;
+  }
+  return tasks.length;
+}
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
@@ -37,6 +55,7 @@ export function TaskColumn({
   headless = false,
   status,
   queuePositions,
+  claimDrop = false,
 }: {
   title: string;
   tasks: Task[];
@@ -71,6 +90,9 @@ export function TaskColumn({
   status?: TaskStatus;
   // Computed over the whole board, not this column's (possibly filtered) list.
   queuePositions?: ReadonlyMap<number, number>;
+  // The dragged card is being claimed, so running cards take the drop (it means
+  // "front of the queue"); they refuse any other.
+  claimDrop?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
@@ -152,7 +174,7 @@ export function TaskColumn({
       selected={selectedTaskId === task.id}
       inStack={inStack}
       queuePosition={queuePositions?.get(task.id)}
-      refusesDrop={task.status === "in_progress"}
+      refusesDrop={task.status === "in_progress" && !claimDrop}
     />
   );
 
@@ -181,7 +203,7 @@ export function TaskColumn({
         if (!Number.isFinite(draggedId)) return;
         e.preventDefault();
         e.stopPropagation();
-        onDrop(draggedId, runningCount);
+        onDrop(draggedId, FRONT_OF_QUEUE);
       }}
     >
       Queued (top runs next)
@@ -203,7 +225,7 @@ export function TaskColumn({
       item.blockers.length > 1 ? ` +${item.blockers.length - 1}` : ""
     }`;
     return (
-      <div key={`stack:${item.key}`} className="task-stack">
+      <div key={`stack:${item.key}`} className="task-stack" data-drop-index={item.firstIndex}>
         <div
           className="task-stack-head"
           // A card dragged onto the summary lands before the stack's first member.
@@ -274,7 +296,10 @@ export function TaskColumn({
         const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
         const draggedId = Number(idStr);
         if (!idStr || !Number.isFinite(draggedId)) return;
-        onDrop(draggedId, tasks.length);
+        onDrop(
+          draggedId,
+          claimDrop ? claimDropIndex(e.currentTarget, e.clientY, tasks) : tasks.length,
+        );
       }}
     >
       {!headless && header}

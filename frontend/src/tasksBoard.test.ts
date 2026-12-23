@@ -3,7 +3,9 @@ import { describe, it, expect } from "vitest";
 import {
   TASK_COLUMNS,
   statusLabel,
-  canDragToColumn,
+  dropAction,
+  claimBeforeId,
+  FRONT_OF_QUEUE,
   orderTasksForColumn,
   computeTaskReorder,
   queuePositions,
@@ -19,6 +21,7 @@ import {
   phoneSegmentsNeedingYou,
 } from "./tasksBoard.js";
 import type { PhoneSegmentId } from "./tasksBoard.js";
+import { TASK_STATUSES } from "./api/index.js";
 import type { Task, TaskStatus } from "./api/index.js";
 import { TASK_DERIVED_DEFAULTS } from "./test/fixtures.js";
 
@@ -122,18 +125,47 @@ describe("statusLabel", () => {
   });
 });
 
-describe("canDragToColumn", () => {
-  it("allows backlog and ready as drag targets", () => {
-    expect(canDragToColumn("backlog")).toBe(true);
-    expect(canDragToColumn("ready")).toBe(true);
+describe("dropAction", () => {
+  // Every source status against every board column; anything not listed refuses.
+  const allowed: Partial<Record<TaskStatus, Partial<Record<TaskStatus, string>>>> = {
+    backlog: { backlog: "reorder", ready: "status" },
+    ready: { ready: "reorder", backlog: "status", in_progress: "claim" },
+    claimed: { in_progress: "reorder", ready: "unclaim" },
+    reviewing: { reviewing: "reorder" },
+    done: { done: "reorder" },
+    failed: { failed: "reorder" },
+    cancelled: { cancelled: "reorder" },
+  };
+
+  it.each(TASK_STATUSES.flatMap((from) => BOARD_COLUMNS.map((c) => [from, c.id] as const)))(
+    "%s onto %s",
+    (from, to) => {
+      expect(dropAction(from, to, true)).toBe(allowed[from]?.[to] ?? "refuse");
+      // Task Master off takes away the claim and nothing else.
+      const expected = allowed[from]?.[to] ?? "refuse";
+      expect(dropAction(from, to, false)).toBe(expected === "claim" ? "refuse" : expected);
+    },
+  );
+});
+
+describe("claimBeforeId", () => {
+  const all = [
+    makeTask({ id: 1, status: "in_progress" }),
+    makeTask({ id: 2, status: "claimed", boardOrder: 0 }),
+    makeTask({ id: 3, status: "claimed", boardOrder: 1 }),
+  ];
+  const filtered = all.filter((t) => t.id !== 2);
+
+  it("is the front of the whole queue above or on the running cards and on the divider", () => {
+    expect(claimBeforeId(all, filtered, FRONT_OF_QUEUE)).toBe(2);
+    expect(claimBeforeId(all, filtered, 0)).toBe(2);
   });
 
-  it("disallows every autonomous-lifecycle column as a drag target", () => {
-    expect(canDragToColumn("claimed")).toBe(false);
-    expect(canDragToColumn("in_progress")).toBe(false);
-    expect(canDragToColumn("reviewing")).toBe(false);
-    expect(canDragToColumn("done")).toBe(false);
-    expect(canDragToColumn("failed")).toBe(false);
+  it("is the queued card dropped on, and null below the cards", () => {
+    expect(claimBeforeId(all, all, 2)).toBe(3);
+    expect(claimBeforeId(all, filtered, 1)).toBe(3);
+    expect(claimBeforeId(all, all, 3)).toBeNull();
+    expect(claimBeforeId([], [], 0)).toBeNull();
   });
 });
 

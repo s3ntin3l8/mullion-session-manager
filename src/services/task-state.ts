@@ -25,7 +25,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  * backlog     -> ready, failed, cancelled (drag-to-ready / user-marked abandoned /
  *                                       issue closed or unlabelled)
  * ready       -> claimed, backlog, failed, cancelled
- * claimed     -> in_progress, reviewing, failed
+ * claimed     -> in_progress, reviewing, failed, ready  (unclaim, task-unclaim.ts)
  * in_progress -> reviewing, failed, ready  (turn ended / session died / rate-limit park)
  * reviewing   -> done, in_progress, failed  (approve / reject / give up)
  * done        -> reviewing            (a non-required check first red after approve,
@@ -57,7 +57,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
 const TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
   backlog: ["ready", "failed", "cancelled"],
   ready: ["claimed", "backlog", "failed", "cancelled"],
-  claimed: ["in_progress", "reviewing", "failed"],
+  claimed: ["in_progress", "reviewing", "failed", "ready"],
   in_progress: ["reviewing", "failed", "ready"],
   reviewing: ["done", "in_progress", "failed"],
   done: ["reviewing"],

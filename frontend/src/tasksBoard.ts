@@ -60,16 +60,53 @@ export function statusLabel(status: TaskStatus): string {
   }
 }
 
-// The only statuses routes/tasks.ts's plain PATCH endpoint can write
-// directly (see its own doc comment) — every other transition requires the
-// dedicated claim/approve/reject endpoints, which are actions, not drag
-// targets. A card can therefore only be dragged between these two columns;
-// dropping one onto "claimed"/"in_progress"/"reviewing"/"done"/"failed" is
-// not a valid drag operation.
-const DRAG_EDITABLE_STATUSES: readonly TaskStatus[] = ["backlog", "ready"];
+export type DropAction = "reorder" | "status" | "claim" | "unclaim" | "refuse";
 
-export function canDragToColumn(status: TaskStatus): boolean {
-  return DRAG_EDITABLE_STATUSES.includes(status);
+/**
+ * What dropping a card of `status` on the board column `column` does. The one
+ * rule both the drop handler and the column highlight use, so a column is
+ * highlighted exactly when a drop on it works.
+ *
+ * The plain PATCH endpoint only writes backlog <-> ready ("status"); claiming
+ * and unclaiming have endpoints of their own. A running card is never moved.
+ */
+export function dropAction(
+  status: TaskStatus,
+  column: TaskStatus,
+  taskMasterEnabled: boolean,
+): DropAction {
+  if (status === "in_progress") return "refuse";
+  if (boardColumnOf(status) === column) return "reorder";
+  if (status === "backlog" && column === "ready") return "status";
+  if (status === "ready" && column === "backlog") return "status";
+  if (status === "ready" && column === "in_progress") {
+    return taskMasterEnabled ? "claim" : "refuse";
+  }
+  if (status === "claimed" && column === "ready") return "unclaim";
+  return "refuse";
+}
+
+/** The index the "Queued" divider drops at: above everything in its column. */
+export const FRONT_OF_QUEUE = -1;
+
+/**
+ * The queued task a claim dropped at `visibleIndex` of the In progress column
+ * goes before, or null for the back of the queue. `scope` is the list that
+ * column rendered from (filtered, or one lane). A drop above or on the running
+ * cards, or on the divider, is the front of the whole queue, hidden tasks
+ * included.
+ */
+export function claimBeforeId(
+  allTasks: Task[],
+  scope: Task[],
+  visibleIndex: number,
+): number | null {
+  const running = orderTasksForColumn(scope, "in_progress").length;
+  const target =
+    visibleIndex < running
+      ? orderTasksForColumn(allTasks, "claimed")[0]
+      : orderTasksForColumn(scope, "claimed")[visibleIndex - running];
+  return target?.id ?? null;
 }
 
 // Groups + orders tasks by their persisted boardOrder (Phase 6's own
@@ -147,7 +184,7 @@ export interface TaskReorderUpdate {
 // computeReorder's own source/target-bucket logic (WorkspaceSwitcher.tsx's
 // precedent: a real, persisted reorder, not kanban.ts's in-memory-only
 // `kanbanOrder`). Callers are expected to only invoke this for a
-// `targetStatus` that passes canDragToColumn — this function itself doesn't
+// `targetStatus` that dropAction allows — this function itself doesn't
 // enforce that, since it has no way to also validate the *source* status
 // without the caller's context (a card already sitting in a non-drag-
 // editable column, e.g. reordering within "claimed", still needs the same

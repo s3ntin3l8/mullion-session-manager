@@ -105,6 +105,9 @@ async function pruneOrphanTaskWorktreesOnBoot(app: FastifyInstance): Promise<voi
                   eq(tasks.projectId, project.id),
                   or(
                     inArray(tasks.status, ACTIVE_WORKTREE_STATUSES),
+                    // #4217 — a queued retry taken back to Ready (and a
+                    // rate-limit park) keeps its worktree for the next claim.
+                    and(eq(tasks.status, "ready"), eq(tasks.resumeQueued, true)),
                     // #758 fresh review fix — a `done` task's auto-rebase
                     // attempt gives it a real worktree again, still within
                     // its in-flight window (the same REBASE_ATTEMPT_STALE_MS
