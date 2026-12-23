@@ -604,7 +604,7 @@ The strip is on every layout, phone included.
   (`services/task-wait-kind.ts`), with a count per kind: **Blocker** (a Ready or
   Claimed task with an open blocker), **Blocker check** (its blockers are not
   known yet), **Free slot** (Claimed and waiting for a global, host or project
-  slot), **Usage limit** (a provider quota or usage limit) and **Other** (any
+  slot, or for the review limit), **Usage limit** (a provider quota or usage limit) and **Other** (any
   other hold or failed dispatch of a Claimed task). **Type** and **Area** come
   from a Conventional Commits title (`type(scope)!: summary`, case ignored): the
   types and scopes present, most used first, plus "None". **Unblocks others**

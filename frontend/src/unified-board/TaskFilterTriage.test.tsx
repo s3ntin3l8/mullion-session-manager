@@ -12,6 +12,7 @@ import { boardStoreStubs } from "../test/boardStoreStubs.js";
 let projects: Project[];
 let tasks: Task[];
 const updateTask = vi.fn(async () => makeTask({}));
+const claimTask = vi.fn(async () => makeTask({}));
 
 function storeState() {
   return {
@@ -31,6 +32,7 @@ function storeState() {
     prsByProject: {},
     refreshTasks: vi.fn(async () => {}),
     updateTask,
+    claimTask,
   };
 }
 
@@ -89,6 +91,7 @@ function drag(source: HTMLElement, target: HTMLElement) {
 beforeEach(() => {
   localStorage.clear();
   updateTask.mockClear();
+  claimTask.mockClear();
   projects = [makeProject({ id: 1 })];
   tasks = board();
 });
@@ -172,6 +175,17 @@ describe("unblocks others", () => {
     await user.click(screen.getByRole("checkbox", { name: /^Unblocks others/ }));
     expect(screen.getByText("queued")).toBeInTheDocument();
     expect(screen.queryByText("Queued (top runs next)")).not.toBeInTheDocument();
+  });
+
+  it("claims to the back of the queue, not before the card it was dropped on", () => {
+    localStorage.setItem("crs.taskUnblocking", "1");
+    tasks.push(
+      makeTask({ id: 7, status: "claimed", title: "queued blocker", ...issue(7) }),
+      makeTask({ id: 8, status: "backlog", title: "dep d", ...blockedBy(7) }),
+    );
+    renderBoard();
+    drag(card("fix(uiux): two"), card("queued blocker"));
+    expect(claimTask).toHaveBeenCalledWith(2, { beforeTaskId: null });
   });
 
   it("still moves a card to another column, to the end of it", () => {

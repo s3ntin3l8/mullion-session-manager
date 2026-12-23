@@ -94,9 +94,7 @@ function blockedHoldDetail(blockedBy: string | null): string {
  * "Waiting for " prefix and are not it. */
 export function isBlockedHoldDetail(reason: string): boolean {
   return (
-    reason.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !isCapacityWait(reason) &&
-    !isQuotaHoldDetail(reason)
+    reason.startsWith(BLOCKED_HOLD_PREFIX) && !isCapacityWait(reason) && !isQuotaHoldDetail(reason)
   );
 }
 

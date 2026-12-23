@@ -12,7 +12,7 @@ import { GET } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { quotaHoldDetail } from "../../src/services/task-runway-hold.js";
-import { reviewCapWaitDetail } from "../../src/services/task-review-cap.js";
+import { reviewCapDetail } from "../../src/services/task-review-cap.js";
 import { workerSlotWaitDetail } from "../../src/services/task-worker-slots.js";
 import { CODEX_TRUST_HOLD_DETAIL } from "../../src/services/task-codex-trust-hold.js";
 import { describePreparing } from "../../src/services/checkout-materialize.js";
@@ -42,7 +42,7 @@ const CASES = [
   ["blocker-check", "claimed, unchecked", { ...claimed(null), ...unchecked }],
   ["slot", "no reason (global cap)", claimed(null)],
   ["slot", "a full host", claimed(workerSlotWaitDetail(["build-1"]))],
-  ["slot", "the review limit", claimed(reviewCapWaitDetail(3, 2))],
+  ["slot", "the review limit", claimed(reviewCapDetail(2, 2))],
   ["slot", "a blocker hold whose blocker closed", claimed("Waiting for #12 to close")],
   ["limit", "a quota hold", claimed(quota)],
   ["limit", "a rate-limit park", { status: "ready", rateLimitUntil: inAnHour }],
