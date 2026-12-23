@@ -1443,7 +1443,9 @@ What is specific to them:
 - **The initial prompt is read from a file.** Git Bash truncates its `-c`
   argument at about 8,190 characters, so a Windows host writes a session's
   initial prompt to `<sessionsDir>/<id>.prompt.txt` and the launch command reads
-  it with `"$(cat …)"`. The file is removed with the session's other files. A
+  it with `"$(cat …)"`. A prompt starting with `/` also gets an
+  `MSYS2_ARG_CONV_EXCL` for its first word, so Git Bash does not rewrite it into
+  a Windows path. The file is removed with the session's other files. A
   launch that still cannot fit (the command over 8,189 characters, or the
   agent's command line over Windows' 32,767) fails with the length in the error.
 - **Sessions inherit the Windows `PATH`.** Git for Windows' login profile

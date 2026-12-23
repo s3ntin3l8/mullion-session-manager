@@ -17,6 +17,16 @@ export const WINDOWS_COMMAND_LINE_LIMIT = 32767;
 // short name the command spells.
 const EXECUTABLE_PATH_RESERVE = 512;
 
+/** Git Bash rewrites an argument starting with `/` into a Windows path, so a
+ * prompt such as `/review …` would reach the agent as `C:/Program Files/…`.
+ * This exempts arguments starting with that one word (bare, or in agy's
+ * `-i=` form); everything else is still converted, here and in the agent's own
+ * commands, which inherit the variable. */
+function slashPromptExemption(prompt: string | undefined): string {
+  const word = /^\/[^\s;]*/.exec(prompt ?? "")?.[0];
+  return word ? `MSYS2_ARG_CONV_EXCL=${shellQuote(`${word};-i=${word}`)} ` : "";
+}
+
 export function sessionPromptPath(sessionsDir: string, id: string): string {
   return path.join(sessionsDir, `${id}.prompt.txt`);
 }
@@ -42,7 +52,7 @@ export function windowsPromptCommand(opts: {
     const read = `"$(cat ${shellQuote(file.replace(/\\/g, "/"))})"`;
     args = args.replace(shellQuote(prompt), () => read);
   }
-  const composed = args ? `${command} ${args}`.trimEnd() : command;
+  const composed = args ? `${slashPromptExemption(prompt)}${command} ${args}`.trimEnd() : command;
   if (composed.length > GIT_BASH_COMMAND_LIMIT) {
     throw new Error(
       `launch command is ${composed.length} characters; Git Bash on Windows truncates past ` +

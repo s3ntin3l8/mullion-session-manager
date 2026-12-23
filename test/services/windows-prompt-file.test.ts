@@ -57,6 +57,21 @@ describe("windowsPromptCommand", () => {
     expect(received).toBe(PROMPT.trimEnd());
   });
 
+  it("keeps Git Bash from rewriting a prompt that starts with a slash", () => {
+    const compose = (prompt: string) =>
+      windowsPromptCommand({
+        sessionsDir: dir,
+        id: "7",
+        command: "claude",
+        initialPromptArgs: `-- ${shellQuote(prompt)}`,
+        prompt,
+      });
+    expect(compose("/review this")).toMatch(
+      /^MSYS2_ARG_CONV_EXCL='\/review;-i=\/review' claude -- /,
+    );
+    expect(compose("look at /usr/bin")).toMatch(/^claude -- /);
+  });
+
   it("refuses a command Git Bash would truncate", () => {
     const opts = { sessionsDir: dir, id: "7", initialPromptArgs: null, prompt: undefined };
     expect(windowsPromptCommand({ ...opts, command: "x".repeat(8189) })).toHaveLength(8189);
