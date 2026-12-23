@@ -174,10 +174,9 @@ describe("git-branch-delete.ts's runGit (via deleteBranch)", () => {
     const resultPromise = deleteBranch(tmpDir, "feature-x");
 
     await vi.advanceTimersByTimeAsync(10_000); // GIT_TIMEOUT_MS
-    // The for-each-ref precheck never resolved, so the branch line reads
-    // empty — same "didn't work" collapse every runGit caller in this repo
-    // uses for a timeout.
-    expect(await resultPromise).toEqual({ deleted: false, reason: "no-such-branch" });
+    // The for-each-ref precheck never resolved, which says nothing about
+    // whether the branch exists.
+    expect(await resultPromise).toEqual({ deleted: false, reason: "delete-failed" });
     expect(nextChild.stdout.listenerCount("data")).toBe(0);
     expect(nextChild.stderr.listenerCount("data")).toBe(0);
 

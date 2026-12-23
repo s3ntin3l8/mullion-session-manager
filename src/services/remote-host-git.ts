@@ -274,6 +274,12 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(`/internal/git-branches${q(cwd)}${detail ? "&detail=1" : ""}`);
     },
 
+    /** The worktrees of the repository holding `cwd`, which need not be its
+     * root. An older agent ignores the flag and answers for a root only. */
+    worktreesFromSubdirectory(cwd: string): Promise<{ worktrees: GitWorktreeInfo[] } | null> {
+      return request(`/internal/git-branches${q(cwd)}&fromSubdirectory=1`);
+    },
+
     /** Creates a worktree on this agent's own filesystem (issue #271's
      * launcher-toggle/promote flows) — mirrors /internal/git-worktree's
      * `{cwd, baseRef, seed, branchName?}` -> `CreateWorktreeResult` shape
@@ -400,8 +406,16 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * mirrors /internal/git-branch-delete's `{cwd, name, force?}` ->
      * `DeleteBranchResult` shape. Always 200 with a reason envelope, never a
      * 5xx for a git-level refusal (see that route's own comment). */
-    deleteBranch(cwd: string, name: string, force?: boolean): Promise<DeleteBranchResult> {
-      return request("/internal/git-branch-delete", jsonPost({ cwd, name, force }));
+    deleteBranch(
+      cwd: string,
+      name: string,
+      force?: boolean,
+      fromSubdirectory?: boolean,
+    ): Promise<DeleteBranchResult> {
+      return request(
+        "/internal/git-branch-delete",
+        jsonPost({ cwd, name, force, fromSubdirectory }),
+      );
     },
 
     /** Removes any worktree `git worktree list` itself reports on this

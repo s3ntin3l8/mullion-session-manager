@@ -2672,3 +2672,24 @@ export const sessionMessages = sqliteTable(
     index("session_messages_target_idx").on(table.targetSessionId, table.status),
   ],
 );
+
+// Issue #4152 — one row per targeted handoff whose outcome is not settled yet,
+// naming everything that attempt may own on the target host, so it can be
+// confirmed or cleaned up after a disconnect or a restart
+// (src/services/session-handoff-recovery.ts). Deleted once settled. No foreign
+// keys: cleanup must outlive the project's and the session's rows.
+export const sessionHandoffs = sqliteTable("session_handoffs", {
+  // Also the import seed, so the branch and directory names are known up front.
+  id: text("id").primaryKey(),
+  projectId: integer("project_id").notNull(),
+  hostId: text("host_id").notNull(),
+  repoCwd: text("repo_cwd").notNull(),
+  branch: text("branch").notNull(),
+  worktreePath: text("worktree_path"),
+  sessionId: integer("session_id"),
+  // "pending" | "aborting"
+  state: text("state").notNull().default("pending"),
+  // Epoch ms. Before this, a request may still be running on the target, so
+  // finding nothing there is not final.
+  settleAt: integer("settle_at").notNull(),
+});

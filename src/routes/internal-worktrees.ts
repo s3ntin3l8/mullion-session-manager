@@ -667,10 +667,10 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-branch-delete",
     { ...INTERNAL_RATE_LIMIT, schema: gitBranchDeleteSchema },
     async (request, reply) => {
-      const { cwd, name, force } = request.body;
+      const { cwd, name, force, fromSubdirectory } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return await deleteBranch(resolvedCwd, name, { force });
+      return await deleteBranch(resolvedCwd, name, { force, fromSubdirectory });
     },
   );
 

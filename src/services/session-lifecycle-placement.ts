@@ -1,7 +1,13 @@
-import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { CreateWorktreeResult } from "./git-worktree.js";
-import { findImportedWorktree } from "./git-worktree-transfer.js";
+import {
+  IMPORT_SETTLE_MS,
+  beginHandoff,
+  completeHandoff,
+  recordHandoffImport,
+  recordHandoffRepository,
+  setHandoffSettle,
+} from "./session-handoff-recovery.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type { CreateRollback } from "./session-create-rollback.js";
 import type { LaunchNeeds } from "./placement.js";
@@ -321,18 +327,43 @@ export async function prepareHandoffWorktree(
     };
   }
   // Each import owns its own names, even if requests run concurrently or a
-  // caller retries. The seed also lets rollback find a completed import
-  // whose response was lost.
-  const importSeed = `handoff-${seedInput.sourceSessionId}-${randomUUID()}`;
+  // caller retries. They are recorded before anything is sent (issue #4152),
+  // so createSessionRecord's rollback and the recovery pass can both find them.
+  const { id: handoffId, branch } = beginHandoff(app, {
+    sourceSessionId: seedInput.sourceSessionId,
+    projectId: project.id,
+    hostId: placement.hostId,
+    repoCwd: placement.cwd,
+  });
+  rb.handoffId = handoffId;
+  rb.worktreeHostId = placement.hostId;
+  rb.parentCwd = placement.cwd;
+  try {
+    await recordHandoffRepository(app, handoffId);
+  } catch (err) {
+    // Only a read: nothing was sent that could have changed the target.
+    completeHandoff(app, handoffId);
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        reason: "worktree-failed",
+        detail: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
   try {
     const result = await relayWorktreeState(
       resolveBackend(app, sourceHostId),
       cwd,
       resolveBackend(app, placement.hostId),
       placement.cwd,
-      { seed: importSeed },
+      { seed: handoffId },
     );
     if (!result.ok) {
+      // A failed export sent the target nothing; a failed import answered.
+      if (result.stage === "export") completeHandoff(app, handoffId);
+      else setHandoffSettle(app, handoffId, 0);
       return {
         ok: false,
         result: {
@@ -346,11 +377,10 @@ export async function prepareHandoffWorktree(
       };
     }
 
-    rb.worktreeHostId = placement.hostId;
     rb.worktreePath = result.path;
-    rb.parentCwd = placement.cwd;
-    rb.branch = result.branch;
+    rb.branch = result.branch ?? branch;
     rb.cutWorktree = true;
+    recordHandoffImport(app, handoffId, { worktreePath: result.path, branch: rb.branch });
     const { seed } = buildHandoffSeed({
       ...seedInput,
       sourceCheckout: { hostId: sourceHostId, branch: result.sourceBranch },
@@ -358,30 +388,11 @@ export async function prepareHandoffWorktree(
     return { ok: true, cwd: result.path, seed };
   } catch (err) {
     app.log.warn(
-      { err, sourceHostId, targetHostId: placement.hostId, importSeed },
+      { err, sourceHostId, targetHostId: placement.hostId, handoffId },
       "handoff transfer failed",
     );
     const unknown = isOutcomeUnknown(err);
-    if (unknown) {
-      try {
-        const backend = resolveBackend(app, placement.hostId);
-        const imported = findImportedWorktree(
-          (await backend.listWorktrees(placement.cwd)) ?? [],
-          importSeed,
-        );
-        if (imported?.branch) {
-          rb.worktreeHostId = placement.hostId;
-          rb.parentCwd = placement.cwd;
-          rb.worktreePath = imported.path;
-          rb.branch = imported.branch;
-        }
-      } catch (cleanupErr) {
-        app.log.warn(
-          { err: cleanupErr, targetHostId: placement.hostId, importSeed },
-          "handoff rollback: could not list target worktrees",
-        );
-      }
-    }
+    setHandoffSettle(app, handoffId, unknown ? IMPORT_SETTLE_MS : 0);
     return {
       ok: false,
       result: {

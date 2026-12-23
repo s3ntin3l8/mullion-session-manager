@@ -511,6 +511,15 @@ describe("RemoteHostClient", () => {
     );
   });
 
+  it("asks for a subdirectory's worktrees with &fromSubdirectory=1", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { worktrees: [] }));
+    await client().git.worktreesFromSubdirectory("/x/y");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://example.invalid:1234/internal/git-branches?cwd=%2Fx%2Fy&fromSubdirectory=1",
+      expect.anything(),
+    );
+  });
+
   it("runs the guarded checkout / create / rebase on the agent (issue #1672)", async () => {
     const result = { ok: false, reason: "dirty-tree" };
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, result)));

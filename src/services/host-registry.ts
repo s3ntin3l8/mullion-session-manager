@@ -9,6 +9,7 @@ import {
   projects,
   sessions,
   tasks,
+  sessionHandoffs,
 } from "../db/schema.js";
 import { forgetHostWarnings } from "./host-warn-throttle.js";
 import { timingSafeTokenMatch } from "./crypto-utils.js";
@@ -587,6 +588,11 @@ export function adoptHost(
     tx.update(tasks).set({ hostOverride: newId }).where(eq(tasks.hostOverride, oldId)).run();
     tx.update(sessions).set({ hostId: newId }).where(eq(sessions.hostId, oldId)).run();
     tx.update(devices).set({ hostId: newId }).where(eq(devices.hostId, oldId)).run();
+    // Issue #4152 — an unsettled handoff's leftovers are on the same machine.
+    tx.update(sessionHandoffs)
+      .set({ hostId: newId })
+      .where(eq(sessionHandoffs.hostId, oldId))
+      .run();
     tx.delete(hostIdentityEvents).where(eq(hostIdentityEvents.hostId, oldId)).run();
     const deleted = tx.delete(hosts).where(eq(hosts.id, oldId)).returning().all();
     if (deleted.length === 0) throw new UnknownHostError(oldId);

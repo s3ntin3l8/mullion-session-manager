@@ -431,6 +431,39 @@ describe("internal routes: git worktree and branch operations", () => {
       await app.close();
     });
 
+    it("lists and deletes from a subdirectory only when asked, with roots stopping there", async () => {
+      const { repoRoot, cwd, run } = await makeRepo();
+      run(["branch", "feature-x"]);
+      const sub = path.join(cwd, "sub");
+      fs.mkdirSync(sub);
+      const previousRoots = process.env.PROJECTS_ROOTS;
+      process.env.PROJECTS_ROOTS = sub;
+      const app = await buildApp();
+      const get = (query: string) =>
+        app.inject({
+          url: `/internal/git-branches?cwd=${encodeURIComponent(sub)}${query}`,
+          headers: agentAuth(app),
+        });
+      const remove = (fromSubdirectory?: boolean) =>
+        app.inject({
+          method: "POST",
+          url: "/internal/git-branch-delete",
+          headers: agentAuth(app),
+          payload: { cwd: sub, name: "feature-x", fromSubdirectory },
+        });
+
+      expect((await get("")).json()).toBeNull();
+      expect((await get("&fromSubdirectory=1")).json().worktrees).toMatchObject([
+        { path: fs.realpathSync(cwd), isMain: true },
+      ]);
+      expect((await remove()).json()).toEqual({ deleted: false, reason: "not-a-repo" });
+      expect((await remove(true)).json()).toEqual({ deleted: true });
+
+      process.env.PROJECTS_ROOTS = previousRoots;
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("requires a cwd/name body for git-branch-delete, and rejects a cwd outside PROJECTS_ROOTS", async () => {
       const { repoRoot } = await makeRepo();
       const previousRoots = process.env.PROJECTS_ROOTS;

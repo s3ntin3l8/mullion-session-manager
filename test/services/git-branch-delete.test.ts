@@ -43,6 +43,26 @@ describe("deleteBranch (issue #442)", () => {
     }
   });
 
+  it("returns not-a-repo from a subdirectory only with no repository at or above it", async () => {
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "git-branch-delete-non-repo-"));
+    try {
+      for (const cwd of [nonGit, path.join(nonGit, "gone")]) {
+        expect(await deleteBranch(cwd, "main", { fromSubdirectory: true })).toEqual({
+          deleted: false,
+          reason: "not-a-repo",
+        });
+      }
+    } finally {
+      fs.rmSync(nonGit, { recursive: true, force: true });
+    }
+    const sub = path.join(tmpDir, "sub");
+    fs.mkdirSync(sub);
+    expect(await deleteBranch(sub, "no-such", { fromSubdirectory: true })).toEqual({
+      deleted: false,
+      reason: "no-such-branch",
+    });
+  });
+
   it("returns not-a-repo for a relative cwd, even one that would otherwise resolve correctly", async () => {
     expect(await deleteBranch(path.relative(process.cwd(), tmpDir), "main")).toEqual({
       deleted: false,
@@ -172,6 +192,18 @@ describe("deleteBranch (issue #442)", () => {
     } finally {
       fs.chmodSync(refsHeadsDir, 0o700);
     }
+  });
+
+  it("does not report a branch as missing when the ref probe itself fails", async () => {
+    git(tmpDir, ["branch", "unreadable"]);
+    // rev-parse still finds the repository; for-each-ref dies on this line.
+    fs.writeFileSync(path.join(tmpDir, ".git", "packed-refs"), "garbage\n");
+    for (const fromSubdirectory of [false, true]) {
+      const result = await deleteBranch(tmpDir, "unreadable", { force: true, fromSubdirectory });
+      expect(result).toMatchObject({ deleted: false, reason: "delete-failed" });
+      expect(result.detail).toMatch(/packed-refs/);
+    }
+    expect(fs.existsSync(path.join(tmpDir, ".git", "refs", "heads", "unreadable"))).toBe(true);
   });
 
   it("routes every git call through gitEnv() — a leaked GIT_DIR must not redirect it (issue #205)", async () => {

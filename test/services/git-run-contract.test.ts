@@ -179,8 +179,8 @@ const cases: Case[] = [
     options: () => ({ stdio: STDOUT_STDERR, env: gitEnv() }),
     timeoutMs: 10_000,
     policy: "settle-then-escalate",
-    onTimeout: { deleted: false, reason: "no-such-branch" },
-    onSpawnError: { deleted: false, reason: "no-such-branch" },
+    onTimeout: { deleted: false, reason: "delete-failed" },
+    onSpawnError: { deleted: false, reason: "delete-failed", detail: String(SPAWN_ERROR) },
   },
   {
     name: "git-worktree (pruneWorktreeMetadata)",

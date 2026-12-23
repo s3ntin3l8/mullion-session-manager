@@ -418,10 +418,27 @@ The new worktree carries the source commit and uncommitted changes, including
 non-ignored untracked files. The seed names the source host and branch.
 Ignored files, the CLI's native conversation history, and running processes
 stay on the source host. A failed launch rolls back the imported worktree
-and its branch. If the import response is lost, Mullion tries to find and
-remove that attempt's worktree and branch before returning `503`. Check the
-target host before retrying, since cleanup may also be interrupted. After
-a successful launch, session cleanup preserves dirty imported worktrees.
+and its branch. After a successful launch, session cleanup preserves dirty
+imported worktrees.
+
+A connection that drops mid-handoff returns `503` (or `502` if only the cleanup
+of a failed launch was cut off). Each targeted handoff is recorded in the
+database until it is settled, so Mullion finishes it after the host reconnects
+or the server restarts, on the session reconcile interval:
+
+- A lost **import** is cleaned up. Mullion keeps checking for as long as the
+  import could still be running on the target: at most 36 minutes from the start
+  of the transfer, or 21 from when a lost response is noticed.
+- A lost **launch** keeps its session row. If the session is found running, or
+  the host still tracks it after it ended, it is kept. If there is no sign of it
+  5 minutes after the response was lost, its row, worktree and branch are
+  removed. A host that restarted no longer tracks a session that ended before
+  Mullion could reach it, so that one is removed too. A terminal cannot attach
+  until this is decided.
+- A **cleanup** that was cut off is retried until the session, worktree and
+  branch are gone. Removing the target host from Mullion drops the record.
+
+Only the attempt's own `mullion/handoff-…` branch and worktree are touched.
 
 - **Transcript source.** Reads the source session's transcript (including over a
   remote host via its backend). A source whose CLI has no transcript support returns
