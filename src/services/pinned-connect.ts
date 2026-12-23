@@ -23,10 +23,11 @@
 //   - `http.Agent`/`https.Agent` (`lookup`), passed as `{ agent }` to
 //     `new WebSocket(...)` — every `ws` site, which no Dispatcher can reach.
 //
-// Deliberately *not* installed via setGlobalDispatcher(): policy is per-call
-// (host connections legitimately allow loopback/private, external previews do
-// not), and test/services/oidc.integration.test.ts already owns the global
-// dispatcher for its MockAgent.
+// The SSRF policy is deliberately *not* installed via setGlobalDispatcher():
+// it is per call (host connections legitimately allow loopback/private,
+// external previews do not). The global dispatcher outbound-http.ts installs
+// only fixes the protocol, and a per-call `dispatcher:` bypasses it, so the
+// agents here set `allowH2: false` themselves.
 //
 // TLS is unaffected: undici derives `servername` from the URL host, never from
 // the address the lookup returned (undici/lib/core/connect.js), and
@@ -161,7 +162,10 @@ export function getPinnedDispatcher(policy: UrlGuardPolicy): UndiciAgent {
   const key = policyKey(policy);
   let agent = dispatchers.get(key);
   if (!agent) {
-    agent = new UndiciAgent({ connect: { lookup: createPinnedLookup(policy) } });
+    agent = new UndiciAgent({
+      allowH2: false,
+      connect: { lookup: createPinnedLookup(policy) },
+    });
     dispatchers.set(key, agent);
   }
   return agent;

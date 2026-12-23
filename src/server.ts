@@ -6,6 +6,7 @@ import "./process-title.js";
 import "./services/windows-hide-install.js";
 import { buildApp } from "./app.js";
 import { listenWithAgentFallback } from "./listen.js";
+import { installOutboundDispatcher } from "./services/outbound-http.js";
 import { getCachedAgents } from "./services/agent-detect.js";
 import {
   parseRecoverKeys,
@@ -15,6 +16,8 @@ import {
 } from "./services/user-shell-env.js";
 
 async function start() {
+  // Before buildApp(), so no outbound request can precede it (both roles).
+  installOutboundDispatcher();
   const app = await buildApp();
 
   // Close the server (and DB via the onClose hook) on termination signals.
