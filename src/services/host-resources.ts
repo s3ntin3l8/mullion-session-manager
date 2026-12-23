@@ -1,5 +1,10 @@
 import os from "node:os";
 import type { BackgroundPoolLimits } from "./scope/types.js";
+import {
+  backgroundCpuCores,
+  DEFAULT_BACKGROUND_CPU_PERCENT,
+  DEFAULT_BACKGROUND_MEMORY_PERCENT,
+} from "../shared/background-pool.js";
 
 /**
  * Returns the number of online, available CPU cores on this host.
@@ -36,11 +41,6 @@ export function computeTaskMasterCpuQuota(totalCores: number): number {
   return quotaCores * 100;
 }
 
-/** Share of the host's cores that all background sessions get together. */
-export const DEFAULT_BACKGROUND_CPU_PERCENT = 70;
-/** Share of the host's memory past which all background sessions are throttled. */
-export const DEFAULT_BACKGROUND_MEMORY_PERCENT = 70;
-
 /**
  * The limits of the pool that holds every background session of a host.
  * Memory is computed in bytes from the caller's `os.totalmem()`: systemd
@@ -59,7 +59,7 @@ export function computeBackgroundPool({
   memoryPercent?: number;
 }): BackgroundPoolLimits {
   return {
-    cpuQuotaPercent: Math.max(1, Math.floor((totalCores * cpuPercent) / 100)) * 100,
+    cpuQuotaPercent: backgroundCpuCores(totalCores, cpuPercent) * 100,
     memoryHighBytes: Math.floor((totalMemoryBytes * memoryPercent) / 100),
   };
 }

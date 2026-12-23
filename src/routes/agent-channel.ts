@@ -24,6 +24,7 @@ import {
   type AgentChannelReadyFrame,
 } from "../shared/agent-channel.js";
 import type { ConnectedAgentChannel } from "../plugins/agent-channel.js";
+import { syncBackgroundPool } from "../services/background-pool.js";
 
 // Issue #2450 — the primary side of an execution agent's OUTBOUND channel.
 // Modelled on routes/agent-bridge.ts (exempt from the normal auth gate, first
@@ -220,6 +221,8 @@ export async function agentChannelRoute(app: FastifyInstance) {
           app.reconfigureSshAgentFanout?.(opts);
           app.reconfigureControlRelayFanout?.(opts);
         }
+        // Issue #4205 — a host that was offline or restarted catches up.
+        void syncBackgroundPool(app, hostId);
         mux.onChannel((channel) => channel.close());
 
         // Re-validate the credential this channel authenticated with while it

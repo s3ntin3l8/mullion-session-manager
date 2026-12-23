@@ -6,6 +6,7 @@ import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
+import { HostBackgroundShare } from "./HostBackgroundShare.js";
 import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
@@ -648,6 +649,12 @@ export function HostsSection() {
                   onSave={(limit) => updateHost(localHost.id, { maxConcurrentTasks: limit })}
                 />
               )}
+              {localHost && (
+                <HostBackgroundShare
+                  host={localHost}
+                  onSave={(patch) => updateHost(localHost.id, patch)}
+                />
+              )}
               <SecondaryButton
                 onClick={() => localHost && toggleDrain(localHost)}
                 disabled={!localHost}
@@ -892,6 +899,10 @@ export function HostsSection() {
                     <HostMaxTaskWorkers
                       host={host}
                       onSave={(limit) => updateHost(host.id, { maxConcurrentTasks: limit })}
+                    />
+                    <HostBackgroundShare
+                      host={host}
+                      onSave={(patch) => updateHost(host.id, patch)}
                     />
                     {/* Issue #1725 — the parked state, visible next to the
                         health: the host is up, it is just taking no new

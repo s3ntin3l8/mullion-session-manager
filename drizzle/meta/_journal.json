@@ -1184,6 +1184,13 @@
       "when": 1798062259677,
       "tag": "0168_wandering_overlord",
       "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "6",
+      "when": 1798067630885,
+      "tag": "0169_melted_guardian",
+      "breakpoints": true
     }
   ]
 }

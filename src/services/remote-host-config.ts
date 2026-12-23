@@ -31,6 +31,9 @@ export const AGENTS_REQUEST_TIMEOUT_MS = 40_000;
 // for a save that may in fact have been applied.
 const PROJECTS_ROOTS_REQUEST_TIMEOUT_MS = 15_000;
 
+// The agent waits for `systemctl set-property` before answering.
+const BACKGROUND_POOL_REQUEST_TIMEOUT_MS = 15_000;
+
 /** What the agent's port probe answers for a conflict (null = none). */
 interface DockPortCheckAnswer {
   port: number;
@@ -98,6 +101,16 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
         "/internal/projects-roots",
         jsonBody("PUT", { roots }),
         PROJECTS_ROOTS_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Issue #4205 — mirrors PUT /internal/background-pool. The agent answers
+     * once systemd has applied it; an older build answers 404. */
+    async setBackgroundPool(share: { cpuPercent: number; memoryPercent: number }): Promise<void> {
+      await request<void>(
+        "/internal/background-pool",
+        jsonBody("PUT", share),
+        BACKGROUND_POOL_REQUEST_TIMEOUT_MS,
       );
     },
 

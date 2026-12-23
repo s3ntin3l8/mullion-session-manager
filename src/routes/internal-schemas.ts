@@ -1349,3 +1349,13 @@ export const projectFilesSearchSchema = {
     properties: { cwd: { type: "string" }, query: { type: "string", maxLength: 200 } },
   },
 };
+
+// Untyped on purpose: ajv would coerce "50" to 50, so the handler checks.
+export const backgroundPoolBodySchema = {
+  body: {
+    type: "object",
+    required: ["cpuPercent", "memoryPercent"],
+    additionalProperties: false,
+    properties: { cpuPercent: {}, memoryPercent: {} },
+  },
+};

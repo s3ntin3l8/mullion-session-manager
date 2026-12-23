@@ -55,6 +55,8 @@ export const AGENT_OPERATIONS = [
   "scaffold",
   "bundle-sync",
   "terminal-palette",
+  // Issue #4205: `PUT /internal/background-pool`.
+  "background-pool",
   // Issue #2451: the agent serves request/response operations over its OUTBOUND
   // channel (src/shared/agent-channel.ts). A support flag for the transport,
   // not a route family.
@@ -146,6 +148,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "browser-endpoints",
   "browser-files",
   "session-subagent-transcript",
+  "background-pool",
 ]);
 
 /**
