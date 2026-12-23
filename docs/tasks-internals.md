@@ -84,12 +84,13 @@ actually about to try, bounded three ways, cheapest first:
    task isn't re-resolved every poll tick regardless of state.
 3. A **per-sweep cap** (`MAX_DEPENDENCY_CHECKS_PER_SWEEP`, 20, mirroring the
    read-back sweep's own `MAX_READBACK_CHECKS_PER_SWEEP`) as a backstop for
-   the pathological case where the first N candidates in `boardOrder` are
+   the pathological case where the first N candidates in claim order are
    all blocked — deferred, never permanently skipped, logged when hit.
 
-`autoClaimReadyTasks` also now orders its candidates by `boardOrder`, `id`
-— the missing `ORDER BY` this feature's issue was originally filed about —
-matching the board's own render order (`routes/tasks.ts`'s `GET /api/tasks`).
+`autoClaimReadyTasks` and the dispatch sweep order their candidates with
+`claimOrder` (`task-claim-order.ts`): `Priority:`, `boardOrder`, how many open
+tasks each one unblocks, then `id`. The last-but-one key reads the stored
+`blockedBy` this section describes. See [`tasks.md`](tasks.md#lifecycle).
 
 A resolved `blocked_by` response's blocker count is compared against the
 stored `dependencyCount`: a shortfall (fewer blockers returned than GitHub's

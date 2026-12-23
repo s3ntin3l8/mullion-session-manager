@@ -18,10 +18,11 @@
 // an import cycle. registerTaskTransitionListener is task-state.ts's own
 // generic escape hatch for exactly this shape of problem — see its doc
 // comment there.
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
+import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
@@ -118,10 +119,9 @@ export function resetDispatchStateForTests(): void {
 }
 
 /**
- * Dispatches as many queued ("claimed") tasks as there is room for, ordered
- * `(boardOrder, id)` — the same ordering `autoClaimReadyTasks`
- * (task-watcher.ts) already uses for the `ready` backlog, so a task's
- * position in the UI matches the order it's actually likely to start in.
+ * Dispatches as many queued ("claimed") tasks as there is room for, in
+ * `claimOrder` order (task-claim-order.ts) — the same ordering
+ * `autoClaimReadyTasks` (task-watcher.ts) uses for the `ready` backlog.
  *
  * Stops as soon as capacity is gone (mirrors autoClaimReadyTasks' own
  * "stop the sweep at capacity" posture) or the queue is exhausted. A task
@@ -163,13 +163,15 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       body: tasks.body,
       proposalState: tasks.proposalState,
       approvedBodySha: tasks.approvedBodySha,
+      boardOrder: tasks.boardOrder,
+      issueNumber: tasks.issueNumber,
+      htmlUrl: tasks.htmlUrl,
     })
     .from(tasks)
     .where(eq(tasks.status, "claimed"))
-    .orderBy(asc(tasks.boardOrder), asc(tasks.id))
     .all();
 
-  for (const queuedTask of queued) {
+  for (const queuedTask of claimOrderFromDb(app, queued)) {
     const { id: taskId, resumeQueued } = queuedTask;
     if (isBackedOff(taskId, now)) continue;
 

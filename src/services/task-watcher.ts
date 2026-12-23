@@ -12,6 +12,7 @@ import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
+import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
   syncClosedIssueToLocal,
@@ -1038,7 +1039,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // Phase 6 (6.2/#215) — auto-claim: every task discovered as "ready" (the
   // watcher's own ingest already excludes `Manual: true` issues from this
   // set by inserting them as "backlog" instead — see syncProjectTasks
-  // above) gets claimed autonomously, in `boardOrder`/`id` order via
+  // above) gets claimed autonomously, in `claimOrder` order
+  // (task-claim-order.ts) via
   // task-claim.ts's shared orchestration (`auto: true`, so an agent with no
   // seed-delivery channel is refused rather than silently spawned with no
   // instructions).
@@ -1115,19 +1117,18 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         blockedByCheckedAt: tasks.blockedByCheckedAt,
         rateLimitUntil: tasks.rateLimitUntil,
         failureReason: tasks.failureReason,
+        boardOrder: tasks.boardOrder,
+        body: tasks.body,
+        htmlUrl: tasks.htmlUrl,
       })
       .from(tasks)
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
-      // The missing ORDER BY the issue was filed about — boardOrder is the
-      // board's own local render/ordering tier (routes/tasks.ts's own
-      // GET /api/tasks uses the same order), id as a stable tiebreak.
-      .orderBy(tasks.boardOrder, tasks.id)
       .all();
 
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
 
-    for (const row of ready) {
+    for (const row of claimOrderFromDb(app, ready)) {
       if (remaining <= 0) break;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
