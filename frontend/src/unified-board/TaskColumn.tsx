@@ -328,7 +328,8 @@ export function TaskColumn({
           items.map((item, i) => {
             const node =
               item.kind === "card" ? renderCard(item.task, item.index) : renderStack(item);
-            if (runningCount > 0 && i === firstQueued) {
+            // Not under "Unblocks others": the cards are not in queue order there.
+            if (!sortedByUnblocks && runningCount > 0 && i === firstQueued) {
               return (
                 <Fragment key="queued">
                   {queueDivider}

@@ -158,6 +158,22 @@ describe("unblocks others", () => {
     expect(screen.getByText(/Reordering is off/)).toBeInTheDocument();
   });
 
+  it("drops the queue divider, since the shown order is not the queue", async () => {
+    tasks = [
+      ...board(),
+      makeTask({ id: 7, status: "in_progress", title: "running", ...issue(7) }),
+      makeTask({ id: 8, status: "claimed", title: "queued", ...issue(8) }),
+      makeTask({ id: 9, status: "backlog", title: "dep d", ...blockedBy(8) }),
+    ];
+    const user = userEvent.setup();
+    renderBoard();
+    expect(screen.getByText("Queued (top runs next)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Filter/ }));
+    await user.click(screen.getByRole("checkbox", { name: /^Unblocks others/ }));
+    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(screen.queryByText("Queued (top runs next)")).not.toBeInTheDocument();
+  });
+
   it("still moves a card to another column, to the end of it", () => {
     localStorage.setItem("crs.taskUnblocking", "1");
     renderBoard();
