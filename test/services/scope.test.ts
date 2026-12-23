@@ -662,4 +662,16 @@ describe("SystemdScopeBackend — the background pool", () => {
     await launched;
     expect(systemdRunCalls[0].join(" ")).not.toContain("--slice");
   });
+
+  it("names a spawn failure instead of a null exit code", async () => {
+    vi.mocked(spawnChildProcess).mockImplementationOnce((() => {
+      const child = createMockChild();
+      setImmediate(() => child.emit("error", new Error("spawn systemctl ENOENT")));
+      return child;
+    }) as never);
+
+    await expect(backend().applyBackgroundPool(limits)).rejects.toThrow(
+      "could not spawn systemctl",
+    );
+  });
 });

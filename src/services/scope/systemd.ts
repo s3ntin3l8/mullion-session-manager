@@ -264,9 +264,13 @@ export class SystemdScopeBackend implements ScopeBackend {
       ({ code }) => code === 0,
       () => false,
     );
-    const { code, timedOut } = await result;
+    const { code, errored, timedOut } = await result;
     if (code !== 0) {
-      const why = timedOut ? "timed out" : `failed (exit code ${code})`;
+      const why = errored
+        ? "could not spawn systemctl"
+        : timedOut
+          ? "timed out"
+          : `failed (exit code ${code})`;
       throw new Error(`systemctl --user set-property ${slice} ${why}`);
     }
   }
