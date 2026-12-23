@@ -49,12 +49,8 @@ import {
 import { GitHubApiError } from "./github.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import { GitHubWriteScopeError } from "./github-request.js";
-import {
-  isApprovingVerdict,
-  severityPrefix,
-  type ReviewFinding,
-  type ReviewVerdict,
-} from "./task-prompt.js";
+import { isApprovingVerdict, type ReviewFinding, type ReviewVerdict } from "./task-prompt.js";
+import { severityPrefix } from "./task-review-kind.js";
 import { canTransition, recordTaskTransition, type TaskStatus } from "./task-state.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { getDiffStats, type GitDiffStats } from "./git-diff.js";
@@ -1088,7 +1084,7 @@ export async function postReviewFindingsComment(
               path: f.path,
               line: f.line,
               side: f.side,
-              body: `${severityPrefix(f.severity)}${f.body}`,
+              body: `${severityPrefix(f)}${f.body}`,
             }))
           : [];
       // #737 — only resolved when a gating event is actually wanted: a

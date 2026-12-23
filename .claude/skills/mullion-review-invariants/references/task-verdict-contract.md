@@ -26,7 +26,9 @@ and every new read of `lastReviewVerdict` or `parsed.verdict`.
 expected JSON becomes `changes-requested` with the raw text as the summary and
 `structured: false`; it has no "unknown" result. `inconclusive` is a
 reconciler-level fact (no usable output), never a parser return. When findings
-exist, `deriveVerdict` computes the verdict from finding severities and
+exist, `deriveVerdict` computes the verdict from finding severities (a
+`suggestion` with `kind: "defect"` counts as a `warning`, `effectiveSeverity`
+in `task-review-kind.ts`) and
 previous-round dispositions, not from the agent's own `verdict` field. The
 external-reviewer path (`processHermesRuns`) additionally refuses an
 unstructured reply and records `inconclusive`: freeform text from outside is

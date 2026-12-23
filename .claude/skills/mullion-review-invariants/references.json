@@ -3,6 +3,7 @@
     "ref": ".claude/skills/mullion-review-invariants/references/task-verdict-contract.md",
     "paths": [
       "src/services/task-prompt.ts",
+      "src/services/task-review-kind.ts",
       "src/services/task-github-sync.ts",
       "src/services/task-approval-state.ts",
       "src/services/github-write.ts",

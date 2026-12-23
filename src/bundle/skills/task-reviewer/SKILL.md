@@ -1,6 +1,6 @@
 ---
 name: task-reviewer
-description: "Read this if the prompt you were given opens 'Review this task's diff. You are not expected to make changes.' — it covers how a finding's severity decides the verdict (only a critical or warning sends the task back; suggestions are applied once, with no re-review), how to run a follow-up round as a delta review, what an approved verdict should mean, and how to verify a diff from inside the worker's own worktree without dirtying it. Does not apply to a session a human is driving, and does not apply to the worker that produced the diff (a prompt that opens by telling you you're working a task as a Mullion Task Master worker)."
+description: "Read this if the prompt you were given opens 'Review this task's diff. You are not expected to make changes.' — it covers how a finding's severity decides the verdict (only a critical or warning sends the task back, and a suggestion tagged defect counts as a warning; other suggestions are applied once, with no re-review), how to run a follow-up round as a delta review, what an approved verdict should mean, and how to verify a diff from inside the worker's own worktree without dirtying it. Does not apply to a session a human is driving, and does not apply to the worker that produced the diff (a prompt that opens by telling you you're working a task as a Mullion Task Master worker)."
 ---
 
 # Reviewing a Task Master diff
@@ -65,6 +65,12 @@ whole judgement:
 - **suggestion** — a preference, a refactor idea, a style point nothing in
   the repo documents, or a genuinely speculative concern you cannot turn into
   a failing scenario.
+
+Give each finding a `kind` as well: **defect** (a concrete wrong behavior: a
+crash, data loss, a race, a security hole, a wrong result), **test** (missing
+or non-pinning coverage), **docs** (docs, comments, wording) or **nit**
+(style, a preference). A `suggestion` tagged `defect` counts as a warning and
+sends the task back.
 
 Don't inflate a preference into a warning to make sure it gets looked at,
 and don't deflate a real defect into a suggestion to be agreeable. If the
@@ -185,7 +191,8 @@ a fix, not reviewing the task again from scratch.
   for a problem that already exists on the base branch and that this diff
   didn't introduce: compare against the base before blocking. Without this
   rule every round finds a fresh blocker in code that was already looked at,
-  and the review never converges.
+  and the review never converges. Leave `kind` off a suggestion filed under
+  this rule: tagged `defect` it would block anyway.
 - **Check the fix's boundaries, not just its target.** A fix that adds a
   clear, reset or guard inside shared code can over-reach and erase state it
   should have kept; try the neighbouring inputs too.

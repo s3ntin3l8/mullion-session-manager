@@ -205,6 +205,21 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.sessionId).not.toBe(workerSessionId);
     });
 
+    it("sends a suggestion tagged as a defect back as a review round", async () => {
+      const { app, taskId } = await inReview();
+      writeFindings(app, taskId, 0, SUGGESTIONS_JSON.replace('"body"', '"kind":"defect","body"'));
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("in_progress");
+      expect(row.autoReturnRounds).toBe(1);
+      expect(row.lastAutoReturnReason).toBe("review");
+      expect(row.lastReviewVerdict).toBe("changes-requested");
+      expect(row.approvalCarriedAt).toBeNull();
+      expect(row.reviewFindings).toContain("[suggestion → warning · defect]");
+    });
+
     it("skips the re-review when the worker returns: same review session, approval kept", async () => {
       const { app, taskId, reviewSessionId } = await inReview();
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
