@@ -414,7 +414,9 @@ describe("POST /api/sessions/:id/handoff", () => {
       const res = await handoff();
       expect(res.statusCode, res.body).toBe(503);
       expect(res.json().message).toContain("the worktree import MAY HAVE BEEN DELIVERED");
-      expect(targetBackend.listWorktrees).toHaveBeenCalledWith(targetCwd);
+      expect(targetBackend.listWorktrees).toHaveBeenCalledWith(targetCwd, {
+        fromSubdirectory: true,
+      });
       expect(targetBackend.removeWorktree).toHaveBeenCalledTimes(completed ? 1 : 0);
       expect(targetBackend.spawn).not.toHaveBeenCalled();
       expect(git(targetCwd, "branch", "--list")).toBe(branches);

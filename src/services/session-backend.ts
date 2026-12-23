@@ -452,7 +452,11 @@ export interface SessionBackend {
   // DB table, which this DB-less seam has no access to; that guard lives
   // one layer up, in routes/projects.ts (see git-branch-delete.ts's own
   // doc comment).
-  deleteBranch(cwd: string, name: string, opts?: { force?: boolean }): Promise<DeleteBranchResult>;
+  deleteBranch(
+    cwd: string,
+    name: string,
+    opts?: { force?: boolean; fromSubdirectory?: boolean },
+  ): Promise<DeleteBranchResult>;
   // Issue #1672 — the Git view's guarded checkout / create / rebase of the
   // project checkout, on whichever host owns `cwd`. Same DB-less split as
   // deleteBranch: the active-session guard lives in routes/projects.ts.
@@ -494,7 +498,11 @@ export interface SessionBackend {
   // Issue #4009 — fetches from origin and imports a worktree state bundle into
   // a new Mullion-managed worktree on a new branch under `cwd`.
   importWorktreeState(opts: ImportWorktreeStateOptions): Promise<ImportWorktreeStateResult>;
-  listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null>;
+  // `fromSubdirectory` accepts a `cwd` inside a repository, not only its root.
+  listWorktrees(
+    cwd: string,
+    opts?: { fromSubdirectory?: boolean },
+  ): Promise<GitWorktreeInfo[] | null>;
   // #760 — reads a task's round-suffixed review-findings file
   // (`taskReviewFindingsPath`, task-prompt.ts) from whichever host actually
   // ran the review agent that wrote it. `processReviewingTasks`
@@ -816,7 +824,11 @@ class LocalBackend implements SessionBackend {
     return clearOrphanedTaskWorktree(cwd, worktreePath, branchName, opts);
   }
 
-  deleteBranch(cwd: string, name: string, opts?: { force?: boolean }): Promise<DeleteBranchResult> {
+  deleteBranch(
+    cwd: string,
+    name: string,
+    opts?: { force?: boolean; fromSubdirectory?: boolean },
+  ): Promise<DeleteBranchResult> {
     return deleteBranch(cwd, name, opts);
   }
 
@@ -865,8 +877,11 @@ class LocalBackend implements SessionBackend {
     return importWorktreeState(opts);
   }
 
-  listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
-    return listWorktrees(cwd);
+  listWorktrees(
+    cwd: string,
+    opts?: { fromSubdirectory?: boolean },
+  ): Promise<GitWorktreeInfo[] | null> {
+    return listWorktrees(cwd, opts);
   }
 
   // #760 — the resolved sessions dir (`app.pty.sessionsDir`, not
@@ -1381,8 +1396,15 @@ export class RemoteBackend implements SessionBackend {
     );
   }
 
-  deleteBranch(cwd: string, name: string, opts?: { force?: boolean }): Promise<DeleteBranchResult> {
-    return this.mutating("branch delete", this.client.git.deleteBranch(cwd, name, opts?.force));
+  deleteBranch(
+    cwd: string,
+    name: string,
+    opts?: { force?: boolean; fromSubdirectory?: boolean },
+  ): Promise<DeleteBranchResult> {
+    return this.mutating(
+      "branch delete",
+      this.client.git.deleteBranch(cwd, name, opts?.force, opts?.fromSubdirectory),
+    );
   }
 
   checkoutBranch(cwd: string, branch: string): Promise<GitBranchOpResult> {
@@ -1436,8 +1458,14 @@ export class RemoteBackend implements SessionBackend {
     return this.changedWorktrees("worktree import", this.client.git.importWorktreeState(opts));
   }
 
-  async listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
-    return (await this.client.git.branches(cwd))?.worktrees ?? null;
+  async listWorktrees(
+    cwd: string,
+    opts?: { fromSubdirectory?: boolean },
+  ): Promise<GitWorktreeInfo[] | null> {
+    const listed = opts?.fromSubdirectory
+      ? await this.client.git.worktreesFromSubdirectory(cwd)
+      : await this.client.git.branches(cwd);
+    return listed?.worktrees ?? null;
   }
 
   // #760 — mirrors LocalBackend's own pair exactly, over the wire. `null`

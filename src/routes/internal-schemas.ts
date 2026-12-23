@@ -529,6 +529,7 @@ const GIT_FIELD_DEFS = {
   // Managed clones are https-only (git-clone.ts); the service re-checks.
   url: { type: "string", minLength: 1, maxLength: 2048 },
   force: { type: "boolean" },
+  fromSubdirectory: { type: "boolean" },
   // Issue #3194 — the worktree-resume route's "fetch the branch from origin
   // when this host does not have it" flag (a task retry re-placed onto this
   // host). A boolean like `force` above, and optional everywhere it is not
@@ -776,13 +777,14 @@ export interface GitBranchDeleteBody {
   cwd: string;
   name: string;
   force?: boolean;
+  fromSubdirectory?: boolean;
 }
 
 // Issue #442 — the agent-side counterpart of deleteBranch, for a
 // remote-hosted project's Source Control manual branch-management UI.
 export const gitBranchDeleteSchema = schemaFor({
   required: ["cwd", "name"],
-  optional: ["force"],
+  optional: ["force", "fromSubdirectory"],
 });
 
 export interface GitWorktreeRemoveListedBody {

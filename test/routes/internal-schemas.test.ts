@@ -350,6 +350,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           cwd: { type: "string", minLength: 1 },
           name: { type: "string", minLength: 1 },
           force: { type: "boolean" },
+          fromSubdirectory: { type: "boolean" },
         },
       },
     });

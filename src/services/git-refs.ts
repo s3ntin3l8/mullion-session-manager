@@ -469,13 +469,25 @@ export async function resolveRepoRoot(cwd: string): Promise<string | null> {
  * worktree add`). Returns `null` when `cwd` isn't a git repo or `git` itself
  * fails; never throws.
  */
-export async function listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
+export async function listWorktrees(
+  cwd: string,
+  opts?: { fromSubdirectory?: boolean },
+): Promise<GitWorktreeInfo[] | null> {
+  if (!isSafeAbsolutePath(cwd) || !hasGitEntry(cwd, opts?.fromSubdirectory)) return null;
 
   const output = await runGit(cwd, ["worktree", "list", "--porcelain"]);
   if (output === null) return null;
 
   return parseWorktreePorcelain(output);
+}
+
+/** True when `cwd` holds a `.git` entry or, with `fromSubdirectory`, any
+ * directory above it does. git itself then runs in `cwd`. */
+export function hasGitEntry(cwd: string, fromSubdirectory?: boolean): boolean {
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, ".git"))) return true;
+    if (!fromSubdirectory || path.dirname(dir) === dir) return false;
+  }
 }
 
 /** True when `candidate` IS one of `worktreePaths`, or is nested below one

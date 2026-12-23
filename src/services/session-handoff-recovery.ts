@@ -64,35 +64,45 @@ export function releaseHandoff(id: string): void {
 }
 
 /**
- * The repository holding `cwd`, listed from its root or the nearest parent that
- * is one: only a root lists, and a project's path need not be it. Null when
- * none does.
+ * The repository holding `cwd`, listed from it or from the nearest parent still
+ * there. `root` is the repository root, or the directory that listed it when
+ * the agent's project roots stop below the root. Null when none is reachable.
  */
 async function findRepository(app: FastifyInstance, hostId: string, cwd: string) {
   const paths = /^([A-Za-z]:|\\\\)/.test(cwd) ? path.win32 : path.posix;
-  for (let dir = cwd; ; dir = paths.dirname(dir)) {
-    let worktrees;
+  // The agent refuses paths outside its project roots. A connection failure
+  // still propagates, to retry.
+  const list = async (dir: string) => {
     try {
-      worktrees = await resolveBackend(app, hostId).listWorktrees(dir);
+      const listed = await resolveBackend(app, hostId).listWorktrees(dir, {
+        fromSubdirectory: true,
+      });
+      return { listed };
     } catch (err) {
-      // The agent refuses paths outside its project roots: nothing at or above
-      // here is reachable. A connection failure still propagates, to retry.
-      if (err instanceof HostRequestError) return null;
+      if (err instanceof HostRequestError) return "refused" as const;
       throw err;
     }
-    if (worktrees !== null) {
-      return { root: worktrees.find((w) => w.isMain)?.path ?? dir, worktrees };
+  };
+  for (let dir = cwd; ; dir = paths.dirname(dir)) {
+    const found = await list(dir);
+    // Nothing at or above a refused directory is reachable either.
+    if (found === "refused") return null;
+    if (found.listed !== null) {
+      const main = found.listed.find((w) => w.isMain)?.path ?? dir;
+      // The root survives the project directory, so it is preferred.
+      const root = main !== dir && (await list(main)) === "refused" ? dir : main;
+      return { root, worktrees: found.listed };
     }
     if (paths.dirname(dir) === dir) return null;
   }
 }
 
 /**
- * Replaces the record's project path with its repository root, while the
- * repository is known to be there: only the root finds a branch whose checkout
- * is gone. Throws when there is none. Called before the import is sent, so every
- * record with anything to clean up holds a root, and `not-a-repo` there means
- * the repository is gone.
+ * Replaces the record's project path with its repository root where the agent
+ * allows it, while the repository is known to be there: the root still finds a
+ * branch after the project directory is gone. Throws when there is none. Called
+ * before the import is sent, so `not-a-repo` at a record with anything to clean
+ * up means the repository is gone.
  */
 export async function recordHandoffRepository(app: FastifyInstance, id: string): Promise<void> {
   const [row] = app.db.select().from(sessionHandoffs).where(eq(sessionHandoffs.id, id)).all();
@@ -183,7 +193,10 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
     log(err, "worktree removal");
   }
   try {
-    const result = await backend().deleteBranch(repoRoot, branch, { force: true });
+    const result = await backend().deleteBranch(repoRoot, branch, {
+      force: true,
+      fromSubdirectory: true,
+    });
     // An unreadable worktree list proves nothing unless the whole repository
     // is gone, and the branch with it.
     const gone = listed

@@ -1,7 +1,5 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { runGitResult, type GitResult } from "./git-run.js";
-import { isPlainBranchName, listWorktrees } from "./git-refs.js";
+import { hasGitEntry, isPlainBranchName, listWorktrees } from "./git-refs.js";
 import type { DeleteBranchResult } from "../shared/types.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js";
@@ -60,7 +58,7 @@ const isValidBranchName = isPlainBranchName;
 export async function deleteBranch(
   cwd: string,
   name: string,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean; fromSubdirectory?: boolean },
 ): Promise<DeleteBranchResult> {
   // CodeQL flagged this guard's `existsSync` call (alert #173, GitHub
   // Advanced Security review on PR #505) — the same "real mitigation, not
@@ -72,7 +70,7 @@ export async function deleteBranch(
   // why a `codeql[...]` line comment here wouldn't have dismissed this on
   // its own — this repo's codeql.yml has no step that turns a SARIF
   // suppression into an actual Security-tab dismissal.)
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) {
+  if (!isSafeAbsolutePath(cwd) || !hasGitEntry(cwd, opts?.fromSubdirectory)) {
     return { deleted: false, reason: "not-a-repo" };
   }
   if (!isValidBranchName(name)) {
@@ -93,7 +91,7 @@ export async function deleteBranch(
     return { deleted: false, reason: "current-branch" };
   }
 
-  const worktrees = await listWorktrees(cwd);
+  const worktrees = await listWorktrees(cwd, opts);
   const checkedOutIn = worktrees?.find((w) => w.branch === name);
   if (checkedOutIn) {
     return { deleted: false, reason: "checked-out", detail: checkedOutIn.path };

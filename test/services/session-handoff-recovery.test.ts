@@ -306,10 +306,10 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
   /** Like the agent's route: a path outside its roots is a 400. */
   function confineToRoots(t: Transfer, roots: string[]) {
     const real = t.targetBackend.listWorktrees.getMockImplementation()!;
-    t.targetBackend.listWorktrees.mockImplementation(async (dir: string) => {
+    t.targetBackend.listWorktrees.mockImplementation(async (dir, opts) => {
       if (!roots.some((r) => dir === r || dir.startsWith(`${r}/`)))
         throw new HostRequestError(t.targetHostId, 400, "outside roots");
-      return real(dir);
+      return real(dir, opts);
     });
   }
 
@@ -328,8 +328,27 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
   it("hands off a project below its repository root when the agent's roots stop there", async () => {
     const t = await openTransfer();
     const sub = useSubdirectory(t);
-    confineToRoots(t, [sub, fs.realpathSync(t.targetCwd)]);
+    confineToRoots(t, [sub]);
     expect((await t.handoff()).statusCode).toBe(201);
+    expect(records(t.app)).toEqual([]);
+  });
+
+  it("cleans up through the project path when the agent's roots stop there", async () => {
+    const t = await openTransfer();
+    const before = seedOwnWorktree(t);
+    const sub = useSubdirectory(t);
+    confineToRoots(t, [sub]);
+    t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
+    t.targetBackend.deleteBranch.mockRejectedValueOnce(lost(t));
+    expect((await t.handoff()).statusCode).toBe(502);
+    expect(records(t.app)).toMatchObject([{ repoCwd: sub }]);
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+    expect(targetGit(t)).toEqual(before);
+    expect(t.targetBackend.deleteBranch).toHaveBeenLastCalledWith(sub, expect.any(String), {
+      force: true,
+      fromSubdirectory: true,
+    });
   });
 
   it.each(["unreachable", "not found"])("sends nothing when the repository is %s", async (why) => {
