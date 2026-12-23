@@ -1,5 +1,7 @@
 import { finalMessageFields } from "../services/wait-final-message.js";
 import {
+  isApiErrorStatus,
+  noteChildErrorReturned,
   noteChildGateReturned,
   noteChildResultReturned,
   noteMessageRetried,
@@ -428,6 +430,13 @@ export async function runWait(
           waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
         });
       }
+    }
+    // #4199 — and a turn that ended on an API error.
+    if ("timedOut" in rest && rest.timedOut === false && isApiErrorStatus(rest.status)) {
+      noteChildErrorReturned(app, Number(id), {
+        eventSeq: resultSeq(),
+        waiterSessionId: conn.scope === "session" ? Number(conn.sessionId) : null,
+      });
     }
     // #3972 — likewise for a child that is blocked on a human: the parent has been told.
     if ("timedOut" in rest && rest.timedOut === false && rest.severity === "blocked") {

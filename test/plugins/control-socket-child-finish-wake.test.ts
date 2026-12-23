@@ -186,6 +186,87 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     expect(typed[0]).toContain("from B");
   });
 
+  describe("a child whose turn ends on an API error (#4199)", () => {
+    type Child = Awaited<ReturnType<Awaited<ReturnType<typeof family>>["spawnChild"]>>;
+
+    /** StopFailure, then the `idle_prompt` Claude Code sends about a minute later. */
+    function failTurn(child: Child, errorDetails?: string) {
+      child.session.emitHookEvent({
+        kind: "stop_failure",
+        error: "rate_limit",
+        errorType: "rate_limit",
+        ...(errorDetails !== undefined ? { errorDetails } : {}),
+      });
+    }
+    const idlePrompt = (child: Child) => {
+      child.session.emitHookEvent({ kind: "progress", phase: "done", source: "idle_prompt" });
+      child.session.tick(Date.now() + 10_000);
+    };
+
+    it("wakes the parent once, naming the error and its reset, never as finished", async () => {
+      const f = await family();
+      f.busy();
+      const child = await f.spawnChild();
+      failTurn(child, "Resets in 1h");
+      await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
+      idlePrompt(child);
+      await settle();
+      expect(f.queued()).toHaveLength(1);
+      f.idle();
+      await waitUntil(() => wakeWrites(f.parentPty).length > 0, DEBOUNCED_WAIT_MS);
+      await settle();
+      expect(wakeWrites(f.parentPty)).toHaveLength(1);
+      const typed = wakeWrites(f.parentPty)[0]!;
+      expect(typed).toContain("stopped on an API error (rate_limit), resets ");
+      expect(typed).toMatch(/\d\d:\d\d UTC\. It is still running; prompt it to continue\./);
+      expect(typed).not.toContain("finished its turn");
+
+      // Both routes report the same status for the child.
+      const one = await app!.inject({ url: `/api/sessions/${child.childId}`, headers: auth });
+      const list = await app!.inject({
+        url: `/api/sessions?parentSessionId=${f.parentId}`,
+        headers: auth,
+      });
+      const listed = (list.json() as { id: number; sessionStatus: string }[]).find(
+        (s) => s.id === child.childId,
+      );
+      expect(one.json().sessionStatus).toBe("api_error");
+      expect(listed?.sessionStatus).toBe("api_error");
+    });
+
+    it("wakes again for a second failure right after a wait returned the first", async () => {
+      const f = await family();
+      f.busy();
+      const child = await f.spawnChild();
+      failTurn(child);
+      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      await ask(socket, "sessions.wait", { sessionId: child.childId, timeoutMs: 5000 });
+      failTurn(child);
+      await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
+      socket.destroy();
+    });
+
+    it("sends nothing after a wait that already returned the error", async () => {
+      const f = await family();
+      f.busy();
+      const child = await f.spawnChild();
+      failTurn(child);
+      await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
+      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const reply = await ask(socket, "sessions.wait", {
+        sessionId: child.childId,
+        timeoutMs: 5000,
+      });
+      expect(reply).toMatchObject({ ok: true, result: { status: "api_error" } });
+      expect(f.queued()).toEqual([]);
+      idlePrompt(child);
+      f.idle();
+      await settle();
+      expect(wakeWrites(f.parentPty)).toEqual([]);
+      socket.destroy();
+    });
+  });
+
   describe("no wake for a result the parent already has", () => {
     it("a wait that returned done before the turn-end event", async () => {
       const f = await family();

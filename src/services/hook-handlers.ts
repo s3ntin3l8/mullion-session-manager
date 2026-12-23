@@ -392,7 +392,10 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       if (progress.detail !== undefined) {
         extras.detail = progress.detail;
       }
-      if (progress.phase === "done" && !progress.terminatedByError) {
+      // Claude Code's `idle_prompt` follows a StopFailure about a minute later.
+      // The turn already ended, on the error: it is not a second, completed one.
+      const idleAfterError = progress.source === "idle_prompt" && ctx.errorState === "api_error";
+      if (progress.phase === "done" && !progress.terminatedByError && !idleAfterError) {
         extras.turnCompleted = true;
       }
       ctx.emitEvent("status_change", extras);
@@ -435,6 +438,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         ctx.questionHeader = null;
         ctx.questionAt = null;
         ctx.clearIfConfirmedKind("question");
+        // Everything below ends the turn or clears the error: neither applies.
+        if (idleAfterError) return;
         // Rich statuses — latches the `finished` status (see
         // SessionInfo.lastTurnEndedAt's doc comment for why this must be a
         // latch rather than read off attentionState.confirmedKind). Stays

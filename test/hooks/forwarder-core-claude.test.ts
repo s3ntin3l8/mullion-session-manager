@@ -46,7 +46,7 @@ describe("mapClaudeCodeNotification", () => {
   it("maps an idle_prompt notification to progress:done instead of a notification message", () => {
     expect(
       mapClaudeCodeNotification({ notification_type: "idle_prompt", message: "Claude is waiting" }),
-    ).toEqual({ kind: "progress", phase: "done" });
+    ).toEqual({ kind: "progress", phase: "done", source: "idle_prompt" });
   });
 });
 
@@ -860,7 +860,7 @@ describe("mapClaudeCodeNotification — idle_prompt detection", () => {
   it("maps an idle_prompt notification to progress: done instead of a notification message", () => {
     expect(
       mapClaudeCodeNotification({ notification_type: "idle_prompt", message: "Claude is waiting" }),
-    ).toEqual({ kind: "progress", phase: "done" });
+    ).toEqual({ kind: "progress", phase: "done", source: "idle_prompt" });
   });
 
   it("maps a permission_prompt notification to a regular notification (not idle)", () => {

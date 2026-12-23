@@ -52,6 +52,9 @@ export interface ProgressHookMessage {
    * Lets listeners distinguish a real completed turn from an error stop.
    */
   terminatedByError?: boolean;
+  /** Set when this `progress: done` is Claude Code's `idle_prompt` notification
+   * rather than a Stop hook: the fallback turn-end signal. */
+  source?: "idle_prompt";
 }
 
 export interface FileChangeHookMessage {
@@ -747,6 +750,12 @@ function validateProgress(payload: Record<string, unknown>): ParseHookMessageRes
       };
     }
     result.terminatedByError = payload.terminatedByError;
+  }
+  if (payload.source !== undefined) {
+    if (payload.source !== "idle_prompt") {
+      return { ok: false, error: "progress requires 'source' to be 'idle_prompt' when present" };
+    }
+    result.source = payload.source;
   }
   return { ok: true, message: result };
 }

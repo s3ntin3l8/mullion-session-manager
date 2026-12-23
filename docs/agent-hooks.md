@@ -453,6 +453,15 @@ exactly which wire-protocol `kind`s this
 adapter can produce (also surfaced to the frontend via `GET /api/agents`, so
 the UI never offers a status legend entry an agent can't reach).
 
+**`idle_prompt` is the fallback turn end.** A `Notification` with
+`notification_type: "idle_prompt"` maps to `progress: done` marked
+`source: "idle_prompt"`, not to a `notification`. After a normal turn, or one
+whose `Stop` never arrived, it ends the turn like a `Stop` without a final
+message. While the session is on an API error it does not: `StopFailure` already
+ended that turn, so the error stays, no `agentIdle` follows and the event carries
+no `turnCompleted` (a pending automatic continue survives it). A real `Stop`, a
+new turn, tool activity or your own input still clear the error.
+
 `PermissionRequest` is the one **blocking** hook — see "The review gate"
 below for why it replaced the old `PreToolUse`/`Bash` gate, and why that
 means it's safe to register unconditionally rather than behind a flag.

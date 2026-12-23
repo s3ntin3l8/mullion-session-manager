@@ -5,12 +5,13 @@
 // A parent that ended its turn after spawning a child is not woken by anything: only a
 // parent blocked in `sessions.wait` hears the result. This module listens for a child's
 // turn end (`attention` with `signal: "agentIdle"`, which the attention tracker already
-// defers while background tasks run) and its exit (`status_change` with
+// defers while background tasks run), a turn that ended on an API error (`stop_failure`,
+// which raises no `agentIdle`, #4199) and its exit (`status_change` with
 // `reason: "exited"`) and queues ONE `system` message for the live parent in the durable
 // message queue, which types it in once the parent is idle.
 //
 // What it deliberately does not do: wake a parent that already has the result (a
-// `sessions.wait` that returned done/gone, or a kill of the child), wake a parent that is
+// `sessions.wait` that returned done/gone or the turn's API error, or a kill of the child), wake a parent that is
 // gone or whose agent has no prompt framing, or wake anyone when the setting is off. A
 // parent's own turn end is never a trigger: only a session WITH a live parent is acted on,
 // and the message is addressed to that parent alone.
@@ -22,10 +23,18 @@ import type { NotificationEvent } from "../shared/types.js";
 import { getAdapterPromptFraming } from "./hook-adapters/index.js";
 import { sanitizePromptText } from "./hook-adapters/shared.js";
 import type { SessionMessageQueue } from "./session-message-queue.js";
+import {
+  parseStopFailureReset,
+  readSessionRateLimitReset,
+  readStopFailureMessage,
+} from "./rate-limit-reset.js";
+import { turnEndedOnApiError, type SessionStatus } from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
 
 /** Most bytes of the child's own final message that go into the wake. */
 export const CHILD_WAKE_MAX_BYTES = 2 * 1024;
+/** Most characters of an API error's detail (provider text) that go into the wake. */
+const ERROR_DETAIL_MAX_CHARS = 200;
 /** Children folded into one queued wake; a further one starts a second message. */
 const MAX_CHILDREN_PER_WAKE = 8;
 /** How long a wake may wait for a busy parent (the queue's own tick expires it). */
@@ -74,7 +83,11 @@ export function setChildNotifierTimingForTests(
   gatePollMs = timing?.gatePollMs ?? GATE_POLL_MS;
 }
 
-export type ChildOutcome = "finished" | "exited";
+export type ChildOutcome = "finished" | "exited" | "api_error";
+
+/** Whether a read status is a turn ended on an API error (`rate_limited` included). */
+export const isApiErrorStatus = (status: string | undefined): boolean =>
+  status !== undefined && turnEndedOnApiError(status as SessionStatus);
 
 /** The four statuses in which a child is blocked on a human and the parent cannot help. */
 const GATE_STATUS_LABEL: Record<string, string> = {
@@ -90,6 +103,8 @@ export const isGateStatus = (status: string | null | undefined): boolean =>
  * path already uses (`lastAssistantMessage` is cleared when a new turn starts). */
 export interface ChildSnapshot {
   lastAssistantMessage?: string | null;
+  /** The derived status's detail: the error label for an API error. */
+  detail?: string | null;
   /** The derived status now (`awaiting_*` while the child is blocked). */
   status?: string;
 }
@@ -105,6 +120,9 @@ interface WakeItem {
   outcome: ChildOutcome;
   message: string | null;
   truncated: boolean;
+  /** `api_error` only. */
+  errorDetail?: string | null;
+  reset?: Date | null;
 }
 
 interface PendingWake {
@@ -141,6 +159,9 @@ export interface ChildFinishNotifier {
   resultReturned(childId: number, info: { gone: boolean; turnEndedAt: number | null }): void;
   /** The child was killed: whatever is queued about it is moot. */
   childKilled(childId: number): void;
+  /** A `sessions.wait` on `childId` returned its API error: the parent has every
+   * event up to `eventSeq`, the child's event head then. */
+  errorReturned(childId: number, eventSeq: number): void;
   markKilledByParent(childIds: number[]): void;
   /** The queue put `messageId` back in line after a failed delivery: refresh a stale wake now. */
   messageRetried(messageId: string): void;
@@ -173,6 +194,23 @@ export function noteChildResultReturned(
   if (child?.parentSessionId !== info.waiterSessionId) return;
   const turnEndedAt = app.pty.get(String(childId))?.toInfo().lastTurnEndedAt ?? null;
   notifier.resultReturned(childId, { gone: info.gone, turnEndedAt });
+}
+
+/** Called when a wait on `childId` returned `api_error`; same rules as the above. */
+export function noteChildErrorReturned(
+  app: FastifyInstance,
+  childId: number,
+  info: { waiterSessionId: number | null; eventSeq: number },
+): void {
+  const notifier = notifiers.get(app.pty);
+  if (!notifier || info.waiterSessionId === null) return;
+  const child = app.db
+    .select({ parentSessionId: sessions.parentSessionId })
+    .from(sessions)
+    .where(eq(sessions.id, childId))
+    .get();
+  if (child?.parentSessionId !== info.waiterSessionId) return;
+  notifier.errorReturned(childId, info.eventSeq);
 }
 
 /** Called when a wait on `childId` matched a blocked state; same rules as the above. */
@@ -214,6 +252,26 @@ function quoteName(name: string): string {
   return JSON.stringify([...clean].slice(0, 80).join("") || "?");
 }
 
+/** `14:05 UTC`, with the date in front when the reset is not today. */
+function formatResetClock(reset: Date): string {
+  const iso = reset.toISOString();
+  const day = iso.slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  return `${day === today ? "" : `${day} `}${iso.slice(11, 16)} UTC`;
+}
+
+function renderApiErrorWake(item: WakeItem): string {
+  const detail = sanitizePromptText(item.errorDetail ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const label = detail ? ` (${[...detail].slice(0, ERROR_DETAIL_MAX_CHARS).join("")})` : "";
+  const resets = item.reset ? `, resets ${formatResetClock(item.reset)}` : "";
+  return (
+    `Child session ${item.childId} (${quoteName(item.name)}) stopped on an API error` +
+    `${label}${resets}. It is still running; prompt it to continue.`
+  );
+}
+
 /** The child's text cut to `maxBytes` of UTF-8 without splitting a character. */
 export function capChildText(text: string, maxBytes: number): { text: string; truncated: boolean } {
   const buf = Buffer.from(text, "utf8");
@@ -232,6 +290,10 @@ export function capChildText(text: string, maxBytes: number): { text: string; tr
 export function renderChildWake(items: Iterable<WakeItem>): string {
   const blocks: string[] = [];
   for (const item of items) {
+    if (item.outcome === "api_error") {
+      blocks.push(renderApiErrorWake(item));
+      continue;
+    }
     const verb = item.outcome === "exited" ? "exited" : "finished its turn";
     const head = `Child session ${item.childId} (${quoteName(item.name)}) ${verb}.`;
     if (item.message === null) {
@@ -344,6 +406,8 @@ export function startChildFinishNotifier(
 ): ChildFinishNotifier {
   const pending = new Map<number, PendingWake[]>();
   const returned = new Map<number, ReturnedResult>();
+  /** Each child's event head when a wait last returned its API error. */
+  const errorReturnedSeq = new Map<number, number>();
   /** Highest event seq already acted on per child (a reconnect may replay events). */
   const handledSeq = new Map<number, number>();
   /** Children their parent killed (id → expiry): no wake for them, nor for their exit. */
@@ -443,12 +507,15 @@ export function startChildFinishNotifier(
     pending.set(parentId, [...(pending.get(parentId) ?? []), { messageId, items }]);
   };
 
-  /** A queued wake no longer mentions `childId`; a wake left empty is cancelled. */
-  const dropChild = (childId: number): void => {
+  /** A queued wake no longer mentions `childId` (or only loses its `outcome` item);
+   * a wake left empty is cancelled. */
+  const dropChild = (childId: number, outcome?: ChildOutcome): void => {
     for (const [parentId, wakes] of pending) {
       const kept: PendingWake[] = [];
       for (const wake of wakes) {
-        if (wake.items.delete(childId)) wake.dirty = true;
+        if (outcome === undefined || wake.items.get(childId)?.outcome === outcome) {
+          if (wake.items.delete(childId)) wake.dirty = true;
+        }
         // A final wake is done with; a delivering one is kept dirty until it settles.
         reconcile(wake);
         if (isOpen(wake)) kept.push(wake);
@@ -463,6 +530,8 @@ export function startChildFinishNotifier(
     event: NotificationEvent,
     receivedAt: number,
   ): boolean => {
+    // By sequence, not time: a retry can fail at once, and a remote clock differs.
+    if (event.kind === "stop_failure") return event.seq <= (errorReturnedSeq.get(childId) ?? 0);
     const r = returned.get(childId);
     if (!r) return false;
     if (event.kind === "status_change") return r.gone;
@@ -475,6 +544,7 @@ export function startChildFinishNotifier(
   const classify = (event: NotificationEvent): ChildOutcome | null => {
     if (event.kind === "attention" && event.payload.signal === "agentIdle") return "finished";
     if (event.kind === "status_change" && event.payload.reason === "exited") return "exited";
+    if (event.kind === "stop_failure") return "api_error";
     return null;
   };
 
@@ -490,6 +560,25 @@ export function startChildFinishNotifier(
       await new Promise((resolve) => setTimeout(resolve, exitPollMs).unref());
     }
     return false;
+  };
+
+  /** When the quota returns, if the failure (or an earlier one still ahead) said. */
+  const readReset = async (
+    event: NotificationEvent,
+    child: typeof sessions.$inferSelect,
+  ): Promise<Date | null> => {
+    // The event first: its `session_events` row is written a few seconds late.
+    const stated = parseStopFailureReset({
+      message: readStopFailureMessage(event.payload),
+      at: event.ts,
+    });
+    if (stated !== null) return stated.getTime() > Date.now() ? stated : null;
+    try {
+      return (await readSessionRateLimitReset(app, child)).reset;
+    } catch (err) {
+      app.log.debug({ childId: child.id, err }, "child wake: could not read the reset time");
+      return null;
+    }
   };
 
   const handle = async (event: NotificationEvent): Promise<void> => {
@@ -528,11 +617,41 @@ export function startChildFinishNotifier(
     } catch (err) {
       app.log.debug({ childId, err }, "child wake: could not read the child's final message");
     }
-    // Everything above can have changed while the read was in flight.
+    let reset: Date | null = null;
+    // A gate's status carries the gate's detail, so then the event names the error.
+    const errorDetail = isApiErrorStatus(snapshot?.status)
+      ? (snapshot?.detail ?? null)
+      : readStopFailureMessage(event.payload);
+    if (outcome === "api_error" && errorDetail === "rate_limit") {
+      reset = await readReset(event, child);
+    }
+    // Everything above can have changed while the reads were in flight.
     const fresh = lookup(childId);
     if (!fresh || fresh.parentSessionId !== parentId || isKilledByParent(childId)) return;
     if (lookup(parentId)?.status !== "active") return;
     if (alreadyDelivered(childId, event, receivedAt)) return;
+    if (outcome === "api_error") {
+      // Exited or killed meanwhile: the exit wake says so.
+      if (fresh.status !== "active") return;
+      // Cleared meanwhile (input, a new turn): the child has moved on. A local child's
+      // latch says so; a remote one's status does (`suspended`: its host did not answer).
+      const live = app.pty.get(String(childId))?.toInfo();
+      if (live && live.errorState !== "api_error") return;
+      const status = snapshot?.status;
+      if (status !== undefined && status !== "suspended") {
+        if (!isApiErrorStatus(status) && !isGateStatus(status)) return;
+      }
+      addToWake(parentId, {
+        childId,
+        name: fresh.name ?? `session ${childId}`,
+        outcome,
+        message: null,
+        truncated: false,
+        errorDetail,
+        reset,
+      });
+      return;
+    }
     const text = snapshot?.lastAssistantMessage?.trim() ? snapshot.lastAssistantMessage : null;
     const capped = text === null ? null : capChildText(text, CHILD_WAKE_MAX_BYTES);
     addToWake(parentId, {
@@ -747,6 +866,11 @@ export function startChildFinishNotifier(
         gone: info.gone,
       });
       dropChild(childId);
+    },
+    errorReturned(childId, eventSeq) {
+      // Kept apart from `returned`: an error latches no turn end to compare against.
+      remember(errorReturnedSeq, childId, eventSeq);
+      dropChild(childId, "api_error");
     },
     childKilled(childId) {
       // Only a kill the parent made drops its wake; a human's kill is news to the parent.

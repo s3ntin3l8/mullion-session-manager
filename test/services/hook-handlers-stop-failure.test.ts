@@ -10,11 +10,33 @@
 // error that ended the turn must be NAMED there, or the task card reads as
 // if the agent gave up.
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { HOOK_HANDLERS, type SessionHookContext } from "../../src/services/hook-handlers.js";
 import type { HookMessage } from "../../src/services/hook-protocol.js";
 import MullionHookEmitterDefault from "../../src/hooks/opencode-plugin.js";
 import { isRateLimitGraceActive } from "../../src/services/task-rate-limit-grace.js";
+import { deriveSessionStatus } from "../../src/services/session-status.js";
+import {
+  createPtyManagerFixture,
+  destroyPtyManagerFixture,
+  resetPtyManagerMocks,
+  spawnSession,
+} from "../helpers/pty-manager-harness.js";
+
+// Factories load the harness themselves: they are hoisted above this file's imports.
+const { harness } = vi.hoisted(() => ({
+  harness: () => import("../helpers/pty-manager-harness.js"),
+}));
+vi.mock("node-pty", async () => (await harness()).nodePtyMock());
+vi.mock("../../src/services/bundle-sync.js", async () => (await harness()).bundleSyncMock());
+vi.mock("node:child_process", async (importOriginal) =>
+  (await harness()).childProcessMock(await importOriginal()),
+);
+vi.mock("../../src/services/cgroup-inventory.js", async () =>
+  (await harness()).cgroupInventoryMock(),
+);
+
+const { PtyManager } = await import("../../src/services/pty-manager.js");
 
 /**
  * The slice of the session context the stop_failure handler touches. The
@@ -122,6 +144,69 @@ describe("the stop_failure handler — the session's error detail (issue #2505)"
         { graceMinutes: 60, hasCommitsPastBase: false },
       ),
     ).toBe(true);
+  });
+});
+
+// Claude Code's `idle_prompt` follows a StopFailure about a minute later. It
+// goes through a real Session's hook ingest, so status and attention are the
+// ones a route would read.
+describe("an idle_prompt after a stop_failure (issue #4199)", () => {
+  const idlePrompt = { kind: "progress", phase: "done", source: "idle_prompt" } as const;
+
+  let fixture: ReturnType<typeof createPtyManagerFixture>;
+
+  beforeEach(() => {
+    resetPtyManagerMocks();
+    fixture = createPtyManagerFixture(PtyManager);
+  });
+  afterEach(async () => {
+    await destroyPtyManagerFixture(fixture);
+  });
+
+  type Spawned = ReturnType<InstanceType<typeof PtyManager>["getOrCreate"]>;
+
+  async function failedSession() {
+    const session = await spawnSession(fixture.manager);
+    const events: { kind: string; payload: Record<string, unknown> }[] = [];
+    session.onEvent((event) => events.push(event));
+    session.emitHookEvent({ kind: "stop_failure", error: "limit", errorType: "rate_limit" });
+    return { session, events };
+  }
+
+  const status = (session: Spawned) =>
+    deriveSessionStatus({ dbStatus: "active", info: session.toInfo() });
+
+  it("leaves the session on the error: no turn end, no agentIdle", async () => {
+    const { session, events } = await failedSession();
+    const errorAt = session.toInfo().errorAt;
+
+    session.emitHookEvent(idlePrompt);
+    session.tick(Date.now() + 10_000);
+
+    expect(status(session)).toMatchObject({ status: "api_error", detail: "rate_limit" });
+    expect(session.toInfo()).toMatchObject({ errorAt, lastTurnEndedAt: null });
+    expect(events.filter((e) => e.payload.signal === "agentIdle")).toEqual([]);
+    expect(events.some((e) => e.payload.turnCompleted === true)).toBe(false);
+  });
+
+  it("is still cleared by the next turn", async () => {
+    const { session } = await failedSession();
+    session.emitHookEvent(idlePrompt);
+    session.emitHookEvent({ kind: "turn_start" });
+    expect(session.toInfo().errorState).toBe("idle");
+  });
+
+  it("is still cleared by a real Stop", async () => {
+    const { session } = await failedSession();
+    session.emitHookEvent({ kind: "progress", phase: "done" });
+    expect(session.toInfo().errorState).toBe("idle");
+    expect(session.toInfo().lastTurnEndedAt).not.toBeNull();
+  });
+
+  it("still ends the turn of a session that is not in an error state", async () => {
+    const session = await spawnSession(fixture.manager);
+    session.emitHookEvent(idlePrompt);
+    expect(status(session).status).toBe("finished");
   });
 });
 

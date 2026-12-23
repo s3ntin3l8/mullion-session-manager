@@ -305,6 +305,21 @@ describe("rate-limit auto-resume (#3985)", () => {
     expect(200 * 3_600_000).toBeGreaterThan(AUTO_RESUME_MAX_AHEAD_MS);
   });
 
+  it("keeps a pending resume and its streak through the idle_prompt after the failure", () => {
+    ctx = setup(true);
+    const s = ctx.addSession({ autoResumeAttempts: 2 });
+    ctx.fireStopFailure(s.id, {
+      error: "rate_limit",
+      errorType: "rate_limit",
+      errorDetails: "Resets in 1h",
+    });
+
+    ctx.fireHook(s.id, "progress", { phase: "done", source: "idle_prompt" });
+
+    expect(ctx.getQueue().queuedFor(s.id)).toHaveLength(1);
+    expect(ctx.row(s.id).autoResumeAttempts).toBe(2);
+  });
+
   it("cancels on progress, human input, or exit", () => {
     ctx = setup(true);
     const s = ctx.addSession();
