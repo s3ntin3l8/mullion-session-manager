@@ -53,6 +53,9 @@ describe("Settings -> Task Master", () => {
     const maxRow = screen.getByText("Max concurrent claims");
     const maxInput = maxRow.closest(".settings-row")?.querySelector("input[type=number]");
     expect(maxInput).toHaveValue(2);
+    expect(maxRow.closest(".settings-row")).toHaveTextContent(
+      "set its Max task workers in Settings → Hosts",
+    );
 
     const budgetRow = screen.getByText("Per-task budget");
     const budgetInput = budgetRow.closest(".settings-row")?.querySelector("input[type=number]");
