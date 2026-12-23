@@ -18,7 +18,12 @@ import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-route
 const { spawnMock } = vi.hoisted(() => ({ spawnMock: vi.fn() }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
-  return { ...actual, spawn: spawnMock };
+  return {
+    ...actual,
+    // The pty plugin's `systemctl` call at boot is not a launch these tests count.
+    spawn: (file: string, ...rest: unknown[]) =>
+      file === "systemctl" ? { on: () => {} } : spawnMock(file, ...rest),
+  };
 });
 
 function jsonResponse(status: number, body: unknown): Response {

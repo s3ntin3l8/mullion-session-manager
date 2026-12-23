@@ -1,4 +1,5 @@
 import os from "node:os";
+import type { BackgroundPoolLimits } from "./scope/types.js";
 
 /**
  * Returns the number of online, available CPU cores on this host.
@@ -21,8 +22,8 @@ export function getAvailableHostCores(osModule: typeof os = os): number {
 
 /**
  * Computes the cgroup v2 CPUQuota percentage for unattended Task Master sessions.
- * Allocates ~45% of total host capacity so background tasks can never saturate
- * the machine while a user is actively interacting with manual sessions.
+ * Allocates ~45% of total host capacity to ONE session. It does not limit
+ * background sessions together — the shared pool (computeBackgroundPool) does.
  *
  * Examples:
  *  - 14 cores -> 6 cores (600%)
@@ -33,6 +34,34 @@ export function getAvailableHostCores(osModule: typeof os = os): number {
 export function computeTaskMasterCpuQuota(totalCores: number): number {
   const quotaCores = Math.max(2, Math.floor(totalCores * 0.45));
   return quotaCores * 100;
+}
+
+/** Share of the host's cores that all background sessions get together. */
+export const DEFAULT_BACKGROUND_CPU_PERCENT = 70;
+/** Share of the host's memory past which all background sessions are throttled. */
+export const DEFAULT_BACKGROUND_MEMORY_PERCENT = 70;
+
+/**
+ * The limits of the pool that holds every background session of a host.
+ * Memory is computed in bytes from the caller's `os.totalmem()`: systemd
+ * resolves `MemoryHigh=70%` against the physical host's memory, even inside a
+ * container that has far less.
+ */
+export function computeBackgroundPool({
+  totalCores,
+  totalMemoryBytes,
+  cpuPercent = DEFAULT_BACKGROUND_CPU_PERCENT,
+  memoryPercent = DEFAULT_BACKGROUND_MEMORY_PERCENT,
+}: {
+  totalCores: number;
+  totalMemoryBytes: number;
+  cpuPercent?: number;
+  memoryPercent?: number;
+}): BackgroundPoolLimits {
+  return {
+    cpuQuotaPercent: Math.max(1, Math.floor((totalCores * cpuPercent) / 100)) * 100,
+    memoryHighBytes: Math.floor((totalMemoryBytes * memoryPercent) / 100),
+  };
 }
 
 /**

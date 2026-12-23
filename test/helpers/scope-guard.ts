@@ -51,7 +51,33 @@ export function installSystemdRunShim(rootDir: string): ScopeGuard {
     "",
   ].join("\n");
   fs.writeFileSync(shim, script, { mode: 0o755 });
+  installSystemctlShim(binDir);
   return { binDir, logPath };
+}
+
+/**
+ * A `systemctl` shim that refuses `set-property` and passes everything else on.
+ * Every app boot applies the background pool limits, so an unmocked suite would
+ * otherwise change the user's real systemd. Not recorded as a failure: booting
+ * without a mock is normal, and the app treats a refusal as "no pool". Skipped
+ * where there is no `systemctl`, so those hosts keep their ENOENT.
+ */
+function installSystemctlShim(binDir: string): void {
+  const inherited = process.env.PATH ?? "";
+  const real = inherited
+    .split(path.delimiter)
+    .map((dir) => path.join(dir, "systemctl"))
+    .find((candidate) => candidate !== path.join(binDir, "systemctl") && fs.existsSync(candidate));
+  if (!real) return;
+  const script = [
+    "#!/bin/sh",
+    'for arg in "$@"; do',
+    `  [ "$arg" = set-property ] && exit ${SHIM_EXIT_CODE}`,
+    "done",
+    `exec '${real}' "$@"`,
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(binDir, "systemctl"), script, { mode: 0o755 });
 }
 
 /** The launches the shim blocked, one argv line each; empty when none. */

@@ -635,3 +635,43 @@ describe("isUsableCwd", () => {
     expect(isUsableCwd(file)).toBe(false);
   });
 });
+
+describe("SystemdScopeBackend — the background pool", () => {
+  const limits = { cpuQuotaPercent: 1900, memoryHighBytes: 1024 };
+
+  it("adds the slice only to a background launch", async () => {
+    const pool = backend();
+    await pool.start(spec({ pool: "background" }));
+    await pool.start(spec({ id: "2" }));
+
+    expect(systemdRunCalls[0]).toContain(`--slice=app-mullionbg${INSTANCE_ID}.slice`);
+    expect(systemdRunCalls[1].join(" ")).not.toContain("--slice");
+  });
+
+  it("rejects, and launches without the slice, when set-property fails", async () => {
+    const pool = backend();
+    vi.mocked(spawnChildProcess).mockImplementationOnce((() => {
+      const child = createMockChild();
+      setImmediate(() => child.emit("exit", 1));
+      return child;
+    }) as never);
+    const applied = pool.applyBackgroundPool(limits);
+    const launched = pool.start(spec({ pool: "background" }));
+
+    await expect(applied).rejects.toThrow("failed (exit code 1)");
+    await launched;
+    expect(systemdRunCalls[0].join(" ")).not.toContain("--slice");
+  });
+
+  it("names a spawn failure instead of a null exit code", async () => {
+    vi.mocked(spawnChildProcess).mockImplementationOnce((() => {
+      const child = createMockChild();
+      setImmediate(() => child.emit("error", new Error("spawn systemctl ENOENT")));
+      return child;
+    }) as never);
+
+    await expect(backend().applyBackgroundPool(limits)).rejects.toThrow(
+      "could not spawn systemctl",
+    );
+  });
+});

@@ -38,8 +38,9 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
-    spawn: vi.fn(() => {
-      probeCount++;
+    spawn: vi.fn((file: string) => {
+      // Not the pty plugin's `systemctl` call at boot, which is no probe.
+      if (file !== "systemctl") probeCount++;
       const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter };
       child.stdout = new EventEmitter();
       // The probe resolves on close, after stdout has drained.

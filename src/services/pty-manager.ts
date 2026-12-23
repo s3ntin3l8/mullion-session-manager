@@ -23,7 +23,7 @@ import { deriveInstanceId, type SessionLiveness } from "./session-process.js";
 // transient scope. See src/services/scope/types.ts for the seam's contract.
 import { getScopeBackend } from "./scope/index.js";
 import { sessionSocketPath } from "./scope/dtach.js";
-import type { ScopeBackend } from "./scope/types.js";
+import type { BackgroundPoolLimits, ScopeBackend } from "./scope/types.js";
 import {
   cleanupSessionFiles,
   sweepOrphanedSessionTmpDirs,
@@ -1826,6 +1826,11 @@ export class PtyManager {
 
   async sampleSessionMemory(ids: string[]): Promise<Map<string, number>> {
     return (await this.scope.sampleMemory?.(ids)) ?? new Map();
+  }
+
+  /** Set the limits all background sessions on this host share. */
+  async applyBackgroundPool(limits: BackgroundPoolLimits): Promise<void> {
+    await this.scope.applyBackgroundPool?.(limits);
   }
 
   /**

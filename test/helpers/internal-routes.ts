@@ -167,6 +167,11 @@ export function createInternalChildProcessHarness() {
           return ee as unknown as ChildProcess.ChildProcess;
         }
 
+        if (file === "systemctl" && args[1] === "set-property") {
+          setImmediate(() => ee.emit("exit", 0));
+          return ee as unknown as ChildProcess.ChildProcess;
+        }
+
         // The batched agent path probe waits for the login shell's 'close' event.
         ee.stdout = new EventEmitter();
         setImmediate(() => ee.emit("close", 0));

@@ -42,6 +42,14 @@ export interface ScopeConstraints {
   memoryHigh?: string;
 }
 
+/** The limits shared by every scope launched with `pool: "background"`. */
+export interface BackgroundPoolLimits {
+  /** CPU quota as a percentage of ONE core. */
+  cpuQuotaPercent: number;
+  /** Soft memory throttle limit in bytes. */
+  memoryHighBytes: number;
+}
+
 /**
  * How a supervised program ended, as reported to `ScopeLaunchSpec.onExit`.
  * `error` is set when the supervisor could not be run or signalled at all
@@ -96,6 +104,11 @@ export interface ScopeLaunchSpec {
   label: string;
   /** Optional resource constraints; backends that cannot honor them ignore them. */
   constraints?: ScopeConstraints;
+  /**
+   * The shared pool this scope belongs to, on top of its own constraints.
+   * Backends without pools ignore it.
+   */
+  pool?: "background";
   /**
    * Issue #1854 — for a program that stays in the FOREGROUND of its supervisor
    * (an Android emulator under `systemd-run --scope`, or a bare detached
@@ -177,6 +190,12 @@ export interface ScopeBackend {
    * legitimate "not supported / nothing there" answer, never an error.
    */
   listProcesses(id: string): Promise<CgroupProcess[]>;
+
+  /**
+   * Set the limits of the shared background pool. Rejects when they could not
+   * be applied. Omitted by backends that have no pools.
+   */
+  applyBackgroundPool?(limits: BackgroundPoolLimits): Promise<void>;
 
   /** Memory bytes for owned scopes among the requested ids, omitting unavailable readings. */
   sampleMemory?(ids: string[]): Promise<Map<string, number>>;

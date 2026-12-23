@@ -42,7 +42,7 @@ import {
 // Issue #1715 — the scope seam (src/services/scope/) owns scope NAMING now;
 // this module composes the PROGRAM to run and the constraints to apply to it,
 // and the backend decides how to supervise it. See LaunchPlan below.
-import type { ScopeConstraints } from "./scope/types.js";
+import type { ScopeConstraints, ScopeLaunchSpec } from "./scope/types.js";
 import {
   getAvailableHostCores,
   computeTaskMasterCpuQuota,
@@ -318,6 +318,8 @@ export interface LaunchPlan {
    * would reject.
    */
   constraints?: ScopeConstraints;
+  /** Set for a background session; see ScopeLaunchSpec.pool. */
+  pool?: ScopeLaunchSpec["pool"];
   /** Whether a hook adapter actually matched AND applied successfully — see
    * hook-adapters/index.ts's AppliedHooks.matched for the exact semantics.
    * Mirrors what bootstrapMaster used to assign directly to
@@ -703,6 +705,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     env: sessionEnv,
     argv: ["dtach", "-n", session.socketPath, ...masterArgv],
     constraints,
+    ...(isBackground ? { pool: "background" as const } : {}),
     hooksActive: matched,
     hookEmits: emits,
   };
