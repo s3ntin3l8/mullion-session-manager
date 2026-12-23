@@ -2120,8 +2120,22 @@ version**, never to "whatever is newest on GitHub" — the goal is keeping the
 fleet in sync with the primary's release, not each host chasing its own
 latest. If the primary's own release has no downloadable tarball yet (a dev
 build with no matching tag, or a release whose `build-tarball` CI job hasn't
-finished), the Update button is disabled with that reason shown instead of
-attempting an update to nothing.
+finished), the row shows no Update button, only why, so nothing is attempted.
+
+A behind agent that cannot be updated shows a short reason in its row; opening
+it (tap, click or keyboard) shows the full text. `GET /api/hosts/:id/update`
+reports it as `unavailableCode` and `unavailableReason`:
+
+| `unavailableCode`     | The row shows                  | Meaning                                                     |
+| --------------------- | ------------------------------ | ----------------------------------------------------------- |
+| `agent-too-old`       | update by hand once            | The agent's build predates auto-update.                     |
+| `no-asset`            | release still building         | The release has no tarball, or no checksum for it, yet.     |
+| `github-rate-limited` | GitHub limit, retry at HH:MM   | GitHub rate limit; `unavailableRetryAt` (epoch ms) ends it. |
+| `lookup-failed`       | GitHub lookup failed, retrying | The release lookup failed for any other reason.             |
+
+The time is in the viewer's local time zone. A rate limit with no known end
+reads "GitHub limit, retrying soon". The row changes to the Update button by
+itself once a later poll returns `updatable: true`.
 
 The request path is the same authenticated outbound channel every other
 primary→agent call in this doc already uses:

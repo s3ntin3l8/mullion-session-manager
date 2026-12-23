@@ -1131,3 +1131,80 @@ describe("HostsSection", () => {
     });
   });
 });
+
+// Issue #4252 — the row says why a behind agent cannot be updated.
+describe("HostsSection — why an agent update is unavailable", () => {
+  const behind = (extra: Partial<HostUpdateStatus>): HostUpdateStatus => ({
+    hostVersion: "0.3.0",
+    primaryVersion: "0.4.0",
+    upToDate: false,
+    updatable: false,
+    unavailableReason: "The long explanation.",
+    assetUrl: null,
+    checksumUrl: null,
+    status: { phase: "idle" },
+    ...extra,
+  });
+  const retryAt = new Date(2026, 9, 1, 14, 5).getTime();
+
+  beforeEach(() => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true })],
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const renderWith = async (status: HostUpdateStatus) => {
+    vi.useFakeTimers();
+    const poll = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status);
+    render(<HostsSection />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+    });
+    return poll;
+  };
+
+  it.each<[Partial<HostUpdateStatus>, string]>([
+    [{ unavailableCode: "agent-too-old" }, "update by hand once"],
+    [{ unavailableCode: "no-asset" }, "release still building"],
+    [
+      { unavailableCode: "github-rate-limited", unavailableRetryAt: retryAt },
+      "GitHub limit, retry at 14:05",
+    ],
+    [
+      { unavailableCode: "github-rate-limited", unavailableRetryAt: null },
+      "GitHub limit, retrying soon",
+    ],
+    [{ unavailableCode: "lookup-failed" }, "GitHub lookup failed, retrying"],
+    // An older backend sends neither field.
+    [{}, "update unavailable"],
+  ])("shows %o as %s, with the full reason one tap away", async (extra, text) => {
+    await renderWith(behind(extra));
+
+    const summary = screen.getByText(text);
+    expect(summary.tagName).toBe("SUMMARY");
+    expect(screen.getByText("The long explanation.")).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByText("The long explanation.")).toBeVisible();
+  });
+
+  it("changes to the Update button once a later poll returns updatable", async () => {
+    const poll = await renderWith(behind({ unavailableCode: "no-asset" }));
+    expect(screen.getByText("release still building")).toBeInTheDocument();
+
+    poll.mockResolvedValue(
+      behind({ updatable: true, unavailableReason: null, unavailableCode: null }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+    });
+
+    expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
+    expect(screen.queryByText("release still building")).toBeNull();
+  });
+});

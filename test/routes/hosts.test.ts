@@ -12,6 +12,7 @@ import {
 } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
+import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
 import { seedHost, seedHostResponse } from "../helpers/hosts.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 import {
@@ -745,6 +746,8 @@ describe("hosts route (issue #26)", () => {
         upToDate: true,
         updatable: false,
         unavailableReason: null,
+        unavailableCode: null,
+        unavailableRetryAt: null,
         assetUrl: null,
         checksumUrl: null,
         status: { phase: "idle" },
@@ -787,7 +790,74 @@ describe("hosts route (issue #26)", () => {
       const body = res.json();
       expect(body.updatable).toBe(false);
       expect(body.unavailableReason).toEqual(expect.any(String));
+      expect(body.unavailableCode).toBe("no-asset");
+      expect(body.unavailableRetryAt).toBeNull();
       expect(body.assetUrl).toBeNull();
+    });
+
+    const statusOfBehindAgent = async (name: string) => {
+      const { app, id } = await hostWithAgent(name, {
+        "/internal/config": agentConfig("0.0.1"),
+        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
+      });
+      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+
+    it("reports no-asset when the tarball exists but its checksum does not", async () => {
+      githubResponses.push(
+        jsonResponse(200, {
+          tag_name: `v${appVersion}`,
+          html_url: "https://x",
+          assets: [{ name: "a.tgz", browser_download_url: "https://github.com/x/y/a.tgz" }],
+        }),
+      );
+      expect(await statusOfBehindAgent("no-checksum-agent")).toMatchObject({
+        updatable: false,
+        unavailableCode: "no-asset",
+        unavailableReason: expect.any(String),
+        unavailableRetryAt: null,
+      });
+    });
+
+    it("reports github-rate-limited with the time the limit ends, stable across the failure cache", async () => {
+      resetGitHubRateLimitForTests();
+      try {
+        githubResponses.push(
+          new Response("{}", { status: 429, headers: { "retry-after": "600" } }),
+        );
+        const before = Date.now();
+        const { app, id } = await hostWithAgent("rate-limited-agent", {
+          "/internal/config": agentConfig("0.0.1"),
+          "/internal/updates/status": { status: 200, body: { phase: "idle" } },
+        });
+        const url = `/api/hosts/${id}/update`;
+        const first = (await app.inject({ method: "GET", url })).json();
+        const second = (await app.inject({ method: "GET", url })).json();
+
+        expect(first).toMatchObject({
+          updatable: false,
+          unavailableCode: "github-rate-limited",
+          unavailableReason: expect.any(String),
+        });
+        expect(first.unavailableRetryAt).toBeGreaterThanOrEqual(before + 600_000);
+        expect(first.unavailableRetryAt).toBeLessThanOrEqual(Date.now() + 600_000);
+        expect(second.unavailableRetryAt).toBe(first.unavailableRetryAt);
+        expect(githubCallCount).toBe(1);
+      } finally {
+        resetGitHubRateLimitForTests();
+      }
+    });
+
+    it("reports lookup-failed, with no retry time, for any other GitHub failure", async () => {
+      githubResponses.push(jsonResponse(500, {}));
+      expect(await statusOfBehindAgent("lookup-failed-agent")).toMatchObject({
+        updatable: false,
+        unavailableCode: "lookup-failed",
+        unavailableReason: expect.any(String),
+        unavailableRetryAt: null,
+      });
     });
 
     // The #647 "old agent build" signal — a 404 specifically from
@@ -802,7 +872,12 @@ describe("hosts route (issue #26)", () => {
       const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ hostVersion: "0.0.1", updatable: false });
+      expect(res.json()).toMatchObject({
+        hostVersion: "0.0.1",
+        updatable: false,
+        unavailableCode: "agent-too-old",
+        unavailableRetryAt: null,
+      });
       expect(githubCallCount).toBe(0);
     });
 

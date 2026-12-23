@@ -5,7 +5,7 @@
 // for a newer release (unlike github.ts's per-project integration, which
 // authenticates as the connected user to read private repos too).
 
-import { githubApiFetch } from "./github-fetch.js";
+import { classifyRateLimit, githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
 import type { UpdateCheckResult } from "../shared/types.js";
 export type { UpdateCheckResult } from "../shared/types.js";
 
@@ -20,6 +20,8 @@ export class UpdateCheckError extends Error {
   constructor(
     message: string,
     public readonly statusCode: number,
+    // Set only when the failure is a GitHub rate limit: when it ends (epoch ms).
+    public readonly retryAt?: number,
   ) {
     super(message);
     this.name = "UpdateCheckError";
@@ -287,7 +289,11 @@ export async function resolveReleaseByTag(
   try {
     res = await githubApiFetch(`/repos/${repoSlug}/releases/tags/v${version}`);
   } catch (err) {
-    const error = new UpdateCheckError(err instanceof Error ? err.message : String(err), 0);
+    const error = new UpdateCheckError(
+      err instanceof Error ? err.message : String(err),
+      0,
+      err instanceof GitHubRateLimitError ? Date.now() + err.retryAfterMs : undefined,
+    );
     releaseByTagFailureCache.set(cacheKey, { ts: Date.now(), error });
     throw error;
   }
@@ -297,9 +303,11 @@ export async function resolveReleaseByTag(
     return null;
   }
   if (!res.ok) {
+    const rateLimit = classifyRateLimit(res);
     const error = new UpdateCheckError(
       `GitHub release lookup failed for ${repoSlug}@v${version} (HTTP ${res.status})`,
       res.status,
+      rateLimit ? Date.now() + rateLimit.retryAfterMs : undefined,
     );
     releaseByTagFailureCache.set(cacheKey, { ts: Date.now(), error });
     throw error;

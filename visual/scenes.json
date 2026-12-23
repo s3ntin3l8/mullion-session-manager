@@ -1488,6 +1488,27 @@
       "settle": 500
     },
     {
+      "name": "settings-hosts-update-unavailable",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Hosts\")"
+        },
+        {
+          "waitFor": "text=\"Registered hosts\""
+        },
+        {
+          "waitFor": "text=/GitHub limit, retry at/"
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-mcp-servers",
       "path": "/",
       "tags": ["check", "audit"],
