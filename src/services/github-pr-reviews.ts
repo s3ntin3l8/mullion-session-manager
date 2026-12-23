@@ -23,6 +23,7 @@ import {
 } from "./github.js";
 import { classifyRateLimit, githubApiBase, isGitHubRateLimited } from "./github-fetch.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
+import { githubFetch } from "./github-connection.js";
 import { cachedBehindBy, peekBehindBy } from "./github-compare.js";
 import type { PrMergeable, PrReviewDecision } from "./github-pr-phase.js";
 import {
@@ -180,7 +181,7 @@ export async function graphql<T>(
   const sent = { method: "POST", path: "/graphql", authorization: `Bearer ${token}` };
   let res: Response;
   try {
-    res = await fetch(`${githubApiBase()}/graphql`, {
+    res = await githubFetch(`${githubApiBase()}/graphql`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,

@@ -744,6 +744,24 @@ performs its own HMAC verification and does not require app-level auth.
   auto-generated, the secret is stored in the DB — to regenerate, disable
   and re-enable webhooks from the Settings UI.
 
+## Connection recovery
+
+GitHub API calls use their own HTTP/1.1 connection pool
+(`src/services/github-connection.ts`). If its connections break, retries reuse
+them and keep failing, so Mullion replaces the pool itself; no restart is
+needed.
+
+- A failure is a timeout or network error. Any HTTP response, including 403,
+  429 and 5xx, counts as reaching GitHub.
+- After 5 consecutive failures the pool is replaced. While failures continue it
+  is replaced at most once every 60 seconds.
+- Replacing the pool aborts requests still in flight on it. Reads are retried
+  as usual; writes (`POST`, `PATCH`, `PUT`) are not, as with any timeout.
+- The server log has one `warn` per replacement and one `info` when GitHub
+  answers again.
+
+The device-flow login calls to github.com do not use this pool.
+
 ## Finding what used the request budget (#4253)
 
 Mullion counts every GitHub API request it sends, per attempt (retries

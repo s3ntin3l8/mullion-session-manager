@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
+import { unsettledHandoffSessionIds } from "./session-handoff-recovery.js";
 import { readHostBootId } from "./host-boot-id.js";
 import { readStoredRestoreInfo } from "./session-state-persistence.js";
 import { noteHostReachable } from "./host-warn-throttle.js";
@@ -87,10 +88,13 @@ export async function reconcileExitedSessions(app: FastifyInstance): Promise<voi
     // is not a type: normalised here, so the grouping below always has a
     // real host. Same rule as resolveSessionHostId's own fallback.
     .map((row) => ({ ...row, hostId: row.hostId ?? LOCAL_HOST_ID }));
-  if (active.length === 0) return;
+  // Issue #4152 — an unconfirmed handoff launch is settled by its own record.
+  const unsettled = unsettledHandoffSessionIds(app);
+  const checked = active.filter((row) => !unsettled.has(row.session.id));
+  if (checked.length === 0) return;
 
-  const byHost = new Map<string, typeof active>();
-  for (const row of active) {
+  const byHost = new Map<string, typeof checked>();
+  for (const row of checked) {
     const group = byHost.get(row.hostId) ?? [];
     group.push(row);
     byHost.set(row.hostId, group);

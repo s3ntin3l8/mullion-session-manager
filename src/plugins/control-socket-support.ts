@@ -11,6 +11,7 @@ import { crossProjectAllowed, messageAllowed } from "../services/cross-project.j
 import { humanTypedRecently } from "../services/human-typing.js";
 import {
   cancelAutoResumeIfStale,
+  readAutoResumeState,
   noteAutoResumeDelivered,
 } from "../services/rate-limit-auto-resume.js";
 import {
@@ -50,6 +51,7 @@ import {
   injectAndShape,
   MAX_WAITS_PER_CONNECTION,
 } from "./control-socket-core.js";
+import { rateLimitDetail, readRateLimitResetAt } from "../services/rate-limit-reset.js";
 
 type ProjectRow = typeof projects.$inferSelect;
 
@@ -401,6 +403,15 @@ export async function runWait(
       "timedOut" in rest && rest.timedOut === false
         ? finalMessageFields(rest.severity, lastAssistantMessage)
         : {};
+    // #4198 — when the quota returns, and whether Mullion will continue the child itself.
+    const rateLimit: Record<string, unknown> = {};
+    if (rest.status === "rate_limited") {
+      const resetAt = readRateLimitResetAt(app, Number(id));
+      const autoResume = readAutoResumeState(app, messageState(app).queue, Number(id));
+      rateLimit.detail = rateLimitDetail(rest.detail, resetAt);
+      rateLimit.rateLimitResetAt = resetAt;
+      if (autoResume !== undefined) rateLimit.autoResume = autoResume;
+    }
     // #3971 — the parent now has this child's result: no wake about it.
     if ("timedOut" in rest && rest.timedOut === false) {
       if (rest.severity === "done" || rest.severity === "gone") {
@@ -423,6 +434,7 @@ export async function runWait(
       result: {
         ...rest,
         ...finalMessage,
+        ...rateLimit,
         eventSeq: resultSeq(),
         ...(guardDisabled ? { guardDisabled: true } : {}),
       },

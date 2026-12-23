@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   deriveSessionStatus,
   type DeriveSessionStatusInput,
+  defaultDeriveStatusInfo,
+  turnEndedOnApiError,
 } from "../../src/services/session-status.js";
 import type { BackgroundTask } from "../../src/services/hook-protocol.js";
 
@@ -257,11 +259,11 @@ describe("deriveSessionStatus", () => {
 
     it("api_error outranks tool_failure", () => {
       expect(
-        derive({ errorState: "api_error", errorDetail: "rate_limit" }, "active"),
+        derive({ errorState: "api_error", errorDetail: "overloaded" }, "active"),
       ).toMatchObject({
         status: "api_error",
         severity: "failed",
-        detail: "rate_limit",
+        detail: "overloaded",
       });
     });
 
@@ -540,5 +542,41 @@ describe("deriveSessionStatus", () => {
         expect(result.detail).toBe(detailByStatus[_status]);
       }
     });
+  });
+});
+
+describe("deriveSessionStatus — rate_limited (#4198)", () => {
+  const derive = (patch: Record<string, unknown>) =>
+    deriveSessionStatus({
+      dbStatus: "active",
+      info: { ...defaultDeriveStatusInfo(null), errorState: "api_error", ...patch },
+    });
+
+  it("reports a usage limit as rate_limited / waiting, not a failure", () => {
+    expect(derive({ errorDetail: "rate_limit" })).toMatchObject({
+      status: "rate_limited",
+      severity: "waiting",
+      detail: "rate_limit",
+      attentionRequired: true,
+    });
+  });
+
+  it("keeps every other API error as api_error / failed", () => {
+    expect(derive({ errorDetail: "overloaded" })).toMatchObject({
+      status: "api_error",
+      severity: "failed",
+    });
+  });
+
+  it("is still outranked by a pending permission request", () => {
+    expect(derive({ errorDetail: "rate_limit", permissionState: "pending" }).status).toBe(
+      "awaiting_permission",
+    );
+  });
+
+  it("counts as a turn that ended on an API error", () => {
+    expect(turnEndedOnApiError("rate_limited")).toBe(true);
+    expect(turnEndedOnApiError("api_error")).toBe(true);
+    expect(turnEndedOnApiError("finished")).toBe(false);
   });
 });

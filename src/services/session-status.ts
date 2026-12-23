@@ -54,6 +54,7 @@ const SEVERITY_BY_STATUS: Record<SessionStatus, SessionSeverity> = {
   awaiting_promote: "blocked",
   awaiting_question: "blocked",
   awaiting_elicitation: "blocked",
+  rate_limited: "waiting",
   api_error: "failed",
   tool_failure: "failed",
   finished: "done",
@@ -239,6 +240,11 @@ export function defaultDeriveStatusInfo(
   };
 }
 
+/** Whether the session's turn ended on an API error, a usage limit included. */
+export function turnEndedOnApiError(status: SessionStatus): boolean {
+  return status === "api_error" || status === "rate_limited";
+}
+
 /**
  * The single derivation point for a session's rich status. Precedence is the
  * `SessionStatus` union's own declaration order above (top-first) — every
@@ -330,7 +336,12 @@ export function deriveSessionStatus({
   if (info.elicitationState === "pending") {
     return make("awaiting_elicitation", info.elicitationServer);
   }
-  if (info.errorState === "api_error") return make("api_error", info.errorDetail);
+  // #4198 — a usage limit is not a failure: the session is alive and resumes after
+  // the reset. The latch itself stays `api_error` + `rate_limit` (the task-* services
+  // match it); only the derived status differs.
+  if (info.errorState === "api_error") {
+    return make(info.errorDetail === "rate_limit" ? "rate_limited" : "api_error", info.errorDetail);
+  }
   // `tool_failure` only becomes the session's status once the agent has
   // stalled (`activity !== "working"`) — a failed tool call the agent is
   // still actively recovering from (retrying, trying another approach,

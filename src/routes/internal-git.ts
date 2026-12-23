@@ -392,7 +392,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // Source Control — same reasoning as /internal/git-status: git-refs.ts's
   // `for-each-ref`/`worktree list` shell-outs have to run on *this* agent's
   // own filesystem.
-  app.get<{ Querystring: { cwd?: string; detail?: string } }>(
+  app.get<{ Querystring: { cwd?: string; detail?: string; fromSubdirectory?: string } }>(
     "/internal/git-branches",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
@@ -400,6 +400,12 @@ export function registerGitRoutes(app: FastifyInstance): void {
       if (!cwd) return reply.badRequest("cwd query param is required");
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
+      // Handoff recovery needs only the worktrees, from a directory that may
+      // sit below a repository root this agent's roots do not cover.
+      if (request.query.fromSubdirectory === "1") {
+        const found = await listWorktrees(resolvedCwd, { fromSubdirectory: true });
+        return found && { branches: [], worktrees: found, remoteBranches: [] };
+      }
       const [branches, worktrees, remoteBranches, defaultBranch] = await Promise.all([
         listBranches(resolvedCwd, { detail: detail === "1" }),
         listWorktrees(resolvedCwd),

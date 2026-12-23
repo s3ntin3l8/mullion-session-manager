@@ -5,6 +5,7 @@ import {
   publishVerifiedRemoteEvent,
   startEventWriter,
   startEventRetentionSweep,
+  type EventWriter,
 } from "../services/event-store.js";
 import { startRemoteEventSubscriber } from "../services/remote-event-subscriber.js";
 
@@ -54,9 +55,11 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   const remoteEventBus =
     app.config.MULLION_ROLE === "primary" ? new RemoteEventBus(() => reconcileRemote()) : null;
   app.decorate("remoteEventBus", remoteEventBus);
+  let writer: EventWriter | null = null;
+  app.decorate("flushSessionEvents", () => writer?.flush());
   if (app.config.MULLION_ROLE !== "primary") return;
 
-  const writer = startEventWriter(app);
+  writer = startEventWriter(app);
   // Declared before startEventRetentionSweep (below), not after — its
   // onTick closure captures this by reference, and while a closure over a
   // not-yet-initialized `const` happened to be safe here (no sweep can
@@ -65,7 +68,7 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // reasoning a reader would have to re-derive. Declaring in dependency
   // order removes the TDZ entirely (Hermes review, PR #564).
   const remoteSubscriber = startRemoteEventSubscriber(app, (event, sourceHostId) => {
-    writer.pushEvent(event, sourceHostId);
+    writer?.pushEvent(event, sourceHostId);
     publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
   });
   reconcileRemote = () => remoteSubscriber.reconcile();
@@ -120,12 +123,14 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   app.addHook("onClose", () => {
     remoteSubscriber.stop();
     retention.stop();
-    writer.stop();
+    writer?.stop();
   });
 });
 
 declare module "fastify" {
   interface FastifyInstance {
+    /** Writes buffered session events now; a no-op on the agent role. */
+    flushSessionEvents: () => void;
     reconfigureEventRetention: () => void;
     reconfigureRemoteEventSubscriptions: (opts?: { forceReconnect?: string[] }) => void;
     /** Live events remote hosts report, for session-scope event streams (#2125). */

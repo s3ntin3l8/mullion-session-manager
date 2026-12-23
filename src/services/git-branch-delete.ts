@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
 import { runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees } from "./git-refs.js";
+import { isGitRepo } from "./git-status.js";
 import type { DeleteBranchResult } from "../shared/types.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js";
@@ -41,6 +40,27 @@ function runGit(cwd: string, args: string[]): Promise<GitResult> {
  * classification bug, not a destructive-deletion one. */
 const isValidBranchName = isPlainBranchName;
 
+/** False only when git finds no repository at or above `cwd`, or `cwd` is
+ * gone. Any other failure reads as true: `not-a-repo` tells handoff recovery
+ * the branch went with its repository. */
+async function isInRepository(cwd: string): Promise<boolean> {
+  const probe = await runGit(cwd, ["rev-parse", "--git-dir"]);
+  return probe.code === 0 || !/not a git repository|cannot change to/i.test(probe.stderr);
+}
+
+/** Hermes review on PR #505 — an unexpected refusal (a non-English git
+ * locale, a permissions error, a lock file held by another process) used to
+ * discard `stderr` entirely, surfacing as a bare, undiagnosable "The operation
+ * failed." Include a truncated form so it's actionable. */
+function deleteFailed(stderr: string): DeleteBranchResult {
+  const trimmed = stderr.trim();
+  return {
+    deleted: false,
+    reason: "delete-failed",
+    detail: trimmed.length > 0 ? trimmed.slice(0, 300) : undefined,
+  };
+}
+
 /**
  * Deletes a local branch (`git branch -d`, or `-D` under `force`). Pre-checks
  * with a **single-ref** `git for-each-ref refs/heads/<name>` plus
@@ -60,19 +80,14 @@ const isValidBranchName = isPlainBranchName;
 export async function deleteBranch(
   cwd: string,
   name: string,
-  opts?: { force?: boolean },
+  opts?: { force?: boolean; fromSubdirectory?: boolean },
 ): Promise<DeleteBranchResult> {
-  // CodeQL flagged this guard's `existsSync` call (alert #173, GitHub
-  // Advanced Security review on PR #505) — the same "real mitigation, not
-  // a recognized sanitizer shape" situation git-status.ts's `isGitRepo` and
-  // git-worktree.ts's own `isSafeAbsolutePath`-gated calls already document
-  // for this identical query. Dismissed in GHAS as alert #173 rather than
-  // reshaping already-verified-safe code to chase a query that doesn't
-  // model this guard as a sanitizer. (See dock-config.ts's isSymlinkPath for
-  // why a `codeql[...]` line comment here wouldn't have dismissed this on
-  // its own — this repo's codeql.yml has no step that turns a SARIF
-  // suppression into an actual Security-tab dismissal.)
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) {
+  // The root check goes through isGitRepo rather than a second `existsSync`
+  // on a caller-supplied path here (CodeQL js/path-injection).
+  const inRepo = opts?.fromSubdirectory
+    ? isSafeAbsolutePath(cwd) && (await isInRepository(cwd))
+    : isGitRepo(cwd);
+  if (!inRepo) {
     return { deleted: false, reason: "not-a-repo" };
   }
   if (!isValidBranchName(name)) {
@@ -84,7 +99,12 @@ export async function deleteBranch(
     "--format=%(HEAD)%09%(refname:short)",
     `refs/heads/${name}`,
   ]);
-  const refLine = refCheck.code === 0 ? refCheck.stdout.trim() : "";
+  // A probe that failed proves nothing about the branch, and handoff recovery
+  // reads `no-such-branch` as proof that it is gone.
+  if (refCheck.code !== 0) {
+    return deleteFailed(refCheck.stderr);
+  }
+  const refLine = refCheck.stdout.trim();
   if (refLine.length === 0) {
     return { deleted: false, reason: "no-such-branch" };
   }
@@ -93,7 +113,7 @@ export async function deleteBranch(
     return { deleted: false, reason: "current-branch" };
   }
 
-  const worktrees = await listWorktrees(cwd);
+  const worktrees = await listWorktrees(cwd, opts);
   const checkedOutIn = worktrees?.find((w) => w.branch === name);
   if (checkedOutIn) {
     return { deleted: false, reason: "checked-out", detail: checkedOutIn.path };
@@ -106,14 +126,5 @@ export async function deleteBranch(
   if (/not fully merged/i.test(deleteResult.stderr)) {
     return { deleted: false, reason: "unmerged" };
   }
-  // Hermes review on PR #505 — an unexpected refusal (a non-English git
-  // locale, a permissions error, a lock file held by another process) used
-  // to discard `stderr` entirely, surfacing as a bare, undiagnosable "The
-  // operation failed." Include a truncated form so it's actionable.
-  const trimmedStderr = deleteResult.stderr.trim();
-  return {
-    deleted: false,
-    reason: "delete-failed",
-    detail: trimmedStderr.length > 0 ? trimmedStderr.slice(0, 300) : undefined,
-  };
+  return deleteFailed(deleteResult.stderr);
 }

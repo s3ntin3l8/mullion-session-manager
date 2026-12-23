@@ -42,6 +42,7 @@ import {
   githubRetryDelayMs,
   sleepMs,
 } from "./github-fetch.js";
+import { githubFetch } from "./github-connection.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -102,23 +103,11 @@ export async function githubRequest<T>(
   const sent = { method, path, authorization: headers.Authorization };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      // CodeQL's js/file-access-to-http fires on the fetch below: `owner`/
-      // `repo` trace back to a project's `.git/config` (file data) and reach an
-      // outbound request. That is the intended, expected shape of a GitHub
-      // integration — the same shape github.ts's own request functions guard
-      // against — and it is dismissed as won't-fix on this request: the
-      // sanitizer runs right here (validateGitHubRepoRef, above), the owner/repo
-      // are encodeURIComponent'd into the path, and the API base is operator
-      // config set once at boot (github-fetch.ts), never request-derived.
-      //
-      // The dismissal is anchored to the file and location the code lives in,
-      // so moving this function or wrapping `fetch` in the retry loop re-fires
-      // it (alerts #582 on the URL, #583 on `body`) — see the dismissed alerts
-      // on github-write.ts for the history, and github-app.ts's /
-      // github-fetch.ts's own notes for the same finding on their requests.
-      // This repo's codeql.yml has no SARIF dismissal step, so GHAS dismissal
-      // happens via the Security tab/API rather than an inline suppression.
-      res = await fetch(`${githubApiBase()}${path}`, {
+      // `owner`/`repo` trace back to a project's `.git/config`: the sanitizer
+      // runs right here (validateGitHubRepoRef, above) and they are
+      // encodeURIComponent'd into the path. CodeQL's js/file-access-to-http
+      // note for this request is at the fetch in github-connection.ts.
+      res = await githubFetch(`${githubApiBase()}${path}`, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,

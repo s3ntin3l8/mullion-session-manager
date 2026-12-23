@@ -62,6 +62,24 @@ export interface RateLimitAutoResumeDeps {
   now?: () => number;
 }
 
+export type AutoResumeState = "scheduled" | "off" | "exhausted";
+
+/**
+ * Whether Mullion will continue a rate-limited session itself (#4198). Undefined when
+ * the setting is on but nothing is queued and attempts remain (no stated reset, a task
+ * or remote session, ...), so whoever is waiting has to resume it.
+ */
+export function readAutoResumeState(
+  app: FastifyInstance,
+  queue: Pick<SessionMessageQueue, "queuedFor">,
+  sessionId: number,
+): AutoResumeState | undefined {
+  if (!getStoredSettings(app.db).sessions.autoResumeAfterRateLimit) return "off";
+  if (queue.queuedFor(sessionId).some(isAutoResumeMessage)) return "scheduled";
+  const row = getSessionRow(app, sessionId);
+  return row && row.autoResumeAttempts >= AUTO_RESUME_MAX_ATTEMPTS ? "exhausted" : undefined;
+}
+
 function getSessionRow(app: FastifyInstance, sessionId: number) {
   return app.db
     .select({

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { runGit as runGitOutcome, runGitStdout } from "./git-run.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
+import { isGitRepo } from "./git-status.js";
 // GitBranchInfo/GitWorktreeInfo now physically live in src/shared/types.ts
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
 // re-export). Re-exported below so every existing backend importer of this
@@ -469,8 +470,14 @@ export async function resolveRepoRoot(cwd: string): Promise<string | null> {
  * worktree add`). Returns `null` when `cwd` isn't a git repo or `git` itself
  * fails; never throws.
  */
-export async function listWorktrees(cwd: string): Promise<GitWorktreeInfo[] | null> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
+export async function listWorktrees(
+  cwd: string,
+  opts?: { fromSubdirectory?: boolean },
+): Promise<GitWorktreeInfo[] | null> {
+  if (!isSafeAbsolutePath(cwd)) return null;
+  // From a subdirectory, git's own discovery decides: the command below fails
+  // outside a repository.
+  if (!opts?.fromSubdirectory && !isGitRepo(cwd)) return null;
 
   const output = await runGit(cwd, ["worktree", "list", "--porcelain"]);
   if (output === null) return null;

@@ -17,7 +17,11 @@ import {
   resolveSessionsDirWithFallback,
   type SessionBackend,
 } from "./session-backend.js";
-import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
+import {
+  defaultDeriveStatusInfo,
+  deriveSessionStatus,
+  turnEndedOnApiError,
+} from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { CLEARED_REVIEW_RUN, hasIngestedCurrentReview } from "./task-review-handle.js";
@@ -396,7 +400,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
         // durable `continue` only applies when there's no live
         // `api_error` (a fresh non-rate_limit error must still fall
         // through to the inconclusive path, not be silently graced).
-        if (info !== null && parsed === null && derived.status !== "api_error") {
+        if (info !== null && parsed === null && !turnEndedOnApiError(derived.status)) {
           if (isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) {
             continue;
           }

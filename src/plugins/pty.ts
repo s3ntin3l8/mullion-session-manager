@@ -24,6 +24,7 @@ import {
 } from "../services/ssh-agent-socket.js";
 import { recordSessionsDir } from "../services/sessions-dir-history.js";
 import { reconcileExitedSessions } from "../services/session-reconciler.js";
+import { reconcileHandoffs } from "../services/session-handoff-recovery.js";
 import { prunePortPreviews } from "../services/browser-destinations.js";
 import { adoptActiveTaskSessions } from "../services/session-adopt.js";
 import {
@@ -914,6 +915,11 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       // Claude Code session's own transcript.
       detectClaudeUsageLimits(app).catch((err) => {
         app.log.error({ err }, "claude usage-limit sweep failed");
+      });
+      // #4152 — its own pass, so a slow handoff host never delays the exit
+      // reconcile; it skips records another pass still holds.
+      reconcileHandoffs(app).catch((err) => {
+        app.log.error({ err }, "handoff recovery failed");
       });
       if (!sessionReconcileRunning) {
         sessionReconcileRunning = true;

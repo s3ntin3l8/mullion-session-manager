@@ -77,6 +77,16 @@ export const STATUS_PRESENTATION: Record<SessionStatus, StatusPresentation> = {
     showDetail: true,
     defaultNotify: false,
   },
+  // #4198 — the provider's usage limit: the session is alive and resumes after the
+  // reset, so it reads as waiting rather than as an error.
+  rate_limited: {
+    label: "Rate limited",
+    tone: "attention",
+    colorToken: "--ring",
+    // The detail is the raw "rate_limit" classification, which the label already says.
+    showDetail: false,
+    defaultNotify: true,
+  },
   api_error: {
     label: "API error",
     tone: "error",
@@ -248,6 +258,7 @@ const EMITS_REQUIREMENTS: Record<SessionStatus, readonly string[]> = {
   needs_input: [],
   working: [],
   idle: [],
+  rate_limited: ["stop_failure"],
   api_error: ["stop_failure"],
   tool_failure: ["tool_failure"],
   awaiting_permission: ["permission_request"],

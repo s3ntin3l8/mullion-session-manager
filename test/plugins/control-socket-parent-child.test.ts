@@ -613,6 +613,66 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   describe("sessions.wait", () => {
     const ANY = ["busy", "dormant", "waiting", "done", "blocked", "failed", "gone"];
 
+    /** A child whose turn just ended on a Claude Code usage limit. */
+    async function rateLimitedChild(autoResume: boolean) {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      await app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${app.config.MULLION_AUTH_TOKEN}` },
+        payload: { sessions: { autoResumeAfterRateLimit: autoResume } },
+      });
+      app.pty.get(String(childId))!.emitHookEvent({
+        kind: "stop_failure",
+        error: "rate_limit",
+        errorType: "rate_limit",
+        errorDetails: "You've hit your 5-hour limit · resets in 2h 0m",
+      });
+      return { childId, socket: await sessionScopeSocket(app!, hookToken) };
+    }
+
+    it("reports a rate-limited child as waiting, with its reset and a scheduled resume", async () => {
+      const { childId, socket } = await rateLimitedChild(true);
+      const reply = await ask(socket, "sessions.wait", { sessionId: childId });
+      expect(reply.result).toMatchObject({
+        status: "rate_limited",
+        severity: "waiting",
+        rateLimitResetAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        detail: expect.stringMatching(/^rate_limit, resets \d\d:\d\dZ$/),
+        autoResume: "scheduled",
+      });
+
+      const listed = await ask(socket, "sessions.children");
+      expect(listed.result).toEqual([
+        expect.objectContaining({
+          id: childId,
+          sessionStatus: "rate_limited",
+          rateLimitResetAt: (reply.result as { rateLimitResetAt: string }).rateLimitResetAt,
+        }),
+      ]);
+      socket.destroy();
+    });
+
+    it("says auto-resume is off, then exhausted", async () => {
+      const { childId, socket } = await rateLimitedChild(false);
+      const off = await ask(socket, "sessions.wait", { sessionId: childId });
+      expect(off.result).toMatchObject({ status: "rate_limited", autoResume: "off" });
+
+      await app!.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        headers: { authorization: `Bearer ${app!.config.MULLION_AUTH_TOKEN}` },
+        payload: { sessions: { autoResumeAfterRateLimit: true } },
+      });
+      app!.db.update(sessions).set({ autoResumeAttempts: 3 }).where(eq(sessions.id, childId)).run();
+      const exhausted = await ask(socket, "sessions.wait", { sessionId: childId });
+      expect(exhausted.result).toMatchObject({ autoResume: "exhausted" });
+      socket.destroy();
+    });
+
     it("a parent waits on its child; returns the derived status and the child's eventSeq", async () => {
       app = await buildApp();
       await app.ready();

@@ -141,6 +141,31 @@ export function readRateLimitReset(
   return { reset: ahead ? reset : null, expired, failure: latest, resetFailure };
 }
 
+/**
+ * `readRateLimitReset`'s reset as ISO 8601, for a `rate_limited` session's status
+ * (#4198). Flushes the event store first: it writes on a debounce, and a waiter
+ * resolves as soon as the `stop_failure` fires.
+ */
+export function readRateLimitResetAt(app: FastifyInstance, sessionId: number): string | null {
+  app.flushSessionEvents();
+  return readRateLimitReset(app, sessionId).reset?.toISOString() ?? null;
+}
+
+/** "rate_limit, resets 14:05Z"; a reset a day or more away keeps its date. */
+export function rateLimitDetail(
+  detail: string | null,
+  resetAt: string | null,
+  now: number = Date.now(),
+): string | null {
+  if (resetAt === null) return detail;
+  const reset = new Date(resetAt);
+  const when =
+    reset.getTime() - now < 24 * 60 * 60_000
+      ? `${reset.toISOString().slice(11, 16)}Z`
+      : formatResetUtc(reset);
+  return `${detail ?? "rate_limit"}, resets ${when}`;
+}
+
 /** The reset a single event states, anchored to the event's own timestamp. */
 export function parseStopFailureReset(failure: StopFailureEvent): Date | null {
   if (failure.message === null) return null;

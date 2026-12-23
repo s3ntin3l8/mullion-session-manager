@@ -60,7 +60,7 @@ export function NotificationsSection() {
       ],
     },
     { label: "Turn complete", statuses: ["finished"] },
-    { label: "Needs attention", statuses: ["needs_input"] },
+    { label: "Needs attention", statuses: ["needs_input", "rate_limited"] },
     { label: "Busy", statuses: ["compacting", "subagent", "background", "working"] },
     // Issue #1727 — "suspended" (the host did not answer) joins the
     // dormant group: it is not an error, and it is not something a user
