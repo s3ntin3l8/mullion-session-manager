@@ -134,6 +134,21 @@ describe("local task DELETE (#729, #1014, #746)", () => {
       expect(await taskListed(app, row.id)).toBe(true);
     });
 
+    it("refuses a cancelled task that kept a preserved branch", async () => {
+      const { cwd, app } = await linkedApp("widgets-729-cancelled", "ghp_delete_cancelled");
+      const row = await insertTaskRow(app, {
+        projectId: await createProject(app, cwd),
+        issueNumber: 606,
+        title: "parked then withdrawn",
+        htmlUrl: "https://github.com/acme/widgets-729-cancelled/issues/606",
+        status: "cancelled",
+        branchName: "mullion/task-606",
+      });
+
+      expect((await del(app, row.id)).statusCode).toBe(409);
+      expect(await taskListed(app, row.id)).toBe(true);
+    });
+
     it("refuses when the linked issue's state can't be confirmed (no GitHub connection)", async () => {
       // No connectPat call — resolveGitHubToken has nothing to hand back,
       // so isIssueStillTrackable returns undefined rather than false.

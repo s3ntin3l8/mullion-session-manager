@@ -87,9 +87,11 @@ label"` vs. `"GitHub issue was closed"` — even though both route
   shared function, so the two can't produce different outcomes for the
   same issue.
 
-  A task cancelled this way was never claimed, so it has no preserved
-  branch — Retry has nothing to resume, so it resets the task to `ready`
-  instead. Before that, such a task was left permanently orphaned: not local
+  A task cancelled this way usually has no preserved branch — Retry has
+  nothing to resume, so it resets the task to `ready` instead. The exception
+  is a rate-limit-parked `ready` task, which keeps its branch: Retry resumes
+  it, and `DELETE` refuses it (Abandon still works), like a failed task with
+  a branch. Before that, such a task was left permanently orphaned: not local
   (so the delete route refused it), and past `backlog`/`ready` (so did the
   delete route's other guard). `DELETE /api/tasks/:id` (#729) carves out
   exactly this case: a `cancelled` (or older `failed`) GitHub-linked task with **no preserved
@@ -202,7 +204,7 @@ remaining }`) is modeled on `git-worktree.ts`'s own
   Deliberately local-only: no comment is posted and nothing is restored
   on the issue itself, so its last comment still reads "Task cancelled:
   GitHub issue lost its tracking label" after recovery. Retry on a
-  `cancelled` task resets it to `ready` (it has no branch to resume). Rows
+  `cancelled` task resets it to `ready`, or resumes its branch if it kept one. Rows
   that were failed with these two reasons before `cancelled` existed stay
   `failed`; there is no data migration.
 
@@ -237,7 +239,7 @@ in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
 done        → reviewing   (only for a check that first went red after approve)
 failed      → backlog, ready
-cancelled   → backlog, ready   (Retry, or the label coming back)
+cancelled   → backlog, ready, claimed   (Retry, or the label coming back)
 ```
 
 `claimed` is the **queue** state (task-claim queueing, rate-limit-storm
@@ -972,7 +974,7 @@ non-Abandon-path task) are not gated either way.
   changing nothing, for a merged task, while a live auto-rebase owns the
   worktree, when the worktree cannot be recreated, or when the task's agent
   takes no seed prompt.
-- **Retry** (`failed → claimed → in_progress`) — queues a resume of a failed task's preserved
+- **Retry** (`failed`/`cancelled → claimed → in_progress`) — queues a resume of a failed or cancelled task's preserved
   branch into a fresh worktree and spawns a new worker; see "Lifecycle"
   above for its own reservation mechanics. Only available when the task
   has a preserved branch (a task that failed before ever committing
@@ -1033,13 +1035,13 @@ non-Abandon-path task) are not gated either way.
   in-flight worker.
 - **Archive / Unarchive** (issue `#1015`) — `POST`/`DELETE
 /api/tasks/:id/archive`, orthogonal to `status`, not a transition: hides a
-  finished (`done`/`failed`) task from the board's default view without
+  finished (`done`/`failed`/`cancelled`) task from the board's default view without
   touching its status, its PR linkage, or anything that branches on
   `status === "done"`. A "Show archived" setting in the board's Display menu
   (persisted client-side, `crs.taskShowArchived`) reveals them again; an
   archived task is excluded from the column counts too, not just hidden —
   unlike "Hide done" above, which only collapses the column visually.
-  Restricted to `done`/`failed` for the same reason Abandon's force-delete
+  Restricted to `done`/`failed`/`cancelled` for the same reason Abandon's force-delete
   is: archiving an in-flight task would hide it from the board while its
   worker keeps running (and holding a concurrency slot), or from the person
   whose approval it's waiting on. Unarchiving clears only `archivedAt`,

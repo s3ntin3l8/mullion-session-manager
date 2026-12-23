@@ -660,15 +660,16 @@ async function findMergedClosingPr(
  * drift, the same reason `upsertIssueTask` is shared for ingest.
  *
  * Only acts on `backlog`/`ready` tasks — never claimed, so there is no
- * worktree, no branch, and no in-flight agent to interrupt. Auto-failing
- * one is reversible: `failed` legally transitions back to `backlog`/`ready`
+ * worktree (a rate-limit-parked `ready` row does keep its branch), and no
+ * in-flight agent to interrupt. Cancelling
+ * one is reversible: `cancelled` legally transitions back to `backlog`/`ready`
  * via the existing Retry path (`task-claim.ts`), so a mistaken unlabel (or
  * a since-reopened issue) costs one click to undo, not data loss. A task
  * that already has real work behind it (`claimed`/`in_progress`/
- * `reviewing`) is left strictly alone — silently failing it out from under
+ * `reviewing`) is left strictly alone — silently cancelling it out from under
  * a label removal or closure would be destructive — matching this file's
  * existing "closed while claimed" precedent in `syncClosedIssueToLocal`
- * above. `failed`/`done` tasks never reach here at all (excluded upstream
+ * above. `failed`/`done`/`cancelled` tasks never reach here at all (excluded upstream
  * by both callers).
  *
  * `failureReason` defaults to the label-lost wording — the webhook
@@ -704,15 +705,15 @@ export async function syncUnlabeledIssueToLocal(
   const now = new Date();
 
   // An issue closed by a merged PR means a human did the work by hand: the
-  // task is done, not failed. Any lookup problem falls through to the
-  // failed write below, so the closed issue is still settled (and never
+  // task is done, not cancelled. Any lookup problem falls through to the
+  // cancelled write below, so the closed issue is still settled (and never
   // lingers in the sweep's retry set).
   if (failureReason === FAILURE_REASON_ISSUE_CLOSED && task.issueNumber !== null) {
     const closingPr = await findMergedClosingPr(app, task, project);
     if (closingPr !== null) {
       // Deliberately bypasses canTransition: backlog/ready -> done is not a
       // legal TASK_TRANSITIONS edge and must stay unavailable to the PATCH
-      // route, drag-to-column and Retry. Like the failed write below, this is
+      // route, drag-to-column and Retry. Like the cancelled write below, this is
       // a sync write reflecting what GitHub already did. No GitHub write-back
       // either: the human closed the issue with their own PR.
       const doneUpdate = app.db

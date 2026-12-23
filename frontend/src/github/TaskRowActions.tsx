@@ -83,6 +83,7 @@ function TaskRowButtons({
         </IconButton>
       );
     case "failed":
+    case "cancelled":
       return (
         <IconButton
           label={`Retry task${hint}`}

@@ -33,6 +33,7 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["failed", "claimed"],
   ["cancelled", "backlog"],
   ["cancelled", "ready"],
+  ["cancelled", "claimed"],
 ];
 
 describe("task-state canTransition", () => {

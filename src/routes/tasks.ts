@@ -698,7 +698,11 @@ export async function tasksRoute(app: FastifyInstance) {
         return { ok: false, reason: "Cannot delete a task linked to a GitHub issue" };
       }
       if (opts.force) return { ok: true };
-      if (existing.status === "failed" && existing.branchName !== null) {
+      // A cancelled row can keep a branch too (see task-retry.ts).
+      if (
+        (existing.status === "failed" || existing.status === "cancelled") &&
+        existing.branchName !== null
+      ) {
         return {
           ok: false,
           reason: "Cannot delete: this task has a preserved branch — use Retry to resume it",
@@ -727,6 +731,8 @@ export async function tasksRoute(app: FastifyInstance) {
       const locallyDeletable =
         LOCAL_CREATABLE_STATUSES.includes(existing.status as LocalCreatableStatus) ||
         existing.status === "done" ||
+        (existing.status === "cancelled" &&
+          (existing.branchName === null || opts.force === true)) ||
         (opts.force === true && existing.status === "failed");
       if (!locallyDeletable) {
         return {

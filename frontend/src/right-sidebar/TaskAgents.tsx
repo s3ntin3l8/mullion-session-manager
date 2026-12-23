@@ -32,7 +32,8 @@ function isAgentConfigEditable(task: Task): boolean {
   return (
     task.status === "backlog" ||
     (task.status === "ready" && task.agentCommand === null) ||
-    task.status === "failed"
+    task.status === "failed" ||
+    task.status === "cancelled"
   );
 }
 
@@ -96,7 +97,8 @@ export function TaskAgents({ task }: { task: Task }) {
   // A failed task with a branch is retried on the host it ran on (its branch
   // lives there), so a host choice and a fresh-claim preview would both be
   // wrong for it — services/task-config-edit.ts's hostChoiceApplies.
-  const hostChoosable = editable && (task.status !== "failed" || task.branchName === null);
+  const resumable = task.status === "failed" || task.status === "cancelled";
+  const hostChoosable = editable && (!resumable || task.branchName === null);
   // Before a claim, ask the backend where the worker would land RIGHT NOW: the
   // same placement the claim runs. Re-asked whenever an input to it changes.
   useAsyncData(

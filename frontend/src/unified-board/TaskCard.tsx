@@ -257,7 +257,7 @@ export function TaskCard({
         ? task.claimedAt
         : task.status === "reviewing"
           ? task.reviewingAt
-          : task.status === "done"
+          : task.status === "done" || task.status === "cancelled"
             ? task.completedAt
             : task.createdAt;
   const statusAge = statusTimestamp ? formatRelativeAge(Date.parse(statusTimestamp)) : null;
@@ -586,7 +586,7 @@ export function TaskCard({
       {/* A cancelled task was withdrawn (issue closed or unlabelled), not broken:
           the reason, without the failure warning. */}
       {task.status === "cancelled" && task.failureReason && (
-        <div className="task-card-failure-reason" title={task.failureReason}>
+        <div className="task-card-cancelled-reason" title={task.failureReason}>
           {task.failureReason}
         </div>
       )}

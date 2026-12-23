@@ -224,7 +224,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     await app.close();
   });
 
-  it("retries a cancelled task back to ready, even one that kept a branch", async () => {
+  it("resumes the preserved branch of a cancelled task", async () => {
     const { app, cwd, id, load } = await setup(96);
     (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
     app.db
@@ -233,7 +233,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
       .where(eq(tasks.id, id))
       .run();
     expect(await enqueueRetry(app, id)).toMatchObject({ ok: true });
-    expect(load()).toMatchObject({ status: "ready", failureReason: null, resumeQueued: false });
+    expect(load()).toMatchObject({ status: "claimed", failureReason: null, resumeQueued: true });
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
   });
