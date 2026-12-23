@@ -287,6 +287,13 @@ PR).
 - The master itself is platform-neutral (a unix socket elsewhere), which is
   what lets `test/pty-host/` run a real one on Linux CI.
 
+- `src/server.ts` — the entry point for both the primary and the agent role.
+  Before building the app it calls `installOutboundDispatcher()`
+  (`src/services/outbound-http.ts`), so outbound `fetch()` uses **HTTP/1.1**,
+  never HTTP/2: undici's default multiplexes every request to an origin over one
+  session, so one stalled connection would block all of them (GitHub calls, for
+  one). A `dispatcher:` passed per call bypasses the global one, so any new
+  undici client must set `allowH2: false` too, as `pinned-connect.ts` does.
 - `src/app.ts` — the app factory (`buildApp()`); registers plugins then
   routes. `src/server.ts` calls it and handles listen + graceful shutdown
   (`SIGINT`/`SIGTERM`).
