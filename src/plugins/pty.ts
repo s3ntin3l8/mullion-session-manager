@@ -37,6 +37,7 @@ import { detectClaudeUsageLimits } from "../services/claude-usage-limit.js";
 import { detectCodexRateLimits } from "../services/codex-rate-limit.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
+import { runAsGitHubCaller } from "../services/github-request-stats.js";
 
 const DEFAULT_RECONCILE_INTERVAL_MS = DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds * 1000;
 const MIN_RECONCILE_INTERVAL_MS = 1000;
@@ -922,7 +923,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       });
       if (!sessionReconcileRunning) {
         sessionReconcileRunning = true;
-        reconcileExitedSessions(app)
+        runAsGitHubCaller("session-reconciler", () => reconcileExitedSessions(app))
           .catch((err) => {
             app.log.error({ err }, "session reconciliation failed");
           })

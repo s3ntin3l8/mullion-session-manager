@@ -27,6 +27,7 @@ import {
   registerProjectWebhook,
   WEBHOOK_EVENTS_VERSION,
 } from "./github-webhook.js";
+import { runAsGitHubCaller } from "./github-request-stats.js";
 
 // 6 hours: frequent enough that a missed project doesn't stay unregistered
 // for days, rare enough that this never resembles the adaptive PR/CI
@@ -118,13 +119,14 @@ async function reconcileOnce(app: FastifyInstance): Promise<void> {
 }
 
 export function startWebhookReconciler(app: FastifyInstance): () => void {
+  const sweep = () => runAsGitHubCaller("webhook-reconciler", () => reconcileOnce(app));
   let interval: ReturnType<typeof setInterval> | null = null;
   const initialTimer = setTimeout(() => {
-    reconcileOnce(app).catch((err) => {
+    sweep().catch((err) => {
       app.log.warn({ err }, "[webhook-reconciler] reconcile pass failed");
     });
     interval = setInterval(() => {
-      reconcileOnce(app).catch((err) => {
+      sweep().catch((err) => {
         app.log.warn({ err }, "[webhook-reconciler] reconcile pass failed");
       });
     }, RECONCILE_INTERVAL_MS);

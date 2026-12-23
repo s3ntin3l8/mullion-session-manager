@@ -10,6 +10,7 @@
 // below are shared.
 
 import { githubFetch } from "./github-connection.js";
+import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
 
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -227,6 +228,16 @@ export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
   return null;
 }
 
+// Only for the request counter, so a header set it cannot read counts as none
+// rather than failing the request here.
+function authorizationOf(headers: RequestInit["headers"]): string | null {
+  try {
+    return new Headers(headers).get("authorization");
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Issues a request against `${githubApiBaseUrl}${path}`, merging the
  * caller's own headers (Authorization, Content-Type, If-None-Match, ...)
@@ -255,6 +266,11 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
     : 0;
   let res: Response | undefined;
   let lastErr: unknown;
+  const sent = {
+    method: init.method ?? "GET",
+    path,
+    authorization: authorizationOf(init.headers),
+  };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       // Callers pass paths and bodies derived from local repo metadata, and
@@ -269,8 +285,10 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
         },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      recordGitHubRequest({ ...sent, status: res.status });
       break;
     } catch (err) {
+      recordGitHubRequest({ ...sent, status: undefined });
       lastErr = err;
       if (attempt < maxRetries) {
         await sleepMs(githubRetryDelayMs(attempt));
@@ -291,6 +309,10 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   // doc comment above, but the install-wide budget still learns about the
   // rate limit either way.
   const rateLimit = classifyRateLimit(res);
-  if (rateLimit) recordGitHubRateLimit(Date.now() + rateLimit.retryAfterMs);
+  if (rateLimit) {
+    const resumeAt = Date.now() + rateLimit.retryAfterMs;
+    recordGitHubRateLimit(resumeAt);
+    noteGitHubRefusal(resumeAt);
+  }
   return res;
 }

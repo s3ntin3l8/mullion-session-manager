@@ -1,6 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { sweepSessionWorktrees } from "../services/session-worktree-reclaim.js";
+import { runAsGitHubCaller } from "../services/github-request-stats.js";
 
 // Issue #1964 — reclaims the worktrees of ended isolated sessions that could
 // not be reclaimed when they ended (the branch was not yet pushed or merged,
@@ -24,7 +25,7 @@ export const sessionWorktreeSweepPlugin = fp(async (app: FastifyInstance) => {
     if (running) return;
     running = true;
     try {
-      const counts = await sweepSessionWorktrees(app);
+      const counts = await runAsGitHubCaller("worktree-sweep", () => sweepSessionWorktrees(app));
       if (counts.reclaimed > 0 || counts.kept > 0 || counts.deferred > 0) {
         app.log.info(counts, "session worktree sweep");
       }
