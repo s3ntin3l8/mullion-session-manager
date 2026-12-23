@@ -574,6 +574,25 @@ describe("PtyManager", () => {
       }
     });
 
+    it("sweeps a latch whose end was lost only once the tool's output has aged out", async () => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        vi.setSystemTime(start);
+        session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+        vi.setSystemTime(start + 30_000);
+        fakePtyChildren[0].emitData("build step 1\r\n");
+
+        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 89_000);
+        expect(session.toInfo().toolInFlight).not.toBeNull();
+        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 90_000);
+        expect(session.toInfo().toolInFlight).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("releases the tool latch when the process exits", async () => {
       const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
       session.emitHookEvent({ kind: "tool_start", tool: "Bash" });

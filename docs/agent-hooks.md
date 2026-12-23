@@ -220,9 +220,9 @@ against a `kind`-discriminated shape. This table (rewritten against the
 current code — issue: extend surfaced session statuses; the previous
 revision predated PRs #300/#301 and had drifted to list only 5 of the 22
 kinds the parser recognized at that point) is grouped by when each kind was
-added — `src/services/hook-protocol.ts` recognizes **27** today, six more
-than the 21 this table used to stop at (`tool_done`, `question`, `todo`,
-`session_diff`, `tool_start`, and `browser_action` below):
+added — `src/services/hook-protocol.ts` recognizes **28** today: the 27 in this
+table (six more than the 21 it used to stop at: `tool_done`, `question`, `todo`,
+`session_diff`, `tool_start`, and `browser_action`) plus `github_token`:
 
 | `kind`                  | Fields                                                                                                                                                   | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

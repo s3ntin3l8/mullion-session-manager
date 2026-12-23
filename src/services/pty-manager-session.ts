@@ -2311,7 +2311,10 @@ export class SessionRuntime {
         name: "toolInFlight",
         tier: "busy",
         isActive: () => this.toolInFlight !== null,
-        at: () => this.toolInFlight?.startedAt ?? null,
+        // Measured from the latest output, not the start: a call that printed
+        // and then lost its end hook must still age out.
+        at: () =>
+          this.toolInFlight && Math.max(this.toolInFlight.startedAt, this.lastActivityAt ?? 0),
         clear: () => {
           this.toolInFlight = null;
         },
