@@ -39,11 +39,46 @@ jobs:
       version: v0.4.0
       strict: true
 
+  # Which suites the pull request can affect (#4242; rules in docs/ci-cd.md).
+  # Not a required check, so every job below must treat anything but an explicit
+  # 'false' as true and run with `!cancelled()`: a failed `changes` job then
+  # runs the tests instead of skipping them.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      backend: ${{ steps.classify.outputs.backend }}
+      frontend: ${{ steps.classify.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The merge base has to be there for the diff.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the changed files
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        # --no-renames, so a file moved out of a workspace counts for both ends.
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] &&
+            git diff --no-renames --name-only -z "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/changed"; then
+            node scripts/ci-changed-workspaces.mjs < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'backend=true\nfrontend=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   test-node:
+    needs: changes
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
     uses: s3ntin3l8/.github/.github/workflows/ci-node.yml@main
     with:
+      run-tests: ${{ needs.changes.outputs.backend != 'false' }}
       # Pinned: `ubuntu-latest` moved to 26.04 on 2026-11-16, where bwrap works,
       # so the live bwrap tests run for the first time and
       # scaffold-generate's "timeout kills the sandboxed subtree" check fails
@@ -137,7 +172,8 @@ jobs:
   scaffold-bwrap-latest:
     # Skipped on a release pull request (#4254): it changes only versions, the
     # changelog and lockfiles, and the push to main already tested the code.
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -152,11 +188,14 @@ jobs:
       - run: npx vitest run test/services/scaffold-generate-sandbox-probe.test.ts
 
   test-frontend:
+    needs: changes
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
     uses: s3ntin3l8/.github/.github/workflows/ci-node.yml@main
     with:
       node-version: "26"
+      run-tests: ${{ needs.changes.outputs.frontend != 'false' }}
       working-directory: "frontend"
       cache-dependency-path: "frontend/package-lock.json"
       typecheck-script: "typecheck"
@@ -218,8 +257,11 @@ jobs:
   patch-coverage:
     # Skipped on a release pull request (#4254) too: its test jobs upload no
     # coverage artifacts there.
-    if: ${{ github.event_name == 'pull_request' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
-    needs: [test-node, test-frontend]
+    # A suite that `changes` left out still reports success (its lint ran), so
+    # "at least one suite ran" is read from `changes`, not from the job results.
+    # The suite that did not run uploads no coverage; it changed no source either.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test-node.result == 'success' && needs.test-frontend.result == 'success' && (needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: [changes, test-node, test-frontend]
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 10
@@ -289,7 +331,8 @@ jobs:
   test-e2e:
     # Skipped on a release pull request (#4254): it changes only versions, the
     # changelog and lockfiles, and the push to main already tested the code.
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     # 15. A normal run is ~1 minute. The slowest legitimate step is a cold
     # Chromium download (every Playwright version bump misses the cache), which the
@@ -389,7 +432,8 @@ jobs:
   test-windows:
     # Skipped on a release pull request (#4254): it changes only versions, the
     # changelog and lockfiles, and the push to main already tested the code.
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 15
