@@ -61,6 +61,22 @@ repo is live on the next run:
     `visual-refresh.yml` calls the shared `visual-refresh` once for the README and
     PWA images (`bot/refresh-visuals`).
 
+## CodeQL configuration
+
+`codeql.yml` passes `.github/codeql/codeql-config.yml` to the shared workflow
+through its `config-file` input. The file's `paths-ignore` list keeps test code
+out of the analysis, because test code does not ship and more than half of the
+JavaScript and TypeScript files here are tests:
+
+- `test/`
+- `frontend/src/test/` (the frontend's shared test helpers)
+- `*.test.ts` and `*.test.tsx` under `frontend/`
+
+No shipped code may match a pattern. A test helper that lives outside these
+paths is still analysed. Alerts in ignored files are no longer reported, so the
+open alerts in test files close after the next run on `main`. The file sets no
+`queries`: the shared workflow decides them.
+
 ## `ci-cd.yml` structure
 
 ### Which test suites a pull request runs
