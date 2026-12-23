@@ -5,6 +5,7 @@ import {
   beginHandoff,
   completeHandoff,
   recordHandoffImport,
+  recordHandoffRepository,
   setHandoffSettle,
 } from "./session-handoff-recovery.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
@@ -338,6 +339,20 @@ export async function prepareHandoffWorktree(
   rb.worktreeHostId = placement.hostId;
   rb.parentCwd = placement.cwd;
   try {
+    await recordHandoffRepository(app, handoffId);
+  } catch (err) {
+    // Only a read: nothing was sent that could have changed the target.
+    completeHandoff(app, handoffId);
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        reason: "worktree-failed",
+        detail: err instanceof Error ? err.message : String(err),
+      },
+    };
+  }
+  try {
     const result = await relayWorktreeState(
       resolveBackend(app, sourceHostId),
       cwd,
@@ -365,7 +380,7 @@ export async function prepareHandoffWorktree(
     rb.worktreePath = result.path;
     rb.branch = result.branch ?? branch;
     rb.cutWorktree = true;
-    recordHandoffImport(app, handoffId, result.path);
+    recordHandoffImport(app, handoffId, { worktreePath: result.path, branch: rb.branch });
     const { seed } = buildHandoffSeed({
       ...seedInput,
       sourceCheckout: { hostId: sourceHostId, branch: result.sourceBranch },

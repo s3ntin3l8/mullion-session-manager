@@ -389,8 +389,8 @@ database until it is settled, so Mullion finishes it after the host reconnects
 or the server restarts, on the session reconcile interval:
 
 - A lost **import** is cleaned up. Mullion keeps checking for as long as the
-  import could still be running on the target (21 minutes, or 36 after a server
-  restart in the middle of the transfer).
+  import could still be running on the target: at most 36 minutes from the start
+  of the transfer, or 21 from when a lost response is noticed.
 - A lost **launch** keeps its session row. If the session is found running, or
   the host still tracks it after it ended, it is kept. If there is no sign of it
   5 minutes after the response was lost, its row, worktree and branch are

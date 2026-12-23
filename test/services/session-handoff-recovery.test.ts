@@ -216,9 +216,8 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     expect(t.targetBackend.removeWorktree).not.toHaveBeenCalled();
   });
 
-  it("cleans up below the repository root, where the project path lists nothing", async () => {
-    const t = await openTransfer();
-    const before = seedOwnWorktree(t);
+  /** Points the project below the repository root, which lists nothing there. */
+  function useSubdirectory(t: Transfer): string {
     const sub = `${t.targetCwd}/sub`;
     fs.mkdirSync(sub);
     t.app.db
@@ -226,11 +225,13 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
       .set({ hostCwds: JSON.stringify({ [t.targetHostId]: sub }) })
       .where(eq(projects.id, t.project.id))
       .run();
-    // As a real backend answers for a path that is not the repository root.
-    const list = t.targetBackend.listWorktrees.getMockImplementation()!;
-    t.targetBackend.listWorktrees.mockImplementation(async (cwd) =>
-      cwd === sub ? null : list(cwd),
-    );
+    return sub;
+  }
+
+  it("cleans up below the repository root, where the project path lists nothing", async () => {
+    const t = await openTransfer();
+    const before = seedOwnWorktree(t);
+    useSubdirectory(t);
     t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
     // The branch delete fails once, after the checkout has already gone.
     t.targetBackend.deleteBranch.mockRejectedValueOnce(lost(t));
@@ -239,6 +240,47 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     await reconcileHandoffs(t.app);
     expect(records(t.app)).toEqual([]);
     expect(targetGit(t)).toEqual(before);
+  });
+
+  it("removes a branch left without its checkout below the repository root", async () => {
+    const t = await openTransfer();
+    const before = seedOwnWorktree(t);
+    const sub = useSubdirectory(t);
+    const realImport = t.targetBackend.importWorktreeState.getMockImplementation()!;
+    t.targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
+      const result = await realImport(opts);
+      if (result.ok) git(t.targetCwd, "worktree", "remove", "--force", result.path);
+      throw lost(t);
+    });
+    expect((await t.handoff()).statusCode).toBe(503);
+    expect(records(t.app)).toMatchObject([{ repoCwd: fs.realpathSync(t.targetCwd) }]);
+    expect(sub).not.toBe(records(t.app)[0].repoCwd);
+    expect(targetGit(t)).toEqual(before);
+  });
+
+  it("deletes the branch the import created, not the one it was expected to", async () => {
+    const t = await openTransfer();
+    const realImport = t.targetBackend.importWorktreeState.getMockImplementation()!;
+    let taken = "";
+    t.targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
+      taken = `mullion/${opts.seed}`;
+      git(t.targetCwd, "branch", taken);
+      return realImport(opts);
+    });
+    t.targetBackend.spawn.mockRejectedValueOnce(new Error("spawn failed"));
+    expect((await t.handoff()).statusCode).toBe(502);
+    expect(git(t.targetCwd, "branch", "--list", "--format=%(refname:short)").split("\n")).toEqual([
+      "main",
+      taken,
+    ]);
+  });
+
+  it("sends nothing when the target's repository cannot be read", async () => {
+    const t = await openTransfer();
+    t.targetBackend.listWorktrees.mockRejectedValueOnce(lost(t));
+    expect((await t.handoff()).statusCode).not.toBe(201);
+    expect(t.targetBackend.importWorktreeState).not.toHaveBeenCalled();
+    expect(records(t.app)).toEqual([]);
   });
 
   it("follows an adopted host to its new id", async () => {

@@ -4,6 +4,7 @@
 // target and deleted once that holds, so a disconnect or a restart leaves a
 // record to retry from. Every step here is safe to repeat.
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects, sessionHandoffs, sessions } from "../db/schema.js";
@@ -61,9 +62,40 @@ export function releaseHandoff(id: string): void {
   busy.delete(id);
 }
 
+/**
+ * The repository holding `cwd`, listed from its root or the nearest parent that
+ * is one: only a root lists, and a project's path need not be it. Null when
+ * none does.
+ */
+async function findRepository(app: FastifyInstance, hostId: string, cwd: string) {
+  const paths = /^([A-Za-z]:|\\\\)/.test(cwd) ? path.win32 : path.posix;
+  for (let dir = cwd; ; dir = paths.dirname(dir)) {
+    const worktrees = await resolveBackend(app, hostId).listWorktrees(dir);
+    if (worktrees !== null) {
+      return { root: worktrees.find((w) => w.isMain)?.path ?? dir, worktrees };
+    }
+    if (paths.dirname(dir) === dir) return null;
+  }
+}
+
+/**
+ * Replaces the record's project path with its repository root, while the
+ * repository is known to be there: only the root finds a branch whose checkout
+ * is gone. Called before the import is sent.
+ */
+export async function recordHandoffRepository(app: FastifyInstance, id: string): Promise<void> {
+  const [row] = app.db.select().from(sessionHandoffs).where(eq(sessionHandoffs.id, id)).all();
+  const found = await findRepository(app, row.hostId, row.repoCwd);
+  if (found) update(app, id, { repoCwd: found.root });
+}
+
 /** The import answered: nothing is in flight until the spawn is sent. */
-export function recordHandoffImport(app: FastifyInstance, id: string, worktreePath: string): void {
-  update(app, id, { worktreePath, settleAt: Date.now() });
+export function recordHandoffImport(
+  app: FastifyInstance,
+  id: string,
+  created: { worktreePath: string; branch: string },
+): void {
+  update(app, id, { ...created, settleAt: Date.now() });
 }
 
 /** How long from now a request sent to the target may still take effect. */
@@ -104,23 +136,18 @@ async function removeTargetResources(app: FastifyInstance, row: HandoffRow): Pro
     }
   }
   let listed = false;
-  // `deleteBranch` wants the repository root, which the project's path need not
-  // be: such a path lists nothing, but the attempt's own checkout does.
   let repoRoot = row.repoCwd;
   try {
-    const worktrees =
-      (await backend().listWorktrees(row.repoCwd)) ??
-      (row.worktreePath === null ? null : await backend().listWorktrees(row.worktreePath));
-    listed = worktrees !== null;
-    const main = worktrees?.find((w) => w.isMain)?.path;
-    if (main !== undefined && main !== repoRoot) {
-      // Kept: once the checkout is gone, only this still leads to the branch.
-      repoRoot = main;
-      update(app, row.id, { repoCwd: main });
+    const found = await findRepository(app, row.hostId, row.repoCwd);
+    listed = found !== null;
+    const worktrees = found?.worktrees ?? [];
+    if (found && found.root !== repoRoot) {
+      repoRoot = found.root;
+      update(app, row.id, { repoCwd: repoRoot });
     }
     const imported =
-      findImportedWorktree(worktrees ?? [], row.id) ??
-      worktrees?.find((w) => !w.isMain && w.path === row.worktreePath);
+      findImportedWorktree(worktrees, row.id) ??
+      worktrees.find((w) => !w.isMain && w.path === row.worktreePath);
     if (imported) {
       const removed = await forceRemoveCheckout(
         app,
