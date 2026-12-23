@@ -303,6 +303,141 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     full.destroy();
   });
 
+  describe("sessions.children filters and compact view (#4203)", () => {
+    const LONG = "s".repeat(1_000);
+    const COMPACT_KEYS = [
+      "id",
+      "name",
+      "sessionStatus",
+      "sessionStatusSeverity",
+      "sessionStatusDetail",
+      "status",
+      "liveBranch",
+      "lastTurnEndedAt",
+      "subagentCount",
+      "subagents",
+      "lastAssistantMessage",
+      "lastAssistantMessageTruncated",
+    ].sort();
+
+    interface Row {
+      id: number;
+      sessionStatusSeverity: string;
+      subagents: Array<Record<string, unknown>>;
+      lastAssistantMessage: string | null;
+      lastAssistantMessageTruncated?: boolean;
+    }
+
+    /** One live child, one killed child, and one finished child with two
+     * finished subagents that left long summaries. */
+    async function family() {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { childId: live } = await spawnChildOf(app!, hookToken);
+      const { childId: killed } = await spawnChildOf(app!, hookToken);
+      const { childId: done } = await spawnChildOf(app!, hookToken);
+      app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, killed)).run();
+      const session = app.pty.get(String(done))!;
+      for (const agentId of ["a1", "a2"]) {
+        session.emitHookEvent({
+          kind: "subagent",
+          state: "started",
+          agentId,
+          agentType: "Explore",
+        });
+        session.emitHookEvent({ kind: "subagent", state: "finished", agentId, summary: LONG });
+      }
+      // The emoji straddles the cut: it must be kept whole, not split.
+      const message = `${"m".repeat(279)}\u{1F600}tail`;
+      session.emitHookEvent({ kind: "progress", phase: "done", lastAssistantMessage: message });
+      const socket = await sessionScopeSocket(app!, hookToken);
+      const list = async (body?: Record<string, unknown>) => {
+        const reply = await ask(socket, "sessions.children", body);
+        expect(reply).toMatchObject({ ok: true });
+        return (reply.result as Row[]).sort((x, y) => x.id - y.id);
+      };
+      return { socket, list, live, killed, done, message };
+    }
+
+    it("returns today's full rows with no arguments, and filters on request", async () => {
+      const { socket, list, live, killed, done, message } = await family();
+
+      const full = await list();
+      expect(full.map((r) => r.id)).toEqual([live, killed, done]);
+      expect(full[2]).toHaveProperty("env");
+      expect(full[2]).toHaveProperty("hookEmits");
+      expect(full[2]).not.toHaveProperty("lastAssistantMessageTruncated");
+      expect(full[2]!.lastAssistantMessage).toBe(message);
+      expect(full[2]!.subagents.map((s) => s.summary)).toEqual([LONG, LONG]);
+
+      expect((await list({ alive: true })).map((r) => r.id)).toEqual([live, done]);
+      expect((await list({ alive: false })).map((r) => r.id)).toEqual([live, killed, done]);
+      // A JSON null is "omitted".
+      const nulls = { status: null, view: null, includeSubagentSummaries: null };
+      expect(await list({ ...nulls, alive: null, sessionStatus: null })).toEqual(await list({}));
+      expect((await list({ alive: true, status: null })).map((r) => r.id)).toEqual([live, done]);
+
+      const finished = await list({ sessionStatus: ["done"] });
+      expect(finished.map((r) => r.id)).toEqual([done]);
+      expect(finished[0]!.sessionStatusSeverity).toBe("done");
+      // A status matches as well as a severity, and both filters apply together.
+      expect((await list({ sessionStatus: ["exited"] })).map((r) => r.id)).toEqual([killed]);
+      expect(await list({ sessionStatus: ["gone"], alive: true })).toEqual([]);
+      socket.destroy();
+    });
+
+    it("compacts rows, and can drop only the subagent summaries from full ones", async () => {
+      const { socket, list, done, message } = await family();
+
+      const compact = await list({ view: "compact" });
+      for (const row of compact) expect(Object.keys(row).sort()).toEqual(COMPACT_KEYS);
+      const row = compact.find((r) => r.id === done)!;
+      expect(row.subagents).toHaveLength(2);
+      for (const sub of row.subagents) {
+        expect(Object.keys(sub).sort()).toEqual(["agentId", "agentType", "endedAt", "startedAt"]);
+      }
+      expect(row.lastAssistantMessage).toBe(Array.from(message).slice(0, 280).join(""));
+      expect(row.lastAssistantMessage!.endsWith("\u{1F600}")).toBe(true);
+      expect(row.lastAssistantMessageTruncated).toBe(true);
+      expect(compact[0]).toMatchObject({
+        lastAssistantMessage: null,
+        lastAssistantMessageTruncated: false,
+      });
+
+      const lean = (await list({ view: "full", includeSubagentSummaries: false }))[2]!;
+      expect(lean).toHaveProperty("env");
+      expect(lean.subagents).toHaveLength(2);
+      for (const sub of lean.subagents) {
+        expect(sub).not.toHaveProperty("summary");
+        expect(sub).toHaveProperty("eventCount");
+      }
+      socket.destroy();
+    });
+
+    it("rejects a bad filter or view with a 400", async () => {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const socket = await sessionScopeSocket(app!, hookToken);
+      for (const [body, error] of [
+        [{ view: "tiny" }, "'view' must be"],
+        [{ alive: "yes" }, "'alive' must be a boolean"],
+        [{ alive: true, status: "exited" }, "drop one of the two"],
+        [{ status: ["exited"] }, "'status' must be one of"],
+        [{ status: "done" }, "'status' must be one of"],
+        [{ includeSubagentSummaries: 0 }, "'includeSubagentSummaries' must be a boolean"],
+        [{ sessionStatus: [] }, "'sessionStatus' must be a non-empty array"],
+        [{ sessionStatus: ["nope"] }, "in 'sessionStatus': nope"],
+      ] as const) {
+        const reply = await ask(socket, "sessions.children", body);
+        expect(reply).toMatchObject({ ok: false, status: 400 });
+        expect(reply.error).toContain(error);
+      }
+      socket.destroy();
+    });
+  });
+
   it("tells open connections the server is restarting before it drops them (#2271)", async () => {
     app = await buildApp();
     await app.ready();
@@ -650,6 +785,13 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
         expect.objectContaining({
           id: childId,
           sessionStatus: "rate_limited",
+          rateLimitResetAt: (reply.result as { rateLimitResetAt: string }).rateLimitResetAt,
+        }),
+      ]);
+      const compact = await ask(socket, "sessions.children", { view: "compact" });
+      expect(compact.result).toEqual([
+        expect.objectContaining({
+          id: childId,
           rateLimitResetAt: (reply.result as { rateLimitResetAt: string }).rateLimitResetAt,
         }),
       ]);

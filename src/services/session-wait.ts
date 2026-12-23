@@ -81,18 +81,20 @@ export type WaitResult =
     }
   | { aborted: true };
 
-/** Validates a caller-supplied `until` (statuses and/or severities). */
+/** Validates a caller-supplied `until` (statuses and/or severities). `field`
+ * names it in the error, for callers that take the same values elsewhere. */
 export function parseWaitUntil(
   raw: unknown,
+  field = "until",
 ): { ok: true; until: Set<string> } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, until: new Set(DEFAULT_WAIT_UNTIL) };
   if (!Array.isArray(raw) || raw.length === 0) {
-    return { ok: false, error: "'until' must be a non-empty array of statuses or severities" };
+    return { ok: false, error: `'${field}' must be a non-empty array of statuses or severities` };
   }
   const known = new Set<string>([...SESSION_STATUSES, ...SESSION_SEVERITIES]);
   for (const value of raw) {
     if (typeof value !== "string" || !known.has(value)) {
-      return { ok: false, error: `unknown status or severity in 'until': ${String(value)}` };
+      return { ok: false, error: `unknown status or severity in '${field}': ${String(value)}` };
     }
   }
   return { ok: true, until: new Set(raw as string[]) };

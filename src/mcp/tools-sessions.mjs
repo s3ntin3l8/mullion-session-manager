@@ -271,7 +271,10 @@ const listChildSessions = {
     "List the child sessions the calling session spawned (live and exited) with their derived " +
     "status (e.g. working, finished, awaiting_permission, exited). Works from inside a normal " +
     "agent session (session scope). Use it after spawn_child_session to see what each child is " +
-    "doing; read a child's output with get_scrollback. A rate_limited child also carries " +
+    "doing; read a child's output with get_scrollback. By default each child is a compact row " +
+    "(id, name, status fields, branch, subagents without summaries, and the start of its last " +
+    "message). Pass view: 'full' for the whole session row. A subagent's summary is only in the " +
+    "full view, or read it from the subagent's transcript. A rate_limited child also carries " +
     "rateLimitResetAt (ISO 8601 or null).",
   inputSchema: {
     type: "object",
@@ -282,10 +285,42 @@ const listChildSessions = {
           "The parent session whose children to list. Defaults to the calling session; naming " +
           "another session's id requires full scope (MULLION_AUTH_TOKEN).",
       },
+      status: {
+        type: "string",
+        enum: ["active", "killed", "exited"],
+        description: "Only children whose stored status is this. Omit for all of them.",
+      },
+      alive: {
+        type: "boolean",
+        description: "true is shorthand for status 'active': leaves out killed and exited ones.",
+      },
+      sessionStatus: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Only children whose derived status or severity is one of these, as in " +
+          "wait_for_session's 'until' (e.g. ['done', 'blocked'] or ['working']).",
+      },
+      view: {
+        type: "string",
+        enum: ["compact", "full"],
+        description: "Row shape. Defaults to 'compact'.",
+      },
+      includeSubagentSummaries: {
+        type: "boolean",
+        description:
+          "With view 'full', false drops each subagent's summary text. Defaults to true.",
+      },
     },
   },
   async handler(args, client) {
-    const result = await client.listChildSessions(args?.sessionId);
+    const result = await client.listChildSessions(args?.sessionId, {
+      status: args?.status,
+      alive: args?.alive,
+      sessionStatus: args?.sessionStatus,
+      view: args?.view ?? "compact",
+      includeSubagentSummaries: args?.includeSubagentSummaries,
+    });
     return JSON.stringify(result);
   },
 };

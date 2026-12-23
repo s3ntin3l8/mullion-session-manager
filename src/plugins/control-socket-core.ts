@@ -274,6 +274,8 @@ export interface Route {
   method: NonNullable<InjectOptions["method"]>;
   url: string;
   payload?: string;
+  /** Reshapes a successful reply's `result` before it is sent. */
+  shape?: (result: unknown) => unknown;
 }
 
 export const bad = (status: number, error: string): ReplyPayload => ({ ok: false, status, error });
@@ -347,8 +349,11 @@ export function routeOp(scopes: readonly Scope[], resolve: ResolveFn | DeclaredR
         },
         ...(resolved.payload !== undefined ? { payload: resolved.payload } : {}),
       };
+      const reply = await (fullOnly
+        ? injectRoute(ctx.app, ctx.conn, opts)
+        : injectAndShape(ctx.app, opts));
       ctx.reply(
-        await (fullOnly ? injectRoute(ctx.app, ctx.conn, opts) : injectAndShape(ctx.app, opts)),
+        reply.ok && resolved.shape ? { ...reply, result: resolved.shape(reply.result) } : reply,
       );
     },
   };

@@ -66,7 +66,7 @@ const SESSION_SPAWN_CHILD_SPEC = {
   "request-id": "string",
 };
 const SESSION_KILL_SPEC = { cascade: "string" };
-const SESSION_CHILDREN_SPEC = { status: "string" };
+const SESSION_CHILDREN_SPEC = { status: "string", compact: "boolean", alive: "boolean" };
 const SESSION_WAIT_SPEC = {
   until: "string",
   timeout: "string",
@@ -175,6 +175,8 @@ const sessionCommands = {
       }
       body.status = flags.status;
     }
+    if (flags.alive === true) body.alive = true;
+    if (flags.compact === true) body.view = "compact";
     const id = rest[0] ?? opts.session;
     if (id !== undefined) {
       const result = await client.request("sessions.children", { ...body, sessionId: id });

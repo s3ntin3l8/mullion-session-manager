@@ -298,6 +298,21 @@ describe("runCommand", () => {
     });
 
     // Phase 5 (Track B, issue #193 5.3b).
+    it("session children sends --compact and --alive as view and alive", async () => {
+      const client = fakeClient({ request: vi.fn(async () => []) });
+      expect(
+        await runCommand(["session", "children", "5", "--compact", "--alive"], {
+          client,
+          io: fakeIo(),
+        }),
+      ).toBe(0);
+      expect(client.request).toHaveBeenCalledWith("sessions.children", {
+        alive: true,
+        view: "compact",
+        sessionId: "5",
+      });
+    });
+
     it("session children passes the parent id and --status through, and rejects a bad --status", async () => {
       const client = fakeClient({ request: vi.fn(async () => []) });
       expect(

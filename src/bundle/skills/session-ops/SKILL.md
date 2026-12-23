@@ -67,7 +67,10 @@ only a hint: dropped if your panel isn't open in their current workspace within 
 
 Once spawned, you can supervise your children without full scope:
 `mullion session children` / `list_child_sessions` shows each child's derived
-status (`working`, `finished`, `awaiting_permission`, `exited`, ...);
+status (`working`, `finished`, `awaiting_permission`, `exited`, ...) — filter with
+`alive: true` (`--alive`) or `sessionStatus` (MCP and control socket only; the CLI has no flag for it); the MCP tool returns compact rows unless
+you pass `view: "full"` (the CLI is full unless `--compact`), and a subagent's summary is
+only in the full view or its transcript;
 `mullion session transcript <childId>` / `get_session_transcript` reads what the
 child actually said — the ordered conversation, user turns, replies and a line per tool
 call — from the agent's own transcript, and `--after <cursor>` (the cursor the previous

@@ -675,17 +675,19 @@ export class MullionClient {
 
   /** The calling session's children (or `sessionId`'s, at full scope). Same
    * own-session fallback as getScrollback below. */
-  async listChildSessions(sessionId) {
+  async listChildSessions(sessionId, options = {}) {
+    // Only what was given goes on the wire; the op's own defaults apply.
+    const body = Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined));
     if (sessionId !== undefined) {
-      return this.controlRequest("sessions.children", { sessionId });
+      return this.controlRequest("sessions.children", { ...body, sessionId });
     }
     try {
-      return await this.controlRequest("sessions.children", {});
+      return await this.controlRequest("sessions.children", body);
     } catch (err) {
       if (!isMissingIdError(err, "'sessionId' is required") || this.ownSessionId === undefined) {
         throw err;
       }
-      return this.controlRequest("sessions.children", { sessionId: this.ownSessionId });
+      return this.controlRequest("sessions.children", { ...body, sessionId: this.ownSessionId });
     }
   }
 

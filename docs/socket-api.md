@@ -415,12 +415,30 @@ or a later handoff. The relationship is read from the DB row, so an exited child
 inspectable. Anything else — an unrelated session, a sibling, a nonexistent
 id — is the same `403` (never a `404`, so a session can't probe which ids
 exist). Acting on a child also requires the _caller's own_ row to still be
-`active`. `sessions.children` lists the caller's children (live and exited,
-optional `body.status` filter) with their derived `sessionStatus`; full scope
-names the parent via `body.sessionId`. A child whose `sessionStatus` is
-`rate_limited` also carries `rateLimitResetAt` (ISO 8601, or `null` when no
-future reset was stated). `sessions.rename`, `attach`/`input`
-and `browser.*` remain self-only.
+`active`. `sessions.children` lists the caller's children (live and exited)
+with their derived `sessionStatus`; full scope names the parent via
+`body.sessionId`. See below for its filters and views. A child whose
+`sessionStatus` is `rate_limited` also carries `rateLimitResetAt` (ISO 8601, or
+`null` when no future reset was stated), in both views. `sessions.rename`,
+`attach`/`input` and `browser.*` remain self-only.
+
+**`sessions.children` filters and views.** All optional; a bad value is a `400`.
+
+- `status`: `active`, `killed` or `exited`, the stored status column.
+- `alive: true`: shorthand for `status: "active"` (combining it with another
+  `status` is a `400`).
+- `sessionStatus`: a non-empty array of derived statuses and/or severities, the
+  values `sessions.wait`'s `until` takes. Applied after the status is derived.
+- `view`: `"full"` (the default here and in the CLI) returns the whole session
+  rows. `"compact"` (the default of the `list_child_sessions` MCP tool) returns
+  `id`, `name`, `sessionStatus`, `sessionStatusSeverity`,
+  `sessionStatusDetail`, `status`, `liveBranch`, `lastTurnEndedAt`,
+  `subagentCount`, `subagents` (`agentId`, `agentType`, `startedAt`, `endedAt`;
+  no `summary`), `lastAssistantMessage` cut to 280 characters and
+  `lastAssistantMessageTruncated`, plus `rateLimitResetAt` on a `rate_limited`
+  child.
+- `includeSubagentSummaries: false`: with the full view, drops each subagent's
+  `summary`. Defaults to `true`.
 
 § `sessions.wait`, `sessions.wait_for_output`, `sessions.prompt` and `sessions.interrupt` at session scope may target **a child
 only** (waiting on yourself could only time out; prompting yourself is
