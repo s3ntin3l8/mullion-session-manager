@@ -1007,6 +1007,7 @@ describe("buildReviewPrompt follow-up round", () => {
       priorRound: { reviewedSha: "abc1234", findings: "- [critical] **a.ts:1** — fix" },
     });
     expect(out).toContain("every earlier critical or warning finding");
+    expect(out).toContain("`suggestion → warning` is a warning here");
     expect(out).toContain("Earlier suggestions are not tracked");
   });
 

@@ -982,8 +982,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   (`deriveVerdict`, `task-prompt.ts`): any `still-open`/`re-broken` earlier
   finding, any `missing`/`partial` scope item (or a `deviated` one that cites
   no declared decision, which counts as `missing`), or any
-  `critical`/`warning`/severity-less finding, makes it
-  `changes-requested`; only `suggestion` findings make it
+  `critical`/`warning`/severity-less finding or `suggestion` of kind `defect`,
+  makes it
+  `changes-requested`; only other `suggestion` findings make it
   `approved-with-suggestions`; none make it `approved`. The reviewer's own
   `verdict` field is only cross-checked — a disagreement is logged into
   `notes`. (One fail-safe: a bare `changes-requested` with no findings stays
@@ -998,7 +999,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `renderReviewFindingsMarkdown` renders the parsed verdict into the
   Hermes-style sectioned body actually posted: `**Verdict:**` line, then
   `### Critical` (severity `critical`), `### Warnings`
-  (`warning`/unset), `### Suggestions` (`suggestion`) — each with `- None`
+  (`warning`/unset, or a `defect` suggestion), `### Suggestions` (other
+  `suggestion`s) — each with `- None`
   when empty — preceded by `### Earlier findings` on a follow-up round and
   followed by `### Verified`/`### Notes`/`### Scope check`/`### Looks Good` when
   non-empty. A freeform (non-JSON) review renders verbatim instead, since
