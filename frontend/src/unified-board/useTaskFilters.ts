@@ -17,16 +17,23 @@ import {
   NO_EPIC,
   NO_HOST,
   agentOptions,
+  areaKeyOf,
   epicOptions,
   hostOptions,
   isFacetsSetting,
   isQuickView,
+  isWaitKind,
   noEpicCount,
   quickViewCounts,
   scopeTasks,
   matchesQuickView,
+  titleOptions,
+  typeKeyOf,
+  unblockCounts,
+  waitKindCounts,
 } from "./taskFilters.js";
 import type { FacetsSetting, QuickView, TaskFilters } from "./taskFilters.js";
+import type { TaskWaitKind } from "../../../src/shared/types.js";
 import { isCardDensity, isGroupBy } from "./taskLanes.js";
 import type { CardDensity, GroupBy } from "./taskLanes.js";
 
@@ -109,6 +116,18 @@ export function useTaskFilters(
   );
   const [selectedHosts, setSelectedHosts] = useState<string[]>(
     () => stringArray(readJSON<unknown>(STORAGE_KEYS.taskHostFilter, [])) ?? [],
+  );
+  const [selectedWaitKinds, setSelectedWaitKinds] = useState<TaskWaitKind[]>(() =>
+    (stringArray(readJSON<unknown>(STORAGE_KEYS.taskWaitFilter, [])) ?? []).filter(isWaitKind),
+  );
+  const [selectedTypes, setSelectedTypes] = useState<string[]>(
+    () => stringArray(readJSON<unknown>(STORAGE_KEYS.taskTypeFilter, [])) ?? [],
+  );
+  const [selectedAreas, setSelectedAreas] = useState<string[]>(
+    () => stringArray(readJSON<unknown>(STORAGE_KEYS.taskAreaFilter, [])) ?? [],
+  );
+  const [unblocking, setUnblockingState] = useState(() =>
+    readBool(STORAGE_KEYS.taskUnblocking, false),
   );
   const [text, setText] = useState("");
   const [hideDone, setHideDone] = useState(() => readBool(STORAGE_KEYS.taskHideDone, false));
@@ -207,6 +226,19 @@ export function useTaskFilters(
     [hosts],
   );
 
+  const waitCounts = useMemo(() => waitKindCounts(tasks), [tasks]);
+  const typeOpts = useMemo(() => titleOptions(tasks, typeKeyOf), [tasks]);
+  const areaOpts = useMemo(() => titleOptions(tasks, areaKeyOf), [tasks]);
+  const activeTypes = useMemo(
+    () => selectedTypes.filter((v) => typeOpts.some((o) => o.value === v)),
+    [selectedTypes, typeOpts],
+  );
+  const activeAreas = useMemo(
+    () => selectedAreas.filter((v) => areaOpts.some((o) => o.value === v)),
+    [selectedAreas, areaOpts],
+  );
+  const unblocks = useMemo(() => unblockCounts(tasks), [tasks]);
+
   const filters: TaskFilters = useMemo(
     () => ({
       projectIds: activeProjectIds,
@@ -214,13 +246,32 @@ export function useTaskFilters(
       epicKeys: activeEpicKeys,
       agents: activeAgents,
       hosts: activeHosts,
+      waitKinds: selectedWaitKinds,
+      types: activeTypes,
+      areas: activeAreas,
+      unblocking,
       text,
       showArchived,
     }),
-    [activeProjectIds, view, activeEpicKeys, activeAgents, activeHosts, text, showArchived],
+    [
+      activeProjectIds,
+      view,
+      activeEpicKeys,
+      activeAgents,
+      activeHosts,
+      selectedWaitKinds,
+      activeTypes,
+      activeAreas,
+      unblocking,
+      text,
+      showArchived,
+    ],
   );
 
-  const scoped = useMemo(() => scopeTasks(tasks, filters, sessions), [tasks, filters, sessions]);
+  const scoped = useMemo(
+    () => scopeTasks(tasks, filters, sessions, unblocks),
+    [tasks, filters, sessions, unblocks],
+  );
   const counts = useMemo(() => quickViewCounts(scoped), [scoped]);
   const visibleTasks = useMemo(
     () => (view === "all" ? scoped : scoped.filter((t) => matchesQuickView(t, view))),
@@ -230,11 +281,11 @@ export function useTaskFilters(
   // project one, so a project's number is what selecting it would add.
   const projectCounts = useMemo(() => {
     const counts = new Map<number, number>();
-    for (const t of scopeTasks(tasks, { ...filters, projectIds: [] }, sessions)) {
+    for (const t of scopeTasks(tasks, { ...filters, projectIds: [] }, sessions, unblocks)) {
       counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
     }
     return counts;
-  }, [tasks, filters, sessions]);
+  }, [tasks, filters, sessions, unblocks]);
   // Done tasks Clear done would drop that still have an open PR (in the project filter),
   // surfaced in its confirmation.
   const awaitingMergeCount = useMemo(
@@ -314,6 +365,40 @@ export function useTaskFilters(
     },
     [activeHosts],
   );
+  const toggleWaitKind = useCallback(
+    (value: TaskWaitKind) => {
+      const next = selectedWaitKinds.includes(value)
+        ? selectedWaitKinds.filter((k) => k !== value)
+        : [...selectedWaitKinds, value];
+      setSelectedWaitKinds(next);
+      writeJSON(STORAGE_KEYS.taskWaitFilter, next);
+    },
+    [selectedWaitKinds],
+  );
+  const toggleType = useCallback(
+    (value: string) => {
+      const next = activeTypes.includes(value)
+        ? activeTypes.filter((v) => v !== value)
+        : [...activeTypes, value];
+      setSelectedTypes(next);
+      writeJSON(STORAGE_KEYS.taskTypeFilter, next);
+    },
+    [activeTypes],
+  );
+  const toggleArea = useCallback(
+    (value: string) => {
+      const next = activeAreas.includes(value)
+        ? activeAreas.filter((v) => v !== value)
+        : [...activeAreas, value];
+      setSelectedAreas(next);
+      writeJSON(STORAGE_KEYS.taskAreaFilter, next);
+    },
+    [activeAreas],
+  );
+  const setUnblocking = useCallback((next: boolean) => {
+    setUnblockingState(next);
+    writeBool(STORAGE_KEYS.taskUnblocking, next);
+  }, []);
   const setFacets = useCallback((next: FacetsSetting) => {
     setFacetsState(next);
     writeString(STORAGE_KEYS.taskFacets, next);
@@ -337,8 +422,15 @@ export function useTaskFilters(
     writeJSON(STORAGE_KEYS.taskAgentFilter, []);
     setSelectedHosts([]);
     writeJSON(STORAGE_KEYS.taskHostFilter, []);
+    setSelectedWaitKinds([]);
+    writeJSON(STORAGE_KEYS.taskWaitFilter, []);
+    setSelectedTypes([]);
+    writeJSON(STORAGE_KEYS.taskTypeFilter, []);
+    setSelectedAreas([]);
+    writeJSON(STORAGE_KEYS.taskAreaFilter, []);
+    setUnblocking(false);
     setText("");
-  }, [setProjectIds, setEpicKeys]);
+  }, [setProjectIds, setEpicKeys, setUnblocking]);
 
   return {
     filters,
@@ -361,6 +453,15 @@ export function useTaskFilters(
     hostLabel,
     /** The host facet is only offered when a remote host is registered. */
     showHostFacet: remoteHosts,
+    waitCounts,
+    typeOpts,
+    areaOpts,
+    /** `unblockCounts` over the whole list: the cards' "Unblocks N" and the sort. */
+    unblocks,
+    toggleWaitKind,
+    toggleType,
+    toggleArea,
+    setUnblocking,
     recentProjectIds,
     hideDone,
     // Hiding Done would hide exactly what the Awaiting merge view asks for.

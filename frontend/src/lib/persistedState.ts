@@ -138,6 +138,12 @@ export const STORAGE_KEYS = {
   // The board's host filter (JSON string[] of host ids / "__unplaced__"). Absent in
   // state saved before it existed, which loads as [] (every host).
   taskHostFilter: "crs.taskHostFilter",
+  // #4224 — the "Waiting for", Type and Area filters (JSON string[]) and the
+  // "Unblocks others" switch.
+  taskWaitFilter: "crs.taskWaitFilter",
+  taskTypeFilter: "crs.taskTypeFilter",
+  taskAreaFilter: "crs.taskAreaFilter",
+  taskUnblocking: "crs.taskUnblocking",
   taskFacets: "crs.taskFacets",
   taskRecentProjects: "crs.taskRecentProjects",
   // #2841 — how the board groups its columns (none / epic / project) and card density.

@@ -10,6 +10,7 @@
 // from here for their function signatures; api/index.ts re-exports every
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
+import type { TaskWaitKind } from "../../../src/shared/types.js";
 import type {
   GitHubCiStatus,
   SessionStatus,
@@ -1771,6 +1772,9 @@ export interface Task {
   // currently-open blockers (empty for "clear", irrelevant for
   // "unresolved" — the UI shows "checking…" instead of the list then).
   dependencyCount: number | null;
+  // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
+  // null when it is not waiting. Optional: an older backend does not send it.
+  waitKind?: TaskWaitKind | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,

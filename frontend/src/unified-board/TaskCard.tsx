@@ -69,6 +69,7 @@ export function TaskCard({
   selected = false,
   inStack = false,
   queuePosition,
+  unblocksCount,
   refusesDrop = false,
 }: {
   task: Task;
@@ -102,6 +103,9 @@ export function TaskCard({
   // Place in the run queue (tasksBoard.ts queuePositions); unset for a task
   // that is not waiting to run.
   queuePosition?: number;
+  // How many unfinished tasks this one is an open blocker of (taskFilters.ts
+  // unblockCounts); unset for none.
+  unblocksCount?: number;
   // A running card is not a queue position: it takes no drop.
   refusesDrop?: boolean;
 }) {
@@ -455,6 +459,14 @@ export function TaskCard({
             title={queuePosition === 1 ? "Next to run" : `Number ${queuePosition} in the queue`}
           >
             {queuePosition === 1 ? "Next up" : `Queue #${queuePosition}`}
+          </span>
+        )}
+        {unblocksCount !== undefined && (
+          <span
+            className="task-card-unblocks"
+            title={`Open blocker of ${unblocksCount} unfinished ${unblocksCount === 1 ? "task" : "tasks"}`}
+          >
+            Unblocks {unblocksCount}
           </span>
         )}
         {isAwaitingMerge(task) && (

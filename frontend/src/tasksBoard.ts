@@ -127,9 +127,38 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
 // What one board column lists: the tasks of its status, plus Claimed ones in In
 // progress (after the running ones: queued work is waiting behind them). Each group
 // keeps its boardOrder.
-export function boardColumnTasks(tasks: Task[], columnId: TaskStatus): Task[] {
-  if (columnId !== "in_progress") return orderTasksForColumn(tasks, columnId);
-  return [...orderTasksForColumn(tasks, "in_progress"), ...orderTasksForColumn(tasks, "claimed")];
+// `unblocks` (the "Unblocks others" filter) lists the highest count first instead,
+// inside the same groups: running before queued, proposals before the backlog.
+export function boardColumnTasks(
+  tasks: Task[],
+  columnId: TaskStatus,
+  unblocks?: ReadonlyMap<number, number>,
+): Task[] {
+  const ordered = (status: TaskStatus) => {
+    const list = orderTasksForColumn(tasks, status);
+    if (!unblocks) return list;
+    const proposed = (t: Task) => (status === "backlog" && t.proposalState === "proposed" ? 0 : 1);
+    return list.sort(
+      (a, b) => proposed(a) - proposed(b) || (unblocks.get(b.id) ?? 0) - (unblocks.get(a.id) ?? 0),
+    );
+  };
+  if (columnId !== "in_progress") return ordered(columnId);
+  return [...ordered("in_progress"), ...ordered("claimed")];
+}
+
+const awaitsWork = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
+
+/**
+ * A Ready task that auto-claim could take now: the "Can start now" view, and which
+ * Ready cards carry a queue number.
+ */
+export function canStartNow(t: Task, now = Date.now()): boolean {
+  return (
+    t.status === "ready" &&
+    awaitsWork(t) &&
+    t.blockedState === "clear" &&
+    !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now)
+  );
 }
 
 /**
@@ -141,22 +170,16 @@ export function boardColumnTasks(tasks: Task[], columnId: TaskStatus): Task[] {
  * limit) keeps its number, though a later task or retry can start before it.
  */
 export function queuePositions(tasks: Task[], now = Date.now()): Map<number, number> {
-  const waiting = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
   // Every dispatch hold leaves its reason on the row.
   const claimed = orderTasksForColumn(tasks, "claimed").filter(
     (t) =>
-      waiting(t) &&
+      awaitsWork(t) &&
       t.blockedState !== "blocked" &&
       (t.failureReason === null ||
         t.failureReason.startsWith(WORKER_SLOT_WAIT_PREFIX) ||
         t.failureReason.startsWith(REVIEW_CAP_WAIT_PREFIX)),
   );
-  const ready = orderTasksForColumn(tasks, "ready").filter(
-    (t) =>
-      waiting(t) &&
-      t.blockedState === "clear" &&
-      !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now),
-  );
+  const ready = orderTasksForColumn(tasks, "ready").filter((t) => canStartNow(t, now));
   return new Map([...claimed, ...ready].map((t, i) => [t.id, i + 1]));
 }
 

@@ -7,8 +7,34 @@ import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { DisplayMenuPanel, FilterMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
-import { NO_EPIC, QUICK_VIEWS, activeFilterCount, followOption } from "./taskFilters.js";
+import {
+  NO_EPIC,
+  QUICK_VIEWS,
+  activeFilterCount,
+  followOption,
+  titleValueLabel,
+  waitKindLabel,
+} from "./taskFilters.js";
 import type { TaskFilterApi } from "./useTaskFilters.js";
+
+function FilterToken({
+  text,
+  removeLabel,
+  onRemove,
+}: {
+  text: string;
+  removeLabel: string;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="task-token">
+      {text}
+      <button type="button" aria-label={removeLabel} onClick={onRemove}>
+        <CloseIcon size={10} aria-hidden="true" />
+      </button>
+    </span>
+  );
+}
 
 // The Task Master board's single filter row (epic #2847, #2840; mockup view
 // "1 · Filter bar"): facets toggle, project picker, quick-view tabs, Filter menu,
@@ -90,6 +116,17 @@ export function TaskFilterBar({
       hostOpts={api.hostOpts}
       selectedHosts={filters.hosts}
       onToggleHost={api.showHostFacet ? api.toggleHost : undefined}
+      waitCounts={api.waitCounts}
+      selectedWaitKinds={filters.waitKinds}
+      onToggleWaitKind={api.toggleWaitKind}
+      typeOpts={api.typeOpts}
+      selectedTypes={filters.types}
+      onToggleType={api.toggleType}
+      areaOpts={api.areaOpts}
+      selectedAreas={filters.areas}
+      onToggleArea={api.toggleArea}
+      unblocking={filters.unblocking}
+      onUnblocking={api.setUnblocking}
       text={filters.text}
       onText={api.setText}
     />
@@ -201,6 +238,10 @@ export function TaskFilterBar({
     (filters.epicKeys.length > 0 ? 1 : 0) +
     (filters.agents.length > 0 ? 1 : 0) +
     (filters.hosts.length > 0 ? 1 : 0) +
+    (filters.waitKinds.length > 0 ? 1 : 0) +
+    (filters.types.length > 0 ? 1 : 0) +
+    (filters.areas.length > 0 ? 1 : 0) +
+    (filters.unblocking ? 1 : 0) +
     (filters.text.trim() !== "" ? 1 : 0);
   const epicLabel = (key: string) =>
     key === NO_EPIC ? "No epic" : (api.epicOpts.find((o) => o.key === key)?.label ?? key);
@@ -298,6 +339,37 @@ export function TaskFilterBar({
               </span>
             );
           })}
+          {filters.unblocking && (
+            <FilterToken
+              text="Unblocks others"
+              removeLabel="Remove unblocks others filter"
+              onRemove={() => api.setUnblocking(false)}
+            />
+          )}
+          {filters.waitKinds.map((kind) => (
+            <FilterToken
+              key={kind}
+              text={`Waiting for: ${waitKindLabel(kind)}`}
+              removeLabel={`Remove waiting filter ${waitKindLabel(kind)}`}
+              onRemove={() => api.toggleWaitKind(kind)}
+            />
+          ))}
+          {filters.types.map((type) => (
+            <FilterToken
+              key={type}
+              text={`Type: ${titleValueLabel(type)}`}
+              removeLabel={`Remove type filter ${titleValueLabel(type)}`}
+              onRemove={() => api.toggleType(type)}
+            />
+          ))}
+          {filters.areas.map((area) => (
+            <FilterToken
+              key={area}
+              text={`Area: ${titleValueLabel(area)}`}
+              removeLabel={`Remove area filter ${titleValueLabel(area)}`}
+              onRemove={() => api.toggleArea(area)}
+            />
+          ))}
           {filters.text.trim() !== "" && (
             <span className="task-token">
               Text: “{filters.text.trim()}”
