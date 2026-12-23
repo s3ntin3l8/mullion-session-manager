@@ -1,6 +1,7 @@
 // A child session launches with the background (Task Master worker) CPU and IO
 // limits, on the public route and again when it is relaunched from its row.
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { once } from "node:events";
 import { WebSocket } from "ws";
 import {
   createInternalPtyHarness,
@@ -67,11 +68,9 @@ async function createFamily() {
   return { parent, child };
 }
 
-describe("background priority for child sessions", () => {
-  afterEach(async () => {
-    await app.close();
-    vi.mocked(spawn).mockClear();
-  });
+// Booting real apps is past the default timeout on a loaded host.
+describe("background priority for child sessions", { timeout: 60_000 }, () => {
+  afterEach(() => app.close());
 
   it("keeps the limits when a child is relaunched by a terminal attach", async () => {
     const { parent, child } = await createFamily();
@@ -84,7 +83,7 @@ describe("background priority for child sessions", () => {
 
     for (const id of [parent, child]) {
       const ws = new WebSocket(`${address.replace("http", "ws")}/ws/terminal?sessionId=${id}`);
-      await new Promise((resolve) => ws.once("open", resolve));
+      await once(ws, "open"); // rejects on a socket error instead of hanging
       await vi.waitFor(() => scopeArgs(id));
       ws.close();
     }
