@@ -543,14 +543,14 @@ describe("upsertIssueTask (#490a)", () => {
         .get()!;
     }
 
-    function failTask(
+    function cancelTask(
       issueNumber: number,
       overrides: { failureReason?: string; branchName?: string; worktreePath?: string } = {},
     ) {
       app.db
         .update(tasks)
         .set({
-          status: "failed",
+          status: "cancelled",
           failureReason: overrides.failureReason ?? FAILURE_REASON_LABEL_LOST,
           completedAt: new Date(),
           branchName: overrides.branchName,
@@ -560,7 +560,7 @@ describe("upsertIssueTask (#490a)", () => {
         .run();
     }
 
-    it("resurrects a label-lost failed task to ready on re-sighting", () => {
+    it("resurrects a label-lost cancelled task to ready on re-sighting", () => {
       upsertIssueTask(app, projectId, {
         number: 950,
         title: "Comes back",
@@ -568,7 +568,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/950",
         authorAssociation: "OWNER",
       });
-      failTask(950);
+      cancelTask(950);
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, {
@@ -587,7 +587,7 @@ describe("upsertIssueTask (#490a)", () => {
         taskId: row.id,
         projectId,
         kind: "transition",
-        from: "failed",
+        from: "cancelled",
         to: "ready",
         ts: expect.any(Number),
       });
@@ -601,7 +601,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/951",
         authorAssociation: "OWNER",
       });
-      failTask(951);
+      cancelTask(951);
 
       upsertIssueTask(app, projectId, {
         number: 951,
@@ -623,7 +623,7 @@ describe("upsertIssueTask (#490a)", () => {
         authorAssociation: "OWNER",
         subIssues: { total: 3, completed: 0 },
       });
-      failTask(9510);
+      cancelTask(9510);
 
       upsertIssueTask(app, projectId, {
         number: 9510,
@@ -637,7 +637,7 @@ describe("upsertIssueTask (#490a)", () => {
       expect(rowFor(9510).status).toBe("backlog");
     });
 
-    it("does not resurrect a task that failed because its issue was closed", () => {
+    it("does not resurrect a task cancelled because its issue was closed", () => {
       upsertIssueTask(app, projectId, {
         number: 952,
         title: "Was closed",
@@ -645,7 +645,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/952",
         authorAssociation: "OWNER",
       });
-      failTask(952, { failureReason: FAILURE_REASON_ISSUE_CLOSED });
+      cancelTask(952, { failureReason: FAILURE_REASON_ISSUE_CLOSED });
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, {
@@ -656,7 +656,7 @@ describe("upsertIssueTask (#490a)", () => {
         authorAssociation: "OWNER",
       });
 
-      expect(rowFor(952).status).toBe("failed");
+      expect(rowFor(952).status).toBe("cancelled");
       expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
     });
 
@@ -665,8 +665,8 @@ describe("upsertIssueTask (#490a)", () => {
     // changed) independently of resurrection, since resurrection is a
     // separate, independently-guarded UPDATE. Confirms the two don't get
     // confused: an ordinary title-changing re-sighting must not resurrect a
-    // closed-reason failed task just because the main upsert wrote.
-    it("does not resurrect a closed-reason failed task even when its title also changes", () => {
+    // closed-reason cancelled task just because the main upsert wrote.
+    it("does not resurrect a closed-reason cancelled task even when its title also changes", () => {
       upsertIssueTask(app, projectId, {
         number: 956,
         title: "Was closed",
@@ -674,7 +674,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/956",
         authorAssociation: "OWNER",
       });
-      failTask(956, { failureReason: FAILURE_REASON_ISSUE_CLOSED });
+      cancelTask(956, { failureReason: FAILURE_REASON_ISSUE_CLOSED });
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, {
@@ -686,7 +686,7 @@ describe("upsertIssueTask (#490a)", () => {
       });
 
       const row = rowFor(956);
-      expect(row.status).toBe("failed");
+      expect(row.status).toBe("cancelled");
       expect(row.title).toBe("Was closed (retitled)");
       expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
     });
@@ -699,7 +699,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/953",
         authorAssociation: "OWNER",
       });
-      failTask(953, { branchName: "mullion/task-953" });
+      cancelTask(953, { branchName: "mullion/task-953" });
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, {
@@ -710,7 +710,7 @@ describe("upsertIssueTask (#490a)", () => {
         authorAssociation: "OWNER",
       });
 
-      expect(rowFor(953).status).toBe("failed");
+      expect(rowFor(953).status).toBe("cancelled");
       expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
     });
 
@@ -722,7 +722,7 @@ describe("upsertIssueTask (#490a)", () => {
         htmlUrl: "https://x/954",
         authorAssociation: "OWNER",
       });
-      failTask(954, { worktreePath: "/tmp/mullion-task-954" });
+      cancelTask(954, { worktreePath: "/tmp/mullion-task-954" });
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, {
@@ -733,11 +733,11 @@ describe("upsertIssueTask (#490a)", () => {
         authorAssociation: "OWNER",
       });
 
-      expect(rowFor(954).status).toBe("failed");
+      expect(rowFor(954).status).toBe("cancelled");
       expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
     });
 
-    it("does not resurrect a task in a non-failed status", () => {
+    it("does not resurrect a task in a non-cancelled status", () => {
       upsertIssueTask(app, projectId, {
         number: 955,
         title: "Fine as-is",
