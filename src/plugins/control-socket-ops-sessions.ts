@@ -13,6 +13,7 @@ import { DEFAULT_MESSAGE_TTL_MS, provenanceLabel } from "../services/session-mes
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { resolveBackend } from "../services/session-backend.js";
 import { deliverPrompt } from "../services/session-prompt.js";
+import { spawnQuotaWarning } from "../services/spawn-quota-warning.js";
 import { adoptSurvivingSession } from "../services/session-adopt.js";
 import { MAX_PROMPT_BYTES, sanitizePromptText } from "../services/hook-adapters/shared.js";
 import {
@@ -695,9 +696,16 @@ export const sessionOps: Record<string, OpSpec> = {
         );
         // The MCP/CLI clients surface only the text of a failure, so name the
         // kept session in it (#3976).
-        return !created.ok && created.sessionId !== undefined
-          ? { ...created, error: `${created.error} (session ${created.sessionId})` }
-          : created;
+        if (!created.ok) {
+          return created.sessionId !== undefined
+            ? { ...created, error: `${created.error} (session ${created.sessionId})` }
+            : created;
+        }
+        // Issue #4202 — computed inside `create`, so the ledger replays the
+        // first answer rather than recomputing it for a retried requestId.
+        const result = created.result as { id: number };
+        const quotaWarning = spawnQuotaWarning(app, Number(parent.id), result.id);
+        return quotaWarning ? { ...created, result: { ...result, quotaWarning } } : created;
       };
       if (requestId === undefined) {
         reply(await create());

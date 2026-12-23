@@ -472,6 +472,10 @@ export interface AppSettings {
     // on how many sessions a compromised or looping agent's inherited
     // token could spawn. This is that backstop.
     maxChildSessionsPerParent: number;
+    // Issue #4202 — sessions.spawn_child adds a `quotaWarning` once the
+    // child's provider has used this share of a quota window (needs Runway).
+    // 0 turns it off.
+    fanOutQuotaWarnPercent: number;
     // Phase 5 (Track B, issue #194 5.4) — whether a spawned child session's
     // dockview panel opens automatically, positioned next to its parent's
     // (frontend/src/App.tsx, frontend/src/panelUtils.ts's

@@ -38,6 +38,8 @@ const spawnChildSession = {
     "normal agent session (session scope) — it does not require full scope. Your own " +
     "project's dock (start_dock_session/stop_dock_session) is session-reachable too. A hard cap on " +
     "live children per parent applies (settings.sessions.maxChildSessionsPerParent). " +
+    "A 'quotaWarning' in the reply means your live children on that agent share a nearly used " +
+    "provider quota (its windows and reset times are listed): spawn fewer, or stagger them. " +
     "The first spawn on a host with no checkout of the project yet takes longer (up to ~10 " +
     "minutes) while the checkout is prepared; the call still returns the session, with a " +
     "'note' saying so. If it times out, retry the same call with the same 'requestId'. " +
