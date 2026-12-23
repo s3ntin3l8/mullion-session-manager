@@ -312,6 +312,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ),
     workflowConventionsAppliedText: "",
     maxChildSessionsPerParent: 5,
+    fanOutQuotaWarnPercent: 70,
     autoOpenChildPanels: false,
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,
@@ -664,6 +665,12 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         min: 1,
         max: 50,
         fallback: DEFAULT_SETTINGS.sessions.maxChildSessionsPerParent,
+      }),
+      // 0 turns the fan-out quota warning off.
+      fanOutQuotaWarnPercent: safeNumber(settings.sessions.fanOutQuotaWarnPercent, {
+        min: 0,
+        max: 100,
+        fallback: DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent,
       }),
     },
     // -1 = inherit from the env var. The floors keep a stray small value

@@ -247,6 +247,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // (#2412).
     workflowConventionsAppliedText: "",
     maxChildSessionsPerParent: 5,
+    fanOutQuotaWarnPercent: 70,
     autoOpenChildPanels: false,
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,

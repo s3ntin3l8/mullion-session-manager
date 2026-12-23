@@ -858,6 +858,22 @@ describe("Settings -> Sessions -> Max child sessions per parent", () => {
     expect(useDashboardStore.getState().settings.sessions.maxChildSessionsPerParent).toBe(10);
   });
 
+  it("updates the fan-out quota warning threshold, 0 (off) included", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="sessions" />);
+
+    const row = await screen.findByText("Fan-out quota warning");
+    const input = row
+      .closest(".settings-row")
+      ?.querySelector("input[type=number]") as HTMLInputElement;
+    expect(input).toHaveValue(70);
+
+    await user.clear(input);
+    await user.type(input, "0");
+
+    expect(useDashboardStore.getState().settings.sessions.fanOutQuotaWarnPercent).toBe(0);
+  });
+
   it("PATCHes /api/settings with the changed field, debounced", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="sessions" />);

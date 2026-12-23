@@ -669,6 +669,21 @@ describe("DEFAULT_SETTINGS.sessions.maxChildSessionsPerParent", () => {
   });
 });
 
+// Issue #4202 — the spawn_child quota warning's threshold.
+describe("DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent", () => {
+  const merged = (value: number) =>
+    mergeSettings({ sessions: { fanOutQuotaWarnPercent: value } }).sessions.fanOutQuotaWarnPercent;
+
+  it("defaults to 70 and accepts 0 (off) through 100", () => {
+    expect(DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent).toBe(70);
+    expect([0, 55, 100].map(merged)).toEqual([0, 55, 100]);
+  });
+
+  it("falls back to the default outside 0-100", () => {
+    expect([-1, 101, Number.NaN].map(merged)).toEqual([70, 70, 70]);
+  });
+});
+
 // Phase 5 (Track B, issue #194 5.4) — gates ONLY whether a spawned child's
 // dockview panel auto-opens (App.tsx); the child itself always shows in the
 // sidebar regardless. Default false since this is the codebase's first

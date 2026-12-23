@@ -191,6 +191,19 @@ export function SessionsSection() {
           onChange={(v) => updateSettings({ sessions: { maxChildSessionsPerParent: v } })}
         />
       </Row>
+      <Row
+        label="Fan-out quota warning"
+        desc="Tell an agent that spawns a second child when the provider's quota is this much used. Needs Runway. 0 turns it off."
+      >
+        <NumberField
+          value={s.fanOutQuotaWarnPercent}
+          min={0}
+          max={100}
+          width={46}
+          suffix="%"
+          onChange={(v) => updateSettings({ sessions: { fanOutQuotaWarnPercent: v } })}
+        />
+      </Row>
 
       <div style={{ paddingTop: 6 }}>
         <GroupHeading title="Cleanup & history" />
