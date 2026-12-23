@@ -651,7 +651,7 @@ export async function dispatchQueuedRetry(
         mode: "retry",
         reusedWorktree: worktree.reused === true,
         agentCommand: command,
-        delegation: resolveWorkerDelegation(app, command, task, roundReason),
+        delegation: resolveWorkerDelegation(app, command, task),
         issueLabel: app.config.MULLION_TASK_LABEL,
         // #778 — resolved against the OWNING host's own sessionsDir; see
         // task-reconciler.ts's spawnReviewAgentNow for the full rationale.

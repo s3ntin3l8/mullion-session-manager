@@ -152,7 +152,8 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       await app.close();
     };
     cleanups.push(cleanup);
-    return { app, id: row.id, project, cwd, load, lastPrompt };
+    const lastModel = () => spawn.mock.calls.at(-1)?.[1].model;
+    return { app, id: row.id, project, cwd, load, lastPrompt, lastModel };
   }
 
   /** The round's worker hits its quota: park it, then claim it back and resume. */
@@ -258,6 +259,39 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load().approvalCarriedAt).toBeNull();
   });
 
+  it("a resumed round spawns on its roundModels entry; a Reject seed keeps the default (#4165)", async () => {
+    const ctx = await setup("park-round-model");
+    const patch = (roundModels: object) =>
+      ctx.app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { roundModels } },
+      });
+    await patch({ suggestions: { claude: "sonnet" } });
+    try {
+      await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
+        reason: "suggestions",
+        seedPrompt: "SUGGESTIONS ROUND",
+      });
+      await parkAndResume(ctx);
+      expect(ctx.lastModel()).toBe("sonnet");
+
+      // Reject stores a seed with no round reason.
+      ctx.app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, ctx.id)).run();
+      const res = await ctx.app.inject({
+        method: "POST",
+        url: `/api/tasks/${ctx.id}/reject`,
+        payload: { feedback: "please redo" },
+      });
+      expect(res.statusCode).toBe(200);
+      await parkAndResume(ctx);
+      expect(ctx.lastPrompt()).toContain("please redo");
+      expect(ctx.lastModel()).toBeUndefined();
+    } finally {
+      await patch({});
+    }
+  });
+
   async function parkAndReplace(ctx: Awaited<ReturnType<typeof setup>>) {
     // A re-placed resume checks the branch out from origin on a host that has
     // no checkout of it: give the repo an origin holding the branch, and drop
@@ -338,13 +372,24 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       .where(eq(tasks.id, ctx.id))
       .run();
 
+    const patch = (roundModels: object) =>
+      ctx.app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { roundModels } },
+      });
+    await patch({ suggestions: { claude: "sonnet" } });
+    cleanups.unshift(async () => void (await patch({})));
     expect((await enqueueRetry(ctx.app, ctx.id)).ok).toBe(true);
     expect(ctx.load().resumeSeedPrompt).toBeNull();
+    // The reason outlives the seed, and must not pick a model on its own.
+    expect(ctx.load().resumeRoundReason).toBe("suggestions");
     if (ctx.load().status === "claimed") await dispatchQueuedRetry(ctx.app, ctx.id);
     await waitForTaskRunning(ctx.app, ctx.id);
 
     expect(ctx.lastPrompt()).toContain("This is a retry");
     expect(ctx.lastPrompt()).not.toContain(seed);
+    expect(ctx.lastModel()).toBeUndefined();
     expect(ctx.load()).toMatchObject({ resumeSeedPrompt: null, approvalCarriedAt: null });
   });
 
