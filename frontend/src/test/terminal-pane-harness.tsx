@@ -261,6 +261,8 @@ export function renderPane(
   extra: {
     active?: boolean;
     inputAffordances?: boolean;
+    readOnly?: boolean;
+    theme?: ResolvedTheme;
     onOpenFile?: (path: string, line?: number) => void;
   } = {},
 ) {
@@ -276,7 +278,7 @@ export function renderPane(
         keyCapture: { ctrlR: true, ctrlL: true, ctrlK: true },
       },
     }),
-    theme: "dark" as ResolvedTheme,
+    theme: extra.theme ?? ("dark" as ResolvedTheme),
     settingsLoaded: true,
     projects: [],
     sessions: [],

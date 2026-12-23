@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api, ApiError } from "../../api/index.js";
+import { getReportedPalette } from "../../lib/reportedPalette.js";
 import { connectEventsStream, type EventsClientHandle } from "../../eventsClient.js";
 import {
   addEvent,
@@ -175,6 +176,12 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
           const hostKey = hostId ?? "local";
           const restarted = knownBootIds.has(hostKey) && knownBootIds.get(hostKey) !== bootId;
           knownBootIds.set(hostKey, bootId);
+          // #1339 — the primary's process-wide terminal palette is in memory,
+          // so a restart forgets it while this dashboard stays open.
+          const palette = getReportedPalette();
+          if (restarted && hostId === undefined && palette) {
+            void api.putTerminalPalette(palette).catch(() => {});
+          }
           set((state) => ({
             lastSeenSeq: restarted
               ? adoptServerCursors(state.lastSeenSeq, cursors)

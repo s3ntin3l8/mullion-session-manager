@@ -524,6 +524,9 @@ export interface Session {
   // Issue #1624 — advisory placement hint from spawn_child's `open`: open this
   // child's panel beside its parent even when the auto-open setting is off.
   openHint?: "right" | "below" | null;
+  // #1339 — dark/light mode of the palette this session was started with; null
+  // or absent when unknown.
+  startTheme?: "dark" | "light" | null;
   name: string | null;
   // True once the user has explicitly renamed this session (PATCH
   // /api/sessions/:id) — false for a launch-time name pattern (see

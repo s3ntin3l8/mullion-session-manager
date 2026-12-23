@@ -29,6 +29,8 @@
 // Master worker, the control socket, an older primary) falls back to the one
 // process-wide palette (last reporter wins), which can still be the other
 // dashboard's. A
+// child session without one inherits its parent's creation palette (#1339,
+// session-start-palette.ts, which also keeps each session's on its row). A
 // running session is never re-answered when another pane attaches later: the
 // program asked once, at startup.
 //
