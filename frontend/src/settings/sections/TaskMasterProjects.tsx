@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Project } from "../../api/index.js";
 import { useDashboardStore } from "../../store/index.js";
-import { Eyebrow, Toggle } from "../../ui/primitives.js";
+import { Eyebrow, TextInput, Toggle } from "../../ui/primitives.js";
 import { parseMaxTaskWorkers } from "./maxTaskWorkers.js";
 
 // Issue #4215 — auto-claim and the task limit of each project, saved per row.
@@ -61,7 +61,7 @@ function ProjectRow({ project }: { project: Project }) {
         </span>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ color: "var(--dim)" }}>Max tasks at once</span>
-          <input
+          <TextInput
             // Text, not number: a number input reports unparseable text as ""
             // and that would silently clear the limit.
             type="text"
