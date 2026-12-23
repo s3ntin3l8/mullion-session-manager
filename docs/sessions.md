@@ -365,7 +365,9 @@ session bar, or fold half header.
   host. Hosts that cannot take the session are disabled with the reason, for
   example offline, parked or without a checkout of the project. With another
   host chosen, ignored files (such as `.env`) do not move and the original
-  session keeps running; the dialog stays open while the transfer runs.
+  session keeps running; the dialog stays open while the transfer runs. If the
+  chosen host is removed before you continue, the dialog returns to the current
+  host and asks for the agent CLI again.
 
 Both actions keep the source session running and report errors in the dialog,
 including when the source transcript is unavailable.

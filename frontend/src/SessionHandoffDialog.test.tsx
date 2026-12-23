@@ -123,6 +123,47 @@ describe("SessionHandoffDialog host choice", () => {
     act(() => useDashboardStore.setState({ hosts: [local, { ...mini, health: "offline" }] }));
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
+
+  it.each([
+    ["no other host is left", [local]],
+    ["another host remains", [local, makeHost({ id: "other", name: "laptop" })]],
+  ])("returns to the current host when the chosen one is removed and %s", async (_, hosts) => {
+    handoffSession.mockResolvedValue(session);
+    const user = open();
+    await pick(user, "Host", "mac-mini");
+    await pick(user, "Agent CLI", "Codex");
+    act(() => useDashboardStore.setState({ hosts }));
+
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.getByText(/on the same host/)).toBeInTheDocument();
+    if (hosts.length > 1) {
+      expect(screen.getByRole("combobox", { name: "Host" })).toHaveTextContent(
+        "this server (current host)",
+      );
+    }
+    // The removed host's CLI choice does not carry over to this one.
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await pick(user, "Agent CLI", "Claude Code");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(handoffSession.mock.calls[0]?.[1]).toMatchObject({
+      command: "claude",
+      targetHostId: undefined,
+    });
+  });
+
+  it("keeps the error of a transfer whose host was removed while it ran", async () => {
+    let fail!: (error: Error) => void;
+    handoffSession.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const user = open();
+    await pick(user, "Host", "mac-mini");
+    await pick(user, "Agent CLI", "Codex");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    act(() => useDashboardStore.setState({ hosts: [local] }));
+    expect(screen.getByRole("button", { name: "Transferring…" })).toBeInTheDocument();
+    await act(async () => fail(new ApiError("Host not found", 404)));
+    expect(screen.getByRole("alert")).toHaveTextContent("Host not found");
+    expect(screen.getByText(/on the same host/)).toBeInTheDocument();
+  });
 });
 
 describe("handoffHostOptions", () => {

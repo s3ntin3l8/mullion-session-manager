@@ -59,8 +59,8 @@ export function SessionHandoffDialog({
   const command = side ? sourceCli : targetCli;
   const hostOptions = side ? [] : handoffHostOptions(hosts, project, sourceHostId);
   const elsewhere = hostId !== sourceHostId;
-  // A refresh can disable or remove the chosen host: hold the submit rather
-  // than silently continuing somewhere else.
+  // A refresh can disable the chosen host: hold the submit rather than
+  // silently continuing somewhere else.
   const hostBlocked = elsewhere && !hostOptions.some((o) => o.value === hostId && !o.disabled);
   const canSubmit = Boolean(command) && !hostBlocked;
   const targetName = handoffHostName(
@@ -73,6 +73,16 @@ export function SessionHandoffDialog({
   useEffect(() => {
     if (!side) void refreshHosts().catch(() => {});
   }, [refreshHosts, side]);
+
+  // A host that left the list has no option to show: go back to the current
+  // one and drop its CLI, so the next submit is a fresh choice. An in-flight
+  // transfer keeps its target, and a submit error stays visible.
+  if (!submitting && elsewhere && !hostOptions.some((o) => o.value === hostId)) {
+    setHostId(sourceHostId);
+    setChoices(null);
+    setTargetCli("");
+    setLoadError(null);
+  }
 
   const chooseHost = (next: string) => {
     if (submitting || next === hostId) return;
