@@ -22,6 +22,8 @@ import { taskWatcherPlugin } from "./plugins/task-watcher.js";
 import { webhookReconcilerPlugin } from "./plugins/webhook-reconciler.js";
 import { gitFetcherPlugin } from "./plugins/git-fetcher.js";
 import { githubApiBasePlugin } from "./plugins/github-api-base.js";
+import { githubRequestStatsPlugin } from "./plugins/github-request-stats.js";
+import { githubRequestStatsRoute } from "./routes/github-request-stats.js";
 import { sessionGithubRefresherPlugin } from "./plugins/session-github-refresher.js";
 import { sessionWorktreeSweepPlugin } from "./plugins/session-worktree-sweep.js";
 import { hostHeartbeatPlugin } from "./plugins/host-heartbeat.js";
@@ -152,6 +154,8 @@ export async function buildApp() {
   // app.config.
   await app.register(envPlugin);
   await app.register(githubApiBasePlugin);
+  // Before every route, so its preHandler hook covers them all.
+  await app.register(githubRequestStatsPlugin);
 
   // Issue #3535 (follows #3476, #3477) — fleet-secret enrollment has been
   // removed; warn once at startup if MULLION_ENROLLMENT_SECRET is still set in
@@ -642,6 +646,7 @@ export async function buildApp() {
   await app.register(serverInfoRoute);
   await app.register(terminalPaletteRoute);
   await app.register(systemResourcesRoute);
+  await app.register(githubRequestStatsRoute);
   await app.register(updatesRoute);
   await app.register(settingsRoute);
   await app.register(workflowConventionsRoute);

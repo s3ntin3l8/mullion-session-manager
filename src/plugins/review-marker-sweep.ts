@@ -1,6 +1,7 @@
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { sweepOpenReviewMarkers } from "../services/hermes-review.js";
+import { runAsGitHubCaller } from "../services/github-request-stats.js";
 
 // Periodic close of the review relay's in-flight markers (the "Hermes review"
 // check run). The marker is otherwise closed only when something polls the
@@ -23,7 +24,7 @@ export const reviewMarkerSweepPlugin = fp(async (app: FastifyInstance) => {
     timer = setInterval(() => {
       if (running) return;
       running = true;
-      sweepOpenReviewMarkers(app)
+      runAsGitHubCaller("review-marker-sweep", () => sweepOpenReviewMarkers(app))
         .catch((err: unknown) => {
           app.log.error({ err }, "[review-marker-sweep] sweep failed");
         })

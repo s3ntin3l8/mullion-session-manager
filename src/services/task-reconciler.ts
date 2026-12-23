@@ -60,6 +60,7 @@ import {
 } from "./task-reconciler-review-ingest.js";
 import { processPendingReviewSpawns } from "./task-reconciler-review-spawn.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+import { runAsGitHubCaller } from "./github-request-stats.js";
 
 /**
  * #722's fix — decides whether a "-> reviewing" transition (both call sites
@@ -193,7 +194,11 @@ export async function checkReviewingGate(
  * unreachable right now is skipped entirely for this pass, never treated as
  * "every task on it should fail."
  */
-export async function reconcileTasks(app: FastifyInstance): Promise<void> {
+export function reconcileTasks(app: FastifyInstance): Promise<void> {
+  return runAsGitHubCaller("task-reconciler", () => reconcileTasksSweep(app));
+}
+
+async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // Independent of the claimed/in_progress pass below — must not sit behind
   // its own `rows.length === 0` early return, or a reviewing task's
   // findings would never be processed on a tick with no claimed/in_progress

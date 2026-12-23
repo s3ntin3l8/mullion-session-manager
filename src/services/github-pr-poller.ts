@@ -35,6 +35,7 @@ import { resolveGitHubPoll, toActivityIntervals } from "./runtime-config.js";
 import { getStoredSettings } from "./settings.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
+import { runAsGitHubCaller } from "./github-request-stats.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -430,7 +431,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     const repoRows = await resolveAllRepos();
     if (cleanupCalled) return;
 
-    await pollOnce(repoRows);
+    await runAsGitHubCaller("pr-poller", () => pollOnce(repoRows));
     if (cleanupCalled) return;
 
     scheduleNext(
@@ -470,25 +471,27 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     const timers: ReturnType<typeof setTimeout>[] = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const t = setTimeout(async () => {
-        if (cleanupCalled) return;
-        try {
-          const repoRef =
-            row.hostId === LOCAL_HOST_ID
-              ? parseGitRemote(row.cwd)
-              : await resolveRemoteRepoRef(app, row);
-          if (!repoRef) return;
-          // #489 remaining scope — see pollOnce's own comment above.
-          const token = await resolveGitHubToken(app, repoRef, "read");
-          if (!token) return;
-          const repoKey = `${repoRef.owner}/${repoRef.repo}`;
-          await refreshRepo(token, repoRef.owner, repoRef.repo, repoKey, null, row.id);
-        } catch (err) {
-          app.log.warn(
-            { err, hostId: row.hostId, cwd: row.cwd },
-            "[github-pr-poller] initial fetch failed",
-          );
-        }
+      const t = setTimeout(() => {
+        void runAsGitHubCaller("pr-poller", async () => {
+          if (cleanupCalled) return;
+          try {
+            const repoRef =
+              row.hostId === LOCAL_HOST_ID
+                ? parseGitRemote(row.cwd)
+                : await resolveRemoteRepoRef(app, row);
+            if (!repoRef) return;
+            // #489 remaining scope — see pollOnce's own comment above.
+            const token = await resolveGitHubToken(app, repoRef, "read");
+            if (!token) return;
+            const repoKey = `${repoRef.owner}/${repoRef.repo}`;
+            await refreshRepo(token, repoRef.owner, repoRef.repo, repoKey, null, row.id);
+          } catch (err) {
+            app.log.warn(
+              { err, hostId: row.hostId, cwd: row.cwd },
+              "[github-pr-poller] initial fetch failed",
+            );
+          }
+        });
       }, i * 2_000);
       t.unref();
       timers.push(t);

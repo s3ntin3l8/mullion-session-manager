@@ -744,6 +744,53 @@ performs its own HMAC verification and does not require app-level auth.
   auto-generated, the secret is stored in the DB — to regenerate, disable
   and re-enable webhooks from the Settings UI.
 
+## Finding what used the request budget (#4253)
+
+Mullion counts every GitHub API request it sends, per attempt (retries
+included). Requests refused locally during a pause are not sent, so they are
+not counted. The counts cover the last 60 minutes in one-minute buckets, are
+held in memory and start from zero after a restart. Requests made by agent
+CLIs or `gh` inside sessions are not included.
+
+Each count is keyed by:
+
+| Field        | Values                                                                                                                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `method`     | The HTTP method.                                                                                                                                                                                                                                                             |
+| `route`      | The path with names, numbers, SHAs, branches and tags replaced and the query dropped, for example `/repos/:owner/:repo/pulls/:n`. An endpoint missing from the table in `src/services/github-request-stats.ts` shows as `:other`.                                            |
+| `credential` | `app` (installation token), `app-jwt` (the App's own JWT), `shared` (PAT/OAuth token) or `none`.                                                                                                                                                                             |
+| `caller`     | `pr-poller`, `task-reconciler`, `task-watcher`, `session-reconciler`, `webhook-reconciler`, `git-fetcher`, `session-token-refresher`, `review-marker-sweep`, `worktree-sweep`, `webhook` (work started by a webhook delivery), `request` (a user's HTTP request) or `other`. |
+| `result`     | `304` (a conditional request that did not use the primary limit), `response` (any other status) or `no-response` (timeout or network failure).                                                                                                                               |
+
+When GitHub refuses a request because of a limit, Mullion logs one warning per
+pause, `[github] GitHub refused a request because of a limit; ...`, with `top`
+(the ten largest combinations of the last 60 minutes) and `byCredential`
+(`total` and `notModified`, the 304s, for each credential).
+
+At any time, read the same counts for all combinations, largest first:
+
+```sh
+curl -s -H "Authorization: Bearer $MULLION_AUTH_TOKEN" \
+  http://localhost:3000/api/github/request-stats
+```
+
+To find the largest consumer:
+
+1. In `byCredential`, find the credential that ran out. Each has its own limit.
+2. Ignore entries whose `result` is `304`. `/graphql` entries spend the separate
+   GraphQL budget, which is measured in points rather than requests.
+3. Add up the remaining `requests` of that credential by `caller` to find the
+   sweep, then take its largest `route`:
+
+```sh
+curl -s -H "Authorization: Bearer $MULLION_AUTH_TOKEN" \
+  http://localhost:3000/api/github/request-stats |
+  jq '[.requests[] | select(.result != "304" and .route != "/graphql")]
+      | group_by([.credential, .caller])
+      | map({credential: .[0].credential, caller: .[0].caller, count: (map(.count) | add)})
+      | sort_by(-.count)'
+```
+
 ## API surface
 
 | Endpoint                                                         | Method | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -760,6 +807,7 @@ performs its own HMAC verification and does not require app-level auth.
 | `/api/integrations/github/webhooks/status`                       | GET    | Whether webhooks are enabled and the configured base URL                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/integrations/github/webhooks`                              | POST   | Enable webhooks: registers hooks on every connected repo. Rate-limited 10/min                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `/api/integrations/github/webhooks`                              | DELETE | Disable webhooks: tears down registered hooks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `/api/github/request-stats`                                      | GET    | GitHub requests sent in the last 60 minutes, by caller and route (see above)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `/api/projects/:id/github`                                       | GET    | Per-project repo status (issues, PRs, Actions runs, `ciStatus`). Rate-limited 30/min                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `/api/projects/:id/github/prs`                                   | GET    | Open PR list for the project's repo; optional `?branch=<name>` filters to the PR (if any) whose head is that branch. Rate-limited 30/min                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `/api/projects/:id/github/prs/:number/update-branch`             | POST   | GitHub's "Update branch" (#1672): merges the base into a PR that has fallen behind it. The button shows when `mergeStateStatus` is `BEHIND` (strict protection) or the PR detail's `behindBy` (REST compare `behind_by`, cached per head; the PR list poller reads it too, for BEHIND PRs only) is above 0, so repos without strict protection get it too. Body `{ headSha }` pins the head the user saw; 409 when GitHub refuses (the head moved, nothing to update, or the merge conflicts), 403 without write access. Needs a `write`-scoped token. Rate-limited 10/min |

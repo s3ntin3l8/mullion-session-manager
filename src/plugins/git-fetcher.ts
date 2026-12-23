@@ -18,6 +18,7 @@ import { parseHostCwds } from "../services/placement.js";
 import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
 import { resolveRepoRef } from "../services/host-git.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
+import { runAsGitHubCaller } from "../services/github-request-stats.js";
 
 let fetchTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -190,7 +191,7 @@ export const gitFetcherPlugin = fp(async (app: FastifyInstance) => {
     if (fetchTimer) clearInterval(fetchTimer);
     if (intervalSeconds <= 0) return;
     fetchTimer = setInterval(() => {
-      sweep(app).catch((err) => {
+      runAsGitHubCaller("git-fetcher", () => sweep(app)).catch((err) => {
         app.log.error({ err }, "git fetch sweep failed");
       });
     }, intervalSeconds * 1000);

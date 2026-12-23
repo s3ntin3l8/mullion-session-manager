@@ -37,6 +37,7 @@ import {
   type DependencyGateRow,
 } from "./task-dependencies.js";
 import { nextBoardOrder } from "./task-store.js";
+import { runAsGitHubCaller } from "./github-request-stats.js";
 
 // Read-back (6.4/#217) — how many previously-tracked-but-now-missing
 // issues get an individual GET check per project per sweep. Bounded so a
@@ -1649,7 +1650,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     }
   }
 
-  async function pollOnce(): Promise<void> {
+  // Every GitHub request of a sweep is counted as this watcher's (#4253).
+  const pollOnce = (): Promise<void> => runAsGitHubCaller("task-watcher", sweepOnce);
+
+  async function sweepOnce(): Promise<void> {
     if (running) return;
     running = true;
     try {
@@ -1786,35 +1790,37 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   const initialIssueSets = new Map<string, Set<number>>();
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const t = setTimeout(async () => {
-      try {
-        // Same resolved-enabled gate as pollOnce (Settings UI follow-up) —
-        // this staggered initial fetch is a separate code path from
-        // pollOnce's own gate and would otherwise ingest from GitHub on
-        // startup even with Task Master disabled, now that the plugin
-        // always registers.
-        if (!resolveTaskMasterConfig(app).enabled) return;
-        // Throwaway per-call Map — autoClaimReadyTasks doesn't run on this
-        // staggered initial-fetch path, so there's nothing to hand context
-        // to; the real pollOnce tick that follows builds its own.
-        initialResolved ??= resolveRepoKeys(app, rows).then((resolved) => ({
-          resolved,
-          owners: pickRepoOwners(rows, resolved),
-        }));
-        const { resolved, owners } = await initialResolved;
-        await syncProjectTasks(
-          row.id,
-          row.cwd,
-          row.hostId,
-          app.config.MULLION_TASK_LABEL,
-          new Map(),
-          owners,
-          initialIssueSets,
-          resolved.get(row.id)?.ref ?? null,
-        );
-      } catch (err) {
-        app.log.warn({ err, projectId: row.id }, "[task-watcher] initial fetch failed");
-      }
+    const t = setTimeout(() => {
+      void runAsGitHubCaller("task-watcher", async () => {
+        try {
+          // Same resolved-enabled gate as pollOnce (Settings UI follow-up) —
+          // this staggered initial fetch is a separate code path from
+          // pollOnce's own gate and would otherwise ingest from GitHub on
+          // startup even with Task Master disabled, now that the plugin
+          // always registers.
+          if (!resolveTaskMasterConfig(app).enabled) return;
+          // Throwaway per-call Map — autoClaimReadyTasks doesn't run on this
+          // staggered initial-fetch path, so there's nothing to hand context
+          // to; the real pollOnce tick that follows builds its own.
+          initialResolved ??= resolveRepoKeys(app, rows).then((resolved) => ({
+            resolved,
+            owners: pickRepoOwners(rows, resolved),
+          }));
+          const { resolved, owners } = await initialResolved;
+          await syncProjectTasks(
+            row.id,
+            row.cwd,
+            row.hostId,
+            app.config.MULLION_TASK_LABEL,
+            new Map(),
+            owners,
+            initialIssueSets,
+            resolved.get(row.id)?.ref ?? null,
+          );
+        } catch (err) {
+          app.log.warn({ err, projectId: row.id }, "[task-watcher] initial fetch failed");
+        }
+      });
     }, i * STARTUP_STAGGER_MS);
     t.unref();
     initialTimers.push(t);

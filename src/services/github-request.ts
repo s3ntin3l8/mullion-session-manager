@@ -42,6 +42,7 @@ import {
   githubRetryDelayMs,
   sleepMs,
 } from "./github-fetch.js";
+import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const USER_AGENT = "mullion-session-manager";
@@ -98,6 +99,7 @@ export async function githubRequest<T>(
     : 0;
   let res: Response | undefined;
   let lastErr: unknown;
+  const sent = { method, path, authorization: headers.Authorization };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       // CodeQL's js/file-access-to-http fires on the fetch below: `owner`/
@@ -122,8 +124,10 @@ export async function githubRequest<T>(
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      recordGitHubRequest({ ...sent, status: res.status });
       break;
     } catch (err) {
+      recordGitHubRequest({ ...sent, status: undefined });
       lastErr = err;
       if (attempt < maxRetries) {
         await sleepMs(githubRetryDelayMs(attempt));
@@ -144,7 +148,9 @@ export async function githubRequest<T>(
     // exact misdiagnosis this feature exists to fix).
     const rateLimit = classifyRateLimit(res);
     if (rateLimit) {
-      recordGitHubRateLimit(Date.now() + rateLimit.retryAfterMs);
+      const resumeAt = Date.now() + rateLimit.retryAfterMs;
+      recordGitHubRateLimit(resumeAt);
+      noteGitHubRefusal(resumeAt);
       throw rateLimit;
     }
     // A 404 on a write (label/comment/assignee/close/PR-create endpoints
