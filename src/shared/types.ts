@@ -406,6 +406,7 @@ export type * from "./api-types/projects.js";
 export type * from "./api-types/sessions.js";
 export type * from "./api-types/settings.js";
 export type * from "./api-types/storage.js";
+export type * from "./api-types/tasks.js";
 
 // GET /api/tasks/:id/placement-preview — where a task's worker would run if it
 // were claimed right now (src/services/task-placement-preview.ts).

@@ -355,15 +355,18 @@ export function useTaskFilters(
     },
     [activeAgents],
   );
+  const setHosts = useCallback((next: string[]) => {
+    setSelectedHosts(next);
+    writeJSON(STORAGE_KEYS.taskHostFilter, next);
+  }, []);
   const toggleHost = useCallback(
-    (value: string) => {
-      const next = activeHosts.includes(value)
-        ? activeHosts.filter((h) => h !== value)
-        : [...activeHosts, value];
-      setSelectedHosts(next);
-      writeJSON(STORAGE_KEYS.taskHostFilter, next);
-    },
-    [activeHosts],
+    (value: string) =>
+      setHosts(
+        activeHosts.includes(value)
+          ? activeHosts.filter((h) => h !== value)
+          : [...activeHosts, value],
+      ),
+    [activeHosts, setHosts],
   );
   const toggleWaitKind = useCallback(
     (value: TaskWaitKind) => {
@@ -420,8 +423,7 @@ export function useTaskFilters(
     setEpicKeys([]);
     setSelectedAgents([]);
     writeJSON(STORAGE_KEYS.taskAgentFilter, []);
-    setSelectedHosts([]);
-    writeJSON(STORAGE_KEYS.taskHostFilter, []);
+    setHosts([]);
     setSelectedWaitKinds([]);
     writeJSON(STORAGE_KEYS.taskWaitFilter, []);
     setSelectedTypes([]);
@@ -430,7 +432,7 @@ export function useTaskFilters(
     writeJSON(STORAGE_KEYS.taskAreaFilter, []);
     setUnblocking(false);
     setText("");
-  }, [setProjectIds, setEpicKeys, setUnblocking]);
+  }, [setProjectIds, setEpicKeys, setHosts, setUnblocking]);
 
   return {
     filters,
@@ -474,6 +476,7 @@ export function useTaskFilters(
     setEpicKeys,
     toggleAgent,
     toggleHost,
+    setHosts,
     setText,
     toggleHideDone: () => setHideDone((v) => !v),
     toggleShowArchived: () => setShowArchived((v) => !v),

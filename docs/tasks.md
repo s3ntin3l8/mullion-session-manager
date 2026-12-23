@@ -626,9 +626,9 @@ The strip is on every layout, phone included.
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
   Auto opens it from a 1440px window or with more than 8 projects) shows the
   same state, project and epic choices with counts; it edits the same filter
-  state as the row. On phone the row collapses to the "Needs you" chip and an
-  icon-only Filter button carrying the active-filter count, and the same
-  controls live in the filter sheet; New task is the tab bar's New entry.
+  state as the row. On phone the row collapses to the "Needs you" chip, the
+  worker slots button and an icon-only Filter button carrying the active-filter
+  count, and the same controls live in the filter sheet; New task is the tab bar's New entry.
   All of these are client-side render filters over the full task list, so a
   drag-and-drop reorder stays correct under any combination of them
   (`absoluteDropIndex`, `#610`). Filter state is saved per browser:
@@ -639,6 +639,25 @@ The strip is on every layout, phone included.
   keys (`crs.taskBlockedOnlyFilter`, `crs.taskAwaitingMergeOnly`,
   `crs.taskParentFilter`) are migrated into the quick view and the epic filter
   the first time the board loads, then removed.
+- **Worker slots** (`frontend/src/unified-board/TaskSlotsControl.tsx`): the
+  button before New task reads "5/9 slots": running tasks against the global
+  limit (**Max concurrent claims**), counted over every project whatever the board
+  is filtered to. It turns to the warning colour when every slot is in use or a
+  task waits for a slot on a full host, adds "paused" while auto-claim is
+  paused, and is absent while Task Master is off. Its panel lists each host
+  (the local one as "This machine") with its used slots and its own limit
+  ("no own limit" when it has none), its state (unreachable, parked, burst),
+  its CPU load and free memory, and its running tasks; then the claimed tasks
+  under **Waiting**, each with the reason stored on it. A running task whose
+  host is not recorded, or no longer registered, is listed under "Unknown
+  host", so the rows always add up to the total. CPU load is the 1-minute load
+  average per core and may pass 100%, which means work is queuing. A host that
+  sent no capacity report reads "unknown", as does the CPU load of a Windows
+  host reporting 0 (Windows has no load average); a reading older than two
+  minutes, or from a host that is not online, is marked stale. Clicking a host
+  sets the board's host filter to it, clicking a task opens it. The hosts are
+  refreshed when the panel opens and every 15 seconds while it is open. On
+  phone the button sits in the filter row and opens the same content in a sheet.
 - **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
   carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
   come first, in `(boardOrder, id)` order, and Ready tasks follow in the same

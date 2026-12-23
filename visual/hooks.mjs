@@ -380,24 +380,27 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
   );
 }
 
+/** Edits the demo's own answer to one GET, in this scene's browser context only. */
+function patchGet(context, pathname, edit) {
+  return context.route(
+    (url) => url.pathname === pathname,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      try {
+        const response = await route.fetch();
+        return await route.fulfill({ response, json: await edit(await response.json()) });
+      } catch {
+        return route.abort().catch(() => {});
+      }
+    },
+  );
+}
+
 // The demo's remote host never connects and no project has a path on it, so
 // the handoff dialog would list it as unable to take the session. Here it is
 // online, has Codex, and aurora-web has a checkout there.
 async function stubHandoffHost(context) {
-  const patch = (pathname, edit) =>
-    context.route(
-      (url) => url.pathname === pathname,
-      async (route) => {
-        if (route.request().method() !== "GET") return route.fallback();
-        try {
-          const response = await route.fetch();
-          return await route.fulfill({ response, json: await edit(await response.json()) });
-        } catch {
-          return route.abort().catch(() => {});
-        }
-      },
-    );
-  await patch("/api/hosts", (hosts) =>
+  await patchGet(context, "/api/hosts", (hosts) =>
     hosts.map((host) => {
       if (host.id !== DEMO_REMOTE_HOST_ID) return host;
       return {
@@ -408,7 +411,7 @@ async function stubHandoffHost(context) {
       };
     }),
   );
-  await patch("/api/projects", (projects) =>
+  await patchGet(context, "/api/projects", (projects) =>
     projects.map((project) =>
       project.name === "aurora-web"
         ? { ...project, hostCwds: { ...project.hostCwds, [DEMO_REMOTE_HOST_ID]: project.cwd } }
@@ -417,8 +420,66 @@ async function stubHandoffHost(context) {
   );
 }
 
+// The worker slots panel (tasks-slots, tasks-slots-phone): this machine with
+// room, a full "mac-mini" with a task waiting for it, and an offline laptop. The
+// shared demo has no worker on any host, its remote host never connects, and
+// this machine's real load would differ in every shot.
+async function stubTaskSlots(context) {
+  const GiB = 1024 ** 3;
+  const capacity = (platform, logicalCores, loadAverage1m, totalGb, freeGb, sampledAt) => ({
+    platform,
+    logicalCores,
+    loadAverage1m,
+    memory: { totalBytes: totalGb * GiB, freeBytes: freeGb * GiB },
+    sessions: { tracked: 0, alive: 0 },
+    sampledAt,
+  });
+  const fresh = "2026-10-01T09:00:00Z";
+  await patchGet(context, "/api/hosts", (hosts) => {
+    const rows = hosts.map((host) =>
+      host.isLocal
+        ? { ...host, health: "online", capacity: capacity("linux", 16, 5.6, 64, 38.4, fresh) }
+        : { ...host, health: "online", capacity: capacity("darwin", 10, 13.2, 32, 4.1, fresh) },
+    );
+    const remote = rows.find((h) => h.id === DEMO_REMOTE_HOST_ID);
+    if (!remote) return rows;
+    const laptop = {
+      ...remote,
+      id: "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28",
+      name: "travel-laptop",
+      health: "offline",
+      role: "burst",
+      maxConcurrentTasks: 1,
+      capacity: capacity("linux", 8, 0.4, 16, 9.5, "2026-10-01T08:20:00Z"),
+    };
+    return [...rows, laptop];
+  });
+  const onMac = { workerHostId: DEMO_REMOTE_HOST_ID };
+  // By title. The orbit-api row has two: the seed's, then its GitHub issue's once synced.
+  const changes = {
+    "Add rate limiting to the login route": onMac,
+    "Orders list is slow with more than 10k rows": onMac,
+    "Orders list is slow with >10k rows": onMac,
+    "Cache the session lookup": { status: "in_progress", workerHostId: "local" },
+    "Document the session cookie lifetime": {
+      status: "claimed",
+      failureReason: "Waiting for a free worker slot on mac-mini",
+    },
+  };
+  await patchGet(context, "/api/tasks", (tasks) =>
+    tasks.map((task) => ({ ...task, ...changes[task.title] })),
+  );
+  await patchGet(context, "/api/server-info", (info) => ({
+    ...info,
+    taskMasterEnv: { ...info.taskMasterEnv, maxConcurrent: 5 },
+  }));
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
+  if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
+    await stubTaskSlots(context);
+  }
   if (scene.name === "session-handoff" || scene.name === "session-handoff-host") {
     // Keep the scripted demo terminal and give its row a Claude Code launch command.
     await context.route(

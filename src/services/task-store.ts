@@ -6,6 +6,7 @@ import { getProjectById, listProjects } from "./project-store.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import type { MergeRecordedPatch } from "./task-merge-human.js";
 import { projects, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
+import type { TaskWorkerSlot } from "../shared/types.js";
 
 // The DB access of the task, task-push, review-relay and webhook routes lives
 // here (issue #2817), so those route modules no longer import the schema or
@@ -150,6 +151,9 @@ const TASK_ROW_COLUMNS = {
   // waiting retry would never appear. Same TASK_ROW_COLUMNS silent drop the
   // comments above record (#816/#818/#957/#1954).
   retryHostId: tasks.retryHostId,
+  // The host an `in_progress` task holds its worker slot on; the board's
+  // worker slots panel groups by it.
+  workerHostId: tasks.workerHostId,
   // Issue #957/#958 — the resolved opencode model(s) the worker actually ran
   // under, recorded at claim time (task-model-resolve.ts). Was previously
   // missing here, the exact TASK_ROW_COLUMNS silent-drop that bit #816/#818
@@ -252,7 +256,8 @@ const TASK_ROW_COLUMNS = {
   // above), typechecking clean while the API response quietly omitted it.
   mergedAt: tasks.mergedAt,
   archivedAt: tasks.archivedAt,
-};
+  // Every column the shared task type names must be selected here.
+} satisfies Record<keyof TaskWorkerSlot, unknown> & Record<string, unknown>;
 
 const taskRowQuery = (app: FastifyInstance) =>
   app.db.select(TASK_ROW_COLUMNS).from(tasks).innerJoin(projects, eq(tasks.projectId, projects.id));

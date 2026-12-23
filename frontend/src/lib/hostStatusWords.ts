@@ -22,6 +22,9 @@ const KNOWN_HEALTH = new Set<Host["health"]>(["pending", "online", "degraded", "
  * HostStatusLabel and the row's accessible name cannot drift apart. */
 export const PARKED_WORD = "parked";
 
+/** The word for a host that is not always on — Settings' role select calls it "burst". */
+export const BURST_WORD = "burst";
+
 /** What HostStatusLabel shows for a host: the heartbeat's display, and whether it is parked. */
 export function namedHostStatus(host: Host): {
   display: HostStatusDisplay | null;
