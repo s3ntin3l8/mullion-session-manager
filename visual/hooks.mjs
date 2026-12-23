@@ -86,13 +86,15 @@ function warmUp(page) {
 // that read it. visual-kit gives every scene its own browser context and closes
 // it afterwards, so nothing needs restoring and a stub behaves the same on both
 // sides of a check.
+// The demo's "mac-mini" row (src/services/demo-fixtures.ts).
+const DEMO_REMOTE_HOST_ID = "5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90";
+const HANDOFF_AGENTS = [
+  { id: "agent:claude", title: "claude", command: "claude", kind: "agent", available: true },
+  { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
+];
 const STUBBED_GETS = {
-  "session-handoff": {
-    "/api/agents": [
-      { id: "agent:claude", title: "claude", command: "claude", kind: "agent", available: true },
-      { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
-    ],
-  },
+  "session-handoff": { "/api/agents": HANDOFF_AGENTS },
+  "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows
   // (scripts/demo/seed.mjs) that the other device scenes need; GET
   // /api/devices is the one request that fills the store's device list
@@ -360,8 +362,46 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
   );
 }
 
+// The demo's remote host never connects and no project has a path on it, so
+// the handoff dialog would list it as unable to take the session. Here it is
+// online, has Codex, and aurora-web has a checkout there.
+async function stubHandoffHost(context) {
+  const patch = (pathname, edit) =>
+    context.route(
+      (url) => url.pathname === pathname,
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        try {
+          const response = await route.fetch();
+          return await route.fulfill({ response, json: await edit(await response.json()) });
+        } catch {
+          return route.abort().catch(() => {});
+        }
+      },
+    );
+  await patch("/api/hosts", (hosts) =>
+    hosts.map((host) => {
+      if (host.id !== DEMO_REMOTE_HOST_ID) return host;
+      return {
+        ...host,
+        health: "online",
+        agents: ["claude", "codex"],
+        capacity: hosts.find((h) => h.isLocal).capacity,
+      };
+    }),
+  );
+  await patch("/api/projects", (projects) =>
+    projects.map((project) =>
+      project.name === "aurora-web"
+        ? { ...project, hostCwds: { ...project.hostCwds, [DEMO_REMOTE_HOST_ID]: project.cwd } }
+        : project,
+    ),
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
-  if (scene.name === "session-handoff") {
+  if (scene.name === "session-handoff-host") await stubHandoffHost(context);
+  if (scene.name === "session-handoff" || scene.name === "session-handoff-host") {
     // Keep the scripted demo terminal and give its row a Claude Code launch command.
     await context.route(
       (url) => url.pathname === "/api/sessions",

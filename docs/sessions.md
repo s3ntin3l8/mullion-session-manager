@@ -359,8 +359,15 @@ session bar, or fold half header.
   conversation context. Add an optional note to ask a question. The new pane
   opens beside the source where the layout has room, or through the session
   switcher on a phone.
-- **Continue in…** lets you choose an installed agent CLI on the source host.
-  Add an optional note to tell the new agent what to focus on.
+- **Continue in…** lets you choose an installed agent CLI on the chosen host.
+  Add an optional note to tell the new agent what to focus on. When another
+  host is configured, a **Host** field appears, set to the session’s current
+  host. Hosts that cannot take the session are disabled with the reason, for
+  example offline, parked or without a checkout of the project. With another
+  host chosen, ignored files (such as `.env`) do not move and the original
+  session keeps running; the dialog stays open while the transfer runs. If the
+  chosen host is removed before you continue, the dialog returns to the current
+  host and asks for the agent CLI again.
 
 Both actions keep the source session running and report errors in the dialog,
 including when the source transcript is unavailable.
