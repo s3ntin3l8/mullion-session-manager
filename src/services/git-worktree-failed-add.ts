@@ -77,7 +77,7 @@ export async function removeFailedAdd(
           rmSync(target, { recursive: true, force: true });
         }
         // Fails harmlessly when this add never registered the path.
-        await git(cwd, ["worktree", "unlock", worktreePath]);
+        await git(cwd, [...longPathArgs(), "worktree", "unlock", worktreePath]);
         await git(cwd, ["worktree", "prune"]);
       }
     }

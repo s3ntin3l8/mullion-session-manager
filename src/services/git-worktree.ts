@@ -1219,6 +1219,10 @@ export async function clearOrphanedTaskWorktree(
     return { cleared: true };
   }
   const projectRoot = path.resolve(cwd);
+  // The usual fresh claim has no leftover branch: nothing more to do.
+  if ((await commitOf(projectRoot, `refs/heads/${branchName}`)) === null) {
+    return { cleared: true };
+  }
   // A registration whose directory is gone still counts as a checkout.
   await runGit(projectRoot, ["worktree", "prune"]);
   const baseRef = await resolveDefaultBaseRefNoFetch(projectRoot);
