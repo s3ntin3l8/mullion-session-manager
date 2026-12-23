@@ -161,6 +161,8 @@ export async function beginRejectSpell(
       // A park resume starts a fresh worker, which needs the full task spec
       // and preamble along with the feedback that failureReason held.
       resumeSeedPrompt: seed,
+      // Not an auto-return: a park resume of this round takes no round model.
+      resumeRoundReason: null,
     },
     { whenStatus: "reviewing", whenUnmerged: opts.whenUnmerged },
   );

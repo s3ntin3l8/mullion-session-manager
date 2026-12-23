@@ -966,3 +966,24 @@ describe("sanitizeSettings runway.headroomPercent", () => {
     expect(withHeadroom(Number.NaN)).toBe(0);
   });
 });
+
+describe("taskMaster.roundModels (#4165)", () => {
+  it("is empty by default", () => {
+    expect(mergeSettings({}).taskMaster.roundModels).toEqual({});
+  });
+
+  it("keeps a stored map and drops unknown reasons, agents and blank values", () => {
+    const loaded = mergeSettings({
+      taskMaster: {
+        roundModels: {
+          suggestions: { claude: " sonnet ", codex: "", other: "x" },
+          review: { claude: "opus" },
+          ci: { claude: 5 },
+          rebase: "nope",
+        },
+      },
+    });
+    expect(loaded.taskMaster.roundModels).toEqual({ suggestions: { claude: "sonnet" } });
+    expect(loaded.taskMaster.defaultAgent).toBe("claude");
+  });
+});

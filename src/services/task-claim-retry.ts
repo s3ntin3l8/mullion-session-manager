@@ -418,6 +418,8 @@ export async function dispatchQueuedRetry(
   const branchName = reservation.branchName;
   // #3809 — a park resume replays its interrupted round; see parkResumeSeed.
   const { resumeSeed, roundResume } = parkResumeSeed(app, command, decision, reservation.task);
+  // Only a replayed seed is still that round; a plain retry takes no round model.
+  const roundReason = resumeSeed === null ? null : reservation.task.resumeRoundReason;
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
@@ -649,7 +651,7 @@ export async function dispatchQueuedRetry(
         mode: "retry",
         reusedWorktree: worktree.reused === true,
         agentCommand: command,
-        delegation: resolveWorkerDelegation(app, command, task),
+        delegation: resolveWorkerDelegation(app, command, task, roundReason),
         issueLabel: app.config.MULLION_TASK_LABEL,
         // #778 — resolved against the OWNING host's own sessionsDir; see
         // task-reconciler.ts's spawnReviewAgentNow for the full rationale.
@@ -669,11 +671,12 @@ export async function dispatchQueuedRetry(
     // Issue #2491 — the same resolution as the claim spawn, so a model picked
     // after the failure reaches the retried worker (and `tasks.model` records
     // what this attempt ran with).
-    const { model, smallModel } = resolveWorkerSpawnModels(app, command, {
-      modelOverride,
-      smallModelOverride,
-      body: task.body,
-    });
+    const { model, smallModel } = resolveWorkerSpawnModels(
+      app,
+      command,
+      { modelOverride, smallModelOverride, body: task.body },
+      roundReason,
+    );
     const result = await createSessionRecord(app, {
       projectId: project.id,
       command,

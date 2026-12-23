@@ -337,6 +337,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxInReview: 0,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
+    roundModels: {},
   },
 };
 

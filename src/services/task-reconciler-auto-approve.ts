@@ -394,7 +394,7 @@ async function attemptReturnRedCiToWorker(
     commitTitlePath,
     ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
     agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
     issueLabel: app.config.MULLION_TASK_LABEL,
     rereviewRequestPath:
       carryApproval && task.lastReviewVerdictAt
@@ -629,7 +629,7 @@ async function attemptReturnPrCommentsToWorker(
         budgetMinutes: resolvedTaskMaster.budgetMinutes,
         commitTitlePath,
         agentCommand: task.agentCommand,
-        delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+        delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
         issueLabel: app.config.MULLION_TASK_LABEL,
         suggestions: newComments
           .map(
@@ -672,7 +672,7 @@ async function attemptReturnPrCommentsToWorker(
     budgetMinutes: resolvedTaskMaster.budgetMinutes,
     commitTitlePath,
     agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "pr-comment"),
     issueLabel: app.config.MULLION_TASK_LABEL,
     comments: newComments.map((c): PrReviewCommentInfo => ({
       author: c.author,

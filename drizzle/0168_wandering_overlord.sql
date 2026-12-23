@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `resume_round_reason` text;

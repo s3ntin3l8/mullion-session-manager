@@ -9,6 +9,7 @@
 
 import type { CacheDirId } from "./storage.js";
 import type { LogLevel, OptInId } from "../constants.js";
+import type { RoundModels } from "../round-models.js";
 
 // ---------------------------------------------------------------------------
 // settings.ts — AppSettings's leaf unions
@@ -784,6 +785,9 @@ export interface AppSettings {
     // Launch a task session (worker or reviewer) with only Mullion's MCP
     // server and the extra servers configured here (Claude Code only).
     leanLaunch: boolean;
+    // Model per follow-up round and agent; empty = no override. The whole map
+    // is replaced by a PATCH that carries it.
+    roundModels: RoundModels;
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
     // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
     // not sentinel-overridden.

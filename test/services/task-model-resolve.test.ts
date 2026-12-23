@@ -565,3 +565,47 @@ describe("resolveWorkerSpawnModels", () => {
     });
   });
 });
+
+describe("resolveWorkerSpawnModels round models (#4165)", () => {
+  beforeEach(() => {
+    mockGetStoredSettings.mockReset();
+    mockGetStoredSettings.mockReturnValue({
+      claudeCode: { defaultModel: "opus", reviewerModel: null, smallModel: null },
+      opencode: { implementerModel: "a/default", reviewerModel: null, defaultSmallModel: null },
+      taskMaster: {
+        roundModels: {
+          suggestions: { claude: "sonnet", opencode: "a/round" },
+          ci: { claude: "$(bad)", opencode: "no-slash" },
+        },
+      },
+    });
+  });
+
+  const model = (
+    command: string,
+    reason?: Parameters<typeof resolveWorkerSpawnModels>[3],
+    task: Partial<typeof NO_OVERRIDES> | { modelOverride?: string; body?: string } = {},
+  ) => resolveWorkerSpawnModels(mockApp(), command, { ...NO_OVERRIDES, ...task }, reason).model;
+
+  it("uses the round's model for that agent, above the install default", () => {
+    expect(model("claude", "suggestions")).toBe("sonnet");
+    expect(model("opencode", "suggestions")).toBe("a/round");
+  });
+
+  it("keeps the default for a claim, a review round and an unconfigured reason", () => {
+    expect(model("claude")).toBe("opus");
+    expect(model("claude", "review")).toBe("opus");
+    expect(model("claude", "rebase")).toBe("opus");
+  });
+
+  it("lets the task's override and the issue's Model: line win", () => {
+    expect(model("claude", "suggestions", { modelOverride: "haiku" })).toBe("haiku");
+    expect(model("claude", "suggestions", { body: "Model: fable" })).toBe("fable");
+    expect(model("opencode", "suggestions", { body: "Model: a/issue" })).toBe("a/issue");
+  });
+
+  it("falls through a malformed entry to the default", () => {
+    expect(model("claude", "ci")).toBe("opus");
+    expect(model("opencode", "ci")).toBe("a/default");
+  });
+});

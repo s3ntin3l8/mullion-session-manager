@@ -744,7 +744,7 @@ export async function attemptAutoRebase(
     baseRef,
     conflicts: opts.conflicts,
     agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "rebase"),
     issueLabel: app.config.MULLION_TASK_LABEL,
   });
   const result = await createSessionRecord(app, {
@@ -768,8 +768,9 @@ export async function attemptAutoRebase(
     // (`cwd: worktree.path`), so it joins the host that holds it.
     unattended: true,
     hostId: workerHostId,
-    // A rebase worker is still task #N's worker: same model as the claim.
-    ...resolveWorkerSpawnModels(app, task.agentCommand, task),
+    // A rebase worker is still task #N's worker: the claim's model, unless
+    // `roundModels.rebase` names another.
+    ...resolveWorkerSpawnModels(app, task.agentCommand, task, "rebase"),
   });
   // #2637 — an unknown outcome keeps the session row: adopt it below like a
   // successful spawn, so the next tick does not spawn a second rebase worker.

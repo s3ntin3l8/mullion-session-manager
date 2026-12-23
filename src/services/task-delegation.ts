@@ -6,8 +6,10 @@ import { getStoredSettings } from "./settings.js";
 import {
   resolveCliModel,
   resolveOpenCodeModel,
+  resolveRoundModel,
   validateCliModel,
   validateModel,
+  type WorkerRoundReason,
 } from "./task-model-resolve.js";
 
 const SETTINGS_KEY = {
@@ -23,7 +25,8 @@ const SETTINGS_KEY = {
  * worker runs under and the install's configured Delegate model for that CLI.
  *
  * The worker model is resolved the SAME way the spawn resolves `--model`
- * (task row > issue-body `Model:` line > install default), not read from
+ * (task row > issue-body `Model:` line > `roundModels` for `reason` > install
+ * default), not read from
  * `tasks.model`, because the first prompt is built before that column is
  * written. `null` when the CLI runs on its own default, which Mullion cannot
  * see. The delegate model is validated like any model name headed for a
@@ -36,10 +39,15 @@ export function resolveWorkerDelegation(
   app: FastifyInstance,
   command: string | null | undefined,
   task: { modelOverride?: string | null; body: string | null },
+  reason?: WorkerRoundReason | null,
 ): DelegationContext | null {
   if (!command) return null;
   const settings = getStoredSettings(app.db);
-  const resolveOpts = { taskModel: task.modelOverride ?? null, issueBody: task.body };
+  const resolveOpts = {
+    taskModel: task.modelOverride ?? null,
+    issueBody: task.body,
+    roundModel: resolveRoundModel(app, command, reason),
+  };
   if (commandIsOpencode(command)) {
     const delegate = settings.opencode.delegateModel;
     return {

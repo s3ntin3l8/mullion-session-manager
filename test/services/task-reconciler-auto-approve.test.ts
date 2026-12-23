@@ -355,6 +355,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
         expect(reconcilerMocks.mockReseedTaskIfSessionExited.mock.calls[0]?.[5]).toEqual({
           force: true,
           endReviewSessionId: reviewSessionId,
+          roundReason: "ci",
         });
       },
     );
