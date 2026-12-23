@@ -33,13 +33,21 @@ export const GITHUB_FETCH_RETRY_BASE_MS = 250;
 // unexpectedly long sleeps inside a single request.
 export const GITHUB_FETCH_RETRY_MAX_MS = 2_000;
 
+let retryBaseMs = GITHUB_FETCH_RETRY_BASE_MS;
+
+/** Test seam: the retry backoff base, so a suite whose GitHub calls fail on
+ * purpose does not wait through real pauses (null restores the default). */
+export function setGitHubRetryBaseMsForTests(ms: number | null): void {
+  retryBaseMs = ms ?? GITHUB_FETCH_RETRY_BASE_MS;
+}
+
 /**
  * Equal-jitter exponential backoff for retry attempt `attempt` (0-indexed).
  * Keeping a 50% floor avoids near-zero tight retries while the random half
  * spreads concurrent workers that timed out together.
  */
 export function githubRetryDelayMs(attempt: number): number {
-  const exp = Math.min(GITHUB_FETCH_RETRY_MAX_MS, GITHUB_FETCH_RETRY_BASE_MS * 2 ** attempt);
+  const exp = Math.min(GITHUB_FETCH_RETRY_MAX_MS, retryBaseMs * 2 ** attempt);
   return Math.round(exp * 0.5 + Math.random() * exp * 0.5);
 }
 

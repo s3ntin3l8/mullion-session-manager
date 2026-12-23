@@ -16,6 +16,7 @@ import {
 } from "../../src/routes/devices.js";
 import { localDevicePlatforms } from "../../src/services/device-kinds.js";
 import { HostRequestError } from "../../src/services/remote-host-errors.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 // GET /api/devices/hosts (#3270): which hosts could hold a device, and of what
 // kind. Mocks the agent client, so no real systemd-run or network fires.
@@ -51,6 +52,7 @@ describe("GET /api/devices/hosts", () => {
     await warmSqliteBinding();
     originalPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     kindsByHost.clear();
     kindsCalls.length = 0;

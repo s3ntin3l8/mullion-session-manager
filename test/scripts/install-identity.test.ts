@@ -16,6 +16,7 @@ import http from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { placeNodeBinary } from "../helpers/node-binary.js";
 
 const execFileAsync = promisify(execFile);
 const INSTALL_SCRIPT = fileURLToPath(new URL("../../deploy/install.sh", import.meta.url));
@@ -69,8 +70,7 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
       "systemctl",
       `${log("systemctl")}case "$*" in *is-enabled*|*is-active*) exit 1;; *) exit 0;; esac\n`,
     );
-    fs.copyFileSync(process.execPath, path.join(binDir, "node"));
-    fs.chmodSync(path.join(binDir, "node"), 0o755);
+    placeNodeBinary(path.join(binDir, "node"));
     fs.writeFileSync(
       path.join(binDir, "release.json"),
       JSON.stringify({

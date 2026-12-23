@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { placeNodeBinary } from "../helpers/node-binary.js";
 
 const execFileAsync = promisify(execFile);
 const INSTALL_SCRIPT = fileURLToPath(new URL("../../deploy/install.sh", import.meta.url));
@@ -76,8 +77,7 @@ case "$*" in
 esac
 `,
     );
-    fs.copyFileSync(process.execPath, path.join(binDir, "node"));
-    fs.chmodSync(path.join(binDir, "node"), 0o755);
+    placeNodeBinary(path.join(binDir, "node"));
     fs.writeFileSync(
       path.join(binDir, "release.json"),
       JSON.stringify({

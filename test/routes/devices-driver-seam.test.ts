@@ -11,6 +11,7 @@ import { buildTestAppOnPlatform, warmSqliteBinding } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { listAvds } from "../../src/services/avd-manager.js";
 import { DeviceActionError } from "../../src/services/device-drivers/types.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 import type {
   DeviceActionName,
   DeviceDriver,
@@ -75,6 +76,7 @@ describe("POST /api/devices/:id/action through the DeviceDriver seam", () => {
     await warmSqliteBinding();
     originalPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
     process.env.DEVICE_AVDMANAGER_PATH = "/opt/sdk/avdmanager";

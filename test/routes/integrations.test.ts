@@ -1,3 +1,4 @@
+import "../helpers/no-github-retry-delay.js";
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";

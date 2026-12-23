@@ -1,3 +1,4 @@
+import "../helpers/no-github-retry-delay.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { GitHubApiError, listLabeledIssues } from "../../src/services/github.js";
 

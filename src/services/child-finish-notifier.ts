@@ -53,6 +53,27 @@ const GATE_POLL_MS = 2_000;
  * handled, had that gate (the permission settle window is 2 s, plus slack). */
 const GATE_RETURNED_WINDOW_MS = 5_000;
 
+let exitPollMs = EXIT_POLL_MS;
+let remoteSyncMs = REMOTE_SYNC_MS;
+let reconcileMs = RECONCILE_MS;
+let gatePollMs = GATE_POLL_MS;
+
+/** Test seam: shorter poll intervals, read when a notifier starts (null restores
+ * the defaults). */
+export function setChildNotifierTimingForTests(
+  timing: {
+    exitPollMs: number;
+    remoteSyncMs: number;
+    reconcileMs: number;
+    gatePollMs: number;
+  } | null,
+): void {
+  exitPollMs = timing?.exitPollMs ?? EXIT_POLL_MS;
+  remoteSyncMs = timing?.remoteSyncMs ?? REMOTE_SYNC_MS;
+  reconcileMs = timing?.reconcileMs ?? RECONCILE_MS;
+  gatePollMs = timing?.gatePollMs ?? GATE_POLL_MS;
+}
+
 export type ChildOutcome = "finished" | "exited";
 
 /** The four statuses in which a child is blocked on a human and the parent cannot help. */
@@ -463,10 +484,10 @@ export function startChildFinishNotifier(
   /** Whether the child really ended: its row leaves `active` (the reconciler found its
    * scope dead, or it was killed) while no live process is attached to it. */
   const confirmExit = async (childId: number): Promise<boolean> => {
-    for (let waited = 0; !stopped && waited <= EXIT_CONFIRM_MS; waited += EXIT_POLL_MS) {
+    for (let waited = 0; !stopped && waited <= EXIT_CONFIRM_MS; waited += exitPollMs) {
       if (app.pty.get(String(childId))?.isAlive) return false;
       if (lookup(childId)?.status !== "active") return true;
-      await new Promise((resolve) => setTimeout(resolve, EXIT_POLL_MS).unref());
+      await new Promise((resolve) => setTimeout(resolve, exitPollMs).unref());
     }
     return false;
   };
@@ -696,11 +717,11 @@ export function startChildFinishNotifier(
       unsubscribeRemote = undefined;
     }
   };
-  const syncTimer = setInterval(syncRemote, REMOTE_SYNC_MS);
+  const syncTimer = setInterval(syncRemote, remoteSyncMs);
   // Backstop for a dirty wake that settles without a retry (its delivery is final or it
   // expired); a retry is handled at once by `messageRetried`. Independent of the sync cadence.
-  const reconcileTimer = setInterval(reconcileAll, RECONCILE_MS);
-  const gateTimer = setInterval(() => void pollGateWakes(), GATE_POLL_MS);
+  const reconcileTimer = setInterval(reconcileAll, reconcileMs);
+  const gateTimer = setInterval(() => void pollGateWakes(), gatePollMs);
   reconcileTimer.unref();
   syncTimer.unref();
   gateTimer.unref();

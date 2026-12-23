@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import "../helpers/no-github-retry-delay.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";

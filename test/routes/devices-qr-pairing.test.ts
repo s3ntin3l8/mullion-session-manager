@@ -15,6 +15,7 @@ import type { DeviceDiscoveryService } from "../../src/services/device-discovery
 import { QR_PAIRING_TTL_MS } from "../../src/services/device-qr-pairing.js";
 import { getDeviceHost, type DeviceHost } from "../../src/services/device-host.js";
 import { seedHost } from "../helpers/hosts.js";
+import { seedMigratedDb } from "../helpers/migrated-db.js";
 
 vi.mock("bonjour-service", () => ({
   default: function BonjourStub() {
@@ -43,6 +44,7 @@ describe("QR pairing routes (#3745)", () => {
     await warmSqliteBinding();
     originalPlatform = process.platform;
     Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    seedMigratedDb(tmpDb);
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.DEVICE_ENABLED = "true";
   });

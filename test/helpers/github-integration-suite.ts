@@ -17,8 +17,9 @@ import { vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { buildApp } from "../../src/app.js";
-import { closeDb } from "../../src/db/client.js";
+import type { FastifyInstance } from "fastify";
+import { closeDb, getSqlite } from "../../src/db/client.js";
+import { buildTeardownApp } from "./app.js";
 import {
   disconnect,
   clearGitHubApp,
@@ -37,6 +38,24 @@ export const FAKE_APP_PRIVATE_KEY =
   "-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----"; // pragma: allowlist secret
 
 export let fetchMock: ReturnType<typeof vi.fn>;
+
+let shared: { app: FastifyInstance; sqlite: ReturnType<typeof getSqlite> } | undefined;
+
+/**
+ * One app for every test of the file that needs nothing but a clean
+ * `integrations` table (reset after each test). Never close it. A test that
+ * sets env vars the app reads at build time builds its own with buildApp():
+ * closing that one closes the process's database connection too, so the
+ * shared app is rebuilt here on the next call. It has its own SESSIONS_DIR, so
+ * the two never fight over hooks.sock.
+ */
+export async function suiteApp(): Promise<FastifyInstance> {
+  if (shared && shared.sqlite === getSqlite()) return shared.app;
+  await shared?.app.close();
+  const app = await buildTeardownApp("gh-suite");
+  shared = { app, sqlite: getSqlite() };
+  return app;
+}
 
 /**
  * Registers the suite's lifecycle: a per-file database (named by `slug`), a
@@ -57,7 +76,9 @@ export function useGithubIntegrationSuite(
     process.env.DATABASE_URL = `file:${tmpDb}`;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await shared?.app.close();
+    shared = undefined;
     closeDb();
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
@@ -79,13 +100,12 @@ export function useGithubIntegrationSuite(
     // alone isn't enough for full isolation any more (Hermes review, PR
     // #504: it deliberately only clears the PAT columns now, not the App
     // ones), so this also clears the App config directly.
-    const app = await buildApp();
+    const app = await suiteApp();
     disconnect(app);
     clearGitHubApp(app);
     // #737 — a second, independent `integrations` row; leaking it between
     // tests would let a reviewer-App configuration from one test silently
     // survive into a later one that expects it unconfigured.
     clearGitHubApp(app, GITHUB_REVIEWER_PROVIDER);
-    await app.close();
   });
 }

@@ -1,7 +1,7 @@
 // Real-git tests for issue #4061: a fetch that times out or fails must not leave
 // the partial `objects/pack/tmp_pack_*` it created behind, and must never touch
 // one that is not its own.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,25 +47,39 @@ let poll: NodeJS.Timeout;
 
 const tmpPacks = () => fs.readdirSync(packDir).filter((n) => n.startsWith("tmp_pack_"));
 
-beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "git-orphans-"));
-  const origin = path.join(root, "origin.git");
-  const seed = path.join(root, "seed");
+// Built once and copied per test: creating it takes a dozen git processes.
+let template: string;
+
+beforeAll(() => {
+  template = fs.mkdtempSync(path.join(os.tmpdir(), "git-orphans-template-"));
+  const origin = path.join(template, "origin.git");
+  const seed = path.join(template, "seed");
   execFileSync("git", ["init", "-q", "--bare", origin], { env: gitEnv() });
   execFileSync("git", ["init", "-q", seed], { env: gitEnv() });
   git(seed, "commit", "-q", "--allow-empty", "-m", "base");
   git(seed, "push", "-q", origin, "HEAD:refs/heads/main");
-  clone = path.join(root, "clone");
-  execFileSync("git", ["clone", "-q", `file://${origin}`, clone], { env: gitEnv() });
-  git(clone, "config", "fetch.unpackLimit", "1");
+  const cloned = path.join(template, "clone");
+  execFileSync("git", ["clone", "-q", `file://${origin}`, cloned], { env: gitEnv() });
+  git(cloned, "config", "fetch.unpackLimit", "1");
   // New, large, incompressible history on the origin for the clone to fetch.
   fs.writeFileSync(path.join(seed, "big.bin"), crypto.randomBytes(4_000_000));
   git(seed, "add", "big.bin");
   git(seed, "commit", "-q", "-m", "big");
   git(seed, "push", "-q", origin, "HEAD:refs/heads/main");
-  const shim = path.join(root, "shim.cjs");
-  fs.writeFileSync(shim, SHIM);
-  git(clone, "config", "remote.origin.uploadpack", `node ${shim}`);
+  fs.writeFileSync(path.join(template, "shim.cjs"), SHIM);
+});
+
+afterAll(() => {
+  fs.rmSync(template, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "git-orphans-"));
+  fs.cpSync(template, root, { recursive: true });
+  clone = path.join(root, "clone");
+  // The copied clone still points at the template's origin.
+  git(clone, "config", "remote.origin.url", `file://${path.join(root, "origin.git")}`);
+  git(clone, "config", "remote.origin.uploadpack", `node ${path.join(root, "shim.cjs")}`);
   packDir = path.join(clone, ".git", "objects", "pack");
   seen = new Set();
   poll = setInterval(() => {
@@ -85,7 +99,8 @@ const fetchOnce = (policy: GitTimeoutPolicy) =>
   runGit({
     cwd: clone,
     args: ["fetch", "--quiet", "origin"],
-    timeoutMs: 2_500,
+    // Every timeout test waits this out; the shim sends its first MB well inside it.
+    timeoutMs: 1_500,
     onTimeout: policy,
     capture: "none",
   });

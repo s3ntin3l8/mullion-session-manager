@@ -423,6 +423,26 @@ Lint is a **pre-commit** hook only and is path-scoped, so the hooks do not
 run the repo-wide lint for you — run `make lint && make typecheck && make
 test && make format-check` before pushing.
 
+## Keeping tests fast
+
+The backend shards decide when a pull request is green, and most of the slow
+files were waiting, not working. Before adding a slow test, check which of these
+it is:
+
+| Cause                                                                                                                                                    | What to do                                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| A GitHub fetch mock rejects a URL it does not know (or GitHub is meant to be unreachable), so every GET waits through the 250 ms and 500 ms retry pauses | `import "../helpers/no-github-retry-delay.js"`. Not in a suite that asserts the delay or mocks `github-fetch.js`                         |
+| Code under test waits out a deadline of several seconds (`launchctl`, adb)                                                                               | `useFakeClock()` and `runOnFakeClock(pending)` from `test/helpers/fake-clock.ts`; restore with `vi.useRealTimers()`                      |
+| A background poll ticks every 1 to 3 s and the test waits for it                                                                                         | Shorten the interval: a config value (`HOST_HEARTBEAT_INTERVAL_SECONDS=0.1`) or a `set…ForTests` seam (`setChildNotifierTimingForTests`) |
+| A long span of fake time runs every tick of a 1 s watcher                                                                                                | Jump with `vi.setSystemTime()` and run one tick, where only the elapsed time matters                                                     |
+| Each install sandbox copies the ~150 MB `node` binary                                                                                                    | `placeNodeBinary()` from `test/helpers/node-binary.ts` (one copy per file, hard-linked)                                                  |
+| Each test builds the same git repositories with a dozen git processes                                                                                    | Build a template in `beforeAll` and `fs.cpSync` it per test (see `git-fetch-orphans.test.ts`)                                            |
+| Each test needs a fresh database, and every app build runs all the migrations                                                                            | `seedMigratedDb(path)` from `test/helpers/migrated-db.ts` before the build                                                               |
+| Tests need an app but only a few database rows reset between them                                                                                        | Share one app per file (`suiteApp()` in `test/helpers/github-integration-suite.ts`); a test that depends on env at build builds its own  |
+
+A production delay keeps its value: a test seam defaults to the same constant.
+Never assert an upper limit on real elapsed time.
+
 ## By design, not a gap
 
 - **`main` does not require an approving review yet**

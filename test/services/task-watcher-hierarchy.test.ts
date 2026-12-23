@@ -194,6 +194,13 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
     await vi.advanceTimersByTimeAsync(staggerMs + 10_000);
   }
 
+  // A long wait with one sweep at its end: the refresh TTLs read Date.now(),
+  // so jumping the clock skips the hundreds of idle 1 s ticks in between.
+  async function skipAhead(ms: number) {
+    vi.setSystemTime(Date.now() + ms - 1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+
   it("fetches once per distinct parent and fills every sibling's title", async () => {
     const projectId = await createProject();
     mockGetIssueTitle.mockResolvedValue("Phase 5 — Tier-1 project introspection");
@@ -510,11 +517,11 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
       expect(getTask(doneChild).parentIssueState).toBe("open");
       const stamped = getTask(open).updatedAt;
       mockBroadcastTaskEvent.mockClear();
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await skipAhead(5 * 60_000);
       expect(mockGetIssueSummary).toHaveBeenCalledTimes(2);
       // Past the TTL only the parent with open work is re-fetched (same values:
       // no row rewritten, no hierarchy event); the settled one waits 6 hours.
-      await vi.advanceTimersByTimeAsync(6 * 60_000);
+      await skipAhead(6 * 60_000);
       expect(mockGetIssueSummary.mock.calls.length).toBeGreaterThanOrEqual(3);
       expect(mockGetIssueSummary.mock.calls.slice(2).every((c) => c[3] === 32)).toBe(true);
       expect(getTask(open).updatedAt).toEqual(stamped);
@@ -531,7 +538,7 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
         state: "open",
         subIssues: { total: 2, completed: 2 },
       });
-      await vi.advanceTimersByTimeAsync(11 * 60_000);
+      await skipAhead(11 * 60_000);
       expect(getTask(open).parentSubIssueCompleted).toBe(2);
       expect(mockBroadcastTaskEvent.mock.calls.some((c) => c[0].kind === "hierarchy")).toBe(true);
     });
@@ -556,12 +563,10 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
       mockGetIssueSummary.mockRejectedValue(new Error("404"));
       insertChildTask(projectId, { parentIssueNumber: 90 });
       await runOneSweep();
-      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(11 * 60_000);
+      for (let i = 0; i < 5; i++) await skipAhead(11 * 60_000);
       // 3 attempts at the short interval, then nothing until the long one.
       expect(mockGetIssueSummary).toHaveBeenCalledTimes(3);
-      // 55 fake minutes run every watcher tick in between: ~7 s alone, and past
-      // the default 20 s under a full suite on a loaded shared host (#3542).
-    }, 60_000);
+    });
 
     it("tolerates a failing fetch and leaves the columns null", async () => {
       const projectId = await createProject();

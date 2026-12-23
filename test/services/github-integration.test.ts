@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import crypto from "node:crypto";
+import "../helpers/no-github-retry-delay.js";
 import type * as GithubAppModule from "../../src/services/github-app.js";
 
 const mockGetInstallationToken = vi.hoisted(() => vi.fn());
@@ -52,6 +53,7 @@ import {
   fetchMock,
   jsonResponse,
   useGithubIntegrationSuite,
+  suiteApp,
 } from "../helpers/github-integration-suite.js";
 
 // A real, disposable RSA keypair, generated per test run (never a checked-in
@@ -73,18 +75,17 @@ describe("github-integration service", () => {
   });
 
   it("reports disconnected with no row", async () => {
-    const app = await buildApp();
+    const app = await suiteApp();
     expect(getIntegration(app)).toEqual(
       expect.objectContaining({ connected: false, tokenType: null, login: null, scopes: null }),
     );
-    await app.close();
   });
 
   it("validates against GitHub, then round-trips the token through setPat/getToken", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, { login: "octocat" }, { "x-oauth-scopes": "repo, read:org" }),
     );
-    const app = await buildApp();
+    const app = await suiteApp();
     const summary = await setPat(app, "ghp_abc123");
     expect(summary).toEqual(
       expect.objectContaining({
@@ -95,12 +96,11 @@ describe("github-integration service", () => {
       }),
     );
     expect(getToken(app)).toBe("ghp_abc123");
-    await app.close();
   });
 
   it("sends a User-Agent and bearer auth when validating (GitHub 400s requests without one)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-    const app = await buildApp();
+    const app = await suiteApp();
     await setPat(app, "ghp_abc123");
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.github.com/user",
@@ -111,7 +111,6 @@ describe("github-integration service", () => {
         }),
       }),
     );
-    await app.close();
   });
 
   it("stores the token opaque to EncryptionService when DB_ENCRYPTION_KEY is set", async () => {
@@ -126,28 +125,25 @@ describe("github-integration service", () => {
 
   it("rejects a token GitHub itself rejects, without persisting anything", async () => {
     fetchMock.mockResolvedValue(jsonResponse(401, { message: "Bad credentials" }));
-    const app = await buildApp();
+    const app = await suiteApp();
     await expect(setPat(app, "bad-token")).rejects.toThrow(InvalidTokenError);
     expect(getIntegration(app).connected).toBe(false);
-    await app.close();
   });
 
   it("rejects when GitHub is unreachable", async () => {
     fetchMock.mockRejectedValue(new Error("network down"));
-    const app = await buildApp();
+    const app = await suiteApp();
     await expect(setPat(app, "any-token")).rejects.toThrow(InvalidTokenError);
-    await app.close();
   });
 
   it("disconnect clears a stored token", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-    const app = await buildApp();
+    const app = await suiteApp();
     await setPat(app, "ghp_abc123");
     expect(getIntegration(app).connected).toBe(true);
     disconnect(app);
     expect(getIntegration(app)).toEqual(expect.objectContaining({ connected: false }));
     expect(getToken(app)).toBeNull();
-    await app.close();
   });
 
   it("disconnect preserves an independently-configured GitHub App (Hermes review, PR #504)", async () => {
@@ -155,7 +151,7 @@ describe("github-integration service", () => {
     // silently wiping the App credentials too, contradicting
     // setGitHubApp's own "neither requires nor disturbs" contract.
     fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-    const app = await buildApp();
+    const app = await suiteApp();
     await setPat(app, "ghp_abc123");
     setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
     mockGetInstallationToken.mockResolvedValue({
@@ -171,18 +167,16 @@ describe("github-integration service", () => {
     // fall back to, but the installation token path still works.
     const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
     expect(token).toBe("ghs_installation_token");
-    await app.close();
   });
 
   it("reconnecting with a new token overwrites the old one (onConflictDoUpdate)", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { login: "first" }));
-    const app = await buildApp();
+    const app = await suiteApp();
     await setPat(app, "token-1");
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { login: "second" }));
     const summary = await setPat(app, "token-2");
     expect(summary.login).toBe("second");
     expect(getToken(app)).toBe("token-2");
-    await app.close();
   });
 
   it("deviceFlowAvailable reflects whether GITHUB_OAUTH_CLIENT_ID is configured", async () => {
@@ -204,24 +198,22 @@ describe("github-integration service", () => {
   describe("resolveGitHubToken (#489)", () => {
     it("falls back to the shared PAT when no GitHub App is configured", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
       expect(token).toBe("ghp_shared");
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("returns null when neither an App nor a PAT is configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
       expect(token).toBeNull();
-      await app.close();
     });
 
     it("uses the App installation token when one is configured and covers the repo", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
@@ -242,13 +234,12 @@ describe("github-integration service", () => {
         "widgets",
         "write",
       );
-      await app.close();
     });
 
     // #489 remaining scope
     it("passes through an explicit 'read' scope to getInstallationToken", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
@@ -266,14 +257,13 @@ describe("github-integration service", () => {
         "widgets",
         "read",
       );
-      await app.close();
     });
 
     // An installation without the optional grant for one scope 422s that mint
     // alone; the account token answers that call.
     it("falls back to the PAT for one scope when its mint is refused", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockImplementation(
@@ -287,12 +277,11 @@ describe("github-integration service", () => {
       expect(await resolveGitHubToken(app, repo, "dispatch")).toBe("ghp_shared");
       // The main read token is untouched.
       expect(await resolveGitHubToken(app, repo, "read")).toBe("ghs_read_token");
-      await app.close();
     });
 
     it("falls back to the PAT when the App is configured but not installed on this owner", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: null, installationsChecked: 3 });
@@ -300,12 +289,11 @@ describe("github-integration service", () => {
       const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
 
       expect(token).toBe("ghp_shared");
-      await app.close();
     });
 
     it("falls back to the PAT when the App token mint throws (e.g. a transient GitHub outage)", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       // github-app.ts (round 7) consistently wraps every one of its own
@@ -317,7 +305,6 @@ describe("github-integration service", () => {
       const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
 
       expect(token).toBe("ghp_shared");
-      await app.close();
     });
 
     it("rethrows an unexpected error rather than silently falling back (Hermes review, PR #504, round 7)", async () => {
@@ -326,7 +313,7 @@ describe("github-integration service", () => {
       // github-app.ts's own documented failure modes; the narrowed catch
       // in resolveGitHubToken only catches GitHubAppError/DecryptionError/
       // GitHubApiError, so anything else propagates and fails loudly.
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockRejectedValue(
         new TypeError("Cannot read properties of undefined"),
@@ -335,7 +322,6 @@ describe("github-integration service", () => {
       await expect(resolveGitHubToken(app, { owner: "acme", repo: "widgets" })).rejects.toThrow(
         TypeError,
       );
-      await app.close();
     });
 
     it("falls back to the PAT when the stored App private key can't be decrypted (Hermes review, PR #504)", async () => {
@@ -366,7 +352,7 @@ describe("github-integration service", () => {
 
     it("clearGitHubApp reverts resolution back to the shared PAT", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
@@ -387,14 +373,12 @@ describe("github-integration service", () => {
       const token = await resolveGitHubToken(app, { owner: "acme", repo: "widgets" });
       expect(token).toBe("ghp_shared");
       expect(mockGetInstallationToken).toHaveBeenCalledTimes(1);
-      await app.close();
     });
 
     it("clearGitHubApp is a no-op (doesn't call the cache evictor) when no App was ever configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       clearGitHubApp(app);
       expect(mockClearInstallationTokenCacheForApp).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("setGitHubApp evicts stale cache entries for the same appId (Hermes review, PR #504)", async () => {
@@ -402,14 +386,13 @@ describe("github-integration service", () => {
       // underlying installation id) or a rotated key — re-PUTting the SAME
       // appId must not keep serving a token/installation-id resolved under
       // the previous configuration for up to an hour.
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockClearInstallationTokenCacheForApp.mockClear();
 
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
 
       expect(mockClearInstallationTokenCacheForApp).toHaveBeenCalledWith("123");
-      await app.close();
     });
 
     // #514 — setGitHubApp previously only evicted the INCOMING appId's
@@ -418,7 +401,7 @@ describe("github-integration service", () => {
     // so swapping back to it within the hour (exactly what happens while
     // troubleshooting a botched rotation) would serve a stale token again.
     it("evicts the OUTGOING appId's cache entries too when the appId itself changes", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "app-one", FAKE_APP_PRIVATE_KEY);
       mockClearInstallationTokenCacheForApp.mockClear();
 
@@ -426,27 +409,24 @@ describe("github-integration service", () => {
 
       expect(mockClearInstallationTokenCacheForApp).toHaveBeenCalledWith("app-two");
       expect(mockClearInstallationTokenCacheForApp).toHaveBeenCalledWith("app-one");
-      await app.close();
     });
 
     it("does not evict anything extra when there was no previously-configured App", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       mockClearInstallationTokenCacheForApp.mockClear();
 
       setGitHubApp(app, "app-one", FAKE_APP_PRIVATE_KEY);
 
       expect(mockClearInstallationTokenCacheForApp).toHaveBeenCalledTimes(1);
       expect(mockClearInstallationTokenCacheForApp).toHaveBeenCalledWith("app-one");
-      await app.close();
     });
 
     it("setGitHubApp does not disturb the shared PAT/OAuth token row", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       expect(getToken(app)).toBe("ghp_shared");
-      await app.close();
     });
   });
 
@@ -461,21 +441,19 @@ describe("github-integration service", () => {
   // getGitHubAppStatus.
   describe("getConfiguredAppId (#737)", () => {
     it("returns null when nothing is configured for that provider", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       expect(getConfiguredAppId(app)).toBeNull();
       expect(getConfiguredAppId(app, GITHUB_REVIEWER_PROVIDER)).toBeNull();
-      await app.close();
     });
 
     it("returns each provider's own appId independently, with no network call", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "111", FAKE_APP_PRIVATE_KEY);
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
 
       expect(getConfiguredAppId(app)).toBe("111");
       expect(getConfiguredAppId(app, GITHUB_REVIEWER_PROVIDER)).toBe("222");
       expect(fetchMock).not.toHaveBeenCalled();
-      await app.close();
     });
   });
 
@@ -484,15 +462,14 @@ describe("github-integration service", () => {
 
     it("is null (never the PAT) with no reviewer App configured", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       expect(await resolveReviewerSessionReadToken(app, repo)).toBeNull();
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("mints the read-only 'session-read' scope from the reviewer row", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "111", FAKE_APP_PRIVATE_KEY);
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockResolvedValue({
@@ -507,33 +484,30 @@ describe("github-integration service", () => {
         "widgets",
         "session-read",
       );
-      await app.close();
     });
 
     it("is null when the mint fails, and rethrows an unexpected error", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("GitHub is down"));
       expect(await resolveReviewerSessionReadToken(app, repo)).toBeNull();
       mockGetInstallationToken.mockRejectedValueOnce(new TypeError("bug"));
       await expect(resolveReviewerSessionReadToken(app, repo)).rejects.toThrow(TypeError);
-      await app.close();
     });
   });
 
   describe("resolveReviewerToken (#737)", () => {
     it("returns null (never the PAT) when no reviewer App is configured", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       const token = await resolveReviewerToken(app, { owner: "acme", repo: "widgets" });
       expect(token).toBeNull();
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("mints with the 'review' scope from the reviewer row, independent of the primary App", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       // A primary App is ALSO configured, with a different appId — proves
       // resolveReviewerToken reads its own row, not the primary's.
       setGitHubApp(app, "111", FAKE_APP_PRIVATE_KEY);
@@ -553,12 +527,11 @@ describe("github-integration service", () => {
         "widgets",
         "review",
       );
-      await app.close();
     });
 
     it("returns null (never the PAT) when the reviewer App isn't installed on this owner", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockResolvedValue({ token: null, installationsChecked: 3 });
@@ -566,12 +539,11 @@ describe("github-integration service", () => {
       const token = await resolveReviewerToken(app, { owner: "acme", repo: "widgets" });
 
       expect(token).toBeNull();
-      await app.close();
     });
 
     it("returns null (never the PAT) when the mint throws", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockRejectedValue(new GitHubAppError("GitHub is down"));
@@ -579,7 +551,6 @@ describe("github-integration service", () => {
       const token = await resolveReviewerToken(app, { owner: "acme", repo: "widgets" });
 
       expect(token).toBeNull();
-      await app.close();
     });
 
     it("returns null (never the PAT) when the stored reviewer key can't be decrypted", async () => {
@@ -603,7 +574,7 @@ describe("github-integration service", () => {
     });
 
     it("rethrows an unexpected error rather than silently returning null", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockRejectedValue(
         new TypeError("Cannot read properties of undefined"),
@@ -612,11 +583,10 @@ describe("github-integration service", () => {
       await expect(resolveReviewerToken(app, { owner: "acme", repo: "widgets" })).rejects.toThrow(
         TypeError,
       );
-      await app.close();
     });
 
     it("configuring/clearing the reviewer App does not disturb the primary App's row", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "111", FAKE_APP_PRIVATE_KEY);
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
 
@@ -630,7 +600,6 @@ describe("github-integration service", () => {
       expect(primaryAfter.configured).toBe(true);
       const reviewerAfter = await getGitHubAppStatus(app, GITHUB_REVIEWER_PROVIDER);
       expect(reviewerAfter.configured).toBe(false);
-      await app.close();
     });
   });
 
@@ -641,18 +610,17 @@ describe("github-integration service", () => {
   // as "Mullion's own" spans both identities, not just the caller's own.
   describe("resolveMullionReviewLogins (D0)", () => {
     it("returns just the primary login when no reviewer App is configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       const logins = await resolveMullionReviewLogins(
         app,
         { owner: "acme", repo: "widgets" },
         "mullion-bot[bot]",
       );
       expect(logins).toEqual(new Set(["mullion-bot[bot]"]));
-      await app.close();
     });
 
     it("includes the reviewer App's own login, stripped of its [bot] suffix to match author.login, when one is configured and installed", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockResolvedValue({
         token: "ghs_reviewer_token",
@@ -673,11 +641,10 @@ describe("github-integration service", () => {
       );
 
       expect(logins).toEqual(new Set(["mullion-bot[bot]", "mullion-reviewer"]));
-      await app.close();
     });
 
     it("degrades to just the primary login when the reviewer identity lookup fails", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "222", FAKE_APP_PRIVATE_KEY, GITHUB_REVIEWER_PROVIDER);
       mockGetInstallationToken.mockResolvedValue({
         token: "ghs_reviewer_token",
@@ -692,18 +659,16 @@ describe("github-integration service", () => {
       );
 
       expect(logins).toEqual(new Set(["mullion-bot[bot]"]));
-      await app.close();
     });
 
     it("returns an empty set when there is no primary login and no reviewer App", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       const logins = await resolveMullionReviewLogins(
         app,
         { owner: "acme", repo: "widgets" },
         null,
       );
       expect(logins).toEqual(new Set());
-      await app.close();
     });
   });
 
@@ -784,7 +749,7 @@ describe("github-integration service", () => {
     });
 
     it("returns the App's token", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
@@ -800,11 +765,10 @@ describe("github-integration service", () => {
         "widgets",
         "checks",
       );
-      await app.close();
     });
 
     it("never falls back to the PAT when no App is configured", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
 
       expect(await resolveChecksToken(app, repo)).toEqual({
@@ -812,21 +776,19 @@ describe("github-integration service", () => {
         reason: "app-not-configured",
       });
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
-      await app.close();
     });
 
     it("says not-installed when the App has no installation on the owner", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({ token: null, installationsChecked: 3 });
 
       expect(await resolveChecksToken(app, repo)).toEqual({ token: null, reason: "not-installed" });
-      await app.close();
     });
 
     it("says permission-not-granted for a 422 mint, live or cached", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("no checks", 422));
       expect(await resolveChecksToken(app, repo)).toEqual({
@@ -843,22 +805,20 @@ describe("github-integration service", () => {
         token: null,
         reason: "permission-not-granted",
       });
-      await app.close();
     });
 
     it("says mint-failed for any other mint failure and rethrows unexpected errors", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("GitHub is down", 502));
       expect(await resolveChecksToken(app, repo)).toEqual({ token: null, reason: "mint-failed" });
 
       mockGetInstallationToken.mockRejectedValueOnce(new TypeError("a bug"));
       await expect(resolveChecksToken(app, repo)).rejects.toThrow(TypeError);
-      await app.close();
     });
 
     it("feeds the Settings status with the last outcome", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "555", REAL_APP_PRIVATE_KEY);
       fetchMock.mockResolvedValue(jsonResponse(200, [{ id: 1, account: { login: "acme" } }]));
       mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("no checks", 422));
@@ -870,7 +830,6 @@ describe("github-integration service", () => {
         owner: "acme",
         repo: "widgets",
       });
-      await app.close();
     });
   });
 
@@ -882,7 +841,7 @@ describe("github-integration service", () => {
     });
 
     it("returns the App's checks-read token", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
         token: "ghs_rollup",
@@ -897,13 +856,12 @@ describe("github-integration service", () => {
         "widgets",
         "checks-read",
       );
-      await app.close();
     });
 
     // The caller keeps its own read token: one ungranted scope must not move
     // the PR reads to the PAT.
     it("returns null, never the PAT, when the App is absent or the mint 422s", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
       expect(await resolveChecksReadToken(app, repo)).toBeNull();
       expect(mockGetInstallationToken).not.toHaveBeenCalled();
@@ -918,15 +876,13 @@ describe("github-integration service", () => {
         failureStatus: 422,
       });
       expect(await resolveChecksReadToken(app, repo)).toBeNull();
-      await app.close();
     });
 
     it("rethrows an unexpected error", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockRejectedValueOnce(new TypeError("a bug"));
       await expect(resolveChecksReadToken(app, repo)).rejects.toThrow(TypeError);
-      await app.close();
     });
   });
 
@@ -936,7 +892,7 @@ describe("github-integration service", () => {
     });
 
     it("uses the App token for both writing and reading", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
       mockGetInstallationToken.mockResolvedValue({
         token: "ghs_checks",
@@ -946,11 +902,10 @@ describe("github-integration service", () => {
       expect(
         await resolveMarkerTokens(app, { owner: "acme", repo: "widgets" }, "ghs_read"),
       ).toEqual({ markerToken: "ghs_checks", markerReadToken: "ghs_checks" });
-      await app.close();
     });
 
     it("keeps the user token for READING check runs when no App token exists", async () => {
-      const app = await buildApp();
+      const app = await suiteApp();
       await setPat(app, "ghp_shared");
 
       expect(
@@ -960,7 +915,6 @@ describe("github-integration service", () => {
         markerUnavailable: "app-not-configured",
         markerReadToken: "ghp_shared",
       });
-      await app.close();
     });
   });
 
