@@ -81,12 +81,15 @@ async function findRepository(app: FastifyInstance, hostId: string, cwd: string)
 /**
  * Replaces the record's project path with its repository root, while the
  * repository is known to be there: only the root finds a branch whose checkout
- * is gone. Called before the import is sent.
+ * is gone. Throws when there is none. Called before the import is sent, so every
+ * record with anything to clean up holds a root, and `not-a-repo` there means
+ * the repository is gone.
  */
 export async function recordHandoffRepository(app: FastifyInstance, id: string): Promise<void> {
   const [row] = app.db.select().from(sessionHandoffs).where(eq(sessionHandoffs.id, id)).all();
   const found = await findRepository(app, row.hostId, row.repoCwd);
-  if (found) update(app, id, { repoCwd: found.root });
+  if (!found) throw new Error("No git repository found at the target project path");
+  update(app, id, { repoCwd: found.root });
 }
 
 /** The import answered: nothing is in flight until the spawn is sent. */

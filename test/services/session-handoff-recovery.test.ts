@@ -250,11 +250,16 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     t.targetBackend.importWorktreeState.mockImplementationOnce(async (opts) => {
       const result = await realImport(opts);
       if (result.ok) git(t.targetCwd, "worktree", "remove", "--force", result.path);
+      t.targetBackend.deleteBranch.mockRejectedValueOnce(lost(t));
       throw lost(t);
     });
     expect((await t.handoff()).statusCode).toBe(503);
     expect(records(t.app)).toMatchObject([{ repoCwd: fs.realpathSync(t.targetCwd) }]);
     expect(sub).not.toBe(records(t.app)[0].repoCwd);
+    expect(targetGit(t)).not.toEqual(before);
+    settleNow(t.app);
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
     expect(targetGit(t)).toEqual(before);
   });
 
@@ -275,9 +280,10 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     ]);
   });
 
-  it("sends nothing when the target's repository cannot be read", async () => {
+  it.each(["unreachable", "not found"])("sends nothing when the repository is %s", async (why) => {
     const t = await openTransfer();
-    t.targetBackend.listWorktrees.mockRejectedValueOnce(lost(t));
+    if (why === "unreachable") t.targetBackend.listWorktrees.mockRejectedValueOnce(lost(t));
+    else t.targetBackend.listWorktrees.mockResolvedValue(null);
     expect((await t.handoff()).statusCode).not.toBe(201);
     expect(t.targetBackend.importWorktreeState).not.toHaveBeenCalled();
     expect(records(t.app)).toEqual([]);
