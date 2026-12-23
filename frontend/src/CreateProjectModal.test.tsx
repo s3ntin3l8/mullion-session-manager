@@ -243,8 +243,8 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
 // field's own pre-fill/edit/clear behavior predates this and isn't
 // re-tested here.
 // Issue #1951 follow-up — the per-host paths (`hostCwds`): where this
-// project's checkout lives on the OTHER hosts. A host with no path is never a
-// placement candidate, so this is what makes "spawn a child on the Mac" work.
+// project's checkout lives on the OTHER hosts. An empty path does not keep a
+// Git project off a host (it is cloned on first use).
 describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
   const hosts = [
     makeHost({ id: "local", name: "Local", isLocal: true }),
@@ -271,6 +271,22 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     );
     return onCreate;
   }
+
+  it("says what an empty path means for a host", () => {
+    renderEdit();
+
+    expect(screen.getByRole("group", { name: "Paths on other hosts" })).toHaveTextContent(
+      "Absolute path of this project's checkout on each host. If a path is empty, Mullion clones " +
+        "a Git project there the first time it is needed, when the host has projects roots. " +
+        "A project that is not a Git repository only runs on hosts with a path. Continuing a " +
+        "session on another host (Continue in…) needs a path there already. To keep a project off " +
+        "a host, use Placement flags.",
+    );
+    expect(screen.getByRole("textbox", { name: "Path on macbook" })).toHaveAttribute(
+      "placeholder",
+      "no path set",
+    );
+  });
 
   // Issue #2090 — "Detected: <path> · Use" for a host the project has no path
   // on yet, and the "auto-detected" badge for a path Mullion filled in itself.

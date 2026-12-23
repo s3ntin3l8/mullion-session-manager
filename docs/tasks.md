@@ -1399,21 +1399,22 @@ Host: 3f2a9c1e-…
   `darwin`) matches nothing and is refused naming it.
 - **It is a hard requirement.** Only an _eligible_ host qualifies — online, not
   parked, reporting its capacity, and with a path for this project (the
-  project's **Also lives on** setting, `hostCwds`). It works for a `pinned`
-  project too. A task with neither directive is placed exactly as before.
+  project's **Also lives on** setting, `hostCwds`) or, for a Git project, able
+  to clone it (the host has projects roots; the task waits while Mullion clones
+  it). It works for a `pinned` project too. A task with neither directive is placed exactly as before.
 - **When no host qualifies, it depends on why.**
   - A host that _could_ match exists — it is registered and has the project's
-    path, but is offline, parked, or has not reported its capacity yet (a Mac
+    path (or can clone it), but is offline, parked, or has not reported its capacity yet (a Mac
     that is rebooting or asleep) — so the task **waits**: it stays queued
     (`claimed`), the card shows "Not dispatched yet: …" with the reason, and it
     starts within one poll tick of the host becoming eligible. If it has been
     waiting **6 hours** it is failed with that reason (see
     [A queued task that cannot dispatch](#a-queued-task-that-cannot-dispatch)).
   - Nothing could ever match — no host of that platform is registered, or none
-    has a path for this project — so the claim is **refused** at once: the task
+    has a path for this project or can clone it — so the claim is **refused** at once: the task
     goes to `failed` with the reason on it (visible on the board and synced to
     the issue), and nothing is run on a host where it would just break. Fix the
-    host (register it, add the project's path on it), then move the task back to
+    host (register it, add the project's path or a projects root on it), then move the task back to
     `ready`.
 - **Choosing the host in the task's Details.** **Edit** on a task that has not
   been claimed yet (backlog, ready, failed — the same rule as its agents)

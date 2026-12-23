@@ -84,14 +84,12 @@ export interface PlacementCandidate {
   /**
    * Where this project lives ON THIS HOST — null when it does not.
    *
-   * Issue #1724 / roadmap 8.10. A session runs in a directory, so a host
-   * that does not have the project cannot host a session for it: the
-   * checkout would have to be materialized there first, which is a different
-   * feature. The project's own host always has it (`projects.cwd`); every
-   * other host needs the operator's map (`projects.hostCwds`).
+   * Issue #1724 / roadmap 8.10. A session runs in a directory. The
+   * project's own host always has one (`projects.cwd`); every other host
+   * gets one from the operator's map (`projects.hostCwds`).
    *
-   * So a null here is NOT a failure — it is simply not a candidate, exactly
-   * like a missing capacity reading.
+   * A null here is NOT a failure. The host is a candidate only if
+   * `needsCheckout` is set, i.e. Mullion can clone the project there first.
    */
   projectCwd: string | null;
   /**
@@ -445,9 +443,9 @@ const PROJECT_PATH_UNKNOWN = "";
  * not know where": the CALLER only needs to know the project is PRESENT
  * there, and the real path comes from the project row.
  *
- * Every other host needs the operator's map (`projects.hostCwds`). A host
- * the project is not on is not a placement candidate: a session cannot run
- * where its code is not.
+ * Every other host needs the operator's map (`projects.hostCwds`); null means
+ * the project is not there yet. Whether such a host is still a placement
+ * candidate is `checkoutFields`' decision.
  */
 export function projectCwdOnHost(
   project: { hostId: string; cwd?: string },
@@ -485,8 +483,8 @@ function checkoutFields(
  *   1. ELIGIBLE = online per the heartbeat, not drained, has reported a
  *      capacity reading, AND HAS THE PROJECT (issue #1724: a session runs in
  *      a directory, so a host the project is not on cannot host it). A host
- *      with no reading — or no checkout — is not a candidate: that is not a
- *      failure, it is just not eligible. A "burst" host (issue #2239) is also
+ *      with no reading — or with no checkout and no way to clone one — is not a
+ *      candidate: that is not a failure, it is just not eligible. A "burst" host (issue #2239) is also
  *      not eligible unless `context.allowBurst` — only an explicit target
  *      reaches one. Every host that fails a rule is reported in `excluded`
  *      with the first rule it failed.
