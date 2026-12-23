@@ -19,6 +19,9 @@ const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateFor
 const { enqueueTask, dispatchClaimedTask, dispatchQueuedRetry } =
   await import("../../src/services/task-claim.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
+const { applySettingsPatch } = await import("../../src/services/settings.js");
+const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
+const { projectClaimBudgets } = await import("../../src/services/task-project-slots.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
 
@@ -165,5 +168,26 @@ describe("per-project task limit (#4215)", () => {
       failureReason: WAIT,
       dispatchHeld: true,
     });
+  });
+
+  it("keeps the project wait when the review limit is also reached, and counts a review hold", async () => {
+    applySettingsPatch(app, { taskMaster: { maxInReview: 1 } });
+    try {
+      const full = addProject("full", 1);
+      const free = addProject("free", 1);
+      add(full, { status: "in_progress" });
+      add(free, { status: "reviewing" });
+      const ofFull = add(full);
+      const ofFree = add(free);
+
+      expect(await dispatchClaimedTask(app, ofFull)).toMatchObject({ reason: "project-cap" });
+      expect(await dispatchClaimedTask(app, ofFree)).toMatchObject({ reason: "review-cap" });
+
+      // The review hold uses up both budgets; the full project's hold neither.
+      expect(countOccupiedSlots(app)).toBe(2);
+      expect(projectClaimBudgets(app).hasRoom(free)).toBe(false);
+    } finally {
+      applySettingsPatch(app, { taskMaster: { maxInReview: 0 } });
+    }
   });
 });
