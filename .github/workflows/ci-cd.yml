@@ -135,6 +135,9 @@ jobs:
   # runs only scaffold-generate's live-bwrap suite on `ubuntu-latest` (26.04) so the live
   # block executes there. Not a required check. Once green, drop the pin above.
   scaffold-bwrap-latest:
+    # Skipped on a release pull request (#4254): it changes only versions, the
+    # changelog and lockfiles, and the push to main already tested the code.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     continue-on-error: true
     permissions:
@@ -213,7 +216,9 @@ jobs:
   # differently). Once the two agree, Codecov can be opted out of; see
   # docs/ci-cd.md. `continue-on-error` keeps a red result from failing the run.
   patch-coverage:
-    if: github.event_name == 'pull_request'
+    # Skipped on a release pull request (#4254) too: its test jobs upload no
+    # coverage artifacts there.
+    if: ${{ github.event_name == 'pull_request' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     needs: [test-node, test-frontend]
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -282,6 +287,9 @@ jobs:
   # vitest.e2e.config.ts's `fileParallelism: false` real-browser tests) to
   # prove it isn't flaky before every future merge is gated on it.
   test-e2e:
+    # Skipped on a release pull request (#4254): it changes only versions, the
+    # changelog and lockfiles, and the push to main already tested the code.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: ubuntu-latest
     # 15. A normal run is ~1 minute. The slowest legitimate step is a cold
     # Chromium download (every Playwright version bump misses the cache), which the
@@ -379,6 +387,9 @@ jobs:
   # ConPTY, the Windows scope backend) run here; the rest of the suite is
   # Linux-host behaviour and runs in test-node.
   test-windows:
+    # Skipped on a release pull request (#4254): it changes only versions, the
+    # changelog and lockfiles, and the push to main already tested the code.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 15
