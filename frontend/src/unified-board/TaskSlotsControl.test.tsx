@@ -14,7 +14,9 @@ import {
   makeTaskMaster,
   makeTaskMasterEnv,
 } from "../test/fixtures.js";
+import { expectNameHasVisibleText } from "../test/a11y.js";
 import { resetStore } from "../test/resetStore.js";
+import filterBarCss from "../styles/task-filter-bar.css?raw";
 
 const refreshHosts = vi.fn(async () => {});
 const openRightSidebarTask = vi.fn();
@@ -83,6 +85,20 @@ describe("worker slots button", () => {
   it("is hidden while Task Master is off", () => {
     mount({ enabled: false });
     expect(screen.queryByRole("button", { name: /slots/ })).toBeNull();
+  });
+
+  // jsdom applies no width queries, so take out what the narrow rules hide.
+  it.each([false, true])("is named by its visible words at both widths (phone: %s)", (phone) => {
+    mount({ paused: true, phone });
+    expectNameHasVisibleText(button());
+    const narrow = [...filterBarCss.matchAll(/([^{}]*\.task-slots-word[^{}]*)\{\s*display: none/g)];
+    const hidden = narrow.flatMap(([, selectors]) => [
+      ...button().querySelectorAll(selectors.trim()),
+    ]);
+    expect(hidden.length).toBeGreaterThan(0);
+    for (const el of hidden) el.remove();
+    expect(button().textContent).toContain("2/5");
+    expectNameHasVisibleText(button());
   });
 
   it("counts every project's tasks, whatever the board is filtered to", async () => {

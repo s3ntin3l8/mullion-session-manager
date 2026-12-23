@@ -425,9 +425,11 @@ button.task-slots-host-name:hover,
   cursor: pointer;
   touch-action: manipulation;
 }
-/* The row (Needs you, slots, Filter) fits a 390px screen; smaller ones shorten it. */
+/* The row (Needs you, slots, Filter) fits a 390px screen; smaller ones shorten it to
+   "5/9". "slots" and "paused" go together: "5/9 paused" is not in the button's name. */
 @media (max-width: 389.98px) {
   .task-slots-phone-btn .task-slots-word,
+  .task-slots-phone-btn .task-slots-paused,
   .task-slots-phone-btn > .task-slots-bar {
     display: none;
   }

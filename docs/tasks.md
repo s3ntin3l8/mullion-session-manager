@@ -644,7 +644,8 @@ The strip is on every layout, phone included.
   limit (**Max concurrent claims**), counted over every project whatever the board
   is filtered to. It turns to the warning colour when every slot is in use or a
   task waits for a slot on a full host, adds "paused" while auto-claim is
-  paused, and is absent while Task Master is off. Its panel lists each host
+  paused, and is absent while Task Master is off. A narrow board or phone
+  shortens it to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
   (the local one as "This machine") with its used slots and its own limit
   ("no own limit" when it has none), its state (unreachable, parked, burst),
   its CPU load and free memory, and its running tasks; then the claimed tasks
