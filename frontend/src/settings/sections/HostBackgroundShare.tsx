@@ -94,7 +94,7 @@ function PercentField({
       />
       <span style={{ color: "var(--dim)" }}>%</span>
       {hint && parsed !== undefined && (
-        <span style={{ color: "var(--dim)" }}>{hint(parsed ?? fallback)}</span>
+        <span style={{ color: "var(--dim)", marginLeft: 4 }}>{hint(parsed ?? fallback)}</span>
       )}
       {error && (
         <span role="alert" style={{ color: "var(--r)" }}>

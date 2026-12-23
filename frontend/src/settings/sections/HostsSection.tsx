@@ -621,6 +621,14 @@ export function HostsSection() {
               "local"
             )
           }
+          footer={
+            localHost && (
+              <HostBackgroundShare
+                host={localHost}
+                onSave={(patch) => updateHost(localHost.id, patch)}
+              />
+            )
+          }
           trailing={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>always online</span>
@@ -647,12 +655,6 @@ export function HostsSection() {
                 <HostMaxTaskWorkers
                   host={localHost}
                   onSave={(limit) => updateHost(localHost.id, { maxConcurrentTasks: limit })}
-                />
-              )}
-              {localHost && (
-                <HostBackgroundShare
-                  host={localHost}
-                  onSave={(patch) => updateHost(localHost.id, patch)}
                 />
               )}
               <SecondaryButton
@@ -871,6 +873,9 @@ export function HostsSection() {
                     )}
                   </>
                 }
+                footer={
+                  <HostBackgroundShare host={host} onSave={(patch) => updateHost(host.id, patch)} />
+                }
                 trailing={
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     {display.label && (
@@ -899,10 +904,6 @@ export function HostsSection() {
                     <HostMaxTaskWorkers
                       host={host}
                       onSave={(limit) => updateHost(host.id, { maxConcurrentTasks: limit })}
-                    />
-                    <HostBackgroundShare
-                      host={host}
-                      onSave={(patch) => updateHost(host.id, patch)}
                     />
                     {/* Issue #1725 — the parked state, visible next to the
                         health: the host is up, it is just taking no new
