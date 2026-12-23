@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { claimOrder, type ClaimOrderRow } from "../../src/services/task-claim-order.js";
+import type { FastifyInstance } from "fastify";
+import {
+  claimOrder,
+  claimOrderFromDb,
+  readClaimOrderContext,
+  type ClaimOrderRow,
+} from "../../src/services/task-claim-order.js";
 
 function row(id: number, overrides: Partial<ClaimOrderRow> = {}): ClaimOrderRow {
   return {
@@ -75,5 +81,28 @@ describe("claimOrder", () => {
     const elsewhere = row(2, { htmlUrl: "https://github.com/owner/other/issues/2" });
     const openTasks = [waiting(3, 3), { ...waiting(10, 3), dependencyCount: 0 }, waiting(11, 2)];
     expect(ids([row(1), elsewhere, row(3)], openTasks)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("claim order from the database", () => {
+  it("does not read the database when there is nothing to sort", () => {
+    const select = vi.fn();
+    const app = { db: { select } } as unknown as FastifyInstance;
+    expect(claimOrderFromDb(app, [])).toEqual([]);
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("says once that further unknown Priority: warnings are suppressed", () => {
+    const warn = vi.fn();
+    const query = { from: () => query, where: () => query, all: () => [] };
+    const app = { db: { select: () => query }, log: { warn } } as unknown as FastifyInstance;
+    const { onInvalidPriority } = readClaimOrderContext(app);
+    for (let taskId = 1; taskId <= 1002; taskId++) onInvalidPriority?.(taskId, "urgent");
+    onInvalidPriority?.(1, "urgent");
+
+    expect(warn).toHaveBeenCalledTimes(1001);
+    expect(warn).toHaveBeenLastCalledWith(
+      "[task-claim-order] further unknown Priority: warnings suppressed",
+    );
   });
 });

@@ -12,7 +12,7 @@ import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
-import { claimOrder, readClaimOrderContext } from "./task-claim-order.js";
+import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
   syncClosedIssueToLocal,
@@ -1128,7 +1128,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
 
-    for (const row of claimOrder(ready, readClaimOrderContext(app))) {
+    for (const row of claimOrderFromDb(app, ready)) {
       if (remaining <= 0) break;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.

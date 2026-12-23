@@ -22,7 +22,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { claimOrder, readClaimOrderContext } from "./task-claim-order.js";
+import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
@@ -171,7 +171,7 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
     .where(eq(tasks.status, "claimed"))
     .all();
 
-  for (const queuedTask of claimOrder(queued, readClaimOrderContext(app))) {
+  for (const queuedTask of claimOrderFromDb(app, queued)) {
     const { id: taskId, resumeQueued } = queuedTask;
     if (isBackedOff(taskId, now)) continue;
 

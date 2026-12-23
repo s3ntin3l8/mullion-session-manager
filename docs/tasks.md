@@ -290,8 +290,9 @@ waiting for a free concurrency slot. It never holds a session; see the
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
-  first match wins. Any other value is logged and counts as `normal`. The
-  board's display order does not change.
+  first match wins. Any other value counts as `normal` and is logged once per
+  task and value per process; after 1000 such warnings, one line says the rest
+  are suppressed. The board's display order does not change.
 
 - **`claimed` is the queue, not a reconciler-observed transient state**
   (task-claim queueing, rate-limit-storm fix — see the Safety envelope

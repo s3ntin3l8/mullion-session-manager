@@ -87,9 +87,11 @@ export function claimOrder<T extends ClaimOrderRow>(
     .map((entry) => entry.row);
 }
 
-// Both sweeps run every tick, so each bad value is logged once per process.
+// Both sweeps run every tick, so each bad value is logged once per process,
+// up to a cap on how many are remembered. Reaching the cap is logged once too.
 const MAX_WARNED_PRIORITIES = 1000;
 const warnedPriorities = new Set<string>();
+let suppressionLogged = false;
 
 /** The context `claimOrder` needs, read from the database. "Open" is any task
  * that is not archived, `done` or `failed`. */
@@ -106,7 +108,13 @@ export function readClaimOrderContext(app: FastifyInstance): ClaimOrderContext {
       .all(),
     onInvalidPriority: (taskId, value) => {
       const key = `${taskId}:${value}`;
-      if (warnedPriorities.has(key) || warnedPriorities.size >= MAX_WARNED_PRIORITIES) return;
+      if (warnedPriorities.has(key)) return;
+      if (warnedPriorities.size >= MAX_WARNED_PRIORITIES) {
+        if (suppressionLogged) return;
+        suppressionLogged = true;
+        app.log.warn("[task-claim-order] further unknown Priority: warnings suppressed");
+        return;
+      }
       warnedPriorities.add(key);
       app.log.warn(
         { taskId, priority: value },
@@ -114,4 +122,13 @@ export function readClaimOrderContext(app: FastifyInstance): ClaimOrderContext {
       );
     },
   };
+}
+
+/** `claimOrder` with its context read from the database, which is skipped when
+ * there is nothing to sort: both sweeps run every tick. */
+export function claimOrderFromDb<T extends ClaimOrderRow>(
+  app: FastifyInstance,
+  rows: readonly T[],
+): T[] {
+  return rows.length === 0 ? [] : claimOrder(rows, readClaimOrderContext(app));
 }
