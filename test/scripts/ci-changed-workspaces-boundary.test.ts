@@ -8,11 +8,16 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classify } from "../../scripts/ci-changed-workspaces.mjs";
+import { gitEnv } from "../../src/services/git-env.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const tracked = (dir: string) =>
-  execFileSync("git", ["ls-files", "-z", "--", dir], { cwd: REPO_ROOT, encoding: "utf8" })
+  execFileSync("git", ["ls-files", "-z", "--", dir], {
+    cwd: REPO_ROOT,
+    env: gitEnv(),
+    encoding: "utf8",
+  })
     .split("\0")
     .filter((file) => /\.(ts|tsx|mts|js|mjs)$/.test(file) && existsSync(REPO_ROOT + file));
 
