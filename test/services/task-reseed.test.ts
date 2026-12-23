@@ -181,6 +181,29 @@ describe("reseedTaskIfSessionExited", () => {
     );
   });
 
+  it("uses roundModels for a suggestions round, not for a review round (#4165)", async () => {
+    const patch = async (roundModels: object) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { roundModels } },
+      });
+    await patch({ suggestions: { claude: "sonnet" } });
+    try {
+      for (const [roundReason, model] of [
+        ["suggestions", "sonnet"],
+        ["review", undefined],
+      ] as const) {
+        const { task } = insertTaskWithSession("exited");
+        mockSuccessfulSpawn();
+        await reseedTaskIfSessionExited(app, task, project, "prompt", "test", { roundReason });
+        expect(mockCreateSessionRecord.mock.lastCall?.[1].model).toBe(model);
+      }
+    } finally {
+      await patch({});
+    }
+  });
+
   it("re-seeds with the issue body's Model: and SmallModel: tiers too", async () => {
     const { task } = insertTaskWithSession("exited");
     app.db

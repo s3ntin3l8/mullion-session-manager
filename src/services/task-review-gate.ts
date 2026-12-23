@@ -374,7 +374,7 @@ async function returnConflictingPrToWorker(
         ? taskCommitTitlePath(sessionsDir, task.id)
         : undefined,
       agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       baseRef,
       reason,

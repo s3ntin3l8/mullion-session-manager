@@ -12,7 +12,7 @@ import { sessions, tasks } from "../db/schema.js";
 import type { projects } from "../db/schema.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
+import { resolveWorkerSpawnModels, type WorkerRoundReason } from "./task-model-resolve.js";
 import { resolveBackend } from "./session-backend.js";
 // createSessionRecord is pure business logic filed under services/
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
@@ -204,7 +204,12 @@ export async function reseedTaskIfSessionExited(
   project: ProjectRow,
   prompt: string,
   logContext: string,
-  opts: { force?: boolean; endReviewSessionId?: number | null } = {},
+  opts: {
+    force?: boolean;
+    endReviewSessionId?: number | null;
+    /** The auto-return reason, for `taskMaster.roundModels`; absent for Reject. */
+    roundReason?: WorkerRoundReason;
+  } = {},
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return false;
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
@@ -314,9 +319,10 @@ export async function reseedTaskIfSessionExited(
     // placed on, so the re-seed joins that host.
     unattended: true,
     hostId: workerHostId,
-    // The re-seed is the same worker, so it keeps the model the claim chose;
-    // without this the CLI falls back to its own default (agy: Argon).
-    ...resolveWorkerSpawnModels(app, task.agentCommand, task),
+    // The re-seed is the same worker, so it keeps the model the claim chose
+    // unless `roundModels` names one for this round; without this the CLI falls
+    // back to its own default (agy: Argon).
+    ...resolveWorkerSpawnModels(app, task.agentCommand, task, opts.roundReason),
   });
   if (!result.ok && result.reason === "outcome-unknown" && result.sessionId !== undefined) {
     // #2637 — the spawn may have landed: createSessionRecord kept the row. Bind

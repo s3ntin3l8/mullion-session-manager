@@ -8,6 +8,7 @@ import {
   withWholeProviderMap,
 } from "../../settingsMerge.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
+import { withWholeRoundModels } from "../../../../src/shared/round-models.js";
 import {
   STORAGE_KEYS,
   readBool,
@@ -427,15 +428,21 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       // infer a field's nullability from it alone. See deepMerge's own doc
       // comment (settingsMerge.ts) for the null <-> value transition bug
       // this fixes.
-      const next = withWholeMcpServers(
-        withWholeProviderMap(deepMerge(get().settings, patch, DEFAULT_SETTINGS), patch),
+      const next = withWholeRoundModels(
+        withWholeMcpServers(
+          withWholeProviderMap(deepMerge(get().settings, patch, DEFAULT_SETTINGS), patch),
+          patch,
+        ),
         patch,
       );
       applySettings(next);
 
       pendingPatch = pendingPatch
-        ? withWholeMcpServers(
-            withWholeProviderMap(mergePartialPatch(pendingPatch, patch), patch),
+        ? withWholeRoundModels(
+            withWholeMcpServers(
+              withWholeProviderMap(mergePartialPatch(pendingPatch, patch), patch),
+              patch,
+            ),
             patch,
           )
         : patch;

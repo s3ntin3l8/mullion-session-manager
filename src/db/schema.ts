@@ -1770,6 +1770,12 @@ export const tasks = sqliteTable(
     // (`enqueueRetry`), "Start fresh" and a fresh claim (no kept branch).
     // Null on rows from before the column.
     resumeSeedPrompt: text("resume_seed_prompt"),
+    // #4165 — the auto-return reason `resumeSeedPrompt` belongs to, so a park
+    // resume picks that round's model. Null for a Reject's seed. Only read
+    // beside a non-null seed, so clearing the seed need not clear this.
+    resumeRoundReason: text("resume_round_reason", {
+      enum: ["review", "ci", "pr-comment", "suggestions", "conflict"],
+    }),
     // #744 — durable intent to cut a release covering this task, armed by
     // task-reconciler.ts's attemptMerge the moment this task's OWN PR
     // actually merges (case "clean" only — never on "already-done", which

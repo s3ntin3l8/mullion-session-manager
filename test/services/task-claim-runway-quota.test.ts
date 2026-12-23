@@ -45,7 +45,8 @@ const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
-const { isQuotaHoldDetail } = await import("../../src/services/task-runway-hold.js");
+const { isQuotaHoldDetail, resolveQuarantinedTaskTarget } =
+  await import("../../src/services/task-runway-hold.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
   await import("../../src/services/runway-quarantine.js");
 const { resetRunwayCache } = await import("../../src/services/runway-client.js");
@@ -131,6 +132,36 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
     vi.spyOn(Date, "now").mockReturnValue(realNow + ms);
     return realNow + ms;
   }
+
+  it("gates a parked round on its roundModels provider, not the claim's (#4165)", async () => {
+    const { app } = await setup("opencode", { xai: "opencode/xai" });
+    try {
+      applySettingsPatch(app, {
+        taskMaster: { roundModels: { suggestions: { opencode: "xai/grok" } } },
+      });
+      applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
+      const task = {
+        modelOverride: null,
+        body: null,
+        resumeSeedPrompt: "ROUND",
+        resumeRoundReason: "suggestions" as const,
+      };
+      // An unconfigured claim model is checked against every mapped provider,
+      // so pin it to an unexhausted one.
+      applySettingsPatch(app, { opencode: { implementerModel: "openrouter/m" } });
+
+      expect(resolveQuarantinedTaskTarget(app, "opencode", task)?.target).toBe("opencode/xai");
+      expect(
+        resolveQuarantinedTaskTarget(app, "opencode", { ...task, resumeSeedPrompt: null }),
+      ).toBeNull();
+    } finally {
+      applySettingsPatch(app, {
+        taskMaster: { roundModels: {} },
+        opencode: { implementerModel: null },
+      });
+      await app.close();
+    }
+  });
 
   it("holds a newly exhausted auto-claimed task, dispatches another agent in the same sweep, then dispatches and clears when lifted", async () => {
     const { app, cwd, projectId } = await setup("claude");

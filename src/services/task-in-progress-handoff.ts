@@ -178,7 +178,7 @@ export async function handoffInProgressWorker(args: {
           project,
           task.suggestionsSeedPrompt,
           "task suggestions round (rapid-exit re-seed)",
-          { force: true },
+          { force: true, roundReason: "suggestions" },
         );
         app.db
           .update(tasks)

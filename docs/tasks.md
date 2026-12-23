@@ -1276,6 +1276,14 @@ each spawn site checks to pick the right resolver.
    Falls back to the install-wide small model, then the CLI's own default, if
    unset.
 
+**Models per round.** `taskMaster.roundModels` (Settings → Task Master →
+Models per round) gives a follow-up round its own worker model per agent, for
+the `suggestions`, `ci`, `conflict`, `rebase` and `pr-comment` rounds, for
+example `{ "suggestions": { "claude": "sonnet" } }`. It sits below the task's
+model override and the issue's `Model:` line and above the install-wide
+default. It is empty by default. A claim, a Retry, a Reject and a
+review-feedback round use the usual model.
+
 **Task-level choice (top tier).** The task detail panel's model controls
 (implementer, reviewer, and — for opencode and claude workers — small model)
 are stored on the task (`model_override`, `reviewer_model`,

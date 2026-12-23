@@ -1177,6 +1177,13 @@
       "when": 1798036929801,
       "tag": "0167_damp_silvermane",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "6",
+      "when": 1798062259677,
+      "tag": "0168_wandering_overlord",
+      "breakpoints": true
     }
   ]
 }
