@@ -49,6 +49,19 @@ async function isInRepository(cwd: string): Promise<boolean> {
   return probe.code === 0 || !/not a git repository|cannot change to/i.test(probe.stderr);
 }
 
+/** Hermes review on PR #505 — an unexpected refusal (a non-English git
+ * locale, a permissions error, a lock file held by another process) used to
+ * discard `stderr` entirely, surfacing as a bare, undiagnosable "The operation
+ * failed." Include a truncated form so it's actionable. */
+function deleteFailed(stderr: string): DeleteBranchResult {
+  const trimmed = stderr.trim();
+  return {
+    deleted: false,
+    reason: "delete-failed",
+    detail: trimmed.length > 0 ? trimmed.slice(0, 300) : undefined,
+  };
+}
+
 /**
  * Deletes a local branch (`git branch -d`, or `-D` under `force`). Pre-checks
  * with a **single-ref** `git for-each-ref refs/heads/<name>` plus
@@ -95,7 +108,12 @@ export async function deleteBranch(
     "--format=%(HEAD)%09%(refname:short)",
     `refs/heads/${name}`,
   ]);
-  const refLine = refCheck.code === 0 ? refCheck.stdout.trim() : "";
+  // A probe that failed proves nothing about the branch, and handoff recovery
+  // reads `no-such-branch` as proof that it is gone.
+  if (refCheck.code !== 0) {
+    return deleteFailed(refCheck.stderr);
+  }
+  const refLine = refCheck.stdout.trim();
   if (refLine.length === 0) {
     return { deleted: false, reason: "no-such-branch" };
   }
@@ -117,14 +135,5 @@ export async function deleteBranch(
   if (/not fully merged/i.test(deleteResult.stderr)) {
     return { deleted: false, reason: "unmerged" };
   }
-  // Hermes review on PR #505 — an unexpected refusal (a non-English git
-  // locale, a permissions error, a lock file held by another process) used
-  // to discard `stderr` entirely, surfacing as a bare, undiagnosable "The
-  // operation failed." Include a truncated form so it's actionable.
-  const trimmedStderr = deleteResult.stderr.trim();
-  return {
-    deleted: false,
-    reason: "delete-failed",
-    detail: trimmedStderr.length > 0 ? trimmedStderr.slice(0, 300) : undefined,
-  };
+  return deleteFailed(deleteResult.stderr);
 }

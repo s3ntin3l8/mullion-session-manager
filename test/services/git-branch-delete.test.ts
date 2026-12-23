@@ -194,6 +194,18 @@ describe("deleteBranch (issue #442)", () => {
     }
   });
 
+  it("does not report a branch as missing when the ref probe itself fails", async () => {
+    git(tmpDir, ["branch", "unreadable"]);
+    // rev-parse still finds the repository; for-each-ref dies on this line.
+    fs.writeFileSync(path.join(tmpDir, ".git", "packed-refs"), "garbage\n");
+    for (const fromSubdirectory of [false, true]) {
+      const result = await deleteBranch(tmpDir, "unreadable", { force: true, fromSubdirectory });
+      expect(result).toMatchObject({ deleted: false, reason: "delete-failed" });
+      expect(result.detail).toMatch(/packed-refs/);
+    }
+    expect(fs.existsSync(path.join(tmpDir, ".git", "refs", "heads", "unreadable"))).toBe(true);
+  });
+
   it("routes every git call through gitEnv() — a leaked GIT_DIR must not redirect it (issue #205)", async () => {
     git(tmpDir, ["branch", "env-leak-guard"]);
     const otherRepo = fs.mkdtempSync(path.join(os.tmpdir(), "git-branch-delete-other-repo-"));
