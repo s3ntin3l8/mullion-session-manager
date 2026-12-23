@@ -55,6 +55,19 @@ describe("stackSections", () => {
     expect(sections[3].needsYou).toBe(true);
   });
 
+  it("lists Cancelled last, only while it holds a task, and never as needing the owner", () => {
+    const sections = stackSections([makeTask({ id: 1, status: "cancelled" })]);
+    expect(sections.map((s) => s.id)).toEqual([
+      "reviewing",
+      "in_progress",
+      "ready",
+      "backlog",
+      "done",
+      "cancelled",
+    ]);
+    expect(sections[5].needsYou).toBe(false);
+  });
+
   it("marks a section holding a task that needs the owner", () => {
     const sections = stackSections([
       makeTask({ id: 1, status: "reviewing", approvalState: "awaiting-human" }),

@@ -1869,7 +1869,7 @@ export const tasks = sqliteTable(
     // GitHub sync/promotion failure (#485): this column is also written by
     // reject (routes/tasks.ts) with the human's feedback text on an
     // in_progress task, and only rendered in the UI when
-    // status === "failed" — a sync error here would be both invisible on
+    // status is "failed" or "cancelled" — a sync error here would be both invisible on
     // any other status and capable of clobbering live reject feedback. See
     // githubSyncError below instead.
     failureReason: text("failure_reason"),

@@ -598,7 +598,7 @@ describe("projects route", () => {
     it("does not report sessions-active for a done task's stale worktreePath reference (independent review, PR #505)", async () => {
       // sessionsUnderWorktree's task-row match must share the same
       // RESUMABLE_TASK_STATUSES scope branchClaimedByResumableTask already
-      // has — tasks.worktreePath is never nulled on a done/cancelled
+      // has — tasks.worktreePath is never nulled on a done
       // transition, so without this scope a long-finished task would
       // forever misreport an exited session as "active" here.
       const app = await buildApp();

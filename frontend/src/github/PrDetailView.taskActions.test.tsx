@@ -57,6 +57,7 @@ describe("PrDetailView task actions", () => {
     it.each([
       ["reviewing", "Approve task", "approveTask"],
       ["failed", "Retry", "retryTask"],
+      ["cancelled", "Retry", "retryTask"],
     ] as const)("%s: %s calls the store action", async (status, label, action) => {
       const fn = vi.fn().mockResolvedValue({});
       const card = await setup({ status }, { [action]: fn });

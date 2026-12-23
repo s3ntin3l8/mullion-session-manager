@@ -18,8 +18,8 @@ export type EnqueueRetryOutcome =
     };
 
 /**
- * Queues a retry of a `failed` task (#483). The retry is never refused for
- * lack of a free slot: the row goes `failed -> claimed` with `resumeQueued`
+ * Queues a retry of a `failed` or `cancelled` task (#483). The retry is never
+ * refused for lack of a free slot: a row with a preserved branch goes to `claimed` with `resumeQueued`
  * set, and the dispatch sweep (task-dispatch.ts) resumes the task's preserved
  * branch through `dispatchQueuedRetry` (task-claim.ts) once the concurrency
  * cap has room, the same way a fresh claim waits in the queue.
@@ -28,7 +28,7 @@ export type EnqueueRetryOutcome =
  * unseedable agent. #2292 still applies: a copy a project merge superseded is
  * refused, because resuming it would start a duplicate worker.
  *
- * A failed task with no recorded branch never got a worktree, so there is
+ * A task with no recorded branch never got a worktree, so there is
  * nothing to resume: the retry resets it to `ready` instead (a plain claim
  * then starts it fresh).
  *
@@ -73,7 +73,7 @@ export async function enqueueRetry(
 
   const reservation = app.db.transaction((tx) => {
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (!current || current.status !== "failed") {
+    if (!current || (current.status !== "failed" && current.status !== "cancelled")) {
       return { reserved: false as const, currentStatus: current?.status };
     }
     // Retrying must not start a task from Mullion's own bot that no human has
@@ -86,6 +86,9 @@ export async function enqueueRetry(
     if (current.supersededAt !== null) {
       return { reserved: false as const, superseded: true as const };
     }
+    // A cancelled task can hold a branch too (a rate-limit-parked ready task
+    // whose issue was then closed or unlabelled), so the branch alone decides:
+    // resetting it to ready would let the next claim delete the commits.
     const hasBranch = Boolean(current.branchName);
     const patch: Partial<typeof tasks.$inferInsert> = {
       // No branch means the run died before it ever got a worktree (e.g. no
@@ -149,9 +152,9 @@ export async function enqueueRetry(
     Object.assign(patch, agentChangeModelPatch);
     tx.update(tasks)
       .set(patch)
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "failed")))
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, current.status)))
       .run();
-    return { reserved: true as const, resetToReady: !hasBranch };
+    return { reserved: true as const, resetToReady: !hasBranch, from: current.status };
   });
 
   if (!reservation.reserved) {
@@ -180,7 +183,7 @@ export async function enqueueRetry(
     recordTaskTransition(app, {
       taskId,
       projectId: project.id,
-      from: "failed",
+      from: reservation.from as "failed" | "cancelled",
       to: "ready",
       via: "retry-reset",
     });
@@ -193,7 +196,7 @@ export async function enqueueRetry(
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
-    from: "failed",
+    from: reservation.from as "failed" | "cancelled",
     to: "claimed",
     via: "retry-queue",
   });

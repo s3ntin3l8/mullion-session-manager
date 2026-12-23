@@ -206,7 +206,7 @@ describe("webhook routes", () => {
     // through the webhook path — the same "labeled" delivery this
     // describe block's first test uses for fresh ingest also re-sights an
     // EXISTING task, and that's what resurrects a label-lost `failed` one.
-    it("resurrects a label-lost failed task to ready via a 'labeled' delivery", async () => {
+    it("resurrects a label-lost cancelled task to ready via a 'labeled' delivery", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-relabel");
       const app = await buildTestApp();
       const [project] = app.db
@@ -220,7 +220,7 @@ describe("webhook routes", () => {
           projectId: project.id,
           issueNumber: 46,
           title: "Comes back",
-          status: "failed",
+          status: "cancelled",
           failureReason: "GitHub issue lost its tracking label",
           completedAt: new Date(),
         })
@@ -297,9 +297,9 @@ describe("webhook routes", () => {
         return task;
       };
 
-      it("un-archives a label-lost failed task the relabel revives", async () => {
+      it("un-archives a label-lost cancelled task the relabel revives", async () => {
         const task = await sight("widgets-unarchive-relabel", 60, {
-          status: "failed",
+          status: "cancelled",
           failureReason: "GitHub issue lost its tracking label",
           completedAt: new Date(),
         });
@@ -372,7 +372,7 @@ describe("webhook routes", () => {
     // check must ALSO cover this case: a "labeled" delivery on an issue
     // that's meanwhile closed must not spring a previously label-lost
     // `failed` task back to `ready`.
-    it("does not resurrect a label-lost failed task when the 'labeled' delivery's issue is closed", async () => {
+    it("does not resurrect a label-lost cancelled task when the 'labeled' delivery's issue is closed", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets-relabel-closed");
       const app = await buildTestApp();
       const [project] = app.db
@@ -386,7 +386,7 @@ describe("webhook routes", () => {
           projectId: project.id,
           issueNumber: 47,
           title: "Stays dead",
-          status: "failed",
+          status: "cancelled",
           failureReason: "GitHub issue lost its tracking label",
           completedAt: new Date(),
         })
@@ -412,7 +412,7 @@ describe("webhook routes", () => {
         .from(tasks)
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 47)))
         .all();
-      expect(task.status).toBe("failed");
+      expect(task.status).toBe("cancelled");
     });
 
     it("does not ingest when Task Master is disabled", async () => {
@@ -552,7 +552,7 @@ describe("webhook routes", () => {
 
     it.each<[string, number | null, string]>([
       ["a merged closing PR marks an unclaimed task done", 88, "done"],
-      ["no merged closing PR fails an unclaimed task", null, "failed"],
+      ["no merged closing PR cancels an unclaimed task", null, "cancelled"],
     ])("issue closed on a backlog task: %s", async (_label, pr, expected) => {
       const cwd = createMatchingGitRepo("acme", `widgets-manual-${expected}`);
       const app = await buildTestApp();
@@ -757,7 +757,7 @@ describe("webhook routes", () => {
     });
 
     describe("unlabeled (#490a)", () => {
-      it("fails a ready task when the removed label is the task label", async () => {
+      it("cancels a ready task when the removed label is the task label", async () => {
         const cwd = createMatchingGitRepo("acme", "widgets-unlabel");
         const app = await buildTestApp();
         await connectPat(app, "ghp_unlabel_token");
@@ -797,7 +797,7 @@ describe("webhook routes", () => {
             .from(tasks)
             .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 60)))
             .all()[0];
-        await waitUntil(() => getRow().status === "failed");
+        await waitUntil(() => getRow().status === "cancelled");
         expect(getRow().failureReason).toBe("GitHub issue lost its tracking label");
 
         removeLabelSpy.mockRestore();

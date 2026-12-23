@@ -392,6 +392,31 @@ describe("projects route", () => {
       await app.close();
     });
 
+    it("refuses with reason task-branch for a cancelled task's preserved branch", async () => {
+      const app = await buildApp();
+      const { projectCwd, projectId } = await makeProjectWithBranch(app);
+      const { tasks } = await import("../../src/db/schema.js");
+      app.db
+        .insert(tasks)
+        .values({
+          projectId,
+          title: "withdrawn task",
+          status: "cancelled",
+          branchName: "feature-x",
+        })
+        .run();
+
+      const refused = await app.inject({
+        method: "POST",
+        url: `/api/projects/${projectId}/git-branch-delete`,
+        payload: { name: "feature-x" },
+      });
+      expect(refused.json()).toMatchObject({ deleted: false, reason: "task-branch" });
+
+      fs.rmSync(projectCwd, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("503s for a project on an unreachable remote host", async () => {
       const app = await buildApp();
       const host = await seedHostResponse(app, {

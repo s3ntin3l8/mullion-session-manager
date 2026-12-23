@@ -48,7 +48,8 @@ export function StackedBoard({
 
   const sectionEls = useRef(new Map<TaskStatus, HTMLElement>());
   const [jump, setJump] = useState<{ id: TaskStatus; nonce: number } | null>(null);
-  const folds = (id: TaskStatus) => hideDone && (id === "done" || id === "failed");
+  const folds = (id: TaskStatus) =>
+    hideDone && (id === "done" || id === "failed" || id === "cancelled");
   // A request already in the store when this board mounts (made while the
   // lanes showed, or left over) is not replayed: only a new nonce counts.
   const request = useDashboardStore((s) => s.statusJumpRequest);

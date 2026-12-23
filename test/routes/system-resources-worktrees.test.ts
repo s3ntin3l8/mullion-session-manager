@@ -154,7 +154,7 @@ describe("/api/storage/worktrees", () => {
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/a")).toBe(true);
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/b")).toBe(true);
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/c")).toBe(false);
-      expect(inUse!(p, "/tmp/wt-use-tasks/.wt/d")).toBe(false);
+      expect(inUse!(p, "/tmp/wt-use-tasks/.wt/d")).toBe(true);
     });
   });
 

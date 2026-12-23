@@ -11,6 +11,7 @@ import { useDashboardStore } from "../store/index.js";
 const SHORT_LABEL: Partial<Record<TaskStatus, string>> = {
   reviewing: "Review",
   in_progress: "Active",
+  cancelled: "Cancel",
 };
 
 // The name starts with what the entry shows, the count over the short label

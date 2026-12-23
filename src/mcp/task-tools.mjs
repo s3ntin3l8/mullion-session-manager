@@ -57,8 +57,8 @@ export const getTask = {
 export const retryTask = {
   name: "retry_task",
   description:
-    "Retry a failed Task Master task (re-queues a resume, which syncs the GitHub label, or " +
-    `resets a branchless failed task to ready). ${FULL_SCOPE_NOTE}`,
+    "Retry a failed or cancelled Task Master task (re-queues a resume, which syncs the GitHub label, or " +
+    `resets a branchless one to ready). ${FULL_SCOPE_NOTE}`,
   inputSchema: {
     type: "object",
     required: ["taskId"],
@@ -137,7 +137,7 @@ export const closeTask = {
 export const archiveTask = {
   name: "archive_task",
   description:
-    "Archive (or unarchive with unarchive: true) a finished Task Master task (done or failed). " +
+    "Archive (or unarchive with unarchive: true) a finished Task Master task (done, failed or cancelled). " +
     FULL_SCOPE_NOTE,
   inputSchema: {
     type: "object",

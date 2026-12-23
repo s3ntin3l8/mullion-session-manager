@@ -224,6 +224,20 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     await app.close();
   });
 
+  it("resumes the preserved branch of a cancelled task", async () => {
+    const { app, cwd, id, load } = await setup(96);
+    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
+    app.db
+      .update(tasks)
+      .set({ status: "cancelled", failureReason: "GitHub issue was closed" })
+      .where(eq(tasks.id, id))
+      .run();
+    expect(await enqueueRetry(app, id)).toMatchObject({ ok: true });
+    expect(load()).toMatchObject({ status: "claimed", failureReason: null, resumeQueued: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("clears a stale needsHumanReason and ciHoldNote when dispatchQueuedRetry claims the row", async () => {
     const { app, cwd, id, load } = await setup(96);
     const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };

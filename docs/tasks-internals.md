@@ -139,7 +139,7 @@ mixed-freshness state.
 It differs from the claim-gate check in every dimension that check is
 deliberately narrow:
 
-- **Scope**: any status short of `done`/`failed`, not just `ready` — a
+- **Scope**: any status short of `done`/`failed`/`cancelled`, not just `ready` — a
   manually-claimed task never goes through `dependencyGate` at all (claiming
   bypasses the gate), so it can sit in `claimed`/`in_progress`/`reviewing`
   with a never-resolved dependency state and the board has no other path to
@@ -361,7 +361,7 @@ looks the closing PR up (`getMergedClosingPullRequest`, GraphQL
 `via: "github-sync-closed-manually"` with no GitHub write-back. It bypasses
 `canTransition` on purpose — `TASK_TRANSITIONS` gains no `backlog → done`
 edge. Closed without a merged PR (not planned, PR closed unmerged) or a
-failing lookup still ends `failed`.
+failing lookup still ends `cancelled`.
 
 ### The parent-context flow
 
@@ -1860,6 +1860,7 @@ GitHub, not a correctness problem.
 | `→ done`        | Swap `mullion-reviewing` → `mullion-done`, comment with the PR link. The issue is closed **only if no PR is waiting to merge**: `done` means approved, so while the PR is open the issue stays open and closes on merge (the PR body's `Closes #N`, backed up by `closeIssueOnMerge` from `markTaskMerged`), which keeps `blocked_by` dependents blocked until the code is on the default branch |
 | `reopened`      | Swap `mullion-done` → `mullion-reviewing` and comment which check sent it back. `done → reviewing` for a non-required check that first ran after approve (`task-post-approve-ci-fix.ts`); the plain `→ reviewing` row never takes the done label back                                                                                                                                            |
 | `→ failed`      | Comment with the failure summary, remove active labels, leave the issue open                                                                                                                                                                                                                                                                                                                     |
+| `→ cancelled`   | Comment with the reason, remove active labels, as for `→ failed`                                                                                                                                                                                                                                                                                                                                 |
 | reject          | Comment with the human's feedback text                                                                                                                                                                                                                                                                                                                                                           |
 
 `→ done`'s label swap and comment happen synchronously at approve, but the

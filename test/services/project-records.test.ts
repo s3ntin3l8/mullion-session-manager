@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { sessions, tasks } from "../../src/db/schema.js";
+import { RESUMABLE_TASK_STATUSES } from "../../src/services/worktree-usage.js";
 import {
   findActiveDockSession,
   findTaskIdByBranch,
@@ -112,7 +113,7 @@ describe("project-records service", () => {
       .insert(tasks)
       .values({ projectId, title: "done", status: "done", issueNumber: 78, branchName: "b78" })
       .run();
-    const resumable = ["claimed", "in_progress", "reviewing", "failed"] as const;
+    const resumable = RESUMABLE_TASK_STATUSES;
     expect(findTaskIdByBranch(app.db, projectId, "mullion/task-77", resumable)).toBe(t.id);
     expect(findTaskIdByBranch(app.db, projectId, "b78", resumable)).toBeNull();
     expect(findTaskIdByBranch(app.db, otherId, "mullion/task-77", resumable)).toBeNull();

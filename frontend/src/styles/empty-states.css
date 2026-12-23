@@ -557,6 +557,13 @@
   font-size: 0.625rem;
   color: var(--y);
 }
+.task-card-cancelled-reason {
+  font-size: 0.65625rem;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-card-failure-reason {
   display: flex;
   align-items: center;

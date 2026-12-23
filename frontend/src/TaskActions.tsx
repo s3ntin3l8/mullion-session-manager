@@ -193,7 +193,10 @@ export function TaskActions({
   // archived task to backlog) shows Unarchive too; Archive itself stays
   // finished-only.
   const archive =
-    task.status === "done" || task.status === "failed" || task.archivedAt !== null
+    task.status === "done" ||
+    task.status === "failed" ||
+    task.status === "cancelled" ||
+    task.archivedAt !== null
       ? secondary((close) => (
           <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
         ))
@@ -273,7 +276,7 @@ export function TaskActions({
 
   // #483 — resumes on the preserved mullion/task-<id> branch rather than
   // starting over. Gated like Claim, since it also spawns a session.
-  if (task.status === "failed") {
+  if (task.status === "failed" || task.status === "cancelled") {
     return (
       <div className="task-detail-actions">
         <button

@@ -183,14 +183,14 @@ describe("proposed tasks (own-bot issues)", () => {
       expect(row(i.number)).toMatchObject({ status: "backlog", proposalState: "proposed" });
     });
 
-    it("dismiss closes the issue, fails and archives the task", async () => {
+    it("dismiss closes the issue, cancels and archives the task", async () => {
       const i = issue();
       upsertIssueTask(app, projectId, i, BOT);
       const res = await post(row(i.number)!.id, "dismiss-proposal");
       expect(res.statusCode).toBe(200);
       expect(mockCloseIssue).toHaveBeenCalledWith("tok", "o", "r", i.number);
       const r = row(i.number)!;
-      expect(r.status).toBe("failed");
+      expect(r.status).toBe("cancelled");
       expect(r.archivedAt).not.toBeNull();
     });
 
@@ -250,7 +250,7 @@ describe("proposed tasks (own-bot issues)", () => {
       const id = row(i.number)!.id;
       await app.inject({ method: "POST", url: `/api/tasks/${id}/dismiss-proposal` });
       expect(await enqueueRetry(app, id, {})).toMatchObject({ ok: false, reason: "not-failed" });
-      expect(row(i.number)?.status).toBe("failed");
+      expect(row(i.number)?.status).toBe("cancelled");
     });
 
     it("the dispatch sweep sends an edited, already-queued task back to proposed", async () => {
@@ -314,14 +314,14 @@ describe("proposed tasks (own-bot issues)", () => {
       expect(row(i.number)).toMatchObject({ status: "backlog", proposalState: "proposed" });
     });
 
-    it("a proposal that failed for losing its label returns to proposed, not ready", () => {
+    it("a proposal cancelled for losing its label returns to proposed, not ready", () => {
       const i = issue();
       upsertIssueTask(app, projectId, i, BOT);
       const id = row(i.number)!.id;
       app.db
         .update(tasks)
         .set({
-          status: "failed",
+          status: "cancelled",
           failureReason: FAILURE_REASON_LABEL_LOST,
           proposalState: "approved",
           approvedBodySha: proposalContentSha(i.title, i.body),

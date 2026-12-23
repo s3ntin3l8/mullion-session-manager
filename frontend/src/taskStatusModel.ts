@@ -121,6 +121,8 @@ export function taskStatusBadge(
   switch (task.status) {
     case "failed":
       return { label: "FAILED", tone: "danger" };
+    case "cancelled":
+      return { label: "CANCELLED", tone: "neutral" };
     case "backlog":
       return { label: "BACKLOG", tone: "neutral" };
     case "ready":
@@ -159,6 +161,7 @@ export function statusSince(task: Task): string | null {
       return task.reviewingAt;
     case "done":
     case "failed":
+    case "cancelled":
       return task.completedAt;
     default:
       return null;
@@ -259,6 +262,11 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
         : { lead: "Approved. Nothing left to do." };
     case "failed":
       return { lead: task.failureReason ?? "This task failed. Retry it or give it up." };
+    case "cancelled":
+      return {
+        lead:
+          task.failureReason ?? "This task was cancelled. Retry it to put it back in the queue.",
+      };
     default:
       return { lead: "" };
   }
@@ -353,6 +361,7 @@ export function hasStripActions(task: Task): boolean {
   return (
     task.status === "reviewing" ||
     task.status === "failed" ||
+    task.status === "cancelled" ||
     (task.status === "done" && task.prNumber !== null)
   );
 }

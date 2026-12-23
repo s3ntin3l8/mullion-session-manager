@@ -665,8 +665,10 @@ export async function tasksRoute(app: FastifyInstance) {
   // handler's own read" reasoning task-github-sync.ts's own writes use) —
   // belt-and-braces given the GitHub round-trip above already makes this
   // route's read-then-write window unusually wide.
-  const deletableTerminalGithubStatus = (status: string): status is "failed" | "done" =>
-    status === "failed" || status === "done";
+  const deletableTerminalGithubStatus = (
+    status: string,
+  ): status is "failed" | "done" | "cancelled" =>
+    status === "failed" || status === "done" || status === "cancelled";
 
   // #746 — extracted so the bulk clear-done route (below) shares this
   // EXACT logic rather than a second copy that could quietly drift from
@@ -696,7 +698,11 @@ export async function tasksRoute(app: FastifyInstance) {
         return { ok: false, reason: "Cannot delete a task linked to a GitHub issue" };
       }
       if (opts.force) return { ok: true };
-      if (existing.status === "failed" && existing.branchName !== null) {
+      // A cancelled row can keep a branch too (see task-retry.ts).
+      if (
+        (existing.status === "failed" || existing.status === "cancelled") &&
+        existing.branchName !== null
+      ) {
         return {
           ok: false,
           reason: "Cannot delete: this task has a preserved branch — use Retry to resume it",
@@ -725,6 +731,8 @@ export async function tasksRoute(app: FastifyInstance) {
       const locallyDeletable =
         LOCAL_CREATABLE_STATUSES.includes(existing.status as LocalCreatableStatus) ||
         existing.status === "done" ||
+        (existing.status === "cancelled" &&
+          (existing.branchName === null || opts.force === true)) ||
         (opts.force === true && existing.status === "failed");
       if (!locallyDeletable) {
         return {
@@ -1081,7 +1089,11 @@ export async function tasksRoute(app: FastifyInstance) {
     if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
     const existing = getLocalTaskOr404(taskId);
     if (!existing) return reply.notFound();
-    if (existing.status !== "done" && existing.status !== "failed") {
+    if (
+      existing.status !== "done" &&
+      existing.status !== "failed" &&
+      existing.status !== "cancelled"
+    ) {
       return reply.conflict(
         `Cannot archive a task that hasn't finished (status: ${existing.status})`,
       );

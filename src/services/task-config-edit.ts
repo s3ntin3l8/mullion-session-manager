@@ -7,7 +7,7 @@ import { getHostRow } from "./host-registry.js";
 import { hasModelFields, type TaskModelPatchBody } from "./task-model-patch.js";
 
 /** Statuses in which a task's agents, models and host may be edited. */
-const EDITABLE_STATUSES: readonly string[] = ["backlog", "ready", "failed"];
+const EDITABLE_STATUSES: readonly string[] = ["backlog", "ready", "failed", "cancelled"];
 
 export type TaskConfigEditRefusal = { kind: "conflict" | "bad-request"; message: string };
 
@@ -49,9 +49,9 @@ export function taskConfigEditRefusal(
 
 /**
  * Whether a host choice decides where the task's NEXT worker runs: true until
- * the first claim, and for a failed task with no branch to resume (one refused
+ * the first claim, and for a failed or cancelled task with no branch to resume (one refused
  * at placement, whose claim cleared it). Mirrored by the Details panel.
  */
 export function hostChoiceApplies(task: { status: string; branchName: string | null }): boolean {
-  return task.status !== "failed" || task.branchName === null;
+  return (task.status !== "failed" && task.status !== "cancelled") || task.branchName === null;
 }

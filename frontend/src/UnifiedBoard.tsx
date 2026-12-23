@@ -698,6 +698,8 @@ export function UnifiedBoard({
                           : BOARD_COLUMNS
                         ).map((column) => {
                           const columnTasks = boardColumnTasks(lane.tasks, column.id);
+                          // Cancelled is rare: no empty column until something is withdrawn.
+                          if (column.id === "cancelled" && columnTasks.length === 0) return null;
                           // A card can only be dropped in its own lane: a lane is an epic or
                           // a project, and dragging never changes either.
                           const acceptsDrop =
@@ -731,7 +733,10 @@ export function UnifiedBoard({
                               queuePositions={queue}
                               onDragFinish={() => setDraggingId(null)}
                               collapsed={
-                                hideDone && (column.id === "done" || column.id === "failed")
+                                hideDone &&
+                                (column.id === "done" ||
+                                  column.id === "failed" ||
+                                  column.id === "cancelled")
                               }
                               loading={!tasksLoaded}
                               rail={!phone}
