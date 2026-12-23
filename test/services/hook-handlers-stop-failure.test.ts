@@ -29,6 +29,7 @@ function fakeContext() {
     errorDetail: null,
     lastTurnEndedAt: null,
     cancelDeferred: vi.fn(),
+    interruptSubagents: vi.fn(),
     emitEvent: vi.fn(),
     emitAttentionSignalDeferred: vi.fn(),
   };

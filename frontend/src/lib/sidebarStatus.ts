@@ -42,8 +42,9 @@ export function isSubagentLive(subagent: SubagentInfo): boolean {
   return subagent.endedAt === null;
 }
 
-export function subagentDotClass(subagent: SubagentInfo): "good" | "pending" {
-  return isSubagentLive(subagent) ? "pending" : "good";
+export function subagentDotClass(subagent: SubagentInfo): "good" | "pending" | "none" {
+  if (isSubagentLive(subagent)) return "pending";
+  return subagent.endReason === "interrupted" ? "none" : "good";
 }
 
 export interface PartitionedSubagents {

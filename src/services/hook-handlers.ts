@@ -234,7 +234,8 @@ export interface SessionHookContext {
     summary: string | null,
     now: number,
     transcriptPath?: string,
-  ): void;
+  ): boolean;
+  interruptSubagents(now: number): void;
   /** Issue: correlate concurrent permission gates — see
    * Session.registerPendingGate/resolveGate's own doc comments. Exposed
    * here so the "review_gate" case below can register a newly-waiting gate
@@ -790,6 +791,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // is a no-op for every adapter that never scheduled one in the first
       // place.
       ctx.cancelDeferred("agentIdle");
+      // #4200 — the subagents died with the turn, and send no SubagentStop.
+      ctx.interruptSubagents(ctx.now);
       // The NotificationEvent itself stays immediate — the user wants
       // failures in the timeline as history regardless of whether the agent
       // then recovers on its own. Only the ATTENTION ping is deferred (D1
@@ -844,6 +847,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       const se = message as SessionEndHookMessage;
       ctx.endedReason = se.reason;
       ctx.exitCode = se.exitCode ?? null;
+      ctx.interruptSubagents(ctx.now);
       ctx.emitEvent("session_end", { reason: se.reason, exitCode: se.exitCode ?? null });
     },
   ],
@@ -1024,19 +1028,11 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     "subagent",
     (ctx, message) => {
       const subagent = message as SubagentHookMessage;
-      // Clamped at 0 defensively — a SubagentStop this session never saw a
-      // matching SubagentStart for (e.g. one that started just before this
-      // process restarted) must not drive the count negative.
-      ctx.subagentCount = Math.max(0, ctx.subagentCount + (subagent.state === "started" ? 1 : -1));
-      if (subagent.state === "started" && ctx.subagentCount > 0) {
-        ctx.subagentCountAt = ctx.now;
-      } else if (subagent.state !== "started" && ctx.subagentCount === 0) {
-        ctx.subagentCountAt = null;
-      }
       // Phase 5 (Track A) — the registry is purely additive: it's only
       // populated when the hook carried an agentId (OpenCode's own
-      // "subagent" events never do), so subagentCount above stays the
+      // "subagent" events never do), so subagentCount below stays the
       // authoritative running count regardless of registry coverage.
+      let lateStop = false;
       if (subagent.agentId !== undefined) {
         if (subagent.state === "started") {
           ctx.recordSubagentStart(
@@ -1046,13 +1042,27 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
             subagent.transcriptPath,
           );
         } else {
-          ctx.recordSubagentStop(
+          lateStop = ctx.recordSubagentStop(
             subagent.agentId,
             subagent.summary ?? null,
             ctx.now,
             subagent.transcriptPath,
           );
         }
+      }
+      // Clamped at 0 defensively — a SubagentStop this session never saw a
+      // matching SubagentStart for (e.g. one that started just before this
+      // process restarted) must not drive the count negative.
+      if (!lateStop) {
+        ctx.subagentCount = Math.max(
+          0,
+          ctx.subagentCount + (subagent.state === "started" ? 1 : -1),
+        );
+      }
+      if (subagent.state === "started" && ctx.subagentCount > 0) {
+        ctx.subagentCountAt = ctx.now;
+      } else if (subagent.state !== "started" && ctx.subagentCount === 0) {
+        ctx.subagentCountAt = null;
       }
       const subagentExtras: Record<string, unknown> = {
         subagentCount: ctx.subagentCount,

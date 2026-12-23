@@ -27,6 +27,10 @@ export interface SubagentInfo {
    * final message was ever recorded), distinguishing a genuine finish from
    * a stale one. */
   endedAt: number | null;
+  /** How the entry was closed: a real SubagentStop, the staleness sweep, or its
+   * parent's turn or session ending under it. Absent on an open entry, and on a
+   * closed one from an older remote agent (unknown). */
+  endReason?: "stopped" | "stale" | "interrupted";
   summary: string | null;
   fileChanges: number;
   toolFailures: number;
