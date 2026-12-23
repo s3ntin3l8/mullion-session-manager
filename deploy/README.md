@@ -684,6 +684,47 @@ If you run inside containers, test scratchpads, or manage the systemd service in
 
 This installs the release package, node_modules, and `.env`, but skips writing `~/.config/systemd/user/` and invoking `systemctl`. On macOS the same flag skips writing `~/Library/LaunchAgents/` and invoking `launchctl`.
 
+### Resource priority and memory limit
+
+Both units (`mullion.service`, `mullion-agent.service`) set three things in
+`[Service]`:
+
+- `CPUWeight=1000` and `IOWeight=1000` give the server ten times the share of
+  a session scope (default weight 100) when the host is overloaded. They only
+  matter under contention, and are harmless where the CPU or IO controller is
+  not delegated to the user manager.
+- `MemoryMax=8G` kills a runaway server instead of letting it stall the host.
+  Sessions run in their own `crs-session-*` scopes, outside the server's
+  cgroup, so they survive an OOM kill of the server, and `Restart=on-failure`
+  brings the server back.
+
+Override any of them with a drop-in (use `mullion-agent.service` on an agent):
+
+```sh
+systemctl --user edit mullion.service
+# in the editor:
+#   [Service]
+#   MemoryMax=16G
+```
+
+**An existing install is not updated automatically**: self-update never
+rewrites an installed unit. Add the settings by hand:
+
+```sh
+mkdir -p ~/.config/systemd/user/mullion.service.d
+cat > ~/.config/systemd/user/mullion.service.d/resources.conf <<'EOF'
+[Service]
+CPUWeight=1000
+IOWeight=1000
+MemoryMax=8G
+EOF
+systemctl --user daemon-reload
+systemctl --user restart mullion.service
+```
+
+Use `mullion-agent.service` (and its `.d` directory) for an agent host.
+Re-running `install.sh` also rewrites the unit with these settings.
+
 ## Adding a host: the desktop app or a one-liner (issue #2257)
 
 There are two ways to bring a machine up as an agent of an existing primary.
