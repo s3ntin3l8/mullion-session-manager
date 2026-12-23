@@ -19,6 +19,8 @@ const {
   runSetupOnHost,
   setupRunsInFlightForTests,
   setSetupTimeoutForTests,
+  recipeShell,
+  killRecipeTree,
   SETUP_LOG_TAIL_BYTES,
 } = await import("../../src/services/setup-recipe.js");
 
@@ -49,7 +51,49 @@ async function until(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
+describe("recipeShell and killRecipeTree", () => {
+  it("is sh off Windows and Git Bash on it", () => {
+    expect(recipeShell("linux")).toBe("sh");
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const env = { ProgramFiles: "C:\\Program Files" };
+    expect(recipeShell("win32", env, (p) => p === bash)).toBe(bash);
+    expect(() => recipeShell("win32", env, () => false)).toThrow(/no Git Bash/);
+  });
+
+  it("kills a child that has no pid directly", () => {
+    const kill = vi.fn();
+    killRecipeTree({ pid: undefined, kill }, "linux");
+    expect(kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
+  it("falls back to a direct kill when taskkill cannot run", async () => {
+    // No taskkill here, so this exercises its error path.
+    const kill = vi.fn();
+    killRecipeTree({ pid: 999999, kill }, "win32");
+    await until(() => kill.mock.calls.length > 0);
+  });
+});
+
 describe("execSetupRecipe", () => {
+  it("writes the reason to the log when the shell cannot start", async () => {
+    const path_ = process.env.PATH;
+    process.env.PATH = "";
+    vi.stubEnv("SHELL", "/bin/bash");
+    try {
+      const res = await execSetupRecipe({
+        cwd: dir,
+        recipe: "echo hi",
+        logKey: "913",
+        sessionsDir: logs,
+      });
+      expect(res).toMatchObject({ outcome: "failed", exitCode: null });
+      expect(fs.readFileSync(res.logPath, "utf8")).toContain("could not start the setup shell");
+    } finally {
+      process.env.PATH = path_;
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("refuses a cwd that is relative or not an existing directory", async () => {
     for (const cwd of ["relative/dir", `${dir}/does-not-exist`]) {
       const res = await execSetupRecipe({

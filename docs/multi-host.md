@@ -735,7 +735,7 @@ failed`, with `cwd` or `reason`/`detail`) and re-submits the same create, which 
 runs on the host that owns the new worktree or clone, not on the primary. The
 primary posts `{cwd, recipe, logKey}`; `cwd` is checked against the
 agent's `PROJECTS_ROOTS`, `logKey` is a filename stem (never a path), and the agent
-runs `sh -c <recipe>` in `cwd`, writing `<sessionsDir>/<logKey>.setup.log` on that
+runs `sh -c <recipe>` (on Windows, Git Bash's `bash -c`) in `cwd`, writing `<sessionsDir>/<logKey>.setup.log` on that
 agent. It always answers 200 with `{outcome, exitCode, logPath, detail?}`, where
 `outcome` is `ok`, `failed`, `timeout` or `busy` (a run is already in flight in that
 directory, so nothing started); a recipe failure is an outcome, not an HTTP error. The
