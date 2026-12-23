@@ -7,6 +7,7 @@ import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
 import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
+import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
 import { formatRelativeUntil } from "../../relativeTime.js";
@@ -927,14 +928,7 @@ export function HostsSection() {
                               {applying ? `${info.status.phase}…` : "Update"}
                             </SecondaryButton>
                           ) : (
-                            info.unavailableReason && (
-                              <span
-                                style={{ fontSize: "0.65625rem", color: "var(--dim)" }}
-                                title={info.unavailableReason}
-                              >
-                                update unavailable
-                              </span>
-                            )
+                            <HostUpdateUnavailable info={info} />
                           )}
                         </>
                       );

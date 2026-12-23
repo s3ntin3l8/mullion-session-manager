@@ -580,6 +580,8 @@ export async function hostsRoute(app: FastifyInstance) {
       updatable: false,
       unavailableReason:
         "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
+      unavailableCode: "agent-too-old" as const,
+      unavailableRetryAt: null,
       assetUrl: null,
       checksumUrl: null,
       status: { phase: "unavailable" as const },
@@ -622,13 +624,13 @@ export async function hostsRoute(app: FastifyInstance) {
     // this failure briefly (see its own FAILURE_CACHE_TTL_MS comment), so
     // this route's own 4s poll interval no longer hammers GitHub while this
     // branch is hit repeatedly.
-    let releaseLookupFailed = false;
+    let lookupError: UpdateCheckError | null = null;
     if (!upToDate) {
       try {
         release = await resolveReleaseByTag(app.config.MULLION_UPDATE_REPO, appVersion);
       } catch (err) {
         if (!(err instanceof UpdateCheckError)) throw err;
-        releaseLookupFailed = true;
+        lookupError = err;
         app.log.warn(
           { repo: app.config.MULLION_UPDATE_REPO, statusCode: err.statusCode },
           "release lookup unavailable for host update",
@@ -636,18 +638,27 @@ export async function hostsRoute(app: FastifyInstance) {
       }
     }
 
+    const updatable = !upToDate && Boolean(release?.assetUrl) && Boolean(release?.checksumUrl);
+    let unavailableCode: "no-asset" | "github-rate-limited" | "lookup-failed" | null = null;
+    let unavailableReason: string | null = null;
+    if (lookupError) {
+      unavailableCode = lookupError.retryAt === undefined ? "lookup-failed" : "github-rate-limited";
+      unavailableReason =
+        "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.";
+    } else if (!upToDate && !updatable) {
+      unavailableCode = "no-asset";
+      unavailableReason =
+        "The primary's own release has no downloadable asset yet — try again once its build finishes, or update the fleet by hand.";
+    }
+
     return {
       hostVersion,
       primaryVersion: appVersion,
       upToDate,
-      updatable: !upToDate && Boolean(release?.assetUrl) && Boolean(release?.checksumUrl),
-      unavailableReason: upToDate
-        ? null
-        : releaseLookupFailed
-          ? "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly."
-          : (release?.assetUrl ?? null) === null
-            ? "The primary's own release has no downloadable asset yet — try again once its build finishes, or update the fleet by hand."
-            : null,
+      updatable,
+      unavailableReason,
+      unavailableCode,
+      unavailableRetryAt: lookupError?.retryAt ?? null,
       assetUrl: release?.assetUrl ?? null,
       checksumUrl: release?.checksumUrl ?? null,
       status,

@@ -8,6 +8,7 @@ import {
 } from "../../src/services/update-checker.js";
 import {
   resetGitHubRateLimitForTests,
+  recordGitHubRateLimit,
   GITHUB_FETCH_MAX_RETRIES,
 } from "../../src/services/github-fetch.js";
 
@@ -558,6 +559,38 @@ describe("resolveReleaseByTag", () => {
       const result = await resolveReleaseByTag("owner/repo", "0.1.6");
 
       expect(result).toMatchObject({ version: "0.1.6" });
+    });
+  });
+
+  describe("retryAt on a rate limit", () => {
+    const failure = async () => {
+      const err = await resolveReleaseByTag("o/r", "1.0.0").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UpdateCheckError);
+      return err as UpdateCheckError;
+    };
+
+    it("is set from a rate-limited response and kept by the cached failure", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response("{}", { status: 429, headers: { "retry-after": "120" } }),
+      );
+      const before = Date.now();
+      const first = await failure();
+
+      expect(first.retryAt).toBeGreaterThanOrEqual(before + 120_000);
+      expect((await failure()).retryAt).toBe(first.retryAt);
+    });
+
+    it("is set when the request is refused because a limit is already in effect", async () => {
+      recordGitHubRateLimit(Date.now() + 300_000);
+
+      expect((await failure()).retryAt).toBeGreaterThan(Date.now() + 290_000);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("is absent for a failure that is not a rate limit", async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(403, {}));
+
+      expect((await failure()).retryAt).toBeUndefined();
     });
   });
 });

@@ -93,6 +93,24 @@ const HANDOFF_AGENTS = [
   { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
 ];
 const STUBBED_GETS = {
+  // A behind agent whose release lookup hit a GitHub rate limit (#4252). The
+  // demo's "mac-mini" never connects, so it has no update status of its own.
+  // retryAt is 42 minutes past the scenes' frozen clock.
+  "settings-hosts-update-unavailable": {
+    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
+      hostVersion: "0.3.0",
+      primaryVersion: "0.4.0",
+      upToDate: false,
+      updatable: false,
+      unavailableReason:
+        "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.",
+      unavailableCode: "github-rate-limited",
+      unavailableRetryAt: Date.parse("2026-10-01T09:42:00Z"),
+      assetUrl: null,
+      checksumUrl: null,
+      status: { phase: "idle" },
+    },
+  },
   "session-handoff": { "/api/agents": HANDOFF_AGENTS },
   "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows

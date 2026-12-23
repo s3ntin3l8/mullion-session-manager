@@ -375,6 +375,11 @@ export interface HostUpdateStatus {
   // because a version differs.
   updatable: boolean;
   unavailableReason: string | null;
+  // Why the update is unavailable, as a code the host row words itself.
+  // Optional: an older backend sends neither field.
+  unavailableCode?: "agent-too-old" | "no-asset" | "github-rate-limited" | "lookup-failed" | null;
+  // When a GitHub rate limit ends (epoch ms); set only for "github-rate-limited".
+  unavailableRetryAt?: number | null;
   assetUrl: string | null;
   checksumUrl: string | null;
   status: UpdateStatus;
