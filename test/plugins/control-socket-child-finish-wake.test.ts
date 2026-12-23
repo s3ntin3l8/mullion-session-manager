@@ -38,7 +38,7 @@ setChildNotifierTimingForTests({
   reconcileMs: 50,
   gatePollMs: 50,
 });
-const { sessions, sessionMessages } = await import("../../src/db/schema.js");
+const { sessions, sessionMessages, settings } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
@@ -56,6 +56,9 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     enableControlSocketAuthEnv();
   });
   afterEach(async () => {
+    // Every test's app shares the file's one database, so a settings PATCH (the
+    // child cap, notifyParentOnChildFinish) would otherwise reach the next test.
+    app?.db.delete(settings).run();
     if (app) await app.close();
     app = null;
     ptyMock.spawnedPtys.length = 0;
