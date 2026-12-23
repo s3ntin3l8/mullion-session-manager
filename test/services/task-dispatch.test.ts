@@ -57,6 +57,7 @@ const { applySettingsPatch } = await import("../../src/services/settings.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
+const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
 const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-dispatch-test-${process.pid}.db`);
@@ -395,7 +396,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         fs.rmSync(cwd, { recursive: true, force: true });
         delete process.env.MULLION_TASK_MAX_CONCURRENT;
       };
-      return { app, projectId, reviewing, queue, done };
+      return { app, projectId, cwd, reviewing, queue, done };
     }
 
     it("holds a fresh task at the limit and starts it when a review finishes", async () => {
@@ -440,20 +441,59 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     });
 
     it("starts a queued retry behind a held task", async () => {
-      const { app, projectId, queue, done } = await setup(1, 1);
+      const { app, projectId, cwd, queue, done } = await setup(1, 1);
       const held = queue(1, 0);
       const retry = insertReadyTask(app, projectId, 2, 1);
+      // A real preserved branch, so the retry can resume it and start.
+      const branchName = `mullion/task-${retry.id}-retry`;
+      git(cwd, ["branch", branchName]);
       app.db
         .update(tasks)
-        .set({ status: "claimed", resumeQueued: true, branchName: "mullion/retry" })
+        .set({ status: "claimed", resumeQueued: true, branchName })
         .where(eq(tasks.id, retry.id))
         .run();
-      // A retry that reaches the reservation is not held by the review limit,
-      // whatever it then makes of the missing worktree.
+
       await dispatchQueuedTasks(app);
-      expect(getTask(app, held.id).status).toBe("claimed");
-      expect(getTask(app, retry.id).failureReason ?? "").not.toContain("Waiting for reviews");
-      expect(getTask(app, retry.id).status).not.toBe("claimed");
+      expect(getTask(app, retry.id).status).toBe("in_progress");
+      expect(getTask(app, retry.id).sessionId).not.toBeNull();
+      expect(getTask(app, held.id)).toMatchObject({
+        status: "claimed",
+        failureReason: "Waiting for reviews to finish (1 of 1)",
+      });
+      await done();
+    });
+
+    it("does not hold a fix round", async () => {
+      const { app, projectId, cwd, reviewing, queue, done } = await setup(1, 2);
+      const fresh = queue(1);
+      const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
+      const spawned = await app.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { projectId, command: "claude" },
+      });
+      app.db
+        .update(tasks)
+        .set({ worktreePath: cwd, agentCommand: "claude", sessionId: spawned.json().id })
+        .where(eq(tasks.id, reviewing[0].id))
+        .run();
+
+      // The other review keeps the count at the limit throughout.
+      const returned = await autoReturnTask(app, getTask(app, reviewing[0].id), project, {
+        reason: "review",
+        seedPrompt: "fix it",
+      });
+      await dispatchQueuedTasks(app);
+
+      expect(returned.ok).toBe(true);
+      expect(getTask(app, reviewing[0].id)).toMatchObject({
+        status: "in_progress",
+        failureReason: null,
+      });
+      expect(getTask(app, fresh.id)).toMatchObject({
+        status: "claimed",
+        failureReason: "Waiting for reviews to finish (1 of 1)",
+      });
       await done();
     });
 
