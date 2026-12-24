@@ -25,3 +25,15 @@ export const WORKTREE_CHECKOUT_WORST_CASE_MS = WORKTREE_GIT_TIMEOUT_MS + WORKTRE
  * 12 other git commands around them. */
 export const WORKTREE_RESUME_WORST_CASE_MS =
   2 * WORKTREE_ADD_ATTEMPT_MS + 2 * WORKTREE_REBASE_TIMEOUT_MS + 12 * WORKTREE_GIT_TIMEOUT_MS;
+
+/** git-branch-ops.ts's own limits: one git command, and one fetch. */
+export const BRANCH_OP_GIT_TIMEOUT_MS = 10_000;
+export const BRANCH_OP_FETCH_TIMEOUT_MS = 30_000;
+/** rebaseRemoteBranch: a fetch, one add, a rebase and up to 12 other git
+ * commands around them. The per-file blob reads that mark generated conflicts
+ * are not counted one by one. */
+export const REBASE_REMOTE_WORST_CASE_MS =
+  BRANCH_OP_FETCH_TIMEOUT_MS +
+  WORKTREE_ADD_ATTEMPT_MS +
+  WORKTREE_REBASE_TIMEOUT_MS +
+  12 * BRANCH_OP_GIT_TIMEOUT_MS;

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +10,17 @@ import {
   rebaseBranch,
   rebaseRemoteBranch,
 } from "../../src/services/git-branch-ops.js";
+import {
+  runWorktreeAdd,
+  WORKTREE_ADD_TIMEOUT_MESSAGE,
+} from "../../src/services/git-worktree-failed-add.js";
+import type * as FailedAdd from "../../src/services/git-worktree-failed-add.js";
+
+// The real add, except where a test makes one time out.
+vi.mock("../../src/services/git-worktree-failed-add.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof FailedAdd>();
+  return { ...actual, runWorktreeAdd: vi.fn(actual.runWorktreeAdd) };
+});
 
 // Real repos, not a mocked spawn: what these guard is git's own behavior (a
 // dirty tree, a conflicting rebase, a branch held by another worktree).
@@ -364,6 +375,34 @@ describe("rebaseRemoteBranch", () => {
     expect(fs.readFileSync(path.join(dirtyWt, "scratch.txt"), "utf8")).toBe("keep me\n");
     expect(git(dirtyWt, ["rev-parse", "HEAD"])).toBe(oldRemoteHead);
     // No temporary worktree left behind.
+    expect(git(repo, ["worktree", "list"])).not.toContain("mullion-rebase-");
+  });
+
+  it("reports a timed-out worktree add and leaves no temporary worktree", async () => {
+    const branch = "mullion/task-4-slow";
+    git(repo, ["checkout", "-q", "-b", branch]);
+    commit(repo, "feature.txt", "feature\n", "feature commit");
+    git(repo, ["push", "-q", "-u", "origin", branch]);
+    git(repo, ["checkout", "-q", "main"]);
+    commit(repo, "main.txt", "main change\n", "main commit");
+    git(repo, ["push", "-q", "origin", "main"]);
+
+    // What a killed add leaves: the directory and a locked registration.
+    let tmpDir = "";
+    vi.mocked(runWorktreeAdd).mockImplementationOnce(async (cwd, args) => {
+      tmpDir = args.at(-2)!;
+      git(cwd, args);
+      git(cwd, ["worktree", "lock", tmpDir]);
+      return { code: null, stdout: "", stderr: "Preparing worktree", timedOut: true };
+    });
+
+    expect(await rebaseRemoteBranch(repo, branch, "main")).toEqual({
+      ok: false,
+      reason: "failed",
+      detail: WORKTREE_ADD_TIMEOUT_MESSAGE,
+    });
+    expect(tmpDir).toContain("mullion-rebase-");
+    expect(fs.existsSync(tmpDir)).toBe(false);
     expect(git(repo, ["worktree", "list"])).not.toContain("mullion-rebase-");
   });
 

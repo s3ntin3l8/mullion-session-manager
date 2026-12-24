@@ -5,6 +5,16 @@ import { longPathArgs } from "./git-env.js";
 import { isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import { runGitPull } from "./git-pull.js";
+import {
+  removeFailedAdd,
+  runWorktreeAdd,
+  WORKTREE_ADD_TIMEOUT_MESSAGE,
+} from "./git-worktree-failed-add.js";
+import {
+  BRANCH_OP_FETCH_TIMEOUT_MS,
+  BRANCH_OP_GIT_TIMEOUT_MS,
+  WORKTREE_REBASE_TIMEOUT_MS,
+} from "./git-worktree-timeouts.js";
 import { isGitRepo } from "./git-status.js";
 import type { GitBranchOpReason, GitBranchOpResult, GitPullResult } from "../shared/types.js";
 
@@ -22,13 +32,14 @@ export type { GitBranchOpReason, GitBranchOpResult };
 // routes/projects.ts — which is also why `sessions-active` and `busy` are
 // reasons this file never returns.
 
-const GIT_TIMEOUT_MS = 10_000;
-const FETCH_TIMEOUT_MS = 30_000;
-const REBASE_TIMEOUT_MS = 60_000;
 const DETAIL_MAX = 300;
 
 /** Runs `git -C <cwd> <args>` within `timeoutMs` (a fetch or a rebase gets longer). */
-function runGit(cwd: string, args: string[], timeoutMs = GIT_TIMEOUT_MS): Promise<GitResult> {
+function runGit(
+  cwd: string,
+  args: string[],
+  timeoutMs = BRANCH_OP_GIT_TIMEOUT_MS,
+): Promise<GitResult> {
   return runGitResult({ cwd, args, timeoutMs });
 }
 
@@ -196,7 +207,7 @@ export async function rebaseBranch(cwd: string, onto?: string): Promise<GitBranc
   if (!state.clean) return DIRTY;
 
   // A failed fetch (offline, no remote) rebases onto what the clone has.
-  await runGit(cwd, ["fetch", "--quiet", "--prune"], FETCH_TIMEOUT_MS);
+  await runGit(cwd, ["fetch", "--quiet", "--prune"], BRANCH_OP_FETCH_TIMEOUT_MS);
 
   // An upstream whose remote branch is gone (deleted after its merge, and
   // just pruned by the fetch above) is still configured: fall through to
@@ -268,7 +279,7 @@ export async function rebaseRemoteBranch(
       `+refs/heads/${branch}:${remoteBranchRef}`,
       `+refs/heads/${onto}:${remoteOntoRef}`,
     ],
-    FETCH_TIMEOUT_MS,
+    BRANCH_OP_FETCH_TIMEOUT_MS,
   );
   if (fetched.code !== 0) return failed(fetched, "git fetch origin failed");
 
@@ -285,7 +296,7 @@ export async function rebaseRemoteBranch(
 
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
   try {
-    const added = await runGit(cwd, [
+    const added = await runWorktreeAdd(cwd, [
       ...longPathArgs(),
       "worktree",
       "add",
@@ -294,6 +305,15 @@ export async function rebaseRemoteBranch(
       tmpDir,
       remoteHeadSha,
     ]);
+    if (added.timedOut) {
+      await removeFailedAdd(cwd, {
+        baseDir: os.tmpdir(),
+        worktreePath: tmpDir,
+        branch: null,
+        baseSha: null,
+      });
+      return { ok: false, reason: "failed", detail: WORKTREE_ADD_TIMEOUT_MESSAGE };
+    }
     if (added.code !== 0) return failed(added, "git worktree add --detach failed");
 
     const rebased = await rebaseOnto(tmpDir, remoteOntoRef);
@@ -342,7 +362,11 @@ async function generatedPaths(cwd: string, paths: string[], onto: string): Promi
 async function rebaseOnto(cwd: string, onto: string): Promise<GitBranchOpResult> {
   // `core.editor=true`: a rebase that wants a message (it never should
   // non-interactively) must not hang on an editor the host cannot show.
-  const res = await runGit(cwd, ["-c", "core.editor=true", "rebase", onto], REBASE_TIMEOUT_MS);
+  const res = await runGit(
+    cwd,
+    ["-c", "core.editor=true", "rebase", onto],
+    WORKTREE_REBASE_TIMEOUT_MS,
+  );
   if (res.code === 0) return { ok: true, detail: onto };
 
   const conflicted = await runGit(cwd, ["diff", "--name-only", "--diff-filter=U"]);
@@ -491,7 +515,11 @@ async function fastForwardRef(cwd: string, branch: string): Promise<GitBranchOpR
   const remoteRes = await runGit(cwd, ["config", "--get", `branch.${branch}.remote`]);
   const remote = remoteRes.code === 0 ? remoteRes.stdout.trim() : "";
   if (remote && remote !== "." && !remote.startsWith("-")) {
-    const fetched = await runGit(cwd, ["fetch", "--quiet", "--prune", remote], FETCH_TIMEOUT_MS);
+    const fetched = await runGit(
+      cwd,
+      ["fetch", "--quiet", "--prune", remote],
+      BRANCH_OP_FETCH_TIMEOUT_MS,
+    );
     if (fetched.code !== 0) {
       if (isLockError(fetched.stderr)) return BUSY;
       return failed(fetched, "git fetch failed");
