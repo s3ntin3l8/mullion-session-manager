@@ -23,7 +23,8 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { isTransientApiError } = await import("../../src/services/task-connection-lost.js");
+const { handleLostConnection, isTransientApiError } =
+  await import("../../src/services/task-connection-lost.js");
 const { mapClaudeCodeStopFailure } = await import("../../src/hooks/forwarder-core.mjs");
 
 const { mockResolveHostGitStatus, mockCommitHostWipChanges } = h.reconcilerMocks;
@@ -250,6 +251,19 @@ describe("reconcileTasks — lost connection to the model (#4360)", () => {
     advance(30 * SECOND);
     await tick(app, taskId);
     expect(mockPrompt).not.toHaveBeenCalled();
+  });
+
+  it("claims nothing when a new spell started after the tick read the row", async () => {
+    const { app, taskId } = await setup();
+    session = failed();
+    const stale = await tick(app, taskId);
+    advance(30 * SECOND);
+    // Inside the skew tolerance, so the old row's lost connection still passes.
+    await h.setTask(app, taskId, { claimedAt: new Date(stale.claimedAt!.getTime() + SECOND) });
+    const info = session as unknown as Parameters<typeof handleLostConnection>[2];
+    expect(await handleLostConnection(app, stale, info, "idle", new Date())).toBe("hold");
+    expect(mockPrompt).not.toHaveBeenCalled();
+    expect((await h.getTask(app, taskId)).connectionRetryCount).toBe(0);
   });
 });
 
