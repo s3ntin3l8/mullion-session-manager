@@ -42,6 +42,15 @@
   ],
   "session-kill-cascade": ["frontend/src/PaneActionsMenu.tsx"],
   "subagent-transcript": ["frontend/src/session-row/SubagentTranscript.tsx"],
+  "fold-tasks-board-views": [
+    "frontend/src/unified-board/TaskFilterBar.tsx",
+    "frontend/src/unified-board/QuickViewMenu.tsx",
+    "frontend/src/unified-board/FilterPopover.tsx"
+  ],
+  "tablet-tasks-stacked": [
+    "frontend/src/unified-board/TaskFilterBar.tsx",
+    "frontend/src/unified-board/StackedBoard.tsx"
+  ],
   "tasks-filter-menu": [
     "frontend/src/unified-board/FilterPopover.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"

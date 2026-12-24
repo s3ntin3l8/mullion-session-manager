@@ -25,6 +25,16 @@ export function boardStacks(width: number): boolean {
   return width > 0 && width < STACKED_BELOW_WIDTH;
 }
 
+// Narrower than this the board's toolbar is the compact one (#4384): the full
+// row of controls wraps into three or four lines there.
+export const COMPACT_TOOLBAR_BELOW_WIDTH = 900;
+
+/** Whether a board this wide gets the compact toolbar. 0 means "not measured",
+ * as in `boardStacks`, and keeps the full one. */
+export function boardCompactsToolbar(width: number): boolean {
+  return width > 0 && width < COMPACT_TOOLBAR_BELOW_WIDTH;
+}
+
 // The order the stacked board lists its statuses: the ones being worked on
 // first (design section 2, frame 2b), then the ones that are not. Failed is not
 // in the design's five sections, but a failed task always needs the owner, so

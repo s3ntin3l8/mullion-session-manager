@@ -180,6 +180,8 @@ export function App() {
   // reads it yet. Independent of `isCoarsePointer` below.
   const layoutBand = useLayoutBand(useDashboardStore((s) => s.settings.layoutMode));
   const isMobile = layoutTier === "phone";
+  // Whether the left rail is rendered, and with it, in Tasks mode, its status list.
+  const leftRailShown = !isMobile;
   // Entering the desktop-narrow band starts with its sidebar collapsed again,
   // whatever it was the last time the window was that wide. Adjusted during
   // render (React's "storing information from previous renders" pattern),
@@ -1458,7 +1460,7 @@ export function App() {
         />
       )}
       <div className={`app-body${halvesBand ? " app-body--halves" : ""}`}>
-        {!isMobile && (
+        {leftRailShown && (
           <LeftRail
             onToggleSidebar={leftSidebarDocked ? toggleSidebar : undefined}
             sidebarShown={leftSidebarShown}
@@ -1641,6 +1643,7 @@ export function App() {
                   onOpenSession={onOpenSession}
                   onSessionEnded={onSessionEnded}
                   phone={isMobile}
+                  railStatusList={leftRailShown}
                 />
               )}
             </div>

@@ -17,7 +17,7 @@ const inSectionBody = (target: EventTarget) =>
 // The board while it is narrow (#3011, design section 2 frame 2b): one
 // section per status, active ones first, Backlog and Done collapsed. Each
 // header carries the count and a dot when a task in it needs the owner; the
-// strip on top, and the left rail's status list (#3026), jump to a section and
+// left rail's status list (#3026), or a strip on top where there is none, jumps to a section and
 // open it: both raise the store's statusJumpRequest, which this board consumes. The cards themselves are the
 // lanes' own (UnifiedBoard renders each section's body through TaskColumn), so
 // a card behaves the same in both layouts.
@@ -29,6 +29,7 @@ export function StackedBoard({
   renderBody,
   headerDrop,
   selection,
+  statusStrip = true,
 }: {
   sections: readonly StackSection[];
   /** The selected task: picking another one re-opens its section if folded. */
@@ -42,6 +43,8 @@ export function StackedBoard({
   headerDrop?: { id: TaskStatus; onDrop: (draggedId: number) => void };
   /** While selecting, each header gets its own "select all". */
   selection?: TaskSelection;
+  /** Off while the left rail lists the same statuses. */
+  statusStrip?: boolean;
 }) {
   const [open, setOpen] = useState(() => initialOpenSections(selectedStatus));
   // Selecting a task in a folded section (from the sidebar, a notification)
@@ -94,17 +97,19 @@ export function StackedBoard({
       return next;
     });
   return (
-    <div className="stacked-board">
-      <TaskStatusStrip
-        statuses={sections.map((s) => ({
-          id: s.id,
-          title: s.title,
-          count: s.tasks.length,
-          needsYou: s.needsYou,
-          needsYouCount: s.needsYouCount,
-        }))}
-        onJump={(id) => useDashboardStore.getState().requestStatusJump(id)}
-      />
+    <div className={`stacked-board${statusStrip ? " stacked-board--strip" : ""}`}>
+      {statusStrip && (
+        <TaskStatusStrip
+          statuses={sections.map((s) => ({
+            id: s.id,
+            title: s.title,
+            count: s.tasks.length,
+            needsYou: s.needsYou,
+            needsYouCount: s.needsYouCount,
+          }))}
+          onJump={(id) => useDashboardStore.getState().requestStatusJump(id)}
+        />
+      )}
       {sections.map((section) => {
         const expanded = open.has(section.id) && !folds(section.id);
         const bodyId = `stacked-section-${section.id}`;

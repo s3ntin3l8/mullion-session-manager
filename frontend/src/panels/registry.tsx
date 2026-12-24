@@ -524,6 +524,8 @@ export function KanbanBoardOverlay(props: {
   onSessionEnded: (session: Session) => void;
   // Phone tier: the board's one-column-at-a-time layout (see UnifiedBoard).
   phone?: boolean;
+  // The left rail is showing the board's statuses (see UnifiedBoard).
+  railStatusList?: boolean;
 }) {
   const [resetKey, resetPanel] = useResetKey();
   const LazyUnifiedBoard = useRetriableLazy(loadUnifiedBoard, resetKey);
@@ -545,6 +547,7 @@ export function KanbanBoardOverlay(props: {
             onOpenSession={props.onOpenSession}
             onSessionEnded={props.onSessionEnded}
             phone={props.phone}
+            railStatusList={props.railStatusList}
           />
         </Suspense>
       </ErrorBoundary>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
@@ -7,6 +7,7 @@ import { CheckIcon, CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from ".
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
+import { QuickViewMenu } from "./QuickViewMenu.js";
 import { TaskSlotsControl } from "./TaskSlotsControl.js";
 import { DisplayMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
 import { TaskFilterSections } from "./TaskFilterSections.js";
@@ -35,7 +36,7 @@ function FilterToken({
 }) {
   return (
     <span className="task-token">
-      {text}
+      <span className="task-token-text">{text}</span>
       <button type="button" aria-label={removeLabel} onClick={onRemove}>
         <CloseIcon size={10} aria-hidden="true" />
       </button>
@@ -57,11 +58,15 @@ function ViewsMenuBody({ api, close }: { api: TaskViewsApi; close: () => void })
 // than the text, which the box shows, appear as removable tokens under it. On phone the
 // row collapses to [Needs you] [slots] [Filter] and the filters move into a sheet,
 // rendering the same panels inline; New task is the phone tab bar's New entry there
-// (#3288), which opens the same form.
+// (#3288), which opens the same form. A board too narrow for the full row (#4384)
+// gets [quick view] [search] [Filter] [Select] [slots] [New task], in two rows while
+// stacked, with the phone's filter sheet behind Filter. The search box keeps the key
+// "search" in both, so changing width never remounts it mid-typing.
 export function TaskFilterBar({
   api,
   projects,
   phone,
+  compact = null,
   facetsShown,
   creating,
   onToggleCreate,
@@ -74,6 +79,8 @@ export function TaskFilterBar({
   api: TaskFilterApi;
   projects: Array<{ id: number; name: string }>;
   phone: boolean;
+  /** Set on a board too narrow for the full toolbar: the layout it shows. */
+  compact?: "lanes" | "stacked" | null;
   /** Whether the facets panel is currently open (resolved from the Off/On/Auto setting). */
   facetsShown: boolean;
   creating: boolean;
@@ -91,6 +98,9 @@ export function TaskFilterBar({
 }) {
   const { filters } = api;
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  // The full toolbar has no sheet: widening the board must not leave it open for
+  // the next time the board narrows.
+  if (filterSheetOpen && !phone && compact === null) setFilterSheetOpen(false);
   const savedViews = useTaskViews(api);
   const viewName = savedViews.current
     ? `${savedViews.current.name}${savedViews.changed ? " (changed)" : ""}`
@@ -137,7 +147,8 @@ export function TaskFilterBar({
       onToggleShowArchived={api.toggleShowArchived}
       facets={api.facets}
       onFacets={api.setFacets}
-      showFacets={!phone}
+      // A stacked board never shows the panel, so the setting would do nothing.
+      showFacets={!phone && compact !== "stacked"}
       extra={displayExtra}
       clearDone={
         <ClearDoneControl
@@ -251,8 +262,65 @@ export function TaskFilterBar({
   const missingCount =
     api.missing.projectIds.length + api.missing.epicKeys.length + api.missing.hosts.length;
 
+  // The phone's and the compact toolbar's Filter button and sheet. The compact
+  // toolbar shows the search box and the quick view itself, so neither is in its
+  // count or its sheet.
+  const count = activeFilterCount(
+    phone ? filters : { ...filters, text: "", view: "all" },
+    api.hideDone,
+  );
+  const filterButton = (
+    <button
+      type="button"
+      className="tasks-phone-filter-btn"
+      aria-haspopup="dialog"
+      aria-label={count > 0 ? `Filter, ${count} active` : "Filter"}
+      title="Filter"
+      onClick={() => {
+        // The sheet's counterpart to ViewsMenuBody's refresh on open.
+        savedViews.refresh();
+        setFilterSheetOpen(true);
+      }}
+    >
+      <FilterIcon size={18} aria-hidden="true" />
+      {count > 0 && (
+        <span className="tasks-phone-filter-badge" aria-hidden="true">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+  const filterSheet = (
+    <BottomSheet
+      open={filterSheetOpen}
+      onClose={() => setFilterSheetOpen(false)}
+      label="Task filters"
+      closeLabel="Close filters"
+      title="Filters"
+      sheetClassName="tasks-phone-filter-sheet"
+      backStack
+      portal={false}
+    >
+      <div className="tasks-phone-filter-body">
+        <TaskViewsPanel api={savedViews} />
+        {viewName !== null && <div className="task-pop-note">Showing {viewName}</div>}
+        {missingCount > 0 && (
+          <div className="task-filter-tokens" role="group" aria-label="Missing filters">
+            {missingProjectTokens}
+            {epicTokens(api.missing.epicKeys)}
+            {hostTokens(api.missing.hosts)}
+          </div>
+        )}
+        {phone && searchBox}
+        {phone && quickViews}
+        {showProjects && projectsPanel}
+        {filterPanel}
+        {displayPanel}
+      </div>
+    </BottomSheet>
+  );
+
   if (phone) {
-    const count = activeFilterCount(filters, api.hideDone);
     return (
       <div className="tasks-panel-toolbar tasks-panel-toolbar--phone">
         {/* "Needs you" is a filter on the phone, not a lane (#3014): the
@@ -270,53 +338,9 @@ export function TaskFilterBar({
         {/* No New task here (#3288): the phone's tab bar has New, which
             opens the same form. The filter button is icon-only, its count
             a badge. */}
-        <button
-          type="button"
-          className="tasks-phone-filter-btn"
-          aria-haspopup="dialog"
-          aria-label={count > 0 ? `Filter, ${count} active` : "Filter"}
-          title="Filter"
-          onClick={() => {
-            // The sheet's counterpart to ViewsMenuBody's refresh on open.
-            savedViews.refresh();
-            setFilterSheetOpen(true);
-          }}
-        >
-          <FilterIcon size={18} aria-hidden="true" />
-          {count > 0 && (
-            <span className="tasks-phone-filter-badge" aria-hidden="true">
-              {count}
-            </span>
-          )}
-        </button>
+        {filterButton}
         {newForm}
-        <BottomSheet
-          open={filterSheetOpen}
-          onClose={() => setFilterSheetOpen(false)}
-          label="Task filters"
-          closeLabel="Close filters"
-          title="Filters"
-          sheetClassName="tasks-phone-filter-sheet"
-          backStack
-          portal={false}
-        >
-          <div className="tasks-phone-filter-body">
-            <TaskViewsPanel api={savedViews} />
-            {viewName !== null && <div className="task-pop-note">Showing {viewName}</div>}
-            {missingCount > 0 && (
-              <div className="task-filter-tokens" role="group" aria-label="Missing filters">
-                {missingProjectTokens}
-                {epicTokens(api.missing.epicKeys)}
-                {hostTokens(api.missing.hosts)}
-              </div>
-            )}
-            {searchBox}
-            {quickViews}
-            {showProjects && projectsPanel}
-            {filterPanel}
-            {displayPanel}
-          </div>
-        </BottomSheet>
+        {filterSheet}
       </div>
     );
   }
@@ -346,138 +370,194 @@ export function TaskFilterBar({
     sort.by === "queue"
       ? null
       : `Sorted: ${sort.by === "issue" ? "issue number" : "time in status"}, ${sort.dir} first`;
-  const filtered = filterDims > 0 || missingCount > 0;
-  return (
-    <div className="task-filter-bar">
-      <div className="tasks-panel-toolbar task-filter-row">
-        {/* Everything but New task wraps inside this cluster, so New task
-            stays on the row's first line at the right (#3213). */}
-        <div className="task-filter-controls">
-          <button
-            type="button"
-            className={`task-pop-btn task-facets-toggle${facetsShown ? " active" : ""}`}
-            aria-label="Facets panel"
-            aria-pressed={facetsShown}
-            title="Show or hide the facets panel (state, projects and filters)"
-            onClick={() => api.setFacets(facetsShown ? "off" : "on")}
-          >
-            <SidebarToggleIcon size={14} aria-hidden="true" />
-          </button>
-          {showProjects && (
-            <FilterPopover
-              ariaLabel="Projects"
-              buttonLabel={`Projects: ${projectSummary}${api.followActive ? " (following the sidebar)" : ""}`}
-              label={projectSummary}
-              active={filters.projectIds.length > 0}
-            >
-              {projectsPanel}
-            </FilterPopover>
-          )}
-          {quickViews}
-          {searchBox}
-          <FilterPopover
-            ariaLabel="Views"
-            buttonLabel={viewName === null ? "Views" : `Views: ${viewName}`}
-            label={<span className="task-views-label">{viewName ?? "Views"}</span>}
-            active={viewName !== null}
-            className="task-views-pop"
-          >
-            {(close) => <ViewsMenuBody api={savedViews} close={close} />}
-          </FilterPopover>
-          <FilterPopover
-            ariaLabel="Filter"
-            buttonLabel={filterDims > 0 ? `Filter ${filterDims} active` : "Filter"}
-            label={
-              <>
-                <FilterIcon size={12} aria-hidden="true" />
-                Filter
-                {filterDims > 0 && (
-                  <>
-                    {" "}
-                    <span className="task-view-n">{filterDims}</span>
-                  </>
-                )}
-              </>
-            }
-            active={filterDims > 0}
-          >
-            {filterPanel}
-          </FilterPopover>
-          <FilterPopover ariaLabel="Display" label="Display">
-            {displayPanel}
-          </FilterPopover>
-          {selectControls}
-          {slotsControl}
-        </div>
-        {newBtn}
-      </div>
-      {(filtered || sortText !== null) && (
-        <div
-          className="task-filter-tokens"
-          role="group"
-          aria-label={filtered ? "Active filters" : "Board order"}
+  // Its own token per project, where no Projects button names the selection.
+  const projectTokens = compact
+    ? projects
+        .filter((p) => filters.projectIds.includes(p.id))
+        .map((p) => (
+          <FilterToken
+            key={`selected-project-${p.id}`}
+            text={`Project: ${p.name}`}
+            removeLabel={`Remove project filter ${p.name}`}
+            onRemove={() => api.setProjectIds(projectIdsWithout(p.id))}
+          />
+        ))
+    : [];
+
+  const filtered = filterDims > 0 || missingCount > 0 || projectTokens.length > 0;
+
+  const fullControls = (
+    <>
+      <div key="controls" className="task-filter-controls">
+        <button
+          key="facets"
+          type="button"
+          className={`task-pop-btn task-facets-toggle${facetsShown ? " active" : ""}`}
+          aria-label="Facets panel"
+          aria-pressed={facetsShown}
+          title="Show or hide the facets panel (state, projects and filters)"
+          onClick={() => api.setFacets(facetsShown ? "off" : "on")}
         >
-          {missingProjectTokens}
-          {epicTokens(filters.epicKeys)}
-          {filters.agents.map((agent) => (
-            <span key={agent} className="task-token">
-              Agent: {agent}
-              <button
-                type="button"
-                aria-label={`Remove agent filter ${agent}`}
-                onClick={() => api.toggleAgent(agent)}
-              >
-                <CloseIcon size={10} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
-          {hostTokens(filters.hosts)}
-          {filters.unblocking && (
-            <FilterToken
-              text="Unblocks others"
-              removeLabel="Remove unblocks others filter"
-              onRemove={() => api.setUnblocking(false)}
-            />
-          )}
-          {filters.waitKinds.map((kind) => (
-            <FilterToken
-              key={kind}
-              text={`Waiting for: ${waitKindLabel(kind)}`}
-              removeLabel={`Remove waiting filter ${waitKindLabel(kind)}`}
-              onRemove={() => api.toggleWaitKind(kind)}
-            />
-          ))}
-          {filters.types.map((type) => (
-            <FilterToken
-              key={type}
-              text={`Type: ${titleValueLabel(type)}`}
-              removeLabel={`Remove type filter ${titleValueLabel(type)}`}
-              onRemove={() => api.toggleType(type)}
-            />
-          ))}
-          {filters.areas.map((area) => (
-            <FilterToken
-              key={area}
-              text={`Area: ${titleValueLabel(area)}`}
-              removeLabel={`Remove area filter ${titleValueLabel(area)}`}
-              onRemove={() => api.toggleArea(area)}
-            />
-          ))}
-          {filtered && (
-            <button type="button" className="tasks-panel-filter-clear" onClick={api.clearFilters}>
-              Clear all
-            </button>
-          )}
-          {sortText !== null && (
-            <FilterToken
-              text={sortText}
-              removeLabel="Remove sort"
-              onRemove={() => api.setSort({ ...sort, by: "queue" })}
-            />
-          )}
-        </div>
+          <SidebarToggleIcon size={14} aria-hidden="true" />
+        </button>
+        {showProjects && (
+          <FilterPopover
+            key="projects"
+            ariaLabel="Projects"
+            buttonLabel={`Projects: ${projectSummary}${api.followActive ? " (following the sidebar)" : ""}`}
+            label={projectSummary}
+            active={filters.projectIds.length > 0}
+          >
+            {projectsPanel}
+          </FilterPopover>
+        )}
+        <Fragment key="quick-views">{quickViews}</Fragment>
+        <Fragment key="search">{searchBox}</Fragment>
+        <FilterPopover
+          key="views"
+          ariaLabel="Views"
+          buttonLabel={viewName === null ? "Views" : `Views: ${viewName}`}
+          label={<span className="task-views-label">{viewName ?? "Views"}</span>}
+          active={viewName !== null}
+          className="task-views-pop"
+        >
+          {(close) => <ViewsMenuBody api={savedViews} close={close} />}
+        </FilterPopover>
+        <FilterPopover
+          key="filter"
+          ariaLabel="Filter"
+          buttonLabel={filterDims > 0 ? `Filter ${filterDims} active` : "Filter"}
+          label={
+            <>
+              <FilterIcon size={12} aria-hidden="true" />
+              Filter
+              {filterDims > 0 && (
+                <>
+                  {" "}
+                  <span className="task-view-n">{filterDims}</span>
+                </>
+              )}
+            </>
+          }
+          active={filterDims > 0}
+        >
+          {filterPanel}
+        </FilterPopover>
+        <FilterPopover key="display" ariaLabel="Display" label="Display">
+          {displayPanel}
+        </FilterPopover>
+        <Fragment key="select">{selectControls}</Fragment>
+        <Fragment key="slots">{slotsControl}</Fragment>
+      </div>
+      <Fragment key="new">{newBtn}</Fragment>
+    </>
+  );
+
+  // Stacked, the slots and New task share the quick view's row; in lanes they end
+  // the one row. Either way the DOM order is the order on screen.
+  const compactEnd = (
+    <>
+      {slotsControl}
+      {newBtn}
+    </>
+  );
+  const compactControls = (
+    <div key="controls" className="task-compact-row">
+      <div key="head" className="task-compact-head">
+        <QuickViewMenu view={filters.view} counts={api.counts} onPick={api.setView} />
+        {compact === "stacked" && compactEnd}
+      </div>
+      {selection?.selecting ? (
+        <Fragment key="selecting">{selectControls}</Fragment>
+      ) : (
+        <Fragment key="search">{searchBox}</Fragment>
       )}
-      {newForm}
+      {!selection?.selecting && (
+        <Fragment key="filter-select">
+          {filterButton}
+          {selectControls}
+        </Fragment>
+      )}
+      {compact === "lanes" && <Fragment key="end">{compactEnd}</Fragment>}
     </div>
+  );
+
+  return (
+    <>
+      <div className={`task-filter-bar${compact ? ` task-filter-bar--${compact}` : ""}`}>
+        <div
+          className={`tasks-panel-toolbar ${compact ? "task-compact-toolbar" : "task-filter-row"}`}
+        >
+          {/* Everything but New task wraps inside this cluster, so New task
+              stays on the full row's first line at the right (#3213). */}
+          {compact ? compactControls : fullControls}
+        </div>
+        {(filtered || sortText !== null) && (
+          <div
+            className="task-filter-tokens"
+            role="group"
+            aria-label={filtered ? "Active filters" : "Board order"}
+          >
+            {missingProjectTokens}
+            {projectTokens}
+            {epicTokens(filters.epicKeys)}
+            {filters.agents.map((agent) => (
+              <FilterToken
+                key={agent}
+                text={`Agent: ${agent}`}
+                removeLabel={`Remove agent filter ${agent}`}
+                onRemove={() => api.toggleAgent(agent)}
+              />
+            ))}
+            {hostTokens(filters.hosts)}
+            {filters.unblocking && (
+              <FilterToken
+                text="Unblocks others"
+                removeLabel="Remove unblocks others filter"
+                onRemove={() => api.setUnblocking(false)}
+              />
+            )}
+            {filters.waitKinds.map((kind) => (
+              <FilterToken
+                key={kind}
+                text={`Waiting for: ${waitKindLabel(kind)}`}
+                removeLabel={`Remove waiting filter ${waitKindLabel(kind)}`}
+                onRemove={() => api.toggleWaitKind(kind)}
+              />
+            ))}
+            {filters.types.map((type) => (
+              <FilterToken
+                key={type}
+                text={`Type: ${titleValueLabel(type)}`}
+                removeLabel={`Remove type filter ${titleValueLabel(type)}`}
+                onRemove={() => api.toggleType(type)}
+              />
+            ))}
+            {filters.areas.map((area) => (
+              <FilterToken
+                key={area}
+                text={`Area: ${titleValueLabel(area)}`}
+                removeLabel={`Remove area filter ${titleValueLabel(area)}`}
+                onRemove={() => api.toggleArea(area)}
+              />
+            ))}
+            {filtered && (
+              <button type="button" className="tasks-panel-filter-clear" onClick={api.clearFilters}>
+                Clear all
+              </button>
+            )}
+            {sortText !== null && (
+              <FilterToken
+                text={sortText}
+                removeLabel="Remove sort"
+                onRemove={() => api.setSort({ ...sort, by: "queue" })}
+              />
+            )}
+          </div>
+        )}
+        {newForm}
+      </div>
+      {compact && filterSheet}
+    </>
   );
 }

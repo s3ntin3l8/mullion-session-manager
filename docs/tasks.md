@@ -726,6 +726,20 @@ The strip is on every layout, phone included.
   keys (`crs.taskBlockedOnlyFilter`, `crs.taskAwaitingMergeOnly`,
   `crs.taskParentFilter`) are migrated into the quick view and the epic filter
   the first time the board loads, then removed.
+  **A board under 900px** (`#4384`; an unfolded foldable or a tablet, measured
+  like the stacked layout) gets a compact toolbar. While it shows lanes it is one
+  row: quick view menu, search box, Filter button, Select, worker slots, New
+  task. While it is stacked it is two: quick view menu, slots and New task ("+"),
+  then the search box, Filter and Select. The quick view menu shows the current
+  view and its count, and lists them all; it carries the attention dot while
+  "Needs me" has tasks and another view is chosen. Filter opens the phone's
+  filter sheet (saved views, projects, filter sections, display settings; the
+  facets panel setting only while the board shows lanes), and its badge leaves
+  out the search text and the quick view, which the toolbar shows. Active
+  filters, the selected projects included, are removable tokens on one line that
+  scrolls sideways. While tasks are being selected, "Done" and "Select all" take
+  the place of the search box, Filter and Select. The stacked board shows its
+  status strip only where the left rail is not listing the statuses.
 - **Saved views** (`#4226`, the **Views** button before Filter): a view is a name
   for the whole filter state (search text and "Show archived" included), the
   grouping, the sort (see "Sort by") and "Hide Done & Failed". They are stored in the app settings
@@ -831,8 +845,8 @@ The strip is on every layout, phone included.
   task opens beside it and goes back to lanes when the sidebar closes, and a
   narrow desktop window stacks too. The selected card stays in view across the
   switch (its section opens if it was folded) and travels to its new place;
-  under reduced motion it fades in place. In stacked mode Group by is ignored
-  (the sections are flat), the facets panel is hidden, Hide done leaves Done
+  under reduced motion it fades in place. In stacked mode Group by is hidden
+  (the sections are flat), so is the facets panel, Hide done leaves Done
   and Failed as headers only, and cards can still be dragged within a section
   and between Backlog and Ready while both are open.
 - **Status list in the left rail** (`#3026`): in Tasks mode, from 700px, the

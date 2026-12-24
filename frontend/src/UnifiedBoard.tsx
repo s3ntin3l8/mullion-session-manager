@@ -52,7 +52,7 @@ import { StackedBoard } from "./unified-board/StackedBoard.js";
 import { TaskActionBar } from "./unified-board/TaskActionBar.js";
 import { selectableIds } from "./unified-board/taskSelection.js";
 import { useTaskSelection } from "./unified-board/useTaskSelection.js";
-import { boardStacks, stackSections } from "./unified-board/stackLayout.js";
+import { boardCompactsToolbar, boardStacks, stackSections } from "./unified-board/stackLayout.js";
 import type { StackSection } from "./unified-board/stackLayout.js";
 import {
   MOTION_EASE,
@@ -159,6 +159,7 @@ export function UnifiedBoard({
   onOpenSession,
   onSessionEnded,
   phone = false,
+  railStatusList = false,
   selectedTaskId: selectedTaskIdProp,
 }: {
   onOpenSession: (session: Session) => void;
@@ -167,6 +168,9 @@ export function UnifiedBoard({
   // sheet, no ad-hoc lane (the session picker covers those sessions), and
   // Android back closes the task detail. Unset elsewhere = the full board.
   phone?: boolean;
+  // Whether the left rail is on screen with its status list (rail/RailStatusList.tsx):
+  // the stacked board's own status strip would only repeat it.
+  railStatusList?: boolean;
   // The task whose card is ringed. Unset = the store's selection (the task the
   // right sidebar shows in detail, #2842); the board holds no selection of its own.
   selectedTaskId?: number | null;
@@ -275,6 +279,8 @@ export function UnifiedBoard({
     travelFromRef.current = selectedCardRect(rootRef.current, selectedTaskId);
   });
   const stacked = !phone && boardStacks(boardWidth);
+  const compactToolbar =
+    !phone && boardCompactsToolbar(boardWidth) ? (stacked ? "stacked" : "lanes") : null;
   const facetsShown =
     !phone && !stacked && facetsOpen(filterApi.facets, viewportWidth, projects.length);
   const shownIds = useMemo(() => selectableIds(visibleTasks, hideDone), [visibleTasks, hideDone]);
@@ -669,6 +675,7 @@ export function UnifiedBoard({
             api={filterApi}
             projects={projects}
             phone={phone}
+            compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}
             onToggleCreate={() => useDashboardStore.getState().setNewTaskFormOpen(!creating)}
@@ -691,7 +698,8 @@ export function UnifiedBoard({
                 onSort={filterApi.setSort}
                 density={density}
                 onDensity={filterApi.setDensity}
-                showGroupBy={!phone}
+                // Only the lanes are grouped, so a stacked board has no use for it.
+                showGroupBy={!phone && compactToolbar !== "stacked"}
               />
             }
           />
@@ -740,6 +748,7 @@ export function UnifiedBoard({
             {stacked ? (
               <div className="task-board-lanes task-board-lanes--stacked">
                 <StackedBoard
+                  statusStrip={!railStatusList}
                   selection={selection}
                   sections={stackedSections}
                   selectedTaskId={selectedTaskId}
