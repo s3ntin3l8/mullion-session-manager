@@ -41,6 +41,9 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { NUDGE_TURN_GRACE_MS } = await import("../../src/services/task-nudge.js");
 const { MAX_BASE_CONFLICT_REPEATS } = await import("../../src/services/task-base-conflict.js");
+const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
+const { projects } = await import("../../src/db/schema.js");
+const { eq } = await import("drizzle-orm");
 
 const CONFLICTS = { state: "conflicts", baseRef: "origin/main", paths: ["drizzle/0172.sql"] };
 
@@ -113,6 +116,32 @@ describe("reconcileTasks — a conflict round that still conflicts (#4352)", () 
     });
     expect((await tick()).status).toBe("reviewing");
     expect(mockPrompt).not.toHaveBeenCalled();
+  });
+
+  it("gives a new auto-return round its own repeats", async () => {
+    const app = await openApp();
+    const { taskId } = await createSessionAndTask(app, "in_progress", new Date());
+    await setTask(app, taskId, {
+      status: "reviewing",
+      baseConflictRepeats: 2,
+      baseConflictRepeatAt: new Date(),
+      baseConflictRepeatTurnEnd: 1,
+    });
+    const { projectId } = await getTask(app, taskId);
+    const project = app.db.select().from(projects).where(eq(projects.id, projectId)).get()!;
+    h.reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(true);
+
+    await autoReturnTask(app, await getTask(app, taskId), project, {
+      reason: "conflict",
+      seedPrompt: "rebase",
+    });
+
+    expect(await getTask(app, taskId)).toMatchObject({
+      status: "in_progress",
+      baseConflictRepeats: 0,
+      baseConflictRepeatAt: null,
+      baseConflictRepeatTurnEnd: null,
+    });
   });
 
   it.each([{ state: "clean" }, { state: "unknown" }])("hands off a $state head", async (answer) => {

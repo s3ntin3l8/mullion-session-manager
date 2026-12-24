@@ -148,7 +148,13 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     const terminate = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
     app.db
       .update(tasks)
-      .set({ modelOverride: "claude-opus-5-5", rebasePushContainedBaseTip: true })
+      .set({
+        modelOverride: "claude-opus-5-5",
+        rebasePushContainedBaseTip: true,
+        baseConflictRepeats: 2,
+        baseConflictRepeatAt: new Date(),
+        baseConflictRepeatTurnEnd: 1,
+      })
       .where(eq(tasks.id, task.id))
       .run();
     const create = vi.spyOn(lifecycle, "createSessionRecord").mockImplementation(async () => {
@@ -173,6 +179,12 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
     expect(row.rebaseAttempts).toBe(1);
     expect(row.rebasePushContainedBaseTip).toBeNull();
+    // A new attempt gets its own base-conflict repeats (#4352).
+    expect(row).toMatchObject({
+      baseConflictRepeats: 0,
+      baseConflictRepeatAt: null,
+      baseConflictRepeatTurnEnd: null,
+    });
     expect(row.sessionId).not.toBe(worker.id);
     await app.close();
   });
