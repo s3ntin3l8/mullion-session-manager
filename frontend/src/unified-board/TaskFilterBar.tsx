@@ -120,7 +120,7 @@ export function TaskFilterBar({
       hostOpts={api.hostOpts}
       selectedHosts={filters.hosts}
       onToggleHost={api.showHostFacet ? api.toggleHost : undefined}
-      waitCounts={api.waitCounts}
+      waitOpts={api.waitOpts}
       selectedWaitKinds={filters.waitKinds}
       onToggleWaitKind={api.toggleWaitKind}
       typeOpts={api.typeOpts}

@@ -1,8 +1,15 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { SearchInput, Segmented } from "../ui/primitives.js";
-import type { EpicOption, FacetsSetting, HostOption, TitleOption } from "./taskFilters.js";
-import { NO_EPIC, WAIT_KINDS } from "./taskFilters.js";
+import type {
+  AgentOption,
+  EpicOption,
+  FacetsSetting,
+  HostOption,
+  TitleOption,
+  WaitOption,
+} from "./taskFilters.js";
+import { NO_EPIC } from "./taskFilters.js";
 import type { TaskWaitKind } from "../../../src/shared/types.js";
 
 // The contents of the board's three menus (#2840): the project picker, the Filter menu
@@ -14,21 +21,35 @@ function CheckItem({
   onChange,
   children,
   count,
+  description,
 }: {
   checked: boolean;
   onChange: () => void;
   children: ReactNode;
   count?: ReactNode;
+  /** The row's tooltip and the checkbox's accessible description. */
+  description?: string;
 }) {
+  const descriptionId = useId();
   return (
-    <label className="task-pop-item">
-      <input type="checkbox" checked={checked} onChange={onChange} />
+    <label className="task-pop-item" title={description}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={onChange}
+        aria-describedby={description ? descriptionId : undefined}
+      />
       <span className="task-pop-item-label">{children}</span>
       {count !== undefined && (
         <>
           {" "}
           <span className="task-pop-n">{count}</span>
         </>
+      )}
+      {description && (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
       )}
     </label>
   );
@@ -113,8 +134,8 @@ export function ProjectPickerPanel({
   );
 }
 
-/** The epics on the board, `#N title` with sub-issue progress (or a task count while the
- * parent reports none), plus "No epic". Shared by the Filter menu and the facets panel. */
+/** The listed epics, `#N title` with the matching task count (sub-issue progress in the
+ * tooltip), plus "No epic". Shared by the Filter menu and the facets panel. */
 export function EpicChecklist({
   epicOpts,
   noEpic,
@@ -126,7 +147,8 @@ export function EpicChecklist({
   selectedEpics: string[];
   onToggleEpic: (key: string) => void;
 }) {
-  if (epicOpts.length === 0 && noEpic === 0) return null;
+  const showNoEpic = noEpic > 0 || selectedEpics.includes(NO_EPIC);
+  if (epicOpts.length === 0 && !showNoEpic) return null;
   return (
     <>
       <div className="task-pop-h">Epic</div>
@@ -135,12 +157,13 @@ export function EpicChecklist({
           key={o.key}
           checked={selectedEpics.includes(o.key)}
           onChange={() => onToggleEpic(o.key)}
-          count={`${o.done}/${o.total}`}
+          count={o.count}
+          description={`${o.done}/${o.total} sub-issues done`}
         >
           {o.label}
         </CheckItem>
       ))}
-      {noEpic > 0 && (
+      {showNoEpic && (
         <CheckItem
           checked={selectedEpics.includes(NO_EPIC)}
           onChange={() => onToggleEpic(NO_EPIC)}
@@ -164,7 +187,7 @@ export function FilterMenuPanel({
   hostOpts = [],
   selectedHosts = [],
   onToggleHost,
-  waitCounts,
+  waitOpts,
   selectedWaitKinds,
   onToggleWaitKind,
   typeOpts,
@@ -180,14 +203,14 @@ export function FilterMenuPanel({
   noEpic: number;
   selectedEpics: string[];
   onToggleEpic: (key: string) => void;
-  agentOpts: Array<{ value: string; count: number }>;
+  agentOpts: AgentOption[];
   selectedAgents: string[];
   onToggleAgent: (value: string) => void;
   /** Omit `onToggleHost` to hide the host facet (no remote host registered). */
   hostOpts?: HostOption[];
   selectedHosts?: string[];
   onToggleHost?: (value: string) => void;
-  waitCounts: Record<TaskWaitKind, number>;
+  waitOpts: WaitOption[];
   selectedWaitKinds: TaskWaitKind[];
   onToggleWaitKind: (value: TaskWaitKind) => void;
   typeOpts: TitleOption[];
@@ -204,13 +227,13 @@ export function FilterMenuPanel({
       <CheckItem checked={unblocking} onChange={() => onUnblocking(!unblocking)}>
         Unblocks others
       </CheckItem>
-      <div className="task-pop-h">Waiting for</div>
-      {WAIT_KINDS.map((k) => (
+      {waitOpts.length > 0 && <div className="task-pop-h">Waiting for</div>}
+      {waitOpts.map((k) => (
         <CheckItem
           key={k.id}
           checked={selectedWaitKinds.includes(k.id)}
           onChange={() => onToggleWaitKind(k.id)}
-          count={waitCounts[k.id]}
+          count={k.count}
         >
           {k.label}
         </CheckItem>

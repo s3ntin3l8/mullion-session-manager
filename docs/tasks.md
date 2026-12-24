@@ -597,7 +597,12 @@ The strip is on every layout, phone included.
   same one the shell resolves for the right sidebar on every layout, and is absent
   until a panel has had focus; **quick views** — All, Needs me, Can start now,
   Running, Blocked, Not blocked, Awaiting merge — each with a count taken over every
-  other filter; a **search box** over title, issue number and PR number, always in
+  other filter. **Each filter lists only the values found in the tasks that match
+  every other filter** (`#4288`; `facetTasks` in `unified-board/taskFilters.ts`),
+  with the number of those tasks. A filter's own selection never narrows it, "Hide
+  Done & Failed" does not count, and a selected value stays listed, with 0 if need
+  be. Every project stays listed, its count following the other filters; a
+  **search box** over title, issue number and PR number, always in
   the row (on phone it is the first item of the filter sheet). Every word must
   match, in any order, case ignored: a word matches part of the title, or, as a
   number with or without `#`, the issue or PR number. Escape clears it. A
@@ -614,7 +619,7 @@ The strip is on every layout, phone included.
   approval and not parked by a usage limit. Those are the Ready cards that show a
   queue number, except in a project with auto-claim off: its tasks are listed
   (they can be started by hand) but have no number. **Waiting for** filters on the server's `waitKind`
-  (`services/task-wait-kind.ts`), with a count per kind: **Blocker** (a Ready or
+  (`services/task-wait-kind.ts`), listing the kinds that occur, each with a count: **Blocker** (a Ready or
   Claimed task with an open blocker), **Blocker check** (its blockers are not
   known yet), **Free slot** (Claimed and waiting for a global, host or project
   slot, or for the review limit), **Usage limit** (a provider quota or usage limit) and **Other** (any
@@ -629,7 +634,8 @@ The strip is on every layout, phone included.
   still moves the task, to the end of its queue order, and blocked cards are not
   stacked. Choices inside one group are OR, groups are AND. The **epic** filter
   was the "Phase" select (`#701`): the parent issue, shown as `#N title` with the
-  epic's own sub-issue progress (`closed/total`, read from the epic issue itself —
+  matching task count, and the epic's own sub-issue progress in the option's tooltip
+  and accessible description (`closed/total`, read from the epic issue itself —
   Task Master refreshes each distinct parent's state and `sub_issues_summary`
   about every 10 minutes; until the first fetch it shows done tasks / tasks),
   plus "No epic"; it is multi-select. A closed epic whose tasks are all done

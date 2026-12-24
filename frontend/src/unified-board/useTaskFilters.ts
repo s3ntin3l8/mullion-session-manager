@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Host, Task } from "../api/index.js";
-import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
-import { hasRemoteHosts, hostDisplayName } from "../lib/hostBadge.js";
+import { hasRemoteHosts } from "../lib/hostBadge.js";
 import {
   STORAGE_KEYS,
   readBool,
@@ -15,22 +14,19 @@ import {
 import { isAwaitingMerge } from "./awaitingMerge.js";
 import {
   NO_EPIC,
-  NO_HOST,
   agentOptions,
   areaKeyOf,
   epicOptions,
-  hostOptions,
+  facetTasks,
+  hostFilterLabel,
   isFacetsSetting,
   isQuickView,
   isWaitKind,
   noEpicCount,
   quickViewCounts,
-  scopeTasks,
-  matchesQuickView,
   titleOptions,
   typeKeyOf,
   unblockCounts,
-  waitKindCounts,
 } from "./taskFilters.js";
 import type { FacetsSetting, QuickView, TaskFilters } from "./taskFilters.js";
 import type { TaskWaitKind } from "../../../src/shared/types.js";
@@ -185,27 +181,22 @@ export function useTaskFilters(
     [followActive, followedId, selectedProjectIds, knownProjectIds],
   );
   const allEpicOpts = useMemo(() => epicOptions(tasks), [tasks]);
-  // Closed epics drop out of the list (#2919) unless one is selected, so a
-  // saved filter stays visible and removable.
-  const epicOpts = useMemo(
-    () => allEpicOpts.filter((o) => !o.closed || selectedEpicKeys.includes(o.key)),
-    [allEpicOpts, selectedEpicKeys],
-  );
-  const noEpic = useMemo(() => noEpicCount(tasks), [tasks]);
+  const allNoEpic = useMemo(() => noEpicCount(tasks), [tasks]);
   const activeEpicKeys = useMemo(
     () =>
       selectedEpicKeys.filter(
-        (k) => (k === NO_EPIC && noEpic > 0) || allEpicOpts.some((o) => o.key === k),
+        (k) => (k === NO_EPIC && allNoEpic > 0) || allEpicOpts.some((o) => o.key === k),
       ),
-    [selectedEpicKeys, allEpicOpts, noEpic],
+    [selectedEpicKeys, allEpicOpts, allNoEpic],
   );
-  const agentOpts = useMemo(() => agentOptions(tasks), [tasks]);
+  // The `all*` lists are every value on any task: what a saved selection is checked
+  // against. The options the menus show are narrowed by `facetTasks` below.
+  const allAgentOpts = useMemo(() => agentOptions(tasks), [tasks]);
   const activeAgents = useMemo(
-    () => selectedAgents.filter((a) => agentOpts.some((o) => o.value === a)),
-    [selectedAgents, agentOpts],
+    () => selectedAgents.filter((a) => allAgentOpts.some((o) => o.value === a)),
+    [selectedAgents, allAgentOpts],
   );
 
-  const hostOpts = useMemo(() => hostOptions(tasks, sessions, hosts), [tasks, sessions, hosts]);
   // Unlike the other facets, a saved host that no longer exists is NOT dropped: it
   // matches nothing and stays removable until the user resets filters. With no remote
   // host registered the facet is hidden, so the saved selection is ignored too.
@@ -216,26 +207,17 @@ export function useTaskFilters(
   );
 
   // A token's text: the host's name, or the bare id once the host is gone.
-  const hostLabel = useCallback(
-    (id: string) =>
-      id === NO_HOST
-        ? "Not placed yet"
-        : id === LOCAL_HOST_ID || hosts.some((h) => h.id === id)
-          ? hostDisplayName(id, hosts)
-          : `${id} (unknown)`,
-    [hosts],
-  );
+  const hostLabel = useCallback((id: string) => hostFilterLabel(id, hosts), [hosts]);
 
-  const waitCounts = useMemo(() => waitKindCounts(tasks), [tasks]);
-  const typeOpts = useMemo(() => titleOptions(tasks, typeKeyOf), [tasks]);
-  const areaOpts = useMemo(() => titleOptions(tasks, areaKeyOf), [tasks]);
+  const allTypeOpts = useMemo(() => titleOptions(tasks, typeKeyOf), [tasks]);
+  const allAreaOpts = useMemo(() => titleOptions(tasks, areaKeyOf), [tasks]);
   const activeTypes = useMemo(
-    () => selectedTypes.filter((v) => typeOpts.some((o) => o.value === v)),
-    [selectedTypes, typeOpts],
+    () => selectedTypes.filter((v) => allTypeOpts.some((o) => o.value === v)),
+    [selectedTypes, allTypeOpts],
   );
   const activeAreas = useMemo(
-    () => selectedAreas.filter((v) => areaOpts.some((o) => o.value === v)),
-    [selectedAreas, areaOpts],
+    () => selectedAreas.filter((v) => allAreaOpts.some((o) => o.value === v)),
+    [selectedAreas, allAreaOpts],
   );
   const unblocks = useMemo(() => unblockCounts(tasks), [tasks]);
 
@@ -268,24 +250,15 @@ export function useTaskFilters(
     ],
   );
 
-  const scoped = useMemo(
-    () => scopeTasks(tasks, filters, sessions, unblocks),
-    [tasks, filters, sessions, unblocks],
+  const {
+    scoped,
+    visible: visibleTasks,
+    ...facetOptions
+  } = useMemo(
+    () => facetTasks(tasks, filters, { sessions, hosts, unblocks, epics: allEpicOpts }),
+    [tasks, filters, sessions, hosts, unblocks, allEpicOpts],
   );
   const counts = useMemo(() => quickViewCounts(scoped), [scoped]);
-  const visibleTasks = useMemo(
-    () => (view === "all" ? scoped : scoped.filter((t) => matchesQuickView(t, view))),
-    [scoped, view],
-  );
-  // Per-project counts for the picker and the facets panel: every filter except the
-  // project one, so a project's number is what selecting it would add.
-  const projectCounts = useMemo(() => {
-    const counts = new Map<number, number>();
-    for (const t of scopeTasks(tasks, { ...filters, projectIds: [] }, sessions, unblocks)) {
-      counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
-    }
-    return counts;
-  }, [tasks, filters, sessions, unblocks]);
   // Done tasks Clear done would drop that still have an open PR (in the project filter),
   // surfaced in its confirmation.
   const awaitingMergeCount = useMemo(
@@ -439,7 +412,8 @@ export function useTaskFilters(
     visibleTasks,
     scoped,
     counts,
-    projectCounts,
+    /** Each filter's options and counts (and `projectCounts`): see `facetTasks`. */
+    ...facetOptions,
     awaitingMergeCount,
     /** The "follow the sidebar's project" option: its setting, and the project it would
      * follow (null when there is none, so the option has nothing to offer). */
@@ -448,16 +422,9 @@ export function useTaskFilters(
     followActive,
     followedProjectId: followedId,
     setFollowSidebar,
-    epicOpts,
-    noEpic,
-    agentOpts,
-    hostOpts,
     hostLabel,
     /** The host facet is only offered when a remote host is registered. */
     showHostFacet: remoteHosts,
-    waitCounts,
-    typeOpts,
-    areaOpts,
     /** `unblockCounts` over the whole list: the cards' "Unblocks N" and the sort. */
     unblocks,
     toggleWaitKind,
