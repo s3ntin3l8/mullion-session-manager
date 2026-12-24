@@ -593,9 +593,24 @@
   font-size: 0.65625rem;
   color: var(--y);
 }
+.task-card-dispatch-reason svg,
+.task-card-blocked-strip svg {
+  flex-shrink: 0;
+}
 .task-card-review-round {
   font-size: 0.65625rem;
   color: var(--muted);
+}
+/* #4365 — these rows carry paths, branch names and other long words that have
+   no break opportunity of their own. `anywhere`, not `break-word`: only it
+   also shrinks a flex item's min-content width, which the flex rows need. */
+.task-card-meta-context,
+.task-card-blocked-strip,
+.task-card-hint,
+.task-card-dispatch-reason,
+.task-card-review-round,
+.task-card-proposal {
+  overflow-wrap: anywhere;
 }
 /* Task 258971's investigation: a task whose round budget is spent needs a
    human, not a "things are progressing" muted tone — same red severity as

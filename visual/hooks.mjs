@@ -472,6 +472,26 @@ function patchGet(context, pathname, edit) {
   );
 }
 
+// The tasks-overlap-hold scene's two Ready cards (#4365): the seed's own tasks,
+// given a file-overlap hold in this scene's browser context only. The second
+// path is over 100 characters with no break opportunity.
+const OVERLAP_HOLD_PATHS = {
+  "Document the session cookie lifetime": "services/api/src/routes/transactions/tax.ts",
+  "perf(db): speed up orders query with an index":
+    "services/api/src/routes/transactions/reconciliation/internationalWithholdingTaxAdjustmentCalculator.ts",
+};
+
+async function stubOverlapHold(context) {
+  await patchGet(context, "/api/tasks", (tasks) =>
+    tasks.map((task) => {
+      const path = OVERLAP_HOLD_PATHS[task.title];
+      if (!path) return task;
+      const failureReason = `Held for file overlap: task #3884180 (issue #1418) is changing ${path}`;
+      return { ...task, failureReason };
+    }),
+  );
+}
+
 // The demo's remote host never connects and no project has a path on it, so
 // the handoff dialog would list it as unable to take the session. Here it is
 // online, has Codex, and aurora-web has a checkout there.
@@ -654,6 +674,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   const demoUrl = cfg.demo.url;
   if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
   if (scene.name === "tasks-connection-lost") await stubConnectionLostTasks(context, demoUrl);
+  if (scene.name === "tasks-overlap-hold") await stubOverlapHold(context);
   // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is
   // fixed on every page, so the other scenes are told there is nothing new.
   if (scene.name !== "html-pane") {
