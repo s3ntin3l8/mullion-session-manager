@@ -136,8 +136,8 @@ A Claude Code turn end is replayed the same way from the session's transcript
 state file, never guessed from the project directory: a reviewer session shares
 the worker's worktree. The replay needs an `end_turn` text with no later
 user or assistant record, its `turn_duration` record (all Stop hooks have
-finished), and no pending background agent or workflow, queued input or
-scheduled wakeup. Unfinished background shells are reported as outstanding, as
+finished), and no pending background agent or workflow, queued input (wherever
+in the transcript it was queued) or scheduled wakeup. Unfinished background shells are reported as outstanding, as
 the lost `Stop` would have.
 
 _Rejected:_ (1) the agent pushing the turn end — it needs a new agent-to-primary
@@ -150,9 +150,8 @@ reported as failed.
 _Residual window._ An agent that stays unreachable for the whole period up to
 the budget still fails the task at the budget, and so does a master that stays
 unverifiable. A Claude Code `Stop` is not replayed when the state file has no
-transcript path (written before #3946), when the session has a custom
-`CLAUDE_CONFIG_DIR` the reattach does not carry, or when the transcript does not
-meet every condition above (including a Stop hook still running at the reattach,
+transcript path (written before #3946), or when the transcript does not meet
+every condition above (including a Stop hook still running at the reattach,
 whose forwarder delivers it itself). Such a session reports when it next ends a
 turn.
 

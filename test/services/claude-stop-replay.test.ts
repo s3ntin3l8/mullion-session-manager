@@ -22,7 +22,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 // The master survived, except for ids from 9900 up.
 vi.mock("../../src/services/unix-socket.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  probeSocket: async (p: string) => (/99\d\d/.test(p) ? "dead" : "live"),
+  probeSocket: async (p: string) => (/\/99\d\d\.sock$/.test(p) ? "dead" : "live"),
 }));
 
 const CLAIMED = Date.parse("2026-12-01T10:00:00.000Z");
@@ -50,6 +50,11 @@ const notice = (id: string, status = true) =>
   `<task-notification><task-id>${id}</task-id>${status ? "<status>completed</status>" : ""}</task-notification>`;
 const duration = (extra = {}) => ({ type: "system", subtype: "turn_duration", ...extra });
 const prompt = { type: "user", message: { content: "one more thing" } };
+const queue = (operation: string) => ({ type: "queue-operation", operation });
+const delivered = {
+  type: "attachment",
+  attachment: { type: "queued_command", commandMode: "prompt", prompt: "please also fix X" },
+};
 
 describe("replayClaudeStopSince (issue #3946)", () => {
   let app: FastifyInstance;
@@ -103,6 +108,10 @@ describe("replayClaudeStopSince (issue #3946)", () => {
     );
     const session = app.pty.getOrCreate({ id, cwd, command: "claude", cols: 80, rows: 24 });
     await session.spawnOutcome();
+    // Without it a "leaves a session alone" case would pass for the wrong reason.
+    if (Number(id) < 9900 && !("agentTranscriptPath" in state)) {
+      expect(session.getTranscriptSource()).not.toBeNull();
+    }
     return { id, session, file };
   }
 
@@ -132,7 +141,13 @@ describe("replayClaudeStopSince (issue #3946)", () => {
     ["no turn_duration yet (a Stop hook still running)", [said(5)]],
     ["a later prompt", [said(5), duration(), prompt]],
     ["a later tool call", [said(5), duration(), calls("Bash")]],
-    ["queued input", [said(5), duration(), { type: "queue-operation", operation: "enqueue" }]],
+    ["input queued after the end", [said(5), duration(), queue("enqueue")]],
+    ["input queued before the end", [queue("enqueue"), said(5), duration()]],
+    ["queued input delivered after the end", [said(5), duration(), delivered]],
+    [
+      "a dequeue with its prompt not yet written",
+      [queue("enqueue"), said(5), duration(), queue("dequeue")],
+    ],
     ["a half-written line", [said(5), duration(), '{"type":"us']],
     ["only the thinking block written", [said(5, [{ type: "thinking" }]), duration()]],
     ["a turn that ended before the claim", [said(-5), duration()]],
@@ -160,6 +175,25 @@ describe("replayClaudeStopSince (issue #3946)", () => {
       duration(),
     ]);
     expect(finished(info)).toBe(true);
+  });
+
+  it.each(["dequeue", "remove", "popAll"])("replays once a %s emptied the queue", async (op) => {
+    const info = await replay([queue("enqueue"), queue(op), said(5), duration()]);
+    expect(finished(info)).toBe(true);
+  });
+
+  it("describes an outstanding shell from the call that started it", async () => {
+    const info = await replay([
+      calls("Bash", { command: "make watch" }),
+      {
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "toolu_Bash", content: "ok" }] },
+        toolUseResult: { backgroundTaskId: "b1" },
+      },
+      said(5),
+      duration(),
+    ]);
+    expect(info.outstandingBackgroundTasks.map((t) => t.description)).toEqual(["make watch"]);
   });
 
   it("reports unfinished shells and monitors as outstanding, and drops ended ones", async () => {

@@ -8,8 +8,8 @@
 //     `stop_reason: end_turn`, at or after `sinceMs`;
 //   - Claude wrote the turn's `turn_duration` record after it, so every Stop
 //     hook has finished (one that blocks the stop adds a user record instead);
-//   - no background agent or workflow is pending, nothing is queued, and no
-//     wakeup or cron is scheduled.
+//   - no background agent or workflow is pending, nothing is queued (before or
+//     after the end), and no wakeup or cron is scheduled.
 // Background shells and monitors with no completion notice are reported as
 // outstanding, as the real Stop's `background_tasks` would.
 import type { FastifyInstance } from "fastify";
@@ -37,7 +37,10 @@ function text(value: unknown): string | null {
 /** Folds transcript lines, in order, into "did the last turn cleanly end". */
 class TurnEndScan {
   private end: { at: number; message: string; confirmed: boolean } | null = null;
-  private readonly launched = new Map<string, string>();
+  private readonly launched = new Map<string, { type: string; description: string }>();
+  /** Tool call id → what it was asked to do, for the outstanding-task chip. */
+  private readonly described = new Map<string, string>();
+  private queued = 0;
   private crons = 0;
   private wakeupScheduled = false;
   private broken = false;
@@ -68,14 +71,30 @@ class TurnEndScan {
         if (line.subtype === "turn_duration") this.turnDuration(line);
         break;
       case "queue-operation":
-        if (line.operation === "enqueue") this.end = null;
+        this.queueOperation(line.operation);
         break;
       case "attachment": {
         const attachment = record(line.attachment);
-        if (attachment?.type === "queued_command") this.notification(attachment.prompt);
+        // Queued input delivered to the model: no `user` record is written for it.
+        if (attachment?.type === "queued_command") {
+          this.end = null;
+          this.notification(attachment.prompt);
+        }
         break;
       }
     }
+  }
+
+  /**
+   * Input is often queued before the running turn writes its end, so what is
+   * still pending is counted across the whole transcript. `dequeue` and
+   * `remove` also end a clean stop: the record they deliver may not be written yet.
+   */
+  private queueOperation(operation: unknown): void {
+    this.end = null;
+    if (operation === "enqueue") this.queued += 1;
+    else if (operation === "popAll") this.queued = 0;
+    else this.queued = Math.max(0, this.queued - 1);
   }
 
   private assistant(line: Json): void {
@@ -96,6 +115,9 @@ class TurnEndScan {
 
   private toolUse(block: Json): void {
     const input = record(block.input);
+    const id = text(block.id);
+    const description = text(input?.description) ?? text(input?.command);
+    if (id !== null && description !== null) this.described.set(id, description);
     if (block.name === "ScheduleWakeup") this.wakeupScheduled = input?.stop !== true;
     if (block.name === "CronCreate") this.crons += 1;
     if (block.name === "CronDelete") this.crons -= 1;
@@ -108,17 +130,28 @@ class TurnEndScan {
 
     const result = record(line.toolUseResult);
     if (result === null) return;
+    const description = this.describe(content);
+    const launch = (id: string, type: string) => this.launched.set(id, { type, description });
     const shell = text(result.backgroundTaskId);
-    if (shell !== null) this.launched.set(shell, "shell");
+    if (shell !== null) launch(shell, "shell");
     const taskId = text(result.taskId);
-    if (taskId !== null && "timeoutMs" in result) this.launched.set(taskId, "monitor");
+    if (taskId !== null && "timeoutMs" in result) launch(taskId, "monitor");
     if (result.status === "async_launched" || result.isAsync === true) {
       const id = text(result.agentId) ?? taskId;
-      if (id !== null) this.launched.set(id, taskId === null ? "subagent" : "workflow");
+      if (id !== null) launch(id, taskId === null ? "subagent" : "workflow");
     }
     // TaskStop / KillShell: stopped by hand, so no notice may follow.
     const stopped = text(result.task_id) ?? text(result.shell_id);
     if (stopped !== null) this.launched.delete(stopped);
+  }
+
+  /** The description of the tool call a result record answers. */
+  private describe(content: unknown): string {
+    for (const item of Array.isArray(content) ? content : []) {
+      const id = text(record(item)?.tool_use_id);
+      if (id !== null) return this.described.get(id) ?? "";
+    }
+    return "";
   }
 
   /** A notice with a `<status>` is a task's end; one without is a monitor event. */
@@ -142,15 +175,13 @@ class TurnEndScan {
 
   result(): ClaudeTurnEnd | null {
     if (this.broken || this.end === null || !this.end.confirmed) return null;
-    if (this.wakeupScheduled || this.crons > 0) return null;
+    if (this.queued > 0 || this.wakeupScheduled || this.crons > 0) return null;
     const open = [...this.launched];
-    if (open.some(([, type]) => type === "subagent" || type === "workflow")) return null;
+    if (open.some(([, { type }]) => type === "subagent" || type === "workflow")) return null;
     return {
       at: this.end.at,
       lastAssistantMessage: this.end.message,
-      backgroundTasks: open.map(
-        ([id, type]) => ({ id, type, status: "running" }) as BackgroundTask,
-      ),
+      backgroundTasks: open.map(([id, task]) => ({ id, status: "running", ...task })),
     };
   }
 }
