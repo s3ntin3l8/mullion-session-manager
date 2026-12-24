@@ -8,6 +8,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+import { gitEnv } from "../../src/services/git-env.js";
 
 vi.mock("../../src/services/task-dispatch.js", () => ({
   dispatchQueuedTasks: vi.fn(async () => {}),
@@ -219,8 +220,9 @@ describe("auto-claim file-overlap hold", () => {
 
   it("holds a file the in-flight branch changed, not one main gained", async () => {
     const cwd = tmpDir();
+    // Commit identity comes from test/setup.ts's GIT_AUTHOR_*/GIT_COMMITTER_* env.
     const git = (...args: string[]) =>
-      execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@e.com", ...args])
+      execFileSync("git", ["-C", cwd, ...args], { env: gitEnv() })
         .toString()
         .trim();
     const commit = (file: string) => {
