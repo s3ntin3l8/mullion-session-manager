@@ -1962,6 +1962,27 @@
       "settle": 500
     },
     {
+      "name": "settings-models",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Models\")"
+        },
+        {
+          "click": "[data-testid=\"models-rounds-claude\"] summary"
+        },
+        {
+          "hover": "[data-testid=\"models-rounds-claude\"] .settings-models-cell >> nth=-1"
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-task-master",
       "path": "/",
       "tags": ["check", "audit"],
