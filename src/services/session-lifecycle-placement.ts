@@ -114,7 +114,7 @@ export async function resolveWorktreeCwd(
       return {
         created: false,
         reason: "host-outcome-unknown",
-        detail: err instanceof Error ? err.message : String(err),
+        detail: slowHostDetail(err) ?? (err instanceof Error ? err.message : String(err)),
       };
     }
     return {

@@ -1,15 +1,17 @@
 import type { WebSocket as NodeWebSocket } from "ws";
 import type { AgentChannelStreamKind } from "../shared/agent-channel.js";
-import { browserTargetQuery, type BrowserTarget } from "./browser-manager.js";
+import {
+  BROWSER_LAUNCH_TIMEOUT_MS,
+  browserTargetQuery,
+  type BrowserTarget,
+} from "./browser-manager.js";
 import { browserActionTimeoutMs } from "../cli/browser-protocol.mjs";
 
-// A first action launches Chromium (Playwright's own 30 s launch limit).
-const BROWSER_LAUNCH_TIMEOUT_MS = 30_000;
 // close / forget / browser-target: closing a context and deleting its files.
 const BROWSER_STATE_TIMEOUT_MS = 30_000;
 
-/** The launch, then the action's own wait (30 s at least, which is also
- * Playwright's default for one step), then the reply's margin. */
+/** A first action's Chromium launch, then the action's own wait (30 s at least,
+ * which is also Playwright's default for one step), then the reply's margin. */
 const actionTimeoutMs = (body: unknown): number =>
   BROWSER_LAUNCH_TIMEOUT_MS +
   browserActionTimeoutMs(body as Parameters<typeof browserActionTimeoutMs>[0]) +

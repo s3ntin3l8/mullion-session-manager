@@ -27,6 +27,7 @@ import { HostRequestError } from "../services/remote-host-client.js";
 import {
   isHostBusyError,
   slowHostDetail,
+  slowHostSentenceIn,
   unknownOutcomeText,
 } from "../services/remote-host-errors.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
@@ -1139,8 +1140,12 @@ export async function sessionsRoute(app: FastifyInstance) {
         // exists") when the backend supplied one, instead of always
         // showing the same generic "check that the base ref exists"
         // regardless of cause.
+        // A slow host's detail is the bare sentence: say the create may have run.
+        const slow = slowHostSentenceIn(resolvedWorktree.detail);
         return reply.badGateway(
-          resolvedWorktree.detail ?? "Failed to create worktree for this session",
+          (slow && unknownOutcomeText("the worktree create", slow)) ??
+            resolvedWorktree.detail ??
+            "Failed to create worktree for this session",
         );
       }
       const worktreePath = resolvedWorktree.path;

@@ -324,7 +324,8 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ agent, name, enabled }),
         },
-        AGENT_QUICK_WRITE_TIMEOUT_MS,
+        // Two skill-tree scans around the write, 2 s per read and no overall limit.
+        AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
       );
     },
 
