@@ -354,6 +354,15 @@ export const TURBO_AGE_CHOICES_DAYS = [0, 1, 3, 7, 14, 30, 90] as const;
 export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider reset";
 
 // ---------------------------------------------------------------------------
+// task-file-overlap.ts — FILE_OVERLAP_HOLD_PREFIX (#4158)
+// ---------------------------------------------------------------------------
+//
+// Starts the failureReason of a `ready` task that auto-claim holds because an
+// in-flight task is changing a file its issue names. The card shows it, and the
+// board gives such a task no queue number. One string, both sides.
+export const FILE_OVERLAP_HOLD_PREFIX = "Held for file overlap: ";
+
+// ---------------------------------------------------------------------------
 // task-worker-slots.ts — WORKER_SLOT_WAIT_PREFIX (#4016, #4148)
 // ---------------------------------------------------------------------------
 //

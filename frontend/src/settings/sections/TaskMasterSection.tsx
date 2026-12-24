@@ -76,6 +76,20 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Avoid file overlap"
+        desc={
+          "Do not auto-claim a ready task whose issue names a file that a task in progress or in" +
+          " review names or has changed. You can still claim it manually." +
+          (resolved.enabled ? "" : " Nothing is held while Task Master is off.")
+        }
+      >
+        <Toggle
+          on={tm.avoidFileOverlap !== false}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { avoidFileOverlap: v } })}
+        />
+      </Row>
+      <Row
         label="Auto-adopt rebased remote head"
         desc={
           "When a task's PR branch was rebased or amended outside the worker, automatically" +

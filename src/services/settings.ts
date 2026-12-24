@@ -328,6 +328,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
+    avoidFileOverlap: true,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -761,6 +762,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
       collectNits: settings.taskMaster.collectNits !== false,
+      avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||

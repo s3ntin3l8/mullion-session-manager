@@ -16,6 +16,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
+import { createFileOverlapGate } from "./task-file-overlap.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
   syncClosedIssueToLocal,
@@ -1119,17 +1120,6 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
 
     const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
 
-    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
-    const occupied = countOccupiedSlots(app);
-    let remaining = maxConcurrent - occupied;
-    if (remaining <= 0) {
-      app.log.debug(
-        { occupied, maxConcurrent },
-        "[task-watcher] at capacity, skipping auto-claim sweep entirely",
-      );
-      return refreshedThisSweep;
-    }
-
     const ready = app.db
       .select({
         id: tasks.id,
@@ -1148,6 +1138,22 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       .from(tasks)
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
       .all();
+
+    // #4158 — checked for every ready task up front, so a card's hold reason
+    // stays current while the sweep is at capacity or paused.
+    const fileOverlap = await createFileOverlapGate(app, ready);
+    for (const row of ready) fileOverlap.check(row);
+
+    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
+    const occupied = countOccupiedSlots(app);
+    let remaining = maxConcurrent - occupied;
+    if (remaining <= 0) {
+      app.log.debug(
+        { occupied, maxConcurrent },
+        "[task-watcher] at capacity, skipping auto-claim sweep entirely",
+      );
+      return refreshedThisSweep;
+    }
 
     // #4239 — at the review limit nothing new is claimed; a park's resume
     // (`resumeQueued`) finishes existing work and still goes through.
@@ -1173,6 +1179,9 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // Before the dependency gate (no GitHub call for a skipped task), and it
       // uses up none of the sweep's global slots.
       if (!budgets.hasRoom(row.projectId)) continue;
+      // #4158 — a park's resume is work already under way, so it is not held.
+      // Asked again here: a task claimed earlier in this pass holds files too.
+      if (!resumesPark && fileOverlap.check(row)) continue;
 
       let gateRow: DependencyGateRow = row;
       let gate = dependencyGate(gateRow);
@@ -1232,6 +1241,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         const outcome = await enqueueTask(app, row.id, { auto: true });
         if (outcome.ok) {
           remaining--;
+          fileOverlap.claimed(row);
           budgets.take(row.projectId);
         } else {
           app.log.warn(

@@ -8,6 +8,27 @@ loops, the rate-limit grace window, GitHub sync, and the review agent. Read
 labeling, lifecycle overview, board actions, safety envelope); come here for
 the "why does it actually do that" detail behind each of those.
 
+## File-overlap hold (`#4158`)
+
+With `settings.taskMaster.avoidFileOverlap` on (the default), auto-claim skips
+a `ready` task whose issue names a file that an in-flight task (`claimed`,
+`in_progress` or `reviewing`, same project) is touching, and goes on to the next
+candidate (`task-file-overlap.ts`).
+
+- **Named files** are backticked tokens in the issue body that contain a `/` and
+  end in a file extension, fenced code skipped. A task naming none is never held.
+- **A task in flight touches** the files its issue names plus those its branch
+  changed (`git diff --name-only <base_sha>...HEAD`, cached per head). Once the
+  default branch contains `base_sha`, the diff starts from the default branch
+  instead, so a rebased branch does not hold everything merged since. A worktree
+  on a remote host is not read: only its named files count.
+- The skipped task stays `ready` with `Held for file overlap: …` in
+  `failureReason`, which the card shows. The next sweep after the holder is
+  finished clears it.
+- A manual claim ignores the hold, and so does the resume of a rate-limit park.
+
+Matching is per exact path: two tasks that only share a directory both run.
+
 ## Dependency-aware claiming (`#667`)
 
 Auto-claim (`autoClaimReadyTasks`, `task-watcher.ts`) respects GitHub's

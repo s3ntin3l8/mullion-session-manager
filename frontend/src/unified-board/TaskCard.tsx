@@ -34,6 +34,7 @@ import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
 import { reviewProviderLimitText } from "./reviewProviderLimit.js";
 import {
+  isFileOverlapHeld,
   isQuotaExhausted,
   quotaExhaustedText,
   rateLimitParkStripText,
@@ -676,6 +677,13 @@ export function TaskCard({
         >
           <ClockIcon size={11} />
           {quotaExhaustedText(task)}
+        </div>
+      )}
+      {/* #4158 — auto-claim holds it until the named task is finished. */}
+      {isFileOverlapHeld(task) && (
+        <div className="task-card-dispatch-reason" title={task.failureReason ?? undefined}>
+          <ClockIcon size={11} />
+          {task.failureReason}
         </div>
       )}
       {task.status === "claimed" && task.failureReason && (
