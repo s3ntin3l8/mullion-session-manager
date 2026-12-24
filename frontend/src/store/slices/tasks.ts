@@ -202,6 +202,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       // transient refresh failure must not surface as "claim failed" when
       // the queue write already succeeded.
       void Promise.all([get().refreshSessions(), get().refreshTasks()]).catch(() => {});
+      if (task.queueNotice) get().pushToast({ kind: "info", message: task.queueNotice });
       return task;
     },
 

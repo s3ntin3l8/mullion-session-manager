@@ -97,6 +97,17 @@ describe("queue position and Do next routes", () => {
     expect(order(app, "claimed")).toEqual([q1.id, ready.id, q2.id]);
   });
 
+  it("says why a claim did not land where it was dropped", async () => {
+    const { app, add } = await setup();
+    const urgent = await add({ status: "claimed", body: "Priority: high" });
+    const ready = await add();
+
+    const res = await POST(app, `/api/tasks/${ready.id}/claim`, { beforeTaskId: urgent.id });
+
+    expect(res.json().queueNotice).toBe("Priority: normal stays below high tasks");
+    expect(order(app, "claimed")).toEqual([urgent.id, ready.id]);
+  });
+
   it("writes nothing when the neighbour has left the column", async () => {
     const { app, add } = await setup();
     const gone = await add({ status: "claimed" });

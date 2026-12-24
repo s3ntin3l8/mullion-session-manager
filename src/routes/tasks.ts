@@ -1343,7 +1343,9 @@ export async function tasksRoute(app: FastifyInstance) {
       }
 
       reply.code(202);
-      return selectTaskRow(taskId);
+      const row = selectTaskRow(taskId);
+      const queueNotice = outcome.ok ? outcome.queueNotice : null;
+      return row && queueNotice ? { ...row, queueNotice } : row;
     },
   );
 

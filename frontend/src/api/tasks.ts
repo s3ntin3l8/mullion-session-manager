@@ -128,7 +128,8 @@ export const tasksApi = {
       prerequisiteTaskIds?: number[];
     },
   ) =>
-    request<Task>(`/api/tasks/${id}/claim`, {
+    // `queueNotice`: why it did not land at `beforeTaskId`.
+    request<Task & { queueNotice?: string }>(`/api/tasks/${id}/claim`, {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),

@@ -28,7 +28,8 @@ import { nextBoardOrder } from "./task-store.js";
 import { placeInColumn } from "./task-queue-place.js";
 
 export type EnqueueTaskOutcome =
-  | { ok: true; task: typeof tasks.$inferSelect }
+  // `queueNotice` says why the task did not land at `beforeTaskId`.
+  | { ok: true; task: typeof tasks.$inferSelect; queueNotice: string | null }
   | {
       ok: false;
       reason: "not-found" | "not-ready" | "archived" | "no-seed-channel" | "agent-quarantined";
@@ -175,6 +176,7 @@ export async function enqueueTask(
   });
   const predictedWorktreePath = deriveWorktreePath(project.cwd, branchName);
 
+  let queueNotice: string | null = null;
   const reserved = app.db.transaction((tx) => {
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
     if (current?.archivedAt && !unarchiveOnClaim)
@@ -226,7 +228,8 @@ export async function enqueueTask(
     // After the status write, which clears the flag. A target that has left
     // the queue leaves the task at the back.
     if (opts.beforeTaskId != null) {
-      placeInColumn(tx, taskId, "claimed", { beforeTaskId: opts.beforeTaskId });
+      const target = { beforeTaskId: opts.beforeTaskId };
+      queueNotice = placeInColumn(tx, taskId, "claimed", target)?.notice ?? null;
     }
     return { reserved: true as const };
   });
@@ -259,7 +262,7 @@ export async function enqueueTask(
   // exist until dispatch.
   void syncTaskTransition(app, { ...task, status: "claimed" }, project, "claimed");
 
-  return { ok: true, task: queuedRow };
+  return { ok: true, task: queuedRow, queueNotice };
 }
 
 export { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
