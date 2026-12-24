@@ -1,0 +1,57 @@
+// When each task action is offered. The single-task controls and the board's
+// batch actions both read these, so the two cannot differ.
+import type { AppSettings, Project, Task } from "./api/index.js";
+
+export const isFinished = (t: Task) =>
+  t.status === "done" || t.status === "failed" || t.status === "cancelled";
+
+export const canClaim = (t: Task, taskMasterEnabled: boolean) =>
+  taskMasterEnabled && t.status === "ready";
+
+export const canUnclaim = (t: Task) => t.status === "claimed";
+
+export const canMoveToBacklog = (t: Task) => t.status === "ready";
+
+export const canMoveToReady = (t: Task) => t.status === "backlog" && t.proposalState !== "proposed";
+
+export const canRetry = (t: Task, taskMasterEnabled: boolean) =>
+  taskMasterEnabled && (t.status === "failed" || t.status === "cancelled");
+
+export const canArchive = (t: Task) => isFinished(t) && t.archivedAt === null;
+
+/** Has a place in a queue that "Top" and "Bottom of queue" can change. */
+export const canReorderQueue = (t: Task) =>
+  t.status === "backlog" || t.status === "ready" || t.status === "claimed";
+
+/** The worker, reviewer and model choices are locked once a worker claimed. */
+export const isAgentConfigEditable = (t: Task) =>
+  t.status === "backlog" ||
+  (t.status === "ready" && t.agentCommand === null) ||
+  t.status === "failed" ||
+  t.status === "cancelled";
+
+/**
+ * A failed task with a branch is retried on the host it ran on (its branch lives
+ * there): services/task-config-edit.ts's hostChoiceApplies.
+ */
+export const canChooseHost = (t: Task) =>
+  isAgentConfigEditable(t) &&
+  ((t.status !== "failed" && t.status !== "cancelled") || t.branchName === null);
+
+/** The agents a task's next worker and review run with. */
+export function resolveTaskAgents(
+  task: Task,
+  project: Pick<Project, "defaultAgent" | "defaultReviewAgent"> | undefined,
+  settings: AppSettings | null | undefined,
+) {
+  const projectDefaultAgent =
+    project?.defaultAgent || settings?.taskMaster?.defaultAgent || "claude";
+  const projectDefaultReviewAgent =
+    project?.defaultReviewAgent || settings?.taskMaster?.defaultReviewAgent || "none";
+  return {
+    projectDefaultAgent,
+    projectDefaultReviewAgent,
+    workerAgent: task.agent || task.issueAgent || projectDefaultAgent,
+    reviewAgent: task.reviewAgent || task.issueReviewAgent || projectDefaultReviewAgent,
+  };
+}

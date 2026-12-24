@@ -7,6 +7,8 @@ import { ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { TaskStatusStrip } from "./TaskStatusStrip.js";
 import { initialOpenSections } from "./stackLayout.js";
+import { SelectColumn } from "./SelectColumn.js";
+import type { TaskSelection } from "./useTaskSelection.js";
 import type { StackSection } from "./stackLayout.js";
 
 const inSectionBody = (target: EventTarget) =>
@@ -26,6 +28,7 @@ export function StackedBoard({
   hideDone,
   renderBody,
   headerDrop,
+  selection,
 }: {
   sections: readonly StackSection[];
   /** The selected task: picking another one re-opens its section if folded. */
@@ -37,6 +40,8 @@ export function StackedBoard({
   renderBody: (section: StackSection) => ReactNode;
   /** The section whose header takes the dragged card, and what a drop does. */
   headerDrop?: { id: TaskStatus; onDrop: (draggedId: number) => void };
+  /** While selecting, each header gets its own "select all". */
+  selection?: TaskSelection;
 }) {
   const [open, setOpen] = useState(() => initialOpenSections(selectedStatus));
   // Selecting a task in a folded section (from the sidebar, a notification)
@@ -127,6 +132,9 @@ export function StackedBoard({
               headerDrop.onDrop(draggedId);
             }}
           >
+            {selection?.selecting && !folds(section.id) && section.tasks.length > 0 && (
+              <SelectColumn title={section.title} tasks={section.tasks} selection={selection} />
+            )}
             <button
               type="button"
               className="stacked-section-header"

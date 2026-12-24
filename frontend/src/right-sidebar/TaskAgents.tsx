@@ -12,6 +12,7 @@ import {
   withCurrentReviewAgent,
 } from "../settings/agentOptions.js";
 import { useDashboardStore } from "../store/index.js";
+import { canChooseHost, isAgentConfigEditable, resolveTaskAgents } from "../taskActionRules.js";
 import { TaskModelControls } from "../TaskModelControls.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { Dropdown } from "../ui/primitives.js";
@@ -27,15 +28,6 @@ const UNSET_AGENT = "";
 const EDITOR_ID = "sb-agent-editor";
 
 type Source = "task" | "issue" | "default";
-
-function isAgentConfigEditable(task: Task): boolean {
-  return (
-    task.status === "backlog" ||
-    (task.status === "ready" && task.agentCommand === null) ||
-    task.status === "failed" ||
-    task.status === "cancelled"
-  );
-}
 
 function sourceOf(task: string | null, issue: string | null): Source {
   return task ? "task" : issue ? "issue" : "default";
@@ -94,11 +86,7 @@ export function TaskAgents({ task }: { task: Task }) {
   const project = projects?.find((p) => p.id === task.projectId);
   const fleet = hosts ?? [];
   const multiHost = hasRemoteHosts(fleet);
-  // A failed task with a branch is retried on the host it ran on (its branch
-  // lives there), so a host choice and a fresh-claim preview would both be
-  // wrong for it — services/task-config-edit.ts's hostChoiceApplies.
-  const resumable = task.status === "failed" || task.status === "cancelled";
-  const hostChoosable = editable && (!resumable || task.branchName === null);
+  const hostChoosable = canChooseHost(task);
   // Before a claim, ask the backend where the worker would land RIGHT NOW: the
   // same placement the claim runs. Re-asked whenever an input to it changes.
   useAsyncData(
@@ -125,12 +113,8 @@ export function TaskAgents({ task }: { task: Task }) {
     detailsLabel: "this machine",
     title: "Runs on this machine",
   };
-  const projectDefaultAgent =
-    project?.defaultAgent || settings?.taskMaster?.defaultAgent || "claude";
-  const projectDefaultReviewAgent =
-    project?.defaultReviewAgent || settings?.taskMaster?.defaultReviewAgent || "none";
-  const workerAgent = task.agent || task.issueAgent || projectDefaultAgent;
-  const reviewAgent = task.reviewAgent || task.issueReviewAgent || projectDefaultReviewAgent;
+  const { projectDefaultAgent, projectDefaultReviewAgent, workerAgent, reviewAgent } =
+    resolveTaskAgents(task, project, settings);
   const hermes = reviewAgent === HERMES_REVIEW_OPTION.value;
   const reviewerAgent = reviewAgent === "none" || hermes ? null : reviewAgent;
 

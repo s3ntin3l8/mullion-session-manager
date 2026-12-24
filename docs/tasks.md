@@ -1170,6 +1170,49 @@ non-Abandon-path task) are not gated either way.
   `archivedAt IS NULL`) so a manual Unarchive of an already-merged task
   sticks instead of being silently re-archived on the next run.
 
+### Selecting several tasks
+
+**Select** in the board's filter row (on the phone too) turns on selection mode:
+each card shows a checkbox, a click anywhere on a card toggles it instead of
+opening it, and dragging is off. Ctrl/⌘-click on a card starts the mode with that
+card. Shift-click takes the range within one column, as shown. **Select all**
+takes every task the current filters show, cards in closed blocked stacks and
+folded sections included (not the columns "Hide done" folds); each column header
+has the same for its column. A task a filter change hides, or one that leaves the
+board, leaves the selection, so an action never touches a hidden task. The
+phone's lane strip is navigation, not a filter: a selection spans its lanes.
+**Escape** or **Done** ends the mode.
+
+While something is selected, a bar under the board shows the count and the
+actions: Claim, Back to Ready, Move to Backlog, Move to Ready, Top of queue,
+Bottom of queue, Set worker, Set reviewer, Set model, Set host, Retry and
+Archive. Each names how many selected tasks it applies to ("Claim 8 of 10") and
+is off at 0, by the same conditions as the single-task controls
+(`frontend/src/taskActionRules.ts`). Set model needs the tasks to share one
+worker agent; Set host needs more than one host. Archive, and any action on more
+than 20 tasks, asks first.
+
+Actions go through the single-task routes, so a batch gets the same answers one
+task would: Claim one at a time (prerequisites before what needs them, then board
+order), the rest at most four at once. **Stop** ends the run after the requests
+in flight, and so does leaving the board (a notice says how far it got). A batch
+that meets the server's rate limit waits and goes on. One failure stops nothing else; the bar then says "N done, M skipped,
+K failed" with the server's message for each, and the failed (and not yet run)
+tasks stay selected.
+
+A claim that includes blocked tasks reads
+`GET /api/tasks/prerequisites?taskIds=…` (at most 100 ids per request; the list
+is merged, each entry once, without the requested tasks) and shows the
+prerequisites dialog once. Ticked ones are queued first; a task whose ticked
+prerequisite could not be queued is not claimed.
+
+The two queue actions send `POST /api/tasks/move`
+(`{ taskIds, to: "top" | "bottom" }`, 1 to 500 ids): in one transaction the tasks
+move within their own status, keeping their relative order, and that status'
+`boardOrder` is rewritten. The queue is one over all projects, whatever the
+filters show. Only `ready`, `backlog` and `claimed` tasks move; others come back
+as skipped. Neither route is gated on Task Master.
+
 ### Merging two projects
 
 When a duplicate project is merged into its same-repo survivor (issue #2232, see

@@ -17,6 +17,14 @@ import { parseWorkflowChange } from "./workflowChange.js";
 import { ConfirmButton } from "./ui/ConfirmButton.js";
 import { ArchiveTaskAction } from "./ArchiveTaskAction.js";
 import { useTaskActions } from "./useTaskActions.js";
+import {
+  canClaim,
+  canMoveToBacklog,
+  canMoveToReady,
+  canRetry,
+  canUnclaim,
+  isFinished,
+} from "./taskActionRules.js";
 
 // What each review action does, said once for the buttons' tooltips and the
 // confirm step's hint — the three of them are easy to confuse.
@@ -193,10 +201,7 @@ export function TaskActions({
   // archived task to backlog) shows Unarchive too; Archive itself stays
   // finished-only.
   const archive =
-    task.status === "done" ||
-    task.status === "failed" ||
-    task.status === "cancelled" ||
-    task.archivedAt !== null
+    isFinished(task) || task.archivedAt !== null
       ? secondary((close) => (
           <ArchiveTaskAction taskId={task.id} archivedAt={task.archivedAt} onDone={close} />
         ))
@@ -227,7 +232,7 @@ export function TaskActions({
     );
   }
 
-  if (task.status === "backlog") {
+  if (canMoveToReady(task)) {
     return (
       <div className="task-detail-actions">
         <button
@@ -243,12 +248,12 @@ export function TaskActions({
     );
   }
 
-  if (task.status === "ready") {
+  if (canMoveToBacklog(task)) {
     return (
       <div className="task-detail-actions">
         <button
           className="notif-gate-btn notif-gate-approve"
-          disabled={submitting || !taskMasterEnabled}
+          disabled={submitting || !canClaim(task, taskMasterEnabled)}
           onClick={() => void actions.claim()}
         >
           Claim
@@ -281,7 +286,7 @@ export function TaskActions({
       <div className="task-detail-actions">
         <button
           className="notif-gate-btn notif-gate-approve"
-          disabled={submitting || !taskMasterEnabled}
+          disabled={submitting || !canRetry(task, taskMasterEnabled)}
           onClick={() => void actions.retry()}
         >
           Retry
@@ -305,7 +310,7 @@ export function TaskActions({
       Back to Ready
     </button>
   );
-  if (task.status === "claimed" && !task.retryHostId) {
+  if (canUnclaim(task) && !task.retryHostId) {
     return (
       <div className="task-detail-actions">
         {unclaim}

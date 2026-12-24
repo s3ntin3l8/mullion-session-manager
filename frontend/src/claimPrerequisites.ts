@@ -8,7 +8,10 @@ import { describeError } from "./lib/describeError.js";
 export interface ClaimPrompt {
   /** Distinguishes one question from the next. */
   seq: number;
-  task: Task;
+  /** The one task being claimed; null for a batch claim. */
+  task: Task | null;
+  /** How many tasks a batch claims; 0 for a single claim. */
+  batch: number;
   /** Null when the list could not be loaded (`loadError` says why). */
   list: TaskPrerequisiteList | null;
   loadError: string | null;
@@ -38,18 +41,28 @@ export async function askAboutPrerequisites(
   } catch (err) {
     loadError = describeError(err);
   }
-  const worthAsking = list?.prerequisites.some(
+  if (list && !worthAsking(list)) return [];
+  return askPrompt(store, { task, batch: 0, list, loadError });
+}
+
+/** Whether the list holds anything a human can act on or should hear about. */
+export function worthAsking(list: TaskPrerequisiteList): boolean {
+  return list.prerequisites.some(
     (p) => p.state === "queueable" || p.state === "backlog" || p.state === "unavailable",
   );
-  if (list && !worthAsking) return [];
+}
+
+/** Shows the question: the ticked ids (empty: none), or null when cancelled. */
+export function askPrompt(
+  store: PromptStore,
+  question: Pick<ClaimPrompt, "task" | "batch" | "list" | "loadError">,
+): Promise<number[] | null> {
   return new Promise((resolve) => {
     // A second claim replaces the first question, which counts as cancelled.
     store.get().claimPrompt?.decide(null);
     const prompt: ClaimPrompt = {
       seq: ++seq,
-      task,
-      list,
-      loadError,
+      ...question,
       decide: (ids) => {
         if (store.get().claimPrompt?.seq === prompt.seq) store.set({ claimPrompt: null });
         resolve(ids);

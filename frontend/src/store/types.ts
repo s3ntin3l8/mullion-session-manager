@@ -41,6 +41,7 @@ import type {
   Session,
   SettingsPatch,
   Task,
+  TaskPrerequisiteList,
   ClearDoneResult,
   UpdateCheckResult,
   Workspace,
@@ -489,6 +490,12 @@ export interface TasksSlice {
   ) => Promise<Task | null>;
   // #4218 — the question claimTask is waiting on (claimPrerequisites.ts).
   claimPrompt: ClaimPrompt | null;
+  // The same question once for a whole batch of `count` claims.
+  askBatchPrerequisites: (
+    count: number,
+    list: TaskPrerequisiteList | null,
+    loadError: string | null,
+  ) => Promise<number[] | null>;
   // claimed -> ready: takes a queued task out of the queue.
   unclaimTask: (id: number) => Promise<Task>;
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
