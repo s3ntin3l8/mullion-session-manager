@@ -21,6 +21,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 // needs it too.
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
+import { hasUnpushedRebase, pushRecordedRebase, readSpawnRecord } from "./task-rebase-tip.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
 import {
@@ -150,8 +151,10 @@ async function findRebaseBlocker(
  * still-computing read): the caller must then keep the in-flight marker so a
  * later tick judges again. Also refunds a finished attempt that landed a mergeable head
  * (main outran it), see MAX_REBASE_OUTRUNS: a push recorded as containing the base
- * tip is refunded even when the PR now conflicts or cannot be read; an unknown
- * fact keeps the mergeable read. Mutates `task` in memory like clearRebaseHoldIfWorkerFinished.
+ * tip is refunded even when the PR now conflicts; an unknown fact keeps the
+ * mergeable read. A finished attempt is not judged while the worktree may hold
+ * a rebase the PR lacks (hasUnpushedRebase), an unreadable PR head included, so
+ * that refund waits for a readable one. Mutates `task` in memory like clearRebaseHoldIfWorkerFinished.
  */
 export async function settleRapidRebaseExit(
   app: FastifyInstance,
@@ -218,6 +221,9 @@ export async function settleRapidRebaseExit(
   // dirty tick, so this never clears a marker the hold-back still depends on.
   if (rapid && opts.outrunOnly) return "settled";
   if (!rapid) {
+    // A finished rebase the PR does not carry yet keeps its record until it is
+    // pushed (task-rebase-push.ts), and is judged then.
+    if (await hasUnpushedRebase(app, task, project)) return "undetermined";
     // An attempt that pushed a head containing the then-current base tip did
     // its job: refund it (bounded by MAX_REBASE_OUTRUNS, once — this clears
     // the marker and the fact) even when the PR now conflicts or cannot be
@@ -262,8 +268,9 @@ export async function settleRapidRebaseExit(
   }
   const aborted = task.rebaseAbortedAttempts + 1;
   const exhausted = aborted >= MAX_RAPID_REBASE_ABORTS;
+  // `rebaseSpawnHeadSha` is kept: it is the record of a rebase this worker may
+  // have finished without pushing (#4260). With no start stamp it is not re-judged.
   const patch = {
-    rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
@@ -372,8 +379,8 @@ async function holdRateLimitedRebase(
   const refund = aborted < MAX_RAPID_REBASE_ABORTS && retryAt.getTime() - now <= maxHoldMs;
   // An expired reset has nothing to wait for: refund, and the next tick retries.
   const hold = refund && !expired;
+  // `rebaseSpawnHeadSha` is kept, as on a rapid exit (#4260).
   const patch: Partial<typeof tasks.$inferSelect> = {
-    rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
@@ -525,6 +532,10 @@ export async function attemptAutoRebase(
     }
   }
 
+  // A finished rebase that was never pushed is pushed rather than redone. If it
+  // cannot be, the next attempt starts from the branch, which keeps its commits.
+  if (await pushRecordedRebase(app, task, project)) return "waiting";
+
   // Second review, PR #783 — checked before the stale-attempt termination
   // below, not after: terminating a possibly-still-working session only to
   // then immediately give up and never retry into a fresh one would be a
@@ -582,6 +593,25 @@ export async function attemptAutoRebase(
     );
   }
   rebaseHeldSince.delete(task.id);
+
+  // task.branchName should always be set by this point (Retry resets a
+  // failed task with no branch to "ready" rather than resuming it, so a task
+  // never reaches "done" without one), but fall back the same way task-claim.ts's resume
+  // path does rather than crash on an unexpected null.
+  const branchName = task.branchName ?? deriveTaskBranchName(task);
+
+  // What a late push of this attempt's rebase is leased on and must contain
+  // (#4260). Read before anything is terminated: with no starting head there is
+  // no record to push from later, so the attempt is not started at all.
+  const spawned = await readSpawnRecord(app, task, project, workerHostId, branchName, baseRef);
+  if (spawned.headSha === null) {
+    recordMergeError(
+      app,
+      task.id,
+      "Conflicts with main — auto-rebase waiting: neither the pull request head nor the branch tip can be read",
+    );
+    return "waiting";
+  }
 
   // The task's current worker is about to be replaced: the spawn below
   // overwrites tasks.sessionId, so a still-live one would be orphaned (no task
@@ -643,12 +673,6 @@ export async function attemptAutoRebase(
       }
     }
   }
-
-  // task.branchName should always be set by this point (Retry resets a
-  // failed task with no branch to "ready" rather than resuming it, so a task
-  // never reaches "done" without one), but fall back the same way task-claim.ts's resume
-  // path does rather than crash on an unexpected null.
-  const branchName = task.branchName ?? deriveTaskBranchName(task);
 
   // Pre-removal cleanup: terminate an active review session before force-removing
   // the worktree it is running in. On a reviewing task's first auto-rebase,
@@ -722,7 +746,6 @@ export async function attemptAutoRebase(
     return "declined";
   }
 
-  const spawnHeadSha = await readPrHeadSha(app, task, project);
   const taskMasterConfig = resolveTaskMasterConfig(app);
   // #778 — resolved against the OWNING host's own sessionsDir; see
   // spawnReviewAgentNow's own comment above for the full rationale.
@@ -818,7 +841,8 @@ export async function attemptAutoRebase(
       seedDelivered,
       rebaseAttempts: task.rebaseAttempts + 1,
       rebaseStartedAt: new Date(now),
-      rebaseSpawnHeadSha: spawnHeadSha,
+      rebaseSpawnHeadSha: spawned.headSha,
+      rebaseSpawnBaseSha: spawned.baseSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
       ...CLEARED_BASE_CONFLICT_REPEATS,

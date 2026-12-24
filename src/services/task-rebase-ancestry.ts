@@ -116,8 +116,10 @@ async function headContainedBaseTipOnHost(
 
 /**
  * Record, on an unjudged rebase attempt, whether the branch just pushed
- * contained the default branch tip. No-op when no attempt is open
- * (`rebaseSpawnHeadSha` null): a review-fix push must not write the fact.
+ * contained the default branch tip. No-op without an attempt on record
+ * (`rebaseSpawnHeadSha` null). A record kept for an unpushed rebase (#4260) can
+ * take the fact from a later push; only an attempt with `rebaseStartedAt` set
+ * is judged, and the next spawn resets the fact.
  * Never throws; a failure records null.
  */
 export async function recordRebasePushAncestry(

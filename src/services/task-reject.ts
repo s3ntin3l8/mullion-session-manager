@@ -306,7 +306,6 @@ export async function reopenApprovedTaskForReject(
       mergeError: null,
       mergeOverrideHeadSha: null,
       rebaseStartedAt: null,
-      rebaseSpawnHeadSha: null,
       worktreePath: worktree.path,
       branchName: worktree.branch,
     })

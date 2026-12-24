@@ -122,7 +122,8 @@ describe("a worker that exits within seconds", () => {
     let row = getTask(app, task.id);
     expect(row.rebaseAttempts).toBe(0);
     expect(row.rebaseAbortedAttempts).toBe(1);
-    expect(row.rebaseSpawnHeadSha).toBeNull();
+    // Kept: the worker may have finished a rebase it never pushed (#4260).
+    expect(row.rebaseSpawnHeadSha).toBe("sha-head");
     expect(row.rapidExitRetryAfter!.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
     expect(create).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
