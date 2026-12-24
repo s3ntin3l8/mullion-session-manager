@@ -21,6 +21,7 @@ import {
   cleanupTaskWorktree,
 } from "./task-approve.js";
 import { syncTaskTransition } from "./task-github-sync.js";
+import { syncSupersededIssue } from "./task-superseded-close.js";
 import { recordTaskTransition } from "./task-state.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -248,9 +249,13 @@ export async function endReviewingTask(
     via: `pr-${end}`,
     context: { prNumber: task.prNumber },
   });
-  await syncTaskTransition(app, updated, project, terminal, {
-    prUrl: updated.prUrl ?? undefined,
-  });
+  // Superseded has no merge coming to close the issue, so it settles it here.
+  if (end === "superseded") await syncSupersededIssue(app, updated, project);
+  else {
+    await syncTaskTransition(app, updated, project, terminal, {
+      prUrl: updated.prUrl ?? undefined,
+    });
+  }
   if (end === "merged") cleanupMergedTaskBranch(app, updated, project);
   else cleanupTaskWorktree(app, updated, project);
   cleanupTaskSessions(app, updated);
