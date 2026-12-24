@@ -34,12 +34,12 @@
 }
 /* Narrower than the row needs with the label: New task becomes a "+" with
    the same name and title (TaskFilterBar.tsx). Measured in the demo, the
-   row with the label and the short slots button is about 1181px wide (controls
-   996 with their gaps + slots 58 + gap 8 + button 91 + padding 28), 1187px with a
-   Filter count; 1190px keeps the label for as long as that row fits. A longer project
-   name or wider counts still fit: the controls wrap and New task stays on the
-   first line. */
-@container task-filter-bar (max-width: 1189.98px) {
+   row with the label, the search box and the short slots button is about
+   1380px wide (controls with their gaps 1189 + gap 8 + slots 58 + gap 8 +
+   button 88 + padding 28), 1386px with a Filter count; 1390px keeps the label
+   for as long as that row fits. A longer project name or wider counts still
+   fit: the controls wrap and New task stays on the first line. */
+@container task-filter-bar (max-width: 1389.98px) {
   .task-filter-row > .tasks-panel-new-btn {
     padding: 4px 7px;
   }
@@ -48,13 +48,19 @@
   }
 }
 @media (pointer: coarse) {
-  @container task-filter-bar (max-width: 1189.98px) {
+  @container task-filter-bar (max-width: 1389.98px) {
     .task-filter-row > .tasks-panel-new-btn {
       min-width: 44px;
       min-height: 44px;
       justify-content: center;
     }
   }
+}
+/* Wide enough for its placeholder; it shrinks only when it has a line to itself.
+   The two classes beat .ui-input's min-width: 0. */
+.task-filter-controls .task-filter-search {
+  flex: 0 1 210px;
+  min-width: 180px;
 }
 .task-pop {
   position: relative;
@@ -259,8 +265,8 @@
 .task-slots {
   margin-left: auto;
 }
-/* The full button, with "paused", needs a row of about 1296px; below it, only the "5/9". */
-@container task-filter-bar (max-width: 1309.98px) {
+/* The full button, with "paused", needs a row of about 1493px; below it, only the "5/9". */
+@container task-filter-bar (max-width: 1499.98px) {
   .task-slots .task-slots-word,
   .task-slots .task-slots-paused,
   .task-slots .task-pop-btn > .task-slots-bar {

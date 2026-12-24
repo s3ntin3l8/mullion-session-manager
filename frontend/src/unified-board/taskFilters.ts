@@ -171,18 +171,35 @@ export function matchesQuickView(task: Task, view: QuickView): boolean {
   }
 }
 
-/** Title, issue number and PR number. A leading "#" and surrounding space are ignored,
- * so "#123" finds issue or PR 123 (and any title containing "#123"). */
+/** Every whitespace-separated word must match, in any order: the title contains it
+ * (case ignored), or it is a number, with or without a leading "#", equal to the task's
+ * issue or PR number. Empty text matches everything. */
 export function matchesText(task: Task, text: string): boolean {
-  const needle = text.trim().toLowerCase();
-  if (needle === "") return true;
-  if (task.title.toLowerCase().includes(needle)) return true;
-  const digits = needle.replace(/^#/, "");
-  if (/^\d+$/.test(digits)) {
-    const n = Number(digits);
-    return task.issueNumber === n || task.prNumber === n;
-  }
-  return false;
+  const title = task.title.toLowerCase();
+  return text
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => {
+      // An empty word (blank text, surrounding space) is contained in any title.
+      if (title.includes(word)) return true;
+      const digits = word.replace(/^#/, "");
+      if (!/^\d+$/.test(digits)) return false;
+      const n = Number(digits);
+      return task.issueNumber === n || task.prNumber === n;
+    });
+}
+
+/** Escape in a non-empty search box clears it and does nothing else; in an empty box the
+ * event is left alone, so a surrounding sheet or sidebar still closes on it. */
+export function clearSearchOnEscape(
+  e: { key: string; preventDefault: () => void; stopPropagation: () => void },
+  text: string,
+  clear: () => void,
+) {
+  if (e.key !== "Escape" || text === "") return;
+  e.preventDefault();
+  e.stopPropagation();
+  clear();
 }
 
 /**

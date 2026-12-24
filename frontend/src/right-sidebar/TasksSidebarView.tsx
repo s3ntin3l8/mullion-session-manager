@@ -6,6 +6,8 @@ import { useDashboardStore } from "../store/index.js";
 import { useCanPopOutTask } from "../hooks/useOpenTask.js";
 import { EmptyStateNote } from "../ui/EmptyState.js";
 import { ExternalLinkIcon, RefreshIcon } from "../ui/icons.js";
+import { SearchInput } from "../ui/primitives.js";
+import { clearSearchOnEscape, matchesText } from "../unified-board/taskFilters.js";
 import { IconButton, SidebarRow, StatusChip } from "../ui/sidebar/index.js";
 import { taskTone } from "../ui/sidebar/linkDecisions.js";
 import { taskRowLabel } from "../taskStatusModel.js";
@@ -57,6 +59,11 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
   const selectedTaskId = useDashboardStore((s) => s.selectedTaskId);
   const selectTask = useDashboardStore((s) => s.selectTask);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  // The sidebar's own search, separate from the board's; a project change clears it.
+  const [search, setSearch] = useState({ projectId, text: "" });
+  if (search.projectId !== projectId) setSearch({ projectId, text: "" });
+  const query = search.projectId === projectId ? search.text : "";
+  const setQuery = (text: string) => setSearch({ projectId, text });
   // Opening a task swaps the list for its detail inside this same component,
   // so the filter above survives the round trip; the scroll position does not
   // (the content changes height), so it is saved on the way in and restored on
@@ -95,18 +102,21 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
     // Needs-you first; otherwise the store's order (the board's order) holds.
     return out.sort((a, b) => Number(b.reason !== null) - Number(a.reason !== null));
   }, [allTasks, projectId]);
+  const searching = query.trim() !== "";
+  const matched = useMemo(() => rows.filter((r) => matchesText(r.task, query)), [rows, query]);
   const counts = useMemo(() => {
     const c: Partial<Record<TaskBucket, number>> = {};
-    for (const r of rows) c[r.bucket] = (c[r.bucket] ?? 0) + 1;
+    for (const r of matched) c[r.bucket] = (c[r.bucket] ?? 0) + 1;
     return c;
-  }, [rows]);
+  }, [matched]);
   const needsYou = rows.filter((r) => r.reason !== null).length;
   // A chip disappears once its bucket empties (Retry on the last failed task,
   // a project switch): drop back to All, and write that back so the old filter
-  // does not silently return if the bucket refills.
-  const active: StatusFilter = filter === "all" || counts[filter] ? filter : "all";
+  // does not silently return if the bucket refills. Not while searching: typing
+  // never changes the chosen status.
+  const active: StatusFilter = filter === "all" || searching || counts[filter] ? filter : "all";
   if (active !== filter) setFilter(active);
-  const shown = active === "all" ? rows : rows.filter((r) => r.bucket === active);
+  const shown = active === "all" ? matched : matched.filter((r) => r.bucket === active);
 
   const openIssue = (issueNumber: number) =>
     useDashboardStore.getState().openRightSidebarIssue(projectId, issueNumber);
@@ -143,11 +153,22 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
         <EmptyStateNote>No active tasks.</EmptyStateNote>
       ) : (
         <>
+          <div className="tasks-sidebar-search">
+            <SearchInput
+              small
+              className="ui-input-fill"
+              placeholder="Search title, issue # or PR #"
+              aria-label="Search tasks"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => clearSearchOnEscape(e, query, () => setQuery(""))}
+            />
+          </div>
           <div className="tasks-sidebar-chips" role="group" aria-label="Filter tasks by status">
             <StatusChip tone="neutral" selected={active === "all"} onClick={() => setFilter("all")}>
-              All {rows.length}
+              All {matched.length}
             </StatusChip>
-            {FILTERS.filter((f) => counts[f.key]).map((f) => (
+            {FILTERS.filter((f) => counts[f.key] || active === f.key).map((f) => (
               <StatusChip
                 key={f.key}
                 tone={
@@ -156,10 +177,13 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
                 selected={active === f.key}
                 onClick={() => setFilter(active === f.key ? "all" : f.key)}
               >
-                {counts[f.key]} {f.label}
+                {counts[f.key] ?? 0} {f.label}
               </StatusChip>
             ))}
           </div>
+          {searching && shown.length === 0 && (
+            <EmptyStateNote>No tasks match your search.</EmptyStateNote>
+          )}
           {shown.map(({ task, bucket, reason }) => {
             return (
               <SidebarRow

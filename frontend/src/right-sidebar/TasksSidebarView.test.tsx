@@ -349,3 +349,62 @@ describe("TasksSidebarView", () => {
     expect(dot("Going")).toContain("sb-dot--info");
   });
 });
+
+describe("TasksSidebarView search", () => {
+  const box = () => screen.getByRole("searchbox", { name: "Search tasks" });
+  const chip = (name: string) => screen.getByRole("button", { name });
+  const header = () => document.querySelector(".sb-strip");
+
+  it("narrows the list and the chip counts, but not the header count", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await user.type(box(), "work fresh");
+    expect(screen.getByText(/Fresh work/)).toBeTruthy();
+    expect(screen.queryByText(/Broken job/)).toBeNull();
+    expect(chip("All 1")).toBeTruthy();
+    expect(chip("1 ready")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "1 failed" })).toBeNull();
+    expect(header()).toHaveTextContent("1 needs you");
+  });
+
+  it("applies together with the chip, keeping a selected chip that drops to 0", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await user.click(chip("1 failed"));
+    await user.type(box(), "job");
+    expect(screen.getByText(/Broken job/)).toBeTruthy();
+    await user.clear(box());
+    await user.type(box(), "fresh");
+    expect(chip("0 failed")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText(/Fresh work/)).toBeNull();
+    expect(screen.getByText("No tasks match your search.")).toBeTruthy();
+    await user.clear(box());
+    expect(chip("1 failed")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Broken job/)).toBeTruthy();
+  });
+
+  it("says when nothing matches and keeps the box and chips; Escape clears", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await user.type(box(), "zzz");
+    expect(screen.getByText("No tasks match your search.")).toBeTruthy();
+    expect(chip("All 0")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getByText(/Fresh work/)).toBeTruthy();
+  });
+
+  it("keeps the text across a task's detail and clears it on a project change", async () => {
+    const user = userEvent.setup();
+    const view = renderView();
+    await user.type(box(), "fresh");
+    act(() => useDashboardStore.setState({ selectedTaskId: 1 }));
+    act(() => useDashboardStore.setState({ selectedTaskId: null }));
+    expect(box()).toHaveValue("fresh");
+
+    view.rerender(<TasksSidebarView projectId={9} actions={actions} />);
+    expect(box()).toHaveValue("");
+    view.rerender(<TasksSidebarView projectId={4} actions={actions} />);
+    expect(box()).toHaveValue("");
+  });
+});

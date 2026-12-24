@@ -952,7 +952,6 @@ describe("Filter menu", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    await openMenu(user, "Filter");
     const box = screen.getByRole("searchbox", { name: "Search tasks" });
 
     await user.type(box, "alp");
@@ -1291,5 +1290,61 @@ describe("follow the active project on phone (#2864)", () => {
     renderPhone();
     await user.click(screen.getByRole("button", { name: /^Filter/ }));
     expect(screen.queryByRole("checkbox", { name: /Follow the/ })).toBeNull();
+  });
+});
+
+describe("toolbar search box", () => {
+  const twoTasks = () => [
+    makeTask({ id: 1, status: "ready", title: "filter the board by startable" }),
+    makeTask({ id: 2, status: "ready", title: "something else" }),
+  ];
+  const box = () => screen.getByRole("searchbox", { name: "Search tasks" });
+
+  it("narrows the board without opening a menu, with no token and no Filter count", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    renderBoard();
+    await user.type(box(), "filter board");
+    expect(screen.getByText("filter the board by startable")).toBeInTheDocument();
+    expect(screen.queryByText("something else")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Active filters" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
+    await openMenu(user, "Filter");
+    expect(screen.getAllByRole("searchbox", { name: "Search tasks" })).toHaveLength(1);
+  });
+
+  it("clears on Escape, and lets Escape through only once empty", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    const outer = vi.fn();
+    window.addEventListener("keydown", outer);
+    renderBoard();
+    await user.type(box(), "filter");
+    outer.mockClear();
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getByText("something else")).toBeInTheDocument();
+    expect(outer).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(outer).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", outer);
+  });
+
+  it("is the first item of the phone filter sheet, and the badge counts the text", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} phone />);
+    expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const sheet = screen.getByRole("dialog", { name: "Task filters" });
+    expect(within(sheet).getAllByRole("searchbox", { name: "Search tasks" })).toHaveLength(1);
+    expect(sheet.querySelector(".tasks-phone-filter-body")?.firstElementChild).toBe(box());
+    await user.type(box(), "filter");
+    expect(screen.getByRole("button", { name: "Filter, 1 active" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getByRole("dialog", { name: "Task filters" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Task filters" })).toBeNull();
   });
 });
