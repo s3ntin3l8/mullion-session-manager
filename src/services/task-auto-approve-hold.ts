@@ -4,7 +4,7 @@
 // site has to. A new PR head changes neither, so the sweep clears that one
 // itself (`clearHoldOnNewHead`).
 
-import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects } from "../db/schema.js";
 import type { AutoApproveHoldReason } from "../shared/types.js";
@@ -13,18 +13,36 @@ import { resolveRepoRef } from "./host-git.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 import { hasIngestedCurrentReview } from "./task-review-handle.js";
 
-/** Records why the sweep did not approve. A no-op for a task that is not
- * approved, has left `reviewing`, or has a newer verdict than `task` shows.
- * Writes only on a change, so a held task's `updatedAt` stays put. */
-export function recordAutoApproveHold(
+/** The PR's head as the poller's cache has it, if known. Both functions below
+ * read it from here, not from a visit's live fetch: a cache that lags would
+ * otherwise read as a new head on every tick. */
+async function cachedHeadSha(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<string | null> {
+  if (task.prNumber === null) return null;
+  const repoRef = await resolveRepoRef(app, project);
+  if (!repoRef) return null;
+  const pr = getPRsStatus(repoRef.owner, repoRef.repo)?.prs.find((p) => p.number === task.prNumber);
+  return pr?.headSha || null;
+}
+
+/** Records why the sweep did not approve, with the head the reason belongs to.
+ * A no-op for a task that is not approved, has left `reviewing`, or has a newer
+ * verdict than `task` shows. Writes only on a change, so a held task's
+ * `updatedAt` stays put. */
+export async function recordAutoApproveHold(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
   reason: AutoApproveHoldReason,
-): void {
+): Promise<void> {
   if (!hasIngestedCurrentReview(task) || !isApprovingVerdict(task.lastReviewVerdict)) return;
+  const headSha = await cachedHeadSha(app, task, project);
   app.db
     .update(tasks)
-    .set({ autoApproveHold: reason, autoApproveHoldHeadSha: null })
+    .set({ autoApproveHold: reason, autoApproveHoldHeadSha: headSha })
     .where(
       and(
         eq(tasks.id, task.id),
@@ -32,7 +50,12 @@ export function recordAutoApproveHold(
         task.lastReviewVerdictAt
           ? eq(tasks.lastReviewVerdictAt, task.lastReviewVerdictAt)
           : isNull(tasks.lastReviewVerdictAt),
-        or(isNull(tasks.autoApproveHold), ne(tasks.autoApproveHold, reason)),
+        or(
+          isNull(tasks.autoApproveHold),
+          ne(tasks.autoApproveHold, reason),
+          // `IS NOT`, so a null stored head counts as different too.
+          headSha ? sql`${tasks.autoApproveHoldHeadSha} IS NOT ${headSha}` : undefined,
+        ),
       ),
     )
     .run();
@@ -41,21 +64,16 @@ export function recordAutoApproveHold(
 /**
  * Clears a hold whose PR has a new head. Reads only the PR poller's cache, so
  * it costs no GitHub request and can run every tick, ahead of the retry
- * backoff. The baseline is taken from that same cache, not from the head a
- * visit fetched live: a cache that lags would otherwise read as a new head on
- * every tick.
+ * backoff. A hold recorded while no head was cached takes the first one seen
+ * here as its baseline.
  */
 export async function clearHoldOnNewHead(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
 ): Promise<void> {
-  if (task.autoApproveHold === null || task.prNumber === null) return;
-  const repoRef = await resolveRepoRef(app, project);
-  if (!repoRef) return;
-  const headSha = getPRsStatus(repoRef.owner, repoRef.repo)?.prs.find(
-    (pr) => pr.number === task.prNumber,
-  )?.headSha;
+  if (task.autoApproveHold === null) return;
+  const headSha = await cachedHeadSha(app, task, project);
   if (!headSha || headSha === task.autoApproveHoldHeadSha) return;
   const moved = task.autoApproveHoldHeadSha !== null;
   app.db

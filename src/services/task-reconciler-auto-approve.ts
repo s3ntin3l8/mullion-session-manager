@@ -863,8 +863,8 @@ async function attemptAutoApprove(
   }
 
   // Every return below that does not approve records why, for the board.
-  const held = (reason: AutoApproveHoldReason): undefined => {
-    recordAutoApproveHold(app, task, reason);
+  const held = async (reason: AutoApproveHoldReason): Promise<undefined> => {
+    await recordAutoApproveHold(app, task, project, reason);
   };
 
   // #2103 — a PR that was merged or closed is the end of this task; without
@@ -950,7 +950,7 @@ async function attemptAutoApprove(
     // take the task back under the cap.
     await settleRapidRebaseExit(app, task, project);
     // Before the rebase: whatever it resets also clears this.
-    held("merge-conflict");
+    await held("merge-conflict");
     if (project.autoApprove && task.rebaseAttempts < MAX_REBASE_ATTEMPTS) {
       await attemptAutoRebase(app, task, project, current.baseRef, { alreadySettled: true });
       return;
@@ -975,7 +975,7 @@ async function attemptAutoApprove(
   // on a later tick, no error recorded — this is a common, transient window,
   // not a stuck task.
   if (current.mergeable !== true) {
-    held("mergeability-pending");
+    await held("mergeability-pending");
     return current.mergeable === null ? "pure-wait" : undefined;
   }
 
@@ -986,7 +986,7 @@ async function attemptAutoApprove(
     // A cancelled job fails its workflow run (#4290): the gate reads that as
     // failed, but nothing on the head is red.
     const refusal = redCi === "cancelled" ? "check-run-cancelled" : ci.reason;
-    held(ci.pending ? "ci-pending" : ciHoldReason(refusal));
+    await held(ci.pending ? "ci-pending" : ciHoldReason(refusal));
     return ci.pending ? "pure-wait" : undefined;
   }
 
@@ -1224,7 +1224,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
       // may still hold an older CHANGES_REQUESTED, so approving now would run
       // into it (retryPendingReviewPosts clears the marker once it lands).
       if (holdsForReviewPost(task)) {
-        recordAutoApproveHold(app, task, "review-post-pending");
+        await recordAutoApproveHold(app, task, project, "review-post-pending");
         return;
       }
 
@@ -1250,7 +1250,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
       // #759 — see the draft-PR sweep's own comment. Ahead of the backoff, so a
       // task still waiting out a retry delay says it is the limit holding it.
       if (await isProjectGitHubPaused(app, project)) {
-        recordAutoApproveHold(app, task, "github-rate-limited");
+        await recordAutoApproveHold(app, task, project, "github-rate-limited");
         return;
       }
       // The limit has lifted: try now, so the card does not name it until the

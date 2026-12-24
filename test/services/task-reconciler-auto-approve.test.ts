@@ -1033,7 +1033,10 @@ describe("auto-approve hold reason on the task", () => {
     expect((await expectHeld(app, taskId)).autoApproveHold).toBe("ci-pending");
   });
 
-  it("clears the hold when the PR gets a new head, ahead of the retry backoff", async () => {
+  it.each([
+    ["after a tick on the same head", 1],
+    ["before the next tick", 0],
+  ])("clears the hold on a new head pushed %s, ahead of the backoff", async (_, sameHead) => {
     // What the PR poller has cached for the candidate's PR.
     const pollerSees = (number: number, headSha: string) =>
       setRepoPRsStatus("o", "r", {
@@ -1047,8 +1050,10 @@ describe("auto-approve hold reason on the task", () => {
       await expectHeld(app, taskId);
 
       // No backoff reset from here on: the next visit is not due yet.
-      await reconcileTasks(app);
-      expect((await getTask(app, taskId)).autoApproveHold).toBe("check-runs-unreadable");
+      for (let i = 0; i < sameHead; i++) {
+        await reconcileTasks(app);
+        expect((await getTask(app, taskId)).autoApproveHold).toBe("check-runs-unreadable");
+      }
 
       pollerSees(prNumber, "sha-b");
       await reconcileTasks(app);
