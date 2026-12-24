@@ -234,7 +234,7 @@ export async function endReviewingTask(
             status: "done" as const,
             ...mergeRecordedSet(mergedAt ?? now, { archivedAt: mergedAt ?? now }),
           }
-        : { ...common, status: "done" as const };
+        : { ...common, status: "done" as const, endedSupersededAt: now };
 
   const [updated] = app.db
     .update(tasks)

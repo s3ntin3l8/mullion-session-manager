@@ -30,7 +30,7 @@ import {
   formatLocalOnlyCommit,
   parseHeadDivergence,
 } from "../headDivergence.js";
-import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
+import { SUPERSEDED_TEXT, awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
@@ -543,6 +543,20 @@ export function TaskCard({
             PR open — needs merge
           </span>
         )}
+        {task.endedSupersededAt &&
+          (task.prNumber !== null && task.prUrl ? (
+            <a
+              className="task-card-superseded"
+              href={task.prUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={openPrLink(task.prNumber)}
+            >
+              {SUPERSEDED_TEXT}
+            </a>
+          ) : (
+            <span className="task-card-superseded">{SUPERSEDED_TEXT}</span>
+          ))}
         {task.archivedAt !== null && (
           <span className="task-card-archived" title="Archived">
             Archived

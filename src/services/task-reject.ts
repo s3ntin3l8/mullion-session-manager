@@ -299,6 +299,7 @@ export async function reopenApprovedTaskForReject(
       status: "reviewing",
       reviewingAt: new Date(),
       completedAt: null,
+      endedSupersededAt: null,
       mergeRequestedAt: null,
       mergeError: null,
       mergeOverrideHeadSha: null,
