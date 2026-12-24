@@ -22,7 +22,9 @@ candidate (`task-file-overlap.ts`).
   default branch contains `base_sha`, the diff starts from the default branch
   instead, so a rebased branch does not hold everything merged since. A kept
   branch with no worktree is read from the project checkout. A worktree on a
-  remote host is not read: only its named files count.
+  remote host is read by its agent (`/internal/git-changed-files`); when the
+  host is unreachable, or its agent predates that route, only the named files
+  count.
 - When that diff cannot be read, the task holds every candidate that names a
   file (with its last diff still counted), and the failure is logged.
 - The skipped task stays `ready` with `Held for file overlap: …` in

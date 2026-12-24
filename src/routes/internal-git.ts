@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import path from "node:path";
 import { parseGitRemote } from "../services/git-remote.js";
+import { readBranchChanges } from "../services/git-branch-changes.js";
 import { readGitBranch } from "../services/git-branch.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "../services/git-status.js";
 import {
@@ -256,6 +257,38 @@ export function registerGitRoutes(app: FastifyInstance): void {
       ...(typeof branchOnOrigin === "boolean" ? { branchOnOrigin } : {}),
       ...(upstream !== null ? { upstreamWorkflowFiles: upstream } : {}),
     };
+  });
+
+  // The files a task branch changed (#4317), for the primary's file-overlap
+  // hold. `changes: null` is "could not read", not "nothing changed".
+  app.get<{
+    Querystring: {
+      cwd?: string;
+      base?: string;
+      worktree?: string;
+      branch?: string;
+      known?: string;
+    };
+  }>("/internal/git-changed-files", INTERNAL_RATE_LIMIT, async (request, reply) => {
+    const { cwd, base, worktree, branch, known } = request.query;
+    if (!cwd) return reply.badRequest("cwd query param is required");
+    if (!base || !isValidSha(base)) return reply.badRequest("base must be a commit SHA");
+    if (branch && !isPlainBranchName(branch)) return reply.badRequest("invalid branch");
+    const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+    if (resolvedCwd === null) return;
+    let worktreePath: string | null = null;
+    if (worktree) {
+      worktreePath = requireWithinRoots(app, reply, worktree, "worktree");
+      if (worktreePath === null) return;
+    }
+    const changes = await readBranchChanges({
+      cwd: resolvedCwd,
+      worktreePath,
+      branch,
+      baseSha: base,
+      knownKey: known,
+    });
+    return { changes };
   });
 
   // Workflow-approval carry-forward (#3717) for a worktree on this host:

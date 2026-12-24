@@ -11,6 +11,7 @@ import type {
 } from "./git-worktree-transfer.js";
 import type { GitBranchOpResult, RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { BranchChanges, BranchChangesQuery } from "./git-branch-changes.js";
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
@@ -82,6 +83,11 @@ const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
 // Issue #1896 — the repair does quarantine, fetch --prune, index rebuild and
 // a second fsck; several 30s calls' worth.
 const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
+// #4317 — git-branch-changes.ts's read runs in sequence: resolveCommitSha and
+// isAncestorOf (10 s each), getDefaultBaseRef's up to 3 lookups (10 s each
+// allowed for them) and the 15 s diff: 65 s, plus headroom. A shorter budget
+// reports a slow host as unreachable, which drops its branch files from the hold.
+const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
 // Issue #1672 — guarded checkout/create/rebase sit above the agent's worst case
 // so a proxy timeout never reports a healthy host as unreachable.
 const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;
@@ -484,6 +490,16 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         if (opts.fetch && opts.branch) url += `&branch=${encodeURIComponent(opts.branch)}`;
         return request(url, undefined, opts.fetch ? GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS : undefined);
       });
+    },
+
+    /** The files a task branch changed (#4317) — git-branch-changes.ts's read,
+     * on this agent's filesystem. An older agent 404s (throws). */
+    changedFiles(query: BranchChangesQuery): Promise<{ changes: BranchChanges | null }> {
+      let url = `/internal/git-changed-files${q(query.cwd)}&base=${encodeURIComponent(query.baseSha)}`;
+      if (query.worktreePath) url += `&worktree=${encodeURIComponent(query.worktreePath)}`;
+      if (query.branch) url += `&branch=${encodeURIComponent(query.branch)}`;
+      if (query.knownKey) url += `&known=${encodeURIComponent(query.knownKey)}`;
+      return request(url, undefined, GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS);
     },
 
     /** Workflow-approval carry-forward (#3717): whether the branch's

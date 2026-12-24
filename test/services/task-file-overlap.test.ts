@@ -7,6 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import Fastify from "fastify";
+import type * as HostGitModule from "../../src/services/host-git.js";
+import { connectTestChannel, seedHost } from "../helpers/hosts.js";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
@@ -18,7 +21,8 @@ vi.mock("../../src/plugins/task-watcher.js", async () => {
   const { default: fp } = await import("fastify-plugin");
   return { taskWatcherPlugin: fp(async () => {}) };
 });
-vi.mock("../../src/services/host-git.js", () => ({
+vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof HostGitModule>()),
   resolveRepoRef: vi.fn(async () => null),
   resolveRepoRefResult: vi.fn(async () => ({ ok: true, value: null })),
 }));
@@ -29,13 +33,14 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { tasks, projects, settings, sessions, hosts } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
 const { createFileOverlapGate, extractNamedPaths } =
   await import("../../src/services/task-file-overlap.js");
 const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
+const { readBranchChanges } = await import("../../src/services/git-branch-changes.js");
 const { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } =
   await import("../../src/shared/constants.js");
 const { eq } = await import("drizzle-orm");
@@ -372,5 +377,105 @@ describe("auto-claim file-overlap hold", () => {
       `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} has branch changes that could not be read`,
     );
     expect(gate.check({ ...candidate, body: "no files" })).toBe(false);
+  });
+
+  // #4317 — the holder's worker is on an agent; the primary asks it over the
+  // host channel. The fake agent answers with the real reader.
+  describe("a holder whose worker is on a remote host", () => {
+    async function withRemoteHolder(
+      answer: "current" | "older" | "offline",
+      run: (ctx: {
+        holder: number;
+        onlyBranch: number;
+        named: number;
+        asked: string[];
+      }) => Promise<void>,
+    ) {
+      const { cwd, baseSha } = repoWithKeptBranch();
+      const asked: string[] = [];
+      const agent = Fastify();
+      if (answer !== "older") {
+        agent.get<{ Querystring: Record<string, string> }>(
+          "/internal/git-changed-files",
+          async (req) => {
+            asked.push(req.url);
+            const { cwd: dir, base, branch, worktree, known } = req.query;
+            return {
+              changes: await readBranchChanges({
+                cwd: dir,
+                worktreePath: worktree,
+                branch,
+                baseSha: base,
+                knownKey: known,
+              }),
+            };
+          },
+        );
+      }
+      await agent.ready();
+      const host = await seedHost(app, { name: `overlap-${crypto.randomUUID()}`, token: "t" });
+      const disconnect = answer === "offline" ? null : connectTestChannel(app, agent, host.id);
+      try {
+        // The project is local; only the worker was placed on the host, and
+        // the checkout there is the repo above.
+        const projectId = insertProject();
+        app.db
+          .update(projects)
+          .set({ hostCwds: JSON.stringify({ [host.id]: cwd }) })
+          .where(eq(projects.id, projectId))
+          .run();
+        const holder = insertTask(projectId, {
+          status: "in_progress",
+          body: "`src/named.ts`",
+          branchName: "kept",
+          worktreePath: path.join(cwd, "gone"),
+          baseSha,
+        });
+        const [session] = app.db
+          .insert(sessions)
+          .values({ projectId, hostId: host.id, command: "true", cwd })
+          .returning({ id: sessions.id })
+          .all();
+        app.db.update(tasks).set({ sessionId: session.id }).where(eq(tasks.id, holder)).run();
+        const onlyBranch = insertTask(projectId, { boardOrder: 0, body: "`src/x.ts`" });
+        const named = insertTask(projectId, { body: "`src/named.ts`" });
+        await run({ holder, onlyBranch, named, asked });
+      } finally {
+        disconnect?.();
+        await agent.close();
+        app.db.delete(tasks).run();
+        app.db.delete(sessions).run();
+        app.db.delete(hosts).run();
+      }
+    }
+
+    /** Real timers: the channel and git both need them. */
+    async function sweep(ids: number[]) {
+      const candidates = ids.map(getTask);
+      const gate = await createFileOverlapGate(app, candidates);
+      return candidates.map((c) => gate.check(c));
+    }
+
+    it("holds a file only its branch changed, reading it once per head", async () => {
+      await withRemoteHolder("current", async ({ holder, onlyBranch, named, asked }) => {
+        expect(await sweep([onlyBranch, named])).toEqual([true, true]);
+        expect(getTask(onlyBranch).failureReason).toBe(
+          `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} is changing src/x.ts`,
+        );
+        // The second read names the head already held, and still holds.
+        expect(await sweep([onlyBranch])).toEqual([true]);
+        expect(asked).toHaveLength(2);
+        expect(asked[1]).toContain("&known=");
+      });
+    });
+
+    it.each(["older", "offline"] as const)(
+      "counts only the named paths when the host is %s",
+      async (answer) => {
+        await withRemoteHolder(answer, async ({ onlyBranch, named }) => {
+          expect(await sweep([onlyBranch, named])).toEqual([false, true]);
+        });
+      },
+    );
   });
 });
