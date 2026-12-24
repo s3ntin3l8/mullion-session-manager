@@ -263,6 +263,24 @@ describe("git-push", () => {
       expect(remoteTip()).toBe(merged);
     });
 
+    it("still sends a compared push when the local branch is behind", async () => {
+      mergeMainElsewhere();
+      const expectedRemoteSha = remoteTip();
+      const sourceSha = git(workdir, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD~1",
+        "-m",
+        "amended",
+      ]).trim();
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN, { expectedRemoteSha, sourceSha });
+
+      expect(result).toEqual({ ok: true });
+      expect(remoteTip()).toBe(sourceSha);
+    });
+
     it("still delivers a commit the worker dropped on purpose", async () => {
       commit(workdir, "two.txt");
       expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
