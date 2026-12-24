@@ -108,7 +108,7 @@ function readStaleErrorMs(app: FastifyInstance): number {
   return getStoredSettings(app.db).sessions.staleErrorSeconds * 1000;
 }
 
-// Issue #320 follow-up — busy latches (compactState/subagentCount) get their
+// Issue #320 follow-up — busy latches (compactState/subagentCount/toolInFlight) get their
 // own, longer-default TTL distinct from staleErrorMs (see AppSettings.sessions.
 // staleBusySeconds' own doc comment for why).
 function readStaleBusyMs(app: FastifyInstance): number {
@@ -1004,7 +1004,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
         }
         // Issue #320 — the general blocked/busy-state staleness sweep: blocked
         // latches (permission/plan/gate/promote/elicitation) use staleErrorMs,
-        // busy latches (compact/subagent) use their own, longer staleBusyMs —
+        // busy latches (compact/subagent/tool in flight) use their own, longer staleBusyMs —
         // see readStaleBusyMs's doc comment for why they need different TTLs.
         const staleBusyMs = readStaleBusyMs(app);
         const clearedBlocked = manager.sweepStaleStates(staleErrorMs, staleBusyMs);

@@ -297,11 +297,18 @@ export function buildClaudeHookSettings(
       SessionEnd: [
         hookEntry(execPath, forwarderPath, "SessionEnd", SESSION_END_HOOK_TIMEOUT_SECONDS),
       ],
-      // PreToolUse ExitPlanMode is purely observational (never blocks): the
+      // Both PreToolUse groups are observational and never block a call.
+      //
+      // ExitPlanMode: the
       // forwarder maps it to `plan_ready`, so it uses the fire-and-forget
       // socket path — Claude Code proceeds normally while Mullion observes
-      // the plan content. This is the only PreToolUse matcher registered —
-      // the blocking Bash gate that used to live here (issue #178) was
+      // the plan content. The second group (issue #4197) maps to
+      // `tool_start`, so a long silent tool call reads as working. Its
+      // matcher must stay a subset of the PostToolUse matchers above: every
+      // tool in it also ends through PostToolUse or PostToolUseFailure,
+      // which is what releases the latch.
+      //
+      // The blocking Bash gate that used to live here (issue #178) was
       // replaced by PermissionRequest-based approval above (issue #264):
       // PreToolUse/Bash fired on every Bash call, including allowlisted
       // ones, which is why it needed a default-off flag and PermissionRequest
@@ -309,6 +316,10 @@ export function buildClaudeHookSettings(
       PreToolUse: [
         {
           matcher: "ExitPlanMode",
+          ...hookEntry(execPath, forwarderPath, "PreToolUse"),
+        },
+        {
+          matcher: "Bash|WebFetch|WebSearch|mcp__.*",
           ...hookEntry(execPath, forwarderPath, "PreToolUse"),
         },
       ],
@@ -382,6 +393,7 @@ export const CLAUDE_CODE_EMITS = [
   "cwd_changed",
   "permission_request",
   "review_gate",
+  "tool_start",
   "tool_done",
   "stop_failure",
   "tool_failure",

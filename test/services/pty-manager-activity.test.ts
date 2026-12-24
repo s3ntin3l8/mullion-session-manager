@@ -23,7 +23,10 @@ vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
 vi.mock("node:child_process", async (importOriginal) => childProcessMock(await importOriginal()));
 vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
 
+const { deriveSessionStatus } = await import("../../src/services/session-status.js");
 const { PtyManager } = await import("../../src/services/pty-manager.js");
+
+type ClaudeSession = ReturnType<InstanceType<typeof PtyManager>["getOrCreate"]>;
 
 describe("PtyManager", () => {
   let sessionsDir: string;
@@ -492,6 +495,109 @@ describe("PtyManager", () => {
         vi.useRealTimers();
       }
       expect(session.toInfo().attention).toBe(true);
+    });
+
+    // Issue #4197 — a tool call that prints nothing for minutes is work, not a
+    // session waiting for input. Driven through the hook ingest and tick().
+    async function runSilentToolCall(end: (session: ClaudeSession) => void) {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const start = Date.now();
+      vi.setSystemTime(start);
+      fakePtyChildren[0].emitData("work output 1");
+      vi.setSystemTime(start + 1_200);
+      fakePtyChildren[0].emitData("work output 2");
+      session.emitHookEvent({ kind: "tool_start", tool: "Bash", summary: "make test" });
+      vi.setSystemTime(start + 71_200);
+      session.tick();
+      expect(session.toInfo().attention).toBe(false);
+      expect(deriveSessionStatus({ dbStatus: "active", info: session.toInfo() })).toMatchObject({
+        status: "working",
+        detail: "running Bash, 1m",
+      });
+      end(session);
+      session.tick();
+      return session.toInfo();
+    }
+
+    it.each([
+      ["tool_done", { kind: "tool_done", tool: "Bash" }],
+      ["a tool failure", { kind: "tool_failure", tool: "Bash", error: "boom" }],
+      ["progress", { kind: "progress", phase: "generating" }],
+      ["permission_resolved", { kind: "permission_resolved" }],
+    ] as const)(
+      "raises no silence while a tool is in flight, and does again after %s",
+      async (_name, message) => {
+        try {
+          const info = await runSilentToolCall((session) => session.emitHookEvent(message));
+          expect(info.toolInFlight).toBeNull();
+          expect(info.attentionKind).toBe("silence");
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it.each([
+      ["turn_start", { kind: "turn_start" }],
+      ["stop_failure", { kind: "stop_failure", error: "overloaded" }],
+      ["session_end", { kind: "session_end", reason: "other" }],
+    ] as const)("releases the tool latch on %s", async (_name, message) => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+      session.emitHookEvent(message);
+      expect(session.toInfo().toolInFlight).toBeNull();
+    });
+
+    it.each([
+      ["genuine user input", (s: ClaudeSession) => s.write("\x1b")],
+      ["a parent's interrupt", (s: ClaudeSession) => s.endAgentTurn()],
+      [
+        "the stale sweep",
+        (s: ClaudeSession) => s.clearStaleBlockedIfOlderThan(1_000, 60_000, Date.now()),
+      ],
+    ])("releases the tool latch on %s", async (_name, release) => {
+      try {
+        const info = await runSilentToolCall((session) => void release(session));
+        expect(info.toolInFlight).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("raises silence again after genuine user input interrupts the tool", async () => {
+      try {
+        const info = await runSilentToolCall((session) => void session.write("\x1b"));
+        expect(info.attentionKind).toBe("silence");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("sweeps a latch whose end was lost only once the tool's output has aged out", async () => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        vi.setSystemTime(start);
+        session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+        vi.setSystemTime(start + 30_000);
+        fakePtyChildren[0].emitData("build step 1\r\n");
+
+        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 89_000);
+        expect(session.toInfo().toolInFlight).not.toBeNull();
+        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 90_000);
+        expect(session.toInfo().toolInFlight).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("releases the tool latch when the process exits", async () => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+      fakePtyChildren[0].kill(); // runs the onExit listeners
+      expect(session.toInfo().toolInFlight).toBeNull();
     });
 
     it("markHooksProven latches monotonically -- once proven, later ticks keep using the slow watchdog even across further activity", async () => {

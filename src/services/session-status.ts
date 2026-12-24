@@ -26,6 +26,7 @@
 // frontend.
 
 import type { SessionInfo } from "./pty-manager.js";
+import type { ToolInFlight } from "./session-types.js";
 import { collapseAndTruncate } from "./terminal-text.js";
 // SessionStatus/SessionSeverity now physically live in src/shared/types.ts
 // (they're hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
@@ -146,6 +147,14 @@ function formatExitedDetail(endedReason: string | null, exitCode: number | null)
   return null;
 }
 
+// "running Bash, 8m". The name is cut first so a long MCP tool name can't
+// push the elapsed time past the detail cap.
+function formatToolInFlight(running: ToolInFlight, now: number): string {
+  const seconds = Math.max(0, Math.round((now - running.startedAt) / 1000));
+  const elapsed = seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)}m`;
+  return `running ${collapseAndTruncate(running.tool, 30)}, ${elapsed}`;
+}
+
 export interface DeriveSessionStatusInput {
   /** The DB row's own `status` column — records intent, not live process
    * state. See this module's header comment and CLAUDE.md. */
@@ -175,6 +184,8 @@ export interface DeriveSessionStatusInput {
    * the detail says the host was busy rather than unreachable or refusing.
    */
   hostBusy?: boolean;
+  /** The clock a running tool's elapsed time is measured against. */
+  now?: number;
   info: Pick<
     SessionInfo,
     | "activity"
@@ -194,6 +205,7 @@ export interface DeriveSessionStatusInput {
     | "errorDetail"
     | "endedReason"
     | "exitCode"
+    | "toolInFlight"
     | "compactState"
     | "subagentCount"
     | "lastTurnEndedAt"
@@ -233,6 +245,7 @@ export function defaultDeriveStatusInfo(
     errorDetail: info?.errorDetail ?? null,
     endedReason: info?.endedReason ?? null,
     exitCode: info?.exitCode ?? null,
+    toolInFlight: info?.toolInFlight ?? null,
     compactState: info?.compactState ?? "idle",
     subagentCount: info?.subagentCount ?? 0,
     lastTurnEndedAt: info?.lastTurnEndedAt ?? null,
@@ -260,6 +273,7 @@ export function deriveSessionStatus({
   hostRefusedStatus,
   hostBusy,
   info,
+  now = Date.now(),
 }: DeriveSessionStatusInput): DerivedSessionStatus {
   // --- Liveness axis wins outright: dbStatus is the DB row's own recorded
   // INTENT (has this been explicitly killed, or did the reconciler catch it
@@ -375,7 +389,9 @@ export function deriveSessionStatus({
   if (info.lastTurnEndedAt !== null && outstandingBackgroundTasks === 0) {
     return make("finished");
   }
-  if (info.attention) {
+  // Issue #4197 — a `silence` confirmed while a tool call is running is not
+  // the agent waiting on anyone. Every other byte signal still is.
+  if (info.attention && !(info.toolInFlight && info.attentionKind === "silence")) {
     // Byte-heuristic attention (bell/notification/titleIdle/altScreenExit/
     // silence) reaching here means none of the hook-confirmed states above
     // applied — either a genuinely hookless session, or (rarely) a stale
@@ -402,6 +418,9 @@ export function deriveSessionStatus({
   // stable subagent/background counts below. Left undone until something
   // actually needs it. `compacting`/`idle` have no comparable signal at
   // all.
+  if (info.toolInFlight) {
+    return make("working", formatToolInFlight(info.toolInFlight, now));
+  }
   if (info.compactState === "compacting") return make("compacting");
   if (info.subagentCount > 0) return make("subagent", `${info.subagentCount} running`);
   // Issue #428 — outranked by `subagent`: a Task-tool subagent already has

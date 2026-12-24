@@ -868,6 +868,52 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       socket.destroy();
     });
 
+    // Issue #4197 — the default `until` includes `waiting`, which a silent
+    // child used to reach in the middle of a long tool call.
+    it("keeps waiting on a child with a tool in flight past 60s of silence", async () => {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      const child = app.pty.get(String(childId))!;
+      const childPty = ptyMock.spawnedPtys.at(-1)!;
+      const socket = await sessionScopeSocket(app!, hookToken);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        vi.setSystemTime(start);
+        childPty.emitData("work output 1");
+        vi.setSystemTime(start + 1_200);
+        childPty.emitData("work output 2");
+        child.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+        vi.setSystemTime(start + 71_200);
+        child.tick();
+
+        const held = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 100 });
+        expect(held.result).toMatchObject({ timedOut: true, status: "working" });
+        // The default `until` also skips a hook-covered child's silence (#4201),
+        // so name `waiting` to show the tool latch is what holds this one back.
+        const named = await ask(socket, "sessions.wait", {
+          sessionId: childId,
+          until: ["waiting"],
+          timeoutMs: 100,
+        });
+        expect(named.result).toMatchObject({ timedOut: true, status: "working" });
+
+        child.emitHookEvent({ kind: "tool_done", tool: "Bash" });
+        child.tick();
+        const done = await ask(socket, "sessions.wait", {
+          sessionId: childId,
+          until: ["waiting"],
+          timeoutMs: 100,
+        });
+        expect(done.result).toMatchObject({ timedOut: false, status: "needs_input" });
+      } finally {
+        vi.useRealTimers();
+        socket.destroy();
+      }
+    });
+
     it("times out with timedOut:true when the status never matches", async () => {
       app = await buildApp();
       await app.ready();

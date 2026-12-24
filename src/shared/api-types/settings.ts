@@ -328,14 +328,14 @@ export interface AppSettings {
     // #320 extends this same TTL to the blocked latches (permissionState,
     // planState, gateState, promoteState, elicitationState) — swept by the
     // same timer via sweepStaleStates(). The busy latches (compactState,
-    // subagentCount) use staleBusySeconds below instead: a long compaction
-    // or a long-running subagent is legitimate, ongoing work, not evidence
+    // subagentCount, toolInFlight) use staleBusySeconds below instead: a long
+    // compaction, subagent or tool call is legitimate, ongoing work, not evidence
     // something silently failed, so it needs a longer backstop than an
     // unresolved error/permission prompt does.
     staleErrorSeconds: number;
-    // Same backstop as staleErrorSeconds, but for compactState/subagentCount
-    // (issue #320 follow-up) — kept separate and longer-default so a
-    // genuinely long compaction or subagent run isn't degraded out from
+    // Same backstop as staleErrorSeconds, but for compactState/subagentCount/
+    // toolInFlight (issue #320 follow-up) — kept separate and longer-default so a
+    // genuinely long compaction, subagent run or tool call isn't degraded out from
     // under a still-busy session just because it ran past the much shorter
     // error/permission TTL.
     staleBusySeconds: number;

@@ -46,6 +46,7 @@ import type {
   PromoteRequestHookMessage,
   PermissionRequestHookMessage,
   StopFailureHookMessage,
+  ToolStartHookMessage,
   ToolFailureHookMessage,
   SessionEndHookMessage,
   PlanReadyHookMessage,
@@ -62,6 +63,7 @@ import type {
   TurnStartHookMessage,
   BackgroundTask,
 } from "./hook-protocol.js";
+import type { ToolInFlight } from "./session-types.js";
 import { turnEndMeansWorkFinished } from "./hook-protocol.js";
 import type { AttentionSignalKind } from "./attention-detect.js";
 import type { NotificationEvent } from "../shared/types.js";
@@ -130,6 +132,8 @@ export interface SessionHookContext {
   elicitationState: "idle" | "pending";
   elicitationServer: string | null;
   elicitationAt: number | null;
+
+  toolInFlight: ToolInFlight | null;
 
   errorState: "idle" | "api_error" | "tool_failure";
   errorAt: number | null;
@@ -398,6 +402,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       if (progress.phase === "done" && !progress.terminatedByError && !idleAfterError) {
         extras.turnCompleted = true;
       }
+      // Issue #4197 — the agent loop moved on: no tool call is still running.
+      ctx.toolInFlight = null;
       ctx.emitEvent("status_change", extras);
       // "done" is the agent's own authoritative "my turn is over" signal
       // (Claude Code's Stop hook, opencode's session.idle, codex/agy's
@@ -731,6 +737,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     "stop_failure",
     (ctx, message) => {
       const sf = message as StopFailureHookMessage;
+      ctx.toolInFlight = null;
       ctx.errorState = "api_error";
       ctx.errorAt = ctx.now;
       // Rich statuses — the short, stable label (see errorType's doc
@@ -824,6 +831,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     "tool_failure",
     (ctx, message) => {
       const tf = message as ToolFailureHookMessage;
+      ctx.toolInFlight = null;
       ctx.errorState = "tool_failure";
       ctx.errorAt = ctx.now;
       // Rich statuses — prefer the adapter's own summary; fall back to
@@ -851,6 +859,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     "session_end",
     (ctx, message) => {
       const se = message as SessionEndHookMessage;
+      ctx.toolInFlight = null;
       ctx.endedReason = se.reason;
       ctx.exitCode = se.exitCode ?? null;
       ctx.emitEvent("session_end", { reason: se.reason, exitCode: se.exitCode ?? null });
@@ -975,6 +984,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // human just gave input" signal as a real keystroke, so clear it the
       // same way write() does.
       ctx.clearAttention();
+      ctx.toolInFlight = null;
       ctx.permissionState = "idle";
       ctx.permissionAt = null;
       ctx.pendingPermissionTool = null;
@@ -1180,10 +1190,14 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // fire with no preceding PermissionRequest at all, per its own
       // docs). Safe to clear unconditionally either way: if nothing was
       // pending, this is a no-op.
+      // A denied call never runs, and may report no other end.
+      ctx.toolInFlight = null;
       ctx.permissionState = "idle";
       ctx.permissionAt = null;
       ctx.pendingPermissionTool = null;
       ctx.clearIfConfirmedKind("permissionRequest");
+      // The clear above may emit no event, so flush the cleared latch here.
+      ctx.markStateDirty();
     },
   ],
   [
@@ -1192,6 +1206,16 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.planState = "idle";
       ctx.planAt = null;
       ctx.clearIfConfirmedKind("planReady");
+    },
+  ],
+  [
+    "tool_start",
+    (ctx, message) => {
+      const ts = message as ToolStartHookMessage;
+      // One latch: a parallel call replaces it, and the first end clears it.
+      ctx.toolInFlight = { tool: ts.tool, summary: ts.summary ?? null, startedAt: ctx.now };
+      // No event: one per tool call would crowd the timeline.
+      ctx.markStateDirty();
     },
   ],
   [
@@ -1212,6 +1236,10 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // would be premature, since the agent can genuinely still be
       // parked inside one of those while an unrelated tool_done arrives.
       const td = message as ToolDoneHookMessage;
+      if (ctx.toolInFlight !== null) {
+        ctx.toolInFlight = null;
+        ctx.markStateDirty();
+      }
       let changed = false;
       if (ctx.errorState !== "idle") {
         ctx.errorState = "idle";

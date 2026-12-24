@@ -185,6 +185,19 @@ export interface ToolDoneHookMessage {
   tool: string;
 }
 
+/** Issue #4197 — a tool call is about to run. Claude Code only, and only for
+ * tools whose end is also reported (`tool_done`/`tool_failure`), so the
+ * session's in-flight latch always has a release. Observational: nothing
+ * waits for a reply. */
+export interface ToolStartHookMessage {
+  kind: "tool_start";
+  tool: string;
+  /** Bash only: the command, truncated to TOOL_SUMMARY_MAX_CHARS. */
+  summary?: string;
+}
+
+export const TOOL_SUMMARY_MAX_CHARS = 80;
+
 export interface StopFailureHookMessage {
   kind: "stop_failure";
   error: string;
@@ -590,6 +603,7 @@ export type HookMessage =
   | SessionStartHookMessage
   | NotificationResolvedHookMessage
   | PermissionRequestHookMessage
+  | ToolStartHookMessage
   | ToolDoneHookMessage
   | StopFailureHookMessage
   | ToolFailureHookMessage
@@ -631,6 +645,7 @@ export type HookMessageKind =
   | "session_start"
   | "notification_resolved"
   | "permission_request"
+  | "tool_start"
   | "tool_done"
   | "stop_failure"
   | "tool_failure"
@@ -847,6 +862,17 @@ function validatePermissionRequest(payload: Record<string, unknown>): ParseHookM
     ok: true,
     message: { kind: "permission_request", tool: payload.tool, summary: payload.summary },
   };
+}
+
+function validateToolStart(payload: Record<string, unknown>): ParseHookMessageResult {
+  if (!isString(payload.tool)) {
+    return { ok: false, error: "tool_start requires a string 'tool' field" };
+  }
+  const result: ToolStartHookMessage = { kind: "tool_start", tool: payload.tool };
+  if (isString(payload.summary)) {
+    result.summary = payload.summary.slice(0, TOOL_SUMMARY_MAX_CHARS);
+  }
+  return { ok: true, message: result };
 }
 
 function validateToolDone(payload: Record<string, unknown>): ParseHookMessageResult {
@@ -1226,6 +1252,8 @@ export function parseHookMessage(line: string): ParseHookMessageResult {
       return { ok: true, message: { kind: "notification_resolved" } };
     case "permission_request":
       return validatePermissionRequest(payload);
+    case "tool_start":
+      return validateToolStart(payload);
     case "tool_done":
       return validateToolDone(payload);
     case "stop_failure":

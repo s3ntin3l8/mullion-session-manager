@@ -821,6 +821,7 @@ export class Session extends SessionRuntime {
       errorDetail: this.error.errorDetail,
       lastAssistantMessage: this.lastAssistantMessage,
       currentTodo: this.currentTodo,
+      toolInFlight: this.toolInFlight,
       compactState: this.compactState,
       compactAt: this.compactAt,
       subagentCount: this.subagentCount,
@@ -1359,7 +1360,7 @@ export class PtyManager {
    * Issue #320 — sweeps every tracked session's blocked/busy latches and
    * degrades any that have been non-idle for longer than their TTL
    * (blockedMaxAgeMs for permission/plan/gate/promote/elicitation,
-   * busyMaxAgeMs for compact/subagent — see clearStaleBlockedIfOlderThan's
+   * busyMaxAgeMs for compact/subagent/tool in flight — see clearStaleBlockedIfOlderThan's
    * doc comment for why they're separate) without intervening PTY activity.
    * Mirrors sweepStaleErrors()'s local-only-by-construction posture. Returns
    * the ids of any sessions that changed, purely so the caller can log real

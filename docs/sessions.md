@@ -417,6 +417,30 @@ rate_limited is shown while the error latch is live; check `rateLimitResetAt` wi
 `list_child_sessions`. When `staleErrorSeconds` (30 min) clears the latch before the
 reset, the status falls back to `finished` or `idle`.
 
+## A long tool call reads as working
+
+A Claude Code session reports each `Bash`, `WebFetch`, `WebSearch` and MCP
+call as it starts (`tool_start`). While one is in flight, silence is not taken
+as "waiting for input": no `silence` attention is raised, and the status is
+`working` with a detail such as `running Bash, 8m`.
+
+Status precedence around it, highest first:
+
+1. `exited` and `suspended`.
+2. The hook-confirmed states: every `awaiting_*`, then `api_error` or `rate_limited`,
+   `tool_failure` (once activity has stopped) and `finished`.
+3. `needs_input` from any attention signal. A `silence` confirmed before or
+   during a tool call is the one exception: it is skipped.
+4. `working`, while a tool call is in flight.
+5. `compacting`, `subagent`, `background`, `working` from output, `idle`.
+
+The call stops counting as in flight when it ends or fails, on any progress
+or turn-end report, a new turn, a permission denial, the session exiting, your
+own keystrokes, a parent's interrupt, or the stale-status sweep. There is one
+slot: with parallel calls, the first one to end releases it, and the usual
+60-second silence watchdog applies again. Other agent CLIs do not report a
+tool start.
+
 ## Surviving a restart, and a reboot
 
 A session is a `dtach` master inside a transient `systemd --user` scope, so it

@@ -36,6 +36,7 @@ const BASE: DeriveSessionStatusInput["info"] = {
   errorDetail: null,
   endedReason: null,
   exitCode: null,
+  toolInFlight: null,
   compactState: "idle",
   subagentCount: 0,
   lastTurnEndedAt: null,
@@ -50,6 +51,37 @@ function derive(
 }
 
 describe("deriveSessionStatus", () => {
+  describe("a tool call in flight (#4197)", () => {
+    const running = { tool: "Bash", summary: "make test", startedAt: 1_000 };
+    const at = (seconds: number, overrides: Partial<DeriveSessionStatusInput["info"]> = {}) =>
+      deriveSessionStatus({
+        dbStatus: "active",
+        now: 1_000 + seconds * 1000,
+        info: { ...BASE, toolInFlight: running, ...overrides },
+      });
+    const silence = { attention: true, attentionKind: "silence" as const };
+
+    it("outranks a confirmed silence, with the elapsed time as detail", () => {
+      expect(at(493, silence)).toMatchObject({ status: "working", detail: "running Bash, 8m" });
+      expect(at(42)).toMatchObject({ status: "working", detail: "running Bash, 42s" });
+    });
+
+    it("keeps the elapsed time when the tool name is long", () => {
+      const tool = "mcp__some_very_long_server_name__and_an_even_longer_tool_name";
+      const result = at(120, { toolInFlight: { ...running, tool } });
+      expect(result.detail).toMatch(/, 2m$/);
+    });
+
+    it("loses to the hook-confirmed states and to other attention signals", () => {
+      expect(at(60, { permissionState: "pending" }).status).toBe("awaiting_permission");
+      expect(at(60, { errorState: "api_error" }).status).toBe("api_error");
+      expect(at(60, { errorState: "tool_failure" }).status).toBe("tool_failure");
+      expect(at(60, { attention: true, attentionKind: "hookNotification" }).status).toBe(
+        "needs_input",
+      );
+    });
+  });
+
   it("returns idle/dormant for a freshly-created, fully-quiet session", () => {
     expect(derive()).toEqual({
       status: "idle",

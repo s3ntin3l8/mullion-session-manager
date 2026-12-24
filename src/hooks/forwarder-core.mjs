@@ -784,14 +784,12 @@ function mapClaudeCodeEventCore(kind, payload) {
     case "PostToolUse":
       return mapClaudeCodePostToolUse(payload);
     case "PreToolUse":
-      // The only PreToolUse hook Claude Code still registers is the
-      // observational ExitPlanMode matcher — the blocking Bash gate this
-      // case used to also handle was replaced by the PermissionRequest-based
-      // approval below (issue #264 rescope: PreToolUse/Bash fired on EVERY
+      // ExitPlanMode only; Claude Code's observational tool-start matcher is
+      // handled by mapClaudeCodeEvent (mapClaudeCodeToolStart), which mcode
+      // does not share. The blocking Bash gate this case used to also handle
+      // was replaced by the PermissionRequest-based approval below (issue #264 rescope: PreToolUse/Bash fired on EVERY
       // Bash call, including already-allowlisted ones, which is why it
-      // defaulted off and was never usable as shipped). A PreToolUse firing
-      // for anything else would mean a hand-edited settings file or a future
-      // Claude Code change; drop it rather than guess.
+      // defaulted off and was never usable as shipped).
       return payload?.tool_name === "ExitPlanMode" ? mapClaudeCodeExitPlanMode(payload) : null;
     case "SessionStart":
       return mapClaudeCodeSessionStart(payload);
@@ -907,6 +905,32 @@ function applyAgentEnvelope(payload, mapped) {
     : withAgentEnvelope(payload, mapped);
 }
 
+// Issue #4197 — the observational PreToolUse that marks a tool call as in
+// flight. Claude Code only, so it sits here rather than in
+// mapClaudeCodeEventCore, which mcode shares: mcode has no
+// PostToolUseFailure, so a start from it could never be released. The tool
+// list repeats the adapter's PreToolUse matcher for the same reason (a
+// hand-widened matcher must not start something that never ends).
+const TOOL_START_TOOLS_RE = /^(?:Bash|WebFetch|WebSearch|mcp__.*)$/;
+const TOOL_SUMMARY_MAX_CHARS = 80;
+
+export function mapClaudeCodeToolStart(payload) {
+  const tool = payload?.tool_name;
+  if (typeof tool !== "string" || !TOOL_START_TOOLS_RE.test(tool)) return null;
+  const result = { kind: "tool_start", tool };
+  const command = tool === "Bash" ? payload?.tool_input?.command : undefined;
+  if (typeof command === "string") {
+    const summary = command.replace(/\s+/g, " ").trim();
+    if (summary.length > 0) {
+      result.summary =
+        summary.length > TOOL_SUMMARY_MAX_CHARS
+          ? `${summary.slice(0, TOOL_SUMMARY_MAX_CHARS - 1)}…`
+          : summary;
+    }
+  }
+  return result;
+}
+
 // Issue: worktree/branch detection — Claude Code's base hook-input schema
 // includes a `cwd` field on every event, not just CwdChanged's own
 // old_cwd/new_cwd pair (confirmed against the CLI's own hookEventName-
@@ -929,7 +953,11 @@ function applyAgentEnvelope(payload, mapped) {
 // after it would silently overwrite the correct worktree path this same
 // event just reported.
 export function mapClaudeCodeEvent(kind, payload) {
-  const mapped = applyAgentEnvelope(payload, mapClaudeCodeEventCore(kind, payload));
+  const core = mapClaudeCodeEventCore(kind, payload);
+  const mapped = applyAgentEnvelope(
+    payload,
+    kind === "PreToolUse" && core === null ? mapClaudeCodeToolStart(payload) : core,
+  );
   if (kind === "CwdChanged") return mapped;
 
   const cwd = payload?.cwd;
