@@ -19,6 +19,7 @@ import type { BranchHeadComparison } from "./git-diff.js";
 import type { BranchChanges, BranchChangesQuery } from "./git-branch-changes.js";
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
+import type { CommitContainment } from "./git-containment.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { GitDiffStats } from "./git-diff.js";
@@ -731,6 +732,16 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
       return request(
         `/internal/git-base-ref${q(cwd)}${head}`,
+        undefined,
+        GIT_BASE_REF_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Mirrors /internal/git-contained; it fetches origin first. An agent that
+     * predates it answers 404. */
+    commitContainment(cwd: string, sha: string): Promise<CommitContainment> {
+      return request(
+        `/internal/git-contained${q(cwd)}&sha=${encodeURIComponent(sha)}`,
         undefined,
         GIT_BASE_REF_REQUEST_TIMEOUT_MS,
       );

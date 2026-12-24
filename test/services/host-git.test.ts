@@ -61,6 +61,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
 const {
   resolveHostGitStatus,
   resolveHostBaseRef,
+  resolveHostCommitContainment,
   resolveHostWorktreeTipState,
   pushHostBranch,
   resolveHostFileDiff,
@@ -227,6 +228,22 @@ describe("host-git.ts", () => {
       expect(worktreeTipState).toHaveBeenCalledWith("/wt", "b");
       worktreeTipState.mockRejectedValue(new HostRequestError("remote-host-1", 404, ""));
       const old = await resolveHostWorktreeTipState(fakeApp, "remote-host-1", "/wt", "b");
+      expect(old).toMatchObject({ ok: false, reason: "unsupported" });
+    });
+  });
+
+  describe("resolveHostCommitContainment (#4338)", () => {
+    it("remote: proxies to the git-contained route; a 404 is 'unsupported'", async () => {
+      const value = { contained: true, branch: "main" };
+      const commitContainment = vi.fn().mockResolvedValue(value);
+      mockGetRemoteHostClient.mockReturnValue({ git: { commitContainment } });
+      expect(await resolveHostCommitContainment(fakeApp, "remote-host-1", "/wt", "abc")).toEqual({
+        ok: true,
+        value,
+      });
+      expect(commitContainment).toHaveBeenCalledWith("/wt", "abc");
+      commitContainment.mockRejectedValue(new HostRequestError("remote-host-1", 404, ""));
+      const old = await resolveHostCommitContainment(fakeApp, "remote-host-1", "/wt", "abc");
       expect(old).toMatchObject({ ok: false, reason: "unsupported" });
     });
   });

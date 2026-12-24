@@ -62,6 +62,7 @@ const NOT_A_TASKS_WRITE = [
   "services/github-request.ts#getPullRequestByNumber",
   "services/github-write.ts#getMergedClosingPullRequest",
   "services/github-write.ts#listClosedPullRequests",
+  "services/github-write.ts#listPullRequestsForCommit",
   "services/task-review-gate.ts#fetchCurrentCiStatus",
   "services/task-reconciler-merge.ts#finishTaskForMergedPr",
   "services/task-reconciler-pr-state.ts#fetchPrLifecycle",

@@ -1126,6 +1126,14 @@ non-Abandon-path task) are not gated either way.
   Approve is advisory, not blocking — it 409s with a warning the task detail
   turns into a two-stage confirmation, and re-POSTing with `?force=true`
   closes it anyway.
+- **Superseded** (`reviewing → done`, automatic) — the task's PR was closed
+  (or its auto-rebase ran) and the branch holds nothing beyond the base. No
+  merge will close the issue, and an empty branch alone does not show the work
+  landed, so Mullion closes it as completed only when the reviewed commit is in
+  another merged PR into the default branch, or is already contained in that
+  branch, and says which in a comment. Otherwise (or for a tracking epic with
+  open sub-issues) the issue stays open with a comment saying why. Details:
+  [`tasks-internals.md`](tasks-internals.md#superseded-tasks-and-their-issue-4338).
 - **Reject** (`reviewing → in_progress`) — sends the task back to the
   worker with the human's feedback text as its prompt. The worktree and
   session are left alone by default (the agent may still be watching); if
