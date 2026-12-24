@@ -422,6 +422,46 @@ describe("terminal route (/ws/terminal)", () => {
     await app.close();
   });
 
+  // Issue #4435 - node-pty closes the pty's fd before it emits exit, and its
+  // resize() throws EBADF in that gap. Thrown from the ws message listener,
+  // that is an uncaught exception that ends the server.
+  it("survives a resize against an already-closed pty and respawns at that size", async () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const { app, port } = await buildAndListen();
+    const { sessionId, pty } = await createProjectAndSession(app);
+    pty.resizeSpy.mockImplementation(() => {
+      throw new Error("ioctl(2) failed, EBADF");
+    });
+
+    const ws = new WebSocket(terminalUrl(port, sessionId));
+    ws.binaryType = "arraybuffer";
+    const messages = collectMessages(ws);
+    await waitForOpenOrClose(ws);
+    await waitUntil(() => messages.length > 1); // backlog + initial geometry
+
+    ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
+    ws.send(JSON.stringify({ type: "resize", cols: 130, rows: 50 }));
+    await waitUntil(() => messages.length > 3);
+    expect(JSON.parse(messages[3].toString("utf8"))).toMatchObject({ cols: 130, rows: 50 });
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    expect((await fetch(`http://127.0.0.1:${port}/api/projects`)).status).toBe(200);
+    expect(
+      debug.mock.calls.filter(([message]) => String(message).includes("resize failed")),
+    ).toHaveLength(1);
+
+    pty.emitExit({ exitCode: 0 });
+    const before = fakePtyChildren.length;
+    // Respawned directly: a new socket would carry its own cols/rows.
+    await app.pty.get(String(sessionId))!.spawn();
+    await waitUntil(() => fakePtyChildren.length > before);
+    const { spawn } = await import("node-pty");
+    expect(vi.mocked(spawn).mock.lastCall?.[2]).toMatchObject({ cols: 130, rows: 50 });
+
+    ws.close();
+    await app.close();
+    debug.mockRestore();
+  });
+
   // Issue: small panes/floating windows ignoring input — pty-manager.ts's
   // Session.resize() floors every resize at MIN_TERMINAL_COLS/ROWS
   // (currently 40x4, issue #676), but until now nothing told the client
