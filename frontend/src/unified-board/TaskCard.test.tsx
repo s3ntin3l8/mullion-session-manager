@@ -739,12 +739,39 @@ describe("UnifiedBoard task columns", () => {
 
     it("auto-approve project: says it auto-approves once CI is green", () => {
       tasks = [
-        makeTask({ id: 1, ...approved, autoReturnRounds: 1, approvalState: "auto-pending" }),
+        makeTask({
+          id: 1,
+          ...approved,
+          autoReturnRounds: 1,
+          approvalState: "auto-pending",
+          autoApproveHold: "ci-pending",
+        }),
       ];
       render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
       expect(screen.getByRole("status")).toHaveTextContent(
         "Round 2 · approved, auto-approving once CI is green",
       );
+    });
+
+    it("held for a person: names the reason and offers approving by hand", () => {
+      tasks = [
+        makeTask({
+          id: 1,
+          ...approved,
+          approvalState: "auto-pending",
+          autoApproveHold: "check-runs-unreadable",
+        }),
+      ];
+      render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^Approved, can't read the PR's checks; you can approve by hand$/,
+      );
+    });
+
+    it("not attempted yet: does not claim CI is what holds it", () => {
+      tasks = [makeTask({ id: 1, ...approved, approvalState: "auto-pending" })];
+      render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+      expect(screen.getByRole("status")).toHaveTextContent(/^Approved, waiting for auto-approve$/);
     });
 
     it("capped but approved: the approval wins over the cap wording", () => {

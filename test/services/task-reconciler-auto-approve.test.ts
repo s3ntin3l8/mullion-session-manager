@@ -992,6 +992,60 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
   });
 });
 
+describe("auto-approve hold reason on the task", () => {
+  /** What the board reads for the task. */
+  const apiTask = async (app: TestApp, taskId: number) =>
+    (await app.inject({ method: "GET", url: `/api/tasks/${taskId}` })).json();
+
+  it("reports unreadable check runs, and clears once the task leaves reviewing", async () => {
+    const { app, taskId } = await candidate();
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 403)"));
+
+    await expectHeld(app, taskId);
+    expect(await apiTask(app, taskId)).toMatchObject({
+      approvalState: "auto-pending",
+      autoApproveHold: "check-runs-unreadable",
+    });
+
+    await setTask(app, taskId, { status: "in_progress" });
+    expect((await getTask(app, taskId)).autoApproveHold).toBeNull();
+  });
+
+  it.each([
+    ["mergeability-pending", { mergeable: null }, ciRun("success")],
+    ["merge-conflict", { mergeable: false }, ciRun("success")],
+    ["ci-pending", {}, inProgressRun()],
+    ["pr-closed", { state: "closed" }, ciRun("success")],
+  ])("records %s, and a new verdict clears it", async (reason, pr, runs) => {
+    const { app, taskId } = await candidate({}, pr, runs);
+
+    expect((await expectHeld(app, taskId)).autoApproveHold).toBe(reason);
+
+    await setTask(app, taskId, { lastReviewVerdict: "changes-requested" });
+    expect((await getTask(app, taskId)).autoApproveHold).toBeNull();
+  });
+
+  it("says CI is pending for a running check run with no workflow runs", async () => {
+    const { app, taskId } = await candidate({}, {}, []);
+    mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: null }]);
+
+    expect((await expectHeld(app, taskId)).autoApproveHold).toBe("ci-pending");
+  });
+
+  it("records a sweep skipped for a GitHub rate limit", async () => {
+    // The sweep skips a repository by its own credential, so it needs one.
+    reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
+    const { app, taskId } = await candidate();
+    recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
+    try {
+      expect((await expectHeld(app, taskId)).autoApproveHold).toBe("github-rate-limited");
+    } finally {
+      resetGitHubRateLimitForTests();
+    }
+  });
+});
+
 describe("auto-approve dirty-tree streak (#3553)", () => {
   // Three consecutive dirty-tree auto-approve refusals park the task; a later
   // clean attempt clears the reason. The promote outcome is mocked — the

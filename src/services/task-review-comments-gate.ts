@@ -39,21 +39,21 @@ export function holdForUnreadComments(app: FastifyInstance, task: Task): void {
 }
 
 /**
- * True when every review thread and comment on the task's PR could be read.
- * Otherwise records why on the task and returns false. A task with no PR has
- * nothing to read.
+ * "read" when every review thread and comment on the task's PR could be read.
+ * Otherwise records why on the task and says which way it failed. A task with
+ * no PR has nothing to read.
  */
-export async function allReviewCommentsRead(
+export async function readAllReviewComments(
   app: FastifyInstance,
   task: Task,
   project: typeof projects.$inferSelect,
-): Promise<boolean> {
-  if (task.prNumber === null) return true;
+): Promise<"read" | "unavailable" | "incomplete" | "unreadable"> {
+  if (task.prNumber === null) return "read";
   try {
     const repoRef = await resolveRepoRef(app, project);
     const token = repoRef && (await resolveGitHubToken(app, repoRef, "write"));
     // Without a repo or token neither an approve nor a merge can go through.
-    if (!repoRef || !token) return false;
+    if (!repoRef || !token) return "unavailable";
     const { truncated } = await fetchPullRequestReviewThreads(
       token,
       repoRef.owner,
@@ -62,13 +62,14 @@ export async function allReviewCommentsRead(
     );
     if (truncated) {
       holdForUnreadComments(app, task);
-      return false;
+      return "incomplete";
     }
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: could not read PR review comments");
     // A known "too many to read" stays the better explanation.
-    if (task.needsHumanReason !== INCOMPLETE) hold(app, task, READ_FAILED);
-    return false;
+    if (task.needsHumanReason === INCOMPLETE) return "incomplete";
+    hold(app, task, READ_FAILED);
+    return "unreadable";
   }
   app.db
     .update(tasks)
@@ -80,5 +81,14 @@ export async function allReviewCommentsRead(
       ),
     )
     .run();
-  return true;
+  return "read";
+}
+
+/** `readAllReviewComments`, for a caller that only needs the yes/no. */
+export async function allReviewCommentsRead(
+  app: FastifyInstance,
+  task: Task,
+  project: typeof projects.$inferSelect,
+): Promise<boolean> {
+  return (await readAllReviewComments(app, task, project)) === "read";
 }

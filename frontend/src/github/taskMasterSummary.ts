@@ -1,6 +1,7 @@
 import type { Task } from "../api/types.js";
 import {
   approvalStateText,
+  holdNeedsPerson,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
@@ -75,6 +76,12 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   }
   if (isMergeNeedsHumanReason(t.needsHumanReason)) {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
+  }
+  if (t.approvalState === "auto-pending" && holdNeedsPerson(t.autoApproveHold)) {
+    return {
+      reason: approvalStateText(t.approvalState, t.autoReturnRounds, t.autoApproveHold),
+      kind: "review",
+    };
   }
   if (t.autoReturnCapped) {
     return {

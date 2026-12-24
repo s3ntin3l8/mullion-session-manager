@@ -130,15 +130,15 @@ export async function ciAllowsAutoApproval(
  * before the approval (`releaseCancelledCiPark`). The other refusals already have an owner (a red
  * check returns the worker; a running one needs time) or need nothing re-run.
  *
- * Answers "pending" for a refusal that only time clears (workflow runs or a
- * check run still running), which the sweep does not back off on (#4279).
+ * A refusal that only time clears (workflow runs or a check run still running)
+ * is marked `pending`, which the sweep does not back off on (#4279).
  */
 export async function ciAllowsAutoApprovalOrRecover(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: CiApprovalContext & { mergeableState?: string },
-): Promise<"approve" | "pending" | "hold"> {
+): Promise<CiApprovalVerdict> {
   const verdict = await ciApprovalVerdict(app, task, current);
   if (verdict.ok) {
     // A parked cancelled check a human has since re-run green: the park goes.
@@ -146,8 +146,7 @@ export async function ciAllowsAutoApprovalOrRecover(
   } else if (verdict.cancelledChecks) {
     await holdCancelledCi(app, task, project, current, verdict.cancelledChecks);
   }
-  if (verdict.ok) return "approve";
-  return verdict.pending ? "pending" : "hold";
+  return verdict;
 }
 
 async function ciApprovalVerdict(
