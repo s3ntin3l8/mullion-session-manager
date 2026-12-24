@@ -48,6 +48,8 @@ export function TaskMasterSection() {
   const [ciWaitDraft, setCiWaitDraft] = useState<number | null>(null);
   const [roundsDraft, setRoundsDraft] = useState<number | null>(null);
   const [trustedDraft, setTrustedDraft] = useState<string | null>(null);
+  const [sweepItemsDraft, setSweepItemsDraft] = useState<number | null>(null);
+  const [sweepAgeDraft, setSweepAgeDraft] = useState<number | null>(null);
 
   return (
     <>
@@ -357,6 +359,57 @@ export function TaskMasterSection() {
             });
             setTrustedDraft(null);
           }}
+        />
+      </Row>
+      <Row
+        label="Nit sweep: batch size"
+        desc="Docs and nit suggestions from approved reviews are filed as one low-priority issue per project once this many have piled up."
+      >
+        <NumberField
+          value={sweepItemsDraft ?? tm.nitSweep.minItems}
+          min={1}
+          max={100}
+          width={46}
+          suffix="nits"
+          onChange={setSweepItemsDraft}
+          onCommit={(v) => {
+            setSweepItemsDraft(null);
+            updateSettings({
+              taskMaster: {
+                nitSweep: { minItems: Math.round(clampNumberFieldOnCommit(v, 1, 100)) },
+              },
+            });
+          }}
+        />
+      </Row>
+      <Row
+        label="Nit sweep: longest wait"
+        desc="File the issue anyway once the oldest collected nit is this old."
+      >
+        <NumberField
+          value={sweepAgeDraft ?? tm.nitSweep.maxAgeDays}
+          min={1}
+          max={365}
+          width={46}
+          suffix="days"
+          onChange={setSweepAgeDraft}
+          onCommit={(v) => {
+            setSweepAgeDraft(null);
+            updateSettings({
+              taskMaster: {
+                nitSweep: { maxAgeDays: Math.round(clampNumberFieldOnCommit(v, 1, 365)) },
+              },
+            });
+          }}
+        />
+      </Row>
+      <Row
+        label="Nit sweep: approve automatically"
+        desc="Approve the sweep issue as soon as it is filed, so a worker can claim it. Off: it waits as a proposal for you to approve."
+      >
+        <Toggle
+          on={tm.nitSweep.autoApprove}
+          onChange={(v) => updateSettings({ taskMaster: { nitSweep: { autoApprove: v } } })}
         />
       </Row>
       <Row

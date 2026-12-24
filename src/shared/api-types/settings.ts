@@ -803,6 +803,10 @@ export interface AppSettings {
     // Collect an approval's docs/nit suggestions for a later sweep instead of
     // spending a suggestions round on them.
     collectNits: boolean;
+    // The sweep that files collected nits as one issue per project, once there
+    // are `minItems` of them or the oldest is `maxAgeDays` old. `autoApprove`
+    // approves that issue's proposal too.
+    nitSweep: { minItems: number; maxAgeDays: number; autoApprove: boolean };
     // Auto-claim holds a ready task whose issue names a file an in-flight task
     // names or has changed. A manual claim is never held.
     avoidFileOverlap: boolean;
