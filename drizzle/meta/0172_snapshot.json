@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2020ef11-64fa-4065-abcd-c5ec680b4f55",
+  "id": "ac84ccb3-27f2-4e0f-b403-58ff1b926286",
   "prevId": "201b881d-496e-4981-b4c1-ecaa23d89048",
   "tables": {
     "automation_tokens": {
@@ -3020,7 +3020,7 @@
         "issue_url": {
           "name": "issue_url",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -3055,7 +3055,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "task_issue_origins_issue_url_origin_task_id_pk": {
+          "columns": [
+            "issue_url",
+            "origin_task_id"
+          ],
+          "name": "task_issue_origins_issue_url_origin_task_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

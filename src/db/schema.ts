@@ -5,6 +5,7 @@ import {
   uniqueIndex,
   index,
   foreignKey,
+  primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 // TASK_STATUSES/TaskStatus now physically live in src/shared/constants.ts
@@ -2774,10 +2775,14 @@ export const collectedNits = sqliteTable(
 
 // Issue #4170 — "the worker of task N created this issue", held until the
 // watcher ingests the issue (task-follow-up.ts).
-export const taskIssueOrigins = sqliteTable("task_issue_origins", {
-  issueUrl: text("issue_url").primaryKey(),
-  originTaskId: integer("origin_task_id")
-    .notNull()
-    .references(() => tasks.id, { onDelete: "cascade" }),
-  reportedAt: integer("reported_at", { mode: "timestamp" }).notNull(),
-});
+export const taskIssueOrigins = sqliteTable(
+  "task_issue_origins",
+  {
+    issueUrl: text("issue_url").notNull(),
+    originTaskId: integer("origin_task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    reportedAt: integer("reported_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.issueUrl, table.originTaskId] })],
+);

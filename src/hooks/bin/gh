@@ -49,7 +49,27 @@ if [ "$kind" = "ok" ]; then
   fi
   # A task session (never interactive) reports the issue it creates, so its
   # follow-up can be traced to the task (issue #4170).
-  case "$host_first $1 $2" in
+  # The subcommand is the first two words that are neither a flag nor the
+  # value of -R/--repo, which gh accepts ahead of them.
+  words=
+  count=0
+  skip=
+  for arg in "$@"; do
+    if [ -n "$skip" ]; then
+      skip=
+      continue
+    fi
+    case "$arg" in
+      -R | --repo) skip=1 ;;
+      -*) ;;
+      *)
+        words="$words $arg"
+        count=$((count + 1))
+        [ "$count" -eq 2 ] && break
+        ;;
+    esac
+  done
+  case "$host_first$words" in
     "false issue create" | "false issue new")
       out=$(GH_TOKEN="$rest" "$real_gh" "$@")
       status=$?

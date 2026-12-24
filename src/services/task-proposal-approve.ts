@@ -8,9 +8,7 @@ import { recordTaskTransition, type TaskStatus } from "./task-state.js";
 import { proposalContentSha } from "./task-proposal.js";
 import { hasManualDirective } from "./issue-body-directives.js";
 
-/** `tasks.approvedVia` / the transition's `via` for the follow-up rule. */
-export const AUTO_APPROVED_FOLLOW_UP = "auto-approved-follow-up";
-/** The same for the nit sweep's own approval, which no human made either. */
+/** `tasks.approvedVia` for the nit sweep's own approval, which no human made. */
 export const AUTO_APPROVED_NIT_SWEEP = "auto-approved-nit-sweep";
 
 /** Returns the updated task row, or null when the task was not (or no longer

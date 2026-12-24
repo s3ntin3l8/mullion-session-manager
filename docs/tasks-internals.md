@@ -498,9 +498,11 @@ deferred follow-up without a human (`task-follow-up.ts`):
   `gh issue create` printed, as an `issue_created` hook message. It is recorded only
   when the session (named by the hook handshake, not the message) is a running
   task's worker, and becomes `tasks.originTaskId` when the poll ingests the issue.
-  The issue's GitHub `created_at` must be close to the report (2 minutes after it
-  to 10 minutes before), so an older issue cannot be claimed. A worker can still
-  claim another bot issue filed inside that window.
+  Only a claim by a task of the ingesting project counts, and the issue's GitHub
+  `created_at` must be close to the report (10 seconds of clock skew after it to
+  10 minutes before), so an older or a not-yet-filed issue cannot be claimed. Two
+  tasks claiming one issue link neither. A worker can still claim another bot
+  issue of its project filed inside that window if its real filer reports nothing.
 - **Rule.** When the link is made, the proposal is approved if the origin task was
   human-created or human-approved (not an auto-approved follow-up, nor a nit-sweep
   issue approved by `nitSweep.autoApprove`), `lintIssue` reports no errors and the body has no `Manual: true`. Errors are

@@ -40,6 +40,7 @@ import {
   rateLimitParkStripText,
   reviewRunState,
 } from "../taskStatusModel.js";
+import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
 
 function parseLintFindings(raw: string | null | undefined): string[] {
   try {
@@ -944,7 +945,7 @@ export function TaskCard({
         </div>
       )}
       {task.proposalState === "approved" &&
-        task.approvedVia === "auto-approved-follow-up" &&
+        task.approvedVia === AUTO_APPROVED_FOLLOW_UP &&
         task.originTaskId != null && (
           <div className="task-card-hint">auto-approved follow-up of task {task.originTaskId}</div>
         )}

@@ -47,35 +47,45 @@ async function boot({ enabled = true, origin = {} as Record<string, unknown> } =
     url: "/api/settings",
     payload: { taskMaster: { autoApproveFollowUps: enabled } },
   });
-  const project = app.db.insert(projects).values({ name: "p", cwd: os.tmpdir() }).returning().get();
-  const session = app.db
+  const { projectId, taskId, hookToken } = addWorker(undefined, origin);
+  return { projectId, originId: taskId, hookToken };
+}
+
+/** Another running worker task, in `projectId` or a project of its own. */
+function addWorker(projectId?: number, over: Record<string, unknown> = {}) {
+  const pid =
+    projectId ??
+    app!.db.insert(projects).values({ name: "p", cwd: os.tmpdir() }).returning().get().id;
+  const session = app!.db
     .insert(sessions)
-    .values({ projectId: project.id, name: "t · worker", command: "bash" })
+    .values({ projectId: pid, name: "t · worker", command: "bash" })
     .returning()
     .get();
-  const task = app.db
+  const task = app!.db
     .insert(tasks)
     .values({
-      projectId: project.id,
+      projectId: pid,
       title: "origin",
       status: "in_progress",
       sessionId: session.id,
-      ...origin,
+      ...over,
     })
     .returning()
     .get();
-  const { hookToken } = openSession(app, { id: String(session.id) });
-  return { projectId: project.id, originId: task.id, hookToken };
+  const { hookToken } = openSession(app!, { id: String(session.id) });
+  return { projectId: pid, taskId: task.id, hookToken };
 }
 
 /** Reports `url(n)` through the hooks plugin, as the `gh` wrapper does. */
-async function report(hookToken: string, n: number) {
+async function report(hookToken: string, n: number, claims = 1) {
   const socket = await handshake(app!, hookToken);
   const closed = new Promise((resolve) => socket.once("close", resolve));
   socket.end(`${JSON.stringify({ kind: "issue_created", url: url(n) })}\n`);
   socket.resume();
   await closed;
-  await vi.waitFor(() => expect(app!.db.select().from(taskIssueOrigins).all()).not.toEqual([]));
+  await vi.waitFor(() =>
+    expect(app!.db.select().from(taskIssueOrigins).all()).toHaveLength(claims),
+  );
 }
 
 function ingest(projectId: number, n: number, over: { body?: string; createdAt?: string } = {}) {
@@ -165,6 +175,41 @@ describe("follow-up auto-approval", () => {
       proposalState: "proposed",
       originTaskId: null,
     });
+  });
+
+  it("does not let a worker claim an issue not filed yet", async () => {
+    const { projectId, hookToken } = await boot();
+    await report(hookToken, 7);
+    const createdAt = new Date(Date.now() + 60 * 1000).toISOString();
+    expect(ingest(projectId, 7, { createdAt })).toMatchObject({
+      proposalState: "proposed",
+      originTaskId: null,
+    });
+  });
+
+  it("ignores a claim from another project, which does not shut out the real one", async () => {
+    const { projectId, originId, hookToken } = await boot();
+    const other = addWorker();
+    await report(other.hookToken, 7);
+    expect(ingest(projectId, 7)).toMatchObject({
+      proposalState: "proposed",
+      originTaskId: null,
+    });
+    await report(hookToken, 7, 2);
+    expect(ingest(projectId, 7)).toMatchObject({ status: "ready", originTaskId: originId });
+  });
+
+  it("links neither of two tasks claiming one issue", async () => {
+    const { projectId, hookToken } = await boot();
+    const other = addWorker(projectId);
+    await report(other.hookToken, 7);
+    await report(hookToken, 7, 2);
+    for (let sweep = 0; sweep < 2; sweep++) {
+      expect(ingest(projectId, 7)).toMatchObject({
+        proposalState: "proposed",
+        originTaskId: null,
+      });
+    }
   });
 
   it("records nothing for a session that is not a running task's worker", async () => {

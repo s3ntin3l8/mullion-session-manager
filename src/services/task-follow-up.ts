@@ -11,17 +11,15 @@ import type { TaskIssue } from "./github.js";
 import { hasManualDirective } from "./issue-body-directives.js";
 import { lintIssue } from "./issue-lint.js";
 import { getStoredSettings } from "./settings.js";
-import {
-  AUTO_APPROVED_FOLLOW_UP,
-  AUTO_APPROVED_NIT_SWEEP,
-  approveProposal,
-} from "./task-proposal-approve.js";
+import { AUTO_APPROVED_NIT_SWEEP, approveProposal } from "./task-proposal-approve.js";
+import { AUTO_APPROVED_FOLLOW_UP } from "../shared/constants.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 
 // How far apart GitHub's `created_at` and the report may be. The report follows
-// `gh issue create` at once, so this is clock skew plus slack. It is what stops
-// a worker claiming an older issue (someone else's proposal) as its follow-up.
-const REPORT_BEFORE_CREATED_MS = 2 * 60 * 1000;
+// `gh issue create` at once, so "before" is only clock skew: any wider and a
+// worker could claim the next issue number ahead of time. "After" stops it
+// claiming an older issue (someone else's proposal) as its follow-up.
+const CLOCK_SKEW_MS = 10 * 1000;
 const REPORT_AFTER_CREATED_MS = 10 * 60 * 1000;
 // A report whose issue never gets ingested (no task label) is dropped after this.
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
@@ -30,7 +28,8 @@ const issueKey = (url: string) => url.toLowerCase();
 
 /** A session says it created `url`. Recorded only when that session is the
  * worker of a running task; the session id comes from the hook handshake, so a
- * session can only ever name its own task. The first report of a URL wins. */
+ * session can only ever name its own task. Each task's claim is kept: one task's
+ * report must not be able to shut out another's. */
 export function recordCreatedIssue(app: FastifyInstance, sessionId: string, url: string): void {
   // An agent-role process has no database (remote hosts are not supported).
   if (!app.db) return;
@@ -84,6 +83,35 @@ function humanBacked(app: FastifyInstance, taskId: number): boolean {
   return origin.proposalState === "approved" && !byRule.includes(origin.approvedVia);
 }
 
+/** The one task of `projectId` that may have filed the issue. A claim from
+ * another project never counts, and two claimants cannot be told apart, so
+ * neither is linked (the rows stay, so a later claim cannot win by default). */
+function claimedOrigin(app: FastifyInstance, projectId: number, issue: TaskIssue): number | null {
+  const key = issueKey(issue.htmlUrl);
+  const created = Date.parse(issue.createdAt ?? "");
+  const claims = app.db
+    .select({
+      originTaskId: taskIssueOrigins.originTaskId,
+      reportedAt: taskIssueOrigins.reportedAt,
+    })
+    .from(taskIssueOrigins)
+    .innerJoin(tasks, eq(tasks.id, taskIssueOrigins.originTaskId))
+    .where(and(eq(taskIssueOrigins.issueUrl, key), eq(tasks.projectId, projectId)))
+    .all()
+    .filter((claim) => {
+      const age = claim.reportedAt.getTime() - created;
+      // NaN (no created_at) fails both comparisons, so it is not linked.
+      return age >= -CLOCK_SKEW_MS && age <= REPORT_AFTER_CREATED_MS;
+    });
+  if (claims.length !== 1) return null;
+  const { originTaskId } = claims[0];
+  app.db
+    .delete(taskIssueOrigins)
+    .where(and(eq(taskIssueOrigins.issueUrl, key), eq(taskIssueOrigins.originTaskId, originTaskId)))
+    .run();
+  return originTaskId;
+}
+
 /** Called by ingest for a proposal. Links it to the task that filed it, once;
  * the approval rule runs only at that moment, so a later edit (which
  * re-proposes) is never approved again. */
@@ -105,18 +133,8 @@ export function linkFollowUp(app: FastifyInstance, projectId: number, issue: Tas
   let originTaskId = row.originTaskId;
   const newlyLinked = originTaskId === null;
   if (originTaskId === null) {
-    const key = issueKey(issue.htmlUrl);
-    const pending = app.db
-      .select()
-      .from(taskIssueOrigins)
-      .where(eq(taskIssueOrigins.issueUrl, key))
-      .get();
-    if (!pending) return;
-    app.db.delete(taskIssueOrigins).where(eq(taskIssueOrigins.issueUrl, key)).run();
-    const age = pending.reportedAt.getTime() - Date.parse(issue.createdAt ?? "");
-    // NaN (no created_at) fails both comparisons, so it is not linked.
-    if (!(age >= -REPORT_BEFORE_CREATED_MS && age <= REPORT_AFTER_CREATED_MS)) return;
-    originTaskId = pending.originTaskId;
+    originTaskId = claimedOrigin(app, projectId, issue);
+    if (originTaskId === null) return;
     app.db.update(tasks).set({ originTaskId }).where(eq(tasks.id, row.id)).run();
   }
   if (!enabled || !humanBacked(app, originTaskId)) return;
