@@ -51,7 +51,7 @@ export interface AuthConfig extends OidcConfig {
  * reported as "auth disabled" by the first pair while the second pair
  * happily accepted `"   "` as a live credential — worse, with no OIDC
  * configured, isAuthEnabled() returning false made authPlugin
- * (src/plugins/auth.ts) install no onRequest hook at all, leaving the
+ * (src/plugins/auth.ts) authenticate nothing, leaving the
  * entire dashboard open behind only a log.warn. src/app.ts's boot-invariant
  * block refuses to boot on exactly this shape (non-empty but blank after
  * trim) so this case shouldn't reach runtime at all — this accessor is the

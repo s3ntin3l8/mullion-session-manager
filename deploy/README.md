@@ -464,8 +464,8 @@ contrast `isProtectedPath` itself draws in the in-app gate.
 **The security implication.** When `MULLION_TRUST_GATEWAY=true` and neither
 in-process auth mechanism is configured (`MULLION_AUTH_TOKEN`/OIDC — see
 "Optional: in-process auth" above), `isAuthEnabled` returns false and
-`authPlugin`'s own `!isAuthEnabled(...)` early return means it never
-registers its `onRequest` hook at all; `isProtectedPath` simply never runs.
+`authPlugin` registers only its origin check; `isProtectedPath` never runs
+and no credential is asked for.
 In that configuration — the one this whole section exists for — the router
 below **is** the entire security boundary for `/ws/agent-bridge` and
 `POST /api/bridges/renew`, not defense-in-depth on top of an in-app check

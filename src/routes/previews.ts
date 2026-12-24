@@ -251,7 +251,7 @@ export async function previewsRoute(app: FastifyInstance) {
   // preview cookie). No special-casing needed here beyond the ordinary
   // 404-on-unknown-slug check: this route sits behind the normal /api/*
   // auth gate (src/plugins/auth.ts) exactly like every other route in this
-  // file — that gate installs no hook at all when in-process auth isn't
+  // file — that gate authenticates nothing when in-process auth isn't
   // configured, so this route is only ever reachable with no credential in
   // that same configuration. That's why src/app.ts's own boot-time
   // invariant refuses to start with PREVIEW_AUTH_REQUIRED=true unless

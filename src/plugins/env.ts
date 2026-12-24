@@ -263,7 +263,7 @@ export const schema = {
     // a whitespace-only token, PREVIEW_AUTH_REQUIRED-without-auth,
     // agent-role-without-a-machine-identity) by closing the one gap that
     // wasn't half-configured, just silently unconfigured: with nothing set
-    // here, authPlugin installs no onRequest hook at all
+    // here, authPlugin authenticates nothing
     // (src/plugins/auth.ts's own early return) and the dashboard is reachable
     // with no credential at all, behind nothing but a boot-time log.warn.
     // Setting this to true does NOT itself add any authorization check — it

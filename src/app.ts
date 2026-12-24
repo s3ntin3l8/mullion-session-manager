@@ -266,7 +266,7 @@ export async function buildApp() {
   // getAuthMethods (trimmed) reported auth as "disabled" while
   // isValidLoginToken/hasValidBearerToken (untrimmed) still accepted it as
   // a live credential — or, with no OIDC configured, made isAuthEnabled()
-  // return false so authPlugin installed no onRequest hook at all, leaving
+  // return false so authPlugin authenticated nothing, leaving
   // the whole dashboard open behind only a log.warn. Same "refuse to boot
   // rather than silently misbehave" posture as every other check in this
   // block.
@@ -285,8 +285,8 @@ export async function buildApp() {
   // invariant this block already enforces (issue #603): every check above
   // and below reacts to auth being PARTIALLY set up. This one reacts to it
   // being not set up at all — isAuthEnabled(config) false, no MULLION_OIDC_*
-  // either — which used to mean authPlugin installs no onRequest hook at
-  // all (its own early return) and every route is reachable with no
+  // either — which means authPlugin authenticates nothing (it only checks
+  // the Origin) and every route is reachable with no
   // credential, behind nothing but a boot-time log.warn. That posture is
   // legitimate behind a reverse-proxy gateway (deploy/README.md's primary
   // deployment model), so this doesn't refuse it outright — it just requires
@@ -339,7 +339,7 @@ export async function buildApp() {
   if (app.config.MULLION_ROLE === "primary" && app.config.PREVIEW_AUTH_REQUIRED) {
     // The bootstrap-token mint route (POST /api/previews/:slug/token, see
     // routes/previews.ts) sits behind authPlugin's own onRequest gate — but
-    // that gate installs no hook at all when in-process auth isn't
+    // that gate authenticates nothing when in-process auth isn't
     // configured (its own early return in src/plugins/auth.ts). Without
     // this check, PREVIEW_AUTH_REQUIRED=true plus no MULLION_AUTH_TOKEN/
     // MULLION_OIDC_* would mean *anyone* who can reach the dashboard origin
