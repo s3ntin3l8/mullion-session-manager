@@ -95,11 +95,11 @@ function copyDatabase(sqlite: Database.Database, lastTag: string): string {
   const partial = `${target}.partial`;
   try {
     // VACUUM INTO accepts an empty file, so the copy (it holds credentials) is
-    // never readable by others, not even while it is being written.
-    fs.closeSync(fs.openSync(partial, "wx", 0o600));
-    sqlite.prepare("VACUUM INTO ?").run(partial);
-    const fd = fs.openSync(partial, "r+");
+    // never readable by others, not even while it is being written. The same
+    // descriptor syncs it, so the path is not opened a second time.
+    const fd = fs.openSync(partial, "wx", 0o600);
     try {
+      sqlite.prepare("VACUUM INTO ?").run(partial);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
