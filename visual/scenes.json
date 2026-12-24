@@ -1727,6 +1727,27 @@
           "waitFor": "[data-testid^=\"task-master-project-\"] >> nth=0"
         },
         {
+          "hover": "textarea[aria-label=\"Files that may overlap\"]"
+        }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-task-master-projects",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Task Master\")"
+        },
+        {
+          "waitFor": "[data-testid^=\"task-master-project-\"] >> nth=0"
+        },
+        {
           "hover": "[data-testid^=\"task-master-project-\"] >> nth=-1"
         }
       ],

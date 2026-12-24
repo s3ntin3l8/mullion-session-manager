@@ -453,6 +453,17 @@ describe("Settings -> Task Master", () => {
     expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
   });
 
+  it("disables the overlap ignore list while Task Master is off", async () => {
+    useDashboardStore.setState({
+      settings: makeAppSettings({
+        taskMaster: makeTaskMaster({ enabled: "off", avoidFileOverlap: true }),
+      }),
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
+  });
+
   it("Reset writes every sentinel back in one patch, from an install with every field overridden", async () => {
     const user = userEvent.setup();
     useDashboardStore.setState({
