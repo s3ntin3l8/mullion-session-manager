@@ -617,6 +617,30 @@ describeOffWindows("scripts/macos-app-wrapper.sh", () => {
       expect(backups()).toEqual([]);
     });
 
+    // A cp that runs out of room on one backup, leaving part of it behind.
+    it.each([
+      ["bundle", "-Rp", "*.app", `mkdir -p "$3"`],
+      ["plist", "-p", "job.plist", `echo partial > "$3"`],
+    ])(
+      "touches neither when backing up the %s fails partway",
+      async (_label, flag, dest, partial) => {
+        writeOldLayoutBundle();
+        writeInstall(realNode);
+        writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+        const before = snapshot();
+        fs.writeFileSync(
+          path.join(binDir, "cp"),
+          `#!/bin/bash\nif [[ "$1" == ${flag} && "$3" == */.mullion-wrapper-migrate.*/${dest} ]]; then\n  ${partial}\n  exit 1\nfi\nexec /bin/cp "$@"\n`,
+          { mode: 0o755 },
+        );
+        await expect(run(["migrate", "--home", home])).rejects.toMatchObject({
+          stderr: expect.stringContaining("cannot back up"),
+        });
+        expect(snapshot()).toEqual(before);
+        expect(backups()).toEqual([]);
+      },
+    );
+
     it("restores the replaced bundle and the plist when the rewrite fails", async () => {
       // Passes the smoke test, then fails to edit the plist.
       const node = path.join(tmp, "Cellar", "no-eval-node");

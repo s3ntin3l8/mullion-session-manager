@@ -548,20 +548,33 @@ cmd_build() {
 
 MIGRATE_BACKUP=""
 MIGRATE_PLIST=""
+# Set only once that copy has succeeded: a copy that failed partway leaves
+# something behind that must never be restored.
+MIGRATE_BUNDLE_SAVED=false
+MIGRATE_PLIST_SAVED=false
 # shellcheck disable=SC2329  # invoked via the EXIT trap
 restore_migration() {
   [ -n "$MIGRATE_BACKUP" ] || return 0
-  local ok=true
-  # The plist first: it must never name an executable that is not there.
-  cp -p "$MIGRATE_BACKUP/job.plist" "$MIGRATE_PLIST" || ok=false
-  # Only a bundle that was actually changed is put back.
-  if [ -d "$MIGRATE_BACKUP/$BUNDLE_NAME" ] &&
-    ! diff -r "$MIGRATE_BACKUP/$BUNDLE_NAME" "$BUNDLE" >/dev/null 2>&1; then
-    rm -rf "$BUNDLE" && mv "$MIGRATE_BACKUP/$BUNDLE_NAME" "$BUNDLE" || ok=false
+  local ok=true saved="$MIGRATE_BACKUP/$BUNDLE_NAME" aside="$MIGRATE_BACKUP/replaced.app"
+  # The bundle first: the old plist must not come back before the executable it
+  # names. Only a bundle that was actually changed is put back, and it is moved
+  # aside rather than removed, so there is one in place if the restore fails.
+  if [ "$MIGRATE_BUNDLE_SAVED" = true ] && ! diff -r "$saved" "$BUNDLE" >/dev/null 2>&1; then
+    if [ -e "$BUNDLE" ] && ! mv "$BUNDLE" "$aside"; then
+      ok=false
+    elif ! mv "$saved" "$BUNDLE"; then
+      ok=false
+      [ -e "$aside" ] && mv "$aside" "$BUNDLE"
+    fi
+  fi
+  if [ "$ok" = true ] && [ "$MIGRATE_PLIST_SAVED" = true ]; then
+    { cp -p "$MIGRATE_BACKUP/job.plist" "$MIGRATE_PLIST.tmp" &&
+      mv "$MIGRATE_PLIST.tmp" "$MIGRATE_PLIST"; } || ok=false
   fi
   if [ "$ok" = true ]; then
     rm -rf "$MIGRATE_BACKUP"
   else
+    rm -f "$MIGRATE_PLIST.tmp"
     echo "macos-app-wrapper: WARNING: could not restore everything; the backups are in $MIGRATE_BACKUP" >&2
   fi
   MIGRATE_BACKUP=""
@@ -640,8 +653,10 @@ cmd_migrate() {
   trap restore_migration EXIT
   trap 'exit 1' HUP INT TERM
   cp -p "$MIGRATE_PLIST" "$MIGRATE_BACKUP/job.plist" || die "cannot back up $MIGRATE_PLIST"
+  MIGRATE_PLIST_SAVED=true
   if [ -d "$BUNDLE" ]; then
     cp -Rp "$BUNDLE" "$MIGRATE_BACKUP/$BUNDLE_NAME" || die "cannot back up $BUNDLE"
+    MIGRATE_BUNDLE_SAVED=true
   fi
 
   MULLION_WRAPPER_MIGRATING=1 bash "${BASH_SOURCE[0]}" build --home "$HOME_DIR" --node "$node" \
