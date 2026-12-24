@@ -109,6 +109,8 @@ export function needsHumanText(
   cause?: string | null,
   /** The issue a `ci-unfixable` park waits on (`tasks.ciBlockerIssue`): the card says so instead of the check. */
   blockerIssue?: number | null,
+  /** `tasks.ciRerunCount`: the re-runs a `ci-still-red` park really had. */
+  ciRerunCount = 0,
 ): string {
   if (form === "short" && reason === "ci-unfixable" && blockerIssue) {
     const summary = ciHoldNoteSummary(note);
@@ -126,7 +128,8 @@ export function needsHumanText(
   }
   if (form === "short" && isCiHoldReason(reason)) {
     const summary = ciHoldNoteSummary(note);
-    return `${needsHumanText(reason)}${summary ? ` (${summary})` : ""}`;
+    const text = needsHumanText(reason, null, "full", null, null, ciRerunCount);
+    return `${text}${summary ? ` (${summary})` : ""}`;
   }
   switch (reason) {
     case "worker-not-started":
@@ -135,10 +138,16 @@ export function needsHumanText(
       return note
         ? `a CI check can't be fixed from this PR: ${note}`
         : "a CI check can't be fixed from this PR";
-    case "ci-still-red":
-      return note
-        ? `CI still red after the worker and two reruns: ${note}`
-        : "CI still red after the worker and two reruns";
+    case "ci-still-red": {
+      const reruns =
+        ciRerunCount === 0
+          ? ", with no rerun"
+          : ciRerunCount === 1
+            ? " and one rerun"
+            : " and two reruns";
+      const text = `CI still red after the worker${reruns}`;
+      return note ? `${text}: ${note}` : text;
+    }
     case "ci-cancelled":
       return note
         ? `a CI check was cancelled and has not passed since: ${note}`

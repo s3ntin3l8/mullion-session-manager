@@ -1625,6 +1625,8 @@ export interface Task extends TaskWorkerSlot {
   // The failing check names (and, for "ci-unfixable", the worker's sanitised
   // reason) behind the four CI-hold reasons above. Null otherwise.
   ciHoldNote: string | null;
+  // Re-runs of the failed jobs accepted for the returned head; `ci-still-red` names it.
+  ciRerunCount: number;
   // The open issue a "ci-unfixable" park waits on; the task resumes when it closes.
   ciBlockerIssue: number | null;
   // The red check's log said timeout or infrastructure (`ciFailureCause` is the

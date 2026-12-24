@@ -54,7 +54,14 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   // it happens), so it comes before the approval line.
   if (isCiHoldReason(t.needsHumanReason) && t.autoReturnCapAnnouncedAt) {
     return {
-      reason: needsHumanText(t.needsHumanReason, t.ciHoldNote, "full", t.ciFailureCause),
+      reason: needsHumanText(
+        t.needsHumanReason,
+        t.ciHoldNote,
+        "full",
+        t.ciFailureCause,
+        null,
+        t.ciRerunCount,
+      ),
       kind: "stopped",
     };
   }
@@ -66,7 +73,14 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   }
   if (t.autoReturnCapped) {
     return {
-      reason: needsHumanText(t.needsHumanReason, t.ciHoldNote, "full", t.ciFailureCause),
+      reason: needsHumanText(
+        t.needsHumanReason,
+        t.ciHoldNote,
+        "full",
+        t.ciFailureCause,
+        null,
+        t.ciRerunCount,
+      ),
       kind: "stopped",
     };
   }

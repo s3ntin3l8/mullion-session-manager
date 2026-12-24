@@ -879,8 +879,8 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   it, and the card names the check. `ci-unfixable`: the worker was sent
   back for it and reported that no change to the PR can fix it (an upstream advisory
   with no patched release, an outside service down); its reason is on the card.
-  `ci-still-red`: the worker pushed nothing and two reruns of the failed jobs did
-  not clear it. If the check is not required, **Approve** the task and use **Merge
+  `ci-still-red`: the worker pushed nothing and re-running the failed jobs did
+  not clear it, or could not be done; the card says how many reruns there were. If the check is not required, **Approve** the task and use **Merge
   anyway** (it applies to that commit only; a new push voids it). If it is
   required, fix the cause on the base branch and update the PR's branch, which
   re-arms the task. The simplest way out of a flake: re-run the failed check on

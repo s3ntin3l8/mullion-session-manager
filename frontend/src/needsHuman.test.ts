@@ -154,7 +154,7 @@ describe("the red-CI hold reasons", () => {
       "a CI check can't be fixed from this PR (visual / health)",
     );
     expect(needsHumanText("ci-still-red", "visual / health", "short", null, 4083)).toBe(
-      "CI still red after the worker and two reruns (visual / health)",
+      "CI still red after the worker, with no rerun (visual / health)",
     );
   });
 
@@ -163,14 +163,27 @@ describe("the red-CI hold reasons", () => {
       "a CI check can't be fixed from this PR: dependency-audit — no patched release",
     );
     expect(needsHumanText("ci-still-red", "codecov/patch")).toBe(
-      "CI still red after the worker and two reruns: codecov/patch",
+      "CI still red after the worker, with no rerun: codecov/patch",
+    );
+  });
+
+  it.each([
+    [0, ", with no rerun"],
+    [1, " and one rerun"],
+    [2, " and two reruns"],
+  ])("names the %i rerun(s) that happened, in both forms", (count, words) => {
+    expect(needsHumanText("ci-still-red", "lint", "full", null, null, count)).toBe(
+      `CI still red after the worker${words}: lint`,
+    );
+    expect(needsHumanText("ci-still-red", "lint", "short", null, null, count)).toBe(
+      `CI still red after the worker${words} (lint)`,
     );
   });
 
   it("reads sensibly with no note", () => {
     expect(needsHumanText("ci-unfixable")).toBe("a CI check can't be fixed from this PR");
     expect(needsHumanText("ci-still-red", null)).toBe(
-      "CI still red after the worker and two reruns",
+      "CI still red after the worker, with no rerun",
     );
   });
 
@@ -218,7 +231,7 @@ describe("the card-sized CI-hold note", () => {
 
   it("only shortens the CI-hold reasons", () => {
     expect(needsHumanText("ci-still-red", "x, y", "short")).toBe(
-      "CI still red after the worker and two reruns (2 checks)",
+      "CI still red after the worker, with no rerun (2 checks)",
     );
     expect(needsHumanText("ci-unfixable", null, "short")).toBe(
       "a CI check can't be fixed from this PR",
