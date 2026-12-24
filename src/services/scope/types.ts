@@ -177,6 +177,10 @@ export interface ScopeBackend {
   /**
    * Stop the scope owning `id`, terminating whatever it holds. Safe to call
    * for an id this host doesn't own, or one that is already gone.
+   *
+   * Rejects when the scope could not be stopped, so it may still be running;
+   * the caller must then keep whatever is needed to reattach and to stop it
+   * again. Today only the Windows backend can establish that and reject.
    */
   stop(id: string): Promise<void>;
 

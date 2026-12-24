@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT_ENDPOINT_IN_USE } from "../../pty-host/master.mjs";
@@ -22,16 +22,32 @@ const PROCESS_TABLE_TIMEOUT_MS = 15_000;
 /** How long `taskkill` may take. */
 const TASKKILL_TIMEOUT_MS = 10_000;
 
+/** How long stop() waits for the pipe of a killed master to go away. */
+const STOP_CONFIRM_TIMEOUT_MS = 2_000;
+const STOP_CONFIRM_POLL_MS = 100;
+
 /**
  * The process table, as JSON, from the CIM provider — the one source on
  * Windows that gives every process's parent AND full command line. (`tasklist`
  * has neither; `wmic` is deprecated and missing on current Windows 11.)
+ *
+ * The output is pure ASCII: every other UTF-16 code unit is written as a JSON
+ * `\uXXXX` escape. Windows PowerShell otherwise writes in the console's OEM
+ * code page, which turns a character such as U+2192 into a raw control
+ * character, and one such command line made the whole listing unparseable.
+ * Escaping needs no console and no code page setting. The script has no double
+ * quotes, so it survives Windows argument quoting as written.
  */
 const PROCESS_TABLE_ARGS = [
   "-NoProfile",
   "-NonInteractive",
   "-Command",
-  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress",
+  [
+    // A failed query must exit non-zero, never print an empty listing.
+    "$ErrorActionPreference = 'Stop'",
+    "$json = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress",
+    "[regex]::Replace($json, '[^\\x20-\\x7E]', { param($c) '\\u{0:x4}' -f [int][char]$c.Value })",
+  ].join("; "),
 ];
 
 /**
@@ -49,6 +65,21 @@ export function resolvePtyHostPath(): string {
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
   return path.join(here, "..", "..", "pty-host", "pty-host.mjs");
+}
+
+/**
+ * Why the listing command failed, in words that are safe to log: execFile's own
+ * message carries the child's output, which can hold command lines.
+ */
+function listingFailureCause(err: ExecFileException): string {
+  if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return "its output was too large";
+  if (err.killed) return "timed out";
+  if (typeof err.code === "string") return `could not start (${err.code})`;
+  return `exited with code ${err.code ?? "unknown"}`;
+}
+
+function warnListingFailed(cause: string): void {
+  console.warn(`[scope-windows] could not list processes: ${cause}`);
 }
 
 interface CimProcess {
@@ -147,22 +178,32 @@ export class WindowsScopeBackend implements ScopeBackend {
   /** The process table, or null when it could not be read (NOT an empty table). */
   private readProcessTable(): Promise<ProcessEntry[] | null> {
     return new Promise((resolve) => {
-      execFile(
-        "powershell.exe",
-        PROCESS_TABLE_ARGS,
-        { timeout: PROCESS_TABLE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
-        (err, stdout) => {
-          if (err) {
-            resolve(null);
-            return;
-          }
-          try {
-            resolve(parseCimProcessTable(String(stdout)));
-          } catch {
-            resolve(null);
-          }
-        },
-      );
+      const fail = (cause: string) => {
+        warnListingFailed(cause);
+        resolve(null);
+      };
+      try {
+        execFile(
+          "powershell.exe",
+          PROCESS_TABLE_ARGS,
+          { timeout: PROCESS_TABLE_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+          (err, stdout) => {
+            if (err) {
+              fail(listingFailureCause(err));
+              return;
+            }
+            try {
+              resolve(parseCimProcessTable(String(stdout)));
+            } catch {
+              // The parse error quotes its input, so it is not logged.
+              fail("its output could not be parsed");
+            }
+          },
+        );
+      } catch (err) {
+        // execFile throws some spawn errors instead of calling back.
+        fail(`could not start (${(err as NodeJS.ErrnoException).code ?? "unknown"})`);
+      }
     });
   }
 
@@ -316,12 +357,17 @@ export class WindowsScopeBackend implements ScopeBackend {
    * agent, its MCP servers — with `taskkill /T /F`, the Windows equivalent of
    * stopping a scope's whole cgroup. A pipe leaves nothing behind once its
    * master is gone, so there is no file to clean up.
+   *
+   * Rejects, leaving the token in place, when the process listing cannot be
+   * read or the pipe is not dead afterwards: the session may still be running,
+   * and must stay attachable and stoppable. `taskkill`'s own exit code is not
+   * used — it also fails for a child that was ending anyway.
    */
   async stop(id: string): Promise<void> {
     const found = await this.findMaster(id);
-    // Could not read the process table: the master may still be running, so
-    // its token stays — removing it would make a live session unattachable.
-    if (found === null) return;
+    if (found === null) {
+      throw new Error(`could not stop session ${id}: the process listing could not be read`);
+    }
     const pid = found.master;
     if (pid !== undefined) {
       await new Promise<void>((resolve) => {
@@ -329,12 +375,31 @@ export class WindowsScopeBackend implements ScopeBackend {
           "taskkill",
           ["/T", "/F", "/PID", String(pid)],
           { timeout: TASKKILL_TIMEOUT_MS, windowsHide: true },
-          // Already gone, or not ours to kill — either way nothing to do here.
           () => resolve(),
         );
       });
     }
+    if (!(await this.confirmPipeDead(this.endpointFor(id)))) {
+      throw new Error(`could not stop session ${id}: its pipe still answers, or cannot be checked`);
+    }
     removePtyHostToken(this.opts.sessionsDir, id);
+  }
+
+  /**
+   * Whether the pipe is provably dead. Polled, because a killed process closes
+   * its handles a moment after `taskkill` returns.
+   */
+  private async confirmPipeDead(endpoint: string): Promise<boolean> {
+    const deadline = Date.now() + STOP_CONFIRM_TIMEOUT_MS;
+    for (;;) {
+      try {
+        if ((await probeSocket(endpoint)) === "dead") return true;
+      } catch {
+        // Could not tell.
+      }
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, STOP_CONFIRM_POLL_MS));
+    }
   }
 
   /**
