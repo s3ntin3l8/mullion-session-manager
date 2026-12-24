@@ -1,5 +1,5 @@
 // Issue #4239 — `settings.taskMaster.maxInReview`: fresh tasks wait while this
-// many are in review, so finished work is not slowed down by new work (CI runs,
+// many are in review or running their first worker round, so finished work is not slowed down by new work (CI runs,
 // conflicts, review rounds). Only `in_progress` counts toward the worker caps,
 // so without it every finished worker frees a slot for yet another task.
 //
@@ -87,12 +87,26 @@ export function countTasksInReview(app: FastifyInstance): number {
   }).length;
 }
 
+/**
+ * Running workers that have not been to review yet: each will take a review
+ * slot. Without them a freed slot would start every held task at once (#4262).
+ */
+function countFreshWorkers(app: FastifyInstance): number {
+  return app.db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(
+      and(eq(tasks.status, "in_progress"), eq(tasks.autoReturnRounds, 0), isNull(tasks.archivedAt)),
+    )
+    .all().length;
+}
+
 /** The count and the limit while fresh starts are held, else null. */
 export function reviewCapReached(app: FastifyInstance): { inReview: number; limit: number } | null {
   const limit = resolveTaskMasterConfig(app).maxInReview;
   // A positive limit only: 0 (or a settings object without the field) is off.
   if (!(limit > 0)) return null;
-  const inReview = countTasksInReview(app);
+  const inReview = countTasksInReview(app) + countFreshWorkers(app);
   return inReview >= limit ? { inReview, limit } : null;
 }
 

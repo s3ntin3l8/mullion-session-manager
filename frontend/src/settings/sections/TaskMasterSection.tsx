@@ -129,7 +129,7 @@ export function TaskMasterSection() {
       </Row>
       <Row
         label="Max tasks in review"
-        desc="Queued tasks wait while this many are in review. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
+        desc="Queued tasks wait while this many are in review, counting running tasks in their first round. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
       >
         <NumberField
           value={inReviewDraft ?? resolved.maxInReview}

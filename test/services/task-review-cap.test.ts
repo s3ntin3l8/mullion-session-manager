@@ -6,7 +6,7 @@ import fs from "node:fs";
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
-const { countTasksInReview, refreshReviewCapHolds, reviewCapDetail } =
+const { countTasksInReview, refreshReviewCapHolds, reviewCapDetail, reviewCapReached } =
   await import("../../src/services/task-review-cap.js");
 const { applySettingsPatch } = await import("../../src/services/settings.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -107,6 +107,31 @@ describe("task-review-cap", () => {
     const { app, insert } = await setup({ autoApprove: true });
     insert(approved);
     expect(countTasksInReview(app)).toBe(1);
+    await app.close();
+  });
+
+  it("adds running first-round workers to the reviews when checking the limit", async () => {
+    const { app, insert } = await setup();
+    insert();
+    insert({ status: "in_progress", autoReturnRounds: 0 });
+    // A fix round and an archived worker take no new review slot.
+    insert({ status: "in_progress", autoReturnRounds: 1 });
+    insert({ status: "in_progress", archivedAt: new Date() });
+    const held = insert({
+      status: "claimed",
+      failureReason: reviewCapDetail(1, 1),
+      dispatchHeld: true,
+    });
+
+    applySettingsPatch(app, { taskMaster: { maxInReview: 2 } });
+    expect(reviewCapReached(app)).toEqual({ inReview: 2, limit: 2 });
+    expect(refreshReviewCapHolds(app)).toBe(false);
+    const row = app.db
+      .select()
+      .from(tasks)
+      .all()
+      .find((t) => t.id === held.id);
+    expect(row?.failureReason).toBe("Waiting for reviews to finish (2 of 2)");
     await app.close();
   });
 

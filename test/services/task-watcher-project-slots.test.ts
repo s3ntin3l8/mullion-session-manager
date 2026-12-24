@@ -50,7 +50,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects, settings } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
-const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
+const { applySettingsPatch, getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-watcher-project-slots-test-${process.pid}.db`);
@@ -204,5 +204,16 @@ describe("autoClaimReadyTasks — per-project switch and limit (#4215)", () => {
     await runOneSweep();
 
     expect(claimed()).toEqual([next]);
+  });
+
+  it("claims nothing when a running first-round worker alone reaches the review limit", async () => {
+    applySettingsPatch(app, { taskMaster: { maxInReview: 1 } });
+    const project = addProject("a");
+    add(project, { status: "in_progress" });
+    add(project);
+
+    await runOneSweep();
+
+    expect(claimed()).toEqual([]);
   });
 });

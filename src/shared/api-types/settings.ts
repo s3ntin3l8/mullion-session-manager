@@ -64,7 +64,8 @@ export interface ResolvedTaskMasterConfig {
   reviewProviderAutoRetry: boolean;
   /** Install-wide round cap; 0 = unlimited. See settings.ts. */
   maxAutoReturnRounds: number;
-  // #4239 — fresh tasks wait while this many are in review. 0 = no limit.
+  // #4239 — fresh tasks wait while this many are in review or running their
+  // first worker round. 0 = no limit.
   maxInReview: number;
 }
 
@@ -860,7 +861,8 @@ export interface AppSettings {
     // unset project inherits this. Plain number, no "inherit" sentinel and no
     // env counterpart, for the same reason as reviewCiWaitMinutes above.
     maxAutoReturnRounds: number;
-    // #4239 — fresh tasks wait while this many are in review. 0 = no limit.
+    // #4239 — fresh tasks wait while this many are in review or running their
+    // first worker round. 0 = no limit.
     maxInReview: number;
   };
 }

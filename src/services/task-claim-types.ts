@@ -15,7 +15,8 @@ export type DispatchTaskOutcome =
         // Issue #4016 — the chosen host is at its per-host worker limit; the
         // task stays `claimed` with a capacity wait on it (`hostId`, `limit`).
         | "host-cap"
-        // Issue #4239 — `maxInReview` tasks are in review; a fresh start waits.
+        // Issue #4239 — reviews plus running first-round workers reach
+        // `maxInReview`; a fresh start waits.
         | "review-cap"
         // Issue #4215 — the task's project is at its task limit; the task
         // stays `claimed` with a capacity wait on it (`limit`).
