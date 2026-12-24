@@ -14,6 +14,7 @@ import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerSpawnModels, type WorkerRoundReason } from "./task-model-resolve.js";
 import { resolveBackend } from "./session-backend.js";
+import { isHostTransientError } from "./remote-host-errors.js";
 import { refreshSessionUsage } from "./task-usage.js";
 // createSessionRecord is pure business logic filed under services/
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
@@ -210,6 +211,8 @@ export async function reseedTaskIfSessionExited(
     endReviewSessionId?: number | null;
     /** The auto-return reason, for `taskMaster.roundModels`; absent for Reject. */
     roundReason?: WorkerRoundReason;
+    /** Told why nothing was re-seeded, when a terminate or a spawn failed. */
+    onFailure?: (failure: { hostTransient: boolean }) => void;
   } = {},
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return false;
@@ -284,6 +287,7 @@ export async function reseedTaskIfSessionExited(
         { err, taskId: task.id, sessionId: task.sessionId },
         `${logContext}: failed to terminate the still-active session before force re-seeding, leaving it as-is`,
       );
+      opts.onFailure?.({ hostTransient: isHostTransientError(err) });
       return false;
     }
   }
@@ -372,6 +376,9 @@ export async function reseedTaskIfSessionExited(
       },
       `${logContext}: re-seed spawn failed, worktree left as-is for a manual claim/retry`,
     );
+    opts.onFailure?.({
+      hostTransient: result.reason === "spawn-failed" && result.hostTransient === true,
+    });
     return false;
   }
   // Same version-skew guard as task-claim.ts's own — see

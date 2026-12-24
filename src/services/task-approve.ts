@@ -8,12 +8,13 @@
 // see routes/tasks.ts's approve handler for that mapping.
 import type { FastifyInstance } from "fastify";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, clearReviewPostFailedMarker } from "./task-merge-human.js";
 import { promoteTaskToPR } from "./task-promote.js";
 import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
+import { withReviewReturnHeld } from "./task-review-return-record.js";
 // The worktree/session cleanup lives in its own module: task-github-sync.ts
 // needs it too, and importing it from here closed an import cycle with
 // task-approve.ts (issue #2414). Re-exported so every existing importer
@@ -72,6 +73,15 @@ export async function approveTask(
   project: ProjectRow,
   via: "approve" | "auto-approve",
 ): Promise<ApproveOutcome> {
+  return withReviewReturnHeld(app, task.id, () => promoteAndComplete(app, task, project, via));
+}
+
+async function promoteAndComplete(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+  via: "approve" | "auto-approve",
+): Promise<ApproveOutcome> {
   const promotion = await promoteTaskToPR(app, task, project, resolveTaskWorkerHost(app, task));
   if (!promotion.ok) return promotion;
 
@@ -97,8 +107,13 @@ export async function approveTask(
       // A human approving past a failed approving-review post acts on the hold
       // (holdsForReviewPost); leave it set and processMergeRequests would skip
       // the merge on every tick.
-      needsHumanReason:
-        task.needsHumanReason === "review-post-failed" ? null : clearMergeNeedsHumanReason,
+      // Read from the column, not `task`: a return can fail during the promote.
+      needsHumanReason: sql<
+        string | null
+      >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${
+        task.needsHumanReason === "review-post-failed" ? sql`NULL` : clearMergeNeedsHumanReason
+      } END`,
+      pendingReviewReturn: null,
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })

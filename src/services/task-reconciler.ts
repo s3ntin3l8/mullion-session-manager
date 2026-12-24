@@ -33,6 +33,7 @@ import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // warnings, instead of a copy per lookup.
 import { nudgeStalledWorker } from "./task-nudge.js";
 import { retryPendingReviewPosts } from "./task-review-post.js";
+import { processPendingReviewReturns } from "./task-review-return.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
 export { resetMergeBackoff } from "./task-merge-backoff.js";
 import { recheckAdoptedSeeds } from "./task-reseed.js";
@@ -211,6 +212,9 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // outcome gets its seed typed if it never arrived (never spawns anything).
   await Promise.all([processHermesRuns(app), recheckAdoptedSeeds(app)]);
   await processReviewingTasks(app);
+  // #4327 — after ingest (a return that just failed is not due yet), before the
+  // sweeps that could return the worker for something else.
+  await processPendingReviewReturns(app);
   await retryPendingReviewPosts(app, resetAutoApproveBackoff);
   // Runs right after processReviewingTasks, same tick — both re-read from
   // the DB, so a verdict ingested earlier in this pass is already visible

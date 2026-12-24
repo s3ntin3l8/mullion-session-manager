@@ -16,10 +16,14 @@ export interface WaitKindRow {
   blockedState: DependencyGate;
   failureReason: string | null;
   rateLimitUntil: Date | null;
+  /** #4327 — the derived view, set while a review's findings wait to be sent. */
+  pendingReviewReturn?: object | null;
 }
 
 /** Null = not waiting. A `claimed` task is always waiting for something. */
 export function taskWaitKind(row: WaitKindRow, now = Date.now()): TaskWaitKind | null {
+  // #4327 — a reviewing task that waits for its worker's host.
+  if (row.status === "reviewing") return row.pendingReviewReturn ? "other" : null;
   if (row.status !== "ready" && row.status !== "claimed") return null;
   if (row.blockedState === "blocked") return "blocker";
   if (row.blockedState === "unresolved") return "blocker-check";

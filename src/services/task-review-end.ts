@@ -7,7 +7,7 @@
 // the one place that decides which terminal state such a task gets, shared by
 // the reconciler's sweeps and the `pull_request` webhook.
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, mergeRecordedSet } from "./task-merge-human.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
@@ -218,7 +218,10 @@ export async function endReviewingTask(
   const common = {
     rebaseStartedAt: null,
     mergeError: null,
-    needsHumanReason: clearMergeNeedsHumanReason,
+    needsHumanReason: sql<
+      string | null
+    >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
+    pendingReviewReturn: null,
     completedAt: now,
   };
   const patch =

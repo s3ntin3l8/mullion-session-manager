@@ -10,7 +10,7 @@
 // from here for their function signatures; api/index.ts re-exports every
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
-import type { TaskWaitKind } from "../../../src/shared/types.js";
+import type { TaskWaitKind, PendingReviewReturnView } from "../../../src/shared/types.js";
 export type {
   TaskMoveResult,
   TaskMoveTarget,
@@ -1799,6 +1799,9 @@ export interface Task extends TaskWorkerSlot {
   // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
   // null when it is not waiting. Optional: an older backend does not send it.
   waitKind?: TaskWaitKind | null;
+  // #4327 — set while a changes-requested review's findings have not reached
+  // the worker because restarting it failed.
+  pendingReviewReturn?: PendingReviewReturnView | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,
