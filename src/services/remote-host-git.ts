@@ -124,6 +124,19 @@ const gitPruneRequestTimeoutMs = (orphans: number): number =>
   WORKTREE_GIT_TIMEOUT_MS + orphans * REMOVE_IF_CLEAN_WORST_CASE_MS + 30_000;
 /** pruneWorktreeMetadata: one `git worktree prune`. */
 const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
+/** clearOrphanedTaskWorktree (#4350), in git calls that run in sequence: one
+ * status; seven git-worktree(-failed-add).ts calls (worktree remove and prune,
+ * then the branch lookup, a second prune, and the delete's rev-parse, merge-base
+ * and update-ref); five git-refs.ts reads (the default base ref's up to four
+ * lookups and the delete's worktree list). The allowance is for the delete of a
+ * leftover that is not a repository: it has no time limit, and one holding
+ * node_modules is slow on a loaded Windows host. */
+const GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS = 180_000;
+const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
+  GIT_STATUS_TIMEOUT_MS +
+  7 * WORKTREE_GIT_TIMEOUT_MS +
+  5 * GIT_REFS_TIMEOUT_MS +
+  GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS;
 /** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
  * `branch -d`). */
 const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 15_000;
@@ -233,17 +246,6 @@ const GIT_WORKFLOW_COVERS_REQUEST_TIMEOUT_MS = 60_000;
 // The request budget sits above it so a slow listing is not reported as the
 // host being down while git is still reading.
 const GIT_LOCKFILES_REQUEST_TIMEOUT_MS = LOCKFILE_LIST_TIMEOUT_MS + 5_000;
-
-// Issue #4350 — clear-orphan's worst case on the agent, in git calls that run
-// in sequence: one `git status` (5 s); seven 15 s git-worktree.ts calls
-// (worktree remove and prune, then the branch lookup, a second prune, and the
-// delete's rev-parse, merge-base and update-ref); five 10 s reads (the default
-// base ref's up to four lookups and the delete's worktree list). The allowance
-// is for the delete itself: a leftover that is not a repository is removed with
-// no time limit, and one holding node_modules is slow on a loaded Windows host.
-const GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS = 180_000;
-const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
-  5_000 + 7 * 15_000 + 5 * 10_000 + GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS;
 
 // Issue #2991 — the dashboard's git-status / git-diff batches ask the agent for
 // the same (cwd[, base]) once per session and once per open tab. A successful
