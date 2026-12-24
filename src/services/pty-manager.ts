@@ -1773,6 +1773,8 @@ export class PtyManager {
     // scope this id owns" rule (including the ownership check that keeps
     // one instance from stopping another's scope — see session-process.ts's
     // stopScope() for the full reasoning).
+    // Rejects when the session may still be running; its token and files are
+    // then kept, so it can be reattached and stopped again.
     await this.scope.stop(id);
     await cleanupSessionFiles(this.sessionsDir, id);
   }

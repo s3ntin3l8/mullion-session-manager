@@ -8,7 +8,16 @@
 // mocked, so these run on any platform; test/pty-host/job.test.ts runs the job
 // objects for real on Windows.
 
-import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  afterAll,
+  type MockInstance,
+} from "vitest";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import fs from "node:fs";
@@ -28,7 +37,7 @@ vi.mock("../../src/services/unix-socket.js", () => ({
 
 // --- the mocked process table / taskkill / launch ---------------------------
 let cimOutput = "";
-let cimFails = false;
+let cimError: (Error & { code?: string | number; killed?: boolean }) | null = null;
 let taskkillCalls: string[][] = [];
 let spawnCalls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
 let spawnExitCode = 0;
@@ -73,7 +82,7 @@ vi.mock("node:child_process", async (importOriginal) => {
         callback: (err: Error | null, stdout: string, stderr: string) => void,
       ) => {
         if (file === "powershell.exe") {
-          if (cimFails) callback(new Error("powershell: timed out"), "", "");
+          if (cimError) callback(cimError, "", "");
           else callback(null, cimOutput, "");
           return;
         }
@@ -147,7 +156,7 @@ beforeEach(() => {
   probeResults = new Map();
   probeThrows = new Set();
   cimOutput = "";
-  cimFails = false;
+  cimError = null;
   jobs = new Map();
   taskkillFails = false;
   taskkillCalls = [];
@@ -332,15 +341,22 @@ describe("WindowsScopeBackend.isAliveBatch", () => {
 });
 
 describe("WindowsScopeBackend.stop", () => {
+  let warn: MockInstance<typeof console.warn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
   it("kills the master's whole tree, then removes the session token", async () => {
     createPtyHostToken(SESSIONS_DIR, "7");
     cimOutput = tableForSession("7", 100);
     await backend().stop("7");
     expect(taskkillCalls).toEqual([["/T", "/F", "/PID", "100"]]);
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("kills nothing when no master serves the session, and clears a stale token", async () => {
+  it("kills nothing when the master is already gone, and clears a stale token", async () => {
     createPtyHostToken(SESSIONS_DIR, "7");
     cimOutput = tableForSession("8");
     probeResults.set(endpoint("7"), "dead");
@@ -358,24 +374,44 @@ describe("WindowsScopeBackend.stop", () => {
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
   });
 
-  it("rejects when the process table cannot be read — the token stays", async () => {
+  it.each([
+    ["could not start (ENOENT)", { code: "ENOENT" }],
+    ["timed out", { killed: true }],
+    ["exited with code 1", { code: 1 }],
+    ["its output was too large", { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", killed: true }],
+  ])("rejects and keeps the token when the listing %s", async (cause, props) => {
     const token = createPtyHostToken(SESSIONS_DIR, "7");
-    cimFails = true;
+    cimError = Object.assign(new Error("Command failed: secret-command-line"), props);
     await expect(backend().stop("7")).rejects.toThrow(/process listing could not be read/);
     expect(taskkillCalls).toEqual([]);
-    // The master may still be running; it must stay attachable.
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
+    expect(warn.mock.calls).toEqual([[`[scope-windows] could not list processes: ${cause}`]]);
+  });
+
+  it("does not quote an unparseable listing in the warning or the error", async () => {
+    const token = createPtyHostToken(SESSIONS_DIR, "7");
+    cimOutput = "secret-command-line";
+    const err = await backend()
+      .stop("7")
+      .catch((e: Error) => e);
+    expect(String(err)).toMatch(/could not be read/);
+    expect(String(err)).not.toContain("secret");
+    expect(warn.mock.calls).toEqual([
+      ["[scope-windows] could not list processes: its output could not be parsed"],
+    ]);
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
   });
 
-  it("rejects when the process table is not valid JSON", async () => {
-    cimOutput = "not json";
-    await expect(backend().stop("7")).rejects.toThrow(/could not stop session 7/);
-    expect(taskkillCalls).toEqual([]);
+  it("waits for the pipe of a killed master to go away", async () => {
+    cimOutput = tableForSession("7", 100);
+    probeResults.set(endpoint("7"), "live");
+    setTimeout(() => probeResults.set(endpoint("7"), "dead"), 150);
+    await expect(backend().stop("7")).resolves.toBeUndefined();
   });
 
   it("succeeds without a process table when nothing serves the pipe", async () => {
     createPtyHostToken(SESSIONS_DIR, "7");
-    cimFails = true;
+    cimError = new Error("powershell failed");
     probeResults.set(endpoint("7"), "dead");
     await backend().stop("7");
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
@@ -401,7 +437,7 @@ describe("WindowsScopeBackend.stop", () => {
     createPtyHostToken(SESSIONS_DIR, "7");
     const job = fakeJob([100, 101]);
     jobs.set(endpoint("7"), job);
-    cimFails = true;
+    cimError = new Error("powershell failed");
     probeResults.set(endpoint("7"), "dead");
     await backend().stop("7");
     expect(job.terminate).toHaveBeenCalledOnce();
@@ -468,15 +504,17 @@ describe("WindowsScopeBackend.listProcesses", () => {
       [100, "node.exe"],
       [103, "claude"],
     ]);
-    cimFails = true;
+    cimError = new Error("powershell failed");
     expect((await backend().listProcesses("7")).map((p) => p.pid)).toEqual([100, 103]);
   });
 
   it("is empty when no master serves the session, or the table cannot be read", async () => {
     cimOutput = tableForSession("8");
     expect(await backend().listProcesses("7")).toEqual([]);
-    cimFails = true;
+    cimError = new Error("powershell failed");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await backend().listProcesses("7")).toEqual([]);
+    warn.mockRestore();
   });
 });
 
