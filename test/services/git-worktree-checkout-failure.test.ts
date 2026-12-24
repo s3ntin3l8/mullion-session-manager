@@ -92,7 +92,9 @@ describe("git's reason from a failed checkout or create", () => {
     const result = await checkoutBranchWorktree(repo, "feat-tasks-mode");
     if (!isCheckoutFailure(result)) throw new Error("expected a failure");
     expect(result.detail).toMatch(/invalid reference: feat-tasks-mode/);
-    expect(result.command).toMatch(/^git worktree add --detach .*dock-preview-.* feat-tasks-mode$/);
+    expect(result.command).toMatch(
+      /^git (-c core\.longpaths=true )?worktree add --detach .*dock-preview-.* feat-tasks-mode$/,
+    );
   });
 
   it("createWorktree: the command beside git's reason", async () => {
@@ -101,7 +103,9 @@ describe("git's reason from a failed checkout or create", () => {
       created: false,
       reason: "no-such-ref",
       detail: expect.stringMatching(/invalid reference: no-such-ref/),
-      command: expect.stringMatching(/^git worktree add --no-track -b mullion\/s1 .* no-such-ref$/),
+      command: expect.stringMatching(
+        /^git (-c core\.longpaths=true )?worktree add --no-track -b mullion\/s1 .* no-such-ref$/,
+      ),
     });
   });
 });

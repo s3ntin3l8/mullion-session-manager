@@ -29,6 +29,8 @@ const WT_DIR = ".wt";
 // copied into dist/hooks verbatim and cannot import the TypeScript module.
 // test/git-env-guard.test.ts checks GIT_NO_AUTO_GC against the others.
 const GIT_NO_AUTO_GC = ["-c", "gc.auto=0"];
+// Copy of git-env.ts's longPathArgs, for the same reason.
+const LONG_PATHS = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 const GIT_ENV_KEYS_TO_STRIP = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -157,7 +159,7 @@ export function createWorktree({ cwd, name }, { include = true } = {}) {
     } catch {
       // Offline or no origin: branch from whatever we have.
     }
-    git(root, ["worktree", "add", dest, "-b", branch, defaultBaseRef(root)]);
+    git(root, [...LONG_PATHS, "worktree", "add", dest, "-b", branch, defaultBaseRef(root)]);
     if (include) copyWorktreeInclude(root, dest);
     return dest;
   }

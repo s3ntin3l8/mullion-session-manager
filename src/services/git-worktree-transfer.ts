@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
-import { gitIdentityEnv } from "./git-env.js";
+import { gitIdentityEnv, longPathArgs } from "./git-env.js";
 import type { GitWorktreeInfo } from "./git-refs.js";
 import { GIT_FETCH_TIMEOUT_MS, runGitResult, type GitResult } from "./git-run.js";
 import { isSafeAbsolutePath, resolveWithin } from "./safe-path.js";
@@ -730,6 +730,7 @@ export async function importWorktreeState(
     attemptedWorktreePath = worktreePath;
 
     const addRes = await runGit(projectRoot, [
+      ...longPathArgs(),
       "worktree",
       "add",
       "--no-track",

@@ -1,0 +1,91 @@
+// Issue #4272 — what a failed or half-finished `git worktree add -b` leaves
+// behind, and what of it may be removed. Used by git-worktree.ts.
+import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
+import { longPathArgs } from "./git-env.js";
+import { listWorktrees } from "./git-refs.js";
+import { runGitResult, type GitResult } from "./git-run.js";
+
+function git(cwd: string, args: string[]): Promise<GitResult> {
+  return runGitResult({ cwd, args, timeoutMs: 15_000 });
+}
+
+/** The commit `ref` names, or null when it does not resolve. */
+export async function commitOf(cwd: string, ref: string): Promise<string | null> {
+  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  return result.code === 0 ? result.stdout.trim() : null;
+}
+
+/**
+ * Deletes local `branch` only when it holds no commit beyond `baseRef` and no
+ * worktree has it checked out. `update-ref -d <ref> <tip>` refuses if the
+ * branch moved since it was read, so a commit landing in between survives.
+ * True when the branch is gone.
+ */
+export async function deleteBranchWithoutCommits(
+  cwd: string,
+  branch: string,
+  baseRef: string,
+): Promise<boolean> {
+  const ref = `refs/heads/${branch}`;
+  const tip = await commitOf(cwd, ref);
+  if (tip === null) return true;
+  if ((await git(cwd, ["merge-base", "--is-ancestor", tip, baseRef])).code !== 0) return false;
+  const worktrees = await listWorktrees(cwd);
+  if (worktrees === null || worktrees.some((w) => w.branch === branch)) return false;
+  return (await git(cwd, ["update-ref", "-d", ref, tip])).code === 0;
+}
+
+/**
+ * Removes what a failed `git worktree add -b` created. git itself leaves the
+ * new branch behind when the checkout fails, and the directory and its
+ * registration too when it is killed. Only what was absent before the add is
+ * touched: `worktreePath` is null when something was already at the path,
+ * `branch` is null when the branch already existed. The directory is only ever
+ * deleted from inside `baseDir`. Best-effort; never throws.
+ */
+export async function removeFailedAdd(
+  cwd: string,
+  {
+    baseDir,
+    worktreePath,
+    branch,
+    baseSha,
+  }: {
+    baseDir: string;
+    worktreePath: string | null;
+    branch: string | null;
+    baseSha: string | null;
+  },
+): Promise<void> {
+  try {
+    if (worktreePath !== null) {
+      // Twice --force: a killed add leaves its registration locked.
+      const removed = await git(cwd, [
+        ...longPathArgs(),
+        "worktree",
+        "remove",
+        "--force",
+        "--force",
+        worktreePath,
+      ]);
+      if (removed.code !== 0) {
+        // Resolve-then-prefix, inline: the shape CodeQL's js/path-injection
+        // recognizes as a guard on both calls.
+        const target = path.resolve(worktreePath);
+        if (target.startsWith(path.resolve(baseDir) + path.sep) && existsSync(target)) {
+          rmSync(target, { recursive: true, force: true });
+        }
+        // Fails harmlessly when this add never registered the path.
+        await git(cwd, [...longPathArgs(), "worktree", "unlock", worktreePath]);
+        await git(cwd, ["worktree", "prune"]);
+      }
+    }
+    if (branch !== null && baseSha !== null) {
+      await deleteBranchWithoutCommits(cwd, branch, baseSha);
+    }
+  } catch {
+    // A locked file (Windows) can refuse the removal. The add's own failure is
+    // what the caller reports; the next claim's orphan clear tries again.
+  }
+}

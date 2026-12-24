@@ -168,3 +168,10 @@ export function gitEnv(): NodeJS.ProcessEnv {
 export function gitReadOnlyEnv(): NodeJS.ProcessEnv {
   return { ...gitEnv(), GIT_OPTIONAL_LOCKS: "0" };
 }
+
+/** Issue #4272 — global options for a `git worktree add`: on Windows a checkout
+ * fails past 260 characters without `core.longpaths`. Passed per command, so
+ * the user's git config is never changed. worktree-hook.mjs keeps a copy. */
+export function longPathArgs(platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+}

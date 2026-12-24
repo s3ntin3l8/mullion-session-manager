@@ -65,10 +65,12 @@ bare truthiness in task logic is the red flag.
 an existing non-empty directory, and `git worktree remove` never deletes the
 branch. `clearOrphanedTaskWorktree` therefore removes the directory (including
 when `removeWorktreeIfClean` reports `not-a-repo` but the path exists, with a
-containment check under `.mullion-worktrees`), then force-deletes the branch. It
-refuses with a "resolve manually" error when a stale branch exists but no
-directory does. `deriveWorktreePath` must keep predicting the path
-`createWorktree` creates.
+containment check under `.mullion-worktrees`), then deletes the branch only if
+it holds no commit beyond the default branch (`deleteBranchWithoutCommits`,
+#4272), whether or not a directory was there. A branch with commits is kept and
+refused with a "resolve manually" error. A failed `createWorktree` add removes
+only what that call created (`removeFailedAdd`). `deriveWorktreePath` must keep
+predicting the path `createWorktree` creates.
 
 **Exception (issue #3229).** A branch the task row records as ABANDONED is
 never force-deleted — a "Start fresh" left it on its host with the worker's
