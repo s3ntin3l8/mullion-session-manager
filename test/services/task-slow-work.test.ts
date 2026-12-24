@@ -155,6 +155,33 @@ describe("runTaskStep", () => {
     expect(isTaskBusy(1)).toBe(false);
   });
 
+  // The nested run stops being waited for before the step around it settles:
+  // the step's end must not free a task whose kill is still unanswered.
+  it("keeps the task busy while nested work outlasts the step around it", async () => {
+    vi.useFakeTimers();
+    const app = fakeApp();
+    const kill = held();
+    const after = vi.fn();
+    const sweep = runTaskStep(app, 1, () =>
+      runTaskWork(app, 1, async () => {
+        await yieldWhileKilling(kill.promise);
+        after();
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(SWEEP_WAIT_MS);
+    await sweep;
+    expect(isTaskBusy(1)).toBe(true);
+    const again = vi.fn(async () => {});
+    await runTaskStep(app, 1, again);
+    expect(again).not.toHaveBeenCalled();
+    expect(after).not.toHaveBeenCalled();
+
+    kill.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(isTaskBusy(1)).toBe(false);
+  });
+
   it("runs work nested in work that already holds the task", async () => {
     const app = fakeApp();
     const inner = vi.fn(async () => {});

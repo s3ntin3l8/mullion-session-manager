@@ -16,14 +16,16 @@ export const SLOW_KILL_YIELD_MS = 1_000;
 interface Running {
   taskId: number;
   parent: Running | undefined;
-  /** Whether this run is the one that marked its task busy. */
+  /** Whether this run holds a busy claim on its task. */
   holds: boolean;
   settled: boolean;
   /** Lets this run's caller go on, leaving the work running. */
   release: () => void;
 }
 
-const busy = new Set<number>();
+/** Claims per task: a run and one nested in it can each hold one, and either may
+ * settle first, so the task stays busy until the last of them has. */
+const busy = new Map<number, number>();
 const context = new AsyncLocalStorage<Running>();
 
 export function isTaskBusy(taskId: number): boolean {
@@ -64,15 +66,22 @@ async function run(
     },
   };
   const mark = () => {
-    busy.add(taskId);
+    if (current.holds) return;
+    busy.set(taskId, (busy.get(taskId) ?? 0) + 1);
     current.holds = true;
+  };
+  const unmark = () => {
+    if (!current.holds) return;
+    current.holds = false;
+    const others = (busy.get(taskId) ?? 0) - 1;
+    if (others > 0) busy.set(taskId, others);
+    else busy.delete(taskId);
   };
   if (opts.claim) mark();
 
   const running = context.run(current, work).finally(() => {
     current.settled = true;
-    if (current.holds) busy.delete(taskId);
-    current.holds = false;
+    unmark();
   });
   // A failure before the caller goes on reaches it through the race; after
   // that nothing is waiting for it, so it is logged here.

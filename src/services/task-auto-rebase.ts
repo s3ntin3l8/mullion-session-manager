@@ -20,6 +20,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 // needs it too.
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
+import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
 import {
   defaultDeriveStatusInfo,
@@ -432,7 +433,10 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
   await Promise.all(
     rows.map(async ({ task, project, session }) => {
       try {
-        await holdRateLimitedRebase(app, task, project, session, null);
+        // The hold may stop the worker: a slow kill lets the caller go on.
+        await runTaskStep(app, task.id, async () => {
+          await holdRateLimitedRebase(app, task, project, session, null);
+        });
       } catch (err) {
         app.log.warn(
           { err, taskId: task.id },
