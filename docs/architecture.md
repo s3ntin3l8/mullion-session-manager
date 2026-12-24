@@ -15,7 +15,11 @@ on demand by `adoptSurvivingSession` (`src/services/session-adopt.ts`, #2271)
 for a control-socket op that needs its live PTY, and — for the active local
 sessions of claimed, in-progress, and reviewing tasks — at boot and again from
 the task reconciler when a local live-status read comes back null (#2929).
-Adoption checks the scope first and never respawns a dead one. `sessions.command` and
+Adoption checks the scope first and never respawns a dead one. A task session
+adopted this way also has a turn end the restart dropped replayed, from the codex
+rollout file (`replayDroppedCodexStop`, #2939) or the Claude Code transcript
+(`replayDroppedClaudeStop`, #4373), under the conditions described in "Healing an
+untracked remote session" below. `sessions.command` and
 `workspaces.layout` are deliberately **opaque blobs** — the backend never
 parses a shell command line or a dockview layout, it just stores and
 replays what it's given. **The exception** is `src/services/hook-adapters/`:
