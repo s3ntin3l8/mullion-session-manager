@@ -696,6 +696,8 @@ export function markerUnavailableMessage(
       return `the GitHub App is not installed on ${owner} — the GitHub auto-review cannot see this run`;
     case "permission-not-granted":
       return "GitHub refused the App's Checks token (HTTP 422) — the installation has not granted Checks: Read & write, or does not include this repository; fix that on the installation, and until then the GitHub auto-review cannot see this run";
+    case "rate-limited":
+      return "no marker token was requested because the GitHub request limit is reached.";
     case "mint-failed":
       return "the GitHub App token for Checks could not be minted — the GitHub auto-review cannot see this run (see the server log)";
     case "write-failed":
@@ -895,7 +897,7 @@ export async function resolveChecksToken(
     result = await outcome();
   } catch (err) {
     // Refused locally during the pause (#4238): nothing to record or log.
-    if (err instanceof GitHubRateLimitError) return { token: null, reason: "mint-failed" };
+    if (err instanceof GitHubRateLimitError) return { token: null, reason: "rate-limited" };
     throw err;
   }
   // Only a failure is recorded here: "ok" means a marker was WRITTEN, which

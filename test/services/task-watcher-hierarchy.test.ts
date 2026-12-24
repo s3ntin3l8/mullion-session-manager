@@ -28,6 +28,7 @@ const mockBroadcastTaskEvent = vi.hoisted(() => vi.fn());
 
 vi.mock("../../src/services/task-claim.js", () => ({
   claimTask: mockClaimTask,
+  enqueueTask: mockClaimTask,
 }));
 vi.mock("../../src/services/host-git.js", () => ({
   resolveRepoRef: mockResolveRepoRef,
@@ -67,6 +68,7 @@ vi.mock("../../src/plugins/task-watcher.js", async () => {
   return { taskWatcherPlugin: fp(async () => {}) };
 });
 
+const { GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -224,9 +226,25 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
       expect(mockGetIssueSummary).not.toHaveBeenCalled();
       expect(mockListLabeledIssues).toHaveBeenCalled();
       expect(getTask(t1).parentIssueTitle).toBeNull();
+      // The unlabel read-back changes task status, so the reserve leaves it on.
+      expect(mockGetIssueState).toHaveBeenCalled();
     } finally {
       resetGitHubBudgetForTests();
     }
+  });
+
+  // A token mint refused during the pause skips only the GitHub part.
+  it("still auto-claims when no token can be minted during the pause", async () => {
+    const projectId = await createProject();
+    insertChildTask(projectId, { status: "ready" });
+    mockResolveGitHubToken.mockRejectedValue(new GitHubRateLimitError("paused", 429, 60_000));
+    const error = vi.spyOn(app.log, "error");
+
+    await runOneSweep();
+
+    expect(mockClaimTask).toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it("fetches once per distinct parent and fills every sibling's title", async () => {

@@ -861,7 +861,19 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     // configured at all) — this is what makes Task Master's own ingest
     // consistently App-scoped instead of writes-only, closing the gap an
     // install configuring an App would otherwise still hit on every read.
-    const token = await resolveGitHubToken(app, repoRef);
+    let token: string | null;
+    try {
+      token = await resolveGitHubToken(app, repoRef);
+    } catch (err) {
+      if (!(err instanceof GitHubRateLimitError)) throw err;
+      // No token can be minted during the pause (#4238): only this project's
+      // GitHub part is skipped, local claim and dispatch carry on.
+      app.log.debug(
+        { projectId, owner: repoRef.owner, repo: repoRef.repo },
+        "[task-watcher] skipped for the GitHub rate limit",
+      );
+      return;
+    }
     if (!token) {
       app.log.debug(
         { projectId, owner: repoRef.owner, repo: repoRef.repo },
@@ -1003,11 +1015,15 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // backlog/ready, leave anything with real work alone) is exactly
       // right for "no longer relevant" regardless of which of the two
       // reasons triggered it.
-      const unlabelDue = displayChecksDue(token) ? MAX_READBACK_CHECKS_PER_SWEEP : 0;
-      for (const task of disappearedForUnlabel.slice(0, unlabelDue)) {
+      // Normal priority (#4238): it takes a closed or unlabeled issue's task out
+      // of `ready`, so holding it back would let auto-claim start an agent on it.
+      for (const task of disappearedForUnlabel.slice(0, MAX_READBACK_CHECKS_PER_SWEEP)) {
         try {
-          const { state, labels } = await runAtBackgroundPriority(() =>
-            getIssueState(token, repoRef.owner, repoRef.repo, task.issueNumber!),
+          const { state, labels } = await getIssueState(
+            token,
+            repoRef.owner,
+            repoRef.repo,
+            task.issueNumber!,
           );
           if (state === "closed") {
             // Closed is closed regardless of the label — record the true

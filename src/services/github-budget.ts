@@ -85,7 +85,8 @@ export function noteGitHubBudget(
   path: string,
   headers: Headers | undefined,
 ): void {
-  if (!authorization) return;
+  // An App JWT is signed anew for every call, so its entry would never be read.
+  if (!authorization || /^\s*bearer\s+eyJ[^.]*\.[^.]+\.[^.]+$/i.test(authorization)) return;
   const limit = headerNumber(headers, "x-ratelimit-limit");
   const remaining = headerNumber(headers, "x-ratelimit-remaining");
   const reset = headerNumber(headers, "x-ratelimit-reset");
@@ -142,7 +143,10 @@ export function setGitHubBudgetLogger(next: GitHubBudgetLogger | undefined): voi
   logger = next;
 }
 
-/** GitHub refused a request; nothing is sent (REST or GraphQL) until `until`. */
+/**
+ * GitHub refused a request. Only times the resume log line and gates nothing: a
+ * REST refusal pauses every sender (github-fetch.ts), a GraphQL one only GraphQL.
+ */
 export function noteGitHubPause(until: number): void {
   pausedUntil = Math.max(pausedUntil, until);
   trackHold();

@@ -826,8 +826,9 @@ task needs to move on, is normal.
 The thresholds are not settings. A background request held back this way does
 not pause anything else.
 
-When GitHub itself refuses a request (a `429`, or a `403` that names a limit),
-all requests pause until the time it gives. A token mint refused during the
+When GitHub itself refuses a REST request (a `429`, or a `403` that names a
+limit), all requests pause until the time it gives. A refusal of the pull request
+poller's GraphQL query backs off GraphQL only. A token mint refused during the
 pause does not fall back to the shared token.
 
 The log has one warning for the refusal (method, path without its query,

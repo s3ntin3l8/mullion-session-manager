@@ -426,10 +426,11 @@ export async function syncTaskTransition(
   // #489 — repo-scoped (App installation token when configured, falling
   // back to the shared PAT/OAuth token) rather than the plain getToken
   // this used before.
-  const token = await resolveGitHubToken(app, repoRef);
-  if (!token) return;
-
   try {
+    // Inside the try: a mint refused during the rate-limit pause throws (#4238),
+    // and callers do not await this function.
+    const token = await resolveGitHubToken(app, repoRef);
+    if (!token) return;
     const wrote = await runSync(token, repoRef.owner, repoRef.repo, app, task, event, extra);
     if (wrote) clearGithubSyncError(app, task.id);
   } catch (err) {
@@ -519,9 +520,6 @@ export async function postTrackingEpicWarning(
   if (task.issueNumber === null) return;
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) return;
-  const token = await resolveGitHubToken(app, repoRef);
-  if (!token) return;
-
   const total = task.subIssueTotal ?? 0;
   const completed = task.subIssueCompleted ?? 0;
   const open = total - completed;
@@ -530,6 +528,8 @@ export async function postTrackingEpicWarning(
     `Heads up: this task's underlying issue is a tracking epic with ${subIssueStatus}. ` +
     `Closing it will leave ${open} sub-issue${open === 1 ? "" : "s"} still open.`;
   try {
+    const token = await resolveGitHubToken(app, repoRef);
+    if (!token) return;
     await createComment(token, repoRef.owner, repoRef.repo, task.issueNumber, body);
   } catch (err) {
     app.log.warn(
@@ -566,9 +566,6 @@ export async function syncClosedIssueToLocal(
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) return;
   // #489 — see syncTaskTransition's own comment above.
-  const token = await resolveGitHubToken(app, repoRef);
-  if (!token) return;
-
   if (!canTransition(task.status as TaskStatus, "done")) {
     app.log.debug(
       { taskId: task.id, status: task.status },
@@ -578,6 +575,8 @@ export async function syncClosedIssueToLocal(
   }
 
   try {
+    const token = await resolveGitHubToken(app, repoRef);
+    if (!token) return;
     const { state } = await getIssueState(token, repoRef.owner, repoRef.repo, task.issueNumber);
     // Deliberately does NOT clearGithubSyncError here (Hermes review, PR
     // #495): a successful READ proves only read connectivity, not write
@@ -827,10 +826,9 @@ export async function isIssueStillTrackable(
   if (task.issueNumber === null) return undefined;
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) return undefined;
-  const token = await resolveGitHubToken(app, repoRef);
-  if (!token) return undefined;
-
   try {
+    const token = await resolveGitHubToken(app, repoRef);
+    if (!token) return undefined;
     const { state, labels } = await getIssueState(
       token,
       repoRef.owner,
@@ -1047,7 +1045,14 @@ export async function postReviewFindingsComment(
   }
   const repoRef = repoResult.value;
   if (!repoRef) return "posted";
-  const token = await resolveGitHubToken(app, repoRef);
+  let token: string | null;
+  try {
+    token = await resolveGitHubToken(app, repoRef);
+  } catch (err) {
+    // Refused during the rate-limit pause (#4238): a later tick can post it.
+    if (err instanceof GitHubRateLimitError) return "retry";
+    throw err;
+  }
   if (!token) {
     // A transient App mint failure (5xx, network) with no PAT to fall back to
     // also yields null: that one a later tick can fix, so keep the marker.

@@ -26,6 +26,7 @@ vi.mock("../../src/services/github-write.js", () => ({
   getMergedClosingPullRequest: vi.fn(),
 }));
 
+const { GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { projects } = await import("../../src/db/schema.js");
@@ -61,6 +62,13 @@ describe("task-github-sync rate_limited (#2940)", () => {
     status: "ready",
   } as typeof tasks.$inferSelect;
   const project = { cwd: "/tmp/not-used", hostId: "local" };
+
+  // #4238 — callers do not await this, so a mint refused in the pause must not escape.
+  it("does not throw when the token mint is refused during the pause", async () => {
+    mockGetToken.mockRejectedValueOnce(new GitHubRateLimitError("paused", 429, 60_000));
+    await expect(syncTaskTransition(app, task, project, "unclaimed")).resolves.toBeUndefined();
+    expect(mockRemoveLabel).not.toHaveBeenCalled();
+  });
 
   it("drops the claimed label and says when the task resumes", async () => {
     await syncTaskTransition(app, task, project, "rate_limited", {

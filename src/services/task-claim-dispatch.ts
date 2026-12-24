@@ -1,3 +1,4 @@
+import { GitHubRateLimitError } from "./github-fetch.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -158,6 +159,8 @@ async function readBlockers(
     });
     return "done";
   } catch (err) {
+    // The pause was logged once where it started (#4238).
+    if (err instanceof GitHubRateLimitError) return "failed";
     app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
     return "failed";
   }

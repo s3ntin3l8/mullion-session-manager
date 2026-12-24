@@ -171,4 +171,10 @@ describe("GitHub request budget", () => {
     expect(log.warn).toHaveBeenCalledTimes(1);
     expect(log.warn.mock.calls[0]![0]).toMatchObject({ path: "/graphql", resource: "graphql" });
   });
+
+  it("keeps no budget for an App JWT, which is signed anew for every call", async () => {
+    remaining = 1;
+    await read("eyJhbGciOiJSUzI1NiJ9.payload.signature");
+    expect(backgroundPausedUntil()).toBeNull();
+  });
 });
