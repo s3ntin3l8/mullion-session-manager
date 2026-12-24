@@ -10,6 +10,8 @@ import {
   requestGithubToken,
   runCredentialHelper,
   runGhToken,
+  runIssueCreated,
+  sendIssueCreated,
 } from "../../src/hooks/git-credential-core.mjs";
 
 const GOOD = { token: "ghs_abc", username: "x-access-token", hostFirst: false };
@@ -116,5 +118,36 @@ describe("git credential helper core (issue #2246)", () => {
         error: "unreadable reply from Mullion",
       });
     });
+  });
+});
+
+describe("issue-created report (issue #4170)", () => {
+  it("sends the URL gh printed, and nothing when it printed none", async () => {
+    const sent: unknown[] = [];
+    const send = async (...args: unknown[]) => void sent.push(args[2]);
+    await runIssueCreated({}, "Creating issue\nhttps://github.com/o/r/issues/12\n", send);
+    await runIssueCreated({}, "https://github.com/o/r/pull/12", send);
+    await runIssueCreated({}, undefined, send);
+    expect(sent).toEqual(["https://github.com/o/r/issues/12"]);
+  });
+
+  it("writes the handshake then the message, and never rejects", async () => {
+    const sock =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\issue-created-${process.pid}`
+        : path.join(os.tmpdir(), `issue-created-${process.pid}.sock`);
+    let received = "";
+    const server = net.createServer((s) => s.on("data", (c) => (received += c.toString())));
+    await new Promise<void>((resolve) => server.listen(sock, resolve));
+    await sendIssueCreated(sock, "t", "https://github.com/o/r/issues/1");
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    expect(
+      received
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l)),
+    ).toEqual([{ token: "t" }, { kind: "issue_created", url: "https://github.com/o/r/issues/1" }]);
+    await expect(sendIssueCreated(sock, "t", "u", 500)).resolves.toBeUndefined();
+    await expect(sendIssueCreated(undefined, undefined, "u")).resolves.toBeUndefined();
   });
 });

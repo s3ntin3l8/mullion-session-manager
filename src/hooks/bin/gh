@@ -47,6 +47,19 @@ if [ "$kind" = "ok" ]; then
   if [ "$host_first" = "true" ] && "$real_gh" auth token >/dev/null 2>&1; then
     exec "$real_gh" "$@"
   fi
+  # A task session (never interactive) reports the issue it creates, so its
+  # follow-up can be traced to the task (issue #4170).
+  case "$host_first $1 $2" in
+    "false issue create" | "false issue new")
+      out=$(GH_TOKEN="$rest" "$real_gh" "$@")
+      status=$?
+      [ -n "$out" ] && printf '%s\n' "$out"
+      if [ "$status" -eq 0 ]; then
+        "${MULLION_FORWARDER_NODE:-node}" "$helper" issue-created "$out" >/dev/null 2>&1
+      fi
+      exit "$status"
+      ;;
+  esac
   GH_TOKEN="$rest" exec "$real_gh" "$@"
 fi
 

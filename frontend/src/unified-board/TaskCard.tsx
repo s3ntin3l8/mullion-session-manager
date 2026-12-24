@@ -41,6 +41,15 @@ import {
   reviewRunState,
 } from "../taskStatusModel.js";
 
+function parseLintFindings(raw: string | null | undefined): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((f): f is string => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 // #667 — the synthetic "N blocker(s) not visible to this token" entry
 // (task-dependencies.ts's refreshTaskBlockers, the defensive-count-shortfall
 // case) has no real issue number to show — its own title carries the
@@ -927,8 +936,18 @@ export function TaskCard({
           >
             Dismiss
           </button>
+          {parseLintFindings(task.proposalLintFindings).map((finding) => (
+            <span key={finding} className="task-card-proposal-finding">
+              {finding}
+            </span>
+          ))}
         </div>
       )}
+      {task.proposalState === "approved" &&
+        task.approvedVia === "auto-approved-follow-up" &&
+        task.originTaskId != null && (
+          <div className="task-card-hint">auto-approved follow-up of task {task.originTaskId}</div>
+        )}
       {proposalError !== null && (
         <div className="task-card-hint task-card-start-fresh-error" role="status">
           {proposalError}

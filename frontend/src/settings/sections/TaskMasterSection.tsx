@@ -298,6 +298,16 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Auto-approve worker follow-ups"
+        desc="Approve an issue a task's worker files, without waiting for you, when the originating task was created or approved by a human, the issue passes the linter and it has no Manual: true line. Local hosts only."
+      >
+        <Toggle
+          on={tm.autoApproveFollowUps}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { autoApproveFollowUps: v } })}
+        />
+      </Row>
+      <Row
         label="Retry after a review rate limit"
         desc="When the review provider is rate-limited, request the review again once, shortly after the reset time its message names. A limit that is still active is retried at most once per reset window. Off: the task waits for a manual Retry review."
       >

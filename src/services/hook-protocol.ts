@@ -573,6 +573,13 @@ export interface GithubTokenHookMessage {
   kind: "github_token";
 }
 
+/** Issue #4170 — the `gh` wrapper reporting an issue it just created for a task
+ * session. Attributed to the handshake's session, never to anything here. */
+export interface IssueCreatedHookMessage {
+  kind: "issue_created";
+  url: string;
+}
+
 /** A `kind` this file hasn't been taught yet — accepted, not rejected, per
  * the protocol's extensibility rule above. Carries whatever fields the
  * sender included, verbatim, alongside the (string) kind. */
@@ -582,6 +589,7 @@ export interface UnknownHookMessage {
 }
 
 export type HookMessage =
+  | IssueCreatedHookMessage
   | NotificationHookMessage
   | ProgressHookMessage
   | FileChangeHookMessage
@@ -649,10 +657,13 @@ export type HookMessageKind =
   | "permission_resolved"
   | "plan_resolved"
   | "browser_action"
-  | "github_token";
+  | "github_token"
+  | "issue_created";
 
 export type ParseHookMessageResult =
   { ok: true; message: HookMessage } | { ok: false; error: string };
+
+const GITHUB_ISSUE_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/;
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -1190,6 +1201,10 @@ export function parseHookMessage(line: string): ParseHookMessageResult {
   }
 
   switch (kind) {
+    case "issue_created":
+      return isString(payload.url) && GITHUB_ISSUE_URL_RE.test(payload.url)
+        ? { ok: true, message: { kind: "issue_created", url: payload.url } }
+        : { ok: false, error: "issue_created requires a GitHub issue 'url'" };
     case "notification":
       return validateNotification(payload);
     case "progress":

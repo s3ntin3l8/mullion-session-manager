@@ -269,3 +269,28 @@ describe("UnifiedBoard task columns", () => {
     });
   });
 });
+
+describe("follow-up approval on a card (issue #4170)", () => {
+  it("lists a proposal's lint findings, and names an auto-approved follow-up's origin", () => {
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "backlog",
+        proposalState: "proposed",
+        proposalLintFindings: JSON.stringify(["No such model."]),
+      }),
+      makeTask({
+        id: 2,
+        status: "ready",
+        proposalState: "approved",
+        approvedVia: "auto-approved-follow-up",
+        originTaskId: 41,
+      }),
+      makeTask({ id: 3, status: "backlog", proposalState: "proposed", proposalLintFindings: "{" }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+
+    expect(screen.getByText("No such model.")).toBeTruthy();
+    expect(screen.getByText("auto-approved follow-up of task 41")).toBeTruthy();
+  });
+});

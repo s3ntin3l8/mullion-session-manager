@@ -188,6 +188,24 @@ describe("Settings -> Task Master", () => {
     );
   });
 
+  it("turns Auto-approve worker follow-ups on from its default of off", async () => {
+    const user = userEvent.setup();
+    useDashboardStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
+      },
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const label = await screen.findByText("Auto-approve worker follow-ups");
+    const row = label.closest(".settings-row") as HTMLElement;
+    await user.click(row.querySelector("button") as HTMLElement);
+
+    expect(useDashboardStore.getState().settings.taskMaster.autoApproveFollowUps).toBe(true);
+    __flushPendingSettingsPatchForTests();
+  });
+
   it("edits the rate-limit grace period and shows its server default", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

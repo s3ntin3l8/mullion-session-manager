@@ -1516,6 +1516,11 @@ export interface Task extends TaskWorkerSlot {
   // "proposed" = filed by this install's own GitHub App bot, waiting for a human
   // Approve; "approved" once approved; null for an ordinary task.
   proposalState: "proposed" | "approved" | null;
+  // How a proposal was approved, the task whose worker filed the issue, and
+  // (JSON string[]) the lint errors that kept it from being auto-approved.
+  approvedVia?: string | null;
+  originTaskId?: number | null;
+  proposalLintFindings?: string | null;
   // Render/ordering tier within a status column — local-only, never pushed
   // to GitHub. See tasksBoard.ts.
   boardOrder: number;

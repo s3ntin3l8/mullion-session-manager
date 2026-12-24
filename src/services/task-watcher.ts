@@ -35,6 +35,7 @@ import { reconcileIssueStatus } from "./task-issue-status.js";
 import { proposalContentSha, type ProposalState } from "./task-proposal.js";
 import { sweepCollectedNits } from "./task-nit-sweep.js";
 import { hasManualDirective as isManualOnly } from "./issue-body-directives.js";
+import { linkFollowUp } from "./task-follow-up.js";
 import {
   dependencyGate,
   refreshTaskBlockers,
@@ -439,6 +440,7 @@ export function upsertIssueTask(
   // change" — both leave `row` populated.
   if (!existed && row) {
     broadcastTaskEvent({ taskId: row.id, projectId, kind: "ingested", ts: Date.now() });
+    if (isProposal) linkFollowUp(app, projectId, issue);
     return;
   }
 
@@ -499,6 +501,9 @@ export function upsertIssueTask(
       }
     }
   }
+
+  // The worker's report of this issue can arrive after its first sighting.
+  if (isProposal) linkFollowUp(app, projectId, issue);
 
   // #1016 — the upsert above never touches `status` on a re-sighting (same
   // "durable subset only" rule the relabel-resurrection comment below

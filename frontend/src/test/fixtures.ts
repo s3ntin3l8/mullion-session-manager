@@ -213,6 +213,9 @@ export const TASK_DERIVED_DEFAULTS = {
   ciRerun: null,
   mergeOverridable: false,
   proposalState: null,
+  approvedVia: null,
+  originTaskId: null,
+  proposalLintFindings: null,
 } as const;
 
 export function makeTask(overrides: Partial<Task> = {}): Task {

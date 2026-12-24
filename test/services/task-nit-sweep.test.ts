@@ -233,6 +233,8 @@ describe("collected nit sweep", () => {
 
     expect(sweepTask()).toMatchObject({ status: "ready", proposalState: "approved" });
     expect(sweepTask().approvedBodySha).not.toBeNull();
+    // Not a human approval: its follow-ups are never auto-approved.
+    expect(sweepTask().approvedVia).toBe("auto-approved-nit-sweep");
   });
 
   it("keeps the nits unsealed when GitHub refuses the issue", async () => {

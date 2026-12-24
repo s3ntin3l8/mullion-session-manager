@@ -2056,6 +2056,14 @@ export const tasks = sqliteTable(
     // saw in `approvedBodySha`; a later body edit puts it back to "proposed".
     proposalState: text("proposal_state"),
     approvedBodySha: text("approved_body_sha"),
+    // Issue #4170 — how it was approved (the transition's `via`); null for
+    // rows approved before this column, all by a human.
+    approvedVia: text("approved_via"),
+    // The task whose worker filed this issue (task-follow-up.ts). No foreign
+    // key: it is history, and a deleted origin just stops being eligible.
+    originTaskId: integer("origin_task_id"),
+    // JSON string[] of lint errors holding a follow-up back from auto-approval.
+    proposalLintFindings: text("proposal_lint_findings"),
     // Issue #3194 — the host a QUEUED RETRY is waiting for: the host its
     // worker ran on, whose preserved branch the retry resumes. Set while the
     // retry waits for that host (the original is offline and the branch is not
@@ -2763,3 +2771,13 @@ export const collectedNits = sqliteTable(
     index("collected_nits_task_idx").on(table.taskId),
   ],
 );
+
+// Issue #4170 — "the worker of task N created this issue", held until the
+// watcher ingests the issue (task-follow-up.ts).
+export const taskIssueOrigins = sqliteTable("task_issue_origins", {
+  issueUrl: text("issue_url").primaryKey(),
+  originTaskId: integer("origin_task_id")
+    .notNull()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  reportedAt: integer("reported_at", { mode: "timestamp" }).notNull(),
+});
