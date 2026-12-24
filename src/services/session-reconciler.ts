@@ -314,7 +314,11 @@ async function reconcileRow(
   // #4176 — the last usage read, while the Session still knows its transcript.
   if (flipped.changes === 1) await refreshSessionUsage(app, row.session.id);
   if (flipped.changes === 1 && hostId === LOCAL_HOST_ID) {
-    await app.pty.terminate(String(row.session.id));
+    // A failed stop (#2076) must not skip the cleanup below: the row is
+    // already flipped, so no later pass comes back to it.
+    await app.pty.terminate(String(row.session.id)).catch((err) => {
+      app.log.warn({ err, sessionId: row.session.id }, "failed to stop an exited session's scope");
+    });
   }
 
   // Unconditional regardless of the CAS above — both are keyed to

@@ -176,7 +176,8 @@ export interface ScopeBackend {
 
   /**
    * Stop the scope owning `id`, terminating whatever it holds. Safe to call
-   * for an id this host doesn't own, or one that is already gone.
+   * for an id this host doesn't own, or one that is already gone. A backend
+   * that can tell the scope is still running afterwards rejects.
    */
   stop(id: string): Promise<void>;
 
