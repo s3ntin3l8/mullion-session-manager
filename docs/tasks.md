@@ -1889,8 +1889,9 @@ extensive design comments.
   "Needs a human"). The
   worker is also not sent back twice for the same commit: if the check is still
   red and the head has not moved, Mullion re-runs the failed jobs itself and, if
-  that does not clear it, parks the task as "CI still red after the worker and two
-  reruns" with one PR comment. A worker that says the failure cannot be fixed from
+  that does not clear it, parks the task as "CI still red after the worker" with
+  one PR comment; the card says how many reruns there were ("with no rerun",
+  "and one rerun" or "and two reruns"). A worker that says the failure cannot be fixed from
   the PR (see "Needs a human") parks it at once, with its reason. See
   [`tasks-internals.md`](tasks-internals.md#auto-approve).
 - **Retry put the task in Ready instead of running it.** The task failed

@@ -155,6 +155,23 @@ describe("a failed workflow run whose only unsuccessful check is cancelled", () 
     expect(row).toMatchObject({ status: "done", needsHumanReason: null, autoReturnRounds: 0 });
   });
 
+  it("parks a red code-scanning alert beside it before any rerun", async () => {
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { ...check("CodeQL", "failure"), app: "github-advanced-security" },
+      check("test-macos", "cancelled"),
+    ]);
+    const { app, taskId } = await candidate();
+
+    const row = await tick(app, taskId);
+
+    expect(row).toMatchObject({
+      status: "reviewing",
+      autoReturnRounds: 0,
+      needsHumanReason: "code-scanning-alerts",
+    });
+    expect(mockRerunFailedJobs).not.toHaveBeenCalled();
+  });
+
   it("returns the worker when a check of the same run is really red", async () => {
     mockFetchCheckRunsForHead.mockResolvedValue([
       check("test-macos", "cancelled"),
