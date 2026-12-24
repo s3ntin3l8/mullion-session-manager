@@ -531,7 +531,9 @@ async function stubFullscreenTerminal(page) {
       const server = ws.connectToServer();
       let printed = false;
       server.onMessage((message) => {
-        // Strings are control messages; binary ones are terminal output.
+        // Control messages (strings) pass through; the session's own output
+        // is dropped. The bytes go once, after the first message, which is
+        // the geometry control message sent on attach.
         if (typeof message === "string") ws.send(message);
         if (printed) return;
         printed = true;

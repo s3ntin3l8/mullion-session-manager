@@ -82,19 +82,29 @@ const ENTRY_POINTS: [string, (container: Container) => void][] = [
 const textbox = () => screen.getByRole("textbox", { name: "Terminal text" });
 
 describe.each(ENTRY_POINTS)("TerminalPane copy sheet from %s", (_name, open) => {
-  it("shows and copies the screen of a fullscreen program", async () => {
+  it("shows and copies the screen, holding focus without asking for a keyboard", async () => {
     stubFakeWebSocket(true);
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     const { container } = renderPane();
-    stubAlternateScreen(getLatestTermInstance(), [], ["> fix the test", "Done."]);
+    // Stands in for xterm's own input, which has focus while typing.
+    const terminalInput = container.appendChild(document.createElement("textarea"));
+    const term = getLatestTermInstance();
+    vi.mocked(term.focus).mockImplementation(() => terminalInput.focus());
+    Object.assign(term, { blur: () => terminalInput.blur() });
+    terminalInput.focus();
+    stubAlternateScreen(term, [], ["> fix the test", "Done."]);
 
     open(container);
 
+    expect(textbox()).toHaveFocus();
+    expect(textbox()).toHaveAttribute("inputmode", "none");
     expect(screen.getByText("Current screen")).toBeInTheDocument();
     expect(textbox()).toHaveValue("> fix the test\nDone.");
     await user.click(screen.getByRole("button", { name: "Copy all" }));
     expect(writeText).toHaveBeenCalledWith("> fix the test\nDone.");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(terminalInput).not.toHaveFocus();
   });
 });
 
@@ -107,22 +117,5 @@ describe("TerminalPane copy sheet", () => {
     expect(textbox()).toHaveValue("");
     expect(textbox()).toHaveAttribute("placeholder", "Nothing to copy yet.");
     expect(screen.getByRole("button", { name: "Copy all" })).toBeDisabled();
-  });
-
-  it("moves focus into the sheet without asking for a keyboard, and not back on close", async () => {
-    stubFakeWebSocket(true);
-    const { container } = renderPane();
-    // Stands in for xterm's own input, which has focus while typing.
-    const terminalInput = container.appendChild(document.createElement("textarea"));
-    const term = getLatestTermInstance() as unknown as { blur: ReturnType<typeof vi.fn> };
-    term.blur.mockImplementation(() => terminalInput.blur());
-    terminalInput.focus();
-
-    openFromKeyBar();
-
-    expect(textbox()).toHaveFocus();
-    expect(textbox()).toHaveAttribute("inputmode", "none");
-    await userEvent.setup().click(screen.getByRole("button", { name: "Done" }));
-    expect(terminalInput).not.toHaveFocus();
   });
 });

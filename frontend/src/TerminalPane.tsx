@@ -264,13 +264,11 @@ export function TerminalPane(props: {
     onConsumed: () => {},
   });
   // Touch copy view / scrollback viewer (CopyModeSheet): null while closed,
-  // `{text, title}` while open. `title` distinguishes the two intents the
-  // same affordance covers — "Select text to copy" on a normal session (the
-  // original use) vs. "Scrollback" when the program has switched to the
-  // alternate screen and the only path to history is reading
-  // `term.buffer.normal` (the Codex-during-question case). Every entry
-  // point builds the snapshot with copySheetSnapshot, so the text is the
-  // session's history in either case and only the title differs.
+  // `{text, title}` while open. Every entry point builds the snapshot with
+  // copySheetSnapshot: "Select text to copy" on a normal screen; on the
+  // alternate screen "Scrollback" when there is history behind the program
+  // (the Codex-during-question case), or "Current screen" when the screen is
+  // all there is (a fullscreen program).
   //
   // #3019 — closing keeps the snapshot and only clears `open`, so the sheet
   // stays mounted with its content while it leaves on the spring. Only a
@@ -458,6 +456,7 @@ export function TerminalPane(props: {
   const {
     findOpen,
     setFindOpen,
+    closeFindKeepingFocus,
     findQuery,
     setFindQuery,
     matchState,
@@ -2209,12 +2208,14 @@ export function TerminalPane(props: {
             const liveTerm = termRef.current;
             if (liveTerm)
               setCopyModeSheet({ ...copySheetSnapshot(liveTerm, "Scrollback"), open: true });
+            // The sheet takes the focus, so the bar must not hand it back
+            // to the terminal as it closes.
             // Deliberately NOT inside the `if` above: the bar closes either
             // way. A null term means "nothing to show", not "leave the bar
             // hanging open over a Terminal that was never mounted" — moving
             // this line up into the `if` would resurrect exactly that edge
             // case. (Hermes review, PR #1488.)
-            setFindOpen(false);
+            closeFindKeepingFocus();
           }}
           onClose={() => setFindOpen(false)}
         />
