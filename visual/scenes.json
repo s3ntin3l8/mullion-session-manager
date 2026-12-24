@@ -836,6 +836,30 @@
       }
     },
     {
+      "name": "tasks-overlap-hold",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop", "phone"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": ".tasks-phone-strip-chip:has-text(\"Ready\"), .kanban-column[data-status=\"ready\"] .kanban-column-title"
+        },
+        {
+          "waitFor": "text=services/api/src/routes/transactions/tax.ts"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "attention",
       "serial": true,
       "path": "/",
