@@ -246,7 +246,10 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       failTurn(child, "You've hit your limit. Resets in 1h");
       const errorWake = () => f.queued().find((m) => m.text.includes("API error"));
       await waitUntil(() => errorWake() !== undefined, DEBOUNCED_WAIT_MS);
-      expect(errorWake()!.text).toMatch(/API error \(rate_limit\), resets \d\d:\d\d UTC/);
+      // A reset on the next UTC day is rendered with its date.
+      expect(errorWake()!.text).toMatch(
+        /API error \(rate_limit\), resets (\d{4}-\d\d-\d\d )?\d\d:\d\d UTC/,
+      );
     });
 
     it("wakes again for a second failure right after a wait returned the first", async () => {
