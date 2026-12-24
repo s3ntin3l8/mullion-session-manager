@@ -901,6 +901,18 @@ describe("terminal title across a restart (issue #4331)", () => {
     expect(session.toInfo()).toMatchObject({ activity: "idle", attention: true });
   });
 
+  it("keeps reading status from a live title when the same session re-attaches", async () => {
+    await spawnSession(fixture.manager, { command: "claude" });
+    emitTitle("Ready");
+
+    const session = await restart();
+    emitTitle("Working…");
+    // Only the attach client dies; getOrCreate() re-spawns the same Session.
+    fakePtyChildren.at(-1)!.kill();
+    expect(await spawnSession(fixture.manager, { command: "claude" })).toBe(session);
+    expect(session.toInfo()).toMatchObject({ lastTitle: "Working…", activity: "working" });
+  });
+
   it("writes the state file for a changed title only", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
