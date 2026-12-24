@@ -158,6 +158,20 @@ describe("auto-claim pacing (#4159)", () => {
     expect(ready.map((id) => claimPacingReason(app, id))).toEqual([null, null, null, null]);
   });
 
+  it("does not pace a queued round, which is work already started", async () => {
+    const { projectId, ready } = setup(1);
+    const queued = insertTask(projectId, {
+      branchName: "mullion/task-queued-round",
+      resumeQueued: true,
+      boardOrder: 2,
+    });
+    load.perCore = 2;
+
+    await runOneSweep();
+
+    expect(statuses([...ready, queued])).toEqual(["ready", "claimed"]);
+  });
+
   it("claims nothing onto a loaded host, and resumes once the load drops", async () => {
     const { ready } = setup();
     load.perCore = 1.3;
