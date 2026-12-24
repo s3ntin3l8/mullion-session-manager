@@ -949,11 +949,16 @@ approval` (generic on purpose, no title: a notification tray is outside the
   by another tab or the reconciler, a webhook `closed` → `done` sync, or a
   genuinely new task appearing (whether ingested via webhook or the next
   poll sweep) all show up in ~1s instead of on the next poll tick.
-  Deliberately a doorbell, not a data channel: two frame kinds share the
-  channel — `transition` (`taskId`/`projectId`/`kind`/`from`/`to`/`ts`) and
-  `ingested` (`taskId`/`projectId`/`kind`/`ts`, no `from`/`to` since the
-  task wasn't anything before) — and the client always refetches rather
-  than patching a row from either payload, so the board can't drift from
+  Deliberately a doorbell, not a data channel: every frame carries
+  `taskId`/`projectId`/`kind`/`ts` (`TaskEvent`,
+  `src/shared/ws-protocol.ts`), and only `transition` adds `from`/`to`. The
+  other kinds are `ingested`, `blockers`, `hierarchy`, `dispatch`,
+  `workflow-hold`, `nudge`, `setup` (sessions are refetched too), `project`
+  (projects are refetched too) and `settings` (only the settings are
+  refetched; `taskId` and `projectId` are 0 and no value is sent). The client
+  also refetches the settings when the connection reopens after a drop and
+  when a hidden page is shown again. It always refetches rather
+  than patching a row from a payload, so the board can't drift from
   the server's own view. The board's existing ~60s poll (matching the
   watcher's own default sweep interval) stays as the fallback for whenever
   this channel is disconnected or reconnecting — it's additive, not a

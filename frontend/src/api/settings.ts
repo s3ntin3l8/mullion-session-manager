@@ -6,6 +6,7 @@
 // in this PR's write-up. Split out of the former flat frontend/src/api.ts
 // (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
+import { trackSettingsWrite } from "./settingsWrites.js";
 import type {
   AppSettings,
   SettingsPatch,
@@ -38,10 +39,12 @@ export const settingsApi = {
     request<{ name: string; email: string }>("/api/settings/git-identity-default"),
 
   patchSettings: (patch: SettingsPatch) =>
-    request<AppSettings>("/api/settings", {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    }),
+    trackSettingsWrite(
+      request<AppSettings>("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    ),
 
   // #95 — web push (pushClient.ts). Mirrors src/routes/push.ts's routes and
   // schemas exactly. getVapidPublicKey is fetched fresh each subscribe

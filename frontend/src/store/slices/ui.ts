@@ -61,6 +61,7 @@ import {
   pushSidebarHistory,
   sameSidebarTarget,
 } from "../sidebarHistory.js";
+import { createSettingsReader, shareUnchanged } from "../settingsSync.js";
 
 // How many recently focused sessions the store remembers (recentSessionIds).
 const RECENT_SESSION_LIMIT = 20;
@@ -266,7 +267,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     set({
       settings: next,
       theme: resolveTheme(next.theme),
-      terminalPrefs: deriveTerminalPrefs(next),
+      terminalPrefs: shareUnchanged(get().terminalPrefs, deriveTerminalPrefs(next)),
       hideEndedSessions: next.sessions.hideEndedSessions,
       showTaskSessions: next.sessions.showTaskSessions,
       // Task Master Settings UI follow-up — recomputed on every settings
@@ -288,6 +289,32 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     });
     writeString(STORAGE_KEYS.themeHint, resolveTheme(next.theme));
   }
+
+  function withPatch(base: AppSettings, patch: SettingsPatch): AppSettings {
+    // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
+    // param) — `base` has already drifted from the defaults once one patch is
+    // on it, so deepMerge can't infer a field's nullability from it alone. See
+    // deepMerge's own doc comment (settingsMerge.ts) for the null <-> value
+    // transition bug this fixes.
+    return withWholeRoundModels(
+      withWholeMcpServers(
+        withWholeProviderMap(deepMerge(base, patch, DEFAULT_SETTINGS), patch),
+        patch,
+      ),
+      patch,
+    );
+  }
+
+  // An edit still waiting for its debounce stays on top of the server's copy.
+  const readSettings = createSettingsReader((fetched) => {
+    const { settings, settingsLoaded } = get();
+    const next = shareUnchanged(
+      settings,
+      pendingPatch ? withPatch(fetched, pendingPatch) : fetched,
+    );
+    if (next !== settings || !settingsLoaded) applySettings(next);
+    if (!settingsLoaded) set({ settingsLoaded: true });
+  });
 
   // #3010 — applies one change to the active workspace's halves and keeps
   // the device-local copy in step. A no-op change writes nothing.
@@ -461,27 +488,15 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       get().setViewMode("list");
     },
 
-    hydrateSettings: async () => {
-      const settings = await api.getSettings();
-      applySettings(settings);
-      set({ settingsLoaded: true });
-    },
+    hydrateSettings: readSettings,
+
+    refetchSettings: () =>
+      readSettings().catch((err) => {
+        console.error("Failed to refetch settings", err);
+      }),
 
     updateSettings: (patch) => {
-      // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
-      // param) — `get().settings` has already drifted from the defaults by
-      // the time a second updateSettings() call lands, so deepMerge can't
-      // infer a field's nullability from it alone. See deepMerge's own doc
-      // comment (settingsMerge.ts) for the null <-> value transition bug
-      // this fixes.
-      const next = withWholeRoundModels(
-        withWholeMcpServers(
-          withWholeProviderMap(deepMerge(get().settings, patch, DEFAULT_SETTINGS), patch),
-          patch,
-        ),
-        patch,
-      );
-      applySettings(next);
+      applySettings(withPatch(get().settings, patch));
 
       pendingPatch = pendingPatch
         ? withWholeRoundModels(

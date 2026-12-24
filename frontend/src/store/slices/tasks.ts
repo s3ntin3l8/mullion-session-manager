@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
 import { setGlobalRateLimitMax } from "../../api/client.js";
 import { connectTasksStream } from "../../tasksClient.js";
+import { watchSettings } from "../settingsSync.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
 import { askAboutPrerequisites, askPrompt } from "../../claimPrerequisites.js";
@@ -312,7 +313,12 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       // mechanism. The 60s poll (SessionsSlice's startLiveRefresh) stays as
       // the fallback for whenever this channel is disconnected or
       // reconnecting.
-      const handle = connectTasksStream((kind) => {
+      const onFrame = (kind: string) => {
+        // #4376 — the settings changed; the tasks did not.
+        if (kind === "settings") {
+          settings.changed();
+          return;
+        }
         // #2245 — a setup-recipe status change lives on the session row.
         if (kind === "setup") void get().refreshSessions();
         // #3592 — a project's settings changed (an agent set its setup recipe).
@@ -322,8 +328,14 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
           tasksEventRefreshTimer = null;
           void get().refreshTasks();
         }, TASKS_EVENT_REFRESH_DEBOUNCE_MS);
+      };
+      const handle = connectTasksStream(onFrame, {
+        onDrop: () => settings.dropped(),
+        onReopen: () => settings.reopened(),
       });
+      const settings = watchSettings(() => void get().refetchSettings(), handle);
       return () => {
+        settings.dispose();
         handle.close();
         if (tasksEventRefreshTimer) {
           clearTimeout(tasksEventRefreshTimer);
