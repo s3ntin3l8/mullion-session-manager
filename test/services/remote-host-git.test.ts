@@ -169,6 +169,13 @@ describe("RemoteHostClient", () => {
       );
     });
 
+    it("git.pushBranch passes behindRemote through", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { ok: true, behindRemote: true }));
+      await expect(client().git.pushBranch("/x/y", "mullion/task-1", "ghp_token")).resolves.toEqual(
+        { ok: true, behindRemote: true },
+      );
+    });
+
     it("git.clone POSTs {url, name, token} to /internal/git-clone with a request timeout above the agent's clone budget", async () => {
       const timeout = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(async () =>

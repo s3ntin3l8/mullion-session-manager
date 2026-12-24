@@ -223,4 +223,98 @@ describe("git-push", () => {
       expect(log).toBe("concurrent change");
     });
   });
+
+  describe("a task branch that is only behind the remote (#4326)", () => {
+    const BRANCH = "mullion/task-9";
+    const remoteTip = () => git(bareRemote, ["rev-parse", BRANCH]).trim();
+
+    function commit(cwd: string, name: string) {
+      fs.writeFileSync(path.join(cwd, name), name);
+      git(cwd, ["add", "-A"]);
+      git(cwd, ["commit", "-m", name, "--no-verify"]);
+    }
+
+    // What GitHub's "Update branch" does: a merge of main lands on the PR
+    // branch from somewhere other than the worktree.
+    function mergeMainElsewhere() {
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), "git-push-test-other3-"));
+      git(other, ["clone", bareRemote, "."]);
+      git(other, ["checkout", "-b", "main-moves", `origin/${BRANCH}`]);
+      commit(other, "main.txt");
+      git(other, ["checkout", BRANCH]);
+      git(other, ["merge", "--no-ff", "-m", "merge main", "main-moves"]);
+      git(other, ["push", "origin", BRANCH]);
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+
+    beforeEach(async () => {
+      git(workdir, ["checkout", "-b", BRANCH]);
+      commit(workdir, "one.txt");
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+    });
+
+    it("leaves the remote alone and reports behindRemote", async () => {
+      mergeMainElsewhere();
+      const merged = remoteTip();
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN);
+
+      expect(result).toEqual({ ok: true, behindRemote: true });
+      expect(remoteTip()).toBe(merged);
+    });
+
+    it("still sends a compared push when the local branch is behind", async () => {
+      mergeMainElsewhere();
+      const expectedRemoteSha = remoteTip();
+      const sourceSha = git(workdir, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD~1",
+        "-m",
+        "amended",
+      ]).trim();
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN, { expectedRemoteSha, sourceSha });
+
+      expect(result).toEqual({ ok: true });
+      expect(remoteTip()).toBe(sourceSha);
+    });
+
+    it("still delivers a commit the worker dropped on purpose", async () => {
+      commit(workdir, "two.txt");
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+      git(workdir, ["reset", "--hard", "HEAD~1"]);
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN);
+
+      expect(result).toEqual({ ok: true });
+      expect(remoteTip()).toBe(git(workdir, ["rev-parse", "HEAD"]).trim());
+    });
+
+    it("skips the push when the reflog cannot be read", async () => {
+      commit(workdir, "two.txt");
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+      const pushed = remoteTip();
+      git(workdir, ["reset", "--hard", "HEAD~1"]);
+      fs.rmSync(path.join(workdir, ".git", "logs", "refs", "heads", BRANCH));
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN);
+
+      expect(result).toEqual({ ok: true, behindRemote: true });
+      expect(remoteTip()).toBe(pushed);
+    });
+
+    it("force-pushes a rebased branch", async () => {
+      git(workdir, ["checkout", "main"]);
+      commit(workdir, "base.txt");
+      git(workdir, ["checkout", BRANCH]);
+      git(workdir, ["rebase", "main"]);
+
+      const result = await pushBranch(workdir, BRANCH, TOKEN);
+
+      expect(result).toEqual({ ok: true });
+      expect(remoteTip()).toBe(git(workdir, ["rev-parse", "HEAD"]).trim());
+    });
+  });
 });

@@ -449,5 +449,35 @@ describe("promoteTaskToPR", () => {
       });
       cleanup(remote, cwd);
     });
+
+    it.each([
+      { prNumber: null, rebase: true },
+      { prNumber: 9, rebase: false },
+    ])(
+      "names the workflow file behind long ref names (PR $prNumber)",
+      async ({ prNumber, rebase }) => {
+        const branch = `mullion/task-1-${"long-slug-".repeat(12)}end`;
+        const line = ` ! [remote rejected] ${branch} -> ${branch} (refusing to allow a GitHub App to create or update workflow \`.github/workflows/ci.yml\` without \`workflows\` permission)`;
+        const remote = createBareRemote();
+        const cwd = createGitRepoWithRemote(remote);
+        spiedPushHostBranch.mockResolvedValueOnce({
+          ok: true,
+          value: { ok: false, detail: line },
+        });
+
+        const result = await promoteTaskToPR(
+          { config: {} } as never,
+          baseTask({ id: 7, worktreePath: cwd, branchName: branch, prNumber }),
+          baseProject({ cwd }),
+        );
+
+        const detail = (result as { detail: string }).detail;
+        expect(detail).toContain("`.github/workflows/ci.yml`");
+        expect(detail).not.toContain("remote rejected");
+        expect(/rebase/.test(detail)).toBe(rebase);
+        expect(detail.includes("compare the two")).toBe(!rebase);
+        cleanup(remote, cwd);
+      },
+    );
   });
 });

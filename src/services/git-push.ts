@@ -81,6 +81,17 @@
 // (first push) the fetch fails to find it, `refs/remotes/origin/<branch>`
 // stays unresolved, and git treats the bare lease as an ordinary push in
 // that case (verified) — no separate no-lease fallback needed for it.
+//
+// Behind the remote (#4326): the lease cannot tell a rewrite from a branch
+// that is merely behind, since both match the sha just fetched. GitHub can
+// move a PR branch without the worktree following (its "Update branch"
+// button, Mullion's own blocker sweep), and pushing the older tip would
+// discard the reviewed and tested head. So when the local branch is a strict
+// ancestor of the fetched one, nothing is pushed and the result says
+// `behindRemote` — unless the remote sha was once the local branch's own tip
+// (per its reflog), which means the worker dropped a commit on purpose and
+// that rewind is still delivered. An unreadable or empty reflog counts as
+// "never was". A failed fetch or ancestry check pushes as before.
 import { runGitCommand } from "./git-run.js";
 import { isPlainBranchName } from "./git-refs.js";
 
@@ -109,6 +120,30 @@ export interface PushResult {
   /** Redacted — safe to log or return in an HTTP error body. Only set when
    * `!ok`. */
   detail?: string;
+  /** Nothing was pushed: the local branch is only behind the remote one, so
+   * the remote already has every local commit (see this file's header). Absent
+   * from an agent build that predates it. */
+  behindRemote?: boolean;
+}
+
+/** True when the local branch is a strict ancestor of the fetched remote one
+ * and never had the remote sha as its tip — see this file's header. */
+async function isOnlyBehindRemote(
+  cwd: string,
+  branch: string,
+  token: string,
+  encodedCredential: string,
+): Promise<boolean> {
+  const read = (args: string[]) =>
+    runGitCommand(cwd, args, null, token, encodedCredential, GIT_FETCH_TIMEOUT_MS);
+  const localRef = `refs/heads/${branch}`;
+  const tips = await read(["rev-parse", localRef, `refs/remotes/origin/${branch}`]);
+  if (!tips.ok) return false;
+  const [local, remote] = tips.stdout.trim().split(/\s+/);
+  if (!local || !remote || local === remote) return false;
+  if (!(await read(["merge-base", "--is-ancestor", local, remote])).ok) return false;
+  const reflog = await read(["log", "-g", "--no-show-signature", "--format=%H", localRef, "--"]);
+  return !(reflog.ok && reflog.stdout.split(/\s+/).includes(remote));
 }
 
 /**
@@ -121,8 +156,9 @@ export interface PushResult {
  * outside a human's own promoted-session branch), fetches the branch first
  * and force-pushes with a bare `--force-with-lease` (no explicit sha —
  * see this file's header comment for why that's equivalent here) so a
- * rewritten task branch can still be delivered. Any other branch is pushed
- * exactly as before, never forced.
+ * rewritten task branch can still be delivered; a task branch that is only
+ * behind the remote one is left unpushed (`behindRemote`). Any other branch is
+ * pushed exactly as before, never forced.
  *
  * Never throws. Every failure path (spawn error, non-zero exit, timeout)
  * resolves `{ ok: false, detail }` with `detail` already redacted of the
@@ -151,7 +187,7 @@ export async function pushBranch(
     // the remote yet) just means the lease falls back to whatever's
     // already local — see this file's header comment for why that's still
     // never worse than not fetching at all.
-    await runGitCommand(
+    const fetched = await runGitCommand(
       cwd,
       ["fetch", "--quiet", "origin", branch],
       headerValue,
@@ -159,6 +195,9 @@ export async function pushBranch(
       encodedCredential,
       GIT_FETCH_TIMEOUT_MS,
     );
+    if (fetched.ok && (await isOnlyBehindRemote(cwd, branch, token, encodedCredential))) {
+      return { ok: true, behindRemote: true };
+    }
   }
 
   // Pin both ends of a compared push. Refreshing the lease could accept a

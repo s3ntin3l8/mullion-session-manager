@@ -570,16 +570,21 @@ const WORKFLOW_PERMISSION_REFUSAL = /without `?workflows?`? (permission|scope)/;
 
 /** The sync error for a push GitHub refused over workflow permission. The
  * gate already cleared this branch (it would have held it otherwise), so the
- * host CAN report workflow changes: do not blame it. Quote GitHub's own line,
- * the only way to tell a branch that is merely behind the default branch's
- * workflow changes from one that really edits them. */
-function workflowRefusalDetail(stderr: string): string {
+ * host CAN report workflow changes: do not blame it. Quote GitHub's own reason,
+ * which names the workflow file; the ref names before it can be long enough to
+ * cut it off. With a pull request open, the refusal is about how the worktree
+ * differs from the PR branch, so a rebase is not the advice. */
+function workflowRefusalDetail(stderr: string, hasPullRequest: boolean): string {
   const line = stderr
     .split("\n")
     .map((l) => l.replace(/^remote:\s*/, "").trim())
     .find((l) => WORKFLOW_PERMISSION_REFUSAL.test(l));
-  const quoted = line ? ` ("${line.length > 300 ? `${line.slice(0, 300)}…` : line}")` : "";
-  return `GitHub refused the push over workflow permission, which the approval check did not see${quoted}. The usual cause is a branch behind the default branch's workflow changes: rebase it onto the default branch, or push it manually`;
+  const reason = line && (/\((.*)\)\s*$/.exec(line)?.[1] ?? line);
+  const quoted = reason ? ` ("${reason.length > 300 ? `${reason.slice(0, 300)}…` : reason}")` : "";
+  const advice = hasPullRequest
+    ? "The worktree's commit differs from the pull request branch in workflow files: compare the two before pushing"
+    : "The usual cause is a branch behind the default branch's workflow changes: rebase it onto the default branch, or push it manually";
+  return `GitHub refused the push over workflow permission, which the approval check did not see${quoted}. ${advice}`;
 }
 
 /** The push every caller below shares, once preparePromotion (and, on the
@@ -624,7 +629,15 @@ async function pushForPromotion(
     return { ok: false, reason: "push-failed", detail };
   }
   const { value } = pushResult;
-  if (value.ok) return null;
+  if (value.ok) {
+    if (value.behindRemote) {
+      app.log.info(
+        { taskId: task.id },
+        "task promote: the worktree is only behind the task's branch on origin — not pushed",
+      );
+    }
+    return null;
+  }
   // Backstop for a host whose agent cannot report workflow paths: GitHub
   // refuses a workflow edit pushed without `workflows` permission, so say
   // what that means instead of leaving the raw git stderr.
@@ -638,7 +651,7 @@ async function pushForPromotion(
   }
   const stderr = value.detail ?? "";
   const detail = WORKFLOW_PERMISSION_REFUSAL.test(stderr)
-    ? workflowRefusalDetail(stderr)
+    ? workflowRefusalDetail(stderr, task.prNumber !== null)
     : stderr || "Failed to push the task's branch";
   recordGithubSyncError(app, task.id, detail);
   return { ok: false, reason: "push-failed", detail };
