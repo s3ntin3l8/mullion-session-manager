@@ -67,9 +67,34 @@ export function githubResourceOf(path: string): GitHubResource {
   return path.split("?")[0] === "/graphql" ? "graphql" : "core";
 }
 
-function keyFor(authorization: string, resource: GitHubResource): string {
+export const ANONYMOUS_CREDENTIAL = "anonymous";
+
+/**
+ * Which credential an Authorization header spends from, for the budget below and
+ * the rate-limit pause (github-fetch.ts). Never contains the token.
+ */
+export function githubCredentialKey(authorization: string | null | undefined): string {
+  if (!authorization) return ANONYMOUS_CREDENTIAL;
   const token = authorization.replace(/^\s*(bearer|token)\s+/i, "").trim();
-  return `${githubBudgetIdentity(token)} ${resource}`;
+  // An App JWT is signed anew for every call; the App it speaks for is not.
+  return appIdOfJwt(token) ?? githubBudgetIdentity(token);
+}
+
+function appIdOfJwt(token: string): string | null {
+  const parts = token.split(".");
+  if (!token.startsWith("eyJ") || parts.length !== 3) return null;
+  try {
+    const { iss } = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as {
+      iss?: string | number;
+    };
+    return `app-jwt:${iss ?? ""}`;
+  } catch {
+    return "app-jwt:";
+  }
+}
+
+function keyFor(authorization: string, resource: GitHubResource): string {
+  return `${githubCredentialKey(authorization)} ${resource}`;
 }
 
 function headerNumber(headers: Headers | undefined, name: string): number | null {
@@ -144,8 +169,8 @@ export function setGitHubBudgetLogger(next: GitHubBudgetLogger | undefined): voi
 }
 
 /**
- * GitHub refused a request. Only times the resume log line and gates nothing: a
- * REST refusal pauses every sender (github-fetch.ts), a GraphQL one only GraphQL.
+ * GitHub refused a request. Only times the resume log line and gates nothing:
+ * the pauses themselves are kept per credential (github-fetch.ts).
  */
 export function noteGitHubPause(until: number): void {
   pausedUntil = Math.max(pausedUntil, until);

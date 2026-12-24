@@ -404,19 +404,20 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     activityTracker.clearDirty(key);
     // When the reserve lifts, if this refresh is skipped for it.
     let resumeAt = Infinity;
+    let token: string | null = null;
     try {
-      // Paused: skip quietly, the refusal that started it was logged (#4238).
-      if (isGitHubRateLimited()) return;
       // #489 remaining scope — resolved per-repo, "read" scope (an App
       // installation token is scoped to a single repo, so there's no
       // longer one token to resolve for the whole poll). Falls back to
       // the shared PAT/OAuth token when no App covers this repo or none
       // is configured.
-      const token = await resolveGitHubToken(app, state.repoRef, "read");
+      token = await resolveGitHubToken(app, state.repoRef, "read");
       if (!token) {
         app.log.debug({ owner, repo }, "[github-pr-poller] no GitHub token available, skipping");
         return;
       }
+      // Paused: skip quietly, the refusal that started it was logged (#4238).
+      if (isGitHubRateLimited(token)) return;
       const reserve = githubReserve(token);
       if (reserve.level === "refuse") {
         state.slowdown = BACKGROUND_SLOWDOWN;
@@ -429,7 +430,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
       // request GitHub itself refused, which arrives as a plain GitHubApiError.
       if (
         err instanceof GitHubRateLimitError ||
-        (err instanceof GitHubApiError && isGitHubRateLimited())
+        (err instanceof GitHubApiError && token !== null && isGitHubRateLimited(token))
       ) {
         app.log.debug({ owner, repo }, "[github-pr-poller] skipped for the GitHub rate limit");
       } else if (err instanceof GitHubApiError) {

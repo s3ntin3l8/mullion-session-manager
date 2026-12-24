@@ -976,8 +976,11 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
   it("#759 — does not attempt an auto-approve while the install-wide GitHub rate-limit budget is in effect", async () => {
     const app = await openApp();
     try {
+      // The sweep skips a repository by its own credential, so it needs one.
+      reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+      reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
       await createAutoApproveCandidate(app);
-      recordGitHubRateLimit(Date.now() + 60_000);
+      recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
 
       await reconcileTasks(app);
 

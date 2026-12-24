@@ -5,7 +5,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
-import { isGitHubRateLimited, githubRateLimitRemainingMs } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import {
   postReviewFindingsComment,
   recordGithubSyncError,
@@ -268,15 +268,9 @@ export async function retryPendingReviewPosts(
       reviewPostRetryBackoff.clear(task.id);
       continue;
     }
-    if (isGitHubRateLimited()) {
-      app.log.debug(
-        { sweep: "retryPendingReviewPosts", resumeInMs: githubRateLimitRemainingMs() },
-        "task reconcile: skipping sweep — GitHub rate limit is in effect",
-      );
-      return;
-    }
     if (attempted >= MAX_REVIEW_POST_RETRIES_PER_SWEEP) return;
     if (!reviewPostRetryBackoff.shouldAttempt(task.id, now)) continue;
+    if (await isProjectGitHubPaused(app, project)) continue;
     attempted++;
     await attemptPendingReviewPost(app, task, project, pending, raw, true, onLanded);
   }

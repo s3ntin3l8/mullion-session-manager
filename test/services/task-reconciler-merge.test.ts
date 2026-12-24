@@ -905,8 +905,11 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
   it("#759 — does not attempt a merge while the install-wide GitHub rate-limit budget is in effect", async () => {
     const app = await openApp();
     try {
+      // The sweep skips a repository by its own credential, so it needs one.
+      reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+      reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
       await createDoneTaskWithPendingMerge(app);
-      recordGitHubRateLimit(Date.now() + 60_000);
+      recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
 
       await reconcileTasks(app);
 

@@ -17,8 +17,8 @@ import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
-import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
+import { autoApproveRetryBackoff } from "./task-reconciler-shared.js";
 import { clearStaleNeedsHumanReasons } from "./task-stale-needs-human.js";
 
 /**
@@ -80,7 +80,6 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
   // #2140 — forget closed-PR grace windows of tasks that left `reviewing`.
   pruneClosedPrGrace(app);
-  if (skipSweepIfGitHubRateLimited(app, "processReviewingPrState")) return;
   await clearStaleNeedsHumanReasons(app);
   // A task waiting out a closed-PR grace window is read here whatever its
   // project's autoApprove: the auto-approve sweep skips some of its tasks
@@ -117,9 +116,9 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
-    if (isGitHubRateLimited()) return;
     const last = reviewingPrStateCheckedAt.get(task.id);
     if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
+    if (await isProjectGitHubPaused(app, project, "read")) continue;
     checked++;
     reviewingPrStateCheckedAt.set(task.id, now);
     try {

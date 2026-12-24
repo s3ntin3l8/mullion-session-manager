@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
@@ -61,8 +61,6 @@ export async function repollUnmergedDoneTasks(
   ) => void,
 ): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
-  if (isGitHubRateLimited()) return;
-
   const now = Date.now();
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -87,11 +85,14 @@ export async function repollUnmergedDoneTasks(
           ? FLAGGED_REPOLL_INTERVAL_MS
           : REPOLL_INTERVAL_MS;
       return now - (lastPolledAt.get(task.id) ?? 0) >= interval;
-    })
-    .slice(0, MAX_REPOLLS_PER_SWEEP);
+    });
 
+  // Capped here, not on the rows: paused repositories must not take the slots.
+  let polled = 0;
   for (const { task, project } of rows) {
-    if (isGitHubRateLimited()) return;
+    if (polled >= MAX_REPOLLS_PER_SWEEP) return;
+    if (await isProjectGitHubPaused(app, project)) continue;
+    polled++;
     recordPoll(task.id, now);
     try {
       const repoRef = await resolveRepoRef(app, project);

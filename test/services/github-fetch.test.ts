@@ -6,10 +6,12 @@ import {
   GitHubApiError,
   GitHubRateLimitError,
   isGitHubRateLimited,
-  githubRateLimitRemainingMs,
+  githubRateLimitedUntil,
   recordGitHubRateLimit,
   resetGitHubRateLimitForTests,
 } from "../../src/services/github-fetch.js";
+import { githubCredentialKey } from "../../src/services/github-budget.js";
+import { registerGitHubBudgetIdentity } from "../../src/services/github-token-identity.js";
 
 function textResponse(status: number, body: string, headers?: Record<string, string>) {
   return new Response(body, { status, headers });
@@ -76,26 +78,124 @@ describe("github-fetch service", () => {
   });
 
   describe("the shared budget", () => {
-    it("isGitHubRateLimited/githubRateLimitRemainingMs reflect what recordGitHubRateLimit sets", () => {
-      expect(isGitHubRateLimited()).toBe(false);
-      recordGitHubRateLimit(Date.now() + 10_000);
-      expect(isGitHubRateLimited()).toBe(true);
-      expect(githubRateLimitRemainingMs()).toBeGreaterThan(0);
-      expect(githubRateLimitRemainingMs()).toBeLessThanOrEqual(10_000);
+    it("isGitHubRateLimited/githubRateLimitedUntil reflect what recordGitHubRateLimit sets", () => {
+      expect(isGitHubRateLimited("t")).toBe(false);
+      const resumeAt = Date.now() + 10_000;
+      recordGitHubRateLimit("Bearer t", resumeAt);
+      expect(isGitHubRateLimited("t")).toBe(true);
+      expect(githubRateLimitedUntil()).toBe(resumeAt);
     });
 
     it("recordGitHubRateLimit only ever extends the budget, never shortens it", () => {
-      recordGitHubRateLimit(Date.now() + 60_000);
-      const before = githubRateLimitRemainingMs();
-      recordGitHubRateLimit(Date.now() + 1_000); // an earlier resume time than what's already set
-      expect(githubRateLimitRemainingMs()).toBeGreaterThanOrEqual(before - 50); // unchanged (minus test jitter)
+      const later = Date.now() + 60_000;
+      recordGitHubRateLimit("Bearer t", later);
+      recordGitHubRateLimit("Bearer t", later - 59_000);
+      expect(githubRateLimitedUntil()).toBe(later);
+    });
+  });
+
+  describe("pauses per credential", () => {
+    const inSeconds = (seconds: number) => String(Math.floor(Date.now() / 1000) + seconds);
+    const spent = (seconds: number, status = 403) =>
+      textResponse(status, "spent", {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": inSeconds(seconds),
+      });
+    const send = (token: string | null, path = "/repos/o/r") =>
+      githubApiFetch(path, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+    const ok = () => fetchMock.mockImplementation(async () => textResponse(200, "{}"));
+    const refused = (token: string | null, path?: string) =>
+      expect(send(token, path)).rejects.toBeInstanceOf(GitHubRateLimitError);
+    const sent = async (token: string | null, path?: string) =>
+      expect((await send(token, path)).status).toBe(200);
+    /** A limit on a request with `token`, after which GitHub answers again. */
+    async function limit(token: string | null, res: Response, path?: string) {
+      fetchMock.mockResolvedValueOnce(res);
+      await send(token, path);
+      ok();
+    }
+
+    it.each([403, 429])(
+      "a primary limit (%i) pauses only the credential and resource that hit it",
+      async (status) => {
+        await limit("a", spent(600, status));
+
+        await refused("a");
+        await sent("a", "/graphql");
+        await sent("b");
+        await sent(null);
+      },
+    );
+
+    it.each<[string, () => Response]>([
+      ["403 with Retry-After", () => textResponse(403, "slow", { "retry-after": "60" })],
+      ["429 without budget headers", () => textResponse(429, "slow")],
+    ])("a secondary limit (%s) pauses every authenticated credential", async (_title, res) => {
+      registerGitHubBudgetIdentity("ghs_first", "installation:1");
+      await limit("ghs_first", res());
+
+      await refused("ghs_first");
+      await refused("another-installation", "/graphql");
+      await sent(null);
+    });
+
+    it("a limit on unauthenticated requests pauses only those", async () => {
+      await limit(null, textResponse(429, "slow"));
+
+      await refused(null);
+      await sent("a");
+      expect(githubRateLimitedUntil()).toBeNull();
+    });
+
+    it("ends each pause at its own reset", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await limit("a", spent(60));
+        await limit("b", spent(600));
+        await limit(null, spent(120));
+        const start = Date.now();
+
+        vi.setSystemTime(start + 61_000);
+        await sent("a");
+        await refused("b");
+        await refused(null);
+
+        vi.setSystemTime(start + 121_000);
+        await sent(null);
+        await refused("b");
+
+        vi.setSystemTime(start + 601_000);
+        await sent("b");
+        expect(githubRateLimitedUntil()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the pause of an installation across a new token, and of an App across a new JWT", async () => {
+      const jwt = (iss: string, nonce: string) =>
+        [{ alg: "RS256" }, { iss, nonce }]
+          .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+          .join(".") + `.sig-${nonce}`;
+      registerGitHubBudgetIdentity("ghs_old", "installation:2");
+      registerGitHubBudgetIdentity("ghs_new", "installation:2");
+      await limit("ghs_old", spent(600));
+      await limit(jwt("11", "one"), spent(600));
+
+      await refused("ghs_new");
+      await refused(jwt("11", "two"));
+      await sent(jwt("22", "one"));
+      expect(githubCredentialKey(`Bearer ${jwt("11", "one")}`)).toBe("app-jwt:11");
+      expect(githubCredentialKey("Bearer secret-token")).not.toContain("secret-token");
     });
   });
 
   describe("githubApiFetch", () => {
     it("short-circuits with GitHubRateLimitError, without calling fetch, once the budget is set", async () => {
-      recordGitHubRateLimit(Date.now() + 10_000);
-      await expect(githubApiFetch("/repos/o/r")).rejects.toBeInstanceOf(GitHubRateLimitError);
+      recordGitHubRateLimit("Bearer t", Date.now() + 10_000);
+      await expect(
+        githubApiFetch("/repos/o/r", { headers: { Authorization: "Bearer t" } }),
+      ).rejects.toBeInstanceOf(GitHubRateLimitError);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -103,18 +203,18 @@ describe("github-fetch service", () => {
       fetchMock.mockResolvedValueOnce(
         textResponse(403, "no access", { "x-ratelimit-remaining": "0", "retry-after": "20" }),
       );
-      const res = await githubApiFetch("/repos/o/r");
+      const res = await githubApiFetch("/repos/o/r", { headers: { Authorization: "Bearer t" } });
       // The response is handed back unchanged — 403/404/etc mean different
       // things to different callers, so this function never decides for them.
       expect(res.status).toBe(403);
       // ...but the shared budget still learns about it.
-      expect(isGitHubRateLimited()).toBe(true);
+      expect(isGitHubRateLimited("t")).toBe(true);
     });
 
     it("does not record anything for an ordinary non-rate-limit failure", async () => {
       fetchMock.mockResolvedValueOnce(textResponse(404, "not found"));
-      await githubApiFetch("/repos/o/r");
-      expect(isGitHubRateLimited()).toBe(false);
+      await githubApiFetch("/repos/o/r", { headers: { Authorization: "Bearer t" } });
+      expect(isGitHubRateLimited("t")).toBe(false);
     });
 
     it("still maps a raw network failure to GitHubApiError(msg, 0), unaffected by the rate-limit budget", async () => {

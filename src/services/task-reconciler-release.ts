@@ -11,10 +11,9 @@ import { maybeAutoEnableConventionalTitles } from "./project-release-please.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { detectReleaseWorkflow } from "./github-write.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { resolveReleaseMerge } from "./release-merge.js";
 import type { ReleaseMergeResult } from "../shared/types.js";
-import { skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
 
 // Autorelease sweep (#744's automatic half) — a per-project
 // projects.autoTagRelease setting has this sweep merge the repo's own open
@@ -179,18 +178,18 @@ const MAX_CONVENTIONAL_TITLES_AUTO_ENABLE_PER_SWEEP = 20;
  * setting before its first task ever claims, not after.
  */
 async function processConventionalTitlesAutoEnable(app: FastifyInstance): Promise<void> {
-  if (skipSweepIfGitHubRateLimited(app, "processConventionalTitlesAutoEnable")) return;
-
   const rows = app.db
     .select()
     .from(projects)
     .where(isNull(projects.conventionalCommitTitlesResolvedAt))
-    .limit(MAX_CONVENTIONAL_TITLES_AUTO_ENABLE_PER_SWEEP)
     .all();
-  if (rows.length === 0) return;
 
+  // Capped here, not in the query: paused repositories must not take the slots.
+  let attempted = 0;
   for (const project of rows) {
-    if (isGitHubRateLimited()) return; // #759 — see the draft-PR sweep's own comment
+    if (attempted >= MAX_CONVENTIONAL_TITLES_AUTO_ENABLE_PER_SWEEP) return;
+    if (await isProjectGitHubPaused(app, project)) continue;
+    attempted++;
     await maybeAutoEnableConventionalTitles(app, project);
   }
 }
@@ -200,7 +199,6 @@ async function processReleaseRequests(app: FastifyInstance): Promise<void> {
   // Same gate as processMergeRequests above — a release merge is real GitHub
   // state, not a passive read.
   if (!resolvedTaskMaster.enabled) return;
-  if (skipSweepIfGitHubRateLimited(app, "processReleaseRequests")) return;
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -232,14 +230,14 @@ async function processReleaseRequests(app: FastifyInstance): Promise<void> {
 
   for (const { project, taskIds, maxRequestedAt } of byProject.values()) {
     if (attempted >= MAX_RELEASE_ATTEMPTS_PER_SWEEP) return;
-    if (isGitHubRateLimited()) return; // #759 — see the draft-PR sweep's own comment
-
     // Quiet gate: wait until no task on this project has landed for
     // RELEASE_QUIET_MS since the MOST RECENT one — a fresh landing resets the
     // window, so a steady trickle of merges never fires until it stops.
     if (now - maxRequestedAt < RELEASE_QUIET_MS) continue;
 
     if (!releaseRetryBackoff.shouldAttempt(project.id, now)) continue;
+    // #759 — see the draft-PR sweep's own comment.
+    if (await isProjectGitHubPaused(app, project)) continue;
 
     attempted++;
     releaseRetryBackoff.record(project.id, now);

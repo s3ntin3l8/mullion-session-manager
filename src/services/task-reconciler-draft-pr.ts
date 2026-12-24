@@ -11,8 +11,8 @@ import { createRetryBackoff } from "./task-retry-backoff.js";
 import type { ComparedPush } from "./git-push.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { reconcileHeldWorkflowChanges } from "./task-workflow-gate.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
-import { autoApproveRetryBackoff, skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
+import { autoApproveRetryBackoff } from "./task-reconciler-shared.js";
 
 /**
  * Opens (or, on a second "-> reviewing", pushes new commits to) a draft PR
@@ -171,7 +171,6 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
   // Re-evaluate held workflow-change approvals before the rate-limit guard:
   // clearing a stale hold only inspects git, never the GitHub REST API.
   await reconcileHeldWorkflowChanges(app);
-  if (skipSweepIfGitHubRateLimited(app, "retryStrandedDraftPRs")) return;
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -214,12 +213,12 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
-        // #759 — re-check mid-pass: a rate limit can land on task N of a
-        // multi-host, multi-task pass, and the sweep-entry check above only
-        // catches a limit already in effect when the tick started.
-        if (isGitHubRateLimited()) return;
-
         if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) continue;
+        // #759 — per task, so a limit that lands mid-pass counts, and before
+        // the attempt is recorded: a paused repository costs no backoff or slot.
+        if (await isProjectGitHubPaused(app, project)) continue;
+        // Re-checked after the await above, for the other hosts' loops.
+        if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
 
         attempted++;
         draftPrRetryBackoff.record(task.id, now);

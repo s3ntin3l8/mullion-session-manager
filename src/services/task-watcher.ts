@@ -1039,7 +1039,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // pause covers the refused request itself, a plain GitHubApiError.
       if (
         err instanceof GitHubRateLimitError ||
-        (err instanceof GitHubApiError && isGitHubRateLimited())
+        (err instanceof GitHubApiError && isGitHubRateLimited(token))
       ) {
         app.log.debug(
           { owner: repoRef.owner, repo: repoRef.repo },
@@ -1791,12 +1791,12 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       //
       // #4238 — these three passes only fill in what the board displays, so
       // they are background requests, and leave out a project whose token's
-      // budget is low (all of them while GitHub is refusing requests).
+      // budget is low or paused.
       sweepCount++;
       const displayContext = new Map(
-        isGitHubRateLimited()
-          ? []
-          : [...githubContext].filter(([, ctx]) => displayChecksDue(ctx.token)),
+        [...githubContext].filter(
+          ([, ctx]) => !isGitHubRateLimited(ctx.token) && displayChecksDue(ctx.token),
+        ),
       );
       await runAtBackgroundPriority(() =>
         resolveStaleTaskBlockers(displayContext, refreshedByClaimPath),

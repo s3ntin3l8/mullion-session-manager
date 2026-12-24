@@ -113,7 +113,7 @@ ingest — doesn't survive this feature's own motivating scenario: a
 32-issue roadmap labeled `ready` up front has ~31 candidates with
 dependencies, so "only check tasks with dependencies" filters nothing, and
 a per-sweep cap alone would still mean dozens of calls/project/poll against
-GitHub's rate limit. (`#759` added install-wide 429/`Retry-After` handling —
+GitHub's rate limit. (`#759` added 429/`Retry-After` handling —
 see "GitHub rate limiting" below — as the actual backstop against that
 overrun; the per-sweep caps here still matter on their own terms, to keep
 one project/pass from starving the others out of a poll tick, not just to
@@ -1877,15 +1877,18 @@ single-blocker case.
 ### GitHub rate limiting (`#759`)
 
 Every GitHub call in the process — REST or GraphQL, read or write, task
-sync or task-reconciler.ts's own sweeps — shares one install-wide budget:
-a module-scope "rate-limited until T" (`github-fetch.ts`), set whenever
+sync or task-reconciler.ts's own sweeps — observes one budget: a module-scope
+"this credential is rate-limited until T" (`github-fetch.ts`, one pause per
+credential and, for a primary limit, per resource; see
+[`github-integration.md`](github-integration.md#request-budget-and-reserve-4238)),
+set whenever
 any response classifies as a rate limit (`429` unconditionally, or `403`
 carrying `Retry-After` or `X-RateLimit-Remaining: 0` alongside a
 not-yet-passed `X-RateLimit-Reset`), and observed by both transports —
 `githubApiFetch` (the shared chokepoint most reads and `githubGraphQL` go
 through) and `github-request.ts`'s own `githubRequest` (which deliberately
 bypasses `githubApiFetch` — see that file's header comment — so it checks
-and records independently). A call made while the budget is in effect
+and records independently). A call made while its credential is paused
 fails fast and locally with `GitHubRateLimitError`, without spending a
 request (or its 5s timeout) proving what the budget already knows.
 
@@ -1899,13 +1902,13 @@ there's no single catch site to hook a server-provided resume time into
 without a deeper refactor of the discriminated-result types the sweeps
 already use to swallow errors (`ApproveOutcome`/`PromoteOutcome`-style
 shapes). The transport-level budget gets the same practical protection —
-nothing anywhere in the process makes a GitHub call while rate-limited —
+nothing anywhere in the process makes a GitHub call with a paused credential —
 without that refactor, and it covers call sites this feature doesn't
 enumerate too (`task-watcher.ts`'s dependency/readback/parent-title
-passes). The three sweeps above also each check the budget at their own
-entry point (skip opening a pass known to fail) and once per task inside
-their loop (a limit can land mid-pass) — belt-and-suspenders on top of the
-transport check, logged once per skipped sweep rather than once per call.
+passes). The reconciler sweeps also check each task's (or project's) own
+credential before starting on it (`isProjectGitHubPaused`,
+`github-project-pause.ts`), so a paused repository spends none of a sweep's
+attempts and the others carry on.
 
 **Deliberately not gated at `task-watcher.ts`'s poll-tick level.**
 `autoClaimReadyTasks` and `dispatchQueuedTasks` work with no GitHub

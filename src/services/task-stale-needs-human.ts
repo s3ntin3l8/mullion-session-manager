@@ -14,7 +14,7 @@ import {
   isPassingCheckConclusion,
   latestCheckRunsByName,
 } from "./github.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
@@ -23,7 +23,6 @@ import { readPrCheckRuns } from "./pr-check-runs.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
-import { skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -178,7 +177,6 @@ async function checkAndClearTask(
 
 export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
-  if (skipSweepIfGitHubRateLimited(app, "clearStaleNeedsHumanReasons")) return;
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -204,9 +202,9 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_STALE_CHECKS_PER_SWEEP) return;
-    if (isGitHubRateLimited()) return;
     const last = staleCheckedAt.get(task.id);
     if (last !== undefined && now - last < STALE_CHECK_INTERVAL_MS) continue;
+    if (await isProjectGitHubPaused(app, project, "read")) continue;
     checked++;
     staleCheckedAt.set(task.id, now);
     const reason = task.needsHumanReason as StaleCheckableReason;

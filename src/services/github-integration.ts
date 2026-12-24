@@ -938,7 +938,10 @@ export async function resolveMarkerTokens(
   return {
     markerToken: null,
     markerUnavailable: checks.reason,
-    markerReadToken: getToken(app) ?? fallbackReadToken,
+    // Not the shared token when the App was refused for a rate limit: its reads
+    // must not move to a second budget.
+    markerReadToken:
+      checks.reason === "rate-limited" ? fallbackReadToken : (getToken(app) ?? fallbackReadToken),
   };
 }
 

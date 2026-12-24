@@ -828,9 +828,24 @@ The thresholds are not settings. A background request held back this way does
 not pause anything else.
 
 When GitHub itself refuses a REST request (a `429`, or a `403` that names a
-limit), all requests pause until the time it gives. A refusal of the pull request
-poller's GraphQL query backs off GraphQL only. A token mint refused during the
-pause does not fall back to the shared token.
+limit), Mullion pauses until the time it gives. GitHub counts limits per
+credential, so the pause is per credential too: each App installation, each
+App's JWT, the shared token, and requests without a token. A renewed
+installation token or JWT keeps its pause.
+
+- **Primary limit** (`X-RateLimit-Remaining: 0` with a reset still to come):
+  only the credential and resource (`core` or `graphql`) that hit it pause,
+  until that reset.
+- **Secondary limit** (`Retry-After`, or a `429` without budget headers): every
+  authenticated credential pauses. Requests without a token do not, and a limit
+  on them pauses only them. So the release lookups behind Settings → Hosts keep
+  working while a token is exhausted.
+
+No request is sent with a paused credential. A task sweep over several
+repositories skips only those whose credential is paused. A paused App
+installation does not fall back to the shared token, and neither does a token
+mint that was refused for a limit. A refusal of the pull request poller's
+GraphQL query also keeps its own backoff for all of its GraphQL reads.
 
 The log has one warning for the refusal (method, path without its query,
 status, resource, limit, remaining, `Retry-After` and resume time), or one
@@ -838,11 +853,13 @@ status, resource, limit, remaining, `Retry-After` and resume time), or one
 `info` line, with the duration, when everything is back to normal. Background
 sweeps do not log per repository meanwhile.
 
-While all requests are paused the dashboard shows "GitHub request limit
+While any authenticated credential is paused the dashboard shows "GitHub request limit
 reached. Mullion resumes at HH:MM." above the workspace. Holding back only
 background requests shows nothing. If GitHub is also unreachable, only that
 warning shows. Both times are in `github.rateLimit` of `GET /api/system-stats`
-(`limitedUntil` and `backgroundPausedUntil`, epoch ms or `null`).
+(`limitedUntil` and `backgroundPausedUntil`, epoch ms or `null`). `limitedUntil`
+is when the last pause of any authenticated credential ends; a limit on
+requests without a token does not set it.
 
 ## Finding what used the request budget (#4253)
 

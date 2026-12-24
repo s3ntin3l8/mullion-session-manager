@@ -166,12 +166,12 @@ remaining }`) is modeled on `git-worktree.ts`'s own
   `isIssueStillTrackable` round-trip and 50+ of those in one request is
   exactly the call-volume pattern `#759`/`#777` exist to prevent — with the
   remainder reported (`remaining > 0`), not silently dropped; the toolbar
-  button calls again itself until the sweep finishes. The install-wide
-  GitHub rate-limit budget (`isGitHubRateLimited`, `github-fetch.ts`) is
-  checked once per request, not once per row: a GitHub-linked candidate
-  caught by it is reported failed with a rate-limit reason rather than
-  opening a call the transport layer already knows will fail; a local
-  (no linked issue) candidate is entirely unaffected.
+  button calls again itself until the sweep finishes. A GitHub-linked
+  candidate whose repository's credential is paused
+  (`isProjectGitHubPaused`, `github-project-pause.ts`) is reported failed
+  with a rate-limit reason rather than opening a call the transport layer
+  already knows will fail; other repositories' candidates and local (no
+  linked issue) ones are unaffected.
 
   Clearing a task also attempts to delete its `mullion/task-*` branch on
   origin after confirming the branch has no open PR. Local branch deletion
@@ -2002,7 +2002,7 @@ extensive design comments.
 - **A task board looks like nothing is happening for minutes at a time.**
   Check Settings → Task Master's "Pause auto-claim" toggle first (a paused
   install still dispatches already-queued tasks, but won't pick up new
-  `ready` candidates; a rate-limit park still resumes), then the install-wide GitHub rate limit (a
-  `GitHubRateLimitError` in the server log means every GitHub-dependent
-  sweep is fast-failing until the budget clears — see
+  `ready` candidates; a rate-limit park still resumes), then the GitHub rate limit (a
+  `GitHubRateLimitError` in the server log means requests with that
+  credential are fast-failing until its pause ends — see
   [`tasks-internals.md`](tasks-internals.md#github-rate-limiting-759)).

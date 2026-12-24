@@ -181,8 +181,8 @@ export async function graphql<T>(
   // failure of one isn't masked (or re-warned) by the other's clean response.
   kind: QueryKind = "list",
 ): Promise<T | null> {
-  // Don't pile onto a REST rate limit either — same GitHub account, and the
-  // caller (the poller) will simply retry next tick.
+  // Don't send into an active GraphQL backoff — the caller (the poller) will
+  // simply retry next tick.
   if (Date.now() < graphqlBackoffUntil) return null;
 
   const sent = { method: "POST", path: "/graphql", authorization: `Bearer ${token}` };

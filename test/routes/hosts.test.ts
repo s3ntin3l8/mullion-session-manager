@@ -12,7 +12,11 @@ import {
 } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
-import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
+import {
+  githubApiFetch,
+  isGitHubRateLimited,
+  resetGitHubRateLimitForTests,
+} from "../../src/services/github-fetch.js";
 import { seedHost, seedHostResponse } from "../helpers/hosts.js";
 import { seedAgentIdentity, clearAgentIdentity } from "../helpers/internal-routes.js";
 import {
@@ -774,6 +778,33 @@ describe("hosts route (issue #26)", () => {
         assetUrl: "https://github.com/x/y/a.tgz",
         checksumUrl: "https://github.com/x/y/a.tgz.sha256",
       });
+    });
+
+    it.each<[string, Record<string, string>]>([
+      [
+        "its hourly budget is spent",
+        {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600),
+        },
+      ],
+      ["GitHub asked it to back off", { "retry-after": "600" }],
+    ])("reports updatable: true while the shared token is paused: %s", async (title, headers) => {
+      resetGitHubRateLimitForTests();
+      try {
+        githubResponses.push(new Response("{}", { status: 403, headers }));
+        await githubApiFetch("/repos/o/r", { headers: { Authorization: "Bearer shared-token" } });
+        expect(isGitHubRateLimited("shared-token")).toBe(true);
+        githubResponses.push(releaseWithAssets("https://github.com/x/y/releases/tag/vX"));
+
+        expect(await statusOfBehindAgent(`paused-token-agent ${title}`)).toMatchObject({
+          updatable: true,
+          unavailableCode: null,
+        });
+        expect(githubCallCount).toBe(2);
+      } finally {
+        resetGitHubRateLimitForTests();
+      }
     });
 
     it("reports updatable: false with a reason when the primary's own release has no asset yet", async () => {

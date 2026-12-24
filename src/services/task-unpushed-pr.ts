@@ -21,7 +21,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, or } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
-import { githubRateLimitRemainingMs, isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { resolveRepoRef } from "./host-git.js";
@@ -61,14 +61,6 @@ export async function retryUnpushedExistingPrs(
   deps: UnpushedExistingPrDeps,
 ): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
-  if (isGitHubRateLimited()) {
-    app.log.debug(
-      { sweep: "retryUnpushedExistingPrs", resumeInMs: githubRateLimitRemainingMs() },
-      "task reconcile: skipping sweep — GitHub rate limit is in effect",
-    );
-    return;
-  }
-
   const rows = app.db
     .select({ task: tasks, project: projects })
     .from(tasks)
@@ -100,10 +92,11 @@ export async function retryUnpushedExistingPrs(
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        if (attempted >= MAX_PER_SWEEP || isGitHubRateLimited()) return;
         if (task.prNumber === null) continue;
         if (!deps.backoff.shouldAttempt(task.id, now)) continue;
         if (!headReadBackoff.shouldAttempt(task.id, now)) continue;
+        if (await isProjectGitHubPaused(app, project, "read")) continue;
+        if (attempted >= MAX_PER_SWEEP) return;
         // Synchronous with the cap check: two host loops only interleave at await.
         attempted++;
         headReadBackoff.record(task.id, now);
