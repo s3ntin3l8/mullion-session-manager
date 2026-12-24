@@ -6,7 +6,7 @@ import { getProjectById, listProjects } from "./project-store.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import type { MergeRecordedPatch } from "./task-merge-human.js";
 import { projects, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
-import type { TaskWorkerSlot } from "../shared/types.js";
+import type { TaskWorkerRound, TaskWorkerSlot } from "../shared/types.js";
 
 // The DB access of the task, task-push, review-relay and webhook routes lives
 // here (issue #2817), so those route modules no longer import the schema or
@@ -227,6 +227,15 @@ const TASK_ROW_COLUMNS = {
   workerSessionIdsRaw: sql<
     string | null
   >`(select group_concat(id) from (select id from sessions where sessions.task_id = ${tasks.id} and sessions.name like '% · worker' order by id desc limit 1))`,
+  // Issue #4177 — the round of the current worker session, for the card's strip.
+  // Subqueries of the list's own statement, so the query count does not grow
+  // with the number of tasks.
+  workerRoundReason: sql<
+    TaskWorkerRound["workerRoundReason"]
+  >`(select round_reason from session_usage where session_usage.session_id = ${tasks.sessionId})`,
+  workerRoundModel: sql<
+    string | null
+  >`(select model from session_usage where session_usage.session_id = ${tasks.sessionId})`,
   githubSyncError: tasks.githubSyncError,
   // Workflow-change approval gate — raw `{ sha, files }` JSON while a push is
   // held for the operator (parsed client-side; the approved sha is
@@ -270,7 +279,7 @@ const TASK_ROW_COLUMNS = {
   archivedAt: tasks.archivedAt,
   endedSupersededAt: tasks.endedSupersededAt,
   // Every column the shared task type names must be selected here.
-} satisfies Record<keyof TaskWorkerSlot, unknown> & Record<string, unknown>;
+} satisfies Record<keyof (TaskWorkerSlot & TaskWorkerRound), unknown> & Record<string, unknown>;
 
 const taskRowQuery = (app: FastifyInstance) =>
   app.db.select(TASK_ROW_COLUMNS).from(tasks).innerJoin(projects, eq(tasks.projectId, projects.id));

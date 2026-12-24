@@ -307,6 +307,56 @@ const TASKS_DETAIL_CI_TIMEOUT_TITLE = "Cache the session lookup (CI timeout)";
 // visual-kit renders the base with the head's seed (baseHarness).
 const TASKS_DETAIL_CI_TIMEOUT_ID = 900;
 
+// The same task's rounds (the Rounds section, #4177). Its row is deleted right
+// after it is read, so the usage is answered here; no session of these exists.
+const usageRound = (sessionId, roundReason, role, startedAt, endedAt, tokens) => ({
+  sessionId,
+  taskId: TASKS_DETAIL_CI_TIMEOUT_ID,
+  role,
+  roundReason,
+  agent: "claude",
+  model: "claude-sonnet-5",
+  inputTokens: tokens?.[0] ?? 0,
+  cacheCreationInputTokens: tokens?.[1] ?? 0,
+  cacheReadInputTokens: tokens?.[2] ?? 0,
+  outputTokens: tokens?.[3] ?? 0,
+  updatedAt: tokens ? endedAt : null,
+  startedAt,
+  endedAt,
+});
+
+const TASKS_DETAIL_USAGE = {
+  sessions: [
+    usageRound(
+      901,
+      "claim",
+      "worker",
+      "2026-10-01T07:55:00.000Z",
+      "2026-10-01T08:21:00.000Z",
+      [42_000, 1_760_000, 9_400_000, 61_000],
+    ),
+    usageRound(
+      902,
+      "review",
+      "reviewer",
+      "2026-10-01T08:22:00.000Z",
+      "2026-10-01T08:31:00.000Z",
+      [8_000, 240_000, 1_100_000, 9_000],
+    ),
+    usageRound(
+      903,
+      "review",
+      "worker",
+      "2026-10-01T08:32:00.000Z",
+      "2026-10-01T08:44:00.000Z",
+      [12_000, 410_000, 2_300_000, 18_000],
+    ),
+    usageRound(904, "ci", "worker", "2026-10-01T08:50:00.000Z", null, null),
+  ],
+  externalReviews: [],
+  byRoundReason: {},
+};
+
 async function seedTasksDetailCiTimeout(context, demoUrl) {
   const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
   const aurora = projects.find((p) => p.name === "aurora-web");
@@ -369,6 +419,11 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
     }
   }
   if (cleanupError) throw cleanupError;
+
+  await context.route(
+    (url) => url.pathname === `/api/tasks/${TASKS_DETAIL_CI_TIMEOUT_ID}/usage`,
+    (route) => route.fulfill({ json: TASKS_DETAIL_USAGE }).catch(() => {}),
+  );
 
   await context.route(
     (url) => url.pathname === "/api/tasks",

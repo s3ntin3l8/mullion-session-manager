@@ -28,17 +28,23 @@ export function TaskSessionSlot({
   role,
   theme,
   onOpenSession,
+  round = null,
+  model = null,
 }: {
   session: Session | undefined;
   role: "worker" | "review";
   theme: ResolvedTheme;
   onOpenSession: (session: Session) => void;
+  /** #4177 — the worker session's round name, said instead of the role. */
+  round?: string | null;
+  model?: string | null;
 }) {
+  const name = round ?? role;
   if (!session) {
     return (
       <span className="task-card-session-strip is-gone">
         <TerminalPromptIcon size={11} />
-        {role} · ended
+        {name} · ended
       </span>
     );
   }
@@ -71,7 +77,7 @@ export function TaskSessionSlot({
   // the setup badge is a button of its own and must not nest inside one. The
   // container keeps the click so the whole strip stays a pointer target; the
   // inner button has no handler, its Enter/Space click bubbles to it. The
-  // button's accessible name is its visible text ("worker · Working"): an
+  // button's accessible name is its visible text ("CI fix · Working"): an
   // aria-label that differs from the visible text fails WCAG 2.5.3 (axe
   // label-content-name-mismatch), and the role is part of the visible text.
   return (
@@ -83,7 +89,11 @@ export function TaskSessionSlot({
         open();
       }}
     >
-      <button type="button" className="task-card-session-strip-open" title={`${role}: ${label}`}>
+      <button
+        type="button"
+        className="task-card-session-strip-open"
+        title={`${name}: ${label}${model ? ` · ${model}` : ""}`}
+      >
         <span className="session-dot-wrap">
           <span className={`session-dot-${presentation.tone}`} />
         </span>
@@ -96,8 +106,10 @@ export function TaskSessionSlot({
             non-focusable span with no role doesn't reliably expose to screen
             readers. Putting it in the visible text too matches the "ended"
             chip above, which already reads "worker · ended". */}
+        {/* One line: when space is short the status is cut first (#4177). */}
         <span className="task-card-session-strip-label">
-          {role} · {label}
+          <span className="task-card-session-strip-name">{name}</span>
+          <span className="task-card-session-strip-status"> · {label}</span>
         </span>
       </button>
       <SetupBadge sessionId={session.id} status={session.setupStatus} />

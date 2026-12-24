@@ -35,6 +35,7 @@ import { SUPERSEDED_TEXT, awaitingMergeReason, isAwaitingMerge } from "./awaitin
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
+import { roundLabel } from "../lib/roundLabels.js";
 import { reviewProviderLimitText } from "./reviewProviderLimit.js";
 import {
   isFileOverlapHeld,
@@ -894,6 +895,8 @@ export function TaskCard({
         <TaskSessionSlot
           session={workerSession ?? undefined}
           role="worker"
+          round={task.workerRoundReason ? roundLabel(task.workerRoundReason) : null}
+          model={task.workerRoundModel}
           theme={theme}
           onOpenSession={onOpenSession}
         />

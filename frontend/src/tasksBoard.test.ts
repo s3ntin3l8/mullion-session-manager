@@ -38,6 +38,8 @@ function makeTask(overrides: Partial<Task>): Task {
     boardOrder: 0,
     sessionId: null,
     workerHostId: null,
+    workerRoundReason: null,
+    workerRoundModel: null,
     seedDelivered: null,
     reviewSessionId: null,
     reviewSeedDelivered: null,

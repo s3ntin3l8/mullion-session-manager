@@ -672,9 +672,19 @@
   flex-shrink: 0;
 }
 .task-card-session-strip-label {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.task-card-session-strip-name {
+  flex: 0 0 auto;
+}
+.task-card-session-strip-status {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Shared by the task actions, the workflow-change gate, failure diagnostics,

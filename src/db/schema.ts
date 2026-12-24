@@ -2789,6 +2789,11 @@ export const sessionUsage = sqliteTable(
     // session-usage.ts's UsageState as JSON; null until the first read.
     cursor: text("cursor"),
     updatedAt: integer("updated_at", { mode: "timestamp" }),
+    // Issue #4177 — when the session left "active". Written only by the
+    // `session_usage_set_ended_at` trigger (its migration), so every writer of
+    // `sessions.status` is covered. Null while it runs, for rows from before the
+    // trigger, and after a reboot (the real end time is not known then).
+    endedAt: integer("ended_at", { mode: "timestamp" }),
   },
   (table) => [index("session_usage_task_idx").on(table.taskId)],
 );
