@@ -702,7 +702,7 @@ The strip is on every layout, phone included.
   last), with "Show all N" / "Show fewer" and a search box; rows keep their order
   while the section is open. Epics are listed by task count. An optional **facets
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
-  Auto opens it from a 1440px window or with more than 8 projects) shows the
+  Auto opens it from a 1440px window or with more than 8 projects) shows
   the quick views and projects above the filter sections; it edits the same filter
   state as the row. On phone the row collapses to the "Needs you" chip, the
   worker slots button and an icon-only Filter button carrying the active-filter
