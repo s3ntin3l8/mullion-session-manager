@@ -49,6 +49,7 @@ import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeRoundModels, withWholeRoundModels } from "../shared/round-models.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
+import { parseSavedViews } from "../shared/saved-task-views.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -323,6 +324,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     gitIdentity: { name: "", email: "" },
   },
   mcpServers: {},
+  taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
     pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
@@ -332,6 +334,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
     avoidFileOverlap: true,
+    fileOverlapIgnore: ["**/*.md", "visual/scenes.json", "visual/covers.json"],
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -542,12 +545,29 @@ export function sanitizeExternalReadRoots(roots: unknown): string[] {
   return out;
 }
 
+/** Trimmed, repo-relative patterns; an over-long entry is dropped, not cut. */
+function sanitizeFileOverlapIgnore(value: unknown, defaults: string[]): string[] {
+  if (!Array.isArray(value)) return [...defaults];
+  const patterns = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(
+      (entry) =>
+        entry !== "" &&
+        entry.length <= 200 &&
+        !entry.includes("..") &&
+        !/^(?:[/\\]|[A-Za-z]:)/.test(entry),
+    );
+  return [...new Set(patterns)].slice(0, 50);
+}
+
 export function sanitizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
     // Entries that fail validation are dropped (the PATCH route refuses them
     // up front, so this only cleans a hand-edited or older stored blob).
     mcpServers: parseMcpServers(settings.mcpServers).servers,
+    taskBoard: { savedViews: parseSavedViews(settings.taskBoard.savedViews).views },
     // Same explicit-membership-check shape as taskMaster.enabled/
     // skipPermissions below — deepMerge only proves these are *a* string/
     // number, not a value the frontend's layout-tier switch actually
@@ -800,6 +820,10 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       ),
       autoApproveFollowUps: settings.taskMaster.autoApproveFollowUps === true,
       avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
+      fileOverlapIgnore: sanitizeFileOverlapIgnore(
+        settings.taskMaster.fileOverlapIgnore,
+        DEFAULT_SETTINGS.taskMaster.fileOverlapIgnore,
+      ),
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||

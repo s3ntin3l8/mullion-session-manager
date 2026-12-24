@@ -7,6 +7,7 @@ import { resolveHostBranchChanges } from "./host-git.js";
 import { parseHostCwds } from "./host-cwds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { stripFencedCode } from "./issue-body-directives.js";
+import { matchesPathPattern } from "./path-pattern.js";
 import { projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
@@ -267,16 +268,21 @@ export async function createFileOverlapGate(
   check(task: FileOverlapCandidate): boolean;
   claimed(task: FileOverlapCandidate): Promise<void>;
 }> {
-  const enabled = getStoredSettings(app.db).taskMaster.avoidFileOverlap;
-  // No git calls at all while no candidate names a file.
-  const active = enabled && candidates.some((c) => extractNamedPaths(c.body).length > 0);
+  const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
+  // The named files that can cause a hold.
+  const countedPaths = (body: string | null) =>
+    extractNamedPaths(body).filter(
+      (path) => !fileOverlapIgnore.some((pattern) => matchesPathPattern(path, pattern)),
+    );
+  // No git calls at all while no candidate names such a file.
+  const active = avoidFileOverlap && candidates.some((c) => countedPaths(c.body).length > 0);
   const holders = active ? await loadHolders(app) : [];
 
   return {
     /** True when the task must wait; records why on its row. */
     check(task) {
       let reason: string | null = null;
-      const named = extractNamedPaths(task.body);
+      const named = countedPaths(task.body);
       for (const holder of holders) {
         if (holder.projectId !== task.projectId) continue;
         const shared = named.filter((path) => holder.files.has(path));

@@ -1355,7 +1355,7 @@ describe("toolbar search box", () => {
     window.removeEventListener("keydown", outer);
   });
 
-  it("is the first item of the phone filter sheet, and the badge counts the text", async () => {
+  it("follows the saved views at the top of the phone filter sheet, and the badge counts the text", async () => {
     tasks = twoTasks();
     const user = userEvent.setup();
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} phone />);
@@ -1363,7 +1363,9 @@ describe("toolbar search box", () => {
     await user.click(screen.getByRole("button", { name: "Filter" }));
     const sheet = screen.getByRole("dialog", { name: "Task filters" });
     expect(within(sheet).getAllByRole("searchbox", { name: "Search tasks" })).toHaveLength(1);
-    expect(sheet.querySelector(".tasks-phone-filter-body")?.firstElementChild).toBe(box());
+    const body = sheet.querySelector(".tasks-phone-filter-body")!;
+    expect(body.children[0]).toHaveClass("task-views-panel");
+    expect(body.children[1]).toBe(box());
     await user.type(box(), "filter");
     expect(screen.getByRole("button", { name: "Filter, 1 active" })).toBeInTheDocument();
     await user.keyboard("{Escape}");

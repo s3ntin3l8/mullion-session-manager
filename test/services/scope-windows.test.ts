@@ -3,9 +3,10 @@
 //
 // Same three questions as the macOS backend (scope-detached.test.ts):
 // liveness (the socket probe — "unknown" is never widened to "dead"), the
-// master's process tree (from the CIM process table), and teardown
-// (`taskkill /T /F` on the master). Every OS call is mocked, so these run on
-// any platform.
+// session's processes (its job object, or the CIM process table), and teardown
+// (terminating the job, or `taskkill /T /F` on the master). Every OS call is
+// mocked, so these run on any platform; test/pty-host/job.test.ts runs the job
+// objects for real on Windows.
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 import { EventEmitter } from "node:events";
@@ -32,6 +33,34 @@ let taskkillCalls: string[][] = [];
 let spawnCalls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
 let spawnExitCode = 0;
 
+// --- the mocked job object ---------------------------------------------------
+let jobs: Map<string, FakeJob>;
+interface FakeJob {
+  pids: () => number[] | null;
+  terminate: () => boolean;
+  close: () => void;
+  imageName: () => string;
+}
+function fakeJob(pids: number[], opts: { refuses?: boolean; survives?: boolean } = {}): FakeJob {
+  let left = pids;
+  return {
+    pids: () => left,
+    terminate: vi.fn(() => {
+      if (opts.refuses) return false;
+      if (!opts.survives) left = [];
+      return true;
+    }),
+    close: vi.fn(),
+    imageName: () => "",
+  };
+}
+vi.mock("../../src/pty-host/job.mjs", () => ({
+  openSessionJob: vi.fn((pipe: string) => jobs.get(pipe) ?? null),
+}));
+
+// --- the mocked process table / taskkill / launch (continued) ----------------
+let taskkillFails = false;
+
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
@@ -50,7 +79,7 @@ vi.mock("node:child_process", async (importOriginal) => {
         }
         if (file === "taskkill") {
           taskkillCalls.push(args);
-          callback(null, "", "");
+          callback(taskkillFails ? new Error("access denied") : null, "", "");
           return;
         }
         callback(new Error(`unexpected execFile: ${file}`), "", "");
@@ -119,6 +148,8 @@ beforeEach(() => {
   probeThrows = new Set();
   cimOutput = "";
   cimFails = false;
+  jobs = new Map();
+  taskkillFails = false;
   taskkillCalls = [];
   spawnCalls = [];
   spawnExitCode = 0;
@@ -312,24 +343,107 @@ describe("WindowsScopeBackend.stop", () => {
   it("kills nothing when no master serves the session, and clears a stale token", async () => {
     createPtyHostToken(SESSIONS_DIR, "7");
     cimOutput = tableForSession("8");
+    probeResults.set(endpoint("7"), "dead");
     await backend().stop("7");
     expect(taskkillCalls).toEqual([]);
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
   });
 
-  it("does nothing when the process table cannot be read — the token stays", async () => {
+  it("rejects when no master is found and the probe cannot tell", async () => {
+    const token = createPtyHostToken(SESSIONS_DIR, "7");
+    cimOutput = tableForSession("8");
+    probeResults.set(endpoint("7"), "unknown");
+    await expect(backend().stop("7")).rejects.toThrow(/may still be running/);
+    expect(taskkillCalls).toEqual([]);
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
+  });
+
+  it("rejects when the process table cannot be read — the token stays", async () => {
     const token = createPtyHostToken(SESSIONS_DIR, "7");
     cimFails = true;
-    await backend().stop("7");
+    await expect(backend().stop("7")).rejects.toThrow(/process listing could not be read/);
     expect(taskkillCalls).toEqual([]);
     // The master may still be running; it must stay attachable.
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
   });
 
-  it("does nothing when the process table is not valid JSON", async () => {
+  it("rejects when the process table is not valid JSON", async () => {
     cimOutput = "not json";
-    await backend().stop("7");
+    await expect(backend().stop("7")).rejects.toThrow(/could not stop session 7/);
     expect(taskkillCalls).toEqual([]);
+  });
+
+  it("succeeds without a process table when nothing serves the pipe", async () => {
+    createPtyHostToken(SESSIONS_DIR, "7");
+    cimFails = true;
+    probeResults.set(endpoint("7"), "dead");
+    await backend().stop("7");
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
+  });
+
+  it("rejects when the pipe still answers after taskkill", async () => {
+    const token = createPtyHostToken(SESSIONS_DIR, "7");
+    cimOutput = tableForSession("7");
+    probeResults.set(endpoint("7"), "live");
+    await expect(backend().stop("7")).rejects.toThrow(/may still be running/);
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
+  });
+
+  it("lets the pipe decide when taskkill reports a failure", async () => {
+    cimOutput = tableForSession("7");
+    taskkillFails = true;
+    await expect(backend().stop("7")).rejects.toThrow(/may still be running/);
+    probeResults.set(endpoint("7"), "dead");
+    await backend().stop("7");
+  });
+
+  it("terminates the session's job, with no process listing and no taskkill", async () => {
+    createPtyHostToken(SESSIONS_DIR, "7");
+    const job = fakeJob([100, 101]);
+    jobs.set(endpoint("7"), job);
+    cimFails = true;
+    probeResults.set(endpoint("7"), "dead");
+    await backend().stop("7");
+    expect(job.terminate).toHaveBeenCalledOnce();
+    expect(job.close).toHaveBeenCalledOnce();
+    expect(taskkillCalls).toEqual([]);
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
+  });
+
+  it("rejects when the job cannot be terminated — the token stays", async () => {
+    const token = createPtyHostToken(SESSIONS_DIR, "7");
+    const job = fakeJob([100], { refuses: true });
+    jobs.set(endpoint("7"), job);
+    await expect(backend().stop("7")).rejects.toThrow(/could not be terminated/);
+    expect(job.close).toHaveBeenCalledOnce();
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
+  });
+
+  it("never terminates a job this process is in", async () => {
+    const job = fakeJob([100, process.pid]);
+    jobs.set(endpoint("7"), job);
+    await expect(backend().stop("7")).rejects.toThrow(/Mullion itself is running inside it/);
+    expect(job.terminate).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the job does not empty", async () => {
+    vi.useFakeTimers();
+    try {
+      jobs.set(endpoint("7"), fakeJob([100], { survives: true }));
+      const stopped = expect(backend().stop("7")).rejects.toThrow(/still running in its job/);
+      await vi.advanceTimersByTimeAsync(11_000);
+      await stopped;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("also kills a master outside the job that still serves the pipe", async () => {
+    jobs.set(endpoint("7"), fakeJob([200]));
+    cimOutput = tableForSession("7", 100);
+    probeResults.set(endpoint("7"), "live");
+    await expect(backend().stop("7")).rejects.toThrow(/may still be running/);
+    expect(taskkillCalls).toEqual([["/T", "/F", "/PID", "100"]]);
   });
 });
 
@@ -344,6 +458,18 @@ describe("WindowsScopeBackend.listProcesses", () => {
       [103, "claude"],
     ]);
     expect(procs[2].cmdline).toEqual(["C:\\Program Files\\Git\\bin\\bash.exe", "-lc", "claude"]);
+  });
+
+  it("lists what is in the session's job, parents or not", async () => {
+    cimOutput = tableForSession("7", 100);
+    jobs.set(endpoint("7"), fakeJob([100, 103]));
+    const procs = await backend().listProcesses("7");
+    expect(procs.map((p) => [p.pid, p.comm])).toEqual([
+      [100, "node.exe"],
+      [103, "claude"],
+    ]);
+    cimFails = true;
+    expect((await backend().listProcesses("7")).map((p) => p.pid)).toEqual([100, 103]);
   });
 
   it("is empty when no master serves the session, or the table cannot be read", async () => {

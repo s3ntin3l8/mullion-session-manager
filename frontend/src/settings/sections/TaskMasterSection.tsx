@@ -50,6 +50,7 @@ export function TaskMasterSection() {
   const [ciWaitDraft, setCiWaitDraft] = useState<number | null>(null);
   const [roundsDraft, setRoundsDraft] = useState<number | null>(null);
   const [trustedDraft, setTrustedDraft] = useState<string | null>(null);
+  const [overlapIgnoreDraft, setOverlapIgnoreDraft] = useState<string | null>(null);
   const [sweepItemsDraft, setSweepItemsDraft] = useState<number | null>(null);
   const [sweepAgeDraft, setSweepAgeDraft] = useState<number | null>(null);
 
@@ -91,6 +92,33 @@ export function TaskMasterSection() {
           on={tm.avoidFileOverlap !== false}
           disabled={!resolved.enabled}
           onChange={(v) => updateSettings({ taskMaster: { avoidFileOverlap: v } })}
+        />
+      </Row>
+      <Row
+        label="Files that may overlap"
+        desc="Tasks sharing only these files run at the same time. One path pattern per line: * matches within a folder, ** across folders. Leave empty to count every file."
+        align="start"
+      >
+        <textarea
+          className="settings-mcp-textarea"
+          style={{ width: 260 }}
+          spellCheck={false}
+          aria-label="Files that may overlap"
+          disabled={!resolved.enabled || tm.avoidFileOverlap === false}
+          value={overlapIgnoreDraft ?? tm.fileOverlapIgnore.join("\n")}
+          onChange={(e) => setOverlapIgnoreDraft(e.target.value)}
+          onBlur={() => {
+            if (overlapIgnoreDraft === null) return;
+            updateSettings({
+              taskMaster: {
+                fileOverlapIgnore: overlapIgnoreDraft
+                  .split("\n")
+                  .map((p) => p.trim())
+                  .filter((p) => p !== ""),
+              },
+            });
+            setOverlapIgnoreDraft(null);
+          }}
         />
       </Row>
       <Row

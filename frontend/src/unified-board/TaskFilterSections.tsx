@@ -60,6 +60,11 @@ function sectionsOf(api: TaskFilterApi): Section[] {
     count: o.count,
     description: `${o.done}/${o.total} sub-issues done`,
   }));
+  // A saved view can keep an epic no task has any more (#4226): listed, so the header
+  // names it as gone rather than showing its key.
+  for (const key of api.missing.epicKeys) {
+    epics.push({ value: key, label: "Epic no longer exists", count: 0 });
+  }
   if (api.noEpic > 0 || filters.epicKeys.includes(NO_EPIC)) {
     epics.push({ value: NO_EPIC, label: "No epic", count: api.noEpic });
   }

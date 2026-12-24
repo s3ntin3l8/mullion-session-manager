@@ -365,6 +365,30 @@
       }
     },
     {
+      "name": "tasks-saved-views",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=/^Views/]"
+        },
+        {
+          "waitFor": "text=Save current view"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "kanban-tall-column",
       "path": "/",
       "tags": ["check"],
@@ -1057,6 +1081,37 @@
       "settle": ".xterm-screen",
       "tags": ["check", "audit"],
       "motion": "normal"
+    },
+    {
+      "name": "terminal-copy-phone",
+      "serial": true,
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".mobile-session-trigger"
+        },
+        {
+          "wait": 800
+        },
+        {
+          "click": ".mobile-session-row-main:has-text(\"mobile demo\")"
+        },
+        {
+          "wait": 1500
+        },
+        {
+          "click": "role=button[name=\"More keys\"]"
+        },
+        {
+          "click": "role=button[name=\"Copy text\"]"
+        },
+        {
+          "waitFor": ".copy-mode-sheet"
+        }
+      ],
+      "settle": 500
     },
     {
       "name": "terminal-stream",
@@ -1782,6 +1837,27 @@
     },
     {
       "name": "settings-task-master",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Task Master\")"
+        },
+        {
+          "waitFor": "[data-testid^=\"task-master-project-\"] >> nth=0"
+        },
+        {
+          "hover": "textarea[aria-label=\"Files that may overlap\"]"
+        }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-task-master-projects",
       "path": "/",
       "tags": ["check", "audit"],
       "viewports": ["desktop"],

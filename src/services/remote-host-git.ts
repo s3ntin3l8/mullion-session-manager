@@ -1,3 +1,4 @@
+import type { BaseMergeCheck } from "./git-merge-check.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
@@ -819,10 +820,12 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * comment. Never throws for a git-level failure: a non-repo cwd resolves
      * `{ baseRef: "HEAD", sha: null }`, the same last-resort fallback the
      * local path produces. `headSha`, when set, also asks whether that commit
-     * contains the fetched tip (`contained`); an older agent omits it. */
+     * contains the fetched tip (`contained`); an older agent omits it. With
+     * `opts.merge` it asks instead whether it merges into the tip (`merge`). */
     baseRef(
       cwd: string,
       headSha?: string,
+      opts: { merge?: boolean } = {},
     ): Promise<{
       baseRef: string;
       sha: string | null;
@@ -830,10 +833,12 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       /** Why the fetch failed; an older agent omits it. */
       fetchError?: string;
       contained?: boolean | null;
+      merge?: BaseMergeCheck;
     }> {
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
+      const merge = opts.merge ? "&merge=1" : "";
       return request(
-        `/internal/git-base-ref${q(cwd)}${head}`,
+        `/internal/git-base-ref${q(cwd)}${head}${merge}`,
         undefined,
         GIT_BASE_REF_REQUEST_TIMEOUT_MS,
       );

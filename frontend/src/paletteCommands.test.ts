@@ -45,6 +45,19 @@ const titles = (
 ) => c.filter((x) => x.placement === placement).map((x) => x.title);
 
 describe("buildPaletteCommands", () => {
+  it("offers each saved task view as a row that opens the board with it", () => {
+    const { context } = ctx({ taskViews: [{ id: "v1", name: "Docs" }] });
+    const taskView = vi.fn();
+    const commands = buildPaletteCommands({
+      ...context,
+      open: { ...context.open, tasks: vi.fn(), taskView },
+    });
+    const row = commands.find((c) => c.title === "Tasks: Docs");
+    expect(row?.placement).toBe("search");
+    row?.run();
+    expect(taskView).toHaveBeenCalledWith("v1");
+  });
+
   it("lists each placement in title order, with setup entries under the Project drill-in", () => {
     const commands = buildPaletteCommands(ctx().context);
 

@@ -82,7 +82,7 @@ export async function fetchedHeadContainsBaseTip(
 }
 
 /** The branch tip on the worker's host, or null when it cannot be read. */
-async function readBranchTip(
+export async function readBranchTip(
   app: FastifyInstance,
   hostId: string,
   cwd: string,

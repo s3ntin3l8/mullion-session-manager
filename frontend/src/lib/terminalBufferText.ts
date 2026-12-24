@@ -19,18 +19,26 @@ export function bufferToText(buffer: IBuffer): string {
   return lines.map((l) => l.replace(/\s+$/, "")).join("\n");
 }
 
-/** The "real" scrollback for a session: xterm's NORMAL buffer — which holds
- * the inline transcript (and its scrollback) when the program is on the
- * main screen, AND keeps holding that same transcript while the program has
- * switched to the alternate screen. While the active buffer is alternate
- * (Codex's full-screen question dialog, vim, tmux's copy mode, ...), reading
- * `term.buffer.active` would only return the dialog's own pixels and
- * "scrollback" would be the dialog — useless. `term.buffer.normal` is the
- * one buffer that always carries the session's persistent history, so
- * routing the scrollback viewer through it covers both the "normal" and
- * the "alt-screen-with-history-trapped-behind-it" cases from a single
- * code path. When the program is on the normal screen, `term.buffer.normal`
- * IS the active buffer, so this is a no-op there. */
-export function scrollbackToText(term: Terminal): string {
-  return bufferToText(term.buffer.normal);
+/** Between the normal buffer's history and the alternate screen under it. */
+export const SCREEN_SEPARATOR = "──── current screen ────";
+
+/** What the copy sheet shows for a terminal.
+ *
+ * On the normal screen that is the NORMAL buffer: the inline transcript and
+ * its scrollback. While the program is on the alternate screen there are two
+ * places the text can be. A dialog, pager or editor opened over an inline
+ * transcript (Codex's question dialog, vim) leaves that transcript in
+ * `term.buffer.normal`; a program that runs fullscreen all along never writes
+ * there, and all there is to read is `term.buffer.active`. So the text is the
+ * history, if any, followed by the visible screen.
+ *
+ * `screenOnly` says there was no history, only the screen. */
+export function scrollbackSnapshot(term: Terminal): { text: string; screenOnly: boolean } {
+  const history = bufferToText(term.buffer.normal);
+  if (term.buffer.active.type !== "alternate") return { text: history, screenOnly: false };
+  const screen = bufferToText(term.buffer.active);
+  return {
+    text: [history, screen].filter(Boolean).join(`\n${SCREEN_SEPARATOR}\n`),
+    screenOnly: history === "",
+  };
 }

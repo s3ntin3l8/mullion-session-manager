@@ -541,8 +541,10 @@ export function CommandPalette({
     const workspace = s.workspaces.find((w) => w.id === s.activeWorkspaceId);
     return workspace ? (workspace.pinnedProjectIds ?? []).includes(effectiveProjectId) : null;
   });
+  const taskViews = useDashboardStore((s) => s.settings.taskBoard?.savedViews);
   const commands = buildPaletteCommands({
     workspacePinned,
+    taskViews,
     projectId: effectiveProjectId,
     projectName: projects.find((p) => p.id === effectiveProjectId)?.name ?? null,
     favoriteUrls:
@@ -575,6 +577,10 @@ export function CommandPalette({
       blankBrowser: onOpenBlankBrowser,
       toggleRightSidebar: onToggleRightSidebar,
       tasks: onOpenTasks,
+      taskView: (id) => {
+        useDashboardStore.getState().requestTaskView(id);
+        onOpenTasks();
+      },
       devices: onOpenDevices,
       hosts: onOpenHosts,
       settings: onOpenSettings,

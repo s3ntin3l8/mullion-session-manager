@@ -21,6 +21,9 @@ import type { ResolvedTheme } from "../store/index.js";
 export interface UseTerminalSearchResult {
   findOpen: boolean;
   setFindOpen: (open: boolean) => void;
+  // Closes the find bar without handing focus back to the terminal, for a
+  // caller that is opening something which takes the focus itself.
+  closeFindKeepingFocus: () => void;
   findQuery: string;
   setFindQuery: (query: string) => void;
   matchState: { index: number; count: number } | null;
@@ -75,6 +78,8 @@ export function useTerminalSearch(params: {
   // `term.focus()` here would quietly break that.
   const prevFindOpenRef = useRef(false);
   const findOpenRef = useRef(findOpen);
+  // Set by closeFindKeepingFocus, consumed by the close transition below.
+  const keepFocusRef = useRef(false);
 
   // Opens the find bar on Ctrl+Shift+F — and also handles the "already
   // open" case (Hermes review, PR #578): `setFindOpen(true)` alone is a
@@ -93,6 +98,11 @@ export function useTerminalSearch(params: {
     setFindOpen(true);
     findInputRef.current?.focus();
     findInputRef.current?.select();
+  }
+
+  function closeFindKeepingFocus(): void {
+    keepFocusRef.current = true;
+    setFindOpen(false);
   }
 
   // A plain function (not ref-wired) — this one only needs values that are
@@ -158,7 +168,8 @@ export function useTerminalSearch(params: {
     } else if (prevFindOpenRef.current) {
       searchAddonRef.current?.clearDecorations();
       setMatchState(null);
-      termRef.current?.focus();
+      if (!keepFocusRef.current) termRef.current?.focus();
+      keepFocusRef.current = false;
     }
     prevFindOpenRef.current = findOpen;
     findOpenRef.current = findOpen;
@@ -168,6 +179,7 @@ export function useTerminalSearch(params: {
   return {
     findOpen,
     setFindOpen,
+    closeFindKeepingFocus,
     findQuery,
     setFindQuery,
     matchState,

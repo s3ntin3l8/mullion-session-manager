@@ -81,3 +81,41 @@ export async function restartService(
     message: `${cmd.file} exited ${result.code}${result.output ? `: ${result.output}` : ""}`,
   };
 }
+
+/**
+ * Loads a launchd job again from its plist: bootout, wait until the label is
+ * gone, bootstrap. For a rewritten plist, which `kickstart -k` does not
+ * re-read. launchd refuses to bootstrap a label that is still registered
+ * (`bootout` returns before the unload finishes), so `launchctl print` is
+ * polled; bootstrap is tried even when the wait runs out, since giving up would
+ * leave the job unloaded.
+ */
+export async function reloadLaunchdJob(
+  service: string,
+  plist: string,
+  opts: { uid?: number | null; run?: CommandRunner; waitMs?: number } = {},
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const uid =
+    opts.uid !== undefined
+      ? opts.uid
+      : typeof process.getuid === "function"
+        ? process.getuid()
+        : null;
+  if (!SERVICE_NAME_RE.test(service) || uid === null) {
+    return { ok: false, message: `cannot reload the launchd job ${service}` };
+  }
+  const run = opts.run ?? runCommand;
+  const target = `gui/${uid}/${service}`;
+  // A failure here means it was not loaded; bootstrap says if anything is wrong.
+  await run("launchctl", ["bootout", target]);
+  const deadline = Date.now() + (opts.waitMs ?? 10_000);
+  while ((await run("launchctl", ["print", target])).code === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const result = await run("launchctl", ["bootstrap", `gui/${uid}`, plist]);
+  if (result.code === 0) return { ok: true };
+  return {
+    ok: false,
+    message: `launchctl bootstrap ${plist} exited ${result.code}${result.output ? `: ${result.output}` : ""}`,
+  };
+}

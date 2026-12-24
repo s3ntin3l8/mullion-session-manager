@@ -4,9 +4,10 @@ import type { DashboardState, HostsSlice } from "../types.js";
 
 export const createHostsSlice: StateCreator<DashboardState, [], [], HostsSlice> = (set, get) => ({
   hosts: [],
+  hostsLoaded: false,
 
   refreshHosts: async () => {
-    set({ hosts: await api.listHosts() });
+    set({ hosts: await api.listHosts(), hostsLoaded: true });
   },
 
   revokeHost: async (id) => {

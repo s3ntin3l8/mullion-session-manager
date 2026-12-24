@@ -6,10 +6,13 @@ import { fileURLToPath } from "node:url";
 import { ExitCode } from "../../src/host-cli/exit-codes.js";
 import { loadLayout } from "../../src/host-cli/layout.js";
 import { collectStatus, formatStatus } from "../../src/host-cli/status.js";
+import { reloadLaunchdJob } from "../../src/host-cli/service.js";
 import { checkWrapper, refreshWrapper, type ScriptRunner } from "../../src/host-cli/wrapper.js";
 import {
+  OLD_WRAPPER_EXE,
   WRAPPER_DIR,
   WRAPPER_EXE,
+  sealBundle,
   writeCodesignShim,
   writeDittoShim,
   writeShippedLauncher,
@@ -123,6 +126,7 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
       nodeSource: node,
       currentNode: node,
       stale: false,
+      oldLayout: false,
     });
     expect(formatStatus(s)).toMatch(/Wrapper: {3}active/);
 
@@ -224,6 +228,93 @@ describeOnLinux("mullion-host and the macOS wrapper", () => {
     expect(out.error).toMatch(/does not start/);
     expect(restart).not.toHaveBeenCalled();
     expect(fs.readFileSync(exe, "utf8")).toBe(before);
+  });
+
+  it("refresh: an old-layout install is migrated and reloaded, not restarted", async () => {
+    setup("active");
+    // migrate edits the plist with the install's node, so a real one.
+    node = process.execPath;
+    const info = path.join(home, "install.json");
+    const json = JSON.parse(fs.readFileSync(info, "utf8"));
+    fs.writeFileSync(info, JSON.stringify({ ...json, node }, null, 2) + "\n");
+    const old = path.join(home, OLD_WRAPPER_EXE);
+    fs.mkdirSync(path.dirname(old), { recursive: true });
+    fs.writeFileSync(old, "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(home, WRAPPER_DIR, "Contents", "Info.plist"), "<plist/>\n");
+    sealBundle(path.join(home, WRAPPER_DIR));
+    const plist = path.join(fakeHome, "Library", "LaunchAgents", "com.mullion.primary.plist");
+    fs.writeFileSync(
+      plist,
+      fs.readFileSync(plist, "utf8").replace("mullion-server", "mullion-node"),
+    );
+
+    const restart = vi.fn(async () => ({ ok: true as const }));
+    const reload = vi.fn(async () => ({ ok: true as const }));
+    const out = await refreshWrapper(loadLayout(home, "darwin"), "darwin", {
+      run,
+      restart,
+      reload,
+    });
+    expect(out).toMatchObject({ exitCode: 0, rebuilt: true, restarted: true, nodeSource: node });
+    expect(reload).toHaveBeenCalledWith("com.mullion.primary", plist);
+    expect(restart).not.toHaveBeenCalled();
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.readFileSync(plist, "utf8")).toContain(path.join(home, WRAPPER_EXE));
+  });
+
+  it("refresh: a failed migration restarts nothing; a failed reload is reported", async () => {
+    setup("active");
+    const restart = vi.fn(async () => ({ ok: true as const }));
+    const reload = vi.fn(async () => ({ ok: false as const, message: "bootstrap said no" }));
+    const answer =
+      (migrate: { code: number; stdout: string; stderr: string }): ScriptRunner =>
+      async (file, args, t) =>
+        args[0] === "check"
+          ? { code: 0, stdout: JSON.stringify({ state: "active", oldLayout: true }), stderr: "" }
+          : args[0] === "migrate"
+            ? migrate
+            : run(file, args, t);
+
+    const failed = await refreshWrapper(loadLayout(home, "darwin"), "darwin", {
+      run: answer({ code: 1, stdout: "", stderr: "no node\n" }),
+      restart,
+      reload,
+    });
+    expect(failed).toMatchObject({ exitCode: ExitCode.WrapperBuildFailed });
+    expect(failed.error).toMatch(/no node/);
+    expect(reload).not.toHaveBeenCalled();
+
+    const unloaded = await refreshWrapper(loadLayout(home, "darwin"), "darwin", {
+      run: answer({ code: 0, stdout: '{"migrated":true,"plist":"/p.plist"}\n', stderr: "" }),
+      restart,
+      reload,
+    });
+    expect(unloaded).toMatchObject({ exitCode: ExitCode.RestartFailed, rebuilt: true });
+    expect(unloaded.error).toMatch(/bootstrap said no/);
+    expect(restart).not.toHaveBeenCalled();
+  });
+
+  it("reloadLaunchdJob: bootstraps only once the label is gone", async () => {
+    const calls: string[] = [];
+    let registered = 2;
+    const fake = async (_file: string, args: string[]) => {
+      calls.push(args[0]);
+      return { code: args[0] === "print" && registered-- <= 0 ? 113 : 0, output: "" };
+    };
+    expect(
+      await reloadLaunchdJob("com.mullion.primary", "/p.plist", { uid: 501, run: fake }),
+    ).toEqual({ ok: true });
+    expect(calls).toEqual(["bootout", "print", "print", "print", "bootstrap"]);
+
+    const refused = await reloadLaunchdJob("com.mullion.primary", "/p.plist", {
+      uid: 501,
+      waitMs: 0,
+      run: async (_f, args) => ({ code: args[0] === "bootstrap" ? 5 : 0, output: "I/O error" }),
+    });
+    expect(refused).toMatchObject({ ok: false, message: expect.stringContaining("I/O error") });
+    expect(await reloadLaunchdJob("bad name!", "/p.plist", { uid: 501, run: fake })).toMatchObject({
+      ok: false,
+    });
   });
 
   it("status: shows the reason the installer recorded for a fallback", async () => {

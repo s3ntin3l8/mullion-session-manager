@@ -458,6 +458,50 @@ describe("Settings -> Task Master", () => {
     );
   });
 
+  it("sends the overlap ignore list on blur, one pattern per line", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    useDashboardStore.setState({
+      settings: makeAppSettings({ taskMaster: makeTaskMaster({ enabled: "on" }) }),
+    });
+
+    const input = await screen.findByLabelText("Files that may overlap");
+    await user.clear(input);
+    await user.type(input, " docs/** {Enter}{Enter}a.txt");
+    await user.tab();
+    __flushPendingSettingsPatchForTests();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ taskMaster: { fileOverlapIgnore: ["docs/**", "a.txt"] } }),
+      }),
+    );
+  });
+
+  it("disables the overlap ignore list while the overlap switch is off", async () => {
+    useDashboardStore.setState({
+      settings: makeAppSettings({
+        taskMaster: makeTaskMaster({ enabled: "on", avoidFileOverlap: false }),
+      }),
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
+  });
+
+  it("disables the overlap ignore list while Task Master is off", async () => {
+    useDashboardStore.setState({
+      settings: makeAppSettings({
+        taskMaster: makeTaskMaster({ enabled: "off", avoidFileOverlap: true }),
+      }),
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
+  });
+
   it("Reset writes every sentinel back in one patch, from an install with every field overridden", async () => {
     const user = userEvent.setup();
     useDashboardStore.setState({

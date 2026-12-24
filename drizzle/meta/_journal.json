@@ -1226,6 +1226,13 @@
       "when": 1798112387525,
       "tag": "0174_luxuriant_champions",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "6",
+      "when": 1798123451892,
+      "tag": "0175_lean_texas_twister",
+      "breakpoints": true
     }
   ]
 }

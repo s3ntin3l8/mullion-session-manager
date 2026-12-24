@@ -3299,8 +3299,8 @@ button.github-panel-row.gh-issue-row {
   font-size: 0.625rem;
   padding: 1px 6px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--warning, #d9a400) 22%, transparent);
-  color: var(--warning, #d9a400);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
 }
 
 /* A queued task's place in line (#4148), and how many tasks it blocks (#4224). */

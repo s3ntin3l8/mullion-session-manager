@@ -36,6 +36,7 @@ import {
   resolveCommitSha,
   isPlainBranchName,
 } from "../services/git-refs.js";
+import { headMergesIntoFetchedBase } from "../services/git-merge-check.js";
 import { headContainsFetchedBase } from "../services/task-rebase-ancestry.js";
 import { runGitFetch, runGitFetchBranch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
@@ -675,11 +676,11 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // null }`, exactly the local last-resort fallback, not an error.
   // `head`, when present, also answers whether that commit contains the
   // fetched tip (`contained`); a failed fetch or ancestry check is null.
-  app.get<{ Querystring: { cwd?: string; head?: string } }>(
+  app.get<{ Querystring: { cwd?: string; head?: string; merge?: string } }>(
     "/internal/git-base-ref",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd, head } = request.query;
+      const { cwd, head, merge } = request.query;
       if (!cwd) return reply.badRequest("cwd query param is required");
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
@@ -692,6 +693,10 @@ export function registerGitRoutes(app: FastifyInstance): void {
         ...(base.fetchError === undefined ? {} : { fetchError: base.fetchError }),
       };
       if (head === undefined) return answer;
+      // `merge=1` asks instead whether `head` merges into the tip (#4352).
+      if (merge === "1") {
+        return { ...answer, merge: await headMergesIntoFetchedBase(resolvedCwd, head, base) };
+      }
       const contained = await headContainsFetchedBase(resolvedCwd, head, base);
       return { ...answer, contained };
     },

@@ -146,6 +146,15 @@ describe("RemoteHostClient", () => {
       );
     });
 
+    it("git.baseRef asks for the merge answer with merge=1", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { baseRef: "origin/main", sha: "deadbeef" }));
+      await client().git.baseRef("/x/y", "abc", { merge: true });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://example.invalid:1234/internal/git-base-ref?cwd=%2Fx%2Fy&head=abc&merge=1",
+        expect.anything(),
+      );
+    });
+
     it("git.pushBranch POSTs {cwd, branch, token} to /internal/git-push and returns the PushResult", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
       await expect(client().git.pushBranch("/x/y", "mullion/task-1", "ghp_token")).resolves.toEqual(

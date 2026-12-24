@@ -15,6 +15,7 @@ import { gitEnv } from "../../src/services/git-env.js";
 
 vi.mock("../../src/services/task-dispatch.js", () => ({
   dispatchQueuedTasks: vi.fn(async () => {}),
+  dispatchReviewCapHeld: vi.fn(async () => {}),
   registerDispatchCleanup: vi.fn(),
 }));
 vi.mock("../../src/plugins/task-watcher.js", async () => {
@@ -136,15 +137,62 @@ describe("auto-claim file-overlap hold", () => {
     await vi.advanceTimersByTimeAsync(20_000);
   }
 
-  function setAvoidFileOverlap(on: boolean) {
-    const next = sanitizeSettings(
-      deepMerge(getStoredSettings(app.db), { taskMaster: { avoidFileOverlap: on } }),
-    );
+  function setTaskMaster(taskMaster: Record<string, unknown>) {
+    const next = sanitizeSettings(deepMerge(getStoredSettings(app.db), { taskMaster }));
     app.db
       .insert(settings)
       .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
       .run();
   }
+
+  it("claims tasks sharing only an ignored file, and names only counted ones", async () => {
+    const projectId = insertProject();
+    insertTask(projectId, { status: "in_progress", body: "`docs/tasks.md` `src/a.ts`" });
+    const docsOnly = insertTask(projectId, { boardOrder: 0, body: "`docs/tasks.md`" });
+    const both = insertTask(projectId, { body: "`docs/tasks.md` `src/a.ts`" });
+
+    await runOneSweep();
+
+    expect(getTask(docsOnly).status).toBe("claimed");
+    expect(getTask(both).status).toBe("ready");
+    expect(getTask(both).failureReason).toMatch(/is changing src\/a\.ts$/);
+  });
+
+  it("counts every file with an empty ignore list", async () => {
+    setTaskMaster({ fileOverlapIgnore: [] });
+    const projectId = insertProject();
+    insertTask(projectId, { status: "in_progress", body: "`docs/tasks.md`" });
+    const held = insertTask(projectId, { body: "`docs/tasks.md`" });
+
+    await runOneSweep();
+
+    expect(getTask(held).failureReason).toContain("is changing docs/tasks.md");
+  });
+
+  it("stores a cleaned ignore list through PATCH /api/settings, and keeps an empty one", async () => {
+    const patch = async (fileOverlapIgnore: unknown) => {
+      const res = await app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { fileOverlapIgnore } },
+      });
+      return res.json().taskMaster.fileOverlapIgnore;
+    };
+    const dirty = [" docs/** ", "", "docs/**", "/etc/a", "\\a", "C:/a", "a/../b", 7];
+
+    expect(await patch([...dirty, "x".repeat(201)])).toEqual(["docs/**"]);
+    expect(await patch(Array.from({ length: 60 }, (_, i) => `f${i}`))).toHaveLength(50);
+    expect(await patch([])).toEqual([]);
+    // A non-list is refused by the merge, so the stored list stays.
+    expect(await patch("**/*.md")).toEqual([]);
+
+    app.db
+      .update(settings)
+      .set({ data: JSON.stringify({ taskMaster: { fileOverlapIgnore: "**/*.md" } }) })
+      .run();
+    expect(getStoredSettings(app.db).taskMaster.fileOverlapIgnore).toContain("**/*.md");
+    expect(getStoredSettings(app.db).taskMaster.fileOverlapIgnore).toHaveLength(3);
+  });
 
   it("skips a ready task naming a held file, says why, and claims the next one", async () => {
     const projectId = insertProject();
@@ -190,7 +238,7 @@ describe("auto-claim file-overlap hold", () => {
   });
 
   it("claims it with the setting off, and leaves a rate-limit park's marker", async () => {
-    setAvoidFileOverlap(false);
+    setTaskMaster({ avoidFileOverlap: false });
     const projectId = insertProject();
     insertTask(projectId, { status: "reviewing", body: "`src/a.ts`" });
     const stale = insertTask(projectId, {
@@ -377,6 +425,7 @@ describe("auto-claim file-overlap hold", () => {
       `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} has branch changes that could not be read`,
     );
     expect(gate.check({ ...candidate, body: "no files" })).toBe(false);
+    expect(gate.check({ ...candidate, body: "`docs/a.md`" })).toBe(false);
   });
 
   // #4317 — the holder's worker is on an agent; the primary asks it over the

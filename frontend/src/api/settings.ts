@@ -319,6 +319,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     delegateModel: null,
   },
   mcpServers: {},
+  taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
     pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
@@ -328,6 +329,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
     avoidFileOverlap: true,
+    fileOverlapIgnore: ["**/*.md", "visual/scenes.json", "visual/covers.json"],
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,

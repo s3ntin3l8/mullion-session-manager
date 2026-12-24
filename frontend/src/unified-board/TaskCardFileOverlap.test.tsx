@@ -25,6 +25,7 @@ function storeState() {
     deleteSession: vi.fn(async () => {}),
     setViewMode: vi.fn(),
     hideEndedSessions: false,
+    refreshTaskViews: vi.fn(async () => {}),
     refreshTasks: vi.fn(async () => {}),
     updateTask: vi.fn(async () => makeTask({})),
     createTask: vi.fn(async () => makeTask({})),
