@@ -865,6 +865,13 @@ export function HostsSection() {
                       host={host}
                       onSave={(patch) => updateHost(host.id, patch)}
                     />
+                    {updateInfo[host.id]?.run && (
+                      <HostUpdateRunStatus
+                        run={updateInfo[host.id].run!}
+                        onForce={() => applyHostUpdate(host.id, true)}
+                        onDismiss={() => dismissUpdateRun(host.id)}
+                      />
+                    )}
                   </>
                 }
                 trailing={
@@ -911,27 +918,15 @@ export function HostsSection() {
                       const info = updateInfo[host.id];
                       if (!info) return null;
                       const applying = applyingUpdate[host.id] ?? false;
+                      // While an update runs, or with an agent that did not come
+                      // back (no version), the footer says all there is.
                       const run = info.run;
-                      const runStatus = run && (
-                        <HostUpdateRunStatus
-                          run={run}
-                          onForce={() => applyHostUpdate(host.id, true)}
-                          onDismiss={() => dismissUpdateRun(host.id)}
-                        />
-                      );
-                      // While it runs, or with an agent that did not come back
-                      // (no version), the run is all there is to say.
-                      if ((run && !isHostUpdateRunFinished(run)) || !info.hostVersion) {
-                        return runStatus ?? null;
-                      }
+                      if ((run && !isHostUpdateRunFinished(run)) || !info.hostVersion) return null;
                       if (info.upToDate) {
                         return (
-                          <>
-                            <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
-                              v{info.hostVersion} · up to date
-                            </span>
-                            {runStatus}
-                          </>
+                          <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
+                            v{info.hostVersion} · up to date
+                          </span>
                         );
                       }
                       return (
@@ -954,7 +949,6 @@ export function HostsSection() {
                           ) : (
                             <HostUpdateUnavailable info={info} />
                           )}
-                          {runStatus}
                         </>
                       );
                     })()}
