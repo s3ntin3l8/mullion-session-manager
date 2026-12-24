@@ -45,7 +45,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, sessions, projects } = await import("../../src/db/schema.js");
+const { tasks, sessions, projects, collectedNits } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { taskReviewFindingsPath, taskRereviewRequestPath } =
   await import("../../src/services/task-prompt.js");
@@ -203,6 +203,86 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.reviewSessionId).toBe(reviewSessionId);
       expect(row.reviewFindings).toContain("rename x to count");
       expect(row.sessionId).not.toBe(workerSessionId);
+    });
+
+    // The database is shared by this file's tests.
+    const nitsOf = (app: TestApp, taskId: number) =>
+      app.db.select().from(collectedNits).where(eq(collectedNits.taskId, taskId)).all();
+
+    function suggestionsOfKinds(...kinds: string[]) {
+      return JSON.stringify({
+        verdict: "approved",
+        summary: "Looks good.",
+        findings: kinds.map((kind, i) => ({
+          path: "a.ts",
+          line: i + 1,
+          severity: "suggestion",
+          kind,
+          body: `${kind} remark`,
+        })),
+      });
+    }
+
+    it("collects docs and nit suggestions instead of spawning a worker", async () => {
+      const { app, taskId, workerSessionId } = await inReview();
+      await setTask(app, taskId, { prNumber: 9, prUrl: "https://github.com/o/r/pull/9" });
+      writeFindings(app, taskId, 0, suggestionsOfKinds("docs", "nit"));
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.sessionId).toBe(workerSessionId);
+      expect(row.lastAutoReturnReason).toBeNull();
+      expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
+      expect(row.reviewFindings).toContain("2 docs/nit suggestion(s) collected");
+      expect(nitsOf(app, taskId)).toMatchObject(
+        ["docs", "nit"].map((kind, i) => ({
+          projectId: row.projectId,
+          taskId,
+          prNumber: 9,
+          prUrl: "https://github.com/o/r/pull/9",
+          file: "a.ts",
+          line: i + 1,
+          kind,
+          text: `${kind} remark`,
+          sweepIssueNumber: null,
+        })),
+      );
+    });
+
+    it("still spawns the round, collecting nothing, when one suggestion is a test", async () => {
+      const { app, taskId } = await inReview();
+      writeFindings(app, taskId, 0, suggestionsOfKinds("nit", "test"));
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("in_progress");
+      expect(row.lastAutoReturnReason).toBe("suggestions");
+      expect(nitsOf(app, taskId)).toEqual([]);
+    });
+
+    it("applies nits in a round when taskMaster.collectNits is off", async () => {
+      const { app, taskId } = await inReview();
+      const collect = (collectNits: boolean) =>
+        app.inject({
+          method: "PATCH",
+          url: "/api/settings",
+          payload: { taskMaster: { collectNits } },
+        });
+      await collect(false);
+      try {
+        writeFindings(app, taskId, 0, suggestionsOfKinds("nit"));
+
+        await reconcileTasks(app);
+
+        expect((await getTask(app, taskId)).lastAutoReturnReason).toBe("suggestions");
+        expect(nitsOf(app, taskId)).toEqual([]);
+      } finally {
+        // The settings row outlives a test.
+        await collect(true);
+      }
     });
 
     it("sends a suggestion tagged as a defect back as a review round", async () => {

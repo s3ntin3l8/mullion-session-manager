@@ -800,6 +800,9 @@ export interface AppSettings {
     // Launch a task session (worker or reviewer) with only Mullion's MCP
     // server and the extra servers configured here (Claude Code only).
     leanLaunch: boolean;
+    // Collect an approval's docs/nit suggestions for a later sweep instead of
+    // spending a suggestions round on them.
+    collectNits: boolean;
     // Model per follow-up round and agent; empty = no override. The whole map
     // is replaced by a PATCH that carries it.
     roundModels: RoundModels;

@@ -323,6 +323,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
+    collectNits: true,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,

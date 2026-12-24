@@ -817,7 +817,8 @@ elaborates on `buildReviewPrompt` the same way: what actually earns a
 `findings` entry (a finding's severity decides the verdict: only a
 `critical` or `warning` sends the task back and earns another review, while
 an all-`suggestion` review is _approved_ and its suggestions are applied once
-with no re-review, though one tagged `kind: "defect"` counts as a
+with no re-review — or, all `docs`/`nit`, collected instead (see tasks.md,
+"Collected nits") — though one tagged `kind: "defect"` counts as a
 `warning`), how a follow-up round is a delta review of the range
 since the last reviewed commit, what an `approved` verdict should mean, and the constraint of verifying
 a diff from inside the worker's own live worktree without dirtying it. It

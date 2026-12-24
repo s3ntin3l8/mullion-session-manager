@@ -2736,3 +2736,27 @@ export const sessionUsage = sqliteTable(
   },
   (table) => [index("session_usage_task_idx").on(table.taskId)],
 );
+
+// Issue #4221 — a docs/nit review suggestion an approval left unapplied
+// (task-collected-nits.ts). `sweepIssueNumber` is null until a sweep issue
+// covers it. `taskId` has no FK: the nit outlives its task.
+export const collectedNits = sqliteTable(
+  "collected_nits",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: integer("task_id").notNull(),
+    prNumber: integer("pr_number"),
+    prUrl: text("pr_url"),
+    // Null for a PR comment that is not anchored to a line.
+    file: text("file"),
+    line: integer("line"),
+    kind: text("kind", { enum: ["docs", "nit"] }).notNull(),
+    text: text("text").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    sweepIssueNumber: integer("sweep_issue_number"),
+  },
+  (table) => [index("collected_nits_project_idx").on(table.projectId)],
+);

@@ -12,6 +12,21 @@ export function normalizeFindingKind(raw: unknown): FindingKind | null {
   return FINDING_KINDS.find((k) => k === raw) ?? null;
 }
 
+/** The kinds an approval may leave unapplied, to be collected for a sweep. */
+export type CollectableKind = Extract<FindingKind, "docs" | "nit">;
+
+export function isCollectableKind(kind: unknown): kind is CollectableKind {
+  return kind === "docs" || kind === "nit";
+}
+
+/** The `docs`/`nit` tag opening a PR comment's body, in the form
+ * `severityPrefix` writes. A comment tagged with anything else, a higher
+ * severity included, or with nothing has no kind here. */
+export function collectableKindOfComment(body: string): CollectableKind | null {
+  const tag = /^\s*\[(?:suggestion · )?(docs|nit)\]/.exec(body);
+  return tag ? (tag[1] as CollectableKind) : null;
+}
+
 /** `ReviewFinding`'s two rating fields, spelled out so this module imports
  * nothing from `task-prompt.ts`, which imports it. */
 interface Rated {

@@ -38,6 +38,8 @@ import {
 } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { hasCurrentApproval, rereviewRequestKey } from "./task-review-signals.js";
+import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
+import { collectableKindOfComment } from "./task-review-kind.js";
 import { approveTask } from "./task-approve.js";
 import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
@@ -623,6 +625,33 @@ async function attemptReturnPrCommentsToWorker(
       body: `New review comments came in on this pull request, but it has already reached its automatic round cap (${maxRounds}) — it needs a human to take it from here.`,
     });
     return true;
+  }
+
+  // All docs or nits: collect them and start no round. False lets the approval
+  // go on to merge in this same pass.
+  const nits = approvedBatch
+    ? collectableNits(
+        app,
+        newComments.map((c) => ({
+          file: c.path,
+          line: c.line,
+          kind: collectableKindOfComment(c.body),
+          text: c.body,
+        })),
+      )
+    : null;
+  if (nits) {
+    recordCollectedNits(app, task, nits);
+    const note = collectedNitsNote(nits);
+    app.db
+      .update(tasks)
+      .set({
+        lastPrReviewCommentAt: newestCommentAt,
+        reviewFindings: task.reviewFindings ? `${task.reviewFindings}\n\n${note}` : note,
+      })
+      .where(eq(tasks.id, task.id))
+      .run();
+    return false;
   }
 
   // #778 — resolved against the OWNING host's own sessionsDir; see

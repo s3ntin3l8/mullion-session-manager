@@ -327,6 +327,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
+    collectNits: true,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -759,6 +760,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       ...settings.taskMaster,
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
+      collectNits: settings.taskMaster.collectNits !== false,
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||
