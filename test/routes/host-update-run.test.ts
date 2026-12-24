@@ -33,6 +33,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
     terminateGate: Promise<void>;
     events: string[];
     onApply?: () => void;
+    worktreeGate: Promise<void>;
   };
 
   beforeEach(() => {
@@ -46,6 +47,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       applied: 0,
       terminateGate: Promise.resolve(),
       events: [],
+      worktreeGate: Promise.resolve(),
     };
     Object.assign(hostUpdateTimings, {
       stepWaitMs: 2_000,
@@ -114,6 +116,12 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       await agentState.terminateGate;
       agentState.events.push("terminated");
       return {};
+    });
+    agent.post("/internal/git-worktree", async () => {
+      agentState.events.push("worktree requested");
+      await agentState.worktreeGate;
+      agentState.events.push("worktree done");
+      return { created: true, path: "/tmp/p/.mullion-worktrees/w", branch: "w" };
     });
     await agent.ready();
 
@@ -213,6 +221,64 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       await step.request;
       expect((await finished(app, hostId)).phase).toBe("done");
       expect(agentState.events).toEqual(["terminated", "apply"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("waits for a running worktree creation before updating", async () => {
+    const { app, hostId, close } = await setup();
+    try {
+      let release!: () => void;
+      agentState.worktreeGate = new Promise((resolve) => (release = resolve));
+      const created = getRemoteHostClient(app, hostId).git.createWorktree("/tmp/p", "main", "seed");
+      await vi.waitFor(() => expect(agentState.events).toEqual(["worktree requested"]));
+      await apply(app, hostId);
+      expect(await runOf(app, hostId)).toMatchObject({
+        phase: "waiting",
+        waitingFor: ["creating a worktree"],
+      });
+
+      release();
+      await created;
+      expect((await finished(app, hostId)).phase).toBe("done");
+      expect(agentState.events).toEqual(["worktree requested", "worktree done", "apply"]);
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([
+    ["approve", (taskId: number) => `/api/tasks/${taskId}/approve`],
+    ["promote", (_taskId: number, sessionId: number) => `/api/sessions/${sessionId}/promote`],
+  ])("refuses %s during the hold with a 409", async (_name, url) => {
+    const { app, hostId, project, addSession, close } = await setup();
+    try {
+      app.config.MULLION_TASK_MASTER_ENABLED = true;
+      const sessionId = addSession("worker");
+      const task = app.db
+        .insert(tasks)
+        .values({ projectId: project.id, title: "t", status: "reviewing", sessionId })
+        .returning()
+        .get();
+      const step = runningStep(app, hostId);
+      await apply(app, hostId);
+
+      const res = await app.inject({
+        method: "POST",
+        url: url(task.id, sessionId),
+        payload: { baseRef: "main" },
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toContain("being updated");
+      expect(app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()).toMatchObject({
+        status: "reviewing",
+        githubSyncError: null,
+      });
+      step.release();
+      await step.request;
+      await finished(app, hostId);
     } finally {
       await close();
     }

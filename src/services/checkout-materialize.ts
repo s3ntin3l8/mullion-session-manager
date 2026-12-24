@@ -4,6 +4,12 @@ import { projects } from "../db/schema.js";
 import { MAX_HOST_CWDS } from "../shared/constants.js";
 import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 import { cloneHostCheckout } from "./host-git.js";
+import {
+  afterHostRelease,
+  hostUpdatingReason,
+  isHostHeld,
+  startBackgroundHostStep,
+} from "./host-holds.js";
 import { getHostRow, LOCAL_HOST_ID } from "./host-registry.js";
 import { parseHostCwds, serializeHostCwds } from "./placement.js";
 import { cloneNameFromRemote, cloneUrlFromRemote, warmProjectOriginUrl } from "./project-origin.js";
@@ -28,6 +34,8 @@ export interface MaterializeJob {
   /** Set once `failed`. */
   reason?: string;
   detail?: string;
+  /** Failed while the host was held for an update: not a failed attempt. */
+  duringUpdate?: boolean;
   startedAt: number;
   finishedAt?: number;
 }
@@ -63,7 +71,7 @@ export function takeFailedMaterialize(projectId: number, hostId: string): Materi
   const job = jobs.get(jobKey(projectId, hostId));
   if (job?.state !== "failed") return null;
   jobs.delete(jobKey(projectId, hostId));
-  return job;
+  return job.duringUpdate ? null : job;
 }
 
 export function clearMaterializeJobsForTests(): void {
@@ -117,6 +125,8 @@ async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> 
     job.state = "failed";
     job.reason = reason;
     job.detail = detail;
+    // A forced update takes the host from under a running clone.
+    job.duringUpdate = isHostHeld(job.hostId);
     job.finishedAt = Date.now();
     app.log.warn(
       { projectId: job.projectId, hostId: job.hostId, reason, detail },
@@ -147,7 +157,9 @@ async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> 
       "[checkout-materialize] checkout ready",
     );
     // Install dependencies in the fresh checkout; fire-and-forget, never fails the job.
-    startSetupAfterClone(app, project, job.hostId, written.cwd);
+    const setup = () => startSetupAfterClone(app, project, job.hostId, written.cwd);
+    if (isHostHeld(job.hostId)) afterHostRelease(job.hostId, async () => setup());
+    else setup();
   } catch (err) {
     fail("failed", err instanceof Error ? err.message : String(err));
   }
@@ -155,8 +167,11 @@ async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> 
 
 /**
  * Starts the clone of `projectId` onto `hostId`, or joins the one already
- * running. A host the project already has a path on is `done` at once. Never
- * throws and never waits for the clone: poll `getMaterializeJob`.
+ * running. A host the project already has a path on is `done` at once. On a
+ * host held for an update nothing is started or stored: the returned job is
+ * `failed` with reason `host-updating`. A running clone is a step the update
+ * waits for. Never throws and never waits for the clone: poll
+ * `getMaterializeJob`.
  */
 export function startMaterialize(
   app: FastifyInstance,
@@ -185,12 +200,12 @@ export function startMaterialize(
     return done;
   }
   const job: MaterializeJob = { projectId, hostId, state: "cloning", startedAt: now };
-  jobs.set(key, job);
   if (!project) {
     job.state = "failed";
     job.reason = "failed";
     job.detail = "the project no longer exists";
     job.finishedAt = now;
+    jobs.set(key, job);
     return job;
   }
   if (hostId !== LOCAL_HOST_ID && !getHostRow(app, hostId)) {
@@ -198,9 +213,16 @@ export function startMaterialize(
     job.reason = "failed";
     job.detail = `unknown host ${hostId}`;
     job.finishedAt = now;
+    jobs.set(key, job);
     return job;
   }
-  void runJob(app, job);
+  // Stored before the run starts, so a second caller joins it.
+  jobs.set(key, job);
+  if (!startBackgroundHostStep(hostId, "cloning", () => runJob(app, job))) {
+    jobs.delete(key);
+    const detail = hostUpdatingReason(getHostRow(app, hostId)?.name || hostId);
+    return { ...job, state: "failed", reason: "host-updating", detail, finishedAt: now };
+  }
   return job;
 }
 

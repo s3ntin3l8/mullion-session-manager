@@ -111,6 +111,32 @@ export function claimHostStep(hostId: string, label: string): boolean {
   return true;
 }
 
+/** A background job's own step, counted until `work` settles rather than until
+ * the caller's scope ends. False, with nothing run, when the host is held and
+ * the caller has no claim on it. `work` handles its own failure. */
+export function startBackgroundHostStep(
+  hostId: string,
+  label: string,
+  work: () => Promise<void>,
+): boolean {
+  if (held.has(hostId) && !permitted(hostId)) return false;
+  const id = register(hostId, label);
+  const scope: StepScope = {
+    parent: undefined,
+    claims: new Map([[hostId, id]]),
+    through: new Set(),
+    closed: false,
+  };
+  void scopes
+    .run(scope, work)
+    .catch(() => {})
+    .finally(() => {
+      scope.closed = true;
+      unregister(hostId, id);
+    });
+  return true;
+}
+
 /** Runs the update's own requests through its hold. */
 export function runThroughHostHold<T>(hostId: string, work: () => Promise<T>): Promise<T> {
   return scopes.run(

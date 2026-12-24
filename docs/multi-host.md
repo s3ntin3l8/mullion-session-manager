@@ -2205,7 +2205,7 @@ While a host is held, placement passes it over for that reason; a task that
 could only run there waits as for a free worker slot, without counting towards
 the 6-hour dispatch give-up. The task and session reconcilers leave its tasks
 and sessions alone until the release, and a session started by hand on it is
-refused. The `drained` setting is not read or changed by any of this.
+refused. The hold never changes or clears the `drained` setting.
 
 `GET /api/hosts/:id/update` carries the run as `run`: its `phase` (`waiting`,
 `updating`, `checking`, `done`, `failed`), the steps it waits for, and the

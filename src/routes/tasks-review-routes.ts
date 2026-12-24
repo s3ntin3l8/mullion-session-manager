@@ -102,7 +102,13 @@ export function registerTaskReviewRoutes(
       });
     }
 
-    const outcome = await approveTask(app, existing, project, "approve");
+    // Issue #4351 — the promotion pushes from the task's host.
+    const outcome = await onTaskHost(app, existing, () =>
+      approveTask(app, existing, project, "approve"),
+    );
+    if (!outcome) {
+      return reply.conflict("The task's host is being updated, approve again after it");
+    }
     if (!outcome.ok) {
       switch (outcome.reason) {
         case "dirty-tree":
