@@ -1,5 +1,6 @@
 import type { Host, Task } from "../api/index.js";
 import { hostDisplayName } from "../lib/hostBadge.js";
+import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { commandToBinary } from "../cliLogos.js";
 import { needsYouReason, taskBucket } from "../github/taskMasterSummary.js";
 import { isAwaitingMerge } from "./awaitingMerge.js";
@@ -235,6 +236,59 @@ export function unblockCounts(tasks: readonly Task[]): Map<number, number> {
   return counts;
 }
 
+interface FilterContext {
+  sessions: readonly HostSession[];
+  /** `unblockCounts` over the whole list, computed only when asked for. */
+  unblocks: () => ReadonlyMap<number, number>;
+}
+
+type Matches = (task: Task) => boolean;
+
+/** A membership test over a selection, or null when nothing is selected. */
+function anyOf<T>(selected: readonly T[], valueOf: (task: Task) => T): Matches | null {
+  if (selected.length === 0) return null;
+  const set = new Set(selected);
+  return (t) => set.has(valueOf(t));
+}
+
+/** One predicate per filter, null while it narrows nothing. The type makes a filter
+ * added to `TaskFilters` fail to compile until it has one here, so `scopeTasks` and
+ * the option counts (`facetTasks`) can't disagree on what matches. */
+const FILTER_PREDICATES: {
+  [K in keyof TaskFilters]: (f: TaskFilters, ctx: FilterContext) => Matches | null;
+} = {
+  showArchived: (f) => (f.showArchived ? null : (t) => t.archivedAt === null),
+  projectIds: (f) => anyOf(f.projectIds, (t) => t.projectId),
+  view: (f) => (f.view === "all" ? null : (t) => matchesQuickView(t, f.view)),
+  epicKeys: (f) => anyOf(f.epicKeys, (t) => epicKeyOf(t) ?? NO_EPIC),
+  agents: (f) => anyOf(f.agents, agentLabel),
+  hosts: (f, { sessions }) => {
+    if (f.hosts.length === 0) return null;
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    return anyOf(f.hosts, (t) => taskHostId(t, byId));
+  },
+  waitKinds: (f) => {
+    if (f.waitKinds.length === 0) return null;
+    const set = new Set(f.waitKinds);
+    return (t) => !!t.waitKind && set.has(t.waitKind);
+  },
+  types: (f) => anyOf(f.types, typeKeyOf),
+  areas: (f) => anyOf(f.areas, areaKeyOf),
+  unblocking: (f, { unblocks }) => {
+    if (!f.unblocking) return null;
+    const dependents = unblocks();
+    return (t) => dependents.has(t.id);
+  },
+  text: (f) => (f.text.trim() === "" ? null : (t) => matchesText(t, f.text)),
+};
+
+function activePredicates(f: TaskFilters, ctx: FilterContext) {
+  return (Object.keys(FILTER_PREDICATES) as Array<keyof TaskFilters>).flatMap((key) => {
+    const matches = FILTER_PREDICATES[key](f, ctx);
+    return matches ? [{ key, matches }] : [];
+  });
+}
+
 /** Every filter except the quick view: the set the quick-view counts are taken over. */
 export function scopeTasks(
   tasks: Task[],
@@ -243,27 +297,123 @@ export function scopeTasks(
   /** `unblockCounts(tasks)`, when the caller already has it. */
   unblocks?: ReadonlyMap<number, number>,
 ): Task[] {
-  const dependents = f.unblocking ? (unblocks ?? unblockCounts(tasks)) : null;
-  const waits = f.waitKinds.length > 0 ? new Set(f.waitKinds) : null;
-  const types = f.types.length > 0 ? new Set(f.types) : null;
-  const areas = f.areas.length > 0 ? new Set(f.areas) : null;
-  const sessionsById = f.hosts.length > 0 ? new Map(sessions.map((s) => [s.id, s])) : null;
-  const hostSet = f.hosts.length > 0 ? new Set(f.hosts) : null;
-  const epics = f.epicKeys.length > 0 ? new Set(f.epicKeys) : null;
-  const agents = f.agents.length > 0 ? new Set(f.agents) : null;
-  const projects = f.projectIds.length > 0 ? new Set(f.projectIds) : null;
-  return tasks.filter((t) => {
-    if (!f.showArchived && t.archivedAt !== null) return false;
-    if (projects && !projects.has(t.projectId)) return false;
-    if (epics && !epics.has(epicKeyOf(t) ?? NO_EPIC)) return false;
-    if (agents && !agents.has(agentLabel(t))) return false;
-    if (hostSet && sessionsById && !hostSet.has(taskHostId(t, sessionsById))) return false;
-    if (waits && !(t.waitKind && waits.has(t.waitKind))) return false;
-    if (types && !types.has(typeKeyOf(t))) return false;
-    if (areas && !areas.has(areaKeyOf(t))) return false;
-    if (dependents && !dependents.has(t.id)) return false;
-    return matchesText(t, f.text);
+  const predicates = activePredicates(f, {
+    sessions,
+    unblocks: () => unblocks ?? unblockCounts(tasks),
+  }).filter((p) => p.key !== "view");
+  return tasks.filter((t) => predicates.every((p) => p.matches(t)));
+}
+
+/** Which filters list options or counts: each of those is counted over the tasks
+ * that match every OTHER filter. Every `TaskFilters` key has to say, so one added
+ * later fails to compile until it does. */
+const IS_FACET = {
+  projectIds: true,
+  view: true,
+  epicKeys: true,
+  agents: true,
+  hosts: true,
+  waitKinds: true,
+  types: true,
+  areas: true,
+  unblocking: false,
+  text: false,
+  showArchived: false,
+} as const satisfies Record<keyof TaskFilters, boolean>;
+type FacetKey = {
+  [K in keyof TaskFilters]: (typeof IS_FACET)[K] extends true ? K : never;
+}[keyof TaskFilters];
+const FACET_KEYS = (Object.keys(IS_FACET) as Array<keyof TaskFilters>).filter(
+  (k): k is FacetKey => IS_FACET[k],
+);
+
+export interface TaskFacets {
+  /** Matching every filter except the quick view. */
+  scoped: Task[];
+  /** Matching every filter. */
+  visible: Task[];
+  projectCounts: Map<number, number>;
+  epicOpts: EpicOption[];
+  noEpic: number;
+  agentOpts: AgentOption[];
+  hostOpts: HostOption[];
+  waitOpts: WaitOption[];
+  typeOpts: TitleOption[];
+  areaOpts: TitleOption[];
+}
+
+/** The options and counts of every filter, in one pass over the tasks. A filter's
+ * options are the values among the tasks matching all the other filters, so its own
+ * selection never narrows them; a selected value stays listed, with 0 if need be. */
+export function facetTasks(
+  tasks: Task[],
+  f: TaskFilters,
+  {
+    sessions = [],
+    hosts = [],
+    unblocks,
+    epics,
+  }: {
+    sessions?: readonly HostSession[];
+    hosts?: readonly Host[];
+    /** `unblockCounts(tasks)` and `epicOptions(tasks)`, when the caller has them. */
+    unblocks?: ReadonlyMap<number, number>;
+    epics?: readonly EpicOption[];
+  } = {},
+): TaskFacets {
+  const predicates = activePredicates(f, {
+    sessions,
+    unblocks: () => unblocks ?? unblockCounts(tasks),
   });
+  const visible: Task[] = [];
+  const sets = Object.fromEntries(FACET_KEYS.map((k) => [k, [] as Task[]])) as Record<
+    FacetKey,
+    Task[]
+  >;
+  for (const t of tasks) {
+    let failed: keyof TaskFilters | null = null;
+    let failures = 0;
+    for (const p of predicates) {
+      if (p.matches(t)) continue;
+      failed = p.key;
+      // Failing two filters puts a task in no set.
+      if (++failures > 1) break;
+    }
+    if (failures === 0) {
+      visible.push(t);
+      for (const k of FACET_KEYS) sets[k].push(t);
+    } else if (failures === 1) {
+      (sets as Partial<Record<keyof TaskFilters, Task[]>>)[failed!]?.push(t);
+    }
+  }
+
+  const projectCounts = new Map<number, number>();
+  for (const t of sets.projectIds) {
+    projectCounts.set(t.projectId, (projectCounts.get(t.projectId) ?? 0) + 1);
+  }
+  const epicCounts = countBy(sets.epicKeys, epicKeyOf);
+  const selectedEpics = new Set(f.epicKeys);
+  const waitCounts = waitKindCounts(sets.waitKinds);
+  return {
+    scoped: sets.view,
+    visible,
+    projectCounts,
+    // Label, progress and closedness describe the epic itself, so they come from all
+    // tasks; only the count follows the other filters. Closed epics drop out of the
+    // list (#2919) unless selected, so a saved filter stays visible and removable.
+    epicOpts: (epics ?? epicOptions(tasks)).flatMap((o) => {
+      const count = epicCounts.get(o.key) ?? 0;
+      return selectedEpics.has(o.key) || (!o.closed && count > 0) ? [{ ...o, count }] : [];
+    }),
+    noEpic: noEpicCount(sets.epicKeys),
+    agentOpts: agentOptions(sets.agents, f.agents),
+    hostOpts: hostOptions(sets.hosts, sessions, hosts, f.hosts),
+    waitOpts: WAIT_KINDS.map((k) => ({ ...k, count: waitCounts[k.id] })).filter(
+      (o) => o.count > 0 || f.waitKinds.includes(o.id),
+    ),
+    typeOpts: titleOptions(sets.types, typeKeyOf, f.types),
+    areaOpts: titleOptions(sets.areas, areaKeyOf, f.areas),
+  };
 }
 
 export function quickViewCounts(scoped: Task[]): Record<QuickView, number> {
@@ -348,10 +498,33 @@ export function noEpicCount(tasks: Task[]): number {
   return tasks.filter((t) => epicKeyOf(t) === null).length;
 }
 
-export function agentOptions(tasks: Task[]): Array<{ value: string; count: number }> {
-  const counts = new Map<string, number>();
-  for (const t of tasks) counts.set(agentLabel(t), (counts.get(agentLabel(t)) ?? 0) + 1);
-  return [...counts.entries()]
+/** How many tasks have each value. `selected` values are listed even with none. */
+function countBy<T>(
+  tasks: Task[],
+  keyOf: (task: Task) => T,
+  selected: readonly T[] = [],
+): Map<T, number> {
+  const counts = new Map<T, number>(selected.map((v) => [v, 0]));
+  for (const t of tasks) {
+    const key = keyOf(t);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export interface AgentOption {
+  value: string;
+  count: number;
+}
+
+export interface WaitOption {
+  id: TaskWaitKind;
+  label: string;
+  count: number;
+}
+
+export function agentOptions(tasks: Task[], selected: readonly string[] = []): AgentOption[] {
+  return [...countBy(tasks, agentLabel, selected)]
     .map(([value, count]) => ({ value, count }))
     .sort((a, b) => a.value.localeCompare(b.value));
 }
@@ -375,10 +548,12 @@ export interface TitleOption {
 }
 
 /** The types or areas present in the tasks, most used first, then "None". */
-export function titleOptions(tasks: Task[], keyOf: (task: Task) => string): TitleOption[] {
-  const counts = new Map<string, number>();
-  for (const t of tasks) counts.set(keyOf(t), (counts.get(keyOf(t)) ?? 0) + 1);
-  return [...counts.entries()]
+export function titleOptions(
+  tasks: Task[],
+  keyOf: (task: Task) => string,
+  selected: readonly string[] = [],
+): TitleOption[] {
+  return [...countBy(tasks, keyOf, selected)]
     .map(([value, count]) => ({ value, label: titleValueLabel(value), count }))
     .sort(
       (a, b) =>
@@ -398,23 +573,26 @@ export interface HostOption {
   count: number;
 }
 
-/** One option per host that has a task on it, plus "Not placed yet"; sorted by label,
- * the unplaced bucket last. A selected host with no tasks keeps no option (callers
- * show it from the filter itself). */
+/** A host filter value as text: the host's name, or the bare id once the host is gone. */
+export function hostFilterLabel(id: string, hosts: readonly Host[]): string {
+  if (id === NO_HOST) return "Not placed yet";
+  return id === LOCAL_HOST_ID || hosts.some((h) => h.id === id)
+    ? hostDisplayName(id, hosts)
+    : `${id} (unknown)`;
+}
+
+/** One option per host that has a task on it or is selected, plus "Not placed yet";
+ * sorted by label, the unplaced bucket last. */
 export function hostOptions(
   tasks: Task[],
   sessions: readonly HostSession[],
   hosts: readonly Host[],
+  selected: readonly string[] = [],
 ): HostOption[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const counts = new Map<string, number>();
-  for (const t of tasks) {
-    const id = taskHostId(t, byId);
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  const out = [...counts.entries()].map(([value, count]) => ({
+  const out = [...countBy(tasks, (t) => taskHostId(t, byId), selected)].map(([value, count]) => ({
     value,
-    label: value === NO_HOST ? "Not placed yet" : hostDisplayName(value, hosts),
+    label: hostFilterLabel(value, hosts),
     count,
   }));
   return out.sort((a, b) =>
