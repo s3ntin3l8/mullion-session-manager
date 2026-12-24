@@ -34,6 +34,7 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { resetMergeBackoff } = await import("../../src/services/task-merge-backoff.js");
 
 const {
   mockResolveRepoRef,
@@ -46,6 +47,7 @@ const {
   mockGetPullRequestReviewDecision,
   mockFetchPullRequestReviewThreads,
   mockResolveReviewThread,
+  mockFetchCheckRunsForHead,
 } = reconcilerMocks;
 
 setupReconcilerTestLifecycle("task-merge-blocked");
@@ -441,5 +443,88 @@ describe("#2750 — merges that need a human", () => {
 
     expect(row.mergeError).not.toMatch(/unresolved review conversation/);
     expect(row.needsHumanReason).toBeNull();
+  });
+});
+
+describe("reconcileTasks — logging a hold nothing explains (#4270)", () => {
+  const unexplained = "task reconcile: the PR is 'blocked' with no known cause";
+
+  async function blockedWithWarnSpy() {
+    const { app, taskId } = await pendingMerge();
+    mockResolveGitHubToken.mockImplementation(async (...args: unknown[]) => {
+      (args[3] as (source: string) => void)("app");
+      return "secret-token";
+    });
+    mockGetPullRequestReviewDecision.mockResolvedValue(null);
+    threads([]);
+    const warnSpy = vi.spyOn(app.log, "warn");
+    const holds = () => warnSpy.mock.calls.filter((call) => (call as unknown[])[1] === unexplained);
+    /** A sweep tick that does not wait out the merge backoff. */
+    const tick = async () => {
+      resetMergeBackoff(taskId);
+      await reconcileTasks(app);
+    };
+    return { app, taskId, holds, tick };
+  }
+
+  it("logs what it read and with which credential, once per state", async () => {
+    const { taskId, holds, tick } = await blockedWithWarnSpy();
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "test", conclusion: "success", status: "completed" },
+    ]);
+
+    await tick();
+    await tick();
+
+    expect(holds()).toHaveLength(1);
+    expect(holds()[0]![0]).toEqual({
+      taskId,
+      prNumber: 9,
+      headSha: "sha-head",
+      mergeableState: "blocked",
+      mergeable: true,
+      reviewDecision: "no-requirement",
+      checkRunsAnswered: true,
+      redChecks: [],
+      pendingChecks: [],
+      credentialSource: "app",
+    });
+    expect(JSON.stringify(holds())).not.toContain("secret-token");
+  });
+
+  it("logs again when what it read changes, naming red and pending checks", async () => {
+    const { holds, tick } = await blockedWithWarnSpy();
+    mockFetchCheckRunsForHead.mockResolvedValue([]);
+    await tick();
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "lint", conclusion: "failure", status: "completed" },
+      { name: "e2e", conclusion: null, status: "in_progress" },
+    ]);
+    await tick();
+
+    expect(holds()).toHaveLength(2);
+    expect(holds()[1]![0]).toMatchObject({ redChecks: ["lint"], pendingChecks: ["e2e"] });
+  });
+
+  it("tells a failed decision read and check lookup from empty answers", async () => {
+    const { holds, tick } = await blockedWithWarnSpy();
+    mockGetPullRequestReviewDecision.mockRejectedValue(new Error("GraphQL error"));
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("HTTP 403"));
+
+    await tick();
+
+    expect(holds()[0]![0]).toMatchObject({
+      reviewDecision: "read-failed",
+      checkRunsAnswered: false,
+    });
+  });
+
+  it("does not log a hold that a review requirement explains", async () => {
+    const { holds, tick } = await blockedWithWarnSpy();
+    mockGetPullRequestReviewDecision.mockResolvedValue("CHANGES_REQUESTED");
+
+    await tick();
+
+    expect(holds()).toHaveLength(0);
   });
 });

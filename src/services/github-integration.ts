@@ -486,6 +486,9 @@ async function readGitHubAppStatus(
   }
 }
 
+/** An App installation token, or the shared PAT/OAuth token. */
+export type GitHubCredentialSource = "app" | "pat";
+
 /**
  * #489 — the repo-scoped resolver every *repo-scoped* GitHub call routes
  * through instead of the plain `getToken` above: an installation token
@@ -526,6 +529,9 @@ export async function resolveGitHubToken(
   // check runs, so a PAT/OAuth fallback for it can never succeed. Use
   // `resolveChecksToken` (#1790).
   scope: Exclude<InstallationTokenScope, "checks" | "checks-read" | "workflows"> = "write",
+  // Told which credential the returned token is, for a caller's own
+  // diagnostics. Not called when there is no token.
+  onSource?: (source: GitHubCredentialSource) => void,
 ): Promise<string | null> {
   // #2104 — the failed-mint result, recorded once the PAT lookup says whether
   // the operation actually has something to fall back to.
@@ -548,6 +554,7 @@ export async function resolveGitHubToken(
       );
       if (result.token) {
         recordMintOutcome(appCreds.appId, scope, repo, { state: "ok", fellBackToPat: false });
+        onSource?.("app");
         return result.token;
       }
       // A negative-cached failure (installationsChecked null) is a mint that
@@ -625,6 +632,7 @@ export async function resolveGitHubToken(
       fellBackToPat: pat !== null,
     });
   }
+  if (pat !== null) onSource?.("pat");
   return pat;
 }
 
