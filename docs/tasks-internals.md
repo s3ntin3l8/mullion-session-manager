@@ -2625,6 +2625,34 @@ the task's branch to fix the conflict instead of just backing off:
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
   `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
   other files is never rebased.
+- **The rebased branch is checked against the current base** (#4352). The
+  base can move while the worker runs the verification gate, so before the
+  head goes anywhere Mullion fetches the default branch on the worker's host
+  and runs `git merge-tree --write-tree --name-only` on the branch tip
+  (`git-merge-check.ts`; index and worktree are untouched; a remote host
+  answers on `/internal/git-base-ref?merge=1`). The answer is `clean`,
+  `conflicts` with the paths, or `unknown`. `unknown` (failed fetch, a git
+  without `--write-tree`, an unreachable host, an older agent) never blocks.
+  Two places ask (`task-base-conflict.ts`):
+  - `POST /api/sessions/:id/task-push` while an attempt is open
+    (`rebaseSpawnHeadSha` set, task not `in_progress`): `conflicts` answers 409
+    `base-conflict` without pushing, naming the paths.
+  - The `in_progress` → `reviewing` handoff of a conflict round (the `conflict`
+    auto-return below, not a later reject or retry): `conflicts` keeps the task
+    `in_progress` and types a follow-up into the live worker. The turn that
+    follow-up answered is not answered again (if it still reads as finished after
+    `NUDGE_TURN_GRACE_MS`, the task is handed off). A follow-up that starts no
+    turn at all is left to the stall nudge and the budget, as an
+    uncommitted-work nudge is. A session that cannot be typed into (dialog,
+    gone, API error, rate limit) is handed off.
+
+  At most `MAX_BASE_CONFLICT_REPEATS` (2) per attempt or round, counted in
+  `tasks.baseConflictRepeats` before the answer is sent and cleared when a new
+  attempt or auto-return round starts; after that the push and handoff go ahead.
+  The repeats spend no rebase attempt, review round or worker nudge. The
+  [rebase push sweep](#auto-rebase-758) for a worker that already ended its
+  turn does not check.
+
 - The task's status never changes as a _direct_ result of this function —
   a `done` task stays `done` throughout its own call site; a `reviewing`
   task stays `reviewing` throughout its own (the rebase worker's eventual

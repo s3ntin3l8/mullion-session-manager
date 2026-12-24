@@ -11,6 +11,7 @@ import { killSession } from "./session-lifecycle.js";
 import type { SessionBackend } from "./session-backend.js";
 import type { SessionInfo } from "./pty-manager.js";
 import type { SessionStatus } from "./session-status.js";
+import { holdForBaseConflict } from "./task-base-conflict.js";
 import { gateFailOrNudge } from "./task-gate-failure.js";
 import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { computeTaskDiffStat, syncTaskTransition } from "./task-github-sync.js";
@@ -91,6 +92,14 @@ export async function handoffInProgressWorker(args: {
       shellTail,
       derivedStatus,
     );
+    return;
+  }
+  // #4352 — a conflict round whose head conflicts again goes back to the live
+  // worker. Not for a dirty tree, which already goes to a human.
+  if (
+    !gate.needsHumanReason &&
+    (await holdForBaseConflict(app, task, info, hostId, derivedStatus, now))
+  ) {
     return;
   }
   // #761 — read BEFORE the transition write below so the same write that
