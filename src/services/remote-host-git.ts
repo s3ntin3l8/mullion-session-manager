@@ -27,7 +27,6 @@ import type { GitDiffStats } from "./git-diff.js";
 import type { GitBranchInfo, GitWorktreeInfo } from "./git-refs.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import type { GitPullResult } from "./git-pull.js";
-import { AGENT_FILESYSTEM_WRITE_TIMEOUT_MS } from "./remote-host-budgets.js";
 import type { GitIdentity } from "./git-env.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type {
@@ -125,14 +124,6 @@ const gitPruneRequestTimeoutMs = (orphans: number): number =>
   WORKTREE_GIT_TIMEOUT_MS + orphans * REMOVE_IF_CLEAN_WORST_CASE_MS + 30_000;
 /** pruneWorktreeMetadata: one `git worktree prune`. */
 const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
-/** clearOrphanedTaskWorktree: the removal (with its queued sync), then up to
- * five git-worktree(-failed-add).ts calls and five git-refs.ts calls (default
- * base ref, `worktree list`). A leftover directory's delete has no limit of its own. */
-const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
-  GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS +
-  5 * WORKTREE_GIT_TIMEOUT_MS +
-  5 * GIT_REFS_TIMEOUT_MS +
-  AGENT_FILESYSTEM_WRITE_TIMEOUT_MS;
 /** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
  * `branch -d`). */
 const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 15_000;
