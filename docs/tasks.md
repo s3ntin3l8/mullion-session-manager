@@ -597,9 +597,12 @@ The strip is on every layout, phone included.
   same one the shell resolves for the right sidebar on every layout, and is absent
   until a panel has had focus; **quick views** — All, Needs me, Can start now,
   Running, Blocked, Not blocked, Awaiting merge — each with a count taken over every
-  other filter; a **Filter** menu (`#4224`: "Unblocks others", "Waiting for",
-  Type and Area, then epic, agent, host, and a text search over title, issue
-  number and PR number; see below) whose
+  other filter; a **search box** over title, issue number and PR number, always in
+  the row (on phone it is the first item of the filter sheet). Every word must
+  match, in any order, case ignored: a word matches part of the title, or, as a
+  number with or without `#`, the issue or PR number. Escape clears it. A
+  **Filter** menu (`#4224`: "Unblocks others", "Waiting for",
+  Type and Area, then epic, agent and host; see below) whose
   active choices show as removable tokens under the row; and a **Display** menu
   (Hide Done & Failed, Show archived, the facets panel setting, Clear done).
   "Needs me", "Running" and "Awaiting merge" use the same definitions as the
@@ -988,6 +991,12 @@ The right sidebar's **Tasks** view lists the followed project's active tasks
 on the board). Clicking a row opens that task's **detail inside the sidebar**,
 status first, and the board rings the same task's card: the selection is
 shared state (`selectedTaskId`), not something each surface keeps for itself.
+
+A search box above the status chips narrows the list the way the board's search
+does (`matchesText`), together with the selected chip. The chip counts follow it
+(the header's count does not), and typing never changes the selected chip. The
+text is the sidebar's own, not the board's, and is cleared when the project
+changes.
 
 The view has a rail button only while Task Master is on. With it off, a stored
 or requested Tasks list opens the default view instead (`guardTasksView`, once

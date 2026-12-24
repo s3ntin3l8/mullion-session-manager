@@ -23,6 +23,14 @@
    order is what keeps a future rule collision resolving predictably rather
    than by chance. */
 @media (pointer: coarse) {
+  /* #4271 — touch floor for the Tasks sidebar search; 1rem stops iOS zooming
+     on focus. Here, not sidebar-kit.css: it must follow modals.css to beat
+     `.ui-input.small`'s font size. */
+  .tasks-sidebar-search .ui-input {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
   .session-subagent-view-conversation {
     min-height: 44px;
     touch-action: manipulation;

@@ -175,8 +175,6 @@ export function FilterMenuPanel({
   onToggleArea,
   unblocking,
   onUnblocking,
-  text,
-  onText,
 }: {
   epicOpts: EpicOption[];
   noEpic: number;
@@ -200,19 +198,9 @@ export function FilterMenuPanel({
   onToggleArea: (value: string) => void;
   unblocking: boolean;
   onUnblocking: (next: boolean) => void;
-  text: string;
-  onText: (value: string) => void;
 }) {
   return (
     <>
-      <SearchInput
-        small
-        className="task-pop-search"
-        placeholder="Search title, issue # or PR #"
-        aria-label="Search tasks"
-        value={text}
-        onChange={(e) => onText(e.target.value)}
-      />
       <CheckItem checked={unblocking} onChange={() => onUnblocking(!unblocking)}>
         Unblocks others
       </CheckItem>
