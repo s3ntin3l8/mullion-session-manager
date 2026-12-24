@@ -14,6 +14,12 @@ import type { PromoteDecision } from "../shared/promote-decision.js";
 import type { WorktreeResult } from "./git-worktree.js";
 import { DEFAULT_SETUP_TIMEOUT_MS, type SetupRunResult } from "./setup-recipe-shared.js";
 import { HostUnreachableError } from "./remote-host-errors.js";
+import { AGENT_QUICK_WRITE_TIMEOUT_MS } from "./remote-host-budgets.js";
+import {
+  PROCESS_TABLE_TIMEOUT_MS,
+  TASKKILL_TIMEOUT_MS,
+  TERMINATE_SPAWN_WAIT_MS,
+} from "./terminate-budget.js";
 import type {
   RemoteWaitOutputResult,
   SpawnResult,
@@ -27,6 +33,11 @@ import type {
 // wait, scrollback, transcript, uploads, gates), and the Task Master calls
 // that run on the agent's own filesystem (task worktrees, task files,
 // generation turns, setup recipes).
+
+// PtyManager.terminate waits for a spawn in flight, then the scope backend stops
+// the scope: on Windows (the slowest) a process-table read, then taskkill.
+const TERMINATE_REQUEST_TIMEOUT_MS =
+  TERMINATE_SPAWN_WAIT_MS + PROCESS_TABLE_TIMEOUT_MS + TASKKILL_TIMEOUT_MS + 15_000;
 
 // #3557 — the spawn call's own budget. The agent answers once the launch has
 // run (or failed: a missing cwd, dtach absent), and that launch is bounded by
@@ -279,11 +290,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * 404s for a session the host no longer tracks, which is reported like any
      * other failed request. */
     async sendGithubAuth(sessionId: string, auth: SessionGithubAuth): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(sessionId)}/github-auth`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(auth),
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(sessionId)}/github-auth`,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(auth),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     async spawn(opts: SpawnSessionOptions): Promise<SpawnResult> {
@@ -395,9 +410,11 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     async terminate(id: string): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(id)}/terminate`, {
-        method: "POST",
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(id)}/terminate`,
+        { method: "POST" },
+        TERMINATE_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /**
@@ -421,6 +438,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ decision, reason, gateId }),
         },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -442,6 +460,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
       const result = await request<{ ok: boolean }>(
         `/internal/sessions/${encodeURIComponent(id)}/attention/ack`,
         { method: "POST" },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -634,11 +653,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     /** Stashes a seed prompt (issue #271) on this agent's own PtyManager, for
      * a NEW session's SessionStart hook to pick up once it fires. */
     async stashSeed(id: string, seed: string): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(id)}/stash-seed`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ seed }),
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(id)}/stash-seed`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ seed }),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /** Delivers a promote decision (issue #271) to whichever host actually
@@ -652,6 +675,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify(decision),
         },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -684,9 +708,13 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * Mirrors readTaskReviewFindings's own route.
      */
     async deleteTaskReviewFindings(taskId: number, round: number): Promise<void> {
-      await request(`/internal/task-review-findings?taskId=${taskId}&round=${round}`, {
-        method: "DELETE",
-      });
+      await request(
+        `/internal/task-review-findings?taskId=${taskId}&round=${round}`,
+        {
+          method: "DELETE",
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /**

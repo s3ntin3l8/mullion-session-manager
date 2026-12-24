@@ -24,7 +24,12 @@ import { ensurePreviewSyncTick, stopPreviewSyncTick } from "../services/git-work
 import { getStoredSettings } from "../services/settings.js";
 import { resolveBackend, unknownOutcomeMessage } from "../services/session-backend.js";
 import { HostRequestError } from "../services/remote-host-client.js";
-import { isHostBusyError, unknownOutcomeText } from "../services/remote-host-errors.js";
+import {
+  isHostBusyError,
+  slowHostDetail,
+  slowHostSentenceIn,
+  unknownOutcomeText,
+} from "../services/remote-host-errors.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
@@ -595,7 +600,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         });
       } catch (err) {
         app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
-        return reply.code(503).send({ error: "the session's host is unreachable" });
+        return reply
+          .code(503)
+          .send({ error: slowHostDetail(err) ?? "the session's host is unreachable" });
       }
       if (!result.ok) return reply.code(result.status).send({ error: result.error });
       return result;
@@ -641,7 +648,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         );
       } catch (err) {
         app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
-        return reply.code(503).send({ error: "the session's host is unreachable" });
+        return reply
+          .code(503)
+          .send({ error: slowHostDetail(err) ?? "the session's host is unreachable" });
       }
       if (!result.ok) return reply.code(result.status).send({ error: result.error });
       return result;
@@ -1131,8 +1140,12 @@ export async function sessionsRoute(app: FastifyInstance) {
         // exists") when the backend supplied one, instead of always
         // showing the same generic "check that the base ref exists"
         // regardless of cause.
+        // A slow host's detail is the bare sentence: say the create may have run.
+        const slow = slowHostSentenceIn(resolvedWorktree.detail);
         return reply.badGateway(
-          resolvedWorktree.detail ?? "Failed to create worktree for this session",
+          (slow && unknownOutcomeText("the worktree create", slow)) ??
+            resolvedWorktree.detail ??
+            "Failed to create worktree for this session",
         );
       }
       const worktreePath = resolvedWorktree.path;
@@ -1388,7 +1401,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         }
         warnings.push(
           unknownOutcomeMessage(err)
-            ? `The promoted session is running, but ${unknownOutcomeText("resolving the source session's pending promote request")}`
+            ? `The promoted session is running, but ${unknownOutcomeText("resolving the source session's pending promote request", slowHostDetail(err))}`
             : "The promoted session is running, but the source session's pending promote request could not be resolved on its host.",
         );
       }

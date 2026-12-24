@@ -27,6 +27,7 @@ import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
+import type * as SessionLifecycle from "../../src/services/session-lifecycle.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
 // so these files exercise the route/DB layer without depending on a real
@@ -51,9 +52,16 @@ vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await im
 // doc comments in test/helpers/sessions-routes.ts.
 vi.mock("../../src/services/opencode-session-transfer.js", () => opencodeTransferMock());
 
+// Passthrough, so one test can fake a slow host's worktree reply.
+vi.mock("../../src/services/session-lifecycle.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof SessionLifecycle>();
+  return { ...actual, resolveWorktreeCwd: vi.fn(actual.resolveWorktreeCwd) };
+});
+
 const { buildAgentGuideBlock, sessionAgentGuidePath } =
   await import("../../src/services/agent-guide.js");
 const { transferOpencodeSession } = await import("../../src/services/opencode-session-transfer.js");
+const { resolveWorktreeCwd } = await import("../../src/services/session-lifecycle.js");
 
 // This suite's own database, reset between tests — no test in this file can
 // see another's rows, and no mock state leaks from one test into the next
@@ -204,6 +212,21 @@ describe("sessions route: promoting a session into a worktree", () => {
       const res = await promote(app, sourceId, { baseRef: "no-such-ref" });
       expect(res.statusCode).toBe(502);
 
+      expect(await statusOf(app, projectId, sourceId)).toBe("active");
+    });
+
+    it("says the create may have completed when a slow host never answered it (#4328)", async () => {
+      const { app, projectId, sourceId } = await setupWithSource();
+      vi.mocked(resolveWorktreeCwd).mockResolvedValueOnce({
+        created: false,
+        reason: "host-outcome-unknown",
+        detail: "Host h1 is connected but did not answer within 410 s",
+      });
+
+      const res = await promote(app, sourceId, { baseRef: "main" });
+
+      expect(res.statusCode).toBe(502);
+      expect(res.json().message).toContain("the worktree create may still have completed");
       expect(await statusOf(app, projectId, sourceId)).toBe("active");
     });
 

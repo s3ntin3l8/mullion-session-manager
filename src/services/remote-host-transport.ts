@@ -1,3 +1,4 @@
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import {
   channelDownError,
   requestViaChannel,
@@ -15,15 +16,18 @@ export class RemoteHostTransport {
   // agent-channel-tunnel.ts's resolveHostTransport).
   readonly resolveTransport?: (operation?: string) => HostTransport;
   private readonly isApproved?: () => boolean;
+  private readonly log?: FastifyBaseLogger;
 
   constructor(opts: {
     hostId: string;
     resolveTransport?: (operation?: string) => HostTransport;
     isApproved?: () => boolean;
+    channelApp?: FastifyInstance;
   }) {
     this.hostId = opts.hostId;
     this.resolveTransport = opts.resolveTransport;
     this.isApproved = opts.isApproved;
+    this.log = opts.channelApp?.log;
   }
 
   /**
@@ -53,7 +57,14 @@ export class RemoteHostTransport {
     this.assertApproved();
     const transport = this.requestTransport();
     if (transport.kind === "channel") {
-      return requestViaChannel<T>(this.hostId, transport.channel, path, init, timeoutMs);
+      return requestViaChannel<T>(
+        this.hostId,
+        transport.channel,
+        path,
+        init,
+        timeoutMs,
+        ...(this.log ? ([this.log] as const) : []),
+      );
     }
     if (transport.kind === "unsupported") {
       throw unsupportedOperationError(this.hostId, transport.operation);

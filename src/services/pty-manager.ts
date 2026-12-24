@@ -22,6 +22,7 @@ import { deriveInstanceId, type SessionLiveness } from "./session-process.js";
 // no longer knows or cares that a Linux scope happens to be a systemd
 // transient scope. See src/services/scope/types.ts for the seam's contract.
 import { getScopeBackend } from "./scope/index.js";
+import { TERMINATE_SPAWN_WAIT_MS } from "./terminate-budget.js";
 import { sessionSocketPath } from "./scope/dtach.js";
 import type { BackgroundPoolLimits, ScopeBackend } from "./scope/types.js";
 import {
@@ -138,8 +139,7 @@ const IDLE_THRESHOLD_MS = 2_000;
 // M3 — upper bound on bootstrapMaster()'s `systemd-run` child (it normally
 // exits within milliseconds once the scope is created).
 // H5 — how long terminate() waits for an in-flight spawn to settle before
-// proceeding to stopScope anyway.
-const TERMINATE_SPAWN_WAIT_MS = 35_000;
+// proceeding to stopScope anyway: TERMINATE_SPAWN_WAIT_MS, in terminate-budget.ts.
 
 // Issue #320 staleness sweep — PTY output within this window of a latch
 // timestamp (e.g. gateAt, permissionAt) is treated as part of the same

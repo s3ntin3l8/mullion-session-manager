@@ -21,6 +21,7 @@ import {
   isTransientReadError,
   type SkillAgent,
 } from "../services/skills.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 const SKILLS_RATE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
 
@@ -96,7 +97,7 @@ export async function skillsRoute(app: FastifyInstance) {
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, skills unavailable");
-        return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
       }
     },
   );

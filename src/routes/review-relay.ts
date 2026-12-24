@@ -437,7 +437,9 @@ async function selectRelayRepo(
       return null;
     }
     if (repoResult.reason === "unreachable") {
-      reply.serviceUnavailable("The project host is unreachable — try again shortly");
+      reply.serviceUnavailable(
+        `${slowHostSentenceIn(repoResult.detail) ?? "The project host is unreachable"} — try again shortly`,
+      );
       return null;
     }
     // "unsupported": the agent build predates the repo-ref route.
@@ -480,9 +482,11 @@ async function selectRelayRepo(
       });
       return null;
     }
-    if (results.some((result) => !result.ok && result.reason === "unreachable")) {
+    const unreachable = results.find((result) => !result.ok && result.reason === "unreachable");
+    if (unreachable && !unreachable.ok && unreachable.reason === "unreachable") {
+      const slow = slowHostSentenceIn(unreachable.detail);
       reply.serviceUnavailable(
-        `Could not check whether ${requested} is registered: a registered project's host is unreachable — try again shortly`,
+        `Could not check whether ${requested} is registered: ${slow ?? "a registered project's host is unreachable"} — try again shortly`,
       );
       return null;
     }
@@ -1071,6 +1075,7 @@ import {
   resolveReviewedCommit,
   reviewerStandingVerdict,
 } from "../services/relay-review-state.js";
+import { slowHostSentenceIn } from "../services/remote-host-errors.js";
 export { getRelayReviewState, pruneLandedMemo } from "../services/relay-review-state.js";
 export type { RelayReviewState } from "../shared/types.js";
 

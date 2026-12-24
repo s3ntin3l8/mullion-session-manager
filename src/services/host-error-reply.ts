@@ -20,6 +20,7 @@ import {
   isOutcomeUnknown,
   unknownOutcomeDetail,
   unknownOutcomeText,
+  hostUnreachableText,
 } from "./remote-host-errors.js";
 
 /**
@@ -41,7 +42,7 @@ export function replyHostUnreachable(
   if (isOutcomeUnknown(err)) {
     return reply.badGateway(unknownOutcomeText(what, unknownOutcomeDetail(err)));
   }
-  return reply.serviceUnavailable(`Host ${hostId} is unreachable`);
+  return reply.serviceUnavailable(hostUnreachableText(hostId, err));
 }
 
 export function forwardHostRequestError(reply: FastifyReply, err: HostRequestError) {

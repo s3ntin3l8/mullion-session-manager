@@ -65,6 +65,7 @@ import { overlayRelayRuns } from "../services/relay-review-state.js";
 import { annotatePrTasks } from "../services/mullion-links.js";
 import path from "node:path";
 import { HostOutcomes, warnHostThrottled } from "../services/host-warn-throttle.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const MSG_STATUS_PROJECT = "batch git-status: remote host unreachable, omitting project";
@@ -712,7 +713,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
         remoteResult = await getRemoteHostClient(app, project.hostId).git.status(project.cwd);
       } catch (err) {
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, git status unavailable");
-        return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
       }
       if (!remoteResult.isRepo) {
         reply.code(204);
@@ -772,7 +773,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
         result = await resolveProjectGitBranches(app, project, detail);
       } catch (err) {
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, git branches unavailable");
-        return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
       }
       if (!result) {
         reply.code(204);
@@ -823,7 +824,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
           reply.badGateway(result.detail);
         } else {
           app.log.warn(bindings, "host unreachable, git history unavailable");
-          reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+          reply.serviceUnavailable(hostUnreachableText(project.hostId, result.detail));
         }
       }
       return undefined;

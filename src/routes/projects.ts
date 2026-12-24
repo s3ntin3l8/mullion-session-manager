@@ -109,6 +109,7 @@ import {
 } from "../services/placement.js";
 import { listHosts } from "../services/host-registry.js";
 import type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 export type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 // Re-exported where it lived before #3690, for test/routes/ping-dev-server.test.ts.
 export { pingDevServer } from "./projects-dev-status.js";
@@ -785,7 +786,7 @@ export async function projectsRoute(app: FastifyInstance) {
           candidates = await getRemoteHostClient(app, hostId).config.discover();
         } catch (err) {
           app.log.warn({ hostId, err }, "host unreachable, discovery unavailable");
-          return reply.serviceUnavailable(`Host ${hostId} is unreachable`);
+          return reply.serviceUnavailable(hostUnreachableText(hostId, err));
         }
       }
 

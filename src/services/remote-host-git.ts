@@ -2,6 +2,7 @@ import {
   REBASE_REMOTE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
+  WORKTREE_GIT_TIMEOUT_MS,
 } from "./git-worktree-timeouts.js";
 import type { CloneResult } from "./git-clone.js";
 import type { HostTransport } from "./agent-channel-tunnel.js";
@@ -26,6 +27,7 @@ import type { GitDiffStats } from "./git-diff.js";
 import type { GitBranchInfo, GitWorktreeInfo } from "./git-refs.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import type { GitPullResult } from "./git-pull.js";
+import { AGENT_FILESYSTEM_WRITE_TIMEOUT_MS } from "./remote-host-budgets.js";
 import type { GitIdentity } from "./git-env.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 import type {
@@ -42,9 +44,21 @@ import type {
 } from "./git-worktree.js";
 import type { DeleteBranchResult } from "./git-branch-delete.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
-import { toGitStatusFailure, type GitStatusResult } from "./git-status.js";
-import { FETCH_ORIGIN_TIMEOUT_MS } from "./git-refs.js";
-import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
+import {
+  GIT_TIMEOUT_MS as GIT_STATUS_TIMEOUT_MS,
+  toGitStatusFailure,
+  type GitStatusResult,
+} from "./git-status.js";
+import { FETCH_ORIGIN_TIMEOUT_MS, GIT_TIMEOUT_MS as GIT_REFS_TIMEOUT_MS } from "./git-refs.js";
+import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS, GIT_LOCK_RETRY_DELAYS_MS } from "./git-run.js";
+import { GIT_TIMEOUT_MS as GIT_DIFF_TIMEOUT_MS } from "./git-diff.js";
+import { GIT_TIMEOUT_MS as GIT_LOG_TIMEOUT_MS } from "./git-log.js";
+import { GIT_TIMEOUT_MS as GIT_BRANCH_DELETE_TIMEOUT_MS } from "./git-branch-delete.js";
+import {
+  PULL_FETCH_TIMEOUT_MS,
+  PULL_MERGE_TIMEOUT_MS,
+  PULL_STATUS_TIMEOUT_MS,
+} from "./git-pull.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
 // RemoteHostClient git facet (issue #3289 / #3625; convention in
@@ -74,8 +88,65 @@ const GIT_CLONE_REQUEST_TIMEOUT_MS = GIT_CLONE_TIMEOUT_MS + 60_000;
  * and the cleanup of a killed fetch's partial pack. Without it the 5 s default gave
  * up long before a large fetch finished (issue #4061). */
 const GIT_FETCH_REQUEST_TIMEOUT_MS = GIT_FETCH_TIMEOUT_MS + 30_000;
-/** git-status.ts's GIT_TIMEOUT_MS is 5s (one `git status`). */
-const GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS = 10_000;
+/** git-status.ts's GIT_TIMEOUT_MS (one `git status`), plus headroom. */
+const GIT_STATUS_REQUEST_TIMEOUT_MS = GIT_STATUS_TIMEOUT_MS + 5_000;
+
+// Plain reads whose own agent-side limit is 5 s or more (#4328): the default
+// would give up before the agent's answer.
+/** git-diff.ts: two numstat calls of GIT_TIMEOUT_MS each, plus headroom. */
+const GIT_DIFF_REQUEST_TIMEOUT_MS = 2 * GIT_DIFF_TIMEOUT_MS + 10_000;
+/** git-diff.ts's getFileDiff: up to three calls of GIT_TIMEOUT_MS. */
+const GIT_FILE_DIFF_REQUEST_TIMEOUT_MS = 3 * GIT_DIFF_TIMEOUT_MS + 10_000;
+/** The history routes: `git worktree list` (git-refs.ts), then git-log.ts's
+ * repo probe and its `log` / `show`. */
+const GIT_HISTORY_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 2 * GIT_LOG_TIMEOUT_MS + 10_000;
+/** git-branches runs its reads in parallel; the longest is the default base
+ * ref's four git-refs.ts calls. */
+const GIT_BRANCHES_REQUEST_TIMEOUT_MS = 4 * GIT_REFS_TIMEOUT_MS + 10_000;
+/** `detail=1`: the branch list, those four calls, `branch --merged` and the
+ * unpushed-tips log, in sequence. */
+const GIT_BRANCHES_DETAIL_REQUEST_TIMEOUT_MS = 7 * GIT_REFS_TIMEOUT_MS + 10_000;
+/** `fromSubdirectory=1` is one `git worktree list`. */
+const GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 5_000;
+
+// Mutations (#4328): each is the sum of the agent's sequential git limits, plus
+// headroom for their kill grace and the round trip.
+/** git-worktree.ts's removeWorktreeIfClean: a status, then `worktree remove` and
+ * `worktree prune`. */
+const REMOVE_IF_CLEAN_WORST_CASE_MS = GIT_STATUS_TIMEOUT_MS + 2 * WORKTREE_GIT_TIMEOUT_MS;
+/** The above, behind one queued sync on the same path's lock. */
+const GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS =
+  REMOVE_IF_CLEAN_WORST_CASE_MS + WORKTREE_GIT_TIMEOUT_MS + 10_000;
+/** removeListedWorktree: `git worktree list`, then the removal above. */
+const GIT_REMOVE_LISTED_REQUEST_TIMEOUT_MS =
+  GIT_REFS_TIMEOUT_MS + GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS;
+/** pruneWorktrees: one prune, then removeWorktreeIfClean per orphan, in turn. */
+const gitPruneRequestTimeoutMs = (orphans: number): number =>
+  WORKTREE_GIT_TIMEOUT_MS + orphans * REMOVE_IF_CLEAN_WORST_CASE_MS + 30_000;
+/** pruneWorktreeMetadata: one `git worktree prune`. */
+const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
+/** clearOrphanedTaskWorktree: the removal (with its queued sync), then up to
+ * five git-worktree(-failed-add).ts calls and five git-refs.ts calls (default
+ * base ref, `worktree list`). A leftover directory's delete has no limit of its own. */
+const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
+  GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS +
+  5 * WORKTREE_GIT_TIMEOUT_MS +
+  5 * GIT_REFS_TIMEOUT_MS +
+  AGENT_FILESYSTEM_WRITE_TIMEOUT_MS;
+/** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
+ * `branch -d`). */
+const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 15_000;
+/** git-pull.ts: status, fetch, status, merge, and both lock-retry backoffs. */
+const GIT_PULL_REQUEST_TIMEOUT_MS =
+  2 * PULL_STATUS_TIMEOUT_MS +
+  PULL_FETCH_TIMEOUT_MS +
+  PULL_MERGE_TIMEOUT_MS +
+  2 * GIT_LOCK_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) +
+  15_000;
+/** commitWipChanges: `add -u`, `ls-files`, `add`, `commit`. */
+const GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS = 4 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
+/** resyncStaleWorktree: eight git calls, ending in `reset --hard`. */
+const GIT_RESYNC_REQUEST_TIMEOUT_MS = 8 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
 // A `fetch=1` diff-stats read runs `fetchOriginForGate` on the agent first. Its
 // worst case: up to 4 default-branch lookups (10 s each), a 60 s fetch of the
 // default branch, the 60 s full-fallback fetch and the 10 s origin probe
@@ -262,7 +333,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         request<Omit<GitStatusResult, "problem"> & { problem?: unknown }>(
           `/internal/git-status${q(cwd)}${opts?.fresh ? "&fresh=1" : ""}`,
           undefined,
-          opts?.fresh ? GIT_STATUS_FRESH_REQUEST_TIMEOUT_MS : undefined,
+          GIT_STATUS_REQUEST_TIMEOUT_MS,
         ).then(({ problem, ...rest }) => {
           // Issue #1612: `problem` is optional (old agents omit it) and validated
           // here so nothing downstream trusts the agent's raw payload.
@@ -291,13 +362,21 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       // back to the current branch."
       defaultBranch?: string | null;
     } | null> {
-      return request(`/internal/git-branches${q(cwd)}${detail ? "&detail=1" : ""}`);
+      return request(
+        `/internal/git-branches${q(cwd)}${detail ? "&detail=1" : ""}`,
+        undefined,
+        detail ? GIT_BRANCHES_DETAIL_REQUEST_TIMEOUT_MS : GIT_BRANCHES_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** The worktrees of the repository holding `cwd`, which need not be its
      * root. An older agent ignores the flag and answers for a root only. */
     worktreesFromSubdirectory(cwd: string): Promise<{ worktrees: GitWorktreeInfo[] } | null> {
-      return request(`/internal/git-branches${q(cwd)}&fromSubdirectory=1`);
+      return request(
+        `/internal/git-branches${q(cwd)}&fromSubdirectory=1`,
+        undefined,
+        GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Creates a worktree on this agent's own filesystem (issue #271's
@@ -332,7 +411,11 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * clean (issue #283). Mirrors /internal/git-worktree/remove's
      * `{worktreePath, parentCwd?}` -> `RemoveIfCleanResult` shape. */
     removeWorktreeIfClean(worktreePath: string, parentCwd?: string): Promise<RemoveIfCleanResult> {
-      return request("/internal/git-worktree/remove", jsonPost({ worktreePath, parentCwd }));
+      return request(
+        "/internal/git-worktree/remove",
+        jsonPost({ worktreePath, parentCwd }),
+        GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Checks out an EXISTING branch into a fresh detached-HEAD worktree on
@@ -389,7 +472,11 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * comment for why this takes an explicit delete list rather than
      * figuring out orphans on the agent side. */
     pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
-      return request("/internal/git-worktree/prune", jsonPost({ cwd, orphanPaths }));
+      return request(
+        "/internal/git-worktree/prune",
+        jsonPost({ cwd, orphanPaths }),
+        gitPruneRequestTimeoutMs(orphanPaths.length),
+      );
     },
 
     /** task-claim.ts's pre-claim orphan clearing on this agent's own
@@ -418,6 +505,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
             ? { abandonedBranchNames }
             : {}),
         }),
+        GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -434,6 +522,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-branch-delete",
         jsonPost({ cwd, name, force, fromSubdirectory }),
+        GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -451,6 +540,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-worktree/remove-listed",
         jsonPost({ cwd, worktreePath, force }),
+        GIT_REMOVE_LISTED_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -459,7 +549,11 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * /internal/git-worktree/prune-metadata's `{cwd}` -> `{pruned: boolean}`
      * shape. Never removes a worktree that still exists on disk. */
     pruneWorktreeMetadata(cwd: string): Promise<{ pruned: boolean }> {
-      return request("/internal/git-worktree/prune-metadata", jsonPost({ cwd }));
+      return request(
+        "/internal/git-worktree/prune-metadata",
+        jsonPost({ cwd }),
+        GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Diff stats (issue #202) for a session's effective cwd on a remote host
@@ -500,7 +594,11 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         if (opts.fresh) url += "&fresh=1";
         if (opts.fetch) url += "&fetch=1";
         if (opts.fetch && opts.branch) url += `&branch=${encodeURIComponent(opts.branch)}`;
-        return request(url, undefined, opts.fetch ? GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS : undefined);
+        return request(
+          url,
+          undefined,
+          opts.fetch ? GIT_DIFF_FETCH_REQUEST_TIMEOUT_MS : GIT_DIFF_REQUEST_TIMEOUT_MS,
+        );
       });
     },
 
@@ -550,7 +648,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
     fileDiff(cwd: string, filePath: string, baseRef?: string): Promise<{ patch: string | null }> {
       let url = `/internal/git-file-diff${q(cwd)}&path=${encodeURIComponent(filePath)}`;
       if (baseRef) url += `&base=${encodeURIComponent(baseRef)}`;
-      return request(url);
+      return request(url, undefined, GIT_FILE_DIFF_REQUEST_TIMEOUT_MS);
     },
 
     /** Commit history (issue #1969) for a remote-hosted project's Git view —
@@ -562,7 +660,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
     ): Promise<{ commits: CommitLogEntry[] | null; forbidden?: boolean }> {
       let url = `/internal/git-log${q(cwd)}&skip=${opts.skip}&limit=${opts.limit}&scope=${opts.scope}`;
       if (opts.worktree) url += `&worktree=${encodeURIComponent(opts.worktree)}`;
-      return request(url);
+      return request(url, undefined, GIT_HISTORY_REQUEST_TIMEOUT_MS);
     },
 
     /** One commit's message and changed files — mirrors /internal/git-commit. */
@@ -573,7 +671,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
     ): Promise<{ detail: CommitDetail | null; forbidden?: boolean }> {
       let url = `/internal/git-commit${q(cwd)}&sha=${encodeURIComponent(sha)}`;
       if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
-      return request(url);
+      return request(url, undefined, GIT_HISTORY_REQUEST_TIMEOUT_MS);
     },
 
     /** One file's patch within a commit — mirrors /internal/git-commit-file. */
@@ -585,7 +683,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
     ): Promise<{ patch: string | null; forbidden?: boolean }> {
       let url = `/internal/git-commit-file${q(cwd)}&sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(filePath)}`;
       if (worktree) url += `&worktree=${encodeURIComponent(worktree)}`;
-      return request(url);
+      return request(url, undefined, GIT_HISTORY_REQUEST_TIMEOUT_MS);
     },
 
     /** Runs `git fetch origin` on this agent's filesystem (issue #369 —
@@ -651,7 +749,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * Returns `{ pulled: boolean, reason?, detail? }` matching runGitPull's
      * GitPullResult shape. */
     pull(cwd: string): Promise<GitPullResult> {
-      return request("/internal/git-pull", jsonPost({ cwd }));
+      return request("/internal/git-pull", jsonPost({ cwd }), GIT_PULL_REQUEST_TIMEOUT_MS);
     },
 
     /** The guarded checkout / create / rebase on this agent's filesystem
@@ -838,14 +936,22 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       message?: string,
       gitIdentity?: GitIdentity,
     ): Promise<CommitWipChangesResult> {
-      return request("/internal/git-commit-wip", jsonPost({ cwd, message, gitIdentity }));
+      return request(
+        "/internal/git-commit-wip",
+        jsonPost({ cwd, message, gitIdentity }),
+        GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Resyncs a stale task worktree on this agent's filesystem — mirrors
      * /internal/git-resync-stale's `{cwd, branch}` -> `ResyncStaleWorktreeResult`.
      * See git-worktree.ts's resyncStaleWorktree for the safety condition. */
     resyncStaleWorktree(cwd: string, branch: string): Promise<ResyncStaleWorktreeResult> {
-      return request("/internal/git-resync-stale", jsonPost({ cwd, branch }));
+      return request(
+        "/internal/git-resync-stale",
+        jsonPost({ cwd, branch }),
+        GIT_RESYNC_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** Issue #3428 — makes `branch` exist locally in `cwd` on this agent's
