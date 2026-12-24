@@ -403,6 +403,7 @@ const RUNNER_LOADED_HELPERS = new Set([
   "test/setup.ts",
   "test/global-setup.ts",
   "test/helpers/default-host-protocol.ts",
+  "test/helpers/shared-validators.ts",
   "frontend/src/testSetup.ts",
 ]);
 
