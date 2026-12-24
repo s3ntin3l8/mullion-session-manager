@@ -330,6 +330,13 @@ describe("parseHookMessage", () => {
       });
     });
 
+    it("keeps transient only when it is exactly true", () => {
+      const parse = (transient: unknown) =>
+        parseHookMessage(JSON.stringify({ kind: "stop_failure", error: "boom", transient }));
+      expect(parse(true)).toMatchObject({ message: { transient: true } });
+      expect(parse("true")).toEqual({ ok: true, message: { kind: "stop_failure", error: "boom" } });
+    });
+
     it("accepts a stop_failure without errorDetails (optional)", () => {
       const result = parseHookMessage(
         JSON.stringify({ kind: "stop_failure", error: "overloaded" }),

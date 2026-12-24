@@ -47,6 +47,8 @@ const LIVE_INFO_UNREACHABLE_MESSAGE = "host unreachable, reporting default live 
 // `eventSeqHead` / `agentTurnInFlight` (issue #1962) are excluded likewise:
 // the control socket's remote `sessions.wait` / `sessions.prompt` read them
 // straight off the host's SessionInfo, they are not part of the session view.
+// `errorTransient` (#4399) is excluded too: only the task reconciler needs it,
+// off the host's SessionInfo, and the session view shows `errorDetail` alone.
 type LiveInfoKey = Exclude<
   keyof SessionInfo,
   | "id"
@@ -56,6 +58,7 @@ type LiveInfoKey = Exclude<
   | "rows"
   | "createdAt"
   | "errorAt"
+  | "errorTransient"
   | "backgroundTasksAt"
   | "agentSessionId"
   | "stateRestored"

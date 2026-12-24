@@ -178,7 +178,8 @@ const RATE_LIMIT_PATTERNS = [
  * classify) is deliberately NOT carried as the `errorType`: "API error:
  * unknown" says less than the error's own message, and `errorType` wins over
  * `errorDetails` when the backend derives the status detail. Dropping it
- * leaves the message as the detail. */
+ * leaves the message as the detail. It is flagged `transient` instead (#4399),
+ * since a dropped connection is a likely cause of an unclassified failure. */
 function classifyProviderError(error) {
   const message = nonEmptyString(error?.message) ? error.message : "";
   const type = nonEmptyString(error?.type) ? error.type : "";
@@ -198,7 +199,7 @@ function classifyProviderError(error) {
   if (type && type !== "unknown") {
     return { errorType: type, message: message || type };
   }
-  return { message: message || type || "error" };
+  return { message: message || type || "error", ...(type === "unknown" && { transient: true }) };
 }
 
 /** The call description a `tool_failure`'s `summary` carries — the same
@@ -336,6 +337,7 @@ function mapOpenCodeEvent(
         error: classified.message,
         errorDetails: classified.message,
         ...(classified.errorType ? { errorType: classified.errorType } : {}),
+        ...(classified.transient ? { transient: true } : {}),
       });
     }
     // A turn that dies with a question still pending will never see its

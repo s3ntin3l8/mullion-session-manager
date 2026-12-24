@@ -88,11 +88,14 @@ export function buildHookContext(
   session: HookContextSource,
   ops: HookContextOps,
 ): SessionHookContext {
-  // errorState/errorAt/errorDetail are defined onto this object (they live
+  // The error* fields are defined onto this object (they live
   // on session.error). A spread would copy values and drop the setters. The
   // base is built first so its type is not contextually forced to
-  // SessionHookContext before those three accessors exist.
-  const base: Omit<SessionHookContext, "errorState" | "errorAt" | "errorDetail"> = {
+  // SessionHookContext before those accessors exist.
+  const base: Omit<
+    SessionHookContext,
+    "errorState" | "errorAt" | "errorDetail" | "errorTransient"
+  > = {
     get id() {
       return session.id;
     },

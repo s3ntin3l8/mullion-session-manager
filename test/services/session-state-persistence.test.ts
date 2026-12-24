@@ -38,6 +38,7 @@ function makeRig(): Rig {
     "errorState",
     "errorAt",
     "errorDetail",
+    "errorTransient",
     "promoteState",
     "promoteSummary",
     "promoteSuggestedBaseRef",
@@ -80,6 +81,7 @@ function fullState(over: Partial<StoredStateFields> = {}): StoredStateFields {
     errorState: "idle",
     errorAt: null,
     errorDetail: null,
+    errorTransient: false,
     gateState: "idle",
     gatePrompt: null,
     promoteState: "idle",
@@ -192,7 +194,7 @@ describe("applyStoredState", () => {
     const r = makeRig();
     applyStoredState(r.host, fullState(), RESPAWN);
     const setCalls = r.log.filter((l) => l.startsWith("set:"));
-    expect(setCalls).toHaveLength(19); // every setter key, none skipped
+    expect(setCalls).toHaveLength(20); // every setter key, none skipped
   });
 
   it("restores subagents as the array handed to the setter", () => {

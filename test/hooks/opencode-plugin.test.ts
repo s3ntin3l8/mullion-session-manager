@@ -108,8 +108,18 @@ describe("mapOpenCodeEvent (opencode v2 events)", () => {
         mapOpenCodeEvent(
           ev("session.execution.failed", { error: { type: "unknown", message: "boom" } }),
         ),
-      ).toEqual([{ kind: "stop_failure", error: "boom", errorDetails: "boom" }]);
+      ).toEqual([{ kind: "stop_failure", error: "boom", errorDetails: "boom", transient: true }]);
     });
+
+    it.each(["provider.auth", "provider.no-route", "provider.invalid-request"])(
+      "does not flag %s as transient",
+      (type) => {
+        const [message] = mapOpenCodeEvent(
+          ev("session.execution.failed", { error: { type, message: "boom" } }),
+        )!;
+        expect(message).not.toHaveProperty("transient");
+      },
+    );
 
     it("falls back to the error type when the message is empty, and to 'error' without a type", () => {
       expect(

@@ -47,6 +47,7 @@ export type StoredStateFields = Pick<
   | "errorState"
   | "errorAt"
   | "errorDetail"
+  | "errorTransient"
   | "gateState"
   | "gatePrompt"
   | "promoteState"
@@ -144,6 +145,7 @@ type SetterKey =
   | "errorState"
   | "errorAt"
   | "errorDetail"
+  | "errorTransient"
   | "promoteState"
   | "promoteSummary"
   | "promoteSuggestedBaseRef"
@@ -239,6 +241,7 @@ export function applyStoredState(
   if (s.errorState !== undefined) set.errorState(s.errorState);
   if (s.errorAt !== undefined) set.errorAt(s.errorAt);
   if (s.errorDetail !== undefined) set.errorDetail(s.errorDetail);
+  if (s.errorTransient !== undefined) set.errorTransient(s.errorTransient);
 
   if (opts.lapseWaitingGate && s.gateState === "waiting") {
     gates.lapseRestoredSummary();

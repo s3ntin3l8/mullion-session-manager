@@ -210,6 +210,10 @@ export interface StopFailureHookMessage {
    * surfaces as the status's `detail`. Falls back to `errorDetails` when
    * absent — see pty-manager.ts's "stop_failure" emitHookEvent case. */
   errorType?: string;
+  /** #4399 — the adapter could not classify the failure but it is worth
+   * continuing past. Set apart from `errorType` so the status detail stays
+   * the error's own message. */
+  transient?: boolean;
 }
 
 export interface ToolFailureHookMessage {
@@ -903,6 +907,9 @@ function validateStopFailure(payload: Record<string, unknown>): ParseHookMessage
   }
   if (isString(payload.errorType)) {
     result.errorType = payload.errorType;
+  }
+  if (payload.transient === true) {
+    result.transient = true;
   }
   return { ok: true, message: result };
 }
