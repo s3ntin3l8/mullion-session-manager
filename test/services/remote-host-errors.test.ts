@@ -152,6 +152,7 @@ describe("isIdempotentRequest (#2637)", () => {
       expect(isIdempotentRequest("POST", concrete(r)), r).toBe(false);
     }
     expect(isIdempotentRequest("POST", "/internal/read-files")).toBe(true);
+    expect(isIdempotentRequest("POST", "/internal/scene-names")).toBe(true);
     expect(isIdempotentRequest("POST", "/internal/sessions/7/wait-output")).toBe(true);
     expect(isIdempotentRequest("POST", "/internal/worktrees/compare-paths")).toBe(true);
     expect(isIdempotentRequest("GET", "/internal/config")).toBe(true);

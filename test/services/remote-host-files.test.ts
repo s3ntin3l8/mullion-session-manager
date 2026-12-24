@@ -53,6 +53,19 @@ describe("createFilesClient", () => {
     expect(timeoutMs).toBe(30_000);
   });
 
+  it("sceneNames posts the cwd and unwraps a null result to undefined", async () => {
+    const { request, files } = rig();
+    request
+      .mockResolvedValueOnce({ sceneNames: ["a"] })
+      .mockResolvedValueOnce({ sceneNames: null });
+    await expect(files.sceneNames("/p")).resolves.toEqual(["a"]);
+    await expect(files.sceneNames("/p")).resolves.toBeUndefined();
+    expect(request.mock.calls.map(([path, init]) => [path, postedBody(init)])).toEqual([
+      ["/internal/scene-names", { cwd: "/p" }],
+      ["/internal/scene-names", { cwd: "/p" }],
+    ]);
+  });
+
   it("posts each project-file call to its own route with the same body as before", async () => {
     const { request, files } = rig();
     const entries = [{ path: "AGENTS.md", kind: "file" as const, contents: "hi\n" }];
