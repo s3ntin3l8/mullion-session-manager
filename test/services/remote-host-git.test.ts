@@ -185,6 +185,24 @@ describe("RemoteHostClient", () => {
       }
     });
 
+    it("git.clearOrphanedTaskWorktree waits past a slow agent-side delete and returns the agent's own result (#4350)", async () => {
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockResolvedValue(jsonResponse(200, { cleared: false, reason: "dirty" }));
+      try {
+        await expect(
+          client().git.clearOrphanedTaskWorktree("/r", "/r/w", "mullion/task-1-a"),
+        ).resolves.toEqual({ cleared: false, reason: "dirty" });
+        expect(fetchMock).toHaveBeenCalledWith(
+          "http://example.invalid:1234/internal/git-worktree/clear-orphan",
+          expect.objectContaining({ method: "POST" }),
+        );
+        // 160 s of sequential git calls plus 180 s for the delete.
+        expect(timeout).toHaveBeenLastCalledWith(340_000);
+      } finally {
+        timeout.mockRestore();
+      }
+    });
+
     it("resolveRunSetup POSTs the recipe to /internal/run-setup with a timeout above the run budget, and resolveSetupLog GETs the log", async () => {
       const timeout = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(async () =>
