@@ -14,6 +14,7 @@ import type {
   BlockingAlertsResponse,
   DismissBlockingAlertResponse,
 } from "./blocking-alerts-types.js";
+import type { TaskUsage } from "../../../src/shared/types.js";
 import type { TaskStatus } from "../../../src/shared/constants.js";
 
 export const tasksApi = {
@@ -131,6 +132,9 @@ export const tasksApi = {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
+
+  // #4177 — a task's sessions, their rounds and token usage.
+  getTaskUsage: (id: number) => request<TaskUsage>(`/api/tasks/${id}/usage`),
 
   // #4218 — what a blocked task still waits for, prerequisites first.
   getTaskPrerequisites: (id: number) =>

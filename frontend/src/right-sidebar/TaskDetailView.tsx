@@ -53,12 +53,13 @@ import {
 } from "../ui/sidebar/index.js";
 import { SidebarDetailSlotContext } from "../ui/sidebar/detailSlot.js";
 import { TaskAgents } from "./TaskAgents.js";
+import { TaskRounds } from "./TaskRounds.js";
 
 // The Tasks sidebar's detail mode (epic #2847): one task, status first. It
 // reads its own task by id from the store, so it does not depend on what the
 // list is scoped to: a backlog, done, archived or other-project task opens.
 // The section order is the design's: status block, review, pull request,
-// actions, details, hierarchy, timeline.
+// actions, details, hierarchy, rounds, timeline.
 
 const BODY_COLLAPSED_CHARS = 280;
 
@@ -628,6 +629,10 @@ export function TaskDetailView({
           <RelatedList title="Sub-issue tasks" tasks={relations.children} />
         </SidebarSection>
       )}
+
+      <SidebarSection title="Rounds" persistKey="task-detail-rounds">
+        <TaskRounds key={task.id} task={task} />
+      </SidebarSection>
 
       <SidebarSection title="Timeline" persistKey="task-detail-timeline">
         <SessionTimeline

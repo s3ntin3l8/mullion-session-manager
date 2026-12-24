@@ -1760,7 +1760,14 @@ more before `terminate()` drops the transcript's path. A read that fails leaves 
 row alone and logs at debug. `updatedAt: null` means never read, not "cost nothing":
 agy, opencode and mcode are not read yet, and subagent transcripts (separate files)
 are not counted. `GET /api/tasks/:id/usage` returns the rows and totals per
-`roundReason`.
+`roundReason`, each row with `startedAt` (the session's `createdAt`) and
+`endedAt`, plus `externalReviews`: the task's latest Hermes run, if one was sent.
+
+`ended_at` is kept by two triggers on `sessions.status` (`#4177`). `active` →
+`killed` stamps it, and a return to `active` clears it. A flip to `exited` never
+stamps it: the reconciler only finds a session gone after the fact, possibly long
+after (host reboot, Mullion down). `deleteHost` clears it for the sessions it
+marks killed.
 
 ## Seed delivery
 

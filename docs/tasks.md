@@ -1015,6 +1015,35 @@ approval` (generic on purpose, no title: a notification tray is outside the
   handshake — a connection receives every task event install-wide the
   moment it opens, since the board is cross-project by design.
 
+### Rounds
+
+A task can run several rounds: the first implementation, then review fixes,
+suggestions, CI fixes, PR comments, conflict fixes, a rebase or a retry. Each
+round is a task session, and `session_usage` records what started it
+(`frontend/src/lib/roundLabels.ts` holds the names).
+
+- **Card.** The worker session strip names the round in place of "worker", for
+  example "CI fix · Working". The status is cut first when space is short, and
+  the tooltip adds the model. A session with no recorded round still reads
+  "worker". The review strip is unchanged.
+- **Task detail.** The **Rounds** section, above Timeline, has one row per task
+  session, oldest first: round, agent, model, tokens, start time and how long
+  the session ran, plus a total for the task. A row opens its session while
+  that still exists. It reads `GET /api/tasks/:id/usage` when the section is
+  open, and again when the task's sessions, status or Hermes run change.
+- **Tokens** are new input (input plus cache writes), cache reads and output.
+  They read "not recorded", never 0, when the transcript was never read or the
+  agent is not Claude Code or Codex.
+- **Duration** runs from the session's start to the moment Mullion ended it
+  (`session_usage.ended_at`, set by a database trigger). It is left out when
+  that moment is not known: a running session, a session from before this was
+  stored, or one Mullion only later found gone (it exited by itself, the host
+  rebooted, or its host was removed).
+- **Hermes** reviews have no session. Only the task's latest run is stored, so
+  at most that one appears, with no token count.
+
+Sessions that no longer exist in the database take their rounds with them.
+
 ### Needs a human
 
 A card is flagged "Needs a human" (card strip and task detail) when automation has

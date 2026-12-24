@@ -13,6 +13,13 @@ export interface TaskWorkerSlot {
   workerHostId: string | null;
 }
 
+/** Issue #4177 — what the current worker session was started for, on every task row. */
+export interface TaskWorkerRound {
+  /** Null without a worker session, or for one with no recorded round. */
+  workerRoundReason: UsageRoundReason | null;
+  workerRoundModel: string | null;
+}
+
 /** Issue #4176 — what spawned a task's session. */
 export type UsageRoundReason =
   "claim" | "review" | "suggestions" | "ci" | "pr-comment" | "conflict" | "rebase" | "retry";
@@ -30,17 +37,30 @@ export interface TaskSessionUsage {
   outputTokens: number;
   /** When the transcript was last read; null if it never was (the zeros then mean "unknown"). */
   updatedAt: string | null;
+  /** When the session was started. */
+  startedAt: string;
+  /** When it ended; null while it runs, or when that was not recorded. */
+  endedAt: string | null;
+}
+
+/** A review with no session of its own (Hermes), as far as the task stores its times. */
+export interface TaskExternalReview {
+  startedAt: string;
+  endedAt: string | null;
+  running: boolean;
 }
 
 /** GET /api/tasks/:id/usage */
 export interface TaskUsage {
   sessions: TaskSessionUsage[];
+  /** Only the latest Hermes run: earlier ones are not stored. */
+  externalReviews: TaskExternalReview[];
   byRoundReason: Partial<
     Record<
       UsageRoundReason,
-      Omit<
+      Pick<
         TaskSessionUsage,
-        "sessionId" | "taskId" | "role" | "roundReason" | "agent" | "model" | "updatedAt"
+        "inputTokens" | "cacheCreationInputTokens" | "cacheReadInputTokens" | "outputTokens"
       >
     >
   >;

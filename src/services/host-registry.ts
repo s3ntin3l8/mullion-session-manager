@@ -8,6 +8,7 @@ import {
   hosts,
   projects,
   sessions,
+  sessionUsage,
   tasks,
   sessionHandoffs,
 } from "../db/schema.js";
@@ -461,9 +462,21 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
     // elsewhere still names it (`sessions.host_id` is not a real foreign
     // key). It cannot be running anywhere the primary can reach any more:
     // record it as killed, keeping the row as history.
-    tx.update(sessions)
+    const orphaned = tx
+      .update(sessions)
       .set({ status: "killed" })
       .where(and(eq(sessions.hostId, id), eq(sessions.status, "active")))
+      .returning({ id: sessions.id })
+      .all();
+    // Issue #4177 — nobody saw these end, so their rounds get no end time.
+    tx.update(sessionUsage)
+      .set({ endedAt: null })
+      .where(
+        inArray(
+          sessionUsage.sessionId,
+          orphaned.map((row) => row.id),
+        ),
+      )
       .run();
   });
   // The unreachable-host log throttle keys by host id; a removed host never

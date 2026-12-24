@@ -133,7 +133,9 @@ describe("UnifiedBoard nested task session strip", () => {
     tasks = [makeTask({ id: 1, status: "in_progress", sessionId: 7 })];
     renderExpanded(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
-    expect(screen.getByText("worker · Working")).toBeInTheDocument();
+    expect(document.querySelector(".task-card-session-strip")?.textContent).toBe(
+      "worker · Working",
+    );
     // Ad-hoc lane must report no sessions — the linked one is nested on its
     // task's card instead.
     expect(screen.getByText("No sessions without a task.")).toBeInTheDocument();
@@ -258,5 +260,51 @@ describe("UnifiedBoard nested task session strip", () => {
     expect(strip.querySelectorAll("button button")).toHaveLength(0);
     expect(open.querySelector("button")).toBeNull();
     expect(strip.querySelector("button.setup-badge")).not.toBeNull();
+  });
+});
+
+describe("task session strip round label (#4177)", () => {
+  const strips = () =>
+    Array.from(document.querySelectorAll(".task-card-session-strip")).map((s) => s.textContent);
+
+  it.each([
+    ["claim", "Implementation"],
+    ["review", "Review fixes"],
+    ["suggestions", "Suggestions"],
+    ["ci", "CI fix"],
+    ["pr-comment", "PR comments"],
+    ["conflict", "Conflict"],
+    ["rebase", "Rebase"],
+    ["retry", "Retry"],
+  ] as const)("says %s as %s and leaves the review strip alone", (workerRoundReason, name) => {
+    sessions = [
+      makeSession({ id: 7, projectId: 1, command: "claude", sessionStatus: "working" }),
+      makeSession({ id: 8, projectId: 1, command: "codex", sessionStatus: "idle" }),
+    ];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        sessionId: 7,
+        reviewSessionId: 8,
+        workerRoundReason,
+        workerRoundModel: "claude-opus",
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+
+    expect(strips()).toEqual([`${name} · Working`, "review · Idle"]);
+    expect(screen.getByTitle(`${name}: Working · claude-opus`)).toBeInTheDocument();
+    expect(screen.getByTitle("review: Idle")).toBeInTheDocument();
+  });
+
+  it("keeps the round on the 'ended' chip", () => {
+    sessions = [];
+    tasks = [
+      makeTask({ id: 1, status: "in_progress", sessionId: 999, workerRoundReason: "rebase" }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+
+    expect(strips()).toEqual(["Rebase · ended"]);
   });
 });
