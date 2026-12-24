@@ -105,7 +105,14 @@ type CiApprovalContext = {
 /** The gate's answer: approve, or hold — and why. `cancelledChecks` names the
  * latest check runs that were cancelled when that is the reason. */
 type CiApprovalVerdict =
-  { ok: true } | { ok: false; reason: string; cancelledChecks?: { name: string; url?: string }[] };
+  | { ok: true }
+  | {
+      ok: false;
+      reason: string;
+      cancelledChecks?: { name: string; url?: string }[];
+      /** Something on the head is still running: only time is needed (#4279). */
+      pending?: true;
+    };
 
 export async function ciAllowsAutoApproval(
   app: FastifyInstance,
@@ -122,13 +129,16 @@ export async function ciAllowsAutoApproval(
  * clear it (`holdCancelledCi`); a park whose check has since passed is lifted
  * before the approval (`releaseCancelledCiPark`). The other refusals already have an owner (a red
  * check returns the worker; a running one needs time) or need nothing re-run.
+ *
+ * Answers "pending" for a refusal that only time clears (workflow runs or a
+ * check run still running), which the sweep does not back off on (#4279).
  */
 export async function ciAllowsAutoApprovalOrRecover(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: CiApprovalContext & { mergeableState?: string },
-): Promise<boolean> {
+): Promise<"approve" | "pending" | "hold"> {
   const verdict = await ciApprovalVerdict(app, task, current);
   if (verdict.ok) {
     // A parked cancelled check a human has since re-run green: the park goes.
@@ -136,7 +146,8 @@ export async function ciAllowsAutoApprovalOrRecover(
   } else if (verdict.cancelledChecks) {
     await holdCancelledCi(app, task, project, current, verdict.cancelledChecks);
   }
-  return verdict.ok;
+  if (verdict.ok) return "approve";
+  return verdict.pending ? "pending" : "hold";
 }
 
 async function ciApprovalVerdict(
@@ -156,6 +167,7 @@ async function ciApprovalVerdict(
   }
 
   let reason: string;
+  let pending = current.status === "in_progress";
   if (current.status !== "failure") {
     reason =
       current.status === "in_progress"
@@ -174,6 +186,7 @@ async function ciApprovalVerdict(
         logWaiting(app, task, current, verdict.reason);
         return verdict;
       }
+      pending = !verdict.ok && verdict.pending === true;
     }
   } else {
     const failedRuns = current.runs
@@ -204,7 +217,7 @@ async function ciApprovalVerdict(
   }
 
   logWaiting(app, task, current, reason);
-  return { ok: false, reason };
+  return pending ? { ok: false, reason, pending } : { ok: false, reason };
 }
 
 /**
@@ -253,7 +266,7 @@ async function evaluateLatestChecks(
     //     this is also the safety net for a conclusion the merge gate
     //     rejects but the red path does not.
     if (latestChecks.some((c) => c.conclusion === null)) {
-      return { ok: false, reason: "check-run-still-running" };
+      return { ok: false, reason: "check-run-still-running", pending: true };
     }
     const cancelledChecks = latestChecks.filter((c) => c.conclusion === "cancelled");
     if (cancelledChecks.length > 0) {

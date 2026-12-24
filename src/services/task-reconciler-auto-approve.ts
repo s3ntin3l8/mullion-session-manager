@@ -17,10 +17,11 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { createThrottledWarn } from "./throttled-warn.js";
 import { readPrCheckRuns } from "./pr-check-runs.js";
 import { fetchCurrentCiStatus } from "./task-review-gate.js";
-import { deriveApprovalState } from "./task-approval-state.js";
-import { hasIngestedCurrentReview } from "./task-review-handle.js";
+import { canSpawnReviewer, deriveApprovalState } from "./task-approval-state.js";
+import { isReviewProviderLimited } from "./review-provider-limit.js";
+import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.js";
 import { notifyTaskNeedsAttention } from "./push-delivery.js";
-import { commandSupportsSeed } from "./task-agent-resolve.js";
+import { commandSupportsSeed, resolveReviewer } from "./task-agent-resolve.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { holdsForReviewPost } from "./task-review-post.js";
 import { endIfRebaseEmptied } from "./task-review-end.js";
@@ -70,6 +71,7 @@ import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
 import {
   MAX_AUTO_APPROVALS_PER_SWEEP,
   autoApproveRetryBackoff,
+  recordAutoApprovePureWait,
   resetAutoApproveBackoff,
   skipSweepIfGitHubRateLimited,
 } from "./task-reconciler-shared.js";
@@ -744,11 +746,41 @@ async function clearRebaseHoldIfWorkerFinished(
   );
 }
 
+/**
+ * Is a task with no ingested verdict only waiting for one? Not when no review
+ * is in flight and none can start, nor when the review is held for a provider's
+ * quota or a CI read failed on this visit: those keep the ordinary backoff.
+ */
+function isAwaitingReview(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  current: NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>,
+): boolean {
+  if (!current.runsAnswered || current.checkRuns?.ok === false) return false;
+  if (isReviewProviderLimited(task)) return false;
+  if (hasReviewHandle(task)) return true;
+  // A diverged head holds every review until a human acts.
+  if (task.needsHumanReason === "head-diverged") return false;
+  const reviewer = resolveReviewer(app, {
+    taskReviewAgent: task.reviewAgent,
+    issueBody: task.body,
+    projectDefaultReviewAgent: project.defaultReviewAgent,
+  });
+  // The sweep only runs with Task Master on.
+  return canSpawnReviewer(task, { taskMasterEnabled: true, reviewerConfigured: reviewer !== null });
+}
+
+/**
+ * One auto-approve visit. Returns "pure-wait" when it ended only because
+ * something is still pending (#4279): the review, CI, or GitHub's `mergeable`.
+ * Everything else returns nothing and counts toward the retry backoff.
+ */
 async function attemptAutoApprove(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
-): Promise<void> {
+): Promise<"pure-wait" | undefined> {
   // Fresh review, PR #784: `current` is left `null` (not returned-out-of)
   // on a thrown CI lookup — attemptReturnPrCommentsToWorker's own doc
   // comment already claims it's decoupled from a CI-fetch failure (it
@@ -843,7 +875,9 @@ async function attemptAutoApprove(
     if (verdict !== "undetermined") await clearRebaseHoldIfWorkerFinished(app, task);
   }
 
-  if (!hasIngestedCurrentReview(task)) return;
+  if (!hasIngestedCurrentReview(task)) {
+    return isAwaitingReview(app, task, project, current) ? "pure-wait" : undefined;
+  }
   if (!isApprovingVerdict(task.lastReviewVerdict)) return;
 
   if (current.mergeable === false || current.mergeableState === "dirty") {
@@ -873,9 +907,10 @@ async function attemptAutoApprove(
   // Same posture as the merge sweep's own "computing" case: wait and retry
   // on a later tick, no error recorded — this is a common, transient window,
   // not a stuck task.
-  if (current.mergeable !== true) return;
+  if (current.mergeable !== true) return current.mergeable === null ? "pure-wait" : undefined;
 
-  if (!(await ciAllowsAutoApprovalOrRecover(app, task, project, current))) return;
+  const ci = await ciAllowsAutoApprovalOrRecover(app, task, project, current);
+  if (ci !== "approve") return ci === "pending" ? "pure-wait" : undefined;
 
   // #3348 — every other gate passed, including a conflicted PR's auto-rebase
   // above. A turn-capped Hermes verdict can still read as approving; it must
@@ -1125,7 +1160,10 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     attempted++;
     autoApproveRetryBackoff.record(task.id, now);
 
-    await attemptAutoApprove(app, task, project);
+    // Recorded before the visit so one that throws still counts.
+    if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+      recordAutoApprovePureWait(task.id, now);
+    }
   }
 }
 

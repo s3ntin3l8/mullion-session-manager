@@ -3120,12 +3120,15 @@ for a human... with one exception below (`#755`). Auto-approving records
 the transition with `via: "auto-approve"`, distinct from a human's `via:
 "approve"` in the task timeline and on `/ws/tasks`.
 
-**Retry backoff.** `processAutoApprovals` retries a not-yet-eligible task with
-a process-local exponential backoff (1 min doubling to a 30 min cap). The
+**Retry backoff.** `processAutoApprovals` retries a failed or held attempt
+with a process-local exponential backoff (1 min doubling to a 30 min cap). The
 backoff is per review round: it resets whenever a new verdict is ingested and
 whenever the task returns to the worker (`autoReturnTask`), so a fresh verdict
-gets an immediate attempt. Only repeated failed attempts within one round
-(CI pending, `mergeable` unknown, dirty tree) keep backing off.
+gets an immediate attempt. Only repeated failures within one round (unreadable
+check runs, failed push, dirty tree, and so on) keep backing off. A **pure
+wait** (workflow or check runs still running, `mergeable` not yet computed, or
+a review that is in flight or configured but not yet ingested) is retried after
+a fixed 90 s and does not count as an attempt (#4279).
 
 This gate is Mullion's own, enforced before a merge is ever requested — a
 GitHub required-review is a separate, independent gate. **#737 — now
