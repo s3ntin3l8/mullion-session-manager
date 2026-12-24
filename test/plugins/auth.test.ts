@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { FastifyInstance, InjectOptions } from "fastify";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { WebSocket } from "ws";
 import { buildApp } from "../../src/app.js";
 import { createSessionCookieValue, SESSION_COOKIE_NAME } from "../../src/services/auth.js";
 
@@ -122,18 +126,6 @@ describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
       "/ws/terminal?sessionId=1",
       {},
       401,
-    ],
-    [
-      "allows /health without a credential — infrastructure, not product surface",
-      "/health",
-      {},
-      200,
-    ],
-    [
-      "allows GET / without a credential — the SPA shell has to load before it can call /api/auth/me",
-      "/",
-      {},
-      200,
     ],
     ["200s a protected route with a valid bearer token", "/api/projects", BEARER, 200],
     [
@@ -323,25 +315,15 @@ describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
     });
   });
 
-  // Each exemption is proven by the route's OWN rejection reaching the
-  // caller, told apart from this plugin's fixed GATE_401 message (or, for
-  // the webhook, its body shape: webhooks.ts sends `{ error }` directly, not
-  // a sensible `{ message }`). Every neighbour of an exemption — and any
-  // traversal path that walks off one (requestPathname's URL-based
-  // normalization collapses ".." before the exact-match comparison runs) —
-  // must get GATE_401.
+  // Every neighbour of an exemption — and any traversal path that walks off one
+  // — must get this plugin's own rejection. The exempt routes themselves are
+  // covered by "exempt routes and public files need no session" below.
   describe.each<{
     name: string;
-    exempt: InjectOptions;
-    ownRejection: Record<string, string>;
     gated: [string, InjectOptions][];
   }>([
     {
       name: "POST /api/webhooks/github exemption (issue #523)",
-      // No integrations row is seeded, so webhooks.ts's own ladder 401s with
-      // "webhook not configured" (checked before the signature).
-      exempt: { method: "POST", url: "/api/webhooks/github", payload: {} },
-      ownRejection: { error: "webhook not configured" },
       gated: [
         [
           "a normal /api/* path right next to it is still gated, with this plugin's own rejection",
@@ -363,15 +345,6 @@ describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
     },
     {
       name: "POST /api/bridges/renew exemption (round 3, SSH-agent bridge session renewal)",
-      // agent-bridge.ts also replies via reply.unauthorized(), so only the
-      // message text — its own, for a bridge id that doesn't exist — tells it
-      // apart from this plugin's.
-      exempt: {
-        method: "POST",
-        url: "/api/bridges/renew",
-        payload: { bridge_id: "does-not-exist", session_id: "x" },
-      },
-      ownRejection: { message: "invalid or expired session credential" },
       gated: [
         [
           "POST /api/bridges itself (generating a pairing code) stays session-gated — only the renewal route is exempt",
@@ -387,16 +360,7 @@ describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
         ],
       ],
     },
-  ])("$name", ({ exempt, ownRejection, gated }) => {
-    it("gets past this hook with no credential — reaches the handler's own rejection, not this plugin's", async () => {
-      await boot(TOKEN_AUTH);
-      const res = await inject(exempt);
-      expect(res.statusCode).toBe(401);
-      // The webhook's whole body is its own; the bridge route's is sensible's.
-      if ("error" in ownRejection) expect(res.json()).toEqual(ownRejection);
-      else expect(res.json()).toMatchObject(ownRejection);
-    });
-
+  ])("$name", ({ gated }) => {
     it.each(gated)("%s", async (_title, request) => {
       await boot(TOKEN_AUTH);
       const res = await inject(request);
@@ -416,23 +380,134 @@ describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
       expect(res.statusCode).toBe(401);
       expect(res.json().message).toBe(GATE_401);
     });
+  });
+});
 
-    it("still exempts all five real routes/auth.ts routes", async () => {
-      await boot(TOKEN_AUTH);
-      // 401 for the wrong token (the route's own rejection), not this
-      // plugin's — no GATE_401 message.
-      const login = await inject({
-        method: "POST",
-        url: "/api/auth/login",
-        payload: { token: "wrong" },
-      });
-      expect(login.json()).not.toHaveProperty("message", GATE_401);
-      expect((await inject({ method: "POST", url: "/api/auth/logout" })).statusCode).toBe(204);
-      expect((await get("/api/auth/me")).statusCode).toBe(200);
-      // 404 (OIDC not configured in this test's env) — the routes' own
-      // rejection, proving this plugin's hook got out of the way.
-      expect((await get("/api/auth/oidc/login")).statusCode).toBe(404);
-      expect((await get("/api/auth/oidc/callback")).statusCode).toBe(404);
+/** Upgrades over a real loopback listener: "open", or the HTTP status the upgrade was answered with. */
+async function upgrade(url: string, headers: Record<string, string> = {}) {
+  if (!app!.server.listening) await app!.listen({ port: 0, host: "127.0.0.1" });
+  const address = app!.server.address();
+  if (address === null || typeof address === "string") throw new Error("expected a bound port");
+  const ws = new WebSocket(`ws://127.0.0.1:${address.port}${url}`, { headers });
+  return new Promise<"open" | number>((resolve, reject) => {
+    ws.once("open", () => {
+      ws.close();
+      resolve("open");
     });
+    ws.once("unexpected-response", (req, res) => {
+      req.destroy();
+      resolve(res.statusCode ?? 0);
+    });
+    ws.once("error", reject);
+  });
+}
+
+describe("the gate applies to every spelling of a protected route", () => {
+  it.each(["/%61pi/projects", "/ap%69/projects"])("GET %s", async (url) => {
+    await boot(TOKEN_AUTH);
+    expect((await get(url)).json().message).toBe(GATE_401);
+    expect((await get(url, BEARER)).statusCode).toBe(200);
+    expect((await get(url, COOKIE())).statusCode).toBe(200);
+  });
+
+  it("a write needs a credential, and works with one", async () => {
+    await boot(TOKEN_AUTH);
+    const write = (headers: Record<string, string>) =>
+      inject({
+        method: "POST",
+        url: "/%61pi/projects",
+        headers,
+        payload: { createDir: true, name: "p", cwd: "/tmp", allowDuplicate: true },
+      });
+    expect((await write({})).statusCode).toBe(401);
+    expect(await projects()).toEqual([]);
+    expect((await write({ ...COOKIE(), origin: FOREIGN })).statusCode).toBe(403);
+    const created = await write(BEARER);
+    expect(created.statusCode).toBe(201);
+    await inject({ method: "DELETE", url: `/api/projects/${created.json().id}`, headers: BEARER });
+  });
+
+  it.each(["/api/does-not-exist", "/ws/does-not-exist"])(
+    "an unmatched path under a protected prefix (%s) still answers 401",
+    async (url) => {
+      await boot(TOKEN_AUTH);
+      expect((await get(url)).statusCode).toBe(401);
+    },
+  );
+
+  it.each<[string, Record<string, string>, () => Record<string, string>, string, number | "open"]>([
+    ["no credential, terminal", TOKEN_AUTH, () => ({}), "terminal", 401],
+    ["no credential, task feed", TOKEN_AUTH, () => ({}), "tasks", 401],
+    ["a bearer token", TOKEN_AUTH, () => BEARER, "tasks", "open"],
+    ["a session cookie", TOKEN_AUTH, COOKIE, "tasks", "open"],
+    ["a foreign Origin", TOKEN_AUTH, () => ({ ...COOKIE(), origin: FOREIGN }), "terminal", 403],
+    ["gateway-only, a foreign Origin", {}, () => ({ origin: FOREIGN }), "terminal", 403],
+    ["gateway-only, no Origin", {}, () => ({}), "tasks", "open"],
+  ])("WebSocket upgrade: %s", async (_name, env, headers, route, outcome) => {
+    await boot(env);
+    expect(await upgrade(`/%77s/${route}?sessionId=1`, headers())).toBe(outcome);
+  });
+});
+
+describe("exempt routes and public files need no session", () => {
+  // Each reply below is the route's own, never this plugin's.
+  it.each<[string, InjectOptions, number]>([
+    ["login", { method: "POST", url: "/api/auth/login", payload: { token: "wrong" } }, 401],
+    ["logout", { method: "POST", url: "/api/auth/logout" }, 204],
+    ["me", { method: "GET", url: "/api/auth/me" }, 200],
+    ["OIDC login", { method: "GET", url: "/api/auth/oidc/login" }, 404],
+    ["OIDC callback", { method: "GET", url: "/api/auth/oidc/callback" }, 404],
+    ["preview open", { method: "GET", url: "/api/previews/nope/open" }, 302],
+    ["register", { method: "POST", url: "/api/internal/register", payload: {} }, 400],
+    ["deregister", { method: "POST", url: "/api/internal/deregister", payload: {} }, 400],
+    ["pair", { method: "POST", url: "/api/internal/pair", payload: {} }, 400],
+    ["webhook", { method: "POST", url: "/api/webhooks/github", payload: {} }, 401],
+    ["bridge renewal", { method: "POST", url: "/api/bridges/renew", payload: {} }, 400],
+  ])("%s reaches its own handler", async (_name, request, status) => {
+    await boot({
+      ...TOKEN_AUTH,
+      PREVIEW_BASE_HOST: "preview.test",
+      PREVIEW_AUTH_DASHBOARD_URL: TRAEFIK_ORIGIN,
+    });
+    const res = await inject(request);
+    expect(res.statusCode).toBe(status);
+    expect(res.body).not.toContain(GATE_401);
+  });
+
+  it.each(["/ws/agent-bridge", "/ws/agent-channel"])("%s upgrades", async (url) => {
+    await boot(TOKEN_AUTH);
+    expect(await upgrade(url)).toBe("open");
+  });
+
+  it("an automation token opens creating a host pairing, and nothing else there", async () => {
+    await boot(TOKEN_AUTH);
+    const minted = await inject({
+      method: "POST",
+      url: "/api/automation-tokens",
+      headers: BEARER,
+      payload: { label: "t", scopes: ["enroll"] },
+    });
+    const headers = { authorization: `Bearer ${minted.json().token}` };
+    const create = { method: "POST", url: "/api/host-pairings", headers, payload: {} } as const;
+    expect((await inject(create)).body).not.toContain(GATE_401);
+    expect((await get("/api/host-pairings", headers)).json().message).toBe(GATE_401);
+  });
+
+  it("serves the built app shell and its assets, and the health checks", async () => {
+    const dist = mkdtempSync(path.join(tmpdir(), "mullion-auth-shell-"));
+    try {
+      mkdirSync(path.join(dist, "assets"));
+      writeFileSync(path.join(dist, "index.html"), "<title>shell</title>");
+      writeFileSync(path.join(dist, "assets", "app.js"), "export {};");
+      await boot({ ...TOKEN_AUTH, FRONTEND_DIST: dist });
+      expect((await get("/")).body).toContain("shell");
+      for (const url of ["/index.html", "/assets/app.js", "/health", "/ready"]) {
+        expect((await get(url)).statusCode).toBe(200);
+      }
+      // Only the static wildcard matches this one, so the prefix still decides.
+      expect((await get("/api/does-not-exist")).statusCode).toBe(401);
+    } finally {
+      rmSync(dist, { recursive: true, force: true });
+    }
   });
 });
