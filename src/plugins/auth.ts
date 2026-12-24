@@ -1,18 +1,29 @@
 import fp from "fastify-plugin";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import fastifyCookie from "@fastify/cookie";
 import { buildPreviewHostPattern, isPreviewHost } from "../services/preview-host.js";
 import { hasValidBearerToken, hasValidSessionCookie, isAuthEnabled } from "../services/auth.js";
 import { extractAutomationBearer } from "../services/automation-tokens.js";
 import { requestOrigin } from "../services/request-scheme.js";
 
-// request.url includes the query string, and onRequest fires before
-// Fastify's own routing/query parsing runs — this is the cheapest correct
-// way to get just the pathname for the prefix check below. The
-// "http://placeholder" base is discarded immediately, the same throwaway-base
-// trick routes/internal.ts's resolveLoopbackPreviewUrl uses.
+// Only the fallback in gatePath below: the path of a request no /api/ or /ws/
+// route matched. The "http://placeholder" base is discarded immediately, the
+// same throwaway-base trick routes/internal.ts's resolveLoopbackPreviewUrl uses.
 function requestPathname(url: string): string {
   return new URL(url, "http://placeholder").pathname;
+}
+
+function isGatedPrefix(path: string): boolean {
+  return path.startsWith("/api/") || path.startsWith("/ws/");
+}
+
+/** The path both hooks decide from: the pattern of the route the router
+ * matched (`/api/projects/:id`). When that is not an /api/ or /ws/ route (nothing matched, or only a wildcard
+ * such as the static one), the request's own path, so an unknown /api/ path
+ * stays gated. */
+function gatePath(request: FastifyRequest): string {
+  const route = request.routeOptions.url;
+  return route !== undefined && isGatedPrefix(route) ? route : requestPathname(request.url);
 }
 
 // True for exactly the surface issue #19 asks to gate: every /api/* route
@@ -62,54 +73,49 @@ const UNPROTECTED_AUTH_PATHS = new Set([
   "/api/auth/oidc/callback",
 ]);
 
-// Issue #1316 — GET /api/previews/:slug/open is deliberately exempt from the
-// generic JSON-401 this hook otherwise sends: an unauthenticated visitor
-// reaching it (via the preview-auth 401 page's dashboard link,
-// preview-proxy.ts's buildPreviewAuthUnauthorizedHtml) needs to be
-// redirected to PREVIEW_AUTH_DASHBOARD_URL, not stranded on a raw
-// {"statusCode":401} body a plain `<a href>` navigation can't do anything
-// with. routes/previews.ts's own handler performs the equivalent
-// authenticated check (isRequestAuthenticated) itself before minting or
-// forwarding a bootstrap token, so this exemption opens no new capability —
-// it only changes the shape of the failure response for this one route. A
-// regex, not an exact-match Set entry like the routes above, since the slug
-// segment is dynamic; anchored on both ends so it can't accidentally widen
-// to match a sibling path (e.g. a hypothetical "/open/extra").
-const PREVIEW_OPEN_PATH_PATTERN = /^\/api\/previews\/[^/]+\/open$/;
-
-function isProtectedPath(pathname: string): boolean {
-  if (UNPROTECTED_AUTH_PATHS.has(pathname)) return false;
-  if (PREVIEW_OPEN_PATH_PATTERN.test(pathname)) return false;
-  if (pathname === "/api/internal/register") return false;
-  if (pathname === "/api/internal/deregister") return false;
+// Route patterns that are their own auth boundary (see above), each matched
+// exactly against the matched route.
+const UNPROTECTED_ROUTES = new Set([
+  ...UNPROTECTED_AUTH_PATHS,
+  // Issue #1316 — exempt from this hook's generic JSON 401: an unauthenticated
+  // visitor reaching it (via the preview-auth 401 page's dashboard link,
+  // preview-proxy.ts's buildPreviewAuthUnauthorizedHtml) needs to be redirected
+  // to PREVIEW_AUTH_DASHBOARD_URL, not stranded on a raw {"statusCode":401}
+  // body a plain `<a href>` navigation can't do anything with.
+  // routes/previews.ts's own handler performs the equivalent authenticated
+  // check (isRequestAuthenticated) itself before minting or forwarding a
+  // bootstrap token, so this opens no new capability — it only changes the
+  // shape of the failure response for this one route.
+  "/api/previews/:slug/open",
+  "/api/internal/register",
+  "/api/internal/deregister",
   // Issue #2449 — a desktop Helper redeeming a one-time pairing code; the code
   // is its credential, same posture as /register.
-  if (pathname === "/api/internal/pair") return false;
-  if (pathname === "/api/webhooks/github") return false;
+  "/api/internal/pair",
+  "/api/webhooks/github",
   // Issue #820 — the SSH-agent bridge's helper-facing WS connection
-  // (routes/agent-bridge.ts). Same shape as the two /api/internal/*
-  // exemptions just above: the helper authenticates with its OWN
-  // credential (a pairing code or rotating session, carried in the
-  // connection's first frame), never this deployment's MULLION_AUTH_TOKEN
-  // or an OIDC session cookie — a laptop/PC running the helper has no way
-  // to obtain either. POST /api/bridges (generating a NEW pairing code) is
-  // deliberately NOT exempted here — that's a Settings-side admin action
-  // and stays behind the normal gate, matching POST /api/hosts.
-  if (pathname === "/ws/agent-bridge") return false;
+  // (routes/agent-bridge.ts). Same shape as the /api/internal/* exemptions just
+  // above: the helper authenticates with its OWN credential (a pairing code or
+  // rotating session, carried in the connection's first frame), never this
+  // deployment's MULLION_AUTH_TOKEN or an OIDC session cookie — a laptop/PC
+  // running the helper has no way to obtain either. POST /api/bridges
+  // (generating a NEW pairing code) is deliberately NOT exempted here — that's
+  // a Settings-side admin action and stays behind the normal gate, matching
+  // POST /api/hosts.
+  "/ws/agent-bridge",
   // Issue #2450 — an execution agent's outbound channel
-  // (routes/agent-channel.ts). Authenticated by the agent's machine
-  // credential in the connection's first frame, never MULLION_AUTH_TOKEN.
-  if (pathname === "/ws/agent-channel") return false;
-  // Round 3 (session renewal) — same exemption, same reasoning, for the
-  // helper's periodic credential-renewal call: it presents its own current
-  // session id as proof of identity (routes/agent-bridge.ts's
-  // POST /api/bridges/renew, gated by rotateBridgeSession), not this
-  // deployment's session cookie or MULLION_AUTH_TOKEN. Exact-match, not a
-  // prefix — POST /api/bridges itself stays protected, same contrast as
-  // the pairing-code route above.
-  if (pathname === "/api/bridges/renew") return false;
-  if (pathname.startsWith("/api/")) return true;
-  return pathname.startsWith("/ws/");
+  // (routes/agent-channel.ts). Authenticated by the agent's machine credential
+  // in the connection's first frame, never MULLION_AUTH_TOKEN.
+  "/ws/agent-channel",
+  // Round 3 (session renewal) — same reasoning, for the helper's periodic
+  // credential-renewal call: it presents its own current session id as proof of
+  // identity (routes/agent-bridge.ts's POST /api/bridges/renew, gated by
+  // rotateBridgeSession). POST /api/bridges itself stays protected.
+  "/api/bridges/renew",
+]);
+
+function isProtectedPath(path: string): boolean {
+  return isGatedPrefix(path) && !UNPROTECTED_ROUTES.has(path);
 }
 
 /**
@@ -247,7 +253,7 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
     // "Default" row — see this plugin's doc comment).
     app.addHook("onRequest", async (request, reply) => {
       if (isPreviewBypass(request)) return;
-      const isWebSocketUpgrade = requestPathname(request.url).startsWith("/ws/");
+      const isWebSocketUpgrade = gatePath(request).startsWith("/ws/");
       if (!isWebSocketUpgrade && (request.method === "GET" || request.method === "HEAD")) return;
       const origin = request.headers.origin;
       if (origin !== undefined && origin !== requestOrigin(request)) {
@@ -272,14 +278,14 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
   // normal API traffic a second time.
   app.addHook("onRequest", async (request, reply) => {
     if (isPreviewBypass(request)) return;
-    const pathname = requestPathname(request.url);
-    if (!isProtectedPath(pathname)) return;
+    const path = gatePath(request);
+    if (!isProtectedPath(path)) return;
     // Issue #3440 — POST /api/host-pairings accepts `Authorization: Bearer mat_...`
     // in addition to normal operator auth. Defer ONLY when a `mat_` bearer is
     // presented on POST /api/host-pairings; GET/DELETE and any unauthenticated
     // or non-`mat_` request still go through the normal gate below.
     if (
-      pathname === "/api/host-pairings" &&
+      path === "/api/host-pairings" &&
       request.method === "POST" &&
       extractAutomationBearer(request.headers.authorization) !== null
     ) {
@@ -304,7 +310,7 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
     // comment (finding AS1) for why every /ws/* upgrade is gated here
     // regardless of method, using the same isProtectedPath prefix rather
     // than a one-off route check so any future /ws/* route inherits it too.
-    const isWebSocketUpgrade = pathname.startsWith("/ws/");
+    const isWebSocketUpgrade = path.startsWith("/ws/");
     const requiresOriginCheck =
       isWebSocketUpgrade || (request.method !== "GET" && request.method !== "HEAD");
     if (cookieAuthenticated && requiresOriginCheck) {
