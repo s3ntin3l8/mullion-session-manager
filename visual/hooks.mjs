@@ -299,6 +299,12 @@ const TASKS_DETAIL_CI_TIMEOUT_TITLE = "Cache the session lookup (CI timeout)";
 // (#4291). The browser gets this id instead. No demo task or issue uses it, and
 // since the real row is already deleted, the page's requests for this task find
 // nothing under either id.
+//
+// The other issue-less demo tasks also show their ids (tasks-tab, tasks-queued,
+// tablet-tasks-list), as do the task chips in the Git and GitHub views. Those
+// need no pin: scripts/demo/seed.mjs inserts them once, in a fixed order, into
+// a fresh database, so every demo instance gives them the same ids, and
+// visual-kit renders the base with the head's seed (baseHarness).
 const TASKS_DETAIL_CI_TIMEOUT_ID = 900;
 
 async function seedTasksDetailCiTimeout(context, demoUrl) {
