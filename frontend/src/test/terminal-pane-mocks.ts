@@ -83,11 +83,9 @@ export function mockXtermFactory() {
   }
   const Terminal = vi.fn(function () {
     // Real xterm.js: on the main screen `buffer.normal` IS
-    // `buffer.active` — the very identity scrollbackToText relies on to be
-    // a no-op there (lib/terminalBufferText.ts). Sharing one object keeps
-    // that true by default; the alt-screen test redefines
-    // `buffer.normal` to the inline transcript so the two diverge the way
-    // they do while a TUI owns the alternate screen.
+    // `buffer.active`. Sharing one object keeps that true by default; the
+    // alternate-screen tests replace both (stubAlternateScreen) so they
+    // diverge the way they do while a TUI owns the alternate screen.
     const activeBuffer = {
       type: "normal" as "normal" | "alternate",
       // lib/terminalLinks.ts's own LinkBufferSource wraps this — never
@@ -147,6 +145,8 @@ export function mockXtermFactory() {
       // close path (TerminalPane.tsx), which hands focus back to the
       // terminal once the bar closes.
       focus: vi.fn(),
+      // The copy sheet takes focus off the terminal before it opens.
+      blur: vi.fn(),
       // Mobile UI/UX overhaul, item C.1 — input()/modes are what
       // terminalInputRegistry.ts's registered handle calls into
       // (MobileKeyBar.test.tsx tests the bar itself against a fake handle;

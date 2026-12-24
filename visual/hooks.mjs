@@ -518,7 +518,31 @@ const CLAIM_PREREQUISITES = {
   })),
 };
 
+// The terminal-copy-phone scene's program runs fullscreen: the alternate
+// screen, with nothing ever written to the normal one. No demo script does
+// that, and another session would show up in every other scene's session list,
+// so this scene's page gets these bytes in place of the session's own output.
+const FULLSCREEN_OUTPUT = `\x1b[?1049h\x1b[2J\x1b[H${MOBILE_TRANSCRIPT.join("\r\n")}`;
+
+async function stubFullscreenTerminal(page) {
+  await page.routeWebSocket(
+    (url) => url.pathname === "/ws/terminal",
+    (ws) => {
+      const server = ws.connectToServer();
+      let printed = false;
+      server.onMessage((message) => {
+        // Strings are control messages; binary ones are terminal output.
+        if (typeof message === "string") ws.send(message);
+        if (printed) return;
+        printed = true;
+        ws.send(Buffer.from(FULLSCREEN_OUTPUT));
+      });
+    },
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
+  if (scene.name === "terminal-copy-phone") await stubFullscreenTerminal(page);
   if (scene.name === "tasks-claim-prerequisites") {
     await page.route(
       (url) => /^\/api\/tasks\/\d+\/prerequisites$/.test(url.pathname),

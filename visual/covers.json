@@ -1,4 +1,8 @@
 {
+  "terminal-copy-phone": [
+    "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/lib/terminalBufferText.ts"
+  ],
   "git-panel": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
     "frontend/src/right-sidebar/CheckoutChip.tsx",

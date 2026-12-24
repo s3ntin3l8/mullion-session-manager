@@ -19,7 +19,7 @@ import {
 import { registerTerminalInput, unregisterTerminalInput } from "./terminalInputRegistry.js";
 import type { CtrlModifierMode, TerminalInputHandle } from "./terminalInputRegistry.js";
 import { applyCtrlToChunk } from "./lib/ctrlModifier.js";
-import { scrollbackToText } from "./lib/terminalBufferText.js";
+import { scrollbackSnapshot } from "./lib/terminalBufferText.js";
 import { publishVoiceControls, unpublishVoiceControls } from "./lib/terminalVoiceRegistry.js";
 import { CopyModeSheet } from "./terminal-pane/CopyModeSheet.js";
 import {
@@ -96,29 +96,30 @@ function isUsableGridProposal(
 }
 
 // The snapshot CopyModeSheet shows — shared by all three ways in (key-bar
-// Copy button, touch long-press, Find bar's "view as text"). The text is
-// always `scrollbackToText(term)`: on the main screen `term.buffer.normal`
-// IS `term.buffer.active`, so this is the plain inline transcript there,
-// and while a TUI owns the alternate screen it's the only route to the
-// history the TUI is sitting on (scrollbackToText's own docstring).
+// Copy button, touch long-press, Find bar's "view as text"). What the text
+// holds is scrollbackSnapshot's job (lib/terminalBufferText.ts).
 //
-// The title defaults to the mode-accurate one — the historical
-// "Select text to copy" header on a normal session is unchanged, and
-// "Scrollback" says why the dialog exists when the program has parked the
-// transcript behind its own UI. `titleOverride` exists only for the Find
-// bar, whose button already promises "scrollback" outright: passing it
-// keeps the sheet's own header honest to what the user just clicked even
-// on a normal screen, rather than leaving the deliberate
-// button-says-scrollback/sheet-says-copy mismatch visible to them.
+// On a normal screen the title is the historical "Select text to copy". On
+// the alternate screen it is "Scrollback" when there is history behind the
+// TUI, and "Current screen" when the screen is all there is. `titleOverride`
+// is for the Find bar, whose button promises "scrollback" outright; it
+// cannot promise history that does not exist, so "Current screen" wins.
+//
+// It also takes focus off the terminal before the sheet opens. The sheet's
+// focus trap hands focus back to whatever had it when it closes, and handing
+// it back to the terminal's input would raise the on-screen keyboard again.
 function copySheetSnapshot(
   term: Terminal,
   titleOverride?: string,
 ): { text: string; title: string } {
+  term.blur();
+  const { text, screenOnly } = scrollbackSnapshot(term);
+  const alternate = term.buffer.active.type === "alternate";
   return {
-    text: scrollbackToText(term),
-    title:
-      titleOverride ??
-      (term.buffer.active.type === "alternate" ? "Scrollback" : "Select text to copy"),
+    text,
+    title: screenOnly
+      ? "Current screen"
+      : (titleOverride ?? (alternate ? "Scrollback" : "Select text to copy")),
   };
 }
 
@@ -2192,11 +2193,11 @@ export function TerminalPane(props: {
           findInputRef={findInputRef}
           onRunSearch={runSearch}
           onOpenScrollback={() => {
-            // Title overridden to "Scrollback" regardless of mode: the
-            // button that got us here already promises exactly that, so
-            // the sheet's header should confirm it rather than falling
-            // back to "Select text to copy" on a normal screen
-            // (copySheetSnapshot spells out the default rule). Closing the
+            // Title overridden to "Scrollback": the button that got us here
+            // already promises exactly that, so the sheet's header confirms
+            // it rather than saying "Select text to copy" on a normal
+            // screen. A screen with no history behind it is still "Current
+            // screen" (copySheetSnapshot spells out the rule). Closing the
             // find bar first keeps the viewport clean — the sheet itself
             // is modal and already covers the terminal. `term` here is the
             // live Terminal instance owned by the mount effect; the
