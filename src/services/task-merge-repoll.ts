@@ -72,6 +72,8 @@ export async function repollUnmergedDoneTasks(
         isNotNull(tasks.prNumber),
         isNull(tasks.mergedAt),
         isNull(tasks.mergeRequestedAt),
+        // #4337 — superseded: the PR is closed with nothing to merge.
+        isNull(tasks.endedSupersededAt),
         // Archived (cleared) tasks are finished business; do not poll them forever.
         isNull(tasks.archivedAt),
         lte(tasks.completedAt, new Date(now - REPOLL_GRACE_MS)),

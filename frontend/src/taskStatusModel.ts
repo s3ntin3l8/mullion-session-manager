@@ -1,4 +1,5 @@
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+import { SUPERSEDED_TEXT } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
@@ -279,6 +280,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       return { lead: "The review is running. Approval is automatic when it passes." };
     }
     case "done":
+      if (task.endedSupersededAt) return { lead: `${SUPERSEDED_TEXT}.` };
       if (task.mergeError) {
         return {
           lead: `Approved, but the merge failed: ${task.mergeError}. Fix it on GitHub or merge by hand.`,

@@ -5,8 +5,15 @@ import type { Task } from "../api/index.js";
 // fields the board already loads; `mergedAt` is set whether Mullion or a human
 // merged it, so the badge clears itself when the task update arrives.
 export function isAwaitingMerge(task: Task): boolean {
-  return task.status === "done" && task.prNumber !== null && task.mergedAt === null;
+  return (
+    task.status === "done" &&
+    task.prNumber !== null &&
+    task.mergedAt === null &&
+    !task.endedSupersededAt
+  );
 }
+
+export const SUPERSEDED_TEXT = "Superseded — PR closed, nothing to merge";
 
 // The reason, from existing fields only. `mergeOnApprove` is the project's
 // setting (null/undefined = off, the default).

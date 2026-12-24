@@ -49,6 +49,8 @@ export async function flagClosedUnmergedDoneTask(
         eq(tasks.id, task.id),
         eq(tasks.status, "done"),
         isNull(tasks.mergedAt),
+        // A superseded task's PR is closed on purpose: nothing was lost.
+        isNull(tasks.endedSupersededAt),
         sql`${tasks.needsHumanReason} IS NOT ${PR_CLOSED_REASON}`,
       ),
     )

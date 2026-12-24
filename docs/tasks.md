@@ -1127,12 +1127,18 @@ non-Abandon-path task) are not gated either way.
   turns into a two-stage confirmation, and re-POSTing with `?force=true`
   closes it anyway.
 - **Superseded** (`reviewing → done`, automatic) — the task's PR was closed
-  (or its auto-rebase ran) and the branch holds nothing beyond the base. No
-  merge will close the issue, and an empty branch alone does not show the work
-  landed, so Mullion closes it as completed only when the reviewed commit is in
-  another merged PR into the default branch, or is already contained in that
-  branch, and says which in a comment. Otherwise (or for a tracking epic with
-  open sub-issues) the issue stays open with a comment saying why. Details:
+  (or its auto-rebase ran) and the branch holds nothing beyond the base. The
+  task is `done` with `endedSupersededAt` set: there is nothing to merge, so the
+  card and task detail say "Superseded — PR closed, nothing to merge" with a
+  link to the PR, offer no Merge now, Send back or Merge anyway, and
+  `POST /api/tasks/:id/merge` is refused with a 409. The column is cleared if
+  the task leaves `done` or records a merge. Tasks that ended this way before
+  the column existed are not backfilled. No merge will close the issue, and an
+  empty branch alone does not show the work landed, so Mullion closes it as
+  completed only when the reviewed commit is in another merged PR into the
+  default branch, or is already contained in that branch, and says which in a
+  comment. Otherwise (or for a tracking epic with open sub-issues) the issue
+  stays open with a comment saying why. Details:
   [`tasks-internals.md`](tasks-internals.md#superseded-tasks-and-their-issue-4338).
 - **Reject** (`reviewing → in_progress`) — sends the task back to the
   worker with the human's feedback text as its prompt. The worktree and

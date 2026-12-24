@@ -79,6 +79,7 @@ function mayReopen(
   maxRounds: number,
 ): boolean {
   if (!project.autoApprove || task.status !== "done" || task.mergedAt !== null) return false;
+  if (task.endedSupersededAt !== null) return false;
   if (current.redChecks.length === 0) return false;
   if (task.postApproveCiFixHeadSha === current.headSha) return false;
   if (task.postApproveCiFixAttempts >= MAX_POST_APPROVE_CI_FIXES) return false;
@@ -128,6 +129,7 @@ async function reopen(
       // review gate's grace, Hermes' dispatch key) take it at face value.
       reviewingAt: new Date(),
       completedAt: null,
+      endedSupersededAt: null,
       mergeRequestedAt: null,
       mergeError: null,
       mergeOverrideHeadSha: null,
