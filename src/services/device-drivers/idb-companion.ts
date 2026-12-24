@@ -231,15 +231,24 @@ function sendSignal(pid: number, signal: NodeJS.Signals): boolean {
   }
 }
 
+/** Agent command lines run to tens of KB each, so a busy host's full process
+ * list passes Node's 1 MiB default, and execFile then rejects. */
+const PS_MAX_BUFFER = 16 * 1024 * 1024;
+
 async function listPsProcesses(): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    execFile("ps", ["-ax", "-o", "pid=,args="], { encoding: "utf8" }, (err, stdout) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      resolve(stdout);
-    });
+    execFile(
+      "ps",
+      ["-ax", "-o", "pid=,args="],
+      { encoding: "utf8", maxBuffer: PS_MAX_BUFFER },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
   });
 }
 
