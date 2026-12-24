@@ -20,12 +20,17 @@ candidate (`task-file-overlap.ts`).
 - **A task in flight touches** the files its issue names plus those its branch
   changed (`git diff --name-only <base_sha>...HEAD`, cached per head). Once the
   default branch contains `base_sha`, the diff starts from the default branch
-  instead, so a rebased branch does not hold everything merged since. A worktree
-  on a remote host is not read: only its named files count.
+  instead, so a rebased branch does not hold everything merged since. A kept
+  branch with no worktree is read from the project checkout. A worktree on a
+  remote host is not read: only its named files count.
+- When that diff cannot be read, the task holds every candidate that names a
+  file (with its last diff still counted), and the failure is logged.
 - The skipped task stays `ready` with `Held for file overlap: …` in
   `failureReason`, which the card shows. The next sweep after the holder is
   finished clears it.
-- A manual claim ignores the hold, and so does the resume of a rate-limit park.
+- A manual claim ignores the hold. The resume of a rate-limit park does not:
+  once its reset has passed it is held like any other, and keeps its place as a
+  resume (also while auto-claim is paused) when the hold ends.
 
 Matching is per exact path: two tasks that only share a directory both run.
 

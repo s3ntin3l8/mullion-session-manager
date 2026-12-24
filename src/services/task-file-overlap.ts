@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { getDefaultBaseRef } from "./git-diff.js";
@@ -43,33 +44,44 @@ export function extractNamedPaths(body: string | null): string[] {
 }
 
 // What each in-flight task's branch changed, for the head it was read at.
-const changedFilesCache = new Map<number, { key: string; files: string[] }>();
+type ChangedFilesCache = Map<number, { key: string; files: string[] }>;
+const changedFilesCaches = new WeakMap<FastifyInstance, ChangedFilesCache>();
+
+function changedFilesCacheFor(app: FastifyInstance): ChangedFilesCache {
+  let cache = changedFilesCaches.get(app);
+  if (!cache) {
+    cache = new Map();
+    changedFilesCaches.set(app, cache);
+  }
+  return cache;
+}
 
 /**
- * The files the task's branch has changed. A branch rebased onto a newer
- * default branch also contains everyone else's commits since `baseSha`, so
- * while `baseSha` is on the default branch the diff starts from there.
+ * The files `ref` has changed in `dir`, or `null` when that could not be read.
+ * A branch rebased onto a newer default branch also contains everyone else's
+ * commits since `baseSha`, so while `baseSha` is on the default branch the diff
+ * starts from there.
  */
 async function branchChangedFiles(
+  cache: ChangedFilesCache,
   taskId: number,
-  worktreePath: string,
+  dir: string,
+  ref: string,
   baseSha: string,
-): Promise<string[]> {
-  const head = await resolveCommitSha(worktreePath, "HEAD");
-  if (head === null) return [];
-  const key = `${worktreePath}\0${baseSha}\0${head}`;
-  const cached = changedFilesCache.get(taskId);
+): Promise<string[] | null> {
+  const head = await resolveCommitSha(dir, ref);
+  if (head === null) return null;
+  const key = `${dir}\0${baseSha}\0${head}`;
+  const cached = cache.get(taskId);
   if (cached?.key === key) return cached.files;
 
-  const defaultRef = getDefaultBaseRef(worktreePath);
+  const defaultRef = getDefaultBaseRef(dir);
   const from =
-    defaultRef !== null && (await isAncestorOf(worktreePath, baseSha, defaultRef))
-      ? defaultRef
-      : baseSha;
-  const files = await listBranchChangedFiles(worktreePath, from);
+    defaultRef !== null && (await isAncestorOf(dir, baseSha, defaultRef)) ? defaultRef : baseSha;
+  const files = await listBranchChangedFiles(dir, from, head);
   // A failed diff is not cached: the next sweep asks again.
-  if (files === null) return [];
-  changedFilesCache.set(taskId, { key, files });
+  if (files === null) return null;
+  cache.set(taskId, { key, files });
   return files;
 }
 
@@ -78,53 +90,88 @@ interface Holder {
   projectId: number;
   issueNumber: number | null;
   files: Set<string>;
+  /** The branch diff could not be read, so `files` may be short. */
+  unreadable: boolean;
 }
 
-async function loadHolders(app: FastifyInstance): Promise<Holder[]> {
-  const inFlight = app.db
+function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
+  return app.db
     .select({
       id: tasks.id,
       projectId: tasks.projectId,
       issueNumber: tasks.issueNumber,
       body: tasks.body,
+      status: tasks.status,
       sessionId: tasks.sessionId,
       worktreePath: tasks.worktreePath,
+      branchName: tasks.branchName,
       baseSha: tasks.baseSha,
+      resumeQueued: tasks.resumeQueued,
       hostId: projects.hostId,
+      cwd: projects.cwd,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(
-      and(inArray(tasks.status, ["claimed", "in_progress", "reviewing"]), isNull(tasks.archivedAt)),
-    )
+    .where(where)
     .orderBy(tasks.id)
     .all();
+}
 
+async function holderFor(
+  app: FastifyInstance,
+  task: ReturnType<typeof selectHolderRows>[number],
+): Promise<Holder> {
+  const files = new Set(extractNamedPaths(task.body));
+  let unreadable = false;
+  // A worktree on a remote host is not read: only its named paths count.
+  const local =
+    resolveTaskWorkerHost(app, task, { hostId: task.hostId || LOCAL_HOST_ID }) === LOCAL_HOST_ID;
+  // A fresh claim has no branch yet; only a kept one (`resumeQueued`) does.
+  const hasBranch = task.status !== "claimed" || task.resumeQueued;
+  if (local && hasBranch && task.baseSha && (task.worktreePath || task.branchName)) {
+    const cache = changedFilesCacheFor(app);
+    // A kept branch whose worktree is gone is read from the project checkout.
+    const inWorktree = !!task.worktreePath && existsSync(task.worktreePath);
+    let changed: string[] | null = null;
+    if (inWorktree) {
+      changed = await branchChangedFiles(cache, task.id, task.worktreePath!, "HEAD", task.baseSha);
+    } else if (task.branchName) {
+      const ref = `refs/heads/${task.branchName}`;
+      changed = await branchChangedFiles(cache, task.id, task.cwd, ref, task.baseSha);
+    }
+    if (changed === null) {
+      unreadable = true;
+      app.log.warn(
+        { taskId: task.id },
+        "[task-file-overlap] could not read the branch's changed files; holding tasks that name files",
+      );
+      changed = cache.get(task.id)?.files ?? [];
+    }
+    for (const file of changed) files.add(file);
+  }
+  return {
+    taskId: task.id,
+    projectId: task.projectId,
+    issueNumber: task.issueNumber,
+    files,
+    unreadable,
+  };
+}
+
+async function loadHolders(app: FastifyInstance): Promise<Holder[]> {
+  const inFlight = selectHolderRows(
+    app,
+    and(inArray(tasks.status, ["claimed", "in_progress", "reviewing"]), isNull(tasks.archivedAt)),
+  );
+
+  const cache = changedFilesCacheFor(app);
   const ids = new Set(inFlight.map((t) => t.id));
-  for (const id of changedFilesCache.keys()) {
-    if (!ids.has(id)) changedFilesCache.delete(id);
+  for (const id of cache.keys()) {
+    if (!ids.has(id)) cache.delete(id);
   }
 
   const holders: Holder[] = [];
-  for (const task of inFlight) {
-    const files = new Set(extractNamedPaths(task.body));
-    // A worktree on a remote host is not read: only its named paths count.
-    const local =
-      resolveTaskWorkerHost(app, task, { hostId: task.hostId || LOCAL_HOST_ID }) === LOCAL_HOST_ID;
-    if (local && task.worktreePath && task.baseSha) {
-      for (const file of await branchChangedFiles(task.id, task.worktreePath, task.baseSha)) {
-        files.add(file);
-      }
-    }
-    if (files.size > 0) {
-      holders.push({
-        taskId: task.id,
-        projectId: task.projectId,
-        issueNumber: task.issueNumber,
-        files,
-      });
-    }
-  }
+  for (const task of inFlight) holders.push(await holderFor(app, task));
   return holders;
 }
 
@@ -134,7 +181,11 @@ export function fileOverlapHoldReason(
 ): string {
   const issue = holder.issueNumber === null ? "" : ` (issue #${holder.issueNumber})`;
   const more = files.length > 1 ? ` (+${files.length - 1} more)` : "";
-  return `${FILE_OVERLAP_HOLD_PREFIX}task #${holder.taskId}${issue} is changing ${files[0]}${more}`;
+  const what =
+    files.length === 0
+      ? "has branch changes that could not be read"
+      : `is changing ${files[0]}${more}`;
+  return `${FILE_OVERLAP_HOLD_PREFIX}task #${holder.taskId}${issue} ${what}`;
 }
 
 export interface FileOverlapCandidate {
@@ -145,19 +196,48 @@ export interface FileOverlapCandidate {
 }
 
 /**
- * Writes (or with `null` clears) a ready task's hold reason. A rate-limit
- * park's marker is never overwritten, and only a hold reason is cleared.
+ * A rate-limit park waiting to be resumed: its marker is on the row, or a file
+ * hold has replaced it (`resumeQueued` then tells it from a fresh task whose
+ * old reset lingers).
+ */
+export function isParkResume(row: {
+  failureReason: string | null;
+  rateLimitUntil: Date | null;
+  resumeQueued: boolean;
+}): boolean {
+  if (row.rateLimitUntil === null) return false;
+  if (row.failureReason === RATE_LIMIT_PARK_REASON) return true;
+  return row.resumeQueued && !!row.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX);
+}
+
+/**
+ * Writes (or with `null` clears) a ready task's hold reason. A park's marker
+ * stays until its reset has passed and comes back when the hold ends; only a
+ * hold reason is cleared.
  */
 function recordHold(app: FastifyInstance, task: FileOverlapCandidate, reason: string | null): void {
   const current = app.db
-    .select({ status: tasks.status, failureReason: tasks.failureReason })
+    .select({
+      status: tasks.status,
+      failureReason: tasks.failureReason,
+      rateLimitUntil: tasks.rateLimitUntil,
+      resumeQueued: tasks.resumeQueued,
+    })
     .from(tasks)
     .where(eq(tasks.id, task.id))
     .get();
-  if (current?.status !== "ready" || current.failureReason === reason) return;
-  if (current.failureReason === RATE_LIMIT_PARK_REASON) return;
+  if (current?.status !== "ready") return;
+  if (
+    current.failureReason === RATE_LIMIT_PARK_REASON &&
+    current.rateLimitUntil !== null &&
+    current.rateLimitUntil.getTime() > Date.now()
+  ) {
+    return;
+  }
   if (reason === null && !current.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)) return;
-  app.db.update(tasks).set({ failureReason: reason }).where(eq(tasks.id, task.id)).run();
+  const next = reason ?? (isParkResume(current) ? RATE_LIMIT_PARK_REASON : null);
+  if (current.failureReason === next) return;
+  app.db.update(tasks).set({ failureReason: next }).where(eq(tasks.id, task.id)).run();
   broadcastTaskEvent({
     taskId: task.id,
     projectId: task.projectId,
@@ -175,14 +255,12 @@ export async function createFileOverlapGate(
   candidates: FileOverlapCandidate[],
 ): Promise<{
   check(task: FileOverlapCandidate): boolean;
-  claimed(task: FileOverlapCandidate): void;
+  claimed(task: FileOverlapCandidate): Promise<void>;
 }> {
   const enabled = getStoredSettings(app.db).taskMaster.avoidFileOverlap;
   // No git calls at all while no candidate names a file.
-  const holders =
-    enabled && candidates.some((c) => extractNamedPaths(c.body).length > 0)
-      ? await loadHolders(app)
-      : [];
+  const active = enabled && candidates.some((c) => extractNamedPaths(c.body).length > 0);
+  const holders = active ? await loadHolders(app) : [];
 
   return {
     /** True when the task must wait; records why on its row. */
@@ -192,7 +270,7 @@ export async function createFileOverlapGate(
       for (const holder of holders) {
         if (holder.projectId !== task.projectId) continue;
         const shared = named.filter((path) => holder.files.has(path));
-        if (shared.length > 0) {
+        if (shared.length > 0 || (holder.unreadable && named.length > 0)) {
           reason = fileOverlapHoldReason(holder, shared);
           break;
         }
@@ -200,15 +278,11 @@ export async function createFileOverlapGate(
       recordHold(app, task, reason);
       return reason !== null;
     },
-    /** A task this pass just claimed holds its named files from now on. */
-    claimed(task) {
-      if (!enabled) return;
-      holders.push({
-        taskId: task.id,
-        projectId: task.projectId,
-        issueNumber: task.issueNumber,
-        files: new Set(extractNamedPaths(task.body)),
-      });
+    /** A task this pass just claimed holds its files from now on. */
+    async claimed(task) {
+      if (!active) return;
+      const [row] = selectHolderRows(app, eq(tasks.id, task.id));
+      if (row) holders.push(await holderFor(app, row));
     },
   };
 }

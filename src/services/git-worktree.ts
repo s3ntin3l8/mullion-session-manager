@@ -783,13 +783,14 @@ export async function removeWorktreeIfClean(
 }
 
 /**
- * Repo-relative paths that HEAD changed since its merge base with `base`
+ * Repo-relative paths that `head` changed since its merge base with `base`
  * (committed work only), a rename listed as both paths. `null` when the diff
  * could not be read.
  */
 export async function listBranchChangedFiles(
   worktreePath: string,
   base: string,
+  head = "HEAD",
 ): Promise<string[] | null> {
   if (!isSafeAbsolutePath(worktreePath)) return null;
   const result = await runGit(worktreePath, [
@@ -797,7 +798,7 @@ export async function listBranchChangedFiles(
     "--name-only",
     "-z",
     "--no-renames",
-    `${base}...HEAD`,
+    `${base}...${head}`,
   ]);
   return result.code === 0 ? result.stdout.split("\0").filter(Boolean) : null;
 }
