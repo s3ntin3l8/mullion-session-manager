@@ -68,7 +68,11 @@ function directiveProblem(
       if (role === "opencode") {
         return validateModel(value) ? null : "opencode needs a provider/model value";
       }
-      return validateCliModel(value) || validateModel(value) ? null : "not a valid model name";
+      // A known CLI's resolver accepts only the CLI shape; the opencode shape
+      // counts only when the issue doesn't say which agent runs it.
+      return validateCliModel(value) || (role === null && validateModel(value))
+        ? null
+        : "not a valid model name";
     case "smallmodel":
       if (role === "opencode") {
         return validateModel(value) ? null : "opencode needs a provider/model value";
@@ -79,7 +83,9 @@ function directiveProblem(
         ? null
         : `expected one of ${PLACEMENT_PLATFORMS.join(", ")}`;
     case "capability": {
-      const unknown = parsePlacementRequirement(`Capability: ${value}`)?.unknownCapabilities;
+      const requirement = parsePlacementRequirement(`Capability: ${value}`);
+      if (requirement === null) return "the line names no capability";
+      const unknown = requirement.unknownCapabilities;
       return unknown === undefined ? null : `unknown capability ${unknown.join(", ")}`;
     }
     case "priority": {

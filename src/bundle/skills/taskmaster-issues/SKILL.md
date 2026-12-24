@@ -115,9 +115,10 @@ not expect one to start by itself.
 ## Lint it before you file it
 
 Before `gh issue create`, run
-`mullion issue lint --title "…" --body-file body.md --label mullion-task` (or the
+`mullion issue lint --title "…" --body-file body.md --label <task-label>` (or the
 `lint_issue` MCP tool with the same title, body and labels) and fix every
-`error` it reports. It reads `visual/scenes.json` from your checkout, so a scene
+`error` it reports. `<task-label>` is the configured label (see "The label"
+above; `mullion-task` is only the default). It reads `visual/scenes.json` from your checkout, so a scene
 the issue itself adds is reported as unknown: that one you can ignore.
 
 ## Writing a body a worker can implement

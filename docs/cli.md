@@ -76,6 +76,7 @@ mullion task close <id> [--reason <text>]
 mullion task archive <id>
 mullion task unarchive <id>
 mullion task push
+mullion issue lint --title <t> --body-file <path> [--label <l>]...
 mullion dock start|stop|list
 mullion file read <path> | write <path> [--create] [--expected-mtime <ms>] | ls [<path>]
 mullion device list|create|pair|pair-qr|discovered|pair-and-connect|connect|start|

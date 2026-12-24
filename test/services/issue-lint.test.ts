@@ -52,6 +52,7 @@ describe("lintIssue (issue #4169)", () => {
     "Host: my mac",
     "Capability: xcode,ios",
     "Capability: xcode, android-emulator",
+    "Capability: ,",
     "Priority: urgent",
     "Manual: yes",
   ])("flags the directive %j", (line) => {
@@ -63,6 +64,15 @@ describe("lintIssue (issue #4169)", () => {
     const body = (agent: string) => `Manual: true\nAgent: ${agent}\nModel: sonnet`;
     expect(rules({ body: body("opencode") })).toEqual(["error:directive"]);
     expect(rules({ body: body("claude") })).toEqual([]);
+  });
+
+  it("accepts the opencode shape only where no known CLI is named", () => {
+    const body = (lines: string) => ({ body: `Manual: true\n${lines}` });
+    expect(rules(body("Agent: claude\nModel: opus/v2!"))).toEqual(["error:directive"]);
+    expect(rules(body("ReviewAgent: codex\nReviewer-Model: opus/v2!"))).toEqual([
+      "error:directive",
+    ]);
+    expect(rules(body("Model: opus/v2!"))).toEqual([]);
   });
 
   it("accepts valid directives, and ignores fenced or prefixed ones", () => {
