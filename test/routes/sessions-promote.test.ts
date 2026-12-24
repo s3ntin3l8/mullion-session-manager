@@ -99,7 +99,9 @@ describe("sessions route: promoting a session into a worktree", () => {
     }
 
     it("creates a worktree, spawns a new session there, and kills the source", async () => {
-      const { app, cwd, projectId, sourceId } = await setupWithSource();
+      const { app, cwd, projectId } = await appWithGitProject();
+      const source = { projectId, command: "bash", name: "launch label" };
+      const sourceId = await createSessionId(app, source);
 
       const res = await promote(app, sourceId, {
         baseRef: "main",
@@ -110,6 +112,7 @@ describe("sessions route: promoting a session into a worktree", () => {
       expect(res.statusCode).toBe(201);
       const newSession = res.json();
       expect(newSession.id).not.toBe(sourceId);
+      expect(newSession).toMatchObject({ name: "launch label", nameLocked: false });
       expect(newSession.command).toBe("bash");
       expect(newSession.cwd).toBe(path.join(cwd, ".mullion-worktrees", "feature-promoted"));
       expect(fs.existsSync(newSession.cwd)).toBe(true);
@@ -139,12 +142,14 @@ describe("sessions route: promoting a session into a worktree", () => {
       expect(later.json().message).toBe("Session is not active");
     });
 
-    it("inherits skipPermissions from the source session", async () => {
+    it("inherits skipPermissions and a rename lock from the source session", async () => {
       const { app, projectId } = await appWithGitProject();
       const sourceId = await createSessionId(app, {
         projectId,
         command: "bash",
         skipPermissions: true,
+        name: "release fix",
+        nameLocked: true,
       });
 
       const res = await promote(app, sourceId, {
@@ -156,6 +161,8 @@ describe("sessions route: promoting a session into a worktree", () => {
       expect(res.json()).toMatchObject({
         command: "bash",
         skipPermissions: true,
+        name: "release fix",
+        nameLocked: true,
       });
       expect(res.json().id).not.toBe(sourceId);
     });

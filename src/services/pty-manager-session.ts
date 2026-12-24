@@ -784,6 +784,10 @@ export class SessionRuntime {
   // no memory of the previous read.
   lastTitleActivity: "working" | "idle" | null = null;
   lastTitle: string | null = null;
+  // True while `lastTitle` comes from the state file and no live title has
+  // arrived since. toInfo() must not read status from such a title: one saved
+  // mid-turn still carries its "working" words.
+  lastTitleRestored = false;
   // A1: debounced title_change EVENT emission bookkeeping (ring buffer/DB
   // persistence/WS broadcast) — deliberately separate from lastTitle/
   // lastTitleActivity above, which stay driven by the RAW, un-coalesced
@@ -1134,6 +1138,12 @@ export class SessionRuntime {
       setLastGenuineUserInputAt: (at) => {
         this.lastGenuineUserInputAt = at;
       },
+      setRestoredTitle: (title) => {
+        // spawn()'s re-apply of an unchanged title must not demote a live one.
+        if (title === this.lastTitle) return;
+        this.lastTitle = title;
+        this.lastTitleRestored = true;
+      },
     };
   }
 
@@ -1214,6 +1224,7 @@ export class SessionRuntime {
       lastAssistantMessage: this.lastAssistantMessage,
       currentTodo: this.currentTodo,
       backgroundTasks: this.attention.backgroundTasks,
+      lastTitle: this.lastTitle,
       termModes: this.modes.snapshot(),
       // Issue #2271 — see StoredStateFields.ptySize.
       ptySize: { cols: this.cols, rows: this.rows },
@@ -1570,6 +1581,7 @@ export class SessionRuntime {
       writeToPty: (data, now) => this.writeToPty(data, now),
       emitEvent: (kind, payload) => this.emitEvent(kind, payload),
       scheduleTitleChangeEvent: (title) => this.scheduleTitleChangeEvent(title),
+      markStateDirty: () => this.stateFile.schedule(),
       flushTitleChangeEvent: () => this.flushTitleChangeEvent(),
     };
   }

@@ -1236,6 +1236,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         projectId: row.projectId,
         command: row.command,
         name: row.name ?? undefined,
+        nameLocked: row.nameLocked,
         cwd: worktreePath,
         // Issue #1964 — the replacement owns the worktree this handler just
         // cut for it, so it is reclaimed when the session ends.

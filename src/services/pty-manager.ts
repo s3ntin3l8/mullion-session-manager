@@ -762,7 +762,9 @@ export class Session extends SessionRuntime {
   }
 
   toInfo(idleThresholdMs: number = IDLE_THRESHOLD_MS): SessionInfo {
-    const titleSignal = classifyActivityFromTitle(this.lastTitle, this.command);
+    const titleSignal = this.lastTitleRestored
+      ? null
+      : classifyActivityFromTitle(this.lastTitle, this.command);
     let activity: "working" | "idle";
     if (titleSignal !== null) {
       activity = titleSignal;

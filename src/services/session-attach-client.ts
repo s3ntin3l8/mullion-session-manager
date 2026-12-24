@@ -72,6 +72,7 @@ export interface AttachWiringSession {
   lastActivityAt: number | null;
   activityStreakStart: number | null;
   lastTitle: string | null;
+  lastTitleRestored: boolean;
   lastTitleActivity: "working" | "idle" | null;
   toolInFlight: ToolInFlight | null;
   emitHookEvent(
@@ -102,6 +103,8 @@ export interface AttachWiringPorts {
   emitEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void;
   scheduleTitleChangeEvent(title: string): void;
   flushTitleChangeEvent(): void;
+  /** Schedules a debounced state-file write. */
+  markStateDirty(): void;
 }
 
 /** Routes an attach client's output and exit into its session. */
@@ -234,13 +237,16 @@ export function wireAttachClient(
     // on its very first idle title).
     let titleWentIdle = false;
     if (signals.titleChange !== null) {
-      if (signals.titleChange !== session.lastTitle) {
+      const changed = signals.titleChange !== session.lastTitle;
+      // The first live title after a restore is classified even when it
+      // equals the restored one, which was never classified.
+      if (changed || session.lastTitleRestored) {
         // A1: only the EVENT (ring buffer/DB/WS) is debounced here — the
         // idle/working classification just below always runs off this
         // raw, un-coalesced signal, on every tick, so the #98 attention
         // transition can never be delayed or missed by the coalescing.
         // See scheduleTitleChangeEvent()'s doc comment for the full split.
-        ports.scheduleTitleChangeEvent(signals.titleChange);
+        if (changed) ports.scheduleTitleChangeEvent(signals.titleChange);
         const newTitleActivity = classifyActivityFromTitle(signals.titleChange, session.command);
         if (session.lastTitleActivity === "working" && newTitleActivity === "idle") {
           titleWentIdle = true;
@@ -248,6 +254,8 @@ export function wireAttachClient(
         if (newTitleActivity !== null) session.lastTitleActivity = newTitleActivity;
       }
       session.lastTitle = signals.titleChange;
+      session.lastTitleRestored = false;
+      if (changed) ports.markStateDirty();
     }
 
     // Attention state machine (issue #171/#98) — feed this chunk's
@@ -316,7 +324,11 @@ export function wireAttachClient(
     // Failed screen, which must not re-arm the grace window.
     const quota = ports.redrawNudge.suppressingOutput
       ? null
-      : ports.mcodeRateLimit?.report(data, session.lastTitle);
+      : ports.mcodeRateLimit?.report(
+          data,
+          // A restored title is not a status (see Session.lastTitleRestored).
+          session.lastTitleRestored ? null : session.lastTitle,
+        );
     if (quota) session.emitHookEvent(quota, now, { provesHookPipeline: false });
 
     if (data !== "") {
