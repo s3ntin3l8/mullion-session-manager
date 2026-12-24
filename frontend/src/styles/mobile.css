@@ -1183,3 +1183,37 @@
 :root:not([data-keyboard="up"]) .app.mode-bar .kanban-board-overlay .mobile-session-sheet {
   padding-bottom: 0;
 }
+
+/* The board's multi-select on the phone. The page scrolls as a whole, so the
+   action bar sticks to its bottom edge, one row scrolled sideways. */
+.tasks-panel-toolbar--phone .task-select-btn--idle {
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.tasks-panel-toolbar--phone .task-select-btn--idle > svg {
+  display: block;
+}
+.tasks-panel-toolbar--phone .task-select-btn--idle > .task-select-label {
+  display: none;
+}
+/* Room for it on the one row: the slots button keeps its numbers, not its meter. */
+.tasks-panel-toolbar--phone:has(.task-select-btn) .task-slots-phone-btn .task-slots-bar {
+  display: none;
+}
+@media (max-width: 767.98px) {
+  .kanban-unified-tasks > .task-action-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    max-height: 60vh;
+  }
+  .kanban-unified-tasks .task-action-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .kanban-unified-tasks .task-action-row > * {
+    flex: none;
+  }
+}

@@ -4,7 +4,7 @@ import { setGlobalRateLimitMax } from "../../api/client.js";
 import { connectTasksStream } from "../../tasksClient.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
-import { askAboutPrerequisites } from "../../claimPrerequisites.js";
+import { askAboutPrerequisites, askPrompt } from "../../claimPrerequisites.js";
 import type { DashboardState, TasksSlice } from "../types.js";
 
 // Dedups overlapping refreshTasks() calls (same shape as
@@ -172,6 +172,9 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
     },
 
     claimPrompt: null,
+
+    askBatchPrerequisites: (count, list, loadError) =>
+      askPrompt({ get, set }, { task: null, batch: count, list, loadError }),
 
     claimTask: async (id, opts) => {
       // #4218 — a blocked task asks about its prerequisites first. Every claim

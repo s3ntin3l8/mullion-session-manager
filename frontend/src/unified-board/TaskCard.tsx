@@ -75,6 +75,10 @@ export function TaskCard({
   queuePosition,
   unblocksCount,
   refusesDrop = false,
+  selecting = false,
+  checked = false,
+  onSelect,
+  onStartSelecting,
 }: {
   task: Task;
   project:
@@ -113,6 +117,12 @@ export function TaskCard({
   unblocksCount?: number;
   // A running card is not a queue position: it takes no drop.
   refusesDrop?: boolean;
+  // The board's multi-select: while on, a click anywhere on the card toggles it.
+  selecting?: boolean;
+  checked?: boolean;
+  onSelect?: (shift: boolean) => void;
+  // Ctrl/⌘-click on a card starts the mode with it.
+  onStartSelecting?: () => void;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // #3194 — a "Start fresh" that the server refused (409: the task is not
@@ -203,6 +213,26 @@ export function TaskCard({
       return true;
     });
   const openEpicLink = linkClick(() => openEpicInSidebar(useDashboardStore.getState().tasks, task));
+
+  // Capture, so no link or button inside the card acts while selecting.
+  const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    if (selecting) {
+      if (target.closest(".task-card-check")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onSelect?.(e.shiftKey);
+    } else if (
+      onStartSelecting &&
+      (e.ctrlKey || e.metaKey) &&
+      // A link keeps its own Ctrl/⌘-click (a new tab).
+      !target.closest("a, button:not(.task-card-open)")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      onStartSelecting();
+    }
+  };
 
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!acceptsDrop || !e.dataTransfer.types.includes(TASK_DRAG_MIME)) return;
@@ -324,19 +354,20 @@ export function TaskCard({
 
   return (
     <div
-      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropTarget ? " kanban-card-drop-target" : ""}${selected ? " task-card-selected" : ""}`}
+      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropTarget ? " kanban-card-drop-target" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}`}
       style={epicColour ? ({ "--task-epic-colour": epicColour } as CSSProperties) : undefined}
       aria-current={selected ? "true" : undefined}
       // Lets the board find a card again after its layout changes (the
       // stacked switch keeps the selected card in view and moves it, #3011).
       data-task-id={task.id}
-      draggable={!isProposal && task.status !== "in_progress"}
+      draggable={!selecting && !isProposal && task.status !== "in_progress"}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
       onDragLeave={() => setDropTarget(false)}
       onDrop={onDrop}
       onDragEnd={handleDragEnd}
       onClick={handleClick}
+      onClickCapture={onClickCapture}
     >
       {/* The card root is a plain container (a role="button" root would nest
           the issue/PR/epic links and the session buttons inside a button,
@@ -348,11 +379,23 @@ export function TaskCard({
           same suppressClickRef guard as a pointer click. aria-label rather
           than text content: nothing visible to mismatch, and queries by the
           card's text keep finding the title once. */}
-      <button
-        type="button"
-        className="visually-hidden task-card-open"
-        aria-label={`Open task: ${task.title}`}
-      />
+      {selecting ? (
+        <label className="task-card-check" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={checked}
+            aria-label={`Select task: ${task.title}`}
+            // A click (also the space bar's) is the change event: it carries shift.
+            onChange={(e) => onSelect?.((e.nativeEvent as globalThis.MouseEvent).shiftKey)}
+          />
+        </label>
+      ) : (
+        <button
+          type="button"
+          className="visually-hidden task-card-open"
+          aria-label={`Open task: ${task.title}`}
+        />
+      )}
       {/* D1 — the title is 2-line-clamped (styles.css), so a truncated one
           was previously unreadable even on hover: nothing carried the full
           text. */}

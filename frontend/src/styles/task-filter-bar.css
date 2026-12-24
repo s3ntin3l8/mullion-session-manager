@@ -454,3 +454,28 @@ button.task-slots-host-name:hover,
 .task-slots-sheet .task-slots-task {
   min-height: 44px;
 }
+
+/* The board's Select button. Where the row would wrap for the word, it is an
+   icon, and the search box gives up the last few pixels. */
+.task-select-btn > svg {
+  display: none;
+}
+@container task-filter-bar (max-width: 1429.98px) {
+  .task-filter-row .task-select-btn--idle {
+    padding: 4px 7px;
+  }
+  .task-filter-row .task-select-btn--idle > svg {
+    display: block;
+  }
+  .task-filter-row .task-select-btn--idle > .task-select-label {
+    display: none;
+  }
+  .task-filter-row .task-filter-controls {
+    gap: 6px;
+  }
+  .task-filter-row .task-filter-controls .task-filter-search {
+    flex: 1 1 170px;
+    min-width: 170px;
+    max-width: 210px;
+  }
+}

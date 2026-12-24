@@ -19,17 +19,24 @@ export function ClaimPrerequisitesDialog() {
 }
 
 function PromptDialog({ prompt }: { prompt: ClaimPrompt }) {
-  const { task, list, loadError, decide } = prompt;
+  const { task, batch, list, loadError, decide } = prompt;
   const entries = list?.prerequisites ?? [];
   const [ticked, setTicked] = useState(() => initialTicks(entries));
-  const name = task.issueNumber !== null ? `#${task.issueNumber}` : `task ${task.id}`;
+  const name =
+    task === null
+      ? "the selected tasks"
+      : task.issueNumber !== null
+        ? `#${task.issueNumber}`
+        : `task ${task.id}`;
+  const subject = task === null ? "The selected tasks are" : `${name} is`;
+  const waits = task === null ? "The tasks that need them will" : `${name} will`;
   const chosen = entries.filter((p) => ticked.has(p.key)).map((p) => p.taskId as number);
   const willWait = entries.some(
     (p) => p.state === "unavailable" || (isTickable(p) && !ticked.has(p.key)),
   );
   const title = !list
-    ? `${name} is waiting for other tasks`
-    : `${name} is waiting for ${entries.length} other ${entries.length === 1 ? "task" : "tasks"}`;
+    ? `${subject} waiting for other tasks`
+    : `${subject} waiting for ${entries.length} other ${entries.length === 1 ? "task" : "tasks"}`;
 
   return (
     <Modal
@@ -44,11 +51,11 @@ function PromptDialog({ prompt }: { prompt: ClaimPrompt }) {
             className={chosen.length > 0 ? "create-modal-cancel" : "create-modal-submit"}
             onClick={() => decide([])}
           >
-            Only {name}
+            {task === null ? `Only the ${batch} selected` : `Only ${name}`}
           </button>
           {chosen.length > 0 && (
             <button className="create-modal-submit" onClick={() => decide(chosen)}>
-              Queue all {chosen.length + 1}
+              Queue all {chosen.length + Math.max(batch, 1)}
             </button>
           )}
         </>
@@ -79,7 +86,11 @@ function PromptDialog({ prompt }: { prompt: ClaimPrompt }) {
           The blockers of {name} could not all be checked on GitHub.
         </p>
       )}
-      {willWait && <p className="create-modal-field-hint">{name} will wait until it is closed.</p>}
+      {willWait && (
+        <p className="create-modal-field-hint">
+          {waits} wait until {task === null ? "they are" : "it is"} closed.
+        </p>
+      )}
     </Modal>
   );
 }

@@ -1,6 +1,6 @@
 // #4218 — what a task still waits for: its open blockers, their blockers, and so
 // on, matched to Mullion's own tasks, prerequisites first.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import type {
@@ -24,6 +24,9 @@ import { getStoredSettings } from "./settings.js";
 
 export const MAX_PREREQUISITES = 50;
 const MAX_REFRESHES = 10;
+// A batch gets each task's own limits, up to these totals.
+const MAX_BATCH_PREREQUISITES = 500;
+const MAX_BATCH_REFRESHES = 100;
 
 type TaskRecord = typeof tasks.$inferSelect;
 type ProjectRecord = typeof projects.$inferSelect;
@@ -85,8 +88,33 @@ export async function listTaskPrerequisites(
   taskId: number,
 ): Promise<TaskPrerequisiteList | null> {
   const [root] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
-  if (!root) return null;
+  return root ? walkPrerequisites(app, [root]) : null;
+}
 
+/**
+ * The merged list for several tasks (a batch claim): each prerequisite once, in
+ * run order, without the tasks asked about. Unknown ids are ignored.
+ */
+export async function listPrerequisitesOfTasks(
+  app: FastifyInstance,
+  taskIds: readonly number[],
+): Promise<TaskPrerequisiteList> {
+  const rows = app.db
+    .select()
+    .from(tasks)
+    .where(inArray(tasks.id, [...taskIds]))
+    .all();
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return walkPrerequisites(
+    app,
+    taskIds.flatMap((id) => byId.get(id) ?? []),
+  );
+}
+
+async function walkPrerequisites(
+  app: FastifyInstance,
+  roots: readonly TaskRecord[],
+): Promise<TaskPrerequisiteList> {
   const projectRows = new Map(
     app.db
       .select()
@@ -104,6 +132,8 @@ export async function listTaskPrerequisites(
     return ref;
   };
 
+  const maxListed = Math.min(MAX_PREREQUISITES * roots.length, MAX_BATCH_PREREQUISITES);
+  const maxRefreshes = Math.min(MAX_REFRESHES * roots.length, MAX_BATCH_REFRESHES);
   let refreshes = 0;
   /** The task's open blockers, read from GitHub first if never observed. */
   async function blockersOf(
@@ -111,7 +141,7 @@ export async function listTaskPrerequisites(
   ): Promise<{ blockers: StoredBlocker[]; unknown: boolean }> {
     let row = task;
     const project = projectRows.get(row.projectId);
-    if (dependencyGate(row) === "unresolved" && refreshes < MAX_REFRESHES && project) {
+    if (dependencyGate(row) === "unresolved" && refreshes < maxRefreshes && project) {
       const ref = await repoRefOf(project);
       const token = ref ? await resolveGitHubToken(app, ref).catch(() => null) : null;
       if (ref && token && row.issueNumber !== null) {
@@ -163,6 +193,10 @@ export async function listTaskPrerequisites(
     return matches.sort((a, b) => rank(a) - rank(b) || a.id - b.id)[0];
   }
 
+  const rootIds = new Set(roots.map((r) => r.id));
+  const walked = new Set<number>();
+  // Requested tasks met on the way: walked through, never listed.
+  const requested = new Set<string>();
   const seen = new Set<string>();
   const entries: TaskPrerequisite[] = [];
   let truncated = false;
@@ -173,9 +207,15 @@ export async function listTaskPrerequisites(
       const key = blockerKey(blocker);
       if (seen.has(key)) continue;
       const task = await findTask(blocker, projectId);
-      // A cycle back to the task itself: it is not its own prerequisite.
-      if (task?.id === root.id) continue;
-      if (seen.size >= MAX_PREREQUISITES) {
+      // A task that was asked about is no prerequisite of the request. What it
+      // waits for still is, and comes before what waits for it. One already
+      // being walked is a cycle back to it.
+      if (task && rootIds.has(task.id)) {
+        requested.add(key);
+        if (!walked.has(task.id)) await walkRoot(task);
+        continue;
+      }
+      if (seen.size >= maxListed) {
         truncated = true;
         return;
       }
@@ -209,15 +249,26 @@ export async function listTaskPrerequisites(
     }
   }
 
-  const first = await blockersOf(root);
-  await walk(first.blockers, root.projectId);
+  let blockersUnknown = false;
+  async function walkRoot(root: TaskRecord): Promise<void> {
+    walked.add(root.id);
+    const own = await blockersOf(root);
+    blockersUnknown ||= own.unknown;
+    await walk(own.blockers, root.projectId);
+  }
+
+  for (const root of roots) {
+    if (!walked.has(root.id)) await walkRoot(root);
+  }
+  // A batch keeps the edges to the requested tasks: they order the claims.
   const listed = new Set(entries.map((e) => e.key));
+  if (roots.length > 1) for (const key of requested) listed.add(key);
   return {
     prerequisites: entries.map((e) => ({
       ...e,
       waitsFor: e.waitsFor.filter((w) => listed.has(w.key)),
     })),
     truncated,
-    blockersUnknown: first.unknown,
+    blockersUnknown,
   };
 }

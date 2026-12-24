@@ -49,6 +49,9 @@ import { usePhoneLaneSwipe } from "./unified-board/usePhoneLaneSwipe.js";
 import { needsYouReason } from "./github/taskMasterSummary.js";
 import { openEpicInSidebar } from "./lib/sidebarLinks.js";
 import { StackedBoard } from "./unified-board/StackedBoard.js";
+import { TaskActionBar } from "./unified-board/TaskActionBar.js";
+import { selectableIds } from "./unified-board/taskSelection.js";
+import { useTaskSelection } from "./unified-board/useTaskSelection.js";
 import { boardStacks, stackSections } from "./unified-board/stackLayout.js";
 import type { StackSection } from "./unified-board/stackLayout.js";
 import {
@@ -256,6 +259,8 @@ export function UnifiedBoard({
   const stacked = !phone && boardStacks(boardWidth);
   const facetsShown =
     !phone && !stacked && facetsOpen(filterApi.facets, viewportWidth, projects.length);
+  const shownIds = useMemo(() => selectableIds(visibleTasks, hideDone), [visibleTasks, hideDone]);
+  const selection = useTaskSelection(shownIds);
   // The statuses with their counts under the current filters: the stacked
   // sections, and what the left rail lists in Tasks mode (#3026), so the two
   // cannot drift. Published to the store for the rail.
@@ -645,6 +650,12 @@ export function UnifiedBoard({
             }
             onCreated={() => useDashboardStore.getState().setNewTaskFormOpen(false)}
             clearDoneTasks={(opts) => useDashboardStore.getState().clearDoneTasks(opts)}
+            selection={{
+              selecting: selection.selecting,
+              locked: selection.locked,
+              toggle: () => (selection.selecting ? selection.stop() : selection.start()),
+              selectAll: () => selection.setMany([...shownIds], true),
+            }}
             displayExtra={
               <DisplayLayoutControls
                 groupBy={filterApi.groupBy}
@@ -700,6 +711,7 @@ export function UnifiedBoard({
             {stacked ? (
               <div className="task-board-lanes task-board-lanes--stacked">
                 <StackedBoard
+                  selection={selection}
                   sections={stackedSections}
                   selectedTaskId={selectedTaskId}
                   selectedStatus={selectedStatus}
@@ -715,6 +727,7 @@ export function UnifiedBoard({
                   }
                   renderBody={(section) => (
                     <TaskColumn
+                      selection={selection}
                       title={section.title}
                       headless
                       projectsById={projectsById}
@@ -786,6 +799,7 @@ export function UnifiedBoard({
                               "refuse";
                           return (
                             <TaskColumn
+                              selection={selection}
                               key={column.id}
                               status={column.id}
                               title={column.title}
@@ -833,6 +847,7 @@ export function UnifiedBoard({
               </div>
             )}
           </div>
+          <TaskActionBar selection={selection} tasks={tasks} shown={shownIds} />
         </div>
       </div>
       <AdhocLane

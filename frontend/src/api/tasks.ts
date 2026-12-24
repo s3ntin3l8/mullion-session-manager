@@ -1,7 +1,14 @@
 // Task Master CRUD + lifecycle transitions. Split out of the former flat
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
-import type { Task, ClearDoneResult, TaskPlacementPreview, TaskPrerequisiteList } from "./types.js";
+import type {
+  Task,
+  ClearDoneResult,
+  TaskMoveResult,
+  TaskMoveTarget,
+  TaskPlacementPreview,
+  TaskPrerequisiteList,
+} from "./types.js";
 import type {
   BlockingAlertDismissReason,
   BlockingAlertsResponse,
@@ -128,6 +135,17 @@ export const tasksApi = {
   // #4218 — what a blocked task still waits for, prerequisites first.
   getTaskPrerequisites: (id: number) =>
     request<TaskPrerequisiteList>(`/api/tasks/${id}/prerequisites`),
+
+  // The same list for several tasks at once (at most 100), each entry once.
+  getTasksPrerequisites: (ids: number[]) =>
+    request<TaskPrerequisiteList>(`/api/tasks/prerequisites?taskIds=${ids.join(",")}`),
+
+  // To the top or bottom of each task's own queue (at most 500).
+  moveTasks: (taskIds: number[], to: TaskMoveTarget) =>
+    request<TaskMoveResult>("/api/tasks/move", {
+      method: "POST",
+      body: JSON.stringify({ taskIds, to }),
+    }),
 
   // claimed -> ready. 409 once the task has started.
   unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),

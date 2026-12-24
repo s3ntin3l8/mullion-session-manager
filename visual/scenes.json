@@ -314,6 +314,42 @@
       }
     },
     {
+      "name": "tasks-selection",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Select\"]"
+        },
+        {
+          "click": ".kanban-column[data-status=\"backlog\"] .task-card-title >> nth=0"
+        },
+        {
+          "click": ".kanban-column[data-status=\"ready\"] .task-card-title >> nth=0"
+        },
+        {
+          "click": ".kanban-column[data-status=\"ready\"] .task-card-title >> nth=1"
+        },
+        {
+          "waitFor": ".task-action-bar"
+        },
+        {
+          "wait": 1000
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-slots",
       "path": "/",
       "tags": ["check", "audit"],
@@ -723,6 +759,36 @@
         },
         {
           "wait": 3000
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "tasks-selection-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-bar button:has-text(\"Tasks\")"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Select\"]"
+        },
+        {
+          "click": "role=button[name=\"Select all\"]"
+        },
+        {
+          "waitFor": ".task-action-bar"
+        },
+        {
+          "wait": 1000
         }
       ],
       "settle": 500,

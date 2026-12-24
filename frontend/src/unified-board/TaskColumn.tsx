@@ -8,6 +8,9 @@ import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
 import type { ColumnItem } from "./taskLanes.js";
 import { BlockedIcon, ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
+import { SelectColumn } from "./SelectColumn.js";
+import { shownColumnIds } from "./taskSelection.js";
+import type { TaskSelection } from "./useTaskSelection.js";
 import { Skeleton } from "../ui/Skeleton.js";
 
 // Where a claim dropped on the column itself (header, padding, a gap) lands:
@@ -58,6 +61,7 @@ export function TaskColumn({
   claimDrop = false,
   unblocks,
   sortedByUnblocks = false,
+  selection,
 }: {
   title: string;
   tasks: Task[];
@@ -99,6 +103,7 @@ export function TaskColumn({
   unblocks?: ReadonlyMap<number, number>;
   // `tasks` is in dependent-count order, which a blocked stack would break.
   sortedByUnblocks?: boolean;
+  selection?: TaskSelection;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
@@ -130,8 +135,12 @@ export function TaskColumn({
   // Not an empty column yet — we haven't been told there are no tasks.
   const pending = loading && tasks.length === 0;
 
+  const selecting = selection?.selecting ?? false;
   const header = (
     <div className="kanban-column-header">
+      {selecting && !collapsed && tasks.length > 0 && (
+        <SelectColumn title={title} tasks={tasks} selection={selection!} />
+      )}
       <span className="kanban-column-title">{title}</span>
       {/* Length is 0 until the first fetch lands, which is not an answer
           to "how many tasks". Omit the pill entirely: an empty span still
@@ -188,6 +197,10 @@ export function TaskColumn({
       queuePosition={queuePositions?.get(task.id)}
       unblocksCount={unblocks?.get(task.id)}
       refusesDrop={task.status === "in_progress" && !claimDrop}
+      selecting={selecting}
+      checked={selection?.ids.has(task.id)}
+      onSelect={(shift) => selection?.click(task.id, shift, shownColumnIds(items, openStacks))}
+      onStartSelecting={selection ? () => selection.start(task.id) : undefined}
     />
   );
 

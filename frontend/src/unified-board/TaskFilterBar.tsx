@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
 import { SearchInput } from "../ui/primitives.js";
-import { CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.js";
+import { CheckIcon, CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.js";
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
@@ -57,6 +57,7 @@ export function TaskFilterBar({
   onCreated,
   clearDoneTasks,
   displayExtra,
+  selection,
 }: {
   api: TaskFilterApi;
   projects: Array<{ id: number; name: string }>;
@@ -73,6 +74,8 @@ export function TaskFilterBar({
   }) => Promise<ClearDoneResult>;
   /** More Display entries (group by, card density: #2841). */
   displayExtra?: ReactNode;
+  /** The board's multi-select: its "Select" button, and "Select all" while on. */
+  selection?: { selecting: boolean; locked: boolean; toggle: () => void; selectAll: () => void };
 }) {
   const { filters } = api;
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
@@ -153,6 +156,32 @@ export function TaskFilterBar({
       }
     />
   );
+  const selectControls = selection && (
+    <>
+      {/* "Select" shows as an icon where the row has no room for the word
+          (task-filter-bar.css), with the same name and title. */}
+      <button
+        type="button"
+        className={`task-pop-btn task-select-btn${selection.selecting ? " active" : " task-select-btn--idle"}`}
+        aria-label={selection.selecting ? "Done" : "Select"}
+        title={selection.selecting ? "Done" : "Select tasks"}
+        disabled={selection.locked}
+        onClick={selection.toggle}
+      >
+        {!selection.selecting && <CheckIcon size={14} aria-hidden="true" />}
+        <span className="task-select-label">{selection.selecting ? "Done" : "Select"}</span>
+      </button>
+      {selection.selecting && (
+        <button
+          type="button"
+          className="task-pop-btn task-select-btn"
+          onClick={selection.selectAll}
+        >
+          Select all
+        </button>
+      )}
+    </>
+  );
   // A local-only install has no host filter to set, so its host rows are not buttons.
   const slotsControl = (
     <TaskSlotsControl
@@ -205,6 +234,7 @@ export function TaskFilterBar({
           Needs you <span className="task-view-n">{api.counts["needs-me"]}</span>
         </button>
         {slotsControl}
+        {selectControls}
         {/* No New task here (#3288): the phone's tab bar has New, which
             opens the same form. The filter button is icon-only, its count
             a badge. */}
@@ -318,6 +348,7 @@ export function TaskFilterBar({
           <FilterPopover ariaLabel="Display" label="Display">
             {displayPanel}
           </FilterPopover>
+          {selectControls}
           {slotsControl}
         </div>
         {newBtn}

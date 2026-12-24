@@ -467,6 +467,14 @@ export interface HtmlItemsSummary {
 // (services/task-wait-kind.ts) and filtered on by the Tasks board (#4224).
 export type TaskWaitKind = "blocker" | "blocker-check" | "slot" | "limit" | "other";
 
+// The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).
+export type TaskMoveTarget = "top" | "bottom";
+
+export interface TaskMoveResult {
+  moved: number[];
+  skipped: { taskId: number; reason: string }[];
+}
+
 // #4218 — a task's open prerequisites (GET /api/tasks/:id/prerequisites).
 export type TaskPrerequisiteState =
   "underway" | "automatic" | "queueable" | "backlog" | "unavailable";

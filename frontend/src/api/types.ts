@@ -11,7 +11,12 @@
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
 import type { TaskWaitKind } from "../../../src/shared/types.js";
-export type { TaskPrerequisite, TaskPrerequisiteList } from "../../../src/shared/types.js";
+export type {
+  TaskMoveResult,
+  TaskMoveTarget,
+  TaskPrerequisite,
+  TaskPrerequisiteList,
+} from "../../../src/shared/types.js";
 import type {
   GitHubCiStatus,
   SessionStatus,

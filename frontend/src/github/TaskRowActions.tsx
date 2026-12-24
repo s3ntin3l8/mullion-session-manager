@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Task } from "../api/types.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
 import { useDashboardStore } from "../store/index.js";
+import { canClaim, canRetry } from "../taskActionRules.js";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
 import {
   CheckIcon,
@@ -88,7 +89,7 @@ function TaskRowButtons({
         <IconButton
           label={`Claim task${hint}`}
           busy={running === "claim"}
-          disabled={!tmOn || waiting("claim")}
+          disabled={!canClaim(task, tmOn) || waiting("claim")}
           onClick={() => void run("claim", actions.claim)}
         >
           <PlayTriangleIcon size={14} />
@@ -100,7 +101,7 @@ function TaskRowButtons({
         <IconButton
           label={`Retry task${hint}`}
           busy={running === "retry"}
-          disabled={!tmOn || waiting("retry")}
+          disabled={!canRetry(task, tmOn) || waiting("retry")}
           onClick={() => void run("retry", actions.retry)}
         >
           <RotateIcon size={14} />
