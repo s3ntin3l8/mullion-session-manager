@@ -1,5 +1,5 @@
 // Issue #3946 — the Claude Code counterpart of codex-stop-replay.ts: a `Stop`
-// lost across an agent restart is replayed from the session's own transcript.
+// lost across an agent or server restart is replayed from the session's own transcript.
 //
 // A replay ends a task's turn, so it needs positive evidence, and anything
 // unclear means no replay (the session then behaves as before: its next turn
@@ -15,6 +15,7 @@
 import type { FastifyInstance } from "fastify";
 import type { BackgroundTask, HookMessage } from "./hook-protocol.js";
 import { openInsideRoots, type TranscriptSource } from "./session-transcript.js";
+import { taskReplaySince } from "./task-replay-since.js";
 
 interface ClaudeTurnEnd {
   at: number;
@@ -198,10 +199,20 @@ async function readClaudeTurnEnd(source: TranscriptSource): Promise<ClaudeTurnEn
   return scan.result();
 }
 
+/** `replayClaudeStopSince` for a local task session that was just adopted. */
+export async function replayDroppedClaudeStop(
+  app: FastifyInstance,
+  sessionId: string,
+): Promise<void> {
+  const since = taskReplaySince(app, sessionId);
+  if (since === null) return;
+  await replayClaudeStopSince(app, sessionId, since);
+}
+
 /**
  * Replays the transcript's clean last-turn completion when it is at or after
- * `sinceMs`. Reached through a reattach (#3175), where the primary supplies the
- * claim time. No-op for any other agent, and for a session whose state file
+ * `sinceMs`. An agent host reaches it through a reattach (#3175), where the
+ * primary supplies the claim time. No-op for any other agent, and for a session whose state file
  * holds no transcript path.
  */
 export async function replayClaudeStopSince(

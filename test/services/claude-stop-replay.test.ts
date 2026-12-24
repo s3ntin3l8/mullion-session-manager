@@ -11,6 +11,8 @@ import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
 import { replayClaudeStopSince } from "../../src/services/claude-stop-replay.js";
+import { projects, sessions, tasks } from "../../src/db/schema.js";
+import { adoptActiveTaskSessions } from "../../src/services/session-adopt.js";
 import { claudeProjectDirNames } from "../../src/services/session-transcript.js";
 import { stateFilePath } from "../../src/services/session-state-file.js";
 import { turnFinishedSinceClaim } from "../../src/services/task-turn-signals.js";
@@ -121,6 +123,50 @@ describe("replayClaudeStopSince (issue #3946)", () => {
     return session.toInfo();
   }
 
+  /** A local task session as a server restart leaves it, then boot adoption. */
+  async function adoptAtBoot(lines: unknown[], role: "worker" | "reviewer" = "worker") {
+    app = await buildTestApp();
+    await app.ready();
+    const [project] = app.db.insert(projects).values({ name: "p", cwd }).returning().all();
+    const [row] = app.db
+      .insert(sessions)
+      .values({ projectId: project.id, command: "claude", cwd })
+      .returning()
+      .all();
+    const id = String(row.id);
+    mkdirSync(app.config.SESSIONS_DIR, { recursive: true });
+    writeFileSync(
+      stateFilePath(app.config.SESSIONS_DIR, id),
+      JSON.stringify({
+        v: 1,
+        launchedAtVersion: "0",
+        state: { agentTranscriptPath: transcript(`boot-${id}`, lines) },
+      }),
+    );
+    const claimedAt = new Date(CLAIMED);
+    app.db
+      .insert(tasks)
+      .values({
+        projectId: project.id,
+        title: "t",
+        ...(role === "worker"
+          ? { status: "in_progress", sessionId: row.id, claimedAt }
+          : // Claimed long before the review started.
+            {
+              status: "reviewing",
+              reviewSessionId: row.id,
+              claimedAt: new Date(CLAIMED - 3_600_000),
+              reviewingAt: claimedAt,
+            }),
+      })
+      .run();
+    vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
+    await adoptActiveTaskSessions(app);
+    const session = app.pty.get(id);
+    expect(session?.getTranscriptSource()).not.toBeNull();
+    return session!.toInfo();
+  }
+
   const finished = (info: Parameters<typeof turnFinishedSinceClaim>[0]) =>
     turnFinishedSinceClaim(info, { claimedAt: new Date(CLAIMED) });
 
@@ -135,6 +181,23 @@ describe("replayClaudeStopSince (issue #3946)", () => {
     expect(info.lastAssistantMessage).toBe("all done");
     expect(info.subagentCount).toBe(0);
     expect(finished(info)).toBe(true);
+  });
+
+  it.each(["worker", "reviewer"] as const)(
+    "replays a local %s's turn end at boot adoption",
+    async (role) => {
+      const info = await adoptAtBoot([prompt, said(5), duration()], role);
+      expect(info.workFinishedAt).toBe(Date.parse(at(5)));
+    },
+  );
+
+  it.each<[string, "worker" | "reviewer", unknown[]]>([
+    ["a later prompt", "worker", [said(5), duration(), prompt]],
+    ["queued input", "worker", [queue("enqueue"), said(5), duration()]],
+    ["a turn that ended before the review started", "reviewer", [said(-5), duration()]],
+  ])("leaves an adopted session alone with %s", async (_name, role, lines) => {
+    const info = await adoptAtBoot(lines, role);
+    expect(info.workFinishedAt).toBeNull();
   });
 
   it.each<[string, unknown[]]>([
