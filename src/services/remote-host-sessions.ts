@@ -1,3 +1,8 @@
+import {
+  WORKTREE_CREATE_WORST_CASE_MS,
+  WORKTREE_GIT_TIMEOUT_MS,
+  WORKTREE_RESUME_WORST_CASE_MS,
+} from "./git-worktree-timeouts.js";
 import { renderScrollback } from "./scrollback-render.js";
 import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
@@ -55,10 +60,9 @@ const LIVE_STATUS_DOWN_COOLDOWN_MS = 10_000;
 // enough for. 25 MiB needs ~3.5 Mbit/s to finish inside this window.
 const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 
-/** git-worktree.ts's GIT_TIMEOUT_MS is 15s (one `git worktree add`); the
- * agent-side budget plus headroom, so this proxy never preempts a resume the
- * agent is still running (#484). */
-const GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS = 20_000;
+/** The agent's worst case for a resume plus headroom, so this proxy never
+ * preempts a resume the agent is still running (#484, #4329). */
+const GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS = WORKTREE_RESUME_WORST_CASE_MS + 30_000;
 /** A bounded batch may resolve hundreds of paths on a slow agent filesystem. */
 const WORKTREE_PATH_COMPARE_TIMEOUT_MS = 30_000;
 
@@ -84,18 +88,18 @@ const WAIT_OUTPUT_REQUEST_SLACK_MS = 10_000;
 // itself — and /internal/run-generation-turn's own handler ALSO runs a
 // worktree create (`git worktree add`) and a worktree remove + branch
 // delete (`git worktree remove` + `git worktree prune` + a branch delete)
-// around that turn, each its own `runGit` call at GIT_TIMEOUT_MS (15s,
-// git-worktree.ts) — up to ~60s of additional, real, non-error time before
-// and after the 5-minute turn itself.
+// around that turn — additional, real, non-error time before and after the
+// 5-minute turn itself.
 //
 // Derived from DEFAULT_GENERATION_TIMEOUT_MS (not a bare literal) so a
 // future change to that constant can't silently shrink the margin below —
 // a mullion-reviewer pass on PR #1134 found the original literal 420_000
 // would have kept this margin fixed even if the turn budget it's meant to
-// cover changed. Sized as the turn budget + 60s worktree lifecycle + 60s
-// network/HTTP round-trip margin, the same "agent-side budget plus
-// headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
-const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS = 60_000;
+// cover changed. Sized as the turn budget + the worktree lifecycle (the create's
+// worst case and three teardown commands) + 60s network/HTTP round-trip margin,
+// the same "agent-side budget plus headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
+const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS =
+  WORKTREE_CREATE_WORST_CASE_MS + 3 * WORKTREE_GIT_TIMEOUT_MS;
 const GENERATION_TURN_NETWORK_MARGIN_MS = 60_000;
 // Issue #2245 — the setup-recipe request outlives the run it carries by a
 // network margin, the same "agent-side budget plus headroom" shape.

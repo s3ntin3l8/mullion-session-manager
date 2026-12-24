@@ -1,13 +1,41 @@
 // Issue #4272 — what a failed or half-finished `git worktree add -b` leaves
-// behind, and what of it may be removed. Used by git-worktree.ts.
+// behind, and what of it may be removed; and the one way an add is run. Used by
+// git-worktree.ts and git-worktree-transfer.ts.
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { longPathArgs } from "./git-env.js";
 import { listWorktrees } from "./git-refs.js";
 import { runGitResult, type GitResult } from "./git-run.js";
+import { WORKTREE_ADD_TIMEOUT_MS, WORKTREE_GIT_TIMEOUT_MS } from "./git-worktree-timeouts.js";
 
 function git(cwd: string, args: string[]): Promise<GitResult> {
-  return runGitResult({ cwd, args, timeoutMs: 15_000 });
+  return runGitResult({ cwd, args, timeoutMs: WORKTREE_GIT_TIMEOUT_MS });
+}
+
+export const WORKTREE_ADD_TIMEOUT_MESSAGE = `git worktree add did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s; the host may be overloaded`;
+
+/** Runs a `git worktree add` (`args` is the whole command). A timeout stops its
+ * checkout subprocess too, so nothing is still writing during the cleanup. That
+ * kill leaves git no chance to tidy up: the caller must, with removeFailedAdd. */
+export function runWorktreeAdd(cwd: string, args: string[]): Promise<GitResult> {
+  return runGitResult({ cwd, args, timeoutMs: WORKTREE_ADD_TIMEOUT_MS, onTimeout: "kill-tree" });
+}
+
+/** Runs an add at `worktreePath` (inside `baseDir`) that creates no branch. On a
+ * timeout, what it left at the path is removed, so a retry neither collides with
+ * it nor adopts a half-written checkout. */
+export async function addWorktreeWithoutBranch(
+  cwd: string,
+  args: string[],
+  baseDir: string,
+  worktreePath: string,
+): Promise<GitResult> {
+  const pathExisted = existsSync(worktreePath);
+  const result = await runWorktreeAdd(cwd, args);
+  if (result.timedOut && !pathExisted) {
+    await removeFailedAdd(cwd, { baseDir, worktreePath, branch: null, baseSha: null });
+  }
+  return result;
 }
 
 /** The commit `ref` names, or null when it does not resolve. */

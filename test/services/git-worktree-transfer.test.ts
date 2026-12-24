@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../src/services/git-env.js";
 import { GIT_FETCH_TIMEOUT_MS } from "../../src/services/git-run.js";
+import { WORKTREE_ADD_ATTEMPT_MS } from "../../src/services/git-worktree-timeouts.js";
 import {
   bundleTooLargeError,
   exportWorktreeState,
@@ -551,7 +552,9 @@ describe("worktree transfer over remote host channel", () => {
       WORKTREE_EXPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS,
     );
     expect(WORKTREE_IMPORT_TIMEOUT_MS).toBe(
-      GIT_FETCH_TIMEOUT_MS + WORKTREE_IMPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS,
+      GIT_FETCH_TIMEOUT_MS +
+        (WORKTREE_IMPORT_GIT_COMMAND_COUNT - 1) * WORKTREE_GIT_COMMAND_TIMEOUT_MS +
+        WORKTREE_ADD_ATTEMPT_MS,
     );
     expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThanOrEqual(WORKTREE_EXPORT_TIMEOUT_MS);
     expect(WORKTREE_TRANSFER_TIMEOUT_MS).toBeGreaterThanOrEqual(WORKTREE_IMPORT_TIMEOUT_MS);
