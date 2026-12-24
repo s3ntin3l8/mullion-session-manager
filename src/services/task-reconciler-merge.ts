@@ -571,10 +571,9 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
 
   // Deliberately NOT grouped/concurrent by host the way retryStrandedDraftPRs
   // is above. That grouping exists because openDraftPRForTask does a real
-  // git push with up to GIT_TIMEOUT_MS (120s); this sweep only ever makes
-  // GitHub API calls with a 5s timeout (REQUEST_TIMEOUT_MS, github-request.ts),
-  // so there's no slow-host stall here worth isolating a flat sequential
-  // loop from.
+  // git push with up to GIT_TIMEOUT_MS (120s). This sweep can also wait on a
+  // slow host (a behind PR is rebased there, for minutes), which runTaskWork
+  // below keeps from holding up the loop.
   for (const { task, project } of rows) {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
     // Same hold as processAutoApprovals: not while the approving review is unposted.

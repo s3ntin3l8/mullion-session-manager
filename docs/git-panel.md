@@ -235,7 +235,8 @@ does is skip the _warning_, not the _action_.
   only. If the second step then conflicts, that conflict is aborted but the
   first step is kept, so the branch is not exactly as it was. A conflict lists
   its `conflicts`, and `generated` names those whose header says "Code
-  generated": resolve the source and regenerate, never hand-merge.
+  generated": resolve the source and regenerate, never hand-merge. That scan
+  is time-limited, so on a slow host later files can go unmarked.
 - **Checkout, create and rebase refusals** (#1672). None of these guards has a
   `force`: each refuses, and leaves the checkout exactly as it was (a rebase
   that conflicts is the one exception: see "Rebase and the remote head"), when
