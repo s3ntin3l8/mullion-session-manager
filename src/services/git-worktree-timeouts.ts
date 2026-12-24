@@ -29,11 +29,16 @@ export const WORKTREE_RESUME_WORST_CASE_MS =
 /** git-branch-ops.ts's own limits: one git command, and one fetch. */
 export const BRANCH_OP_GIT_TIMEOUT_MS = 10_000;
 export const BRANCH_OP_FETCH_TIMEOUT_MS = 30_000;
-/** rebaseRemoteBranch: a fetch, one add, a rebase and up to 12 other git
- * commands around them. The per-file blob reads that mark generated conflicts
- * are not counted one by one. */
+/** How long a conflicted rebase keeps starting blob reads to mark generated
+ * files. Up to two reads per file would otherwise add minutes on a slow host. */
+export const GENERATED_SCAN_BUDGET_MS = 60_000;
+/** rebaseRemoteBranch: a fetch, one add, a rebase, up to 12 other git commands
+ * around them, and the generated-file scan: its budget, plus the one read that
+ * may have started just inside it. */
 export const REBASE_REMOTE_WORST_CASE_MS =
   BRANCH_OP_FETCH_TIMEOUT_MS +
   WORKTREE_ADD_ATTEMPT_MS +
   WORKTREE_REBASE_TIMEOUT_MS +
-  12 * BRANCH_OP_GIT_TIMEOUT_MS;
+  12 * BRANCH_OP_GIT_TIMEOUT_MS +
+  GENERATED_SCAN_BUDGET_MS +
+  BRANCH_OP_GIT_TIMEOUT_MS;

@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { longPathArgs } from "./git-env.js";
@@ -13,6 +14,7 @@ import {
 import {
   BRANCH_OP_FETCH_TIMEOUT_MS,
   BRANCH_OP_GIT_TIMEOUT_MS,
+  GENERATED_SCAN_BUDGET_MS,
   WORKTREE_REBASE_TIMEOUT_MS,
 } from "./git-worktree-timeouts.js";
 import { isGitRepo } from "./git-status.js";
@@ -327,7 +329,8 @@ export async function rebaseRemoteBranch(
     return { ok: true, detail: onto, headSha, remoteHeadSha };
   } finally {
     await runGit(cwd, ["worktree", "remove", "--force", tmpDir]);
-    rmSync(tmpDir, { recursive: true, force: true });
+    // Not rmSync: a large checkout left here must not block the event loop.
+    await rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
@@ -336,14 +339,17 @@ export async function rebaseRemoteBranch(
  * contains "Code generated" (Go's `// Code generated ... DO NOT EDIT.` and the
  * same convention elsewhere), read from the checked-in version since the
  * aborted rebase left no conflict markers behind. A text merge of those cannot
- * succeed: the source is resolved and the file regenerated.
+ * succeed: the source is resolved and the file regenerated. Best-effort: no
+ * read starts after GENERATED_SCAN_BUDGET_MS, so later files go unmarked.
  */
 async function generatedPaths(cwd: string, paths: string[], onto: string): Promise<string[]> {
   const found: string[] = [];
+  const deadline = performance.now() + GENERATED_SCAN_BUDGET_MS;
   for (const file of paths) {
     // Either side may have deleted the file (a delete/modify conflict), so
     // look at the branch's copy and the rebase target's.
     for (const rev of ["HEAD", onto]) {
+      if (performance.now() >= deadline) return found;
       const blob = await runGit(cwd, ["show", `${rev}:${file}`]);
       if (blob.code === 0 && blob.stdout.includes("Code generated")) {
         found.push(file);

@@ -15,6 +15,15 @@ import {
   WORKTREE_ADD_TIMEOUT_MESSAGE,
 } from "../../src/services/git-worktree-failed-add.js";
 import type * as FailedAdd from "../../src/services/git-worktree-failed-add.js";
+import { runGitResult } from "../../src/services/git-run.js";
+import type * as GitRun from "../../src/services/git-run.js";
+import { GENERATED_SCAN_BUDGET_MS } from "../../src/services/git-worktree-timeouts.js";
+
+// The real git, except where a test makes a command take long.
+vi.mock("../../src/services/git-run.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitRun>();
+  return { ...actual, runGitResult: vi.fn(actual.runGitResult) };
+});
 
 // The real add, except where a test makes one time out.
 vi.mock("../../src/services/git-worktree-failed-add.js", async (importOriginal) => {
@@ -404,6 +413,41 @@ describe("rebaseRemoteBranch", () => {
     expect(tmpDir).toContain("mullion-rebase-");
     expect(fs.existsSync(tmpDir)).toBe(false);
     expect(git(repo, ["worktree", "list"])).not.toContain("mullion-rebase-");
+  });
+
+  it("stops looking for generated files once the scan budget is spent", async () => {
+    const branch = "mullion/task-5-generated";
+    const files = ["a.go", "b.go", "c.go"];
+    const writeAll = (body: string) => {
+      for (const file of files) {
+        fs.writeFileSync(path.join(repo, file), `// Code generated. DO NOT EDIT.\n${body}\n`);
+      }
+      git(repo, ["add", ...files]);
+      git(repo, ["commit", "-q", "-m", body]);
+    };
+    git(repo, ["checkout", "-q", "-b", branch]);
+    writeAll("branch");
+    git(repo, ["push", "-q", "-u", "origin", branch]);
+    git(repo, ["checkout", "-q", "main"]);
+    writeAll("main");
+    git(repo, ["push", "-q", "origin", "main"]);
+
+    // Each blob read "takes" 60% of the budget: two start, the third does not.
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const real = vi.mocked(runGitResult).getMockImplementation()!;
+    vi.mocked(runGitResult).mockImplementation(async (opts) => {
+      if (opts.args[0] === "show") now += 0.6 * GENERATED_SCAN_BUDGET_MS;
+      return real(opts);
+    });
+    try {
+      const res = await rebaseRemoteBranch(repo, branch, "main");
+      expect(res.conflicts).toEqual(files);
+      expect(res.generated).toEqual(["a.go", "b.go"]);
+    } finally {
+      clock.mockRestore();
+      vi.mocked(runGitResult).mockImplementation(real);
+    }
   });
 
   it("reports already-up-to-date when origin/<onto> is already an ancestor of origin/<branch>", async () => {
