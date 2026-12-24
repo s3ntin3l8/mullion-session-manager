@@ -57,6 +57,7 @@ import { rateLimitedEmptyHandoff } from "./task-in-progress-grace.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+import { isTaskBusy } from "./task-slow-work.js";
 
 // Task Master trial 220921 / PR #743's incident — `derived.status ===
 // "finished"` used to be trusted as "the review is over, and if there's no
@@ -215,6 +216,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
 
       for (const row of hostRows) {
         const { task, session, project } = row;
+        if (isTaskBusy(task.id)) continue;
 
         // #2929 — a local null is "not adopted yet". Adopt before ingesting.
         // Unverifiable retries until the findings grace has elapsed, then

@@ -32,6 +32,7 @@ import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import { UNPUSHED_HEAD_MAX_PUSHES } from "./task-unpushed-hold.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
+import { isTaskBusy } from "./task-slow-work.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -92,7 +93,7 @@ export async function retryUnpushedExistingPrs(
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        if (task.prNumber === null) continue;
+        if (task.prNumber === null || isTaskBusy(task.id)) continue;
         if (!deps.backoff.shouldAttempt(task.id, now)) continue;
         if (!headReadBackoff.shouldAttempt(task.id, now)) continue;
         if (await isProjectGitHubPaused(app, project, "read")) continue;

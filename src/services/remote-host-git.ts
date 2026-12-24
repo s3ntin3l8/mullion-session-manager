@@ -1,3 +1,7 @@
+import {
+  WORKTREE_CHECKOUT_WORST_CASE_MS,
+  WORKTREE_CREATE_WORST_CASE_MS,
+} from "./git-worktree-timeouts.js";
 import type { CloneResult } from "./git-clone.js";
 import type { HostTransport } from "./agent-channel-tunnel.js";
 import {
@@ -127,12 +131,12 @@ const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 14 * 10_000 + 15_000;
 // inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
 const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 
-// Issue #345 — a dock-preview worktree's checkout/force-remove/sync
-// (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
+// Issue #345 — a dock-preview worktree's force-remove/sync
+// (`git worktree remove --force`/`reset --hard`) can take longer than
 // the client's 5s default on a large repo — the agent's own runGit already
 // allows 15s (GIT_TIMEOUT_MS, git-worktree.ts) per invocation before it
-// gives up. checkoutBranchWorktree (prune, then add) and removeWorktree
-// (remove, then prune) each run TWO sequential runGit calls agent-side —
+// gives up. removeWorktree (remove, then prune) runs TWO sequential runGit
+// calls agent-side —
 // worst case 2×15s = 30s BEFORE the agent even replies, so this timeout
 // needs real headroom beyond that, not just beyond a single 15s call
 // (Hermes review, this PR — the original 30s left zero headroom and could
@@ -144,6 +148,11 @@ const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 // covers the browser dev-server proxy, an unrelated "preview" — dock-preview
 // worktrees are a different feature despite the name collision).
 const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
+
+// Issue #4329 — the two calls that run a `git worktree add` wait longer than
+// the agent's worst case, cleanup after a failed add included, plus headroom.
+const GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS = WORKTREE_CREATE_WORST_CASE_MS + 30_000;
+const GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS = WORKTREE_CHECKOUT_WORST_CASE_MS + 30_000;
 
 // Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
@@ -295,11 +304,10 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * `created: false` result here isn't folded into an empty/absent value by
      * the caller — it means creation genuinely failed and the caller
      * (session-lifecycle.ts) must not proceed to spawn a session against a
-     * worktree that doesn't exist. Passes GIT_WORKTREE_REQUEST_TIMEOUT_MS
+     * worktree that doesn't exist. Passes GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS
      * explicitly (Hermes-style fix found during #677's research) — a
      * slow-but-legitimate remote `git worktree add` must not time out at the
-     * client's 5s default well before the git call itself would have, the
-     * same budget as its sibling `checkoutBranchWorktree` below. */
+     * client's 5s default well before the git call itself would have. */
     createWorktree(
       cwd: string,
       baseRef: string,
@@ -312,7 +320,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         // An agent that predates copyWorktreeInclude strips it (ajv's
         // removeAdditional) and cuts the worktree without the copy.
         jsonPost({ cwd, baseRef, seed, branchName, ...opts }),
-        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+        GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -340,7 +348,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         // removeAdditional) and keeps answering null, which callers still
         // read as a detail-less failure.
         jsonPost({ cwd, branch, ...opts, reportFailure: true }),
-        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+        GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS,
       );
     },
 

@@ -20,6 +20,7 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { autoApproveRetryBackoff } from "./task-reconciler-shared.js";
 import { clearStaleNeedsHumanReasons } from "./task-stale-needs-human.js";
+import { isTaskBusy } from "./task-slow-work.js";
 
 /**
  * #2103 — just the PR's lifecycle (state, merged, merge time): one REST call,
@@ -116,6 +117,7 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
+    if (isTaskBusy(task.id)) continue;
     const last = reviewingPrStateCheckedAt.get(task.id);
     if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
     if (await isProjectGitHubPaused(app, project, "read")) continue;

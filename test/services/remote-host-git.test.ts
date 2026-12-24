@@ -1,4 +1,10 @@
 import { GIT_CLONE_TIMEOUT_MS } from "../../src/services/git-run.js";
+import {
+  WORKTREE_CHECKOUT_WORST_CASE_MS,
+  WORKTREE_CREATE_WORST_CASE_MS,
+  WORKTREE_GIT_TIMEOUT_MS,
+  WORKTREE_RESUME_WORST_CASE_MS,
+} from "../../src/services/git-worktree-timeouts.js";
 import { describe, it, expect, vi } from "vitest";
 import {
   client,
@@ -404,6 +410,23 @@ describe("RemoteHostClient", () => {
       timeoutSpy.mockRestore();
     });
 
+    // Issue #4329 — each call that runs a `git worktree add` outlives the
+    // agent's own worst case, cleanup after a failed add included.
+    it("waits longer than the agent can take for every call that adds a worktree", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
+      const last = () => timeoutSpy.mock.calls.at(-1)?.[0] as number;
+
+      await client().git.createWorktree("/x", "main", "seed");
+      expect(last()).toBeGreaterThan(WORKTREE_CREATE_WORST_CASE_MS);
+      await client().git.checkoutBranchWorktree("/x", "main");
+      expect(last()).toBeGreaterThan(WORKTREE_CHECKOUT_WORST_CASE_MS);
+      await client().sessions.resumeTaskWorktree("/x", "mullion/task-1");
+      expect(last()).toBeGreaterThan(WORKTREE_RESUME_WORST_CASE_MS);
+
+      timeoutSpy.mockRestore();
+    });
+
     it("resolveRunGenerationTurn posts the full {cwd, slug, baseRef, agentCommand, prompt, timeoutMs} body and returns the outcome-discriminated result verbatim", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { outcome: "ok", stdout: "generated text" }));
 
@@ -454,10 +477,15 @@ describe("RemoteHostClient", () => {
 
       // Exact margin, not just "greater than" — a mullion-reviewer pass on
       // PR #1134 noted a bare ">" check would still pass even if a future
-      // bump to DEFAULT_GENERATION_TIMEOUT_MS silently ate into the 120s
-      // (60s worktree lifecycle + 60s network) margin the constant's own
+      // bump to DEFAULT_GENERATION_TIMEOUT_MS silently ate into the
+      // (worktree lifecycle + 60s network) margin the constant's own
       // comment documents. This pins that margin exactly.
-      expect(generationTurnTimeout).toBe(DEFAULT_GENERATION_TIMEOUT_MS + 120_000);
+      expect(generationTurnTimeout).toBe(
+        DEFAULT_GENERATION_TIMEOUT_MS +
+          WORKTREE_CREATE_WORST_CASE_MS +
+          3 * WORKTREE_GIT_TIMEOUT_MS +
+          60_000,
+      );
 
       timeoutSpy.mockRestore();
     });

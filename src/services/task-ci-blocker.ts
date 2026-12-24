@@ -10,6 +10,7 @@ import { getPullRequestByNumber, updatePullRequestBranch } from "./github-write.
 import { resolveRepoRef } from "./host-git.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { attemptAutoRebase } from "./task-auto-rebase.js";
+import { isTaskBusy, runTaskWork } from "./task-slow-work.js";
 
 // A `ci-unfixable` park can name the issue that tracks the root cause
 // (`Tracked in #N` in the worker's declaration). The reconciler confirms it,
@@ -136,7 +137,7 @@ export async function resumeCiBlockedTasks(
     const closures = new Map<string, IssueClosure | null>();
     for (const { task, project } of rows) {
       const repoRef = await resolveRepoRef(app, project);
-      if (!repoRef || task.ciBlockerIssue === null) continue;
+      if (isTaskBusy(task.id) || !repoRef || task.ciBlockerIssue === null) continue;
       const key = `${repoRef.owner}/${repoRef.repo}#${task.ciBlockerIssue}`;
       const closed = opts.closed;
       if (
@@ -158,7 +159,7 @@ export async function resumeCiBlockedTasks(
       }
       const issue = closures.get(key);
       if (!issue || issue.state !== "closed" || issue.stateReason !== "completed") continue;
-      await resumeOne(app, task, project, repoRef);
+      await runTaskWork(app, task.id, () => resumeOne(app, task, project, repoRef));
     }
   } catch (err) {
     app.log.warn({ err }, "task reconcile: the ci-unfixable blocker sweep failed");
