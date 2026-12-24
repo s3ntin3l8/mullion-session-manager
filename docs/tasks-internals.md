@@ -748,6 +748,12 @@ the `in_progress` sweep calls before the stall nudge and the reviewing gate:
   and 5 minutes after the error, through `promptLiveTaskWorker`. The task stays
   `in_progress` meanwhile, even with commits past base. The waiting does not
   extend `budgetMinutes`.
+- A CLI that carries on by itself gets nothing typed. A `turn_start`,
+  `tool_done` or non-`done` `progress` hook stamps `SessionInfo.turnResumedAt`,
+  which counts as running when it is later than the error: the hook clears the
+  error state well before the output is sustained enough to read as `working`.
+  Every new `claimedAt` also clears the lost-connection columns
+  (`NO_LOST_CONNECTION`).
 - The state is on the task row (`connectionRetryCount`, `connectionRetryAt`,
   `connectionLostAt`, `connectionLostDetail`, `connectionRetryPending`), so it
   survives a restart and the session's error state being cleared. An attempt is

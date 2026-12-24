@@ -12,7 +12,7 @@ import {
 import fs from "node:fs";
 import { createTaskGitRepo } from "../helpers/task-retry-fixture.js";
 import type { SessionBackend } from "../../src/services/session-backend.js";
-import { projects } from "../../src/db/schema.js";
+import { projects, tasks } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
@@ -122,6 +122,27 @@ describe("POST /api/tasks/:id/reject on a task with a live worker", () => {
     expect(terminate).not.toHaveBeenCalled();
     // Issue #4016 — the re-entered worker holds its host's slot again.
     expect((await readTaskRow(app, taskId)).workerHostId).toBe("local");
+  });
+
+  // #4360 — a lost connection of the previous spell must not be continued here.
+  it("drops the previous spell's lost connection", async () => {
+    const { app, task } = await liveWorkerTask("reject-lost-p", null, {
+      status: "reviewing",
+      modelOverride: null,
+    });
+    await app.db
+      .update(tasks)
+      .set({ connectionLostAt: new Date(), connectionRetryPending: true })
+      .where(eq(tasks.id, task.id));
+    await stubResolveBackend(() => ({
+      liveStatus: () => Promise.resolve({}),
+      prompt: () => Promise.resolve({ ok: true, outputOffset: 0 }),
+    }));
+    await POST(app, `/api/tasks/${task.id}/reject`, { feedback: "please fix the tests" });
+    expect(await readTaskRow(app, task.id)).toMatchObject({
+      connectionLostAt: null,
+      connectionRetryPending: false,
+    });
   });
 
   it("leaves a worker whose host is not answering alone, rather than failing the task", async () => {

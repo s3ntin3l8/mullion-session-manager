@@ -1218,6 +1218,7 @@ export class SessionRuntime {
       questionHeader: this.questionHeader,
       questionAt: this.questionAt,
       lastTurnEndedAt: this.attention.lastTurnEndedAt,
+      turnResumedAt: this.attention.turnResumedAt,
       // Issue #1735 — the last turn end that meant "the work is done".
       workFinishedAt: this.attention.workFinishedAt,
       // Issue #1735 — who authored the turn in flight; persisted so a

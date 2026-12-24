@@ -56,6 +56,14 @@ export function buildConnectionLostMessage(): string {
 
 type TaskRow = typeof tasks.$inferSelect;
 
+/** Written with every new `claimedAt`: a lost connection belongs to the spell
+ * it happened in, and the skew tolerance below could otherwise carry it over. */
+export const NO_LOST_CONNECTION = {
+  connectionLostAt: null,
+  connectionLostDetail: null,
+  connectionRetryPending: false,
+} as const;
+
 /** The attempts sent in the task's CURRENT in_progress spell. */
 export function connectionRetriesThisSpell(
   task: Pick<TaskRow, "claimedAt" | "connectionRetryCount" | "connectionRetryAt">,
@@ -146,6 +154,10 @@ export async function handleLostConnection(
   const lostAt = task.connectionLostAt?.getTime();
   if (lostAt === undefined || !isInSpell(lostAt, task)) return "proceed";
 
+  // A hook showed the agent running after the error. It clears the error long
+  // before the output is sustained enough for the checks below to see a turn.
+  const resumed = (info.turnResumedAt ?? 0) > lostAt;
+
   if (!liveError) {
     // A turn that ended after the error ended normally: the count starts over.
     if (info.lastTurnEndedAt !== null && info.lastTurnEndedAt > lostAt) {
@@ -158,7 +170,7 @@ export async function handleLostConnection(
       return "proceed";
     }
     // The CLI carried on by itself, or a typed continuation is running.
-    if (isTurnRunning(info, derivedStatus)) return "proceed";
+    if (resumed || isTurnRunning(info, derivedStatus)) return "proceed";
   }
 
   if (!task.connectionRetryPending) {
@@ -191,6 +203,7 @@ export async function handleLostConnection(
         eq(tasks.id, task.id),
         eq(tasks.status, "in_progress"),
         eq(tasks.sessionId, task.sessionId!),
+        eq(tasks.claimedAt, task.claimedAt!),
         eq(tasks.connectionRetryPending, true),
         eq(tasks.connectionRetryCount, task.connectionRetryCount),
       ),

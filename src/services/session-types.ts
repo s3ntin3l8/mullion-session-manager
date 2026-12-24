@@ -455,6 +455,10 @@ export interface SessionInfo {
    * it's the ONLY attention trigger opencode/codex/agy have). In-memory
    * only, reset on respawn. */
   lastTurnEndedAt: number | null;
+  /** When a hook last showed the agent loop running (`turn_start`, a
+   * non-"done" `progress`, `tool_done`). Absent from an agent host that
+   * predates it. */
+  turnResumedAt?: number | null;
   /**
    * Issue #1735 — the timestamp of the last turn end that meant "the
    * agent's WORK is done", as opposed to `lastTurnEndedAt` above, which

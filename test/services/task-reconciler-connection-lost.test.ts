@@ -166,6 +166,18 @@ describe("reconcileTasks — lost connection to the model (#4360)", () => {
     expect(mockPrompt).not.toHaveBeenCalled();
   });
 
+  // A hook clears the error long before any output counts as "working".
+  it("types nothing when only a hook showed the CLI carrying on", async () => {
+    const { app, taskId } = await setup();
+    session = failed();
+    await tick(app, taskId);
+    advance(SECOND);
+    session = { turnResumedAt: Date.now() };
+    advance(30 * SECOND);
+    expect((await tick(app, taskId)).status).toBe("in_progress");
+    expect(mockPrompt).not.toHaveBeenCalled();
+  });
+
   it("still sends the attempt after the session's error state is cleared", async () => {
     const { app, taskId } = await setup();
     session = failed();

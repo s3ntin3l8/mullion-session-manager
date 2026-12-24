@@ -63,6 +63,7 @@ import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchHooks } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
+import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 export type RetryTaskOutcome =
   | { ok: true; session: Awaited<ReturnType<typeof withLiveStatus>>; seedDelivered: boolean }
@@ -370,6 +371,7 @@ export async function dispatchQueuedRetry(
       .set({
         status: "in_progress",
         claimedAt: new Date(),
+        ...NO_LOST_CONNECTION,
         startedAt: new Date(),
         workerHostId,
         ...(isSlotWaitDetail(current.failureReason)

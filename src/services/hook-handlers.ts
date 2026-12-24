@@ -142,6 +142,7 @@ export interface SessionHookContext {
   lastAssistantMessage: string | null;
   currentTodo: { content: string; status: string } | null;
   lastTurnEndedAt: number | null;
+  turnResumedAt: number | null;
   turnEndPingSent: boolean;
   /**
    * Issue #1735 — who authored the current turn, as the CLI's turn-start
@@ -525,6 +526,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
           ctx.resolveDeferredTurnEnd();
         }
       }
+      if (progress.phase !== "done") ctx.turnResumedAt = ctx.now;
       // Any progress signal (thinking/generating/done) proves the agent
       // loop is alive and advancing — a previous tool failure was either
       // handled or superseded by the agent's own recovery, so the error
@@ -1006,6 +1008,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.errorAt = null;
       ctx.errorDetail = null;
       ctx.lastTurnEndedAt = null;
+      ctx.turnResumedAt = ctx.now;
       // Issue #3970 — the previous turn's final message is superseded.
       ctx.lastAssistantMessage = null;
       // Issue #1735 — the "the work is done" signal is released with the
@@ -1248,6 +1251,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // would be premature, since the agent can genuinely still be
       // parked inside one of those while an unrelated tool_done arrives.
       const td = message as ToolDoneHookMessage;
+      ctx.turnResumedAt = ctx.now;
       if (ctx.toolInFlight !== null) {
         ctx.toolInFlight = null;
         ctx.markStateDirty();
