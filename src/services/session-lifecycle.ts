@@ -855,6 +855,8 @@ async function resolveSpawnInputs(
     params.taskId === undefined &&
     params.parentSessionId === undefined;
 
+  const taskMasterSettings = getStoredSettings(app.db).taskMaster;
+
   // The user's extra MCP servers (AppSettings.mcpServers): enabled entries
   // only, `${VAR}` left for the launching host to resolve. Read from the
   // stored settings here, on the primary, because an agent host has no
@@ -904,8 +906,8 @@ async function resolveSpawnInputs(
     injectMullionBundle: resolvedInjectMullionBundle,
     mcpConfirm: resolvedMcpConfirm,
     claudeNoChrome: globalSessionSettings.claudeNoChrome,
-    leanLaunch: getStoredSettings(app.db).taskMaster.leanLaunch,
-    signCommits: getStoredSettings(app.db).taskMaster.signCommits,
+    leanLaunch: taskMasterSettings.leanLaunch,
+    signCommits: taskMasterSettings.signCommits,
     mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,

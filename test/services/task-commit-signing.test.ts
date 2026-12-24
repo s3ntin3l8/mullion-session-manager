@@ -38,8 +38,6 @@ function commit(cwd: string, name: string): void {
 }
 
 function configure(cwd: string): void {
-  git(cwd, ["config", "user.name", "Test"]);
-  git(cwd, ["config", "user.email", "test@example.com"]);
   git(cwd, ["config", "commit.gpgsign", "true"]);
   git(cwd, ["config", "gpg.format", "openpgp"]);
   // node rejects gpg's arguments, so every signing attempt fails.
