@@ -665,6 +665,7 @@
 .rail-entry-menu {
   z-index: 48;
   min-width: 200px;
+  max-width: calc(100vw - 16px);
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -684,6 +685,12 @@
 .rail-entry-menu-item:hover,
 .rail-entry-menu-item:focus-visible {
   background: var(--seg);
+}
+.rail-entry-menu-item.danger {
+  color: var(--r);
+}
+.rail-entry-menu-item.armed {
+  background: color-mix(in srgb, var(--r) 15%, transparent);
 }
 /* Renaming a pane in place from its half's header. */
 .half-header-rename {

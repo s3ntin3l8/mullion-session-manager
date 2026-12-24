@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { normalizeAgentId } from "../api/index.js";
@@ -37,6 +37,11 @@ import {
   useProjectLaunchers,
 } from "./useSessionLaunch.js";
 import { Presence } from "../ui/Presence.js";
+import { KebabMenu } from "../ui/KebabMenu.js";
+import type { KebabMenuItem } from "../ui/KebabMenu.js";
+import { sessionKillItems } from "../sessionKillItems.js";
+import { sessionDotColor, sessionStatusWords } from "../lib/sessionDot.js";
+import { useFocusAfterKill } from "../hooks/useFocusAfterKill.js";
 
 // Issue #3013 — the New session launcher. "New session" opens this; ⌘K stays
 // the command palette (commands, and launchers by typing). The same choices,
@@ -310,6 +315,9 @@ function LauncherSheet({
         >
           <OpenExistingList
             panels={panels}
+            onEmptied={() =>
+              document.getElementById(`${tabsId}-open-tab`)?.focus({ preventScroll: true })
+            }
             onOpen={(session) => {
               finishOpen(request.seq, suppressRestoreRef);
               onOpenSession(session, target);
@@ -1002,9 +1010,12 @@ function AgentOptions({
 function OpenExistingList({
   panels,
   onOpen,
+  onEmptied,
 }: {
   panels: PickerPanel[];
   onOpen: (session: Session) => void;
+  // A kill emptied the list: focus has no next row to go to.
+  onEmptied: () => void;
 }) {
   const input = useDashboardStore(
     useShallow((s) => ({
@@ -1020,8 +1031,10 @@ function OpenExistingList({
       workspaces: s.workspaces,
       activeWorkspaceId: s.activeWorkspaceId,
       titleContexts: selectSessionTitleContexts(s),
+      confirmBeforeKill: s.settings.sessions.confirmBeforeKill,
     })),
   );
+  const { onSessionEnded } = useContext(LauncherProjectActionsContext);
   const taskSessionIds = useMemo(() => taskLinkedSessionIds(input.tasks), [input.tasks]);
   // Project sections only, deliberately. "Needs you" repeats rows that are
   // already under their project; "Open panes" is mostly panes that are not
@@ -1035,33 +1048,67 @@ function OpenExistingList({
       ),
     [input, panels, taskSessionIds],
   );
+  const listRef = useRef<HTMLDivElement>(null);
+  const sessionIds = useMemo(
+    () => sections.flatMap((s) => s.rows.flatMap((r) => (r.session ? [r.session.id] : []))),
+    [sections],
+  );
+  const expectRemoval = useFocusAfterKill(listRef, sessionIds, onEmptied);
+  const menuItems = (session: Session): KebabMenuItem[] => [
+    // `opensOverlay`: opening closes the launcher, so focus must not return here.
+    { key: "open", label: "Open", opensOverlay: true, onClick: () => onOpen(session) },
+    ...sessionKillItems(session, {
+      sessions: input.sessions,
+      confirmBeforeKill: input.confirmBeforeKill,
+      onSessionEnded,
+    }).map((item) => ({
+      ...item,
+      onClick: () => {
+        expectRemoval(session.id);
+        item.onClick();
+      },
+    })),
+  ];
   if (sections.length === 0) {
     return <p className="session-launcher-hint session-launcher-empty">No sessions yet.</p>;
   }
   return (
-    <>
+    <div ref={listRef} className="session-launcher-existing-list">
       {sections.map((section) => (
         <SessionGroup key={section.key} label={section.label}>
           {section.rows.map((row) =>
             row.session ? (
-              <li key={row.key}>
+              <li key={row.key} className="session-launcher-item" data-session-row={row.session.id}>
                 <button
                   type="button"
                   className="session-launcher-row"
                   onClick={() => onOpen(row.session!)}
                 >
+                  <span
+                    className="mobile-session-dot"
+                    style={{ background: sessionDotColor(row.session) }}
+                    aria-hidden="true"
+                  />
                   <span className="session-launcher-row-text">
                     <span className="session-launcher-row-title">{row.title}</span>
                     <span className="session-launcher-row-sub">{section.label}</span>
                   </span>
+                  <span className="visually-hidden">, {sessionStatusWords(row.session)}</span>
                   {row.panelId && <span className="session-launcher-row-badge">open</span>}
                 </button>
+                <KebabMenu
+                  items={menuItems(row.session)}
+                  title={`Actions for ${row.title}`}
+                  triggerClassName="mobile-tab-btn session-row-menu"
+                  menuPlacement="auto"
+                  sheet={{ title: row.title, closeLabel: "Close session actions" }}
+                />
               </li>
             ) : null,
           )}
         </SessionGroup>
       ))}
-    </>
+    </div>
   );
 }
 

@@ -231,6 +231,24 @@
   text-align: left;
   cursor: pointer;
 }
+/* "Open existing": the row's button, then its menu button beside it. */
+.session-launcher-existing-list {
+  display: contents;
+}
+.session-launcher-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.session-launcher-item .session-launcher-row {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+}
+.session-launcher-item .session-row-menu {
+  flex-shrink: 0;
+}
 .session-launcher-row:hover {
   background: var(--surface-hover);
 }

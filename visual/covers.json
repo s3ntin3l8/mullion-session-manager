@@ -134,7 +134,15 @@
   "session-list": [
     "frontend/src/MobileSessionSwitcher.tsx",
     "frontend/src/MobileSessionBar.tsx",
-    "frontend/src/lib/mobileSessionPicker.ts"
+    "frontend/src/lib/mobileSessionPicker.ts",
+    "frontend/src/sessionKillItems.tsx",
+    "frontend/src/lib/sessionDot.ts"
+  ],
+  "fold-open-existing": [
+    "frontend/src/launchers/SessionLauncher.tsx",
+    "frontend/src/sessionKillItems.tsx",
+    "frontend/src/lib/sessionDot.ts",
+    "frontend/src/styles/session-launcher.css"
   ],
   "terminal": ["frontend/src/MobileSessionBar.tsx", "frontend/src/MobileKeyBar.tsx"],
   "terminal-motion": ["frontend/src/MobileSessionBar.tsx", "frontend/src/MobileKeyBar.tsx"],

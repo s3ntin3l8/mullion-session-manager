@@ -11,6 +11,7 @@ import { focusPanelForTier, isTiledPanel, panelSessionId } from "../panelUtils.j
 import type { RailEntryMenuItem } from "../rail/RailPaneList.js";
 import { useDashboardStore } from "../store/index.js";
 import { requestClosePanel } from "../lib/fileDrafts.js";
+import { sessionKillItems } from "../sessionKillItems.js";
 
 // #3010 — what the two halves' rails and headers do with a pane: move it to
 // the other half, show or hide a right-rail session, rename it, close it.
@@ -103,6 +104,24 @@ export function useHalfActions(
     },
     [dockviewApi],
   );
+  // The entry's kill items, when it is a session's own pane.
+  const killMenuItems = useCallback(
+    (panelId: string): RailEntryMenuItem[] => {
+      const panel = dockviewApi?.getPanel(panelId);
+      const sessionId = panel ? panelSessionId(panel) : undefined;
+      // An Agent Browser or timeline pane carries a session id too.
+      if (sessionId === undefined || panelId !== `session-${sessionId}`) return [];
+      const { sessions, settings } = useDashboardStore.getState();
+      const session = sessions.find((s) => s.id === sessionId);
+      if (!session) return [];
+      return sessionKillItems(session, {
+        sessions,
+        confirmBeforeKill: settings.sessions.confirmBeforeKill,
+        onSessionEnded: (ended) => dockviewApi?.getPanel(`session-${ended.id}`)?.api.close(),
+      }).map(({ onClick, ...item }) => ({ ...item, onSelect: onClick }));
+    },
+    [dockviewApi],
+  );
   const halfMenuItems = useCallback(
     (half: Half) =>
       (entry: RailPaneEntry): RailEntryMenuItem[] => [
@@ -120,8 +139,9 @@ export function useHalfActions(
             ]),
         // Detaches the pane; the session keeps running.
         { label: "Close pane", onSelect: () => closeHalfPane(entry.panelId) },
+        ...killMenuItems(entry.panelId),
       ],
-    [moveToHalf, tiledLeftCount, closeHalfPane],
+    [moveToHalf, tiledLeftCount, closeHalfPane, killMenuItems],
   );
   return {
     moveToHalf,

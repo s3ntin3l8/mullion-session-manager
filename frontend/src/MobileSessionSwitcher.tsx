@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { BottomSheet } from "./ui/BottomSheet.js";
 import { ChevronDownIcon, CloseIcon, PlusIcon } from "./ui/icons.js";
 import { matchesQuery } from "./matchQuery.js";
+import { useFocusAfterKill } from "./hooks/useFocusAfterKill.js";
 import {
   SWIPE_CLICK_SUPPRESS_MS,
   SWIPE_COMMIT_PX,
@@ -29,6 +30,8 @@ export interface MobileSessionItem {
 export interface MobileSessionRow {
   key: string;
   panelId: string | null;
+  // The session this row is for; null for a pane that is not a session.
+  sessionId: number | null;
   title: string;
   dotColor: string;
   agentLogo: string | null;
@@ -71,6 +74,7 @@ export function MobileSessionSwitcher({
   onClose,
   onNewSession,
   renderActiveActions,
+  renderRowActions,
   renamingId,
   renameDraft,
   renameInputRef,
@@ -97,6 +101,9 @@ export function MobileSessionSwitcher({
   // The active row's ⋮ menu (PaneActionsMenu) — rendered by App, which owns
   // the dockview api it needs.
   renderActiveActions: () => ReactNode;
+  // The ⋮ menu of every other session row under a project: "Open" (`open`)
+  // and the kill items, which call `beforeKill` first.
+  renderRowActions?: (row: MobileSessionRow, open: () => void, beforeKill: () => void) => ReactNode;
   renamingId: string | null;
   renameDraft: string;
   renameInputRef: RefObject<HTMLInputElement | null>;
@@ -154,7 +161,25 @@ export function MobileSessionSwitcher({
       ?.scrollIntoView?.({ block: "center" });
   }, [open]);
 
-  if (sections.length === 0) {
+  const menuSessionIds = useMemo(
+    () =>
+      sections.flatMap((section) =>
+        section.kind === "project"
+          ? section.rows.flatMap((row) =>
+              row.sessionId !== null && matchesQuery(row.searchFields, query.trim())
+                ? [row.sessionId]
+                : [],
+            )
+          : [],
+      ),
+    [sections, query],
+  );
+  const expectRemoval = useFocusAfterKill(sheetRef, menuSessionIds, () =>
+    sheetRef.current?.querySelector<HTMLElement>(".mobile-session-new")?.focus(),
+  );
+
+  // While the sheet is open it stays, even when a kill empties the list.
+  if (sections.length === 0 && !open) {
     return (
       <button
         className="mobile-session-trigger mobile-session-trigger--empty"
@@ -307,6 +332,7 @@ export function MobileSessionSwitcher({
                   return (
                     <li
                       key={row.key}
+                      data-session-row={pinned ? undefined : (row.sessionId ?? undefined)}
                       className={`mobile-session-row${isActive ? " active" : ""}${
                         isOpenRow ? "" : " closed"
                       }`}
@@ -441,6 +467,14 @@ export function MobileSessionSwitcher({
                           </button>
                         ))}
                       {isActive && renamingId !== row.panelId && renderActiveActions()}
+                      {section.kind === "project" &&
+                        !isActive &&
+                        row.sessionId !== null &&
+                        renderRowActions?.(
+                          row,
+                          () => select(row),
+                          () => expectRemoval(row.sessionId!),
+                        )}
                       {!pinned && row.panelId !== null && (
                         <button
                           className="mobile-tab-btn"
@@ -458,7 +492,9 @@ export function MobileSessionSwitcher({
             </section>
           ))}
           {visibleSections.length === 0 && (
-            <p className="mobile-session-empty">No sessions match “{trimmedQuery}”.</p>
+            <p className="mobile-session-empty">
+              {trimmedQuery ? `No sessions match “${trimmedQuery}”.` : "No sessions."}
+            </p>
           )}
         </div>
         <button
