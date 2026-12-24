@@ -19,7 +19,9 @@ const COVERS = "visual/covers.json";
 const SCENES = "visual/scenes.json";
 // A change to one file should not pull a narrowed check back toward a full one.
 const MAX_SCENES_PER_FILE = 5;
-const TEST_FILE = /(^|\/)(test|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+const TEST_DIR = /(^|\/)(test|__tests__)\//;
+const TEST_NAME = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const isTestFile = (file) => TEST_DIR.test(file) || TEST_NAME.test(file);
 
 const ROOT = path.resolve(
   process.argv[2] ?? path.join(path.dirname(fileURLToPath(import.meta.url)), ".."),
@@ -75,7 +77,7 @@ for (const [scene, patterns] of Object.entries(covers)) {
       continue;
     }
     const files = trackedFiles(pattern);
-    const sources = files.filter((file) => !TEST_FILE.test(file));
+    const sources = files.filter((file) => !isTestFile(file));
     if (files.length === 0) {
       problems.push(
         `${entry} matches no tracked file. If the file moved, put its new path here; if it is gone, remove the pattern.`,
