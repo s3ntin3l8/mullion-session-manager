@@ -243,6 +243,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }
+      if (!paused && !projectOff && task.claimPacingReason) {
+        return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
+      }
       return {
         lead: paused
           ? "Queued. Auto-claim is paused, so it will not start by itself."

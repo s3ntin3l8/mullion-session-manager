@@ -257,6 +257,18 @@ export function isCardExhausted(card: RunwayLimitCard, headroomPercent = 0): boo
   return false;
 }
 
+/** The used share of a card's window in percent, or null when its numbers
+ * cannot say (stale, unlimited, or none) — the same cards `isCardExhausted`
+ * ignores. */
+export function cardPercentUsed(card: RunwayLimitCard): number | null {
+  if (card.stale || card.isUnlimited) return null;
+  if (card.pctUsed !== null) return card.pctUsed;
+  if (card.limitValue !== null && card.limitValue > 0 && card.usedValue !== null) {
+    return (card.usedValue / card.limitValue) * 100;
+  }
+  return null;
+}
+
 /**
  * Whether the card's window has already reset, which lifts a quarantine.
  *

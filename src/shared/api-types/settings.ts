@@ -802,6 +802,16 @@ export interface AppSettings {
   };
   taskMaster: {
     autoClaimPaused: boolean;
+    // #4159 — what slows auto-claim down (task-claim-pacing.ts). Only new
+    // claims are paced; a manual claim never is.
+    pacing: {
+      // Claim nothing onto a host at or above this 1-minute load per core.
+      maxLoadPerCore: number;
+      // At or above this share of a provider's window, one new claim per sweep.
+      quotaSlowdownPercent: number;
+      // This many rate-limited tasks of an agent stop new claims for it.
+      rateLimitParkThreshold: number;
+    };
     autoAdoptRebasedRemote: boolean;
     // Launch a task session (worker or reviewer) with only Mullion's MCP
     // server and the extra servers configured here (Claude Code only).

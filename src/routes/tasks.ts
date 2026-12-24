@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { claimPacingReason } from "../services/task-claim-pacing-sweep.js";
 import { registerTaskReviewRoutes } from "./tasks-review-routes.js";
 import { registerTaskPrerequisiteRoutes } from "./task-prerequisites-routes.js";
 import { registerTaskBatchRoutes } from "./task-batch-routes.js";
@@ -344,6 +345,16 @@ function withAutoReturnCapped<
   };
 }
 
+/** #4159 — why auto-claim is passing this ready task over, for its status line. */
+function withClaimPacing<T extends { id: number; status: string }>(
+  app: FastifyInstance,
+  row: T,
+  taskMaster: { enabled: boolean; autoClaimPaused: boolean },
+): T & { claimPacingReason: string | null } {
+  const paced = row.status === "ready" && taskMaster.enabled && !taskMaster.autoClaimPaused;
+  return { ...row, claimPacingReason: paced ? claimPacingReason(app, row.id) : null };
+}
+
 interface ListTasksQuery {
   status?: string;
   projectId?: string;
@@ -376,14 +387,18 @@ export async function tasksRoute(app: FastifyInstance) {
       const taskMaster = resolveTaskMasterConfig(app);
       const taskMasterEnabled = taskMaster.enabled;
       return rows.map((row) =>
-        withWaitKind(
-          withBlockedState(
-            withApprovalState(
-              app,
-              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-              taskMasterEnabled,
+        withClaimPacing(
+          app,
+          withWaitKind(
+            withBlockedState(
+              withApprovalState(
+                app,
+                withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+                taskMasterEnabled,
+              ),
             ),
           ),
+          taskMaster,
         ),
       );
     },
@@ -398,14 +413,18 @@ export async function tasksRoute(app: FastifyInstance) {
     const row = getTaskRowById(app, taskId);
     const taskMaster = resolveTaskMasterConfig(app);
     return row
-      ? withWaitKind(
-          withBlockedState(
-            withApprovalState(
-              app,
-              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-              taskMaster.enabled,
+      ? withClaimPacing(
+          app,
+          withWaitKind(
+            withBlockedState(
+              withApprovalState(
+                app,
+                withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+                taskMaster.enabled,
+              ),
             ),
           ),
+          taskMaster,
         )
       : null;
   }

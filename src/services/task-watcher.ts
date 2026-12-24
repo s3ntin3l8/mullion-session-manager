@@ -16,6 +16,7 @@ import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
 import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
+import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
   syncClosedIssueToLocal,
@@ -1160,6 +1161,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         { occupied, maxConcurrent },
         "[task-watcher] at capacity, skipping auto-claim sweep entirely",
       );
+      clearClaimPacing(app);
       return refreshedThisSweep;
     }
 
@@ -1171,6 +1173,9 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
 
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
+    // #4159 — host load, provider quota and rate-limit parks can lower (never
+    // raise) how many NEW tasks this sweep takes.
+    const pacing = startClaimPacing(app, remaining);
 
     for (const row of claimOrderFromDb(app, ready)) {
       if (remaining <= 0) break;
@@ -1239,6 +1244,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         continue;
       }
 
+      // A park's resume or a queued round (`resumeQueued`) is work already
+      // claimed, so it is never paced.
+      const paced = resumesPark || row.resumeQueued ? null : pacing.check(row.id);
+      if (paced?.held) continue;
+
       try {
         // enqueueTask never cap-checks (see this loop's own pre-count
         // comment above) — its failure reasons are all genuine problems
@@ -1250,6 +1260,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           remaining--;
           budgets.take(row.projectId);
           await fileOverlap.claimed(row);
+          paced?.claimed();
         } else {
           app.log.warn(
             { taskId: row.id, reason: outcome.reason },
@@ -1260,6 +1271,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         app.log.error({ err, taskId: row.id }, "[task-watcher] auto-claim threw unexpectedly");
       }
     }
+
+    pacing.finish();
 
     if (cappedOut) {
       app.log.warn(

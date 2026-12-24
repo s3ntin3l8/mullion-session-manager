@@ -32,17 +32,40 @@ export function quotaHoldDetail(info: QuarantinedTargetInfo): string {
 }
 
 /**
- * Resolves the Runway quarantine targets for a task's command and model
- * override (including `opencode/<provider>` when the agent is opencode) and
- * returns the first quarantined target, or null.
- *
- * Shared by `enqueueTask` and dispatch (`dispatchClaimedTask` /
- * `dispatchQueuedRetry`) so claim and dispatch always evaluate identical
- * targets.
+ * The Runway quota targets one task's claim would spend (including
+ * `opencode/<provider>` when the agent is opencode).
  *
  * A queued resume of a parked round is checked against that round's
  * `roundModels` entry, the model it will spawn on. A re-placement that then
  * drops a host-bound seed is only decided later, so it is gated as the round.
+ */
+export function taskClaimTargets(
+  app: FastifyInstance,
+  command: string,
+  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
+    Partial<Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason">>,
+): string[] {
+  const roundReason = task.resumeSeedPrompt ? task.resumeRoundReason : null;
+  return claimTargets(
+    app,
+    command,
+    commandIsOpencode(command)
+      ? resolveOpenCodeModel(app, {
+          taskModel: task.modelOverride ?? null,
+          issueBody: task.body,
+          role: "implementer",
+          roundModel: resolveRoundModel(app, command, roundReason),
+        })
+      : null,
+  );
+}
+
+/**
+ * The first quarantined target of a task's command and model override, or null.
+ *
+ * Shared by `enqueueTask` and dispatch (`dispatchClaimedTask` /
+ * `dispatchQueuedRetry`) so claim and dispatch always evaluate identical
+ * targets.
  */
 export function resolveQuarantinedTaskTarget(
   app: FastifyInstance,
@@ -50,22 +73,7 @@ export function resolveQuarantinedTaskTarget(
   task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
     Partial<Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason">>,
 ): QuarantinedTargetInfo | null {
-  const roundReason = task.resumeSeedPrompt ? task.resumeRoundReason : null;
-  return quarantinedTarget(
-    app,
-    claimTargets(
-      app,
-      command,
-      commandIsOpencode(command)
-        ? resolveOpenCodeModel(app, {
-            taskModel: task.modelOverride ?? null,
-            issueBody: task.body,
-            role: "implementer",
-            roundModel: resolveRoundModel(app, command, roundReason),
-          })
-        : null,
-    ),
-  );
+  return quarantinedTarget(app, taskClaimTargets(app, command, task));
 }
 
 /**

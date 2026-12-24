@@ -518,6 +518,21 @@ describe("sanitizeSettings", () => {
       expect(result.taskMaster.autoClaimPaused).toBe(true);
     });
 
+    it("claim pacing merges field by field and repairs out-of-range values (#4159)", () => {
+      const merged = mergeSettings({ taskMaster: { pacing: { maxLoadPerCore: 1.5 } } });
+      expect(merged.taskMaster.pacing).toEqual({
+        maxLoadPerCore: 1.5,
+        quotaSlowdownPercent: 80,
+        rateLimitParkThreshold: 2,
+      });
+      const dirty = mergeSettings({
+        taskMaster: {
+          pacing: { maxLoadPerCore: 0, quotaSlowdownPercent: 101, rateLimitParkThreshold: 0 },
+        },
+      });
+      expect(sanitizeSettings(dirty).taskMaster.pacing).toEqual(DEFAULT_SETTINGS.taskMaster.pacing);
+    });
+
     // #741 — the two Task Master agent defaults are plain strings with no
     // sentinel semantics (they have no env counterpart to inherit), so they
     // must survive deepMerge end to end like any other string leaf.

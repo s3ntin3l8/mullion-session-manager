@@ -325,6 +325,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
+    pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
