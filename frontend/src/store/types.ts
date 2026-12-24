@@ -946,6 +946,8 @@ export interface UiSlice {
   // above. Safe to call more than once — always just re-syncs from the
   // server's current copy.
   hydrateSettings: () => Promise<void>;
+  /** #4376 — reads the settings again; keeps the current ones on failure. */
+  refetchSettings: () => Promise<void>;
   // The one write path for every preference: deep-merges `patch` into local
   // `settings` optimistically (so the UI reflects it immediately), then
   // fires a debounced PATCH /api/settings so a slider/number-field drag

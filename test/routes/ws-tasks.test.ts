@@ -227,4 +227,40 @@ describe("tasks WS route (/ws/tasks, #488)", () => {
 
     ws.close();
   });
+
+  it("sends one value-free settings frame for a PATCH that changes something (#4376)", async () => {
+    const { app, port } = await buildAndListen();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/tasks`);
+    const messages = collectJsonMessages(ws);
+    await waitForOpen(ws);
+    const patch = async (autoClaimPaused: boolean) => {
+      const res = await app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { taskMaster: { autoClaimPaused } },
+      });
+      expect(res.statusCode).toBe(200);
+    };
+
+    // Unchanged (the default, with no row yet), a change, then a repeat.
+    await patch(false);
+    await patch(true);
+    await patch(true);
+    await patch(false);
+
+    // Frames arrive in order, so two means neither no-op sent one.
+    await waitUntil(() => messages.length >= 2);
+    expect(messages).toHaveLength(2);
+    for (const message of messages) {
+      expect(message).toEqual({
+        taskId: 0,
+        projectId: 0,
+        kind: "settings",
+        ts: expect.any(Number),
+      });
+    }
+
+    ws.close();
+    await app.close();
+  });
 });

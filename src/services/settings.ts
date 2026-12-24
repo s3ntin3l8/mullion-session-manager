@@ -3,6 +3,8 @@ import { sanitizeOptInIds } from "./cleanup-opt-ins.js";
 import { clampGitIdentityField } from "./git-identity.js";
 import { DEVICE_EMULATOR_GPU_PATTERN } from "./device-defaults.js";
 import { eq } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import { broadcastTaskEvent } from "./task-events.js";
 import type { FastifyInstance } from "fastify";
 import { settings as settingsTable } from "../db/schema.js";
 import type { getDb } from "../db/client.js";
@@ -1213,6 +1215,11 @@ export function applySettingsPatch(
     .values({ id: SETTINGS_ROW_ID, data })
     .onConflictDoUpdate({ target: settingsTable.id, set: { data, updatedAt: new Date() } })
     .run();
+
+  // #4376 — tell open dashboards to refetch, only for a real change.
+  if (!isDeepStrictEqual(JSON.parse(data), JSON.parse(JSON.stringify(previous)))) {
+    broadcastTaskEvent({ taskId: 0, projectId: 0, kind: "settings", ts: Date.now() });
+  }
 
   // Live-reconfigure the reconciler timer (see plugins/pty.ts) rather than
   // only picking up the new interval on next process restart.

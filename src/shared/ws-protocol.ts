@@ -213,4 +213,8 @@ export type TaskEvent =
   // #3592 — a project's settings changed outside the dashboard (an agent set
   // its setup recipe over the control socket). Doorbell shape: the frontend
   // refetches its projects, so an open Edit project dialog shows the change.
-  | { taskId: number; projectId: number; kind: "project"; ts: number };
+  | { taskId: number; projectId: number; kind: "project"; ts: number }
+  // #4376 — the stored settings changed (settings.ts's applySettingsPatch).
+  // Doorbell shape: the frontend refetches them. The frame reaches every
+  // dashboard client, so it carries no values; `taskId` and `projectId` are 0.
+  | { taskId: number; projectId: number; kind: "settings"; ts: number };

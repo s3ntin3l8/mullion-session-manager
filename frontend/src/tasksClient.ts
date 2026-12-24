@@ -24,6 +24,15 @@ const RECONNECT_MAX_DELAY_MS = 8000;
 export interface TasksClientHandle {
   /** Stops reconnecting and closes the current connection, if any. */
   close: () => void;
+  isOpen: () => boolean;
+  /** Skips the backoff wait, if a reconnect is waiting for one. */
+  reconnectNow: () => void;
+}
+
+export interface TasksConnectionListeners {
+  onDrop?: () => void;
+  /** The connection opened again after a drop. */
+  onReopen?: () => void;
 }
 
 // #490a — this used to hardcode `kind === "transition" || kind ===
@@ -44,6 +53,7 @@ const TASK_EVENT_KINDS: Record<TaskEvent["kind"], true> = {
   nudge: true,
   setup: true,
   project: true,
+  settings: true,
 };
 
 function isTaskWireMessage(value: unknown): boolean {
@@ -59,11 +69,15 @@ function isTaskWireMessage(value: unknown): boolean {
  * itself is deliberately not passed through — see store.ts's own comment
  * on why a debounced refetch, not payload-driven patching, is the
  * consumer shape here. */
-export function connectTasksStream(onTaskEvent: (kind: string) => void): TasksClientHandle {
+export function connectTasksStream(
+  onTaskEvent: (kind: string) => void,
+  listeners: TasksConnectionListeners = {},
+): TasksClientHandle {
   let ws: WebSocket | null = null;
   let destroyed = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
+  let dropped = false;
 
   function connect(): void {
     if (destroyed) return;
@@ -74,6 +88,10 @@ export function connectTasksStream(onTaskEvent: (kind: string) => void): TasksCl
 
     socket.addEventListener("open", () => {
       reconnectAttempt = 0;
+      if (dropped) {
+        dropped = false;
+        listeners.onReopen?.();
+      }
     });
 
     socket.addEventListener("message", (event) => {
@@ -89,12 +107,17 @@ export function connectTasksStream(onTaskEvent: (kind: string) => void): TasksCl
 
     socket.addEventListener("close", () => {
       if (destroyed) return;
+      dropped = true;
+      listeners.onDrop?.();
       const delay = Math.min(
         RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempt,
         RECONNECT_MAX_DELAY_MS,
       );
       reconnectAttempt += 1;
-      reconnectTimer = setTimeout(connect, delay);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
     });
   }
 
@@ -105,6 +128,14 @@ export function connectTasksStream(onTaskEvent: (kind: string) => void): TasksCl
       destroyed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
+    },
+    isOpen: () => ws?.readyState === WebSocket.OPEN,
+    reconnectNow: () => {
+      if (!reconnectTimer) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      reconnectAttempt = 0;
+      connect();
     },
   };
 }
