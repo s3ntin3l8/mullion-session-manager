@@ -113,6 +113,31 @@ it("shows the diverged head hold on the reviewing card", () => {
   expect(screen.queryByText("Waiting for the review to start")).toBeNull();
 });
 
+it("counts base-branch commits apart from the task's own on a diverged card (#4261)", () => {
+  tasks = [
+    makeTask({
+      id: 1,
+      status: "reviewing",
+      reviewPhase: "head-diverged",
+      needsHumanReason: "head-diverged",
+      headDivergence: JSON.stringify({
+        prHeadSha: "a".repeat(40),
+        localTip: "b".repeat(40),
+        dirty: false,
+        detachedOrBusy: false,
+        localOnlyCommits: [{ sha: "abc1234000000000", subject: "feat: unpushed" }],
+        baseCommits: { branch: "main", count: 10 },
+        matchedCount: 1,
+        unknown: false,
+        canAdopt: false,
+      }),
+    }),
+  ];
+  render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Local-only: abc1234 feat: unpushed");
+  expect(screen.getByRole("status")).toHaveTextContent("Also local: 10 commits from main");
+});
+
 describe("automatic retry notice for a first inconclusive review", () => {
   it("renders 'retrying automatically at' for a future inconclusiveRetryAt", () => {
     const future = new Date(Date.now() + 30 * 60_000).toISOString();

@@ -75,17 +75,45 @@ async function readCommitSubjects(cwd: string, shas: string[]): Promise<LocalOnl
 }
 
 /**
+ * The commits of `remoteCommit..tip` that `origin/<baseRef>` does not contain,
+ * or null when the base cannot be read. Display only: it never feeds `canAdopt`.
+ */
+async function commitsNotOnBase(
+  cwd: string,
+  baseRef: string,
+  remoteCommit: string,
+  tip: string,
+): Promise<Set<string> | null> {
+  if (!isPlainBranchName(baseRef)) return null;
+  const base = await resolveCommitSha(cwd, `refs/remotes/origin/${baseRef}`);
+  if (!base) return null;
+  const out = await strictStdout(cwd, ["rev-list", `${remoteCommit}..${tip}`, `^${base}`]);
+  if (out === null) return null;
+  return new Set(
+    out
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+/**
  * Inspect whether `refs/heads/<branch>` in `cwd` can be safely reset to
  * `prHeadSha` without discarding any local commit or uncommitted change.
  *
  * Uses `git cherry <prHeadSha> <tip>` plus explicit merge-commit and
  * non-merge-count checks so empty or merge commits that `git cherry` omits
  * are treated as local-only (fail closed). Never throws.
+ *
+ * `baseRef` is the PR's base branch name. Local-only commits already on
+ * `origin/<baseRef>` are counted in `baseCommits` instead of listed; whether
+ * the branch can be adopted does not depend on it.
  */
 export async function inspectHeadDivergence(
   cwd: string,
   branch: string,
   prHeadSha: string,
+  baseRef?: string,
 ): Promise<HeadDivergenceInfo> {
   if (!isSafeAbsolutePath(cwd) || !isPlainBranchName(branch) || !FULL_SHA_RE.test(prHeadSha)) {
     return unknownInfo(prHeadSha);
@@ -163,13 +191,19 @@ export async function inspectHeadDivergence(
     }
   }
 
-  const localOnlyShas = [...unmatchedSet];
+  const allLocalOnly = [...unmatchedSet];
+  const notOnBase =
+    baseRef && allLocalOnly.length > 0
+      ? await commitsNotOnBase(cwd, baseRef, remoteCommit, tip)
+      : null;
+  const localOnlyShas = notOnBase ? allLocalOnly.filter((sha) => notOnBase.has(sha)) : allLocalOnly;
+  const baseCount = allLocalOnly.length - localOnlyShas.length;
   const localOnlyCommits = await readCommitSubjects(cwd, localOnlyShas);
   const matchedCount = matchedShas.size;
   const totalCount = mergeShas.length + nonMergeShas.length;
   // When totalCount is 0, `remoteCommit..tip` is empty (tip is strictly behind
   // `remoteCommit`), so every local commit is already contained by ancestry.
-  const canAdopt = !dirty && !busy && localOnlyCommits.length === 0 && matchedCount === totalCount;
+  const canAdopt = !dirty && !busy && allLocalOnly.length === 0 && matchedCount === totalCount;
 
   return {
     prHeadSha: remoteCommit,
@@ -177,6 +211,7 @@ export async function inspectHeadDivergence(
     dirty,
     detachedOrBusy: busy,
     localOnlyCommits,
+    ...(baseRef && baseCount > 0 ? { baseCommits: { branch: baseRef, count: baseCount } } : {}),
     matchedCount,
     unknown: false,
     canAdopt,
@@ -193,8 +228,10 @@ export async function adoptRemoteHead(
   cwd: string,
   branch: string,
   prHeadSha: string,
+  baseRef?: string,
 ): Promise<AdoptRemoteHeadResult> {
-  const info = await inspectHeadDivergence(cwd, branch, prHeadSha);
+  // `baseRef` only shapes the `info` a refusal reports.
+  const info = await inspectHeadDivergence(cwd, branch, prHeadSha, baseRef);
   if (info.unknown) return { outcome: "refused", reason: "unknown", info };
   if (info.localTip === info.prHeadSha) {
     return { outcome: "already-in-sync", head: info.prHeadSha };

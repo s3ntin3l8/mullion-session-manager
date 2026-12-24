@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatLocalOnlyCommit, parseHeadDivergence } from "./headDivergence.js";
+import { formatBaseCommits, formatLocalOnlyCommit, parseHeadDivergence } from "./headDivergence.js";
 
 describe("headDivergence helpers", () => {
   it("parses valid head divergence JSON and rejects malformed payloads", () => {
@@ -14,6 +14,12 @@ describe("headDivergence helpers", () => {
       canAdopt: false,
     };
     expect(parseHeadDivergence(JSON.stringify(valid))).toEqual(valid);
+    const withBase = { ...valid, baseCommits: { branch: "main", count: 3 } };
+    expect(parseHeadDivergence(JSON.stringify(withBase))).toEqual(withBase);
+    expect(parseHeadDivergence(JSON.stringify({ ...valid, baseCommits: { count: 3 } }))).toEqual(
+      valid,
+    );
+    expect(formatBaseCommits({ branch: "main", count: 1 })).toBe("1 commit from main");
     expect(parseHeadDivergence(null)).toBeNull();
     expect(parseHeadDivergence("not json")).toBeNull();
     expect(parseHeadDivergence(JSON.stringify({ prHeadSha: "abc" }))).toBeNull();

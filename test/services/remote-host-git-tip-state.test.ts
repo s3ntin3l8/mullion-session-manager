@@ -22,8 +22,25 @@ describe("git.worktreeTipState", () => {
     expect(request).toHaveBeenCalledWith(
       `/internal/git-head-divergence?cwd=%2Frepo&branch=mullion%2Ftask-1-x&sha=${"a".repeat(40)}`,
       undefined,
-      135_000,
+      155_000,
     );
+  });
+
+  it("forwards the PR base branch to both divergence routes (#4261)", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const git = createGitClient({ request: request as unknown as GitRequest });
+    const sha = "a".repeat(40);
+    await git.inspectHeadDivergence("/repo", "mullion/task-1-x", sha, "release/1.x");
+    await git.adoptRemoteHead("/repo", "mullion/task-1-x", sha, "release/1.x");
+    expect(request.mock.calls[0]?.[0]).toContain("&baseRef=release%2F1.x");
+    expect(request.mock.calls[1]?.[1]).toMatchObject({
+      body: JSON.stringify({
+        cwd: "/repo",
+        branch: "mullion/task-1-x",
+        sha,
+        baseRef: "release/1.x",
+      }),
+    });
   });
 
   it("passes a dedicated timeout budget to adoptRemoteHead", async () => {
@@ -33,7 +50,7 @@ describe("git.worktreeTipState", () => {
     expect(request).toHaveBeenCalledWith(
       "/internal/git-adopt-remote",
       expect.objectContaining({ method: "POST" }),
-      145_000,
+      165_000,
     );
   });
 

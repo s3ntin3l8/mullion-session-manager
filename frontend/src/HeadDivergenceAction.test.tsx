@@ -131,4 +131,33 @@ describe("HeadDivergenceAction", () => {
       screen.getByText("Reconcile the worktree branch with the pull request to resume review."),
     ).toBeInTheDocument();
   });
+
+  it("says why when every unmatched commit is from the base branch (#4261)", () => {
+    const task = makeTask({
+      id: 11,
+      status: "reviewing",
+      needsHumanReason: "head-diverged",
+      reviewPhase: "head-diverged",
+      headDivergence: JSON.stringify({
+        prHeadSha: "a".repeat(40),
+        localTip: "b".repeat(40),
+        dirty: false,
+        detachedOrBusy: false,
+        localOnlyCommits: [],
+        baseCommits: { branch: "main", count: 10 },
+        matchedCount: 1,
+        unknown: false,
+        canAdopt: false,
+      }),
+    });
+
+    render(<HeadDivergenceAction task={task} />);
+    expect(screen.queryByRole("button", { name: "Adopt remote head" })).toBeNull();
+    expect(
+      screen.getByText(
+        "The local branch also has 10 commits from main that the remote PR head does not.",
+        { normalizer: (text) => text.replace(/\s+/g, " ").trim() },
+      ),
+    ).toBeInTheDocument();
+  });
 });

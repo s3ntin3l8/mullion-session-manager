@@ -249,6 +249,53 @@ describe("internal routes: task master proxy and task artifacts", () => {
       await app.close();
     });
 
+    it("GET /internal/git-head-divergence takes the PR base branch (#4261)", async () => {
+      const { repoRoot, worktreePath, run, branch } = await makeTaskWorktreeRepo();
+      const previousRoots = process.env.PROJECTS_ROOTS;
+      process.env.PROJECTS_ROOTS = repoRoot;
+      const app = await buildApp();
+      try {
+        fs.writeFileSync(path.join(worktreePath, "b.txt"), "b");
+        run(["add", "b.txt"], worktreePath);
+        run(["commit", "-m", "work"], worktreePath);
+        const prHead = run(["rev-parse", "HEAD"], worktreePath).toString().trim();
+        fs.writeFileSync(path.join(worktreePath, "c.txt"), "c");
+        run(["add", "c.txt"], worktreePath);
+        run(["commit", "-m", "on base"], worktreePath);
+        run(["update-ref", "refs/remotes/origin/main", "HEAD"], worktreePath);
+
+        const inspect = async (extra: string) => {
+          const res = await app.inject({
+            url: `/internal/git-head-divergence?cwd=${encodeURIComponent(worktreePath)}&branch=${encodeURIComponent(branch)}&sha=${prHead}${extra}`,
+            headers: agentAuth(app),
+          });
+          expect(res.statusCode).toBe(200);
+          return res.json();
+        };
+        expect(await inspect("&baseRef=main")).toMatchObject({
+          localOnlyCommits: [],
+          baseCommits: { branch: "main", count: 1 },
+          canAdopt: false,
+        });
+        expect((await inspect("")).localOnlyCommits).toHaveLength(1);
+
+        const adopt = await app.inject({
+          method: "POST",
+          url: "/internal/git-adopt-remote",
+          headers: agentAuth(app),
+          payload: { cwd: worktreePath, branch, sha: prHead, baseRef: "main" },
+        });
+        expect(adopt.json()).toMatchObject({
+          outcome: "refused",
+          info: { baseCommits: { branch: "main", count: 1 } },
+        });
+      } finally {
+        await app.close();
+        process.env.PROJECTS_ROOTS = previousRoots;
+        fs.rmSync(repoRoot, { recursive: true, force: true });
+      }
+    });
+
     it("compares the branch trees on the agent and pushes only with the compared lease", async () => {
       const { repoRoot, worktreePath, branch, run } = await makeTaskWorktreeRepo();
       const remote = path.join(repoRoot, "remote.git");

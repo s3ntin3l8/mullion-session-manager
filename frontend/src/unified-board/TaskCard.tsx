@@ -23,7 +23,11 @@ import { describeTaskHost } from "../lib/hostBadge.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
 import { isPlainClick, openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { parseWorkflowChange, visibleTaskSyncError } from "../workflowChange.js";
-import { formatLocalOnlyCommit, parseHeadDivergence } from "../headDivergence.js";
+import {
+  formatBaseCommits,
+  formatLocalOnlyCommit,
+  parseHeadDivergence,
+} from "../headDivergence.js";
 import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
@@ -664,6 +668,11 @@ export function TaskCard({
                 Local-only: {headDivergence.localOnlyCommits.map(formatLocalOnlyCommit).join(", ")}
               </div>
             )}
+          {headDivergence && !headDivergence.canAdopt && headDivergence.baseCommits && (
+            <div className="task-card-review-round-detail">
+              Also local: {formatBaseCommits(headDivergence.baseCommits)}
+            </div>
+          )}
         </div>
       )}
       {/* D5 — "sent back to the worker" is the single most useful fact

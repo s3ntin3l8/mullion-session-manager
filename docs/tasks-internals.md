@@ -927,7 +927,10 @@ reviewing` transition itself — `task-reconciler.ts`'s
   commits against the PR head by patch identity (`git cherry`), failing closed
   for merge commits, commits `git cherry` omits (such as empty commits), dirty
   worktrees, detached HEADs, or in-progress git operations, and records the
-  result in `tasks.headDivergence`. When the worktree is clean and every local
+  result in `tasks.headDivergence`. Unmatched commits already on
+  `origin/<PR base branch>` are counted in `baseCommits`, not listed, which
+  changes only the report: they still block adoption. An older agent, or a base
+  ref that does not resolve, lists them all. When the worktree is clean and every local
   commit is patch-equivalent to one on the remote, the detail drawer offers
   **Adopt remote head** (`POST /api/tasks/:id/adopt-remote-head`), which
   re-verifies patch equivalence and cleanliness before running
