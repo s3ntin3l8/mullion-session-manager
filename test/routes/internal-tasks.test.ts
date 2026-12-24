@@ -243,6 +243,22 @@ describe("internal routes: task master proxy and task artifacts", () => {
       const branches = execFileSync("git", ["-C", remote, "branch"], { env: gitEnv() }).toString();
       expect(branches).toContain(branch);
 
+      // A commit that landed on the remote from elsewhere: the agent skips
+      // the push and says so.
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: worktreePath, stdio: "pipe", env: gitEnv() })
+          .toString()
+          .trim();
+      const ahead = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "elsewhere");
+      git("push", "origin", `${ahead}:refs/heads/${branch}`);
+      const behind = await app.inject({
+        method: "POST",
+        url: "/internal/git-push",
+        headers: agentAuth(app),
+        payload: { cwd: worktreePath, branch, token: "ghp_supersecrettoken" },
+      });
+      expect(behind.json()).toEqual({ ok: true, behindRemote: true });
+
       process.env.PROJECTS_ROOTS = previousRoots;
       fs.rmSync(repoRoot, { recursive: true, force: true });
       fs.rmSync(remote, { recursive: true, force: true });

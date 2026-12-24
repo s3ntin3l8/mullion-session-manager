@@ -192,6 +192,46 @@ describe("promoteTaskToPR", () => {
     mockUpdatePullRequestTitle.mockResolvedValue(undefined);
   });
 
+  describe("a worktree that is only behind its pull request (#4326)", () => {
+    it("pushes nothing, marks the PR ready and clears the sync error", async () => {
+      const remote = createBareRemote();
+      const cwd = createGitRepoWithRemote(remote);
+      const wt = path.join(cwd, ".mullion-worktrees", "mullion-task-1");
+      git(cwd, ["worktree", "add", "-b", "mullion/task-1", wt, "main"]);
+      fs.writeFileSync(path.join(wt, "b.txt"), "b");
+      git(wt, ["add", "-A"]);
+      git(wt, ["commit", "-m", "task work", "--no-verify"]);
+      git(wt, ["push", "origin", "mullion/task-1"]);
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), "task-promote-test-other-"));
+      git(other, ["clone", remote, "."]);
+      git(other, ["checkout", "mullion/task-1"]);
+      git(other, ["commit", "--allow-empty", "-m", "update branch", "--no-verify"]);
+      git(other, ["push", "origin", "mullion/task-1"]);
+      const updated = git(remote, ["rev-parse", "mullion/task-1"]).trim();
+      mockGetPullRequestByNumber.mockResolvedValue({
+        number: 9,
+        htmlUrl: "https://github.com/test-owner/test-repo/pull/9",
+        title: "Some task",
+        draft: true,
+        nodeId: "PR_node",
+      });
+      const info = vi.fn();
+
+      const result = await promoteTaskToPR(
+        { config: {}, log: { info, warn: vi.fn() } } as never,
+        baseTask({ worktreePath: wt, branchName: "mullion/task-1", prNumber: 9 }),
+        baseProject({ cwd }),
+      );
+
+      expect(result).toMatchObject({ ok: true, prNumber: 9 });
+      expect(git(remote, ["rev-parse", "mullion/task-1"]).trim()).toBe(updated);
+      expect(mockMarkPullRequestReadyForReview).toHaveBeenCalledWith("ghp_token", "PR_node");
+      expect(mockClearGithubSyncError).toHaveBeenCalledWith(expect.anything(), 1);
+      expect(info).toHaveBeenCalledWith({ taskId: 1 }, expect.stringContaining("not pushed"));
+      for (const dir of [remote, cwd, other]) fs.rmSync(dir, { recursive: true, force: true });
+    });
+  });
+
   describe("a worktree left stale by an outside rebase", () => {
     // A task worktree on mullion/task-1 with one commit, whose branch ref is
     // then moved to a rebased tip from a second (detached) checkout. The task

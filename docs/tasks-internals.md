@@ -2150,6 +2150,13 @@ resulting PR is the real gate, and an arbitrary repo's pre-push suite (which
 can run a full test suite, install tooling, etc.) is not something this
 synchronous push can afford to wait on.
 
+**A worktree that is only behind.** GitHub can move a PR branch without the
+worktree following ("Update branch", the blocker sweep). A `mullion/task-*`
+branch that is a strict ancestor of the fetched remote one, and whose reflog
+never had the remote sha as its tip, is not pushed; `pushBranch` returns
+`behindRemote` and promotion carries on. A commit the worker dropped on purpose
+is still force-pushed.
+
 **Stale-worktree resync.** A branch moved from outside its worktree (a rebase
 done in another checkout) leaves HEAD following the ref while the index and
 files stay at the old tip, so `git status` shows the reversed rebase delta as
