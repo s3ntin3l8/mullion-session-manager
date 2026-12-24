@@ -4,12 +4,7 @@ import { projects } from "../db/schema.js";
 import { MAX_HOST_CWDS } from "../shared/constants.js";
 import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 import { cloneHostCheckout } from "./host-git.js";
-import {
-  afterHostRelease,
-  hostUpdatingReason,
-  isHostHeld,
-  startBackgroundHostStep,
-} from "./host-holds.js";
+import { hostUpdatingReason, isHostHeld, startBackgroundHostStep } from "./host-holds.js";
 import { getHostRow, LOCAL_HOST_ID } from "./host-registry.js";
 import { parseHostCwds, serializeHostCwds } from "./placement.js";
 import { cloneNameFromRemote, cloneUrlFromRemote, warmProjectOriginUrl } from "./project-origin.js";
@@ -157,9 +152,7 @@ async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> 
       "[checkout-materialize] checkout ready",
     );
     // Install dependencies in the fresh checkout; fire-and-forget, never fails the job.
-    const setup = () => startSetupAfterClone(app, project, job.hostId, written.cwd);
-    if (isHostHeld(job.hostId)) afterHostRelease(job.hostId, async () => setup());
-    else setup();
+    startSetupAfterClone(app, project, job.hostId, written.cwd);
   } catch (err) {
     fail("failed", err instanceof Error ? err.message : String(err));
   }

@@ -31,8 +31,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { sessions, type projects } from "../db/schema.js";
-
-type ProjectRow = typeof projects.$inferSelect;
+import { afterHostRelease, isHostHeld, startBackgroundHostStep } from "./host-holds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote } from "./host-git.js";
 import { buildSessionEnv } from "./session-env.js";
@@ -52,6 +51,8 @@ export {
   type SetupStatus,
   type SetupRunResult,
 } from "./setup-recipe-shared.js";
+
+type ProjectRow = typeof projects.$inferSelect;
 
 // `<sessionId>`, `checkout-<projectId>` (a clone), or `dock-<n>` (a dock start
 // waiting for its recipe before it has a session row, #3588).
@@ -393,6 +394,16 @@ function setStatus(
 }
 
 /**
+ * Runs a fire-and-forget recipe as its own step of the host (issue #4351), so
+ * an update waits for it even after the step that started it has ended. A held
+ * host gets it after the release. `run` handles its own failure.
+ */
+function runAsHostStep(hostId: string, run: () => Promise<void>): void {
+  if (isHostHeld(hostId)) afterHostRelease(hostId, async () => runAsHostStep(hostId, run));
+  else startBackgroundHostStep(hostId, "running a setup recipe", run);
+}
+
+/**
  * Fire-and-forget: run `project.setupRecipe` in a worktree just cut for
  * `session`, on its host, and record the outcome on the session row. Does
  * nothing (status stays null) when the project has no recipe. Never throws and
@@ -406,29 +417,35 @@ export function startSetupRecipe(
   const recipe = project.setupRecipe?.trim();
   if (!recipe) return;
   setStatus(app, session.id, project.id, "running");
-  void runSetupOnHost(app, session.hostId, {
-    cwd: session.cwd,
-    recipe,
-    logKey: String(session.id),
-  })
-    .then((result) => {
-      if (result.outcome === "busy") {
-        // Another session is already installing in this directory: this one
-        // has nothing of its own to report.
-        app.db.update(sessions).set({ setupStatus: null }).where(eq(sessions.id, session.id)).run();
-        broadcastTaskEvent({ taskId: 0, projectId: project.id, kind: "setup", ts: Date.now() });
-        return;
-      }
-      setStatus(app, session.id, project.id, result.outcome, result.logPath || undefined);
+  runAsHostStep(session.hostId, () =>
+    runSetupOnHost(app, session.hostId, {
+      cwd: session.cwd,
+      recipe,
+      logKey: String(session.id),
     })
-    .catch((err) => {
-      app.log.warn({ err, sessionId: session.id }, "setup recipe: run failed unexpectedly");
-      try {
-        setStatus(app, session.id, project.id, "failed");
-      } catch {
-        // The row may be gone (session deleted mid-run); nothing to flag.
-      }
-    });
+      .then((result) => {
+        if (result.outcome === "busy") {
+          // Another session is already installing in this directory: this one
+          // has nothing of its own to report.
+          app.db
+            .update(sessions)
+            .set({ setupStatus: null })
+            .where(eq(sessions.id, session.id))
+            .run();
+          broadcastTaskEvent({ taskId: 0, projectId: project.id, kind: "setup", ts: Date.now() });
+          return;
+        }
+        setStatus(app, session.id, project.id, result.outcome, result.logPath || undefined);
+      })
+      .catch((err) => {
+        app.log.warn({ err, sessionId: session.id }, "setup recipe: run failed unexpectedly");
+        try {
+          setStatus(app, session.id, project.id, "failed");
+        } catch {
+          // The row may be gone (session deleted mid-run); nothing to flag.
+        }
+      }),
+  );
 }
 
 /**
@@ -445,15 +462,17 @@ export function startSetupAfterClone(
 ): void {
   const recipe = project.setupRecipe?.trim();
   if (!recipe) return;
-  void runSetupOnHost(app, hostId, { cwd, recipe, logKey: `checkout-${project.id}` }).then(
-    (result) => {
-      if (result.outcome !== "ok" && result.outcome !== "busy") {
-        app.log.warn(
-          { projectId: project.id, hostId, outcome: result.outcome },
-          "setup recipe after clone did not succeed",
-        );
-      }
-    },
-    () => {},
+  runAsHostStep(hostId, () =>
+    runSetupOnHost(app, hostId, { cwd, recipe, logKey: `checkout-${project.id}` }).then(
+      (result) => {
+        if (result.outcome !== "ok" && result.outcome !== "busy") {
+          app.log.warn(
+            { projectId: project.id, hostId, outcome: result.outcome },
+            "setup recipe after clone did not succeed",
+          );
+        }
+      },
+      () => {},
+    ),
   );
 }
