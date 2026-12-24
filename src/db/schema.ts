@@ -1835,8 +1835,9 @@ export const tasks = sqliteTable(
     // change (the `tasks_clear_auto_approve_hold` migration): a future table
     // rebuild must recreate it. A new PR head clears it from the sweep.
     autoApproveHold: text("auto_approve_hold", { enum: AUTO_APPROVE_HOLD_REASONS }),
-    // The PR head the hold applies to, as the PR poller's cache reported it.
-    // Null until the first sweep after the reason changed.
+    // The PR head the hold applies to: the live one the sweep's visit read. The
+    // poller's cache only fills an empty value where the visit read no head;
+    // a null one takes the live head on a later `clearHoldOnNewHead`.
     autoApproveHoldHeadSha: text("auto_approve_hold_head_sha"),
     // Durable "this round's review post has not landed on GitHub yet" marker:
     // a JSON `PendingReviewPost` (task-github-sync.ts) holding everything a
