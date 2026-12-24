@@ -90,6 +90,7 @@ const { readRateLimitReset } = await import("../../src/services/rate-limit-reset
 const { MinimaxPlanResetReader, setMinimaxPlanResetReader } =
   await import("../../src/services/minimax-plan-reset.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
+const { isTaskBusy } = await import("../../src/services/task-slow-work.js");
 const { tasks, sessions, sessionEvents } = await import("../../src/db/schema.js");
 const { MAX_RAPID_REBASE_ABORTS } = await import("../../src/services/worker-rapid-exit.js");
 const { eq } = await import("drizzle-orm");
@@ -298,6 +299,30 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rateLimitMessage).toBe(message);
     expect(row.reviewSessionId).toBeNull();
     expect(terminate).toHaveBeenCalledWith(String(session.id));
+  });
+
+  // Issue #4335 — the in-flight hold stops the worker: a kill its host is slow
+  // to answer must not hold the rest of the reconcile pass.
+  it("finishes the pass while the held worker's kill is still unanswered", async () => {
+    const { app, task, session, spawnedAt, terminate, stopFailure } = await rebaseTask(
+      "p-rl-slow-kill",
+      { reviewing: true },
+    );
+    stopFailure(codexTimeOnly(90 * 60_000).message, spawnedAt.getTime() + 20_000);
+    let answer!: () => void;
+    terminate.mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    const status = () =>
+      app.db.select().from(sessions).where(eq(sessions.id, session.id)).get()!.status;
+
+    await reconcileTasks(app);
+
+    expect(terminate).toHaveBeenCalledWith(String(session.id));
+    expect(isTaskBusy(task.id)).toBe(true);
+    expect(status()).toBe("active");
+
+    answer();
+    await vi.waitFor(() => expect(isTaskBusy(task.id)).toBe(false));
+    expect(status()).toBe("killed");
   });
 
   it("respawns once the reset has passed, clearing the rate-limit marker", async () => {

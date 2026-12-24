@@ -17,6 +17,7 @@ import {
   isReviewReturnHeld,
   sameReviewConditions,
 } from "./task-review-return-record.js";
+import { runTaskStep } from "./task-slow-work.js";
 
 /** Tasks with an attempt in flight: an overlapping tick leaves them alone. */
 const inFlight = new WeakMap<FastifyInstance, Set<number>>();
@@ -33,7 +34,8 @@ export async function processPendingReviewReturns(app: FastifyInstance): Promise
     if (busy.has(id)) continue;
     busy.add(id);
     try {
-      await processOne(app, id);
+      // #4335 — a restart terminates the old session, which a slow host may sit on.
+      await runTaskStep(app, id, () => processOne(app, id));
     } catch (err) {
       app.log.warn({ err, taskId: id }, "task reconcile: retrying a review return failed");
     } finally {

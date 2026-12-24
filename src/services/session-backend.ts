@@ -87,6 +87,7 @@ import {
   type WaitOutputRequest,
 } from "./session-prompt.js";
 import type { PromptInput } from "./session-prompt.js";
+import { yieldWhileKilling } from "./task-slow-work.js";
 import { deliverInterrupt, type InterruptOutcome } from "./session-interrupt.js";
 
 /**
@@ -680,7 +681,7 @@ class LocalBackend implements SessionBackend {
   }
 
   async terminate(id: string): Promise<void> {
-    await this.app.pty.terminate(id);
+    await yieldWhileKilling(this.app.pty.terminate(id));
   }
 
   async getScrollback(id: string): Promise<Buffer> {
@@ -1140,7 +1141,7 @@ export class RemoteBackend implements SessionBackend {
   }
 
   terminate(id: string): Promise<void> {
-    return this.mutating("terminate", this.client.sessions.terminate(id));
+    return yieldWhileKilling(this.mutating("terminate", this.client.sessions.terminate(id)));
   }
 
   getScrollback(id: string): Promise<Buffer> {
