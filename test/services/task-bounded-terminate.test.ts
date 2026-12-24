@@ -74,7 +74,7 @@ describe("terminateForSweep", () => {
     expect(t.set).not.toHaveBeenCalled();
   });
 
-  it("logs a failure that arrives late, and lets a later tick try again", async () => {
+  it("reports a late failure to the next call, then lets a later one try again", async () => {
     vi.useFakeTimers();
     const t = setup();
     const first = terminateForSweep(t.app, t.backend, 7);
@@ -83,9 +83,22 @@ describe("terminateForSweep", () => {
     t.fail(new Error("late"));
     await vi.advanceTimersByTimeAsync(0);
     expect(t.warn).toHaveBeenCalledTimes(1);
+    await expect(terminateForSweep(t.app, t.backend, 7)).rejects.toThrow("late");
+    expect(t.terminate).toHaveBeenCalledTimes(1);
     const second = terminateForSweep(t.app, t.backend, 7);
     t.finish();
     await expect(second).resolves.toBe("stopped");
     expect(t.terminate).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not stay pending after a request that throws synchronously", async () => {
+    const t = setup();
+    t.terminate.mockImplementationOnce(() => {
+      throw new Error("unknown host");
+    });
+    await expect(terminateForSweep(t.app, t.backend, 7)).rejects.toThrow("unknown host");
+    const again = terminateForSweep(t.app, t.backend, 7);
+    t.finish();
+    await expect(again).resolves.toBe("stopped");
   });
 });
