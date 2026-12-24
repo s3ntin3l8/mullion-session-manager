@@ -74,6 +74,16 @@ describe("rebase conflict prompts", () => {
     }
   });
 
+  it("tells a rebase round what to do when `--continue` cannot sign (#4378)", () => {
+    for (const out of [
+      buildRebasePrompt(base),
+      buildMergeConflictPrompt({ ...base, reason: "it conflicts" }),
+    ]) {
+      expect(out).toContain("If signing fails on `git rebase --continue`");
+      expect(out).toContain("git rebase --abort");
+    }
+  });
+
   it("asks the merge-conflict worker to rebase, not merge", () => {
     const out = buildMergeConflictPrompt({ ...base, reason: "it conflicts" });
     expect(out).toContain("rebase mullion/task-42 onto `origin/main`");

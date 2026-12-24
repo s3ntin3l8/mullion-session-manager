@@ -328,6 +328,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
+    signCommits: false,
     collectNits: true,
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,

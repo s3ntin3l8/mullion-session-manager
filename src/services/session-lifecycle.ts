@@ -905,6 +905,7 @@ async function resolveSpawnInputs(
     mcpConfirm: resolvedMcpConfirm,
     claudeNoChrome: globalSessionSettings.claudeNoChrome,
     leanLaunch: getStoredSettings(app.db).taskMaster.leanLaunch,
+    signCommits: getStoredSettings(app.db).taskMaster.signCommits,
     mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
     env: params.env,

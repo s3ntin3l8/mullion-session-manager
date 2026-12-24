@@ -146,6 +146,9 @@ export interface CreateSessionOptions {
   /** The taskMaster.leanLaunch setting, resolved on the primary —
    * HookAdapterContext.leanLaunch. Absent = off. */
   leanLaunch?: boolean;
+  /** The taskMaster.signCommits setting, resolved on the primary —
+   * LaunchPlanSession.signCommits. Only a task session reads it; absent = off. */
+  signCommits?: boolean;
   /** The user's extra MCP servers (`AppSettings.mcpServers`), enabled entries
    * only, with `${VAR}` still unresolved — HookAdapterContext.mcpServers.
    * Resolved once on the primary and forwarded verbatim to a remote host, which

@@ -216,6 +216,8 @@ export interface SpawnSessionBody {
   claudeNoChrome?: boolean;
   // See CreateSessionOptions.leanLaunch (session-types.ts).
   leanLaunch?: boolean;
+  // See CreateSessionOptions.signCommits (session-types.ts).
+  signCommits?: boolean;
   // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
   // `${VAR}` unresolved; validated again by the adapters. An older agent
   // strips it and the session launches without the extra servers.
@@ -344,6 +346,7 @@ export const spawnSessionSchema = {
       mcpConfirm: { type: "boolean" },
       claudeNoChrome: { type: "boolean" },
       leanLaunch: { type: "boolean" },
+      signCommits: { type: "boolean" },
       // Shape and bounds are enforced by parseMcpServers (shared/mcp-servers.ts)
       // where it is used; this only caps the size of what is accepted.
       mcpServers: { type: "object", maxProperties: 32, additionalProperties: { type: "object" } },
@@ -600,6 +603,9 @@ const GIT_FIELD_DEFS = {
   // OPERATOR-authored persistent config — this is a one-shot commit
   // message, not stored config).
   message: { type: "string" },
+  // Issue #4378 — commit/rebase without signing (a task's, unless
+  // `taskMaster.signCommits` is on). An older agent strips it.
+  unsigned: { type: "boolean" },
   // The git identity for that commit (project override, else global),
   // resolved on the primary. Same shape as spawnSessionSchema's.
   gitIdentity: {
@@ -943,13 +949,14 @@ export interface GitWorktreeResumeBody {
   // Issue #3194 — fetch the branch from origin when this host does not have
   // it: a retry re-placed onto this host resumes the branch FROM origin.
   fromOrigin?: boolean;
+  unsigned?: boolean;
 }
 
 // #484 — the agent-side counterpart of resumeTaskWorktree, for Retry
 // (#483) on a remote-hosted task.
 export const gitWorktreeResumeSchema = schemaFor({
   required: ["cwd", "branchName"],
-  optional: ["fromOrigin"],
+  optional: ["fromOrigin", "unsigned"],
 });
 
 export interface ReadFilesBody {
@@ -1014,13 +1021,14 @@ export interface GitCommitWipBody {
   cwd: string;
   message?: string;
   gitIdentity?: { name: string; email: string };
+  unsigned?: boolean;
 }
 
 // Issue #895 — the agent-side counterpart of commitWipChanges
 // (git-worktree.ts), for a remote-hosted project's scaffold apply.
 export const gitCommitWipSchema = schemaFor({
   required: ["cwd"],
-  optional: ["message", "gitIdentity"],
+  optional: ["message", "gitIdentity", "unsigned"],
 });
 
 export interface GitResyncStaleBody {

@@ -117,10 +117,10 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-commit-wip",
     { ...INTERNAL_RATE_LIMIT, schema: gitCommitWipSchema },
     async (request, reply) => {
-      const { cwd, message, gitIdentity } = request.body;
+      const { cwd, message, gitIdentity, unsigned } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return await commitWipChanges(resolvedCwd, message, gitIdentity);
+      return await commitWipChanges(resolvedCwd, message, gitIdentity, unsigned);
     },
   );
 
@@ -351,13 +351,14 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-worktree/resume",
     { ...INTERNAL_RATE_LIMIT, schema: gitWorktreeResumeSchema },
     async (request, reply) => {
-      const { cwd, branchName, fromOrigin } = request.body;
+      const { cwd, branchName, fromOrigin, unsigned } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       // Issue #3194 — `fromOrigin`: the branch is fetched from origin when
       // this agent does not have it (the task's retry was re-placed here).
       return await resumeTaskWorktree(resolvedCwd, branchName, {
         fromOrigin: fromOrigin === true,
+        unsigned: unsigned === true,
       });
     },
   );

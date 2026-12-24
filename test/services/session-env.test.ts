@@ -461,14 +461,16 @@ describe("buildGitConfigEnv", () => {
     const all = buildGitConfigEnv({
       taskPushBlock: true,
       identity,
+      disableSigning: true,
       credentialHelper: { mode: "task", command: "!helper" },
     });
-    expect(all.GIT_CONFIG_COUNT).toBe("6");
+    expect(all.GIT_CONFIG_COUNT).toBe(String(GIT_CONFIG_MAX_ENTRIES));
     expect(all.GIT_CONFIG_KEY_1).toBe("remote.origin.pushurl");
     expect(all.GIT_CONFIG_KEY_2).toBe("user.name");
     expect(all.GIT_CONFIG_KEY_3).toBe("user.email");
-    expect([all.GIT_CONFIG_KEY_4, all.GIT_CONFIG_VALUE_4]).toEqual(["credential.helper", ""]);
-    expect([all.GIT_CONFIG_KEY_5, all.GIT_CONFIG_VALUE_5]).toEqual([
+    expect([all.GIT_CONFIG_KEY_4, all.GIT_CONFIG_VALUE_4]).toEqual(["commit.gpgsign", "false"]);
+    expect([all.GIT_CONFIG_KEY_5, all.GIT_CONFIG_VALUE_5]).toEqual(["credential.helper", ""]);
+    expect([all.GIT_CONFIG_KEY_6, all.GIT_CONFIG_VALUE_6]).toEqual([
       "credential.helper",
       "!helper",
     ]);

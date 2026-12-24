@@ -782,6 +782,16 @@ describe("DEFAULT_SETTINGS.taskMaster.leanLaunch", () => {
   });
 });
 
+describe("DEFAULT_SETTINGS.taskMaster.signCommits", () => {
+  it("defaults to false, can be turned on, and ignores a type-mismatched value", () => {
+    expect(DEFAULT_SETTINGS.taskMaster.signCommits).toBe(false);
+    expect(mergeSettings({ taskMaster: { signCommits: true } }).taskMaster.signCommits).toBe(true);
+    expect(mergeSettings({ taskMaster: { signCommits: "yes" } }).taskMaster.signCommits).toBe(
+      false,
+    );
+  });
+});
+
 describe("DEFAULT_SETTINGS.notifications.notificationMatrix", () => {
   // Issue #428 added "background", bringing this from 14 to 15.
   // "awaiting_question" was missing entirely until issue #95's push-delivery

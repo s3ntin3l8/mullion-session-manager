@@ -278,6 +278,7 @@ export async function failReviewingGate(
       task.worktreePath,
       undefined,
       resolveGitIdentity(project.gitIdentity, getStoredSettings(app.db).sessions.gitIdentity),
+      !getStoredSettings(app.db).taskMaster.signCommits,
     );
     if (!commitResult.ok) {
       app.log.warn(

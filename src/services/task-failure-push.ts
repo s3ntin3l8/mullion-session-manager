@@ -37,6 +37,7 @@ export async function preserveTaskBranchOnFailure(
       worktreePath,
       "wip: preserve unfinished task work",
       resolveGitIdentity(project.gitIdentity, getStoredSettings(app.db).sessions.gitIdentity),
+      !getStoredSettings(app.db).taskMaster.signCommits,
     );
     if (!commit.ok) throw new Error(commit.detail);
     if (commit.value.error) throw new Error(commit.value.error);

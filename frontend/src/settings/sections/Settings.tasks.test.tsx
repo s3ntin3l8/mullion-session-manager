@@ -206,6 +206,24 @@ describe("Settings -> Task Master", () => {
     __flushPendingSettingsPatchForTests();
   });
 
+  it("turns Sign task commits on from its default of off (#4378)", async () => {
+    const user = userEvent.setup();
+    useDashboardStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
+      },
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const label = await screen.findByText("Sign task commits");
+    const row = label.closest(".settings-row") as HTMLElement;
+    await user.click(row.querySelector("button") as HTMLElement);
+
+    expect(useDashboardStore.getState().settings.taskMaster.signCommits).toBe(true);
+    __flushPendingSettingsPatchForTests();
+  });
+
   it("edits the three claim-pacing settings, clamped on commit (#4159)", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

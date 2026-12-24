@@ -203,11 +203,11 @@ export const GIT_CONFIG_TASK_PUSH_BLOCK_ENV = {
 
 /**
  * The most numbered GIT_CONFIG_* entries a session can carry: gc.auto,
- * the task push block, user.name, user.email and up to two `credential.helper`
- * entries (the reset plus Mullion's). session-env-keys.ts reserves this many
+ * the task push block, user.name, user.email, commit.gpgsign and up to two
+ * `credential.helper` entries (the reset plus Mullion's). session-env-keys.ts reserves this many
  * KEY_n/VALUE_n pairs against a caller's own `env`.
  */
-export const GIT_CONFIG_MAX_ENTRIES = 6;
+export const GIT_CONFIG_MAX_ENTRIES = 7;
 
 /**
  * #2246 — how Mullion's git credential helper joins the host's helper chain.
@@ -232,7 +232,8 @@ export interface GitCredentialHelperConfig {
  * overwrite each other's indices.
  *
  * Order is fixed: gc.auto (always), the task push block (`taskPushBlock`),
- * user.name/user.email (`identity`, when set), then the credential helper
+ * user.name/user.email (`identity`, when set), commit.gpgsign=false
+ * (`disableSigning`), then the credential helper
  * entries (`credentialHelper`, last so its reset only affects helpers that
  * come from config files, never anything in this list). With no option the
  * result equals GIT_CONFIG_NO_AUTO_GC_ENV; with only `taskPushBlock` it equals
@@ -241,6 +242,7 @@ export interface GitCredentialHelperConfig {
 export function buildGitConfigEnv(opts: {
   taskPushBlock?: boolean;
   identity?: GitIdentity;
+  disableSigning?: boolean;
   credentialHelper?: GitCredentialHelperConfig;
 }): Record<string, string> {
   const entries: Array<[string, string]> = [[...GIT_CONFIG_ENTRY_GC]];
@@ -248,6 +250,8 @@ export function buildGitConfigEnv(opts: {
   if (opts.identity) {
     entries.push(["user.name", opts.identity.name], ["user.email", opts.identity.email]);
   }
+  // #4378 — an unattended session has nobody to unlock a signing key.
+  if (opts.disableSigning) entries.push(["commit.gpgsign", "false"]);
   if (opts.credentialHelper) {
     if (opts.credentialHelper.mode === "task") entries.push(["credential.helper", ""]);
     entries.push(["credential.helper", opts.credentialHelper.command]);

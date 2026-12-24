@@ -1225,6 +1225,7 @@ export class PtyManager {
         mcpConfirm: opts.mcpConfirm ?? false,
         claudeNoChrome: opts.claudeNoChrome ?? false,
         leanLaunch: opts.leanLaunch ?? false,
+        signCommits: opts.signCommits ?? false,
         mcpServers: opts.mcpServers,
         skipPermissions: opts.skipPermissions,
         initialPrompt: opts.initialPrompt,
