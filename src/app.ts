@@ -70,6 +70,7 @@ import { updatesRoute } from "./routes/updates.js";
 import { settingsRoute } from "./routes/settings.js";
 import { workflowConventionsRoute } from "./routes/workflow-conventions.js";
 import { opencodeModelsRoute } from "./routes/opencode-models.js";
+import { issueLintRoute } from "./routes/issue-lint.js";
 import { pushRoute } from "./routes/push.js";
 import { internalRoutes } from "./routes/internal.js";
 import { hostsRoute } from "./routes/hosts.js";
@@ -695,6 +696,7 @@ export async function buildApp() {
   await app.register(browserCookiesRoute);
   await app.register(browserUrlsRoute);
   await app.register(tasksRoute);
+  await app.register(issueLintRoute);
   await app.register(taskMergeRoute);
   await app.register(taskCiRerunRoute);
   await app.register(taskAdoptRemoteHeadRoute);

@@ -34,3 +34,13 @@ export function stripFencedCode(body: string): string {
     })
     .join("\n");
 }
+
+// Phase 6 (6.9/#233) — an ingested issue's body opts a task OUT of auto-claim
+// eligibility with a `Manual: true` line. Matched case-insensitively, on its own
+// line: a spec that merely mentions it in prose is not exempted.
+const MANUAL_LINE_RE = /^\s*Manual:\s*true\s*$/im;
+
+/** True when the body carries a `Manual: true` directive line. */
+export function hasManualDirective(body: string | null): boolean {
+  return body !== null && MANUAL_LINE_RE.test(stripFencedCode(body));
+}

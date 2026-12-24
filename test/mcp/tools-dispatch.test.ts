@@ -89,6 +89,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   list_previews: { args: {}, reaches: "op:previews.list" },
   get_project_tooling: { args: {}, reaches: "op:projects.get_tooling" },
   set_project_tooling: { args: { projectId: "1" }, reaches: "op:projects.set_tooling" },
+  lint_issue: { args: { title: "t", body: "b" }, reaches: "op:issues.lint" },
 };
 
 type ListedTool = { name: string; inputSchema: { required?: string[] } };

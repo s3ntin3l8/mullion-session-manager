@@ -53,6 +53,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "files.search",
   "files.stat",
   "files.write",
+  "issues.lint",
   "models.list",
   "ping",
   "previews.create",
