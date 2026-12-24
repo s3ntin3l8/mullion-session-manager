@@ -1790,7 +1790,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // if that hook's trigger was ever missed (e.g. a process restart
       // right after a task was enqueued but before its own transition's
       // listeners ran).
-      await dispatchQueuedTasks(app);
+      // Not awaited: a slow worktree create must not skip the next tick (#4332).
+      void dispatchQueuedTasks(app).catch((err: unknown) => {
+        app.log.error({ err }, "[task-watcher] dispatch sweep failed");
+      });
       // Deliberately decoupled from autoClaimReadyTasks — see
       // resolveStaleTaskBlockers' own doc comment and
       // MAX_DISPLAY_DEPENDENCY_CHECKS_PER_SWEEP's for why this runs

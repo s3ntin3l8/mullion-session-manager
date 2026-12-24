@@ -15,6 +15,8 @@ export type DispatchTaskOutcome =
         // Issue #4016 — the chosen host is at its per-host worker limit; the
         // task stays `claimed` with a capacity wait on it (`hostId`, `limit`).
         | "host-cap"
+        // Issue #4332 — another dispatch is still creating a worktree there.
+        | "host-busy"
         // Issue #4239 — reviews plus running first-round workers reach
         // `maxInReview`; a fresh start waits.
         | "review-cap"
@@ -53,3 +55,11 @@ export const TASK_LAUNCH_NEEDS = {
   // placement steers around a full host. (Manual sessions pass no such flag.)
   respectTaskSlots: true,
 } as const;
+
+/** Issue #4332 — what the dispatch sweep tells, and is told by, a dispatch. */
+export type DispatchHooks = {
+  /** Is another dispatch still creating a worktree on this host? */
+  isHostBusy?: (hostId: string) => boolean;
+  /** The slot is taken and the slow host work starts now. */
+  onReserved?: (hostId: string) => void;
+};

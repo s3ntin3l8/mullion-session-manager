@@ -142,6 +142,13 @@ actually about to try, bounded three ways, cheapest first:
 tasks each one unblocks, then `id`. The last-but-one key reads the stored
 `blockedBy` this section describes. See [`tasks.md`](tasks.md#lifecycle).
 
+The dispatch sweep waits for a dispatch only until it has reserved its slot
+(#4332), so a slow worktree create on one host does not delay the others, and
+the watcher tick does not wait for the sweep at all. One create runs per host
+at a time: a task placed on a busy host stays `claimed` and is swept again when
+that create finishes. A dispatch that is slow before it has a slot is left
+running after 15 s, like other slow per-task work.
+
 A resolved `blocked_by` response's blocker count is compared against the
 stored `dependencyCount`: a shortfall (fewer blockers returned than GitHub's
 own summary reports) is treated as "some blockers aren't visible to this

@@ -61,7 +61,7 @@ import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 
-import { capDetail, TASK_LAUNCH_NEEDS } from "./task-claim-types.js";
+import { capDetail, TASK_LAUNCH_NEEDS, type DispatchHooks } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 
 export type RetryTaskOutcome =
@@ -75,6 +75,8 @@ export type RetryTaskOutcome =
         // Issue #4016 — the retry's host is at its per-host worker limit; the
         // retry stays `claimed` with a capacity wait and starts once a slot frees.
         | "host-cap"
+        // Issue #4332 — another dispatch is still creating a worktree there.
+        | "host-busy"
         | "project-cap"
         | "no-worktree"
         | "remote-not-supported"
@@ -150,6 +152,7 @@ export type RetryTaskOutcome =
 export async function dispatchQueuedRetry(
   app: FastifyInstance,
   taskId: number,
+  hooks: DispatchHooks = {},
 ): Promise<RetryTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
@@ -360,6 +363,9 @@ export async function dispatchQueuedRetry(
     if (projectFull !== null) return { reserved: false as const, projectFull };
     const hostFull = hostSlotRefusal(tx, workerHostId);
     if (hostFull !== null) return { reserved: false as const, hostFull };
+    if (hooks.isHostBusy?.(workerHostId)) {
+      return { reserved: false as const, hostBusy: true as const };
+    }
     tx.update(tasks)
       .set({
         status: "in_progress",
@@ -412,9 +418,11 @@ export async function dispatchQueuedRetry(
         detail: "Task has no recorded branch to resume — nothing to retry",
       };
     }
+    if ("hostBusy" in reservation) return { ok: false, reason: "host-busy" };
     // Lost a race with another dispatch of this same task.
     return { ok: false, reason: "not-queued" };
   }
+  hooks.onReserved?.(workerHostId);
   const branchName = reservation.branchName;
   // #3809 — a park resume replays its interrupted round; see parkResumeSeed.
   const { resumeSeed, roundResume } = parkResumeSeed(app, command, decision, reservation.task);
