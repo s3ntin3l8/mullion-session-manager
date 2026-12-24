@@ -1,0 +1,10 @@
+# CodeQL configuration for .github/workflows/codeql.yml (see docs/ci-cd.md,
+# "CodeQL configuration"). Test code does not ship, so it is not analysed.
+# No `queries` here: the shared workflow decides them.
+paths-ignore:
+  - test
+  - frontend/src/test
+  - frontend/**/*.test.ts
+  - frontend/**/*.test.tsx
+  - frontend/**/*.test.js
+  - frontend/**/*.test.mjs

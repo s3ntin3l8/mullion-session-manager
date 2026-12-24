@@ -17,3 +17,4 @@ jobs:
     uses: s3ntin3l8/.github/.github/workflows/codeql.yml@main
     with:
       languages: '"javascript-typescript"'
+      config-file: ./.github/codeql/codeql-config.yml
