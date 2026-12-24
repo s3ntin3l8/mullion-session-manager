@@ -83,6 +83,16 @@ describe("phone session picker: kill", () => {
     expect(picker()).toBeInTheDocument();
   });
 
+  it("keeps focus in the picker when only the active row is left", async () => {
+    const { user } = await openPicker([named(1, "active"), named(2, "other")]);
+    await user.click(menuButton("other"));
+    await user.click(screen.getByRole("menuitem", { name: "Kill session" }));
+    await user.click(screen.getByRole("menuitem", { name: /Click again to kill/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "New session" })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sessions" })).toBeNull());
+  });
+
   it("sends the cascade for Kill with N children, and keeps the pane on failure", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { user, backend, close } = await openPicker(

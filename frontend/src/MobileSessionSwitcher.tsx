@@ -166,13 +166,16 @@ export function MobileSessionSwitcher({
       sections.flatMap((section) =>
         section.kind === "project"
           ? section.rows.flatMap((row) =>
-              row.sessionId !== null && matchesQuery(row.searchFields, query.trim())
+              // The active row has its own menu, not a `.session-row-menu`.
+              row.sessionId !== null &&
+              row.panelId !== active?.id &&
+              matchesQuery(row.searchFields, query.trim())
                 ? [row.sessionId]
                 : [],
             )
           : [],
       ),
-    [sections, query],
+    [sections, query, active?.id],
   );
   const expectRemoval = useFocusAfterKill(sheetRef, menuSessionIds, () =>
     sheetRef.current?.querySelector<HTMLElement>(".mobile-session-new")?.focus(),

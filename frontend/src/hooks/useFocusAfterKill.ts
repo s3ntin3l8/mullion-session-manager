@@ -20,13 +20,17 @@ export function useFocusAfterKill(
       const active = document.activeElement;
       // Focus the user has moved to another control stays where it is.
       if (active?.closest('[role="dialog"]') && active.getAttribute("role") !== "dialog") continue;
-      const next = candidates.find((id) => sessionIds.includes(id));
-      if (next === undefined) onEmptied();
-      else {
-        containerRef.current
-          ?.querySelector<HTMLElement>(`[data-session-row="${next}"] .session-row-menu`)
-          ?.focus({ preventScroll: true });
+      // A listed row without a menu button is passed over.
+      let next: HTMLElement | null | undefined;
+      for (const id of candidates) {
+        if (!sessionIds.includes(id)) continue;
+        next = containerRef.current?.querySelector<HTMLElement>(
+          `[data-session-row="${id}"] .session-row-menu`,
+        );
+        if (next) break;
       }
+      if (next) next.focus({ preventScroll: true });
+      else onEmptied();
     }
   });
   return useCallback(
