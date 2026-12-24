@@ -66,6 +66,9 @@ export function refreshUsageForEvent(app: FastifyInstance, event: NotificationEv
 function isUsageTrigger(event: NotificationEvent): boolean {
   if (event.kind === "session_end") return true;
   if (event.kind !== "status_change") return false;
+  // A remote host's frame is validated without its payload, and a throw here
+  // would reach the process from the subscriber's message handler.
+  if (typeof event.payload !== "object" || event.payload === null) return false;
   const payload = event.payload as { turnCompleted?: unknown; reason?: unknown };
   return payload.turnCompleted === true || payload.reason === "exited";
 }

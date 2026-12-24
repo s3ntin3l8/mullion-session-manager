@@ -29,4 +29,17 @@ describe("refreshUsageForEvent", () => {
     expect(await read(event("status_change", { phase: "thinking" }))).toBe(false);
     expect(await read(event("title_change", {}))).toBe(false);
   });
+
+  it("ignores a status change with no payload, as a remote frame can be", async () => {
+    const bare = (payload?: null) =>
+      ({
+        sessionId: 1,
+        seq: 1,
+        kind: "status_change",
+        ts: 1,
+        payload,
+      }) as unknown as NotificationEvent;
+    expect(await read(bare())).toBe(false);
+    expect(await read(bare(null))).toBe(false);
+  });
 });
