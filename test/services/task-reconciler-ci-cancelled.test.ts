@@ -120,7 +120,12 @@ describe("a failed workflow run whose only unsuccessful check is cancelled", () 
 
     const row = await tick(app, taskId);
 
-    expect(row).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
+    expect(row).toMatchObject({
+      status: "reviewing",
+      autoReturnRounds: 0,
+      // Not "ci-failing": nothing on the head is red.
+      autoApproveHold: "ci-cancelled",
+    });
     expect(mockRerunFailedJobs).toHaveBeenCalledTimes(1);
     expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
   });

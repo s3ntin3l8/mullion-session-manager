@@ -188,7 +188,7 @@ async function attemptReturnRedCiToWorker(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>,
-): Promise<boolean> {
+): Promise<boolean | "cancelled"> {
   // `current.status` folds Actions runs only, so a red check from another app
   // (codecov/patch, ...) never turns it to "failure" — GitHub's own `unstable`
   // merge state ("a non-required check is failing or still running") is the
@@ -280,7 +280,7 @@ async function attemptReturnRedCiToWorker(
     await holdCancelledCi(app, task, project, current, [...cancelled]);
     // Not a claim on the tick: PR comments and the auto-rebase still run, and
     // a failed aggregate is never approved.
-    return false;
+    return "cancelled";
   }
   if (redChecks.length === 0 && !workflowOnly) {
     // Nothing for the worker. A red code-scanning check goes to a human — ahead
@@ -882,9 +882,8 @@ async function attemptAutoApprove(
     return;
   }
 
-  if (current && (await attemptReturnRedCiToWorker(app, task, project, current))) {
-    return held("ci-failing");
-  }
+  const redCi = current && (await attemptReturnRedCiToWorker(app, task, project, current));
+  if (redCi === true) return held("ci-failing");
   // A red-CI park whose check has since been re-run green on the same head: lift
   // it here, before the verdict gates — an inconclusive review is only re-armed
   // for an unparked task, so the park would otherwise outlive its cause forever.
@@ -980,7 +979,10 @@ async function attemptAutoApprove(
   if (!ci.ok) {
     // `pending` wins over the refusal's name: a head with no workflow runs can
     // still have a check run in progress.
-    held(ci.pending ? "ci-pending" : ciHoldReason(ci.reason));
+    // A cancelled job fails its workflow run (#4290): the gate reads that as
+    // failed, but nothing on the head is red.
+    const refusal = redCi === "cancelled" ? "check-run-cancelled" : ci.reason;
+    held(ci.pending ? "ci-pending" : ciHoldReason(refusal));
     return ci.pending ? "pure-wait" : undefined;
   }
 
