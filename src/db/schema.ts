@@ -1438,8 +1438,8 @@ export const tasks = sqliteTable(
     // `ci-unfixable` — the worker was returned for a red check and declared, in
     // its `task-<id>.ci-unfixable.<head>` file, that no change to this PR can fix
     // it (an upstream advisory with no patched release, an outside service down);
-    // `ci-still-red` — it came back without pushing and two reruns of the failed
-    // jobs did not clear the check. Both are review-loop reasons: they are set
+    // `ci-still-red` — it came back without pushing and re-runs of the failed
+    // jobs did not clear the check, or could not be made. Both are review-loop reasons: they are set
     // with the announce stamp above, cleared where it is cleared, and a human
     // push re-arms the task. `ciHoldNote` carries the check names and, for
     // `ci-unfixable`, the worker's sanitised reason. `ci-cancelled` (#3604) is

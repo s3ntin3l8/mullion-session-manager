@@ -60,6 +60,8 @@ import {
   holdRedCiWithoutProgress,
   isCodeScanningCheck,
   releaseGreenRedCiPark,
+  holdCancelledCi,
+  splitCancelledWorkflows,
 } from "./task-ci-return-hold.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
@@ -254,10 +256,28 @@ async function attemptReturnRedCiToWorker(
             !LOST_RUN_WORKFLOWS.includes(r.name),
         )
       : [];
-  const workflowOnly = failedWorkflows.length > 0;
+  // A job no runner picked up is `cancelled` while its workflow run is
+  // `failure` (#4290): nothing for the worker, the job just has to run again.
+  const split = splitCancelledWorkflows(failedWorkflows, allCheckRuns, current.repoRef);
+  const workflowOnly = split.others.length > 0;
   const alerts = latestRuns.filter(
     (c) => isRedCheckConclusion(c.conclusion) && isCodeScanningCheck(c),
   );
+  if (failedWorkflows.length > 0 && !workflowOnly) {
+    // As below: the alerts park takes only the tick that sets it.
+    if (alerts.length > 0 && (await holdCodeScanningAlerts(app, task, project, current, alerts))) {
+      return true;
+    }
+    // Every cancelled check on the head, so one re-run budget covers them all.
+    const cancelled = new Set([
+      ...split.cancelled,
+      ...latestRuns.filter((c) => c.conclusion === "cancelled"),
+    ]);
+    await holdCancelledCi(app, task, project, current, [...cancelled]);
+    // Not a claim on the tick: PR comments and the auto-rebase still run, and
+    // a failed aggregate is never approved.
+    return false;
+  }
   if (redChecks.length === 0 && !workflowOnly) {
     // Nothing for the worker. A red code-scanning check goes to a human — ahead
     // of the seed guards, since no worker is needed for that. With another
@@ -268,7 +288,7 @@ async function attemptReturnRedCiToWorker(
   }
   if (task.worktreePath === null || task.agentCommand === null) return false;
   if (!commandSupportsSeed(task.agentCommand)) return false;
-  const failures = workflowOnly ? failedWorkflows : redChecks;
+  const failures = workflowOnly ? split.others : redChecks;
 
   // #1035 — BEFORE the auto-return-cap check: if the only failing required
   // check is a title-lint one, self-heal the title instead of burning a
@@ -301,14 +321,18 @@ async function attemptReturnRedCiToWorker(
     // The runs that OWN the red checks (from each check's own URL), not the latest
     // run per workflow name: a newer green run of the same name would hide an
     // older red one and the task would be parked without a rerun attempt.
-    const failedRunIds = [
-      ...new Set(
-        redChecks.flatMap((c) => {
-          const id = actionsRunIdFromCheckUrl(c.url, current.repoRef);
-          return id === undefined ? [] : [id];
-        }),
-      ),
-    ];
+    // With no red check, the failed workflow runs themselves are what to re-run
+    // (`split.runIds` also covers a cancelled one beside them).
+    const failedRunIds = workflowOnly
+      ? [...new Set(split.runIds)]
+      : [
+          ...new Set(
+            redChecks.flatMap((c) => {
+              const id = actionsRunIdFromCheckUrl(c.url, current.repoRef);
+              return id === undefined ? [] : [id];
+            }),
+          ),
+        ];
     return holdRedCiWithoutProgress(
       app,
       task,
@@ -392,7 +416,7 @@ async function attemptReturnRedCiToWorker(
     budgetMinutes: resolvedTaskMaster.budgetMinutes,
     ci: { headSha: current.headSha, status: current.status, runs: current.runs },
     failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
-    failingWorkflows: failedWorkflows,
+    failingWorkflows: split.others,
     commitTitlePath,
     ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
     agentCommand: task.agentCommand,

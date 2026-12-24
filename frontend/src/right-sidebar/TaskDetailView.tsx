@@ -325,7 +325,7 @@ export function TaskDetailView({
 
       {task.status === "reviewing" && capAnnounced && isCiHoldReason(task.needsHumanReason) && (
         <HumanCallout testId="ci-hold-needs-human">
-          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote, "full", task.ciFailureCause)}`}
+          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote, "full", task.ciFailureCause, null, task.ciRerunCount)}`}
           <div>{ciHoldHint(task.needsHumanReason)}</div>
           {task.ciRerun && (
             <RerunFailedJobsButton taskId={task.id} requested={task.ciRerun === "requested"} />

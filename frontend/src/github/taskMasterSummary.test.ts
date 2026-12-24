@@ -67,7 +67,7 @@ describe("needsYouReason: a parked red CI check", () => {
   it("names it when no round was spent either (so the round cap is not what parked it)", () => {
     expect(
       needsYouReason(t({ ...parked, needsHumanReason: "ci-still-red", autoReturnCapped: false })),
-    ).toBe("CI still red after the worker and two reruns: dependency-audit — no patched release");
+    ).toBe("CI still red after the worker, with no rerun: dependency-audit — no patched release");
   });
 
   it("says nothing once the stop stamp is gone (the task was re-armed)", () => {

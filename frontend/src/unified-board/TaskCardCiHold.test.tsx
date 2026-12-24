@@ -115,7 +115,7 @@ describe("a parked red CI check", () => {
     ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.getByTestId("ci-hold-needs-human")).toHaveTextContent(
-      "CI still red after the worker and two reruns (codecov/patch), needs a human",
+      "CI still red after the worker, with no rerun (codecov/patch), needs a human",
     );
     expect(screen.queryByText(/Round 5/)).toBeNull();
   });

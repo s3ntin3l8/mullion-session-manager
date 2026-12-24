@@ -209,6 +209,7 @@ export const TASK_DERIVED_DEFAULTS = {
   ciBlockerIssue: null,
   ciFailureKind: null,
   ciFailureCause: null,
+  ciRerunCount: 0,
   ciRerun: null,
   mergeOverridable: false,
   proposalState: null,

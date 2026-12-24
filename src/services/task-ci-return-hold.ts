@@ -10,6 +10,7 @@ import {
   actionsRunIdFromCheckUrl,
   isPassingCheckConclusion,
   latestCheckRunsByName,
+  type CheckRunResult,
 } from "./github.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { redactSecrets } from "./scaffold-failure.js";
@@ -60,6 +61,36 @@ export function sanitiseCiUnfixableReason(raw: string): string {
   return oneLine.length > MAX_UNFIXABLE_REASON_CHARS
     ? `${oneLine.slice(0, MAX_UNFIXABLE_REASON_CHARS)}…`
     : oneLine;
+}
+
+/**
+ * Splits failed workflow runs with no red check run into those a cancelled job
+ * explains and the rest (#4290). GitHub cancels a job no runner picked up and
+ * fails its workflow run; that is a check to re-run, not work for the worker.
+ * `cancelled` holds the latest cancelled check runs of the runs so explained,
+ * `others` the workflow runs that have none (no jobs created, say).
+ */
+export function splitCancelledWorkflows<T extends { htmlUrl: string }>(
+  failedWorkflows: T[],
+  checkRuns: readonly CheckRunResult[],
+  repoRef: GitHubRepoRef,
+): { cancelled: CheckRunResult[]; others: T[]; runIds: number[] } {
+  const cancelled: CheckRunResult[] = [];
+  const others: T[] = [];
+  const runIds: number[] = [];
+  for (const run of failedWorkflows) {
+    const id = actionsRunIdFromCheckUrl(run.htmlUrl, repoRef);
+    if (id !== undefined) runIds.push(id);
+    const own =
+      id === undefined
+        ? []
+        : latestCheckRunsByName(
+            checkRuns.filter((c) => actionsRunIdFromCheckUrl(c.url, repoRef) === id),
+          ).filter((c) => c.conclusion === "cancelled");
+    if (own.length === 0) others.push(run);
+    cancelled.push(...own);
+  }
+  return { cancelled, others, runIds };
 }
 
 /** What GitHub's merge state says about whether the red checks are required:
@@ -285,6 +316,13 @@ async function parkRedCiForHuman(
   );
   const required = park.workflowOnly ? "" : requiredClause(park.mergeableState);
   const failureKind = park.workflowOnly ? "workflow" : "check";
+  // Only say Mullion re-ran something when GitHub accepted a re-run of this head.
+  const reruns = task.ciRerunCount;
+  const times = reruns === 1 ? "once" : "twice";
+  const rerunOutcome =
+    reruns > 0
+      ? `Re-running the failed jobs ${times} did not clear it.`
+      : "Mullion could not re-run it automatically (GitHub refused the re-run, or there is no Actions run of this repository to re-run).";
   // The comment is markdown GitHub renders and the check names and the worker's
   // text are not ours: neutralise mentions, issue/PR auto-links and markup in both.
   const safeNames = neutraliseCiHoldCommentText(names);
@@ -301,14 +339,14 @@ async function parkRedCiForHuman(
       : park.reason === "ci-cancelled"
         ? `A CI check on this task's PR was cancelled and has not passed since (${safeNames})${park.mergeableState === "blocked" ? ", so GitHub will not merge this commit" : ""}.${cancelledRerun}${required} The automatic loop has stopped; a human needs to re-run the check (the task then auto-approves once it passes) or push a new commit, which re-arms the task.`
         : park.reason === "ci-unfixable"
-          ? `The worker was sent back for a failing CI ${failureKind} on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} Mullion has stopped re-running it. ${
+          ? `The worker was sent back for a failing CI ${failureKind} on this task's PR (${safeNames}) and reported that no change to this PR can fix it: "${neutraliseCiHoldCommentText(park.workerReason ?? "")}".${required} ${reruns > 0 ? "Mullion has stopped re-running it." : "Mullion has not re-run it."} ${
               park.blockerIssue === undefined
                 ? ""
                 : ` The cause is tracked in #${park.blockerIssue}: this task resumes by itself once that issue closes as completed (Mullion then updates the branch and CI re-runs).`
             } A human can approve the task and use "Merge anyway" if the ${failureKind} is not required, or fix the cause on the base branch and update this branch (which re-arms the task).`
           : park.workflowOnly
-            ? `A CI workflow is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing. Mullion found no red check run to re-run and parked the task for a human to resolve the workflow failure.`
-            : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing, and re-running the failed jobs did not clear it.${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
+            ? `A CI workflow is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing. ${rerunOutcome} The task is parked for a human to resolve the workflow failure.`
+            : `A CI check is still failing on this task's PR (${safeNames}). The worker was sent back for this exact commit and pushed nothing. ${rerunOutcome}${required} The automatic loop has stopped; a human needs to re-run the check or push a fix.`;
   await postReviewFindingsComment(app, task, project, { body });
   return true;
 }
@@ -321,7 +359,8 @@ async function parkRedCiForHuman(
  *
  * 0. if the worker declared the failure unfixable from this PR
  *    (`readUnfixableDeclaration`), park at once as `ci-unfixable`: no reruns;
- * 1. re-run the failed Actions jobs (bounded by `MAX_CI_RERUNS_PER_HEAD`, spaced
+ * 1. re-run the failed Actions jobs (of the red checks, or of the failed
+ *    workflow runs that have none; bounded by `MAX_CI_RERUNS_PER_HEAD`, spaced
  *    by `CI_RERUN_SETTLE_MS`) — GitHub refuses that for some runs (CodeQL,
  *    runs that never created jobs), which falls through to
  * 2. parking: `needsHumanReason: "ci-still-red"` plus the announce stamp, one
@@ -452,7 +491,8 @@ export async function holdRedCiWithoutProgress(
  * #3604 — the recovery path for auto-approve's `check-run-cancelled` hold.
  *
  * A cancelled check is not red (`isRedCheckConclusion` excludes it, so the
- * red-CI return never sends the worker back for it), and `computeCiStatus`
+ * red-CI return never sends the worker back for it, even when its workflow run
+ * ended `failure`, `splitCancelledWorkflows`), and `computeCiStatus`
  * leaves it out of the aggregate, but GitHub's merge gate refuses the head
  * until the job runs again. Usually a concurrency group cancelled it; nothing in
  * the code is wrong, and nothing would ever re-run it. So, as for a red check

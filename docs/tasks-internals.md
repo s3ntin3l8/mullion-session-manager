@@ -3054,6 +3054,16 @@ once **all** of the following hold:
    CI/CD re-run, not a fix), `check-run-red`, `check-run-still-running`,
    `no-check-runs`, `check-runs-unreadable` and `no-token-to-read-check-runs`.
 
+   **A cancelled job can fail its workflow run (`#4290`).** When GitHub finds no
+   runner for a job it cancels the job (its check run reads `cancelled`) and
+   ends the workflow run as `failure`. So a failed workflow run with no red
+   check run, whose latest check runs include a cancelled one, never returns the
+   worker: `attemptReturnRedCiToWorker` (`splitCancelledWorkflows`) hands the
+   head's cancelled checks straight to `holdCancelledCi`, whatever the review
+   verdict. If another failed workflow run has neither a red nor a cancelled
+   check run, the worker is returned for that one, and the same-head re-run
+   covers both. A red check beside a cancelled one returns the worker as usual.
+
    **A cancelled check has a recovery path (`#3604`).** Nothing else in the
    loop would ever clear `check-run-cancelled`: a cancelled check is not red
    (`isRedCheckConclusion` excludes it), so the red-CI return never sends the
@@ -3165,11 +3175,13 @@ the worker is returned if one has a red conclusion
 `cancelled` or `neutral`, so `timed_out`, `action_required`, `stale` and
 `startup_failure` count too). If GitHub answers with no red check run and the
 Actions aggregate is `failure`, a failed workflow outside the known lost-run
-list also triggers a return (`#3805`). The worker's prompt names the failed
-workflow runs and gives the worker the same `ci-unfixable` declaration path.
-When the worker returns on the same head and CI still has no red check run to
-retry, Mullion parks the task as `ci-still-red`, or as `ci-unfixable` if the
-worker declared the failure unfixable. The round cap applies to workflow
+list also triggers a return (`#3805`), unless a cancelled job explains it
+(`#4290`, see "A cancelled job can fail its workflow run" above). The worker's
+prompt names the failed workflow runs and gives the worker the same
+`ci-unfixable` declaration path. When the worker returns on the same head and CI
+still has no red check run, Mullion re-runs the failed workflow runs themselves,
+and parks the task as `ci-still-red` once that is refused or spent, or as
+`ci-unfixable` if the worker declared the failure unfixable. The round cap applies to workflow
 failures too. An unreadable check-run list leaves CI unknown until GitHub
 answers.
 
@@ -3308,14 +3320,15 @@ tasks 1031536, 1031838 and 1031834 looped on exactly that, one reseed per
 first reads the worker's own declaration, then re-runs the failed Actions jobs
 itself — in the run that OWNS each red check, read
 from the check's `details_url`, not the latest run of the same workflow name, which can be a
-newer green one (`rerunFailedJobs`, at most
+newer green one; with no red check run, the failed workflow runs (`rerunFailedJobs`, at most
 `MAX_CI_RERUNS_PER_HEAD` per head, spaced `CI_RERUN_SETTLE_MS` apart, counted in
 `ciRerunCount`). When GitHub refuses the rerun (it does for CodeQL and
 dependency-review runs and for runs without jobs), the budget is spent, or the
 red check is not an Actions run at all, it parks the task through
 `parkRedCiForHuman`: `needsHumanReason: "ci-still-red"` plus
 `autoReturnCapAnnouncedAt`, the check names in `ciHoldNote`, and one PR comment
-naming the checks (and, from GitHub's `mergeable_state`, whether any is required:
+naming the checks (with how many re-runs were accepted, `ciRerunCount`, which
+the card's text names too; and, from GitHub's `mergeable_state`, whether any is required:
 `unstable` means none is, `blocked` means one is). Parking also reads
 the failed job's last 200 log lines (`ci-failure-diagnosis.ts`, classified by
 `ci-failure-classifier.ts`; at most three checks per park) and stores

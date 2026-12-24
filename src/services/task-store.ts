@@ -85,6 +85,8 @@ const TASK_ROW_COLUMNS = {
   // The check names (and the worker's reason) behind `ci-unfixable` /
   // `ci-still-red` / `ci-cancelled` / `code-scanning-alerts`; without this entry they are written but never reach the UI.
   ciHoldNote: tasks.ciHoldNote,
+  // How many re-runs GitHub accepted for the parked head: the `ci-still-red` text names it.
+  ciRerunCount: tasks.ciRerunCount,
   // The issue a `ci-unfixable` park waits on ("Waiting for #N" on the board card);
   // without this entry it is written but never reaches the UI.
   ciBlockerIssue: tasks.ciBlockerIssue,

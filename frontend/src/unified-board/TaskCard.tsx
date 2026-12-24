@@ -768,6 +768,7 @@ export function TaskCard({
             "short",
             task.ciFailureCause,
             task.ciBlockerIssue,
+            task.ciRerunCount,
           )}
           {/* Waiting on an issue is not waiting on a person. */}
           {task.needsHumanReason === "ci-unfixable" && task.ciBlockerIssue ? "" : ", needs a human"}

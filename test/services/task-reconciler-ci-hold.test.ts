@@ -967,7 +967,7 @@ describe("red CI on a head the worker was already returned for", () => {
       expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
     });
 
-    it("waits for a readable check list, returns the worker, then parks on the same head", async () => {
+    it("waits for a readable check list, returns the worker, then re-runs on the same head", async () => {
       const { app, taskId } = await redCandidate();
       mockCi().mockResolvedValueOnce({ ...startupFailure, checkRuns: undefined });
       mockFetchCheckRunsForHead.mockRejectedValueOnce(new Error("GitHub timed out"));
@@ -990,10 +990,10 @@ describe("red CI on a head the worker was already returned for", () => {
       expect(await tick(app, taskId)).toMatchObject({
         status: "reviewing",
         autoReturnRounds: 1,
-        needsHumanReason: "ci-still-red",
-        ciHoldNote: "Visual check",
+        ciRerunCount: 1,
+        needsHumanReason: null,
       });
-      expect(mockRerunFailedJobs).not.toHaveBeenCalled();
+      expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
     });
 
     it("marks the task as needing a human when its rounds are spent", async () => {
