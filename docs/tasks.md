@@ -869,7 +869,8 @@ The strip is on every layout, phone included.
   `ci-pending`. Unreadable check runs or review comments also put the task on
   the needs-you list, and the sentence says it can be approved by hand. The
   code is cleared when the task's status or verdict changes, or once the PR
-  poller reports a new head (the sweep checks every tick), and each attempt
+  poller reports a new head and a live read of the PR confirms it (the sweep
+  checks every tick; the poller's cache can lag), and each attempt
   overwrites it. A new head's own reason appears at the next attempt (the
   sweep's backoff can delay that by up to 30 minutes). The task detail's
   Review section leads with the latest round (verdict and finding counts) and

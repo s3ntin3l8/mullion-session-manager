@@ -864,7 +864,7 @@ async function attemptAutoApprove(
 
   // Every return below that does not approve records why, for the board.
   const held = async (reason: AutoApproveHoldReason): Promise<undefined> => {
-    await recordAutoApproveHold(app, task, project, reason);
+    await recordAutoApproveHold(app, task, project, reason, current?.headSha);
   };
 
   // #2103 — a PR that was merged or closed is the end of this task; without
