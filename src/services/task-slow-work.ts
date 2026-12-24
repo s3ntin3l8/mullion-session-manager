@@ -1,42 +1,122 @@
-// Issue #4329 — a worktree add or resume on a loaded host can take minutes. The
-// sweeps that walk tasks one by one wait for a task's work only so long, then
-// leave it running and go on, so one slow host does not hold up the others.
-// While it runs, every sweep skips that task (isTaskBusy): nothing else may act
-// on a task whose worktree is being rebuilt.
+// One slow host must not hold up the reconcile work of the others. The sweeps
+// walk tasks one by one and await each task's work, so they wait for it only so
+// long, then leave it running and go on. Until it settles, every sweep skips
+// that task (isTaskBusy): nothing else may act on it. Two things can be slow:
+// - #4329 — a worktree add or resume on a loaded host (`runTaskWork`).
+// - #4335 — a session `terminate`, which may take over a minute on a remote
+//   host (`yieldWhileKilling`, inside `runTaskStep` or `runTaskWork`).
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance } from "fastify";
 import { WORKTREE_GIT_TIMEOUT_MS } from "./git-worktree-timeouts.js";
 
 export const SWEEP_WAIT_MS = WORKTREE_GIT_TIMEOUT_MS;
+/** How long a kill may take before its sweep stops waiting for it. */
+export const SLOW_KILL_YIELD_MS = 1_000;
+
+interface Running {
+  taskId: number;
+  parent: Running | undefined;
+  /** Whether this run is the one that marked its task busy. */
+  holds: boolean;
+  /** Lets this run's caller go on, leaving the work running. */
+  release: () => void;
+}
 
 const busy = new Set<number>();
+const context = new AsyncLocalStorage<Running>();
 
 export function isTaskBusy(taskId: number): boolean {
   return busy.has(taskId);
 }
 
-/** Runs `work` for one task, waiting at most SWEEP_WAIT_MS for it. Does nothing
- * while that task's earlier work is still running. A failure within the wait is
- * thrown to the caller; a later one is only logged. */
-export async function runTaskWork(
+/** Whether the calling work already holds this task, so a nested run is its own. */
+function heldByCaller(taskId: number): boolean {
+  for (let run = context.getStore(); run; run = run.parent) {
+    if (run.holds && run.taskId === taskId) return true;
+  }
+  return false;
+}
+
+async function run(
+  app: FastifyInstance,
+  taskId: number,
+  work: () => Promise<void>,
+  opts: { claim: boolean; waitMs?: number },
+): Promise<void> {
+  if (busy.has(taskId)) return heldByCaller(taskId) ? work() : undefined;
+
+  let settled = false;
+  let detached = false;
+  let unblock = () => {};
+  const released = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  const current: Running = {
+    taskId,
+    parent: context.getStore(),
+    holds: false,
+    release: () => {
+      if (settled || detached) return;
+      detached = true;
+      mark();
+      unblock();
+    },
+  };
+  const mark = () => {
+    busy.add(taskId);
+    current.holds = true;
+  };
+  if (opts.claim) mark();
+
+  const running = context.run(current, work).finally(() => {
+    settled = true;
+    if (current.holds) busy.delete(taskId);
+    current.holds = false;
+  });
+  // A failure before the caller goes on reaches it through the race; after
+  // that nothing is waiting for it, so it is logged here.
+  running.catch((err: unknown) => {
+    if (detached) app.log.warn({ err, taskId }, "task sweep: work that outlasted the sweep failed");
+  });
+  const timer = opts.waitMs === undefined ? undefined : setTimeout(current.release, opts.waitMs);
+  try {
+    await Promise.race([running, released]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Runs one task's part of a reconcile sweep, unless that task is busy. The task
+ * is marked busy only once a kill inside the step turns out to be slow. */
+export function runTaskStep(
+  app: FastifyInstance,
+  taskId: number,
+  step: () => Promise<void>,
+): Promise<void> {
+  return run(app, taskId, step, { claim: false });
+}
+
+/** Runs `work` for one task, marked busy from the start and waited for at most
+ * SWEEP_WAIT_MS. Does nothing while that task's earlier work is still running.
+ * A failure within the wait is thrown to the caller; a later one is only
+ * logged. */
+export function runTaskWork(
   app: FastifyInstance,
   taskId: number,
   work: () => Promise<void>,
 ): Promise<void> {
-  if (busy.has(taskId)) return;
-  busy.add(taskId);
-  const running = work().finally(() => busy.delete(taskId));
-  let timer: NodeJS.Timeout | undefined;
-  const slow = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(true), SWEEP_WAIT_MS);
-  });
-  try {
-    if (!(await Promise.race([running.then(() => false), slow]))) return;
-  } finally {
-    clearTimeout(timer);
-  }
-  void running.catch((err: unknown) => {
-    app.log.warn({ err, taskId }, "task sweep: work that outlasted the sweep failed");
-  });
+  return run(app, taskId, work, { claim: true, waitMs: SWEEP_WAIT_MS });
+}
+
+/** Marks `kill` as a session kill: one still unanswered after SLOW_KILL_YIELD_MS
+ * lets the outermost run's caller go on, with the task marked busy. The work
+ * that asked for the kill still gets, and must await, its result. */
+export function yieldWhileKilling(kill: Promise<void>): Promise<void> {
+  let outermost = context.getStore();
+  if (!outermost) return kill;
+  while (outermost.parent) outermost = outermost.parent;
+  const timer = setTimeout(outermost.release, SLOW_KILL_YIELD_MS);
+  return kill.finally(() => clearTimeout(timer));
 }
 
 export function resetTaskWorkForTests(): void {

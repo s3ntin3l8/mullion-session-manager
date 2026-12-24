@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -78,7 +79,6 @@ import {
   recordAutoApprovePureWait,
   resetAutoApproveBackoff,
 } from "./task-reconciler-shared.js";
-import { isTaskBusy, runTaskWork } from "./task-slow-work.js";
 
 // Auto-approve sweep — a per-project projects.autoApprove setting has a
 // "reviewing" task approve itself, no human click, once ALL of these hold:
@@ -1130,35 +1130,37 @@ export async function notifyApprovalsAwaitingHuman(app: FastifyInstance): Promis
   let sent = 0;
   for (const { task, projectAutoApprove } of rows) {
     if (sent >= MAX_APPROVAL_NOTIFICATIONS_PER_SWEEP) return;
-    if (deriveApprovalState({ ...task, projectAutoApprove }, true) !== "awaiting-human") continue;
+    await runTaskStep(app, task.id, async () => {
+      if (deriveApprovalState({ ...task, projectAutoApprove }, true) !== "awaiting-human") return;
 
-    const claimed = app.db
-      .update(tasks)
-      .set({ approvalNotifiedVerdictAt: sql`${tasks.lastReviewVerdictAt}` })
-      .where(
-        and(
-          eq(tasks.id, task.id),
-          eq(tasks.status, "reviewing"),
-          isNotNull(tasks.lastReviewVerdictAt),
-          or(
-            isNull(tasks.approvalNotifiedVerdictAt),
-            ne(tasks.approvalNotifiedVerdictAt, tasks.lastReviewVerdictAt),
+      const claimed = app.db
+        .update(tasks)
+        .set({ approvalNotifiedVerdictAt: sql`${tasks.lastReviewVerdictAt}` })
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.status, "reviewing"),
+            isNotNull(tasks.lastReviewVerdictAt),
+            or(
+              isNull(tasks.approvalNotifiedVerdictAt),
+              ne(tasks.approvalNotifiedVerdictAt, tasks.lastReviewVerdictAt),
+            ),
           ),
-        ),
-      )
-      .run();
-    if (claimed.changes === 0) continue;
+        )
+        .run();
+      if (claimed.changes === 0) return;
 
-    sent++;
-    try {
-      await notifyTaskNeedsAttention(
-        app,
-        task.id,
-        `Task #${task.id}: approved, needs your approval`,
-      );
-    } catch (err) {
-      app.log.warn({ err, taskId: task.id }, "task reconcile: approval notification failed");
-    }
+      sent++;
+      try {
+        await notifyTaskNeedsAttention(
+          app,
+          task.id,
+          `Task #${task.id}: approved, needs your approval`,
+        );
+      } catch (err) {
+        app.log.warn({ err, taskId: task.id }, "task reconcile: approval notification failed");
+      }
+    });
   }
 }
 
@@ -1181,42 +1183,44 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
 
   for (const { task, project } of rows) {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
-    // An approving verdict whose review has not landed on GitHub yet: GitHub
-    // may still hold an older CHANGES_REQUESTED, so approving now would run
-    // into it (retryPendingReviewPosts clears the marker once it lands).
-    if (isTaskBusy(task.id) || holdsForReviewPost(task)) continue;
+    await runTaskStep(app, task.id, async () => {
+      // An approving verdict whose review has not landed on GitHub yet: GitHub
+      // may still hold an older CHANGES_REQUESTED, so approving now would run
+      // into it (retryPendingReviewPosts clears the marker once it lands).
+      if (holdsForReviewPost(task)) return;
 
-    // While a rebase is in flight (rebaseStartedAt !== null), the backoff
-    // accumulated during the dirty period would otherwise block
-    // attemptAutoApprove — preventing it from ever seeing the resolved
-    // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
-    // on every tick so attemptAutoApprove remains reachable throughout the
-    // rebase window. The blast radius of the extra getPullRequestByNumber
-    // polls is bounded by the pause check below. The single
-    // reset inside attemptAutoApprove's clearing block (mergeable===true path)
-    // handles the post-conflict immediate-attempt case.
-    // #2103 — only while the attempt is inside its window. A stale
-    // `rebaseStartedAt` (its worker is long gone) used to keep resetting the
-    // backoff here, so the task was re-polled on every tick forever.
-    if (
-      task.rebaseStartedAt !== null &&
-      now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-    ) {
-      resetAutoApproveBackoff(task.id);
-    }
-
-    if (!autoApproveRetryBackoff.shouldAttempt(task.id, now)) continue;
-    // #759 — see the draft-PR sweep's own comment.
-    if (await isProjectGitHubPaused(app, project)) continue;
-
-    attempted++;
-    autoApproveRetryBackoff.record(task.id, now);
-
-    // Recorded before the visit so one that throws still counts.
-    await runTaskWork(app, task.id, async () => {
-      if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
-        recordAutoApprovePureWait(task.id, now);
+      // While a rebase is in flight (rebaseStartedAt !== null), the backoff
+      // accumulated during the dirty period would otherwise block
+      // attemptAutoApprove — preventing it from ever seeing the resolved
+      // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
+      // on every tick so attemptAutoApprove remains reachable throughout the
+      // rebase window. The blast radius of the extra getPullRequestByNumber
+      // polls is bounded by the pause check below. The single
+      // reset inside attemptAutoApprove's clearing block (mergeable===true path)
+      // handles the post-conflict immediate-attempt case.
+      // #2103 — only while the attempt is inside its window. A stale
+      // `rebaseStartedAt` (its worker is long gone) used to keep resetting the
+      // backoff here, so the task was re-polled on every tick forever.
+      if (
+        task.rebaseStartedAt !== null &&
+        now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+      ) {
+        resetAutoApproveBackoff(task.id);
       }
+
+      if (!autoApproveRetryBackoff.shouldAttempt(task.id, now)) return;
+      // #759 — see the draft-PR sweep's own comment.
+      if (await isProjectGitHubPaused(app, project)) return;
+
+      attempted++;
+      autoApproveRetryBackoff.record(task.id, now);
+
+      // Recorded before the visit so one that throws still counts.
+      await runTaskWork(app, task.id, async () => {
+        if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+          recordAutoApprovePureWait(task.id, now);
+        }
+      });
     });
   }
 }

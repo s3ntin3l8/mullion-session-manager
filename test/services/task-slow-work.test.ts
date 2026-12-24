@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
+  SLOW_KILL_YIELD_MS,
   SWEEP_WAIT_MS,
   isTaskBusy,
   resetTaskWorkForTests,
+  runTaskStep,
   runTaskWork,
+  yieldWhileKilling,
 } from "../../src/services/task-slow-work.js";
 
 // Issue #4329 — one task's slow worktree work must not hold the sweep, and
@@ -53,6 +56,110 @@ describe("runTaskWork", () => {
     fail(new Error("late"));
     await vi.advanceTimersByTimeAsync(0);
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(isTaskBusy(1)).toBe(false);
+  });
+});
+
+// Issue #4335 — the same for a slow session kill.
+const fakeApp = () => ({ log: { warn: vi.fn() } }) as unknown as FastifyInstance;
+
+function held() {
+  let resolve = () => {};
+  let reject = (_err: Error) => {};
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("runTaskStep", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetTaskWorkForTests();
+  });
+
+  it("stops waiting for a slow kill and skips the task until it settles", async () => {
+    vi.useFakeTimers();
+    const app = fakeApp();
+    const kill = held();
+    const after = vi.fn();
+    const first = runTaskStep(app, 1, async () => {
+      await yieldWhileKilling(kill.promise);
+      after();
+    });
+    await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);
+    await first;
+    expect(after).not.toHaveBeenCalled();
+
+    const again = vi.fn(async () => {});
+    await runTaskStep(app, 1, again);
+    expect(again).not.toHaveBeenCalled();
+    const other = vi.fn(async () => {});
+    await runTaskStep(app, 2, other);
+    expect(other).toHaveBeenCalledTimes(1);
+
+    kill.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(after).toHaveBeenCalledTimes(1);
+    await runTaskStep(app, 1, again);
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a step that fails after the sweep moved on, and frees the task", async () => {
+    vi.useFakeTimers();
+    const app = fakeApp();
+    const kill = held();
+    const first = runTaskStep(app, 1, () => yieldWhileKilling(kill.promise));
+    await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);
+    await first;
+
+    kill.reject(new Error("host gone"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.log.warn).toHaveBeenCalledTimes(1);
+    const again = vi.fn(async () => {});
+    await runTaskStep(app, 1, again);
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits out a quick kill and passes its failure to the sweep", async () => {
+    const app = fakeApp();
+    const failing = runTaskStep(app, 1, () =>
+      yieldWhileKilling(Promise.reject(new Error("refused"))),
+    );
+    await expect(failing).rejects.toThrow("refused");
+    expect(app.log.warn).not.toHaveBeenCalled();
+  });
+
+  // A sweep's step that hands part of its work to runTaskWork is one run: the
+  // nested work is not skipped, and its slow kill releases the sweep.
+  it("lets nested work run, and releases the sweep on its slow kill", async () => {
+    vi.useFakeTimers();
+    const app = fakeApp();
+    const kill = held();
+    const after = vi.fn();
+    const sweep = runTaskStep(app, 1, () =>
+      runTaskWork(app, 1, async () => {
+        await yieldWhileKilling(kill.promise);
+        after();
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);
+    await sweep;
+    expect(isTaskBusy(1)).toBe(true);
+    expect(after).not.toHaveBeenCalled();
+
+    kill.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(isTaskBusy(1)).toBe(false);
+  });
+
+  it("runs work nested in work that already holds the task", async () => {
+    const app = fakeApp();
+    const inner = vi.fn(async () => {});
+    await runTaskWork(app, 1, () => runTaskWork(app, 1, inner));
+    expect(inner).toHaveBeenCalledTimes(1);
     expect(isTaskBusy(1)).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { runTaskStep } from "./task-slow-work.js";
 import { checkWorkerStarted, clearStoppedWorkerWarnings } from "./task-worker-start.js";
 import { failActiveTaskWithDiagnostics } from "./task-active-failure.js";
 import { formatNoCommitsFailureReason } from "./task-gate-failure.js";
@@ -310,84 +311,136 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
         }
 
         for (const row of hostRows) {
-          const { task, session, project } = row;
-          const now = new Date();
+          await runTaskStep(app, row.task.id, async () => {
+            const { task, session, project } = row;
+            const now = new Date();
 
-          // #2929 — null means not adopted yet. Adopt before the budget check
-          // so a finished worker is salvaged. An unverifiable scope retries
-          // next tick unless the budget has already expired.
-          if (
-            await healUntrackedTaskSession(app, {
-              hostId,
-              session,
-              project,
-              liveMap,
-              idleThresholdMs,
-              backend,
-              pastDeadline:
-                budgetMinutes > 0 &&
-                now > new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000),
-              since: task.claimedAt,
-            })
-          ) {
-            continue;
-          }
-
-          // Budget check first — an expired task is failed regardless of
-          // what its session is currently doing. 0 = unlimited (opt out).
-          if (budgetMinutes > 0) {
-            const deadline = new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000);
-            // Salvage a worker that already finished: its turn ended since
-            // the claim (cleanly, or behind a stuck background shell job —
-            // see SHELL_TAIL_GRACE_MS) and the branch has commits. Failing
-            // it now would throw away completed work; skip the budget
-            // failure so the normal handoff below moves it to reviewing
-            // (checkReviewingGate re-verifies the commits there).
-            let salvage = false;
-            let failureSuffix = ""; // #3111 / #2459 — why, beyond the budget
-            if (now > deadline && task.status === "in_progress") {
-              const liveInfo = liveMap[String(session.id)];
-              if (liveInfo) {
-                // Shell-tail / finished salvage, including the commits read.
-                // Computed before the failure write below.
-                const decision = await evaluateBudgetSalvage({
-                  app,
-                  task,
-                  hostId,
-                  liveInfo,
-                  dbStatus: session.status,
-                  taskMasterEnabled: resolvedTaskMaster.enabled,
-                  nowMs: now.getTime(),
-                });
-                // #2459 — the worktree could not be read: stay in_progress.
-                if (decision.defer) continue;
-                ({ salvage, failureSuffix } = decision);
-              }
-            }
-            const failureReason = `budget exceeded after ${budgetMinutes} minutes${failureSuffix}`;
-            // #2930 — a worker inside rate-limit grace is not failed for the
-            // budget. Parking it until the provider reset is #2940, not this.
+            // #2929 — null means not adopted yet. Adopt before the budget check
+            // so a finished worker is salvaged. An unverifiable scope retries
+            // next tick unless the budget has already expired.
             if (
-              now > deadline &&
-              !salvage &&
-              !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
+              await healUntrackedTaskSession(app, {
+                hostId,
+                session,
+                project,
+                liveMap,
+                idleThresholdMs,
+                backend,
+                pastDeadline:
+                  budgetMinutes > 0 &&
+                  now > new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000),
+                since: task.claimedAt,
+              })
             ) {
-              // #3552 — a suggestions round already has an approved head.
-              // Falling back to it must happen before the failure write, and
-              // only that path continues: anything else still fails below.
+              return;
+            }
+
+            // Budget check first — an expired task is failed regardless of
+            // what its session is currently doing. 0 = unlimited (opt out).
+            if (budgetMinutes > 0) {
+              const deadline = new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000);
+              // Salvage a worker that already finished: its turn ended since
+              // the claim (cleanly, or behind a stuck background shell job —
+              // see SHELL_TAIL_GRACE_MS) and the branch has commits. Failing
+              // it now would throw away completed work; skip the budget
+              // failure so the normal handoff below moves it to reviewing
+              // (checkReviewingGate re-verifies the commits there).
+              let salvage = false;
+              let failureSuffix = ""; // #3111 / #2459 — why, beyond the budget
+              if (now > deadline && task.status === "in_progress") {
+                const liveInfo = liveMap[String(session.id)];
+                if (liveInfo) {
+                  // Shell-tail / finished salvage, including the commits read.
+                  // Computed before the failure write below.
+                  const decision = await evaluateBudgetSalvage({
+                    app,
+                    task,
+                    hostId,
+                    liveInfo,
+                    dbStatus: session.status,
+                    taskMasterEnabled: resolvedTaskMaster.enabled,
+                    nowMs: now.getTime(),
+                  });
+                  // #2459 — the worktree could not be read: stay in_progress.
+                  if (decision.defer) return;
+                  ({ salvage, failureSuffix } = decision);
+                }
+              }
+              const failureReason = `budget exceeded after ${budgetMinutes} minutes${failureSuffix}`;
+              // #2930 — a worker inside rate-limit grace is not failed for the
+              // budget. Parking it until the provider reset is #2940, not this.
               if (
-                await returnSuggestionsRoundOnBudget(app, {
+                now > deadline &&
+                !salvage &&
+                !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
+              ) {
+                // #3552 — a suggestions round already has an approved head.
+                // Falling back to it must happen before the failure write, and
+                // only that path continues: anything else still fails below.
+                if (
+                  await returnSuggestionsRoundOnBudget(app, {
+                    task,
+                    session,
+                    project,
+                    hostId,
+                    backend,
+                    now,
+                    budgetMinutes,
+                  })
+                ) {
+                  return;
+                }
+                await failActiveTaskWithDiagnostics(app, {
                   task,
                   session,
                   project,
                   hostId,
                   backend,
                   now,
-                  budgetMinutes,
-                })
-              ) {
-                continue;
+                  failureReason,
+                  via: "budget-exceeded",
+                  context: { sessionId: session.id, budgetMinutes },
+                  label: "over-budget",
+                });
+                return;
               }
+            }
+
+            // A key this reachable host's response omitted is "unknown," not
+            // "idle" — same posture as session-reconciler.ts's own
+            // "alive === undefined -> skip, don't guess" rule.
+            const info = liveMap[String(session.id)];
+            if (info === undefined) return;
+
+            const derived = deriveSessionStatus({
+              dbStatus: session.status,
+              info: defaultDeriveStatusInfo(info),
+            });
+            if (info !== null && info.alive !== false) {
+              await checkWorkerStarted(
+                app,
+                task,
+                session,
+                hostId,
+                backend,
+                resolvedTaskMaster.workerStartTimeoutMinutes,
+                now,
+              );
+            }
+
+            // The session already exited — #282's hook in
+            // session-reconciler.ts owns flipping this task to failed (it runs
+            // against the session row directly, and needs to coordinate with
+            // worktree cleanup); this pass must not race it with a conflicting
+            // write, so it just leaves an exited-session task alone.
+            if (await repairExited(app, hostId, task.id, session, derived.status)) return;
+
+            // Nudge, then fail early, a worker whose turn is in flight with no
+            // output past WORKER_STALL_MS (and no outstanding background job or
+            // rate-limit grace).
+            const stall = await nudgeStalledWorker(app, task, info, now);
+            if (stall.action === "nudged") return;
+            if (stall.action === "fail") {
               await failActiveTaskWithDiagnostics(app, {
                 task,
                 session,
@@ -395,150 +448,100 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
                 hostId,
                 backend,
                 now,
-                failureReason,
-                via: "budget-exceeded",
-                context: { sessionId: session.id, budgetMinutes },
-                label: "over-budget",
+                failureReason: `worker stalled: no output for ${stall.silentMinutes} minutes`,
+                via: "worker-stalled",
+                context: { sessionId: session.id, silentMinutes: stall.silentMinutes },
+                label: "stalled",
               });
-              continue;
+              return;
             }
-          }
 
-          // A key this reachable host's response omitted is "unknown," not
-          // "idle" — same posture as session-reconciler.ts's own
-          // "alive === undefined -> skip, don't guess" rule.
-          const info = liveMap[String(session.id)];
-          if (info === undefined) continue;
-
-          const derived = deriveSessionStatus({
-            dbStatus: session.status,
-            info: defaultDeriveStatusInfo(info),
-          });
-          if (info !== null && info.alive !== false) {
-            await checkWorkerStarted(
-              app,
-              task,
-              session,
-              hostId,
-              backend,
-              resolvedTaskMaster.workerStartTimeoutMinutes,
-              now,
-            );
-          }
-
-          // The session already exited — #282's hook in
-          // session-reconciler.ts owns flipping this task to failed (it runs
-          // against the session row directly, and needs to coordinate with
-          // worktree cleanup); this pass must not race it with a conflicting
-          // write, so it just leaves an exited-session task alone.
-          if (await repairExited(app, hostId, task.id, session, derived.status)) continue;
-
-          // Nudge, then fail early, a worker whose turn is in flight with no
-          // output past WORKER_STALL_MS (and no outstanding background job or
-          // rate-limit grace).
-          const stall = await nudgeStalledWorker(app, task, info, now);
-          if (stall.action === "nudged") continue;
-          if (stall.action === "fail") {
-            await failActiveTaskWithDiagnostics(app, {
-              task,
-              session,
-              project,
-              hostId,
-              backend,
-              now,
-              failureReason: `worker stalled: no output for ${stall.silentMinutes} minutes`,
-              via: "worker-stalled",
-              context: { sessionId: session.id, silentMinutes: stall.silentMinutes },
-              label: "stalled",
-            });
-            continue;
-          }
-
-          // A "claimed" task's own reconciliation (both "-> reviewing" on a
-          // fast-finishing first turn, and "-> in_progress" on any other
-          // real activity) used to live here. Task-claim queueing
-          // (rate-limit-storm fix) removed it as dead code: "claimed" is now
-          // the queue state (task-claim.ts's enqueueTask/dispatchClaimedTask
-          // split), so a "claimed" row never has a session — `rows`/
-          // `hostRows` above are built from an INNER JOIN on `sessions`,
-          // which such a row can never satisfy. Dispatch itself now flips
-          // "claimed" -> "in_progress" synchronously (inside its own
-          // reservation transaction, task-claim.ts), so a task with a live
-          // session is always already "in_progress" by the time this sweep
-          // could ever observe it — the "claimed -> reviewing" direct edge
-          // (task-state.ts's transition table) stays legal for the type
-          // system but is unreachable via this path now.
-          const shellTail = isShellTailHandoff(derived.status, info, task, now.getTime());
-          if (
-            task.status === "in_progress" &&
-            (derived.status === "finished" ||
-              shellTail ||
-              turnEndedOnApiError(derived.status) ||
-              // Hermes review (PR #1027, round 2) — the durable
-              // lastRateLimitAt column is the only signal that
-              // survives PtyManager.clearStaleErrorIfOlderThan (default
-              // 30 min). A `stop_failure` never sets lastTurnEndedAt, so
-              // once the session's error state TTLs, the session
-              // derives to a non-`api_error`/non-`finished` status
-              // (idle/working/etc.) and would otherwise strand
-              // in_progress — the very behavior the grace window exists
-              // to prevent. Widening the outer gate to a third
-              // `(finished || api_error || in_grace)` branch lets a
-              // post-TTL session's task still get re-checked against
-              // checkReviewingGate on every tick.
-              isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) &&
-            resolvedTaskMaster.enabled &&
-            info !== null &&
-            // Fresh-signal guard. turnFinishedSinceClaim prevents the
-            // finished-latch snap-back (RC5, #722/#726) for the "finished"
-            // path; for the api_error path, errorAt IS the fresh signal
-            // (errorState is set/cleared atomically by stop_failure/
-            // turn_start hooks — no stale-latch problem to guard against),
-            // and lastTurnEndedAt is null because stop_failure is its own
-            // hook event that does NOT set lastTurnEndedAt — see
-            // hook-handlers.ts's stop_failure handler. The third
-            // (in-grace) branch reads lastRateLimitAt directly, so it
-            // has no need for a stale-signal guard — the column is
-            // only ever written by a fresh hook event and never
-            // mutated by the session's in-memory sweep.
-            (derived.status === "finished"
-              ? turnFinishedSinceClaim(info, task)
-              : turnEndedOnApiError(derived.status)
-                ? info.errorAt !== null
-                : true)
-          ) {
-            // Capture lastRateLimitAt before the grace check; a park
-            // returns before the reviewing-gate handoff.
+            // A "claimed" task's own reconciliation (both "-> reviewing" on a
+            // fast-finishing first turn, and "-> in_progress" on any other
+            // real activity) used to live here. Task-claim queueing
+            // (rate-limit-storm fix) removed it as dead code: "claimed" is now
+            // the queue state (task-claim.ts's enqueueTask/dispatchClaimedTask
+            // split), so a "claimed" row never has a session — `rows`/
+            // `hostRows` above are built from an INNER JOIN on `sessions`,
+            // which such a row can never satisfy. Dispatch itself now flips
+            // "claimed" -> "in_progress" synchronously (inside its own
+            // reservation transaction, task-claim.ts), so a task with a live
+            // session is always already "in_progress" by the time this sweep
+            // could ever observe it — the "claimed -> reviewing" direct edge
+            // (task-state.ts's transition table) stays legal for the type
+            // system but is unreachable via this path now.
+            const shellTail = isShellTailHandoff(derived.status, info, task, now.getTime());
             if (
-              (await decideInProgressRateLimit({
+              task.status === "in_progress" &&
+              (derived.status === "finished" ||
+                shellTail ||
+                turnEndedOnApiError(derived.status) ||
+                // Hermes review (PR #1027, round 2) — the durable
+                // lastRateLimitAt column is the only signal that
+                // survives PtyManager.clearStaleErrorIfOlderThan (default
+                // 30 min). A `stop_failure` never sets lastTurnEndedAt, so
+                // once the session's error state TTLs, the session
+                // derives to a non-`api_error`/non-`finished` status
+                // (idle/working/etc.) and would otherwise strand
+                // in_progress — the very behavior the grace window exists
+                // to prevent. Widening the outer gate to a third
+                // `(finished || api_error || in_grace)` branch lets a
+                // post-TTL session's task still get re-checked against
+                // checkReviewingGate on every tick.
+                isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) &&
+              resolvedTaskMaster.enabled &&
+              info !== null &&
+              // Fresh-signal guard. turnFinishedSinceClaim prevents the
+              // finished-latch snap-back (RC5, #722/#726) for the "finished"
+              // path; for the api_error path, errorAt IS the fresh signal
+              // (errorState is set/cleared atomically by stop_failure/
+              // turn_start hooks — no stale-latch problem to guard against),
+              // and lastTurnEndedAt is null because stop_failure is its own
+              // hook event that does NOT set lastTurnEndedAt — see
+              // hook-handlers.ts's stop_failure handler. The third
+              // (in-grace) branch reads lastRateLimitAt directly, so it
+              // has no need for a stale-signal guard — the column is
+              // only ever written by a fresh hook event and never
+              // mutated by the session's in-memory sweep.
+              (derived.status === "finished"
+                ? turnFinishedSinceClaim(info, task)
+                : turnEndedOnApiError(derived.status)
+                  ? info.errorAt !== null
+                  : true)
+            ) {
+              // Capture lastRateLimitAt before the grace check; a park
+              // returns before the reviewing-gate handoff.
+              if (
+                (await decideInProgressRateLimit({
+                  app,
+                  task,
+                  info,
+                  sessionId: session.id,
+                  projectId: project.id,
+                  hostId,
+                  derivedStatus: derived.status,
+                  shellTail,
+                  graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
+                })) === "continue"
+              ) {
+                return;
+              }
+              await handoffInProgressWorker({
                 app,
                 task,
+                session,
+                project,
+                backend,
                 info,
-                sessionId: session.id,
-                projectId: project.id,
                 hostId,
-                derivedStatus: derived.status,
+                now,
                 shellTail,
-                graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
-              })) === "continue"
-            ) {
-              continue;
+                derivedStatus: derived.status,
+                checkReviewingGate,
+                openDraftPr: maybeOpenDraftPR,
+              });
             }
-            await handoffInProgressWorker({
-              app,
-              task,
-              session,
-              project,
-              backend,
-              info,
-              hostId,
-              now,
-              shellTail,
-              derivedStatus: derived.status,
-              checkReviewingGate,
-              openDraftPr: maybeOpenDraftPR,
-            });
-          }
+          });
         }
       }),
     );
