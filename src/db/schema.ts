@@ -1679,6 +1679,14 @@ export const tasks = sqliteTable(
     nudgeCount: integer("nudge_count").notNull().default(0),
     lastNudgedAt: integer("last_nudged_at", { mode: "timestamp" }),
     lastStallNudgedAt: integer("last_stall_nudged_at", { mode: "timestamp" }),
+    // #4352 — times this rebase attempt or conflict round was sent back
+    // because the branch still conflicted with the freshly fetched base
+    // (task-base-conflict.ts). Cleared when a new attempt or round starts.
+    baseConflictRepeats: integer("base_conflict_repeats").notNull().default(0),
+    // When the last conflict-round follow-up was typed (primary clock), and
+    // the `workFinishedAt` of the turn it answered (worker host clock, ms).
+    baseConflictRepeatAt: integer("base_conflict_repeat_at", { mode: "timestamp" }),
+    baseConflictRepeatTurnEnd: integer("base_conflict_repeat_turn_end"),
     // #758 — set when an auto-rebase worker is spawned, read back on the
     // next merge-sweep tick to decide "is an attempt already in flight" —
     // NOT session-exited detection, because a Task Master worker is told to

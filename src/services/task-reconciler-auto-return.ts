@@ -7,6 +7,7 @@ import type { projects } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
 import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { resolveHostGitStatus } from "./host-git.js";
+import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
 import { hasIngestedCurrentReview } from "./task-review-handle.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { recordTaskTransition } from "./task-state.js";
@@ -248,6 +249,8 @@ export async function autoReturnTask(
       ...CLEARED_NEEDS_HUMAN,
       // #4327 — any return supersedes findings still waiting to be sent.
       pendingReviewReturn: null,
+      // #4352 — a new round gets its own base-conflict repeats.
+      ...CLEARED_BASE_CONFLICT_REPEATS,
       // Issue #1357 — this is a fresh worker spell (a new session, per
       // reseedTaskIfSessionExited's force:true just below), same reasoning
       // as reject's own claimedAt reset (routes/tasks.ts): leaving the
@@ -357,6 +360,9 @@ export async function autoReturnTask(
         ciHoldNote: task.ciHoldNote,
         ciBlockerIssue: task.ciBlockerIssue,
         pendingReviewReturn: task.pendingReviewReturn,
+        baseConflictRepeats: task.baseConflictRepeats,
+        baseConflictRepeatAt: task.baseConflictRepeatAt,
+        baseConflictRepeatTurnEnd: task.baseConflictRepeatTurnEnd,
         // #4327 — "review" is edge-triggered, so this is what retries it.
         ...(opts.reason === "review"
           ? pendingReturnPatch(app, task, current, {

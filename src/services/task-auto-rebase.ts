@@ -1,3 +1,4 @@
+import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
@@ -820,6 +821,7 @@ export async function attemptAutoRebase(
       rebaseSpawnHeadSha: spawnHeadSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
+      ...CLEARED_BASE_CONFLICT_REPEATS,
       rapidExitRetryAfter: null,
       rateLimitMessage: null,
       mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
