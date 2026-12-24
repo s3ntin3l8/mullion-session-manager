@@ -133,6 +133,18 @@ describe("autoClaimReadyTasks — Do next (#4228)", () => {
     expect(statuses(blocker, waiter, other)).toEqual(["claimed", "ready", "ready"]);
   });
 
+  it("still holds a marked task that names a file a running task names", async () => {
+    const project = addProject();
+    add(project, { status: "in_progress", body: "`src/a.ts`" });
+    app.config.MULLION_TASK_MAX_CONCURRENT = 5;
+    const id = add(project, { ...marked, body: "`src/a.ts`" });
+
+    await runOneSweep();
+    app.config.MULLION_TASK_MAX_CONCURRENT = 1;
+
+    expect(statuses(id)).toEqual(["ready"]);
+  });
+
   it("takes the marked task, not an earlier one, when one slot is free", async () => {
     const project = addProject();
     const earlier = add(project);

@@ -6,6 +6,7 @@ import { tasks } from "../db/schema.js";
 import { planPlacement, queueOrder, type QueueDropTarget } from "../shared/task-queue-order.js";
 import { readOpenQueueTasks, sortByPlace } from "./task-claim-order.js";
 import { proposalBlocksRun } from "./task-proposal.js";
+import { requestDoNextClaim } from "./task-claim-request.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
@@ -136,6 +137,7 @@ export function markDoNext(app: FastifyInstance, taskId: number): QueueActionOut
   } else {
     broadcastUpdated(taskId, projectId);
   }
+  requestDoNextClaim(app);
   return outcome;
 }
 

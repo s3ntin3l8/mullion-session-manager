@@ -25,6 +25,12 @@ vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
+// No watcher: it would queue a marked task at once (see
+// task-watcher-do-next-dispatch.test.ts).
+vi.mock("../../src/plugins/task-watcher.js", async () => {
+  const { default: fp } = await import("fastify-plugin");
+  return { taskWatcherPlugin: fp(async () => {}) };
+});
 
 const { dispatchQueuedTasks, resetDispatchBackoffForTests } =
   await import("../../src/services/task-dispatch.js");

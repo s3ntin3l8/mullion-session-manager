@@ -309,7 +309,8 @@ waiting for a free concurrency slot. It never holds a session; see the
   The pulled-up tasks are worked out from the blockers, not stored: removing the
   mark undoes it, and their cards read "Needed for #N". Auto-claim queues a
   marked Ready task, and the Ready tasks it waits for, even while every slot is
-  full, so dispatch takes it when the next one is free. It never starts a task
+  full, so dispatch takes it when the next one is free; marking runs that claim
+  at once rather than at the next poll. It never starts a task
   beyond a limit, and every other hold stays (paused auto-claim, a project with
   auto-claim off or at its limit, the review limit, open blockers, file overlap,
   a usage limit). A task it waits for in Backlog is not moved; the card names it.
