@@ -1,14 +1,30 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
+import type * as PreviewUpstream from "../../src/services/preview-upstream.js";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { createExternalPreview } from "../../src/services/preview-registry.js";
 import { PREVIEW_COOKIE_NAME, mintPreviewCookie } from "../../src/services/preview-auth.js";
+
+// Lets one test act in the gap between an upgrade arriving and its target
+// being known. Every other test gets the real lookup untouched.
+const lookup = vi.hoisted(() => ({ during: undefined as (() => Promise<void>) | undefined }));
+vi.mock("../../src/services/preview-upstream.js", async (importOriginal) => {
+  const original = await importOriginal<typeof PreviewUpstream>();
+  return {
+    ...original,
+    resolvePreviewTarget: async (...args: Parameters<typeof original.resolvePreviewTarget>) => {
+      await lookup.during?.();
+      return original.resolvePreviewTarget(...args);
+    },
+  };
+});
 
 // Real integration test against a real listening server and real WS
 // clients/servers — mirrors terminal.test.ts's own rationale: app.inject()
@@ -81,6 +97,29 @@ function sendUntilEcho(ws: NodeWebSocket, message: string, timeoutMs = 4000): Pr
       }
       if (ws.readyState === NodeWebSocket.OPEN) ws.send(message);
     }, 20);
+  });
+}
+
+/** Writes bytes straight onto the client's TCP socket, past `ws`'s own framing. */
+function writeRaw(ws: NodeWebSocket, bytes: number[]): void {
+  (ws as unknown as { _socket: net.Socket })._socket.write(Buffer.from(bytes));
+}
+
+// A final text frame with two reserved bits set, masked, empty payload.
+const UNREADABLE_FRAME = [0xb1, 0x80, 0, 0, 0, 0];
+
+// Only the header of a binary frame announcing 16 MiB + 1 byte: the size limit
+// is applied to the announced length, so no payload has to be sent.
+const OVERSIZED_FRAME_HEADER = [0x82, 0xff, 0, 0, 0, 0, 0x01, 0, 0, 0x01, 0, 0, 0, 0];
+
+function closeCode(ws: NodeWebSocket): Promise<number> {
+  ws.on("error", () => {});
+  return new Promise((resolve) => ws.once("close", (code) => resolve(code)));
+}
+
+function openPreviewSocket(port: number, slug: string): NodeWebSocket {
+  return new NodeWebSocket(`ws://127.0.0.1:${port}/hmr`, {
+    headers: { host: `preview-${slug}.${PREVIEW_BASE_HOST}` },
   });
 }
 
@@ -278,6 +317,91 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
     await new Promise<void>((resolve) => ws.once("close", () => resolve()));
 
     await app.close();
+  });
+
+  describe("socket errors", () => {
+    async function setup() {
+      const { app, port } = await buildAndListen();
+      const projectId = await createProjectWithDevServer(app, String(stubPort));
+      const slug = await createProjectPreview(app, projectId);
+      return { app, port, slug };
+    }
+
+    async function expectStillServing(port: number, slug: string) {
+      const next = openPreviewSocket(port, slug);
+      expect(await waitForOpenOrClose(next)).toBe("open");
+      expect(await sendUntilEcho(next, "ping")).toBe("echo:ping:path=/hmr");
+      next.close();
+    }
+
+    it.each([
+      ["a frame cannot be read", UNREADABLE_FRAME, 1002],
+      ["a message is over the size limit", OVERSIZED_FRAME_HEADER, 1009],
+    ])("closes only the affected socket when %s", async (_label, bytes, expectedCode) => {
+      const { app, port, slug } = await setup();
+      const upstreamClosed = new Promise<void>((resolve) => {
+        stubWss.once("connection", (socket) => socket.once("close", () => resolve()));
+      });
+      const ws = openPreviewSocket(port, slug);
+      expect(await waitForOpenOrClose(ws)).toBe("open");
+      await sendUntilEcho(ws, "ping");
+
+      const closed = closeCode(ws);
+      writeRaw(ws, bytes);
+
+      expect(await closed).toBe(expectedCode);
+      await upstreamClosed;
+      await expectStillServing(port, slug);
+      await app.close();
+    });
+
+    it("handles an unreadable frame on a socket whose upstream was refused", async () => {
+      const { app, port, slug } = await setup();
+      const refused = createExternalPreview(app, `http://127.0.0.1:${stubPort}/ext`);
+      const ws = openPreviewSocket(port, refused.slug);
+      const closed = closeCode(ws);
+      ws.once("open", () => writeRaw(ws, UNREADABLE_FRAME));
+
+      await closed;
+      await expectStillServing(port, slug);
+      await app.close();
+    });
+
+    it("drops an upgrade whose client resets while the target is looked up", async () => {
+      const { app, port, slug } = await setup();
+      const uncaught: Error[] = [];
+      const record = (err: Error) => uncaught.push(err);
+      process.on("uncaughtExceptionMonitor", record);
+
+      let serverSocket: Duplex | undefined;
+      app.server.prependOnceListener("upgrade", (_req, socket) => {
+        serverSocket = socket;
+      });
+      const client = net.connect(port, "127.0.0.1");
+      client.on("error", () => {});
+      const serverClosed = new Promise<void>((resolve) => {
+        lookup.during = async () => {
+          lookup.during = undefined;
+          const gone = new Promise<void>((done) => serverSocket!.once("close", () => done()));
+          client.resetAndDestroy();
+          // A write surfaces the reset even if nothing is reading the socket.
+          serverSocket!.write("");
+          await gone;
+          resolve();
+        };
+      });
+      client.write(
+        `GET /hmr HTTP/1.1\r\nHost: preview-${slug}.${PREVIEW_BASE_HOST}\r\n` +
+          "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+      );
+
+      await serverClosed;
+      await expectStillServing(port, slug);
+      process.off("uncaughtExceptionMonitor", record);
+      expect(uncaught).toEqual([]);
+      await app.close();
+    });
   });
 
   describe("preview-host auth token (issue #383)", () => {

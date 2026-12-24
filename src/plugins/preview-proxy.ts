@@ -451,6 +451,11 @@ async function handlePreviewRequest(
   return relayFetchResponse(reply, request.method, upstreamResponse, upstreamBase);
 }
 
+// Largest message accepted from the browser side of a preview WebSocket. HMR
+// clients send small JSON messages; this leaves generous room for an app's own
+// traffic while staying far below `ws`'s 100 MiB default.
+const PREVIEW_WS_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
+
 function rejectUpgrade(socket: Duplex, statusLine: string) {
   // The socket hasn't been upgraded yet, so this is a plain pre-upgrade
   // HTTP error response — the WS analog of terminal.ts's `/ws/terminal`
@@ -470,6 +475,11 @@ async function handlePreviewWsUpgrade(
   head: Buffer,
   slug: string,
 ) {
+  // Node drops its own `error` listener from the raw socket before emitting
+  // 'upgrade', so guard it until `ws` takes over below (rejections keep it).
+  const onRawSocketError = () => socket.destroy();
+  socket.on("error", onRawSocketError);
+
   // Finding AS5 — same unconditional per-IP volume meter as the HTTP path's
   // onRequest hook, applied before the PREVIEW_AUTH_REQUIRED branch below so
   // it covers HMR upgrade traffic even when that flag is off.
@@ -499,6 +509,8 @@ async function handlePreviewWsUpgrade(
   }
 
   const resolution = await resolvePreviewTarget(app, slug);
+  // The client may have gone away during the lookup.
+  if (socket.destroyed) return;
   if (!resolution.ok) {
     return rejectUpgrade(
       socket,
@@ -525,7 +537,16 @@ async function handlePreviewWsUpgrade(
   // socket that already exists gets closed, not left hanging, if the
   // upstream turns out to be unreachable) rather than delaying the
   // browser's handshake on an async upstream round-trip.
+  // `ws` installs its own raw-socket `error` listener synchronously inside
+  // handleUpgrade, so ownership passes to it here.
+  socket.removeListener("error", onRawSocketError);
   previewWss.handleUpgrade(req, socket, head, (browserSocket) => {
+    // First, so every return below is covered: these sockets bypass
+    // @fastify/websocket, which would otherwise add this listener. `ws` closes
+    // the socket itself after an error.
+    browserSocket.on("error", (err) => {
+      app.log.debug({ err, slug }, "preview proxy: browser ws error");
+    });
     let upstream: NodeWebSocket;
     if (target.kind === "target" && target.hostId !== LOCAL_HOST_ID) {
       try {
@@ -1156,7 +1177,10 @@ export const previewProxyPlugin = fp(async (app: FastifyInstance) => {
   >;
   app.server.removeAllListeners("upgrade");
 
-  const previewWss = new WebSocketServer({ noServer: true });
+  const previewWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: PREVIEW_WS_MAX_PAYLOAD_BYTES,
+  });
   app.server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const slug = extractPreviewSlug(req.headers.host, hostPattern);
     if (!slug) {

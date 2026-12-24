@@ -275,7 +275,8 @@ to allow this (and, in direct-embed mode, the broader `frame-src 'self' http:
 https:` instead — see that file's own comments). Dev-server WebSocket
 traffic (Vite/webpack-dev-server HMR, etc.) is proxied transparently through
 the same subdomain in proxy mode, so hot reload keeps working inside the
-panel.
+panel. A single message sent by the previewed page over such a connection may
+be up to 16 MiB.
 
 **Bottom line:** if Mullion is only ever reached over plain http (a local
 box, a LAN-only deployment), direct embed is all you need. If it's served

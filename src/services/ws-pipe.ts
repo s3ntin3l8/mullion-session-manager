@@ -60,6 +60,10 @@ export function pipeWsFrames(
     upstream.send(data, { binary: isBinary });
   });
   nearSocket.on("close", closeUpstream);
+  nearSocket.on("error", (err) => {
+    app.log.warn({ err, ...logContext }, "ws pipe: near socket error");
+    closeUpstream();
+  });
 
   upstream.on("close", closeNear);
   upstream.on("error", (err) => {
