@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { BottomSheet } from "../ui/BottomSheet.js";
+import { Segmented } from "../ui/primitives.js";
+import { useCopyConversation, type CopyView } from "./useCopyConversation.js";
+
+const VIEWS: Array<{ value: CopyView; label: string }> = [
+  { value: "conversation", label: "Conversation" },
+  { value: "screen", label: "Screen" },
+];
 
 // Touch has no way to select text inside xterm's canvas/DOM renderer, so
 // "Copy" (key bar) or a long-press on the terminal opens this: the terminal's
@@ -10,7 +17,9 @@ import { BottomSheet } from "../ui/BottomSheet.js";
 // TerminalPane supplies the text (lib/terminalBufferText.ts): the normal
 // buffer's history and, while a program is on the alternate screen, the
 // screen as it is now. The history is the only way to reach what a dialog is
-// covering; a fullscreen program has none, only its screen.
+// covering; a fullscreen program has none, only its screen. For an agent
+// with a transcript, `conversationSessionId` adds its own conversation beside
+// the screen (#4383, useCopyConversation.ts).
 //
 // Built on ui/BottomSheet.tsx (issue #1435). TerminalPane keeps it mounted
 // and drives `open` (#3019), keeping the last text and title while it is
@@ -21,6 +30,7 @@ export function CopyModeSheet({
   open = true,
   text,
   title,
+  conversationSessionId,
   onClose,
 }: {
   open?: boolean;
@@ -30,6 +40,8 @@ export function CopyModeSheet({
   // opens it for the same reason (touch has no in-xterm selection), so
   // that's the right default to preserve.
   title?: string;
+  // The session whose conversation the sheet can show; unset shows `text` only.
+  conversationSessionId?: number;
   onClose: () => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -44,15 +56,22 @@ export function CopyModeSheet({
     if (open) setCopied("idle");
   }
 
-  // Scrolled to the newest output on every open, not only the first mount.
-  useEffect(() => {
-    if (!open) return;
-    const el = textareaRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [open]);
+  const conversation = useCopyConversation({
+    sessionId: conversationSessionId,
+    open,
+    screenText: text,
+    textareaRef,
+  });
+  const shown = conversation.text;
+  // "Copied" is about the text that was showing when it was tapped.
+  const [copiedText, setCopiedText] = useState(shown);
+  if (shown !== copiedText) {
+    setCopiedText(shown);
+    setCopied("idle");
+  }
 
   const copyAll = () => {
-    const write = navigator.clipboard?.writeText(text);
+    const write = navigator.clipboard?.writeText(shown);
     if (!write) {
       setCopied("failed");
       return;
@@ -69,26 +88,53 @@ export function CopyModeSheet({
       onClose={onClose}
       label="Copy terminal text"
       closeLabel="Close copy view"
-      title={title ?? "Select text to copy"}
+      title={
+        conversation.view === "conversation" ? "Conversation" : (title ?? "Select text to copy")
+      }
       backdropClassName="copy-mode-backdrop"
       sheetClassName="copy-mode-sheet"
       backdropClose="press-release"
       initialFocusRef={textareaRef}
     >
+      {conversation.available && (
+        <div className="copy-mode-switch">
+          <Segmented
+            options={VIEWS}
+            value={conversation.view}
+            onChange={conversation.setView}
+            ariaLabel="What to show"
+          />
+        </div>
+      )}
+      {conversation.note !== null && (
+        <p className="copy-mode-note" role="status">
+          {conversation.note}
+        </p>
+      )}
+      {conversation.older && (
+        <button
+          type="button"
+          className="copy-mode-btn copy-mode-older"
+          onClick={conversation.loadOlder}
+          disabled={conversation.loadingOlder}
+        >
+          {conversation.loadingOlder ? "Loading…" : "Load older"}
+        </button>
+      )}
       <textarea
         ref={textareaRef}
-        className="copy-mode-text"
+        className={conversation.view === "conversation" ? "copy-mode-text wrap" : "copy-mode-text"}
         readOnly
-        value={text}
-        placeholder="Nothing to copy yet."
+        value={shown}
+        placeholder={conversation.loading ? "Loading the conversation…" : "Nothing to copy yet."}
         // Focused on open for the selection handles; "none" keeps a touch
         // device from raising its keyboard for it.
         inputMode="none"
-        aria-label="Terminal text"
+        aria-label={conversation.view === "conversation" ? "Conversation text" : "Terminal text"}
         spellCheck={false}
       />
       <div className="copy-mode-actions">
-        <button className="copy-mode-btn" onClick={copyAll} disabled={text === ""}>
+        <button className="copy-mode-btn" onClick={copyAll} disabled={shown === ""}>
           {copied === "done" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy all"}
         </button>
         <button className="copy-mode-btn" onClick={onClose}>

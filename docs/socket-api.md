@@ -800,6 +800,17 @@ line number in one file, so when `file` changes (the agent resumed or compacted
 into a new transcript) read again from `afterSeq: 0`. A last line still being
 written, with no newline yet, is not returned until it is complete.
 
+The REST route, `GET /api/sessions/:id/transcript`, also reads from the end of
+the file (the socket op, the CLI and the MCP tool do not take these):
+`?tail=1` answers the last `limit` entries, still in file order, and
+`&beforeSeq=<seq>` the last `limit` entries before that cursor, so passing a
+page's first `seq` pages backwards. The answer adds `older: true` when earlier
+entries exist. The same caps apply, and a page cut by the byte cap keeps its
+newest entries. `more` is `true` only for a `beforeSeq` read, and `nextSeq` is
+then the last entry's `seq`. `tail=1` together with `afterSeq` is a `400`. An
+agent host too old to know `tail` would answer from the start, so the route
+reports that as `501` instead.
+
 The reader runs on the host that runs the session; the hook-reported path is
 untrusted, so it is opened only when it resolves to a regular file inside the
 session's own project directory under the CLI's config directory (Claude Code

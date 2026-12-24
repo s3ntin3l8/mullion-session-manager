@@ -544,7 +544,13 @@ export function registerSessionRoutes(app: FastifyInstance): void {
   // primary should report), like /internal/sessions/:id/prompt's refusals.
   app.get<{
     Params: { id: string };
-    Querystring: { afterSeq?: number; limit?: number; tools?: string };
+    Querystring: {
+      afterSeq?: number;
+      limit?: number;
+      tools?: string;
+      tail?: string;
+      beforeSeq?: number;
+    };
   }>(
     "/internal/sessions/:id/transcript",
     {
@@ -557,16 +563,24 @@ export function registerSessionRoutes(app: FastifyInstance): void {
             afterSeq: { type: "integer", minimum: 0 },
             limit: { type: "integer", minimum: 1, maximum: 500 },
             tools: { type: "string", enum: ["0", "1"] },
+            tail: { type: "string", enum: ["0", "1"] },
+            beforeSeq: { type: "integer", minimum: 0 },
           },
         },
       },
     },
-    async (request) =>
-      readSessionTranscript(app.pty.get(request.params.id), {
+    async (request, reply) => {
+      const tail = request.query.tail === "1";
+      if (tail && request.query.afterSeq !== undefined) {
+        return reply.badRequest("tail cannot be combined with afterSeq");
+      }
+      return readSessionTranscript(app.pty.get(request.params.id), {
         afterSeq: request.query.afterSeq ?? 0,
         limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
         fullTools: request.query.tools === "1",
-      }),
+        ...(tail ? { tail, beforeSeq: request.query.beforeSeq } : {}),
+      });
+    },
   );
 
   // Issue #4176 — token usage from the same transcript, continuing from the

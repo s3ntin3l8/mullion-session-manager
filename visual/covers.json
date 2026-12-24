@@ -1,7 +1,13 @@
 {
   "terminal-copy-phone": [
     "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/terminal-pane/copySheetSnapshot.ts",
     "frontend/src/lib/terminalBufferText.ts"
+  ],
+  "terminal-copy-conversation-phone": [
+    "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/terminal-pane/useCopyConversation.ts",
+    "frontend/src/terminal-pane/conversationText.ts"
   ],
   "git-panel": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",

@@ -19,9 +19,9 @@ import {
 import { registerTerminalInput, unregisterTerminalInput } from "./terminalInputRegistry.js";
 import type { CtrlModifierMode, TerminalInputHandle } from "./terminalInputRegistry.js";
 import { applyCtrlToChunk } from "./lib/ctrlModifier.js";
-import { scrollbackSnapshot } from "./lib/terminalBufferText.js";
 import { publishVoiceControls, unpublishVoiceControls } from "./lib/terminalVoiceRegistry.js";
 import { CopyModeSheet } from "./terminal-pane/CopyModeSheet.js";
+import { copySheetSnapshot } from "./terminal-pane/copySheetSnapshot.js";
 import {
   attachKeyConflictHandler,
   hasClipboardApi,
@@ -93,34 +93,6 @@ function isUsableGridProposal(
   proposed: { cols: number; rows: number } | undefined,
 ): proposed is { cols: number; rows: number } {
   return proposed !== undefined && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows);
-}
-
-// The snapshot CopyModeSheet shows — shared by all three ways in (key-bar
-// Copy button, touch long-press, Find bar's "view as text"). What the text
-// holds is scrollbackSnapshot's job (lib/terminalBufferText.ts).
-//
-// On a normal screen the title is the historical "Select text to copy". On
-// the alternate screen it is "Scrollback" when there is history behind the
-// TUI, and "Current screen" when the screen is all there is. `titleOverride`
-// is for the Find bar, whose button promises "scrollback" outright; it
-// cannot promise history that does not exist, so "Current screen" wins.
-//
-// It also takes focus off the terminal before the sheet opens. The sheet's
-// focus trap hands focus back to whatever had it when it closes, and handing
-// it back to the terminal's input would raise the on-screen keyboard again.
-function copySheetSnapshot(
-  term: Terminal,
-  titleOverride?: string,
-): { text: string; title: string } {
-  term.blur();
-  const { text, screenOnly } = scrollbackSnapshot(term);
-  const alternate = term.buffer.active.type === "alternate";
-  return {
-    text,
-    title: screenOnly
-      ? "Current screen"
-      : (titleOverride ?? (alternate ? "Scrollback" : "Select text to copy")),
-  };
 }
 
 export interface TerminalPaneParams {
@@ -273,11 +245,9 @@ export function TerminalPane(props: {
   // #3019 — closing keeps the snapshot and only clears `open`, so the sheet
   // stays mounted with its content while it leaves on the spring. Only a
   // switch to another session drops it (null), at once.
-  const [copyModeSheet, setCopyModeSheet] = useState<{
-    text: string;
-    title: string;
-    open: boolean;
-  } | null>(null);
+  const [copyModeSheet, setCopyModeSheet] = useState<
+    (ReturnType<typeof copySheetSnapshot> & { open: boolean }) | null
+  >(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   // Issue #2168: the session ended because its pty-host speaks a protocol this
   // build cannot attach to - its process is still running, which the "ended"
@@ -1290,7 +1260,7 @@ export function TerminalPane(props: {
       // text" button build their own snapshot through the same helper; all
       // three open the same component (see copySheetSnapshot).
       openCopyMode: () => {
-        setCopyModeSheet({ ...copySheetSnapshot(term), open: true });
+        setCopyModeSheet({ ...copySheetSnapshot(term, props.params.sessionId), open: true });
         releaseOneShotCtrl();
       },
       setCtrlModifier: (mode, onConsumed) => {
@@ -1512,7 +1482,7 @@ export function TerminalPane(props: {
       const pointerType = (event as PointerEvent).pointerType;
       if (pointerType ? pointerType === "touch" : isCoarsePointerRef.current) {
         event.preventDefault();
-        setCopyModeSheet({ ...copySheetSnapshot(term), open: true });
+        setCopyModeSheet({ ...copySheetSnapshot(term, props.params.sessionId), open: true });
         return;
       }
       if (!prefsRef.current.pasteOnRightClick) return;
@@ -2179,6 +2149,7 @@ export function TerminalPane(props: {
           open={copyModeSheet.open}
           text={copyModeSheet.text}
           title={copyModeSheet.title}
+          conversationSessionId={copyModeSheet.conversationSessionId}
           // No terminal refocus on close: on touch that would pop the soft
           // keyboard back up over the output the user was just reading.
           onClose={() => setCopyModeSheet((s) => (s ? { ...s, open: false } : s))}
@@ -2207,7 +2178,10 @@ export function TerminalPane(props: {
             // this just survives a future reordering of the two.
             const liveTerm = termRef.current;
             if (liveTerm)
-              setCopyModeSheet({ ...copySheetSnapshot(liveTerm, "Scrollback"), open: true });
+              setCopyModeSheet({
+                ...copySheetSnapshot(liveTerm, props.params.sessionId, "Scrollback"),
+                open: true,
+              });
             // The sheet takes the focus, so the bar must not hand it back
             // to the terminal as it closes.
             // Deliberately NOT inside the `if` above: the bar closes either

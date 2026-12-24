@@ -584,11 +584,18 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * where the transcript file lives. The agent answers a `TranscriptResult`
      * as JSON with a 200 either way, so a refusal needs no error mapping here. */
     async transcript(id: string, query: TranscriptQuery): Promise<TranscriptResult> {
+      // The agent refuses `tail` together with `afterSeq`.
+      const from: Record<string, string> = query.tail
+        ? { tail: "1" }
+        : { afterSeq: String(query.afterSeq) };
       const params = new URLSearchParams({
-        afterSeq: String(query.afterSeq),
+        ...from,
         limit: String(query.limit),
         tools: query.fullTools ? "1" : "0",
       });
+      if (query.tail && query.beforeSeq !== undefined) {
+        params.set("beforeSeq", String(query.beforeSeq));
+      }
       return request<TranscriptResult>(
         `/internal/sessions/${encodeURIComponent(id)}/transcript?${params.toString()}`,
       );

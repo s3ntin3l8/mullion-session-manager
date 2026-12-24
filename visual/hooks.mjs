@@ -624,8 +624,60 @@ async function stubFullscreenTerminal(page) {
   );
 }
 
+// The terminal-copy-conversation-phone scene (#4383): the same fullscreen
+// program, in a session whose agent has a transcript. The demo's session is a
+// shell script, so the session list marks it in this scene's page, and the
+// transcript route answers with a short conversation.
+const CONVERSATION_SESSION_NAME = "mobile demo";
+const CONVERSATION = [
+  ["user", "fix the flaky login test"],
+  ["assistant", "Looking at the test file."],
+  ["tool", 'Read {"file_path":"auth.test.ts"}'],
+  [
+    "assistant",
+    "Found it: the test reads the mock clock before the pending timer has run, so it " +
+      "passes or fails depending on scheduling. I will await the timer flush first.",
+  ],
+  ["tool", 'Edit {"file_path":"auth.test.ts","new_string":"await flush();"}'],
+  ["tool", 'Bash {"command":"npm test -- auth"}'],
+  ["assistant", "Fixed and green: 12 passed. Want a PR opened?"],
+].map(([role, text], i) => ({ seq: (i + 2) * 1000, role, text, ts: null }));
+
+async function stubConversation(context) {
+  await context.route(
+    (url) => url.pathname === "/api/sessions",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      try {
+        const response = await route.fetch();
+        const sessions = await response.json();
+        const source = sessions.find((session) => session.name === CONVERSATION_SESSION_NAME);
+        if (source) source.hasTranscript = true;
+        return await route.fulfill({ response, json: sessions });
+      } catch {
+        return route.abort().catch(() => {});
+      }
+    },
+  );
+  await context.route(
+    (url) => /^\/api\/sessions\/\d+\/transcript$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          entries: CONVERSATION,
+          nextSeq: 9999,
+          more: false,
+          older: true,
+          file: "3f9a1c2e",
+        },
+      }),
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
-  if (scene.name === "terminal-copy-phone") await stubFullscreenTerminal(page);
+  if (/^terminal-copy(-conversation)?-phone$/.test(scene.name)) await stubFullscreenTerminal(page);
+  if (scene.name === "terminal-copy-conversation-phone") await stubConversation(context);
   if (scene.name === "tasks-claim-prerequisites") {
     await page.route(
       (url) => /^\/api\/tasks\/\d+\/prerequisites$/.test(url.pathname),
