@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { gitEnv } from "./git-env.mjs";
+import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.mjs";
 
 const COVERS = "visual/covers.json";
 const SCENES = "visual/scenes.json";
@@ -41,12 +41,16 @@ function readJson(file) {
 }
 
 function trackedFiles(pattern) {
-  const out = execFileSync("git", ["ls-files", "-z", "--", `:(glob)${pattern}`], {
-    cwd: ROOT,
-    env: gitEnv(),
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const out = execFileSync(
+    "git",
+    [...GIT_NO_AUTO_GC, "ls-files", "-z", "--", `:(glob)${pattern}`],
+    {
+      cwd: ROOT,
+      env: gitEnv(),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   return out.split("\0").filter(Boolean);
 }
 
