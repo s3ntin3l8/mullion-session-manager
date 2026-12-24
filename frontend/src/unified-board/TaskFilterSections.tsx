@@ -160,25 +160,6 @@ function SectionBody({ section, onCleared }: { section: Section; onCleared: () =
     section.toggle(value);
   };
 
-  if (section.id === "type") {
-    return (
-      <div className="task-type-toggles">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            className="task-type-toggle"
-            aria-pressed={selected.includes(o.value)}
-            onClick={() => toggle(o.value)}
-          >
-            {o.label} <span className="task-pop-n">{o.count}</span>
-          </button>
-        ))}
-        <ClearSection section={section} onCleared={onCleared} />
-      </div>
-    );
-  }
-
   const long = options.length > LONG_LIST;
   let ordered = options;
   if (long) {
@@ -188,9 +169,10 @@ function SectionBody({ section, onCleared }: { section: Section; onCleared: () =
       .sort((a, b) => Number(pinned.has(b.value)) - Number(pinned.has(a.value)));
   }
   const needle = long ? query.trim().toLowerCase() : "";
-  const cut = ordered.filter(
-    (o, i) => i < LONG_LIST || selected.includes(o.value) || touched.has(o.value),
-  );
+  // 8 rows in all: the selected and touched ones always, the most used fill what is left.
+  const kept = (o: Option) => selected.includes(o.value) || touched.has(o.value);
+  let room = LONG_LIST - ordered.filter(kept).length;
+  const cut = ordered.filter((o) => kept(o) || room-- > 0);
   const shown =
     needle !== ""
       ? ordered.filter((o) => o.label.toLowerCase().includes(needle))
@@ -211,17 +193,33 @@ function SectionBody({ section, onCleared }: { section: Section; onCleared: () =
           onKeyDown={(e) => clearSearchOnEscape(e, query, () => setQuery(""))}
         />
       )}
-      {shown.map((o) => (
-        <CheckItem
-          key={o.value}
-          checked={selected.includes(o.value)}
-          onChange={() => toggle(o.value)}
-          count={o.count}
-          description={o.description}
-        >
-          {o.label}
-        </CheckItem>
-      ))}
+      {section.id === "type" ? (
+        <div className="task-type-toggles">
+          {shown.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className="task-type-toggle"
+              aria-pressed={selected.includes(o.value)}
+              onClick={() => toggle(o.value)}
+            >
+              {o.label} <span className="task-pop-n">{o.count}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        shown.map((o) => (
+          <CheckItem
+            key={o.value}
+            checked={selected.includes(o.value)}
+            onChange={() => toggle(o.value)}
+            count={o.count}
+            description={o.description}
+          >
+            {o.label}
+          </CheckItem>
+        ))
+      )}
       {shown.length === 0 && (
         <div className="task-pop-empty">No {section.name.toLowerCase()} matches.</div>
       )}

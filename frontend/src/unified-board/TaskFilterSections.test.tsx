@@ -307,6 +307,39 @@ describe("long filter sections", () => {
     expect(within(menu()).getByRole("button", { name: "Show all 12" })).toBeInTheDocument();
   });
 
+  it("drops the least used row for a value ticked outside the top 8", async () => {
+    const user = userEvent.setup();
+    render(<Harness tasks={areaTasks(10)} />);
+    await openFilterMenu(user);
+    await user.click(header(menu(), "Area"));
+    await user.click(within(menu()).getByRole("button", { name: "Show all 10" }));
+    await user.click(box(menu(), "a10"));
+    await user.click(within(menu()).getByRole("button", { name: "Show fewer" }));
+    expect(rows(menu(), "Area")).toEqual([...first8.slice(0, 7), "a10"]);
+  });
+
+  it("cuts and searches a long Type section like the others", async () => {
+    const user = userEvent.setup();
+    const types = "feat fix chore docs refactor perf test build ci style".split(" ");
+    const tasks = Array.from({ length: 10 }, (_, i) =>
+      Array.from({ length: 10 - i }, (_, j) =>
+        makeTask({ id: i * 10 + j + 1, title: `${types[i]}: x` }),
+      ),
+    ).flat();
+    render(<Harness tasks={tasks} />);
+    await openFilterMenu(user);
+    await user.click(header(menu(), "Type"));
+    const toggles = () => menu().querySelectorAll(".task-type-toggle");
+    expect(toggles()).toHaveLength(8);
+    await user.click(within(menu()).getByRole("button", { name: "Show all 10" }));
+    expect(toggles()).toHaveLength(10);
+    const search = within(menu()).getByRole("searchbox", { name: "Search types" });
+    await user.type(search, "sty");
+    expect(toggles()).toHaveLength(1);
+    await user.type(search, "zz");
+    expect(within(menu()).getByText("No type matches.")).toBeInTheDocument();
+  });
+
   it("searches all options; Escape clears the text and keeps the menu open", async () => {
     const user = userEvent.setup();
     render(<Harness tasks={areaTasks(10)} />);

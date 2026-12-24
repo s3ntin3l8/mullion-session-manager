@@ -696,10 +696,10 @@ The strip is on every layout, phone included.
   header names what is selected (one or two values, else "3 selected"); its open
   part has a "Clear" for that filter alone. Sections start closed. The menu and
   the sheet show one at a time; the facets panel allows several and remembers
-  them (`crs.taskFacetSections`). A section with more than 8 options (Type, a row
-  of toggle buttons, excepted) shows the selected values first and then the most
-  used, 8 rows in all (more if more are selected; "None" and its like rank
-  last), with "Show all N" / "Show fewer" and a search box; rows keep their order
+  them (`crs.taskFacetSections`). Type is a row of toggle buttons, the others
+  checkboxes. A section with more than 8 options shows the selected values first
+  and then the most used, 8 rows in all (more if more are selected; "None" and
+  its like rank last), with "Show all N" / "Show fewer" and a search box; rows keep their order
   while the section is open. Epics are listed by task count. An optional **facets
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
   Auto opens it from a 1440px window or with more than 8 projects) shows
