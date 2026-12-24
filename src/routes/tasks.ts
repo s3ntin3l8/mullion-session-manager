@@ -51,7 +51,12 @@ import {
 } from "../services/task-branch-delete.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { resolveCleanupTarget } from "../services/task-cleanup.js";
-import { isOutcomeUnknown, unknownOutcomeText } from "../services/remote-host-errors.js";
+import {
+  isOutcomeUnknown,
+  slowHostDetail,
+  slowHostSentenceIn,
+  unknownOutcomeText,
+} from "../services/remote-host-errors.js";
 import { resolveGitHubToken, getToken, getIntegration } from "../services/github-integration.js";
 import {
   computeCanDismiss,
@@ -793,10 +798,17 @@ export async function tasksRoute(app: FastifyInstance) {
   async function teardownAbandonedTask(
     task: TaskRow,
     project: ProjectRow,
-  ): Promise<{ worktreeRemoved: boolean; branchDeleted: boolean; unknown: string[] }> {
+  ): Promise<{
+    worktreeRemoved: boolean;
+    branchDeleted: boolean;
+    unknown: string[];
+    slow?: string;
+  }> {
     // Steps whose connection dropped after the request was sent: the host may
     // have done them, so the caller says so instead of reporting nothing.
     const unknown: string[] = [];
+    // Set when one of them was only slow to answer, which changes the wording.
+    let slow: string | undefined;
     stopHermesRunQuietly(app, task.reviewRunId);
     for (const sessionId of new Set([task.sessionId, task.reviewSessionId])) {
       if (sessionId === null) continue;
@@ -827,7 +839,10 @@ export async function tasksRoute(app: FastifyInstance) {
           { err, worktreePath: task.worktreePath, taskId: task.id },
           "abandon: removeWorktree threw",
         );
-        if (isOutcomeUnknown(err)) unknown.push("the worktree removal");
+        if (isOutcomeUnknown(err)) {
+          unknown.push("the worktree removal");
+          slow = slowHostDetail(err);
+        }
       }
     }
 
@@ -853,12 +868,15 @@ export async function tasksRoute(app: FastifyInstance) {
             { taskId: task.id, branch: task.branchName, reason: result.reason },
             "abandon: deleteBranch did not delete",
           );
-          if (result.reason === "outcome-unknown") unknown.push("the branch delete");
+          if (result.reason === "outcome-unknown") {
+            unknown.push("the branch delete");
+            slow ??= slowHostSentenceIn(result.detail);
+          }
         }
       }
     }
 
-    return { worktreeRemoved, branchDeleted, unknown };
+    return { worktreeRemoved, branchDeleted, unknown, slow };
   }
 
   app.delete<{ Params: { id: string }; Querystring: { force?: string } }>(
@@ -948,7 +966,7 @@ export async function tasksRoute(app: FastifyInstance) {
           // cleanup may have run (or not) and is not safe to repeat blindly.
           return {
             outcomeUnknown: torndown.unknown,
-            message: unknownOutcomeText(torndown.unknown.join(" and ")),
+            message: unknownOutcomeText(torndown.unknown.join(" and "), torndown.slow),
           };
         }
       }

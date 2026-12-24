@@ -22,7 +22,7 @@ import { checkoutDockBranch, logWorktreeCreateFailure } from "./dock-branch-chec
 import { relayWorktreeState, resolveBackend, warnHostError } from "./session-backend.js";
 import { LOCAL_HOST_ID, getHostRow, isHostApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
-import { isOutcomeUnknown, unknownOutcomeText } from "./remote-host-errors.js";
+import { isOutcomeUnknown, slowHostDetail, unknownOutcomeText } from "./remote-host-errors.js";
 import { buildHandoffSeed } from "./session-handoff.js";
 import { projectRootOnHost } from "./session-host.js";
 import { resolveHostBaseRef } from "./host-git.js";
@@ -399,7 +399,7 @@ export async function prepareHandoffWorktree(
         ok: false,
         reason: unknown ? "outcome-unknown" : "worktree-failed",
         detail: unknown
-          ? unknownOutcomeText("the worktree import")
+          ? unknownOutcomeText("the worktree import", slowHostDetail(err))
           : err instanceof Error
             ? err.message
             : String(err),

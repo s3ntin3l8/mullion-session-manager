@@ -9,6 +9,7 @@ import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { resolveGlobalPresets } from "./actions.js";
 import { discoveredDockerControls } from "./project-docker.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 export async function projectsLaunchersRoute(app: FastifyInstance) {
   // Merged launcher list for this project — see project-config.ts for the
@@ -35,7 +36,7 @@ export async function projectsLaunchersRoute(app: FastifyInstance) {
       return await getRemoteHostClient(app, project.hostId).config.actions(project.cwd);
     } catch (err) {
       app.log.warn({ hostId: project.hostId, err }, "host unreachable, actions unavailable");
-      return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+      return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
     }
   });
 
@@ -80,7 +81,7 @@ export async function projectsLaunchersRoute(app: FastifyInstance) {
           configured = await getRemoteHostClient(app, project.hostId).config.dock(project.cwd);
         } catch (err) {
           app.log.warn({ hostId: project.hostId, err }, "host unreachable, dock unavailable");
-          return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+          return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
         }
       }
       if (!getStoredSettings(app.db).dock.dockerServices) return configured;

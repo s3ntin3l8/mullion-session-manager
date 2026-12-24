@@ -490,20 +490,17 @@ describe("RemoteHostClient", () => {
       timeoutSpy.mockRestore();
     });
 
-    it("a plain (non-fresh) git.status call keeps the default timeout, unlike its fresh:true sibling", async () => {
+    it("gives git.status, fresh or not, more than the agent's own 5 s git limit (#4328)", async () => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() =>
         Promise.resolve(jsonResponse(200, { isRepo: false, status: null })),
       );
 
       await client().git.status("/x");
-      const plainTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
+      expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBe(10_000);
 
-      timeoutSpy.mockClear();
       await client().git.status("/x", { fresh: true });
-      const freshTimeout = timeoutSpy.mock.calls.at(-1)?.[0] as number;
-
-      expect(freshTimeout).toBeGreaterThan(plainTimeout);
+      expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBe(10_000);
       timeoutSpy.mockRestore();
     });
   });

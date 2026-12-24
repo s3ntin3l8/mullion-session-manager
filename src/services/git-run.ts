@@ -438,6 +438,10 @@ export async function runGitCommand(
   };
 }
 
+/** git-worktree.ts's limit for one git call, here so remote-host-git.ts derives
+ * its request timeouts from it. */
+export const GIT_WORKTREE_TIMEOUT_MS = 15_000;
+
 /** One `git clone` — generous: a large repo over a slow link. Lives here, not
  * in git-clone.ts, so remote-host-client.ts can derive its request timeout from
  * it without importing the service (and its host-registry dependency). */

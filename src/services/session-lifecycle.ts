@@ -23,7 +23,7 @@ import { resolveBackend, warnHostError, type SpawnOpts } from "./session-backend
 import { previewRemover } from "./checkout-removal.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE, isHostTransientError } from "./remote-host-errors.js";
-import { isOutcomeUnknown, spawnFailureDetail } from "./remote-host-errors.js";
+import { isOutcomeUnknown, slowHostDetail, spawnFailureDetail } from "./remote-host-errors.js";
 import { resolveRepoRef } from "./host-git.js";
 import {
   resolveSessionGithubAuth,
@@ -1150,7 +1150,7 @@ async function spawnOrRollback(
         result: {
           ok: false,
           reason: "outcome-unknown",
-          detail: err instanceof Error ? err.message : undefined,
+          detail: slowHostDetail(err) ?? (err instanceof Error ? err.message : undefined),
           sessionId: Number(sessionId),
         },
       };

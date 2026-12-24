@@ -25,6 +25,7 @@ import {
   HostOutcomeUnknownError,
   isHostBusyError,
   isOutcomeUnknown,
+  slowHostDetail,
   unknownOutcomeText,
 } from "./remote-host-errors.js";
 import { invalidateRemoteWorktreeCache } from "./remote-worktree-cache.js";
@@ -104,7 +105,7 @@ export class MutationOutcomeUnknownError extends HostOutcomeUnknownError {
   ) {
     super(hostId, cause);
     this.name = "MutationOutcomeUnknownError";
-    this.message = unknownOutcomeText(`the ${op} request`);
+    this.message = unknownOutcomeText(`the ${op} request`, slowHostDetail(cause));
   }
 }
 
@@ -113,7 +114,7 @@ export class MutationOutcomeUnknownError extends HostOutcomeUnknownError {
 export function unknownOutcomeMessage(err: unknown): string | null {
   if (err instanceof MutationOutcomeUnknownError) return err.message;
   if (isOutcomeUnknown(err)) {
-    return unknownOutcomeText("the request");
+    return unknownOutcomeText("the request", slowHostDetail(err));
   }
   return null;
 }

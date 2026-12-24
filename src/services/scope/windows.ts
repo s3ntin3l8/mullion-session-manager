@@ -14,13 +14,8 @@ import { probeSocket } from "../unix-socket.js";
 import { descendantsOf, type ProcessEntry } from "./detached.js";
 import { sessionSocketPath } from "./dtach.js";
 import { spawnScopeProcess } from "./spawn.js";
+import { PROCESS_TABLE_TIMEOUT_MS, TASKKILL_TIMEOUT_MS } from "../terminate-budget.js";
 import type { ScopeBackend, ScopeLaunchSpec, ScopeLiveness } from "./types.js";
-
-/** How long the process-table read may take before it counts as "could not read". */
-const PROCESS_TABLE_TIMEOUT_MS = 15_000;
-
-/** How long `taskkill` may take. */
-const TASKKILL_TIMEOUT_MS = 10_000;
 
 /**
  * The process table, as JSON, from the CIM provider — the one source on

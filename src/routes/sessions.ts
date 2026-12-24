@@ -24,7 +24,11 @@ import { ensurePreviewSyncTick, stopPreviewSyncTick } from "../services/git-work
 import { getStoredSettings } from "../services/settings.js";
 import { resolveBackend, unknownOutcomeMessage } from "../services/session-backend.js";
 import { HostRequestError } from "../services/remote-host-client.js";
-import { isHostBusyError, unknownOutcomeText } from "../services/remote-host-errors.js";
+import {
+  isHostBusyError,
+  slowHostDetail,
+  unknownOutcomeText,
+} from "../services/remote-host-errors.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
@@ -1388,7 +1392,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         }
         warnings.push(
           unknownOutcomeMessage(err)
-            ? `The promoted session is running, but ${unknownOutcomeText("resolving the source session's pending promote request")}`
+            ? `The promoted session is running, but ${unknownOutcomeText("resolving the source session's pending promote request", slowHostDetail(err))}`
             : "The promoted session is running, but the source session's pending promote request could not be resolved on its host.",
         );
       }

@@ -58,7 +58,12 @@ export class HostUnreachableError extends Error {
    * the hosts panel with nothing to explain why. */
   readonly ssrfBlocked: SsrfBlockedError | null;
 
-  constructor(hostId: string, cause: unknown) {
+  /** The host is connected but did not answer in time (#4328). Only changes
+   * the wording: it is handled exactly like any other unreachable host. */
+  readonly timedOut: boolean;
+  readonly timedOutAfterMs: number | null;
+
+  constructor(hostId: string, cause: unknown, timedOutAfterMs?: number | null) {
     // fetch() reports a lookup failure as `TypeError: fetch failed` with the
     // real error on `.cause`, so the useful message is two levels down —
     // hoist it into this message rather than making every log site dig.
@@ -68,11 +73,63 @@ export class HostUnreachableError extends Error {
       : cause instanceof Error
         ? cause.message
         : String(cause);
-    super(`Host ${hostId} is unreachable: ${detail}`);
+    // A subclass wrapping an earlier error (MutationOutcomeUnknownError) keeps it.
+    const slowMs =
+      timedOutAfterMs ?? (cause instanceof HostUnreachableError ? cause.timedOutAfterMs : null);
+    super(
+      slowMs === null
+        ? `Host ${hostId} is unreachable: ${detail}`
+        : slowHostSentence(hostId, slowMs),
+    );
     this.name = "HostUnreachableError";
+    this.timedOut = slowMs !== null;
+    this.timedOutAfterMs = slowMs;
     this.cause = cause;
     this.ssrfBlocked = blocked;
   }
+}
+
+/** What a timeout on an open channel says. `SLOW_HOST_SENTENCE` reads it back,
+ * so keep the two together. */
+function slowHostSentence(hostId: string, limitMs: number): string {
+  return `Host ${hostId} is connected but did not answer within ${limitMs / 1000} s`;
+}
+
+const SLOW_HOST_SENTENCE = /^(Host .+) is connected but did not answer within [\d.]+ s$/;
+
+function slowChangeText(host: string, what: string): string {
+  return `${host} was slow to answer: ${what} may still have completed; check the state on the host before retrying`;
+}
+
+/**
+ * The `detail` of a failure that was a slow answer rather than a lost
+ * connection, or undefined. A string so it survives the result objects
+ * (`{ outcome-unknown, detail }`) between the failing call and the reply;
+ * `unknownOutcomeText` recognises it.
+ */
+export function slowHostDetail(err: unknown): string | undefined {
+  if (!(err instanceof HostUnreachableError) || err.timedOutAfterMs === null) return undefined;
+  let origin: HostUnreachableError = err;
+  while (origin.cause instanceof HostUnreachableError) origin = origin.cause;
+  const hostId = origin instanceof HostOutcomeUnknownError ? origin.hostId : undefined;
+  return hostId === undefined ? origin.message : slowHostSentence(hostId, err.timedOutAfterMs);
+}
+
+/** `detail` when it is a slow-host sentence, else undefined: for a result that
+ * carries only the string. */
+export function slowHostSentenceIn(detail: string | undefined): string | undefined {
+  return detail !== undefined && SLOW_HOST_SENTENCE.test(detail) ? detail : undefined;
+}
+
+/** What a route says for a host it could not get an answer from: the slow-host
+ * sentence when the channel was open, else "unreachable". `failure` is the
+ * caught error, or a result's `detail`. */
+export function hostUnreachableText(hostId: string, failure: unknown): string {
+  const detail = failure instanceof Error ? failure.message : failure;
+  return (
+    (typeof detail === "string" ? slowHostSentenceIn(detail) : undefined) ??
+    `Host ${hostId} is unreachable`
+  );
 }
 
 /** Issue #2451 — a request over the outbound channel was (or may have been)
@@ -84,12 +141,18 @@ export class HostUnreachableError extends Error {
 export class HostOutcomeUnknownError extends HostUnreachableError {
   readonly outcomeUnknown = true as const;
 
-  constructor(hostId: string, cause: unknown) {
-    super(hostId, cause);
+  constructor(
+    readonly hostId: string,
+    cause: unknown,
+    timedOutAfterMs?: number | null,
+  ) {
+    super(hostId, cause, timedOutAfterMs);
     this.name = "HostOutcomeUnknownError";
-    this.message = `Host ${hostId} lost the outbound connection mid-request; the outcome is unknown and the request was not repeated: ${
-      cause instanceof Error ? cause.message : String(cause)
-    }`;
+    this.message = this.timedOut
+      ? slowChangeText(`Host ${hostId}`, "the request")
+      : `Host ${hostId} lost the outbound connection mid-request; the outcome is unknown and the request was not repeated: ${
+          cause instanceof Error ? cause.message : String(cause)
+        }`;
   }
 }
 
@@ -113,9 +176,11 @@ export function isOutcomeUnknown(err: unknown): err is HostOutcomeUnknownError {
  * service that reports one (spawn, git writes, uploads, promote, push, ...):
  * the request may have been delivered, so check before retrying. `what` names
  * the operation ("the spawn", "git pull"); `detail` is the optional transport
- * error text.
+ * error text; a `slowHostDetail` one changes the sentence, as nothing was lost.
  */
 export function unknownOutcomeText(what: string, detail?: string): string {
+  const slow = detail === undefined ? null : SLOW_HOST_SENTENCE.exec(detail);
+  if (slow) return slowChangeText(slow[1]!, what);
   return `Host connection lost mid-request: ${what} MAY HAVE BEEN DELIVERED (outcome unknown); check the state on the host before retrying${
     detail ? ` (${detail})` : ""
   }`;
@@ -130,6 +195,8 @@ export function unknownOutcomeText(what: string, detail?: string): string {
  * would say "MAY HAVE BEEN DELIVERED" twice.
  */
 export function unknownOutcomeDetail(err: unknown): string | undefined {
+  const slow = slowHostDetail(err);
+  if (slow !== undefined) return slow;
   // `MutationOutcomeUnknownError` wraps a `HostOutcomeUnknownError`, whose own
   // message is again a sentence about the outcome: go down to the transport error.
   let current: unknown = err;

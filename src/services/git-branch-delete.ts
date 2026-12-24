@@ -16,7 +16,7 @@ export type { DeleteBranchReason, DeleteBranchResult } from "../shared/types.js"
 // access to (kept filesystem-only and DB-less so it stays unit-testable
 // standalone). It's enforced one layer up, in routes/projects.ts.
 
-const GIT_TIMEOUT_MS = 10_000;
+export const GIT_TIMEOUT_MS = 10_000;
 
 /** Runs `git -C <cwd> <args>`. Never rejects — a spawn error or timeout
  * resolves with `code: null` the same way a non-zero exit does. */
