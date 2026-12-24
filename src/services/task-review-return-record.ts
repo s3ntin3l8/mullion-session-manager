@@ -49,10 +49,13 @@ export function sameReviewConditions(review: ReviewRef): SQL[] {
 /** Do the record's findings still belong to the task's current, ingested review? */
 export function isReturnCurrent(
   record: PendingReviewReturn,
-  task: ReviewHandleRow & { status: string; lastReviewVerdict: string | null },
+  task: Omit<PendingReturnRow, "pendingReviewReturn">,
 ): boolean {
   return (
     task.status === "reviewing" &&
+    // A merge is recorded before the status follows it.
+    !task.mergedAt &&
+    !task.archivedAt &&
     task.lastReviewVerdict === "changes-requested" &&
     hasIngestedCurrentReview(task) &&
     isSameReview(record, task)
@@ -103,6 +106,8 @@ export function pendingReturnPatch(
 export type PendingReturnRow = ReviewHandleRow & {
   status: string;
   lastReviewVerdict: string | null;
+  mergedAt: Date | null;
+  archivedAt: Date | null;
   pendingReviewReturn: PendingReviewReturn | null;
 };
 

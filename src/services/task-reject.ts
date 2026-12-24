@@ -149,6 +149,7 @@ export async function beginRejectSpell(
       // "needs a human" the instant a human has, in fact, acted.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
+      pendingReviewReturn: null,
       // A human sent it back to a worker that may well rebase this time:
       // a spent auto-rebase budget must not outlive that, or the next
       // conflict could never be auto-rebased again.

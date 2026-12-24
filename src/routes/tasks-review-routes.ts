@@ -460,6 +460,10 @@ export function registerTaskReviewRoutes(
           status: "failed",
           failureReason: request.body.reason ?? "given up during review",
           completedAt: new Date(),
+          pendingReviewReturn: null,
+          ...(existing.needsHumanReason === "review-return-failed"
+            ? mergeHuman.CLEARED_NEEDS_HUMAN
+            : {}),
         },
         { whenStatus: "reviewing" },
       );

@@ -1300,6 +1300,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   leaves `reviewing`, when the review it names is no longer the current ingested
   one (Re-review, a newly armed review), or when any auto-return runs; the retry's
   forward write also requires that review, so a newer one armed mid-attempt wins.
+  Approve, Reject, Give up and every recorded merge clear the record in their own
+  write. A recorded merge or archive also blocks any auto-return, and a due retry
+  reads the PR first, so a merge or close not recorded yet starts no worker.
   At the round cap the task is parked as `cap`. The task payload carries only
   `since`, `hostId` and `hostUnreachable`; the column's `toJSON` drops the prompt
   from raw rows too.

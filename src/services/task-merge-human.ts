@@ -25,7 +25,7 @@ export const clearMergeNeedsHumanReason = sql<
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'review-post-failed', 'pr-closed') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'review-post-failed', 'pr-closed', 'review-return-failed') THEN NULL ELSE needs_human_reason END`;
 
 /**
  * `tasks.reviewPostPending` value once an approving review's post failed for
@@ -65,10 +65,12 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     mergedAt,
     needsHumanReason: clearNeedsHumanOnMerge,
     reviewPostPending: clearReviewPostFailedMarker,
+    pendingReviewReturn: null,
   } as T & {
     mergedAt: Date;
     needsHumanReason: typeof clearNeedsHumanOnMerge;
     reviewPostPending: typeof clearReviewPostFailedMarker;
+    pendingReviewReturn: null;
   };
 }
 

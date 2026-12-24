@@ -9,6 +9,7 @@ import { postReviewFindingsComment } from "./task-github-sync.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
+import { prEndedBeforeReturn } from "./task-reconciler-pr-state.js";
 import { isHostNotOnline, isReturnCurrent } from "./task-review-return-record.js";
 
 /** Tasks with an attempt in flight: an overlapping tick leaves them alone. */
@@ -93,6 +94,8 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
     }
     return;
   }
+
+  if (await prEndedBeforeReturn(app, task, project)) return;
 
   await autoReturnTask(app, task, project, {
     reason: "review",

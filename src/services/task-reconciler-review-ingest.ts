@@ -893,6 +893,8 @@ async function ingestReviewOutcome(
   await autoReturnTask(app, task, project, {
     reason: "review",
     seedPrompt: prompt,
+    // A Re-review during the awaits above must win over these findings.
+    expectedReview: { reviewSessionId: task.reviewSessionId, reviewRunId: task.reviewRunId },
     // Same as the suggestions return above: the in-memory row's
     // lastReviewedHeadSha is the head this spell started from, not the head
     // the worker is being sent back to.

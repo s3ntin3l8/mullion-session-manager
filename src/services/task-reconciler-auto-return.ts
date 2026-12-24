@@ -1,7 +1,7 @@
 // Auto-return: sending a reviewing task back to its worker, split out of
 // task-reconciler.ts (#3686). Shared by every auto-return trigger.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
@@ -201,9 +201,9 @@ export async function autoReturnTask(
      */
     roundStartHeadSha?: string | null;
     /**
-     * A retry of a pending review return: the review its prompt came from. The
-     * forward write requires it to still be the task's, so a review armed while
-     * this call was reading the worktree wins.
+     * A "review" return: the review its prompt came from. The forward write
+     * requires it to still be the task's, so a review armed while the prompt
+     * was being built or the worktree read wins.
      */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
   },
@@ -279,6 +279,9 @@ export async function autoReturnTask(
       and(
         eq(tasks.id, task.id),
         eq(tasks.status, "reviewing"),
+        // A merged PR can still read "reviewing" for a moment.
+        isNull(tasks.mergedAt),
+        isNull(tasks.archivedAt),
         ...(opts.expectedReview ? sameReviewConditions(opts.expectedReview) : []),
       ),
     )

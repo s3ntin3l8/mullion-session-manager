@@ -8,7 +8,7 @@
 // see routes/tasks.ts's approve handler for that mapping.
 import type { FastifyInstance } from "fastify";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, clearReviewPostFailedMarker } from "./task-merge-human.js";
 import { promoteTaskToPR } from "./task-promote.js";
@@ -97,8 +97,13 @@ export async function approveTask(
       // A human approving past a failed approving-review post acts on the hold
       // (holdsForReviewPost); leave it set and processMergeRequests would skip
       // the merge on every tick.
-      needsHumanReason:
-        task.needsHumanReason === "review-post-failed" ? null : clearMergeNeedsHumanReason,
+      // Read from the column, not `task`: a return can fail during the promote.
+      needsHumanReason: sql<
+        string | null
+      >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${
+        task.needsHumanReason === "review-post-failed" ? sql`NULL` : clearMergeNeedsHumanReason
+      } END`,
+      pendingReviewReturn: null,
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })
