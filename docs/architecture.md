@@ -131,6 +131,15 @@ it and spawn, so the primary sends it only to a host that advertises the
 `reattachOnly` launch option. With the claim time (`replayStopSince`) the agent
 also replays a codex turn end its restart dropped, from the rollout file
 (`replayCodexStopSince`, the DB-free half of the local `replayDroppedCodexStop`).
+A Claude Code turn end is replayed the same way from the session's transcript
+(`replayClaudeStopSince`, #3946). The transcript path is kept in the session
+state file, never guessed from the project directory: a reviewer session shares
+the worker's worktree. The replay needs an `end_turn` text with no later
+user or assistant record, its `turn_duration` record (all Stop hooks have
+finished), and no pending background agent or workflow, queued input (wherever
+in the transcript it was queued), scheduled wakeup or armed cron (`CronCreate`
+with no `CronDelete`). Unfinished background shells and monitors are reported as
+outstanding, as the lost `Stop` would have.
 
 _Rejected:_ (1) the agent pushing the turn end — it needs a new agent-to-primary
 message direction plus boot-time re-evaluation of every session on a database-less
@@ -141,9 +150,11 @@ reported as failed.
 
 _Residual window._ An agent that stays unreachable for the whole period up to
 the budget still fails the task at the budget, and so does a master that stays
-unverifiable. A Claude Code `Stop` lost across a restart is not replayed: the
-agent only learns that session's transcript path from its first hook, so a
-reattached Claude session reports its turn end when it next ends a turn.
+unverifiable. A Claude Code `Stop` is not replayed when the state file has no
+transcript path (written before #3946), or when the transcript does not meet
+every condition above (including a Stop hook still running at the reattach,
+whose forwarder delivers it itself). Such a session reports when it next ends a
+turn.
 
 The scope's unit name (`crs-session-<instanceId>-<id>`,
 `session-process.ts`'s `scopeUnitName`) is namespaced per Mullion instance

@@ -729,8 +729,8 @@ export class SessionRuntime {
   // Issue #271 follow-up — see SessionInfo.agentSessionId's own doc comment.
   _agentSessionId: string | null = null;
   // Issue #2268 — Claude Code's conversation file, reported by the `cwd_changed`
-  // hook. Not persisted: every Claude hook repeats it, so a restarted backend
-  // relearns it on the session's next hook.
+  // hook. Persisted (#3946): a restarted agent needs it to see a turn end that
+  // no later hook will repeat.
   _agentTranscriptPath: string | null = null;
   // Rich statuses (issue: extend surfaced session statuses) — see each
   // field's own doc comment on SessionInfo above for what it means; toInfo()
@@ -1132,6 +1132,9 @@ export class SessionRuntime {
       setTurnPromptSource: (source) => {
         this.attention.turnPromptSource = source;
       },
+      setAgentTranscriptPath: (path) => {
+        this._agentTranscriptPath = path;
+      },
       setAgentSessionId: (id) => {
         this._agentSessionId = id;
       },
@@ -1231,6 +1234,7 @@ export class SessionRuntime {
       // Issue #1734 — Codex's rollout path, so a codex session that survives
       // a Mullion restart keeps being watched for provider rate limits.
       codexTranscriptPath: this.codexTranscriptPath,
+      agentTranscriptPath: this._agentTranscriptPath,
       codexTranscriptHome: this.codexTranscriptHome,
       // Issue #3985 — persisted so a draft typed without Enter still cancels a
       // queued rate-limit auto-resume after a Mullion restart.
@@ -1357,9 +1361,6 @@ export class SessionRuntime {
     this.exitCode = null;
     this._liveBranch = null;
     this._agentSessionId = null;
-    // Issue #2268 — the previous process's conversation file; the new one reports
-    // its own with its first hook.
-    this._agentTranscriptPath = null;
     // Rich statuses — same "fresh session identity" reset as the fields
     // just above. The error latch was cleared with them, above.
     this.lastAssistantMessage = null;
@@ -1445,6 +1446,8 @@ export class SessionRuntime {
     // H5 — retired (kill()/terminate() ran) before or during any await below:
     // stop rather than bootstrap a master / attach a client nobody owns.
     if (this.retired) return;
+    // Read before the await: a path reported during the probe is not stale.
+    const carriedTranscriptPath = this._agentTranscriptPath;
     const probeResult = await probeSocket(this.socketPath);
     if (this.retired) return;
     if (probeResult === "dead") {
@@ -1458,6 +1461,9 @@ export class SessionRuntime {
       // stale socket file behind (dtach doesn't clean these up itself) —
       // either way, `-a` alone would fail, so bootstrap a fresh master.
       removeStaleSocket(this.socketPath);
+      // Issue #2268 — a new process: the previous one's conversation file is not
+      // its own, and it reports that with its first hook.
+      if (this._agentTranscriptPath === carriedTranscriptPath) this._agentTranscriptPath = null;
       await this.bootstrapMaster();
       // The scope bootstrapMaster just created is reaped by terminate()'s
       // stopScope (which awaits this attempt); a plain kill() leaves it
@@ -1719,7 +1725,7 @@ export class SessionRuntime {
   /** #4200 — the parent's turn or session ended under its subagents, so no
    * SubagentStop is coming: close every open entry and reset the count. Not
    * for a normal turn end, which background subagents outlive. */
-  protected interruptSubagents(now: number): void {
+  interruptSubagents(now: number): void {
     let interrupted = this.subagentCount > 0;
     for (const info of this.subagents.values()) {
       if (info.endedAt !== null) continue;
