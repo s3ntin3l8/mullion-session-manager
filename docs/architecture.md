@@ -137,8 +137,9 @@ state file, never guessed from the project directory: a reviewer session shares
 the worker's worktree. The replay needs an `end_turn` text with no later
 user or assistant record, its `turn_duration` record (all Stop hooks have
 finished), and no pending background agent or workflow, queued input (wherever
-in the transcript it was queued) or scheduled wakeup. Unfinished background shells are reported as outstanding, as
-the lost `Stop` would have.
+in the transcript it was queued), scheduled wakeup or armed cron (`CronCreate`
+with no `CronDelete`). Unfinished background shells and monitors are reported as
+outstanding, as the lost `Stop` would have.
 
 _Rejected:_ (1) the agent pushing the turn end — it needs a new agent-to-primary
 message direction plus boot-time re-evaluation of every session on a database-less

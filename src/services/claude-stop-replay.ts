@@ -16,7 +16,7 @@ import type { FastifyInstance } from "fastify";
 import type { BackgroundTask, HookMessage } from "./hook-protocol.js";
 import { openInsideRoots, type TranscriptSource } from "./session-transcript.js";
 
-export interface ClaudeTurnEnd {
+interface ClaudeTurnEnd {
   at: number;
   lastAssistantMessage: string;
   backgroundTasks: BackgroundTask[];
@@ -186,7 +186,7 @@ class TurnEndScan {
   }
 }
 
-export async function readClaudeTurnEnd(source: TranscriptSource): Promise<ClaudeTurnEnd | null> {
+async function readClaudeTurnEnd(source: TranscriptSource): Promise<ClaudeTurnEnd | null> {
   const handle = await openInsideRoots(source.path, source.roots);
   if (handle === null) return null;
   const scan = new TurnEndScan();

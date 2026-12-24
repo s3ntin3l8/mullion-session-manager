@@ -254,7 +254,11 @@ describe("replayClaudeStopSince (issue #3946)", () => {
   });
 
   it("writes the transcript path a hook reports to the state file", async () => {
-    const { id, file } = await reattach([said(5)], { agentTranscriptPath: undefined });
+    const { id, session, file } = await reattach([said(5)], { agentTranscriptPath: undefined });
+    // Settle liveCwd first: a cwd change emits an event that saves the state
+    // by itself, so only an unchanged cwd shows the new path marks it dirty.
+    app.pty.emitHookEvent(id, { kind: "cwd_changed", cwd });
+    (session as unknown as { stateFile: { flush(): void } }).stateFile.flush();
     app.pty.emitHookEvent(id, { kind: "cwd_changed", cwd, transcriptPath: file });
     app.pty.kill(id); // flushes the state file
     const stored = JSON.parse(readFileSync(stateFilePath(app.config.SESSIONS_DIR, id), "utf8"));
