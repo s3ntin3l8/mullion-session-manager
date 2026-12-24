@@ -26,7 +26,7 @@ const REPORT_AFTER_CREATED_MS = 10 * 60 * 1000;
 // A report whose issue never gets ingested (no task label) is dropped after this.
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
-const issueKey = (url: string) => url.toLowerCase().replace(/\/+$/, "");
+const issueKey = (url: string) => url.toLowerCase();
 
 /** A session says it created `url`. Recorded only when that session is the
  * worker of a running task; the session id comes from the hook handshake, so a
