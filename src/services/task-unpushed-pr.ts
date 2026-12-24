@@ -18,6 +18,7 @@
 // handle after a successful push makes the next dispatch review that tip;
 // auto-approve will not spend the old verdict on it. A session review reads
 // the worktree itself, so its handle stays.
+import { isTaskHostHeld } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, or } from "drizzle-orm";
@@ -94,7 +95,7 @@ export async function retryUnpushedExistingPrs(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
         await runTaskStep(app, task.id, async () => {
-          if (task.prNumber === null) return;
+          if (task.prNumber === null || isTaskHostHeld(app, task)) return;
           if (!deps.backoff.shouldAttempt(task.id, now)) return;
           if (!headReadBackoff.shouldAttempt(task.id, now)) return;
           if (await isProjectGitHubPaused(app, project, "read")) return;

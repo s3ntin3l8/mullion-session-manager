@@ -14,6 +14,7 @@ vi.mock("../../src/services/update-checker.js", async (importActual) => ({
 
 const { buildApp } = await import("../../src/app.js");
 const clientModule = await import("../../src/services/remote-host-client.js");
+const { hostUpdateTimings } = await import("../../src/services/host-update-run.js");
 
 // A mutation whose connection dropped after the request was sent may have run.
 // Each route below used to report that as "Host X is unreachable", which invites
@@ -160,16 +161,35 @@ describe("remote mutations that lose the connection mid-request", () => {
     expect(mayCount(res.json().message)).toBe(1);
   });
 
-  it("applying an update reports an unknown outcome: the update may already be installing", async () => {
+  it("applying an update with an unknown outcome waits for the agent: it may be installing", async () => {
+    const read = vi.fn().mockResolvedValue({ version: "0.0.1" });
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
       config: {
-        read: vi.fn().mockResolvedValue({ version: "0.0.1" }),
+        read,
+        updateStatus: vi.fn().mockResolvedValue({ phase: "idle" }),
         applyUpdate: vi.fn().mockRejectedValue(unknown()),
       },
     } as never);
+    const warn = vi.spyOn(app.log, "warn");
+    const { restartPollMs } = hostUpdateTimings;
+    hostUpdateTimings.restartPollMs = 10;
+    const runNow = async () =>
+      (await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` })).json().run;
+
     const res = await app.inject({ method: "POST", url: `/api/hosts/${hostId}/update/apply` });
-    expect(res.statusCode).toBe(502);
-    expect(mayCount(res.json().message)).toBe(1);
+
+    expect(res.statusCode).toBe(202);
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ hostId }),
+        "host update: the apply request's outcome is unknown",
+      ),
+    );
+    expect(await runNow()).toMatchObject({ phase: "updating", error: null });
+    // It installed after all; the run also has to end before the next test.
+    read.mockResolvedValue({ version: res.json().version });
+    await vi.waitFor(async () => expect((await runNow()).phase).toBe("done"), 10_000);
+    hostUpdateTimings.restartPollMs = restartPollMs;
   });
 
   it("the update's version pre-check is a read: losing it is plain 'unreachable'", async () => {

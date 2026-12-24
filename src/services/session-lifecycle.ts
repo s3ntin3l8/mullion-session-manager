@@ -1,3 +1,4 @@
+import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { setSessionPalette } from "./terminal-query-reply.js";
 import { resolveStartPalette } from "./session-start-palette.js";
 import type { FastifyInstance } from "fastify";
@@ -191,6 +192,16 @@ export async function createSessionRecord(
   // spawn succeeded (`rb.spawned`) ownership has passed to the live session
   // and nothing is rolled back.
   const rb: CreateRollback = { done: false, spawned: false, projectId: params.projectId };
+  // Issue #4351 — a create is one step: the worktree and the spawn either both
+  // run or neither does.
+  return withHostSteps(() => createOrRollBack(app, params, rb));
+}
+
+async function createOrRollBack(
+  app: FastifyInstance,
+  params: CreateSessionParams,
+  rb: CreateRollback,
+): Promise<CreateSessionResult> {
   try {
     const result = await createSessionRecordInner(app, params, rb);
     if (!result.ok) await rollbackCreate(app, rb);
@@ -211,6 +222,10 @@ export async function createSessionRecord(
 // unwinds `rb` on any non-ok result, so no step rolls back on its own except
 // spawnOrRollback, whose spawn-failure path owns extra in-memory cleanup.
 type SessionRow = typeof sessions.$inferSelect;
+function hostUpdating(app: FastifyInstance, hostId: string) {
+  const detail = hostUpdatingReason(getHostRow(app, hostId)?.name || hostId);
+  return { ok: false as const, reason: "host-updating" as const, detail };
+}
 const fail = (reason: Extract<CreateSessionResult, { ok: false }>["reason"]): StepFailure => ({
   ok: false,
   result: { ok: false, reason } as CreateSessionResult,
@@ -307,6 +322,12 @@ async function createSessionRecordInner(
   // Issue #2596 — read every unread host protocol (bounded) before placement
   // decides on it; an unread one would otherwise be gated as the legacy baseline.
   await ensureRemoteHostProtocols(app, { target: params.target });
+  // Issue #4351 — a caller that named a held host is told so, not that
+  // nothing eligible matches.
+  const namedHost = params.hostId ?? params.target?.hostId;
+  if (namedHost !== undefined && !claimHostStep(namedHost, "starting a session")) {
+    return hostUpdating(app, namedHost);
+  }
   const placementResult = resolveSessionPlacement(app, project, params, needs);
   if (!placementResult.ok) {
     if (placementResult.reason === "preparing-checkout") return placementResult;
@@ -320,6 +341,9 @@ async function createSessionRecordInner(
       reason: "host-awaiting-approval",
       detail: HOST_AWAITING_APPROVAL_MESSAGE,
     };
+  }
+  if (!claimHostStep(placementHost, "starting a session")) {
+    return hostUpdating(app, placementHost);
   }
   rb.hostId = placementHost;
 

@@ -30,7 +30,13 @@ import { isBackgroundPercent } from "../shared/background-pool.js";
 import { syncBackgroundPool } from "../services/background-pool.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { resolveBackend } from "../services/session-backend.js";
-import { listActiveTasksOnHost } from "../services/session-live-info.js";
+import {
+  abortHostUpdateRuns,
+  dismissHostUpdateRun,
+  getHostUpdateRun,
+  isHostUpdateRunning,
+  startHostUpdateRun,
+} from "../services/host-update-run.js";
 import { getRemoteHostClient, HostRequestError } from "../services/remote-host-client.js";
 import { measureHostCapacity } from "../services/host-capacity.js";
 import { autoFillHostCwds } from "../services/host-checkout-detect.js";
@@ -44,7 +50,6 @@ import { buildAgentConfig } from "./internal.js";
 import { appVersion, reportedVersion } from "./server-info.js";
 import {
   protocolStatus,
-  refreshHostProtocolSoon,
   refreshLocalAgents,
   gateOperation,
   staleAgentVersions,
@@ -196,6 +201,8 @@ export async function hostsRoute(app: FastifyInstance) {
   // (hostHeartbeatPlugin never registers there) — every host then reports
   // "pending", which this route never hits since /api/hosts itself is a
   // primary-only route.
+  app.addHook("onClose", () => abortHostUpdateRuns(app));
+
   app.get("/api/hosts", async () => {
     const busy = activeSessionHostIds(app);
     const { staleAfterDays } = getStoredSettings(app.db).hosts;
@@ -595,6 +602,25 @@ export async function hostsRoute(app: FastifyInstance) {
     if (pending) return pending;
     const client = getRemoteHostClient(app, id);
 
+    // Issue #4351 — while a run is under way the agent may be restarting, so
+    // the row is answered from the run alone.
+    const run = getHostUpdateRun(app, id) ?? undefined;
+    const fromRun = () => ({
+      // Empty when the agent cannot be asked.
+      hostVersion: run!.phase === "done" ? run!.version : "",
+      primaryVersion: appVersion,
+      upToDate: run!.phase === "done",
+      updatable: false,
+      unavailableReason: null,
+      unavailableCode: null,
+      unavailableRetryAt: null,
+      assetUrl: null,
+      checksumUrl: null,
+      status: { phase: "idle" as const },
+      run,
+    });
+    if (run && isHostUpdateRunning(app, id)) return fromRun();
+
     // The primary's own release, as a host's update row reads when the host
     // cannot be updated from here (the "updates" operation is not negotiated).
     const updatesUnavailable = (hostVersion: string) => ({
@@ -609,6 +635,7 @@ export async function hostsRoute(app: FastifyInstance) {
       assetUrl: null,
       checksumUrl: null,
       status: { phase: "unavailable" as const },
+      ...(run ? { run } : {}),
     });
 
     let hostVersion: string;
@@ -617,6 +644,8 @@ export async function hostsRoute(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
       app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
+      // A finished run's result outlives an agent that did not come back.
+      if (run) return fromRun();
       return reply.serviceUnavailable(hostUnreachableText(id, err));
     }
 
@@ -686,6 +715,7 @@ export async function hostsRoute(app: FastifyInstance) {
       assetUrl: release?.assetUrl ?? null,
       checksumUrl: release?.checksumUrl ?? null,
       status,
+      ...(run ? { run } : {}),
     };
   });
 
@@ -706,26 +736,9 @@ export async function hostsRoute(app: FastifyInstance) {
       const pending = pendingHostReply(app, id, reply);
       if (pending) return pending;
 
-      // Issue #3180 — refuse restarting an agent while Task Master workers
-      // or reviewers are running on it unless explicitly forced. Always run the
-      // lookup so a forced bypass over active tasks is logged and diagnosable.
-      const force = request.query.force === "true";
-      const blockingTasks = listActiveTasksOnHost(app, id);
-      if (!force && blockingTasks.length > 0) {
-        return reply.code(409).send({
-          error: `Cannot update host while ${blockingTasks.length} Task Master ${blockingTasks.length === 1 ? "task is" : "tasks are"} running on it`,
-          tasks: blockingTasks,
-        });
-      }
-      if (force && blockingTasks.length > 0) {
-        app.log.warn(
-          {
-            hostId: id,
-            taskIds: blockingTasks.map((t) => t.id),
-            statuses: blockingTasks.map((t) => t.status),
-          },
-          "force-updating a host with running Task Master tasks",
-        );
+      // Issue #4351 — one run per host; checked again when the run starts.
+      if (isHostUpdateRunning(app, id)) {
+        return reply.conflict("an update is already running on this host");
       }
 
       const client = getRemoteHostClient(app, id);
@@ -759,24 +772,32 @@ export async function hostsRoute(app: FastifyInstance) {
         );
       }
 
-      try {
-        const status = await client.config.applyUpdate({
+      // Issue #4351 — the run holds the host, waits for what is running there,
+      // updates and checks the sessions; GET .../update reports its progress.
+      const run = startHostUpdateRun(app, {
+        hostId: id,
+        hostName: getHostRow(app, id)?.name || id,
+        release: {
           version: appVersion,
           assetUrl: release.assetUrl,
           checksumUrl: release.checksumUrl,
-        });
-        // The agent restarts onto a new build: what it advertised is now stale.
-        refreshHostProtocolSoon(app, id);
-        reply.code(202);
-        return status;
-      } catch (err) {
-        if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-        app.log.warn({ hostId: id, err }, "host unreachable, update apply failed");
-        // The call that matters: the update may already be installing.
-        return replyHostUnreachable(reply, id, err, "applying the update");
-      }
+        },
+        force: request.query.force === "true",
+      });
+      if (!run) return reply.conflict("an update is already running on this host");
+      reply.code(202);
+      return run;
     },
   );
+
+  // Issue #4351 — dismisses a finished run's result (lost sessions, or why it
+  // did not update).
+  app.delete<{ Params: { id: string } }>("/api/hosts/:id/update/run", async (request, reply) => {
+    if (!dismissHostUpdateRun(app, request.params.id)) {
+      return reply.conflict("an update is still running on this host");
+    }
+    reply.code(204);
+  });
 
   // A remote host with projects 409s by default (client must move/delete
   // them first); `?cascade=true` instead best-effort terminates every live

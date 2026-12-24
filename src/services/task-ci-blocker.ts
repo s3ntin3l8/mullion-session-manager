@@ -1,4 +1,5 @@
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
+import { isTaskHostHeld } from "./session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
@@ -138,6 +139,7 @@ export async function resumeCiBlockedTasks(
     for (const { task, project } of rows) {
       await runTaskStep(app, task.id, async () => {
         const repoRef = await resolveRepoRef(app, project);
+        if (isTaskHostHeld(app, task)) return;
         if (!repoRef || task.ciBlockerIssue === null) return;
         const key = `${repoRef.owner}/${repoRef.repo}#${task.ciBlockerIssue}`;
         const closed = opts.closed;

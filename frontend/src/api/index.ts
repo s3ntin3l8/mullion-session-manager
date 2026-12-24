@@ -142,6 +142,7 @@ export type {
   PreparingCheckoutResponse,
   HostConfig,
   HostUpdateStatus,
+  HostUpdateRun,
   SshAuthSockSource,
   BridgeSummary,
   BridgePairingResponse,

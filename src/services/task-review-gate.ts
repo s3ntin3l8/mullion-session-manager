@@ -13,7 +13,7 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { computeCiStatus, fetchRunsForHeadChecked } from "./github.js";
 import type { PrCheckRuns } from "./pr-check-runs.js";
 import { resolveSessionsDirWithFallback, resolveBackend } from "./session-backend.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveTaskWorkerHost, onTaskHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import {
@@ -303,7 +303,10 @@ async function resolveConflictingReview(
     // attempt counted: send it back to its worker instead.
     if (outcome !== "declined") return;
   }
-  await returnConflictingPrToWorker(app, task, project, baseRef, resolvedTaskMaster, autoReturn);
+  // Issue #4351 — one step: a hold must not turn the return into a park.
+  await onTaskHost(app, task, () =>
+    returnConflictingPrToWorker(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
+  );
 }
 
 // Suffix of a conflict hold this gate parked for good (see `parkConflict`).

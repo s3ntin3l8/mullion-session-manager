@@ -9,6 +9,7 @@ import {
   AGENT_CHANNEL_STREAMS_OPERATION,
   type AgentChannelStreamKind,
 } from "../shared/agent-channel.js";
+import { trackHostRequest } from "./host-holds.js";
 import { isHostBusyError } from "./remote-host-errors.js";
 import { createGitClient, type GitClient, type GitRequest } from "./remote-host-git.js";
 import { createBrowserClient, type BrowserClient } from "./remote-host-browser.js";
@@ -184,7 +185,10 @@ export class RemoteHostClient {
     init?: RequestInit,
     timeoutMs: number = defaultRequestTimeoutMs,
   ): Promise<T> {
-    return this.transport.request<T>(path, init, timeoutMs);
+    // Issue #4351 — the one place changing requests are counted and held back.
+    return trackHostRequest(this.hostId, init?.method ?? "GET", path, init?.body, () =>
+      this.transport.request<T>(path, init, timeoutMs),
+    );
   }
 
   // `request`, bound, for the facet modules (remote-host-git.ts, remote-host-devices.ts, remote-host-browser.ts, remote-host-streams.ts, remote-host-files.ts, remote-host-sessions.ts, remote-host-config.ts).

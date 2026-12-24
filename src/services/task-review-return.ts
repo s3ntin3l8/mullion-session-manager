@@ -10,6 +10,7 @@ import { postReviewFindingsComment } from "./task-github-sync.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { CLOSED_PR_GRACE_MS } from "./task-review-end.js";
+import { onTaskHost } from "./session-live-info.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
 import { prEndedBeforeReturn } from "./task-reconciler-pr-state.js";
@@ -144,10 +145,14 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
     return;
   }
 
-  await autoReturnTask(app, task, project, {
-    reason: record.reason ?? "review",
-    seedPrompt: record.seedPrompt,
-    roundStartHeadSha: record.roundStartHeadSha,
-    expectedReview: record,
-  });
+  // Issue #4351 — on a held host this is not an attempt: the record stays as it
+  // is, and the first tick after the release sends it.
+  await onTaskHost(app, task, () =>
+    autoReturnTask(app, task, project, {
+      reason: record.reason ?? "review",
+      seedPrompt: record.seedPrompt,
+      roundStartHeadSha: record.roundStartHeadSha,
+      expectedReview: record,
+    }),
+  );
 }

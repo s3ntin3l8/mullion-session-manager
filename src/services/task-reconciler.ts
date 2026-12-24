@@ -1,4 +1,5 @@
 import { runTaskStep } from "./task-slow-work.js";
+import { isHostHeld } from "./host-holds.js";
 import { checkWorkerStarted, clearStoppedWorkerWarnings } from "./task-worker-start.js";
 import { failActiveTaskWithDiagnostics } from "./task-active-failure.js";
 import { formatNoCommitsFailureReason } from "./task-gate-failure.js";
@@ -315,6 +316,10 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
           await runTaskStep(app, row.task.id, async () => {
             const { task, session, project } = row;
             const now = new Date();
+
+            // Issue #4351 — status was read above; every step below waits for
+            // the release of a host that is being updated.
+            if (isHostHeld(hostId)) return;
 
             // #2929 — null means not adopted yet. Adopt before the budget check
             // so a finished worker is salvaged. An unverifiable scope retries

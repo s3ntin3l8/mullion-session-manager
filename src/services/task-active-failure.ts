@@ -1,3 +1,4 @@
+import { onTaskHost } from "./session-live-info.js";
 import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects, type sessions } from "../db/schema.js";
@@ -16,6 +17,14 @@ import { workerNotStartedFailure } from "./task-worker-start.js";
  * the transition, syncs GitHub, and removes a clean failed worktree.
  */
 export async function failActiveTaskWithDiagnostics(
+  ...args: Parameters<typeof failOnHost>
+): Promise<void> {
+  const [app, { task }] = args;
+  // Issue #4351 — nothing is failed on a held host; the next tick looks again.
+  await onTaskHost(app, task, () => failOnHost(...args));
+}
+
+async function failOnHost(
   app: FastifyInstance,
   params: {
     task: typeof tasks.$inferSelect;

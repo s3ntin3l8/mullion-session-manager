@@ -8,7 +8,12 @@ import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
-import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
+import {
+  resolveSessionHostId,
+  resolveTaskWorkerHost,
+  isTaskHostHeld,
+  onTaskHost,
+} from "./session-live-info.js";
 import { clearDirtyWorktreeHold, noteAutoApproveWorktree } from "./task-dirty-worktree.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
@@ -1264,6 +1269,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
         await recordAutoApproveHold(app, task, project, "review-post-pending");
         return;
       }
+      if (isTaskHostHeld(app, task)) return;
 
       // While a rebase is in flight (rebaseStartedAt !== null), the backoff
       // accumulated during the dirty period would otherwise block
@@ -1302,7 +1308,10 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
       // Recorded before the visit so one that throws still counts.
       await runTaskWork(app, task.id, async () => {
         const cap = resolvedTaskMaster.maxAutoReturnRounds;
-        if ((await attemptAutoApprove(app, task, project, cap)) === "pure-wait") {
+        const result = await onTaskHost(app, task, () =>
+          attemptAutoApprove(app, task, project, cap),
+        );
+        if (result === "pure-wait") {
           recordAutoApprovePureWait(task.id, now);
         }
       });

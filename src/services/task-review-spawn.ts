@@ -1,3 +1,4 @@
+import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects } from "../db/schema.js";
@@ -67,7 +68,20 @@ export function clearReviewSpawnClaim(app: FastifyInstance, taskId: number): voi
  * task with no reviewer forever — except an unknown outcome (#2621), which
  * adopts the row the failed create left behind instead of retrying.
  */
-export async function spawnReviewAgentNow(
+export async function spawnReviewAgentNow(...args: Parameters<typeof spawnReview>): Promise<void> {
+  const [app, task] = args;
+  return withHostSteps(async () => {
+    // Issue #4351 — on a held host, give the slot back for a later tick.
+    const hostId = resolveTaskWorkerHost(app, task);
+    if (!claimHostStep(hostId, `starting the review of task #${task.issueNumber ?? task.id}`)) {
+      clearReviewSpawnClaim(app, task.id);
+      return;
+    }
+    await spawnReview(...args);
+  });
+}
+
+async function spawnReview(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,

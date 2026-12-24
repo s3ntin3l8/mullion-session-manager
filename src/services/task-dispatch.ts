@@ -319,7 +319,11 @@ function handleOutcome(
     pendingDispatches(app).hostSkipped = true;
     return;
   }
-  if (outcome.reason === "host-cap" || outcome.reason === "project-cap") {
+  if (
+    outcome.reason === "host-cap" ||
+    outcome.reason === "project-cap" ||
+    outcome.reason === "host-updating"
+  ) {
     // Issue #4215 — a full project is skipped the same way as a full host.
     // Issue #4016 — the task's host is at its per-host worker limit. Unlike
     // the global cap this does NOT end the sweep: a plain return, so one full

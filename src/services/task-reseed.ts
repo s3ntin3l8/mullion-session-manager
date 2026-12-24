@@ -6,6 +6,7 @@
 // auto-return, so the two paths can't drift into two different re-seed
 // behaviors — but they DO differ on one thing (see `opts.force` below),
 // because reject and review-feedback have fundamentally different audiences.
+import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { runTaskStep } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
@@ -33,6 +34,7 @@ import {
   resolveTaskWorkerHost,
   taskWorkerSessionName,
   withLiveInfo,
+  isTaskHostHeld,
 } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 
@@ -202,6 +204,21 @@ export async function promptLiveTaskWorker(
  * it turns out nothing was actually re-seeded.
  */
 export async function reseedTaskIfSessionExited(
+  ...args: Parameters<typeof reseedTask>
+): Promise<boolean> {
+  const [app, task] = args;
+  return withHostSteps(async () => {
+    // Issue #4351 — one step: the old worker is never ended on a host that
+    // would then refuse the new one.
+    const hostId = resolveTaskWorkerHost(app, task);
+    if (!claimHostStep(hostId, `restarting the agent of task #${task.issueNumber ?? task.id}`)) {
+      return false;
+    }
+    return reseedTask(...args);
+  });
+}
+
+async function reseedTask(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
@@ -634,6 +651,7 @@ async function recheckEach(app: FastifyInstance, now: number): Promise<void> {
         return;
       }
       if (now - pending.adoptedAt < ADOPTED_SEED_GRACE_MS) return;
+      if (isTaskHostHeld(app, task)) return;
 
       const state = await readLiveWorkerState(app, task);
       // Gone: the ordinary dead-session handling owns it. Unreachable or blocked:

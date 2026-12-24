@@ -16,6 +16,7 @@ import type { FastifyReply } from "fastify";
 import type { HostRequestError } from "./remote-host-client.js";
 import {
   HostAwaitingApprovalError,
+  HostHeldError,
   hostRequestReason,
   isOutcomeUnknown,
   unknownOutcomeDetail,
@@ -36,7 +37,7 @@ export function replyHostUnreachable(
   err: unknown,
   what: string,
 ) {
-  if (err instanceof HostAwaitingApprovalError) {
+  if (err instanceof HostAwaitingApprovalError || err instanceof HostHeldError) {
     return reply.conflict(err.message);
   }
   if (isOutcomeUnknown(err)) {

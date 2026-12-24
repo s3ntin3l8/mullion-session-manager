@@ -388,13 +388,20 @@ export const REVIEW_CAP_WAIT_PREFIX = "Waiting for reviews to finish (";
 // Issue #4215 — the wait of a task whose project is at its task limit.
 export const PROJECT_SLOT_WAIT_DETAIL = "Waiting for a free task slot in this project";
 
-/** True for a capacity wait: a full host, a full project or the review limit
- * (not a failure). The reservation resolves or re-writes it. */
+/** Why a held host takes nothing (issue #4351): the placement exclusion, a
+ * queued task's wait and a refused manual launch all say this. */
+export function hostUpdatingReason(hostName: string): string {
+  return `host ${hostName} is being updated`;
+}
+
+/** True for a capacity wait: a full host, a full project, the review limit or
+ * a host being updated (not a failure). The reservation resolves or re-writes it. */
 export function isSlotWaitDetail(reason: string | null | undefined): boolean {
   return (
     !!reason &&
     (reason === PROJECT_SLOT_WAIT_DETAIL ||
       reason.startsWith(WORKER_SLOT_WAIT_PREFIX) ||
-      reason.startsWith(REVIEW_CAP_WAIT_PREFIX))
+      reason.startsWith(REVIEW_CAP_WAIT_PREFIX) ||
+      (reason.startsWith("host ") && reason.endsWith(" is being updated")))
   );
 }

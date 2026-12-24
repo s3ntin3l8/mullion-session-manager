@@ -952,10 +952,11 @@ describe("hosts route (issue #26)", () => {
       const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 
       expect(res.statusCode).toBe(202);
-      expect(res.json()).toEqual({ phase: "downloading", version: appVersion });
+      // #4351 — the answer is the safe update's run, not the agent's own.
+      expect(res.json()).toMatchObject({ version: appVersion, blocked: false });
     });
 
-    it("forwards a genuine 404 apply response from an old agent build, not a misleading 503", async () => {
+    it("reports a genuine 404 apply response from an old agent build in the run", async () => {
       // /internal/config succeeds (an older build still has it — #647 only
       // ever added the update routes) so this genuinely reaches — and
       // 404s at — POST /internal/updates/apply specifically, not the
@@ -966,8 +967,11 @@ describe("hosts route (issue #26)", () => {
       });
       const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
 
-      expect(res.statusCode).toBe(404);
-      expect(res.json()).toMatchObject({ message: "no such route" });
+      expect(res.statusCode).toBe(202);
+      await vi.waitFor(async () => {
+        const status = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
+        expect(status.json().run).toMatchObject({ phase: "failed", error: "no such route" });
+      });
     });
   });
 

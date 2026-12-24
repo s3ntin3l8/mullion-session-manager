@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { isTaskHostHeld } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -140,6 +141,7 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
     await runTaskStep(app, task.id, async () => {
+      if (isTaskHostHeld(app, task)) return;
       const last = reviewingPrStateCheckedAt.get(task.id);
       if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) return;
       if (await isProjectGitHubPaused(app, project, "read")) return;

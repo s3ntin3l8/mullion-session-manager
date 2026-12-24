@@ -92,7 +92,65 @@ const HANDOFF_AGENTS = [
   { id: "agent:claude", title: "claude", command: "claude", kind: "agent", available: true },
   { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
 ];
+// The settings-hosts-updating scene (#4351): one host waiting for running
+// steps, and a second one (not in the demo, so only the page knows it) whose
+// finished update lost a session.
+const DEMO_SECOND_HOST_ID = "9b3e1f4a-6c2d-4e8b-8a7f-1c5d9e2b4f61";
+function hostUpdateStub(run) {
+  return {
+    hostVersion: "0.3.0",
+    primaryVersion: "0.4.0",
+    upToDate: false,
+    updatable: true,
+    unavailableReason: null,
+    unavailableCode: null,
+    unavailableRetryAt: null,
+    assetUrl: "https://example.invalid/mullion.tgz",
+    checksumUrl: "https://example.invalid/mullion.tgz.sha256",
+    status: { phase: "idle" },
+    run: {
+      version: "0.4.0",
+      waitingFor: [],
+      blocked: false,
+      error: null,
+      sessionCount: null,
+      lost: [],
+      unchecked: [],
+      ...run,
+    },
+  };
+}
+
+async function stubUpdatingHosts(context) {
+  await patchGet(context, "/api/hosts", (hosts) => {
+    const remote = hosts.find((host) => host.id === DEMO_REMOTE_HOST_ID);
+    if (!remote) return hosts;
+    const online = { ...remote, health: "online" };
+    return [
+      ...hosts.filter((host) => host !== remote),
+      online,
+      { ...online, id: DEMO_SECOND_HOST_ID, name: "build-box" },
+    ];
+  });
+}
+
 const STUBBED_GETS = {
+  "settings-hosts-updating": {
+    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: hostUpdateStub({
+      phase: "waiting",
+      waitingFor: ["starting task #142", "pushing"],
+    }),
+    [`/api/hosts/${DEMO_SECOND_HOST_ID}/update`]: {
+      ...hostUpdateStub({
+        phase: "done",
+        sessionCount: 5,
+        lost: [{ id: 7, name: "Speed up orders query" }],
+      }),
+      hostVersion: "0.4.0",
+      upToDate: true,
+      updatable: false,
+    },
+  },
   // A behind agent whose release lookup hit a GitHub rate limit (#4252). The
   // demo's "mac-mini" never connects, so it has no update status of its own.
   // retryAt is 42 minutes past the scenes' frozen clock.
@@ -830,6 +888,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "tasks-phone-host-warning") {
     await stubPhoneHosts(context, { remoteOffline: true });
   }
+  if (scene.name === "settings-hosts-updating") await stubUpdatingHosts(context);
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
     await stubTaskSlots(context);
   }

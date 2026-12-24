@@ -1,4 +1,5 @@
 import { runTaskStep } from "./task-slow-work.js";
+import { isTaskHostHeld } from "./session-live-info.js";
 import { and, asc, eq, isNotNull, isNull, lte, or, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -114,6 +115,7 @@ export async function repollUnmergedDoneTasks(
   for (const { task, project } of rows) {
     if (polled >= MAX_REPOLLS_PER_SWEEP) return;
     await runTaskStep(app, task.id, async () => {
+      if (isTaskHostHeld(app, task)) return;
       if (await isProjectGitHubPaused(app, project)) return;
       polled++;
       recordPoll(task.id, now);

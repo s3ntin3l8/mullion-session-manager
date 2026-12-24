@@ -8,6 +8,8 @@ import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
 import { HostBackgroundShare } from "./HostBackgroundShare.js";
 import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
+import { HostUpdateRunStatus } from "./HostUpdateRun.js";
+import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { HostUpdateFailure } from "./HostUpdateFailure.js";
 import { currentUpdateFailure } from "./updateFailureText.js";
@@ -305,17 +307,6 @@ export function HostsSection() {
   const [updateInfo, setUpdateInfo] = useState<Record<string, HostUpdateStatus>>({});
   const [applyingUpdate, setApplyingUpdate] = useState<Record<string, boolean>>({});
   const [applyError, setApplyError] = useState<Record<string, string>>({});
-  const [updateForcePrompt, setUpdateForcePrompt] = useState<{
-    hostId: string;
-    hostName: string;
-    message: string;
-    tasks: Array<{
-      id: number;
-      issueNumber: number | null;
-      projectName: string;
-      status: string;
-    }>;
-  } | null>(null);
 
   // The local host is a row in the `hosts` table too (migration 0008 seeds
   // it), so it is filtered out of the REMOTE list below — but its row is
@@ -336,7 +327,10 @@ export function HostsSection() {
       // Recognizes an update already in flight on this host (e.g. this
       // tab reloaded mid-update, or a different tab started it) so the
       // in-flight poll below picks it up instead of the row looking idle.
-      if (HOST_UPDATE_IN_FLIGHT_PHASES.has(status.status.phase)) {
+      if (
+        (status.run && !isHostUpdateRunFinished(status.run)) ||
+        HOST_UPDATE_IN_FLIGHT_PHASES.has(status.status.phase)
+      ) {
         setApplyingUpdate((prev) => (prev[hostId] ? prev : { ...prev, [hostId]: true }));
       }
     },
@@ -357,7 +351,10 @@ export function HostsSection() {
           .getHostUpdateStatus(id)
           .then((info) => {
             setUpdateInfo((prev) => ({ ...prev, [id]: info }));
-            if (info.status.phase === "done" || info.status.phase === "failed") {
+            const finished = info.run
+              ? isHostUpdateRunFinished(info.run)
+              : info.status.phase === "done" || info.status.phase === "failed";
+            if (finished) {
               setApplyingUpdate((prev) => ({ ...prev, [id]: false }));
             }
           })
@@ -378,53 +375,35 @@ export function HostsSection() {
       delete next[hostId];
       return next;
     });
-    setUpdateForcePrompt((prev) => (prev?.hostId === hostId ? null : prev));
     setApplyingUpdate((prev) => ({ ...prev, [hostId]: true }));
     api
       .applyHostUpdate(hostId, force ? { force: true } : undefined)
-      .then((status) => {
+      .then((run) => {
         setUpdateInfo((prev) =>
-          prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], status } } : prev,
+          prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], run } } : prev,
         );
       })
       .catch((err: unknown) => {
         setApplyingUpdate((prev) => ({ ...prev, [hostId]: false }));
-        if (
-          !force &&
-          err instanceof ApiError &&
-          err.statusCode === 409 &&
-          Array.isArray(err.body?.tasks)
-        ) {
-          const blockedTasks = err.body.tasks.filter(
-            (
-              t,
-            ): t is {
-              id: number;
-              issueNumber: number | null;
-              projectName: string;
-              status: string;
-            } =>
-              typeof t === "object" &&
-              t !== null &&
-              typeof (t as Record<string, unknown>).id === "number" &&
-              typeof (t as Record<string, unknown>).projectName === "string" &&
-              typeof (t as Record<string, unknown>).status === "string",
-          );
-          if (blockedTasks.length > 0) {
-            const hostName = hosts.find((h) => h.id === hostId)?.name ?? hostId;
-            const message = typeof err.body.error === "string" ? err.body.error : err.message;
-            setUpdateForcePrompt({
-              hostId,
-              hostName,
-              message,
-              tasks: blockedTasks,
-            });
-            return;
-          }
-        }
         setApplyError((prev) => ({
           ...prev,
           [hostId]: err instanceof ApiError ? err.message : "Could not start the update",
+        }));
+      });
+  };
+
+  const dismissUpdateRun = (hostId: string) => {
+    api
+      .dismissHostUpdateRun(hostId)
+      .then(() => {
+        setUpdateInfo((prev) =>
+          prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], run: undefined } } : prev,
+        );
+      })
+      .catch((err: unknown) => {
+        setApplyError((prev) => ({
+          ...prev,
+          [hostId]: err instanceof ApiError ? err.message : "Could not dismiss",
         }));
       });
   };
@@ -932,11 +911,27 @@ export function HostsSection() {
                       const info = updateInfo[host.id];
                       if (!info) return null;
                       const applying = applyingUpdate[host.id] ?? false;
+                      const run = info.run;
+                      const runStatus = run && (
+                        <HostUpdateRunStatus
+                          run={run}
+                          onForce={() => applyHostUpdate(host.id, true)}
+                          onDismiss={() => dismissUpdateRun(host.id)}
+                        />
+                      );
+                      // While it runs, or with an agent that did not come back
+                      // (no version), the run is all there is to say.
+                      if ((run && !isHostUpdateRunFinished(run)) || !info.hostVersion) {
+                        return runStatus ?? null;
+                      }
                       if (info.upToDate) {
                         return (
-                          <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
-                            v{info.hostVersion} · up to date
-                          </span>
+                          <>
+                            <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
+                              v{info.hostVersion} · up to date
+                            </span>
+                            {runStatus}
+                          </>
                         );
                       }
                       return (
@@ -959,6 +954,7 @@ export function HostsSection() {
                           ) : (
                             <HostUpdateUnavailable info={info} />
                           )}
+                          {runStatus}
                         </>
                       );
                     })()}
@@ -1107,27 +1103,6 @@ export function HostsSection() {
             >
               Cancel
             </SecondaryButton>
-          </div>
-        </div>
-      )}
-      {updateForcePrompt && (
-        <div className="settings-cascade-warning" data-testid="update-force-prompt">
-          <span>
-            {updateForcePrompt.hostName}: {updateForcePrompt.message}
-          </span>
-          <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
-            {updateForcePrompt.tasks.map((t) => (
-              <li key={t.id}>
-                {t.issueNumber !== null ? `#${t.issueNumber}` : `Task ${t.id}`} · {t.projectName} (
-                {t.status})
-              </li>
-            ))}
-          </ul>
-          <div style={{ display: "flex", gap: 8 }}>
-            <SecondaryButton onClick={() => applyHostUpdate(updateForcePrompt.hostId, true)}>
-              Update anyway
-            </SecondaryButton>
-            <SecondaryButton onClick={() => setUpdateForcePrompt(null)}>Cancel</SecondaryButton>
           </div>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { trackHostRequest } from "./host-holds.js";
 import type { Readable } from "node:stream";
 import type { HostTransport } from "./agent-channel-tunnel.js";
 import { downloadOverChannel, uploadOverChannel } from "./remote-host-channel-transfers.js";
@@ -190,13 +191,15 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       const query = new URLSearchParams({ cwd, path: relPath });
       if (opts.mkdirs) query.set("mkdirs", "1");
       const requestTarget = `/internal/project-files/upload?${query.toString()}`;
-      return uploadOverChannel(
-        hostId,
-        requestTransport(),
-        requestTarget,
-        body,
-        transferIdleTimeoutMs,
-        opts,
+      return trackHostRequest(hostId, "POST", requestTarget, undefined, () =>
+        uploadOverChannel(
+          hostId,
+          requestTransport(),
+          requestTarget,
+          body,
+          transferIdleTimeoutMs,
+          opts,
+        ),
       );
     },
 

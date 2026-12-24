@@ -1,3 +1,4 @@
+import { hostUpdatingReason } from "../shared/constants.js";
 import { findSsrfBlock, type SsrfBlockedError } from "./pinned-connect.js";
 
 // The error taxonomy of src/services/remote-host-client.ts, in its own module
@@ -281,6 +282,16 @@ export class HostBusyError extends Error {
     super(`Host ${hostId} is busy: ${detail || "outbound channel concurrency cap reached"}`);
     this.name = "HostBusyError";
     this.cause = cause;
+  }
+}
+
+/** Issue #4351 — a changing request to a host that is being updated was not
+ * sent. A HostBusyError: it heals by waiting. */
+export class HostHeldError extends HostBusyError {
+  constructor(hostId: string, hostName: string) {
+    super(hostId);
+    this.name = "HostHeldError";
+    this.message = hostUpdatingReason(hostName);
   }
 }
 

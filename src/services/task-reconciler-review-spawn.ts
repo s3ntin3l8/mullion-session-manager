@@ -6,7 +6,7 @@ import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNull, lt, lte, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveTaskWorkerHost, isTaskHostHeld } from "./session-live-info.js";
 import { holdForUnpushedHead } from "./task-unpushed-hold.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
@@ -166,7 +166,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
       for (const { task, project } of hostRows) {
         await runTaskStep(app, task.id, async () => {
           // Cheap, before the uncached reviewer resolution below.
-          if (!task.worktreePath) return;
+          if (!task.worktreePath || isTaskHostHeld(app, task)) return;
           if (
             task.rebaseStartedAt !== null &&
             now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS

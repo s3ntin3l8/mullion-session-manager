@@ -1,4 +1,5 @@
 import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
+import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
@@ -478,6 +479,18 @@ export type RebaseOutcome = "spawned" | "waiting" | "blocked" | "declined";
  * the kind of action that opt-in exists to gate.
  */
 export async function attemptAutoRebase(
+  ...args: Parameters<typeof rebaseOnHost>
+): Promise<RebaseOutcome> {
+  const [app, task] = args;
+  return withHostSteps(async () => {
+    // Issue #4351 — one step, and none of it on a held host.
+    const hostId = resolveTaskWorkerHost(app, task);
+    if (!claimHostStep(hostId, `rebasing task #${task.issueNumber ?? task.id}`)) return "waiting";
+    return rebaseOnHost(...args);
+  });
+}
+
+async function rebaseOnHost(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
