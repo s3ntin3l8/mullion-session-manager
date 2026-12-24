@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { getDefaultBaseRef } from "./git-diff.js";
 import { isAncestorOf, resolveCommitSha } from "./git-refs.js";
 import { listBranchChangedFiles } from "./git-worktree.js";
@@ -32,12 +31,15 @@ export interface BranchChanges {
  */
 export async function readBranchChanges(query: BranchChangesQuery): Promise<BranchChanges | null> {
   const { cwd, worktreePath, branch, baseSha, knownKey } = query;
-  // A kept branch whose worktree is gone is read from the project checkout.
-  const inWorktree = !!worktreePath && existsSync(worktreePath);
-  if (!inWorktree && !branch) return null;
-  const dir = inWorktree ? worktreePath : cwd;
-  const head = await resolveCommitSha(dir, inWorktree ? "HEAD" : `refs/heads/${branch}`);
-  if (head === null) return null;
+  // A kept branch whose worktree is gone has no HEAD to resolve there, so it is
+  // read from the project checkout.
+  let dir = worktreePath;
+  let head = dir ? await resolveCommitSha(dir, "HEAD") : null;
+  if (head === null && branch) {
+    dir = cwd;
+    head = await resolveCommitSha(dir, `refs/heads/${branch}`);
+  }
+  if (!dir || head === null) return null;
   const key = JSON.stringify([dir, baseSha, head]);
   if (key === knownKey) return { key, files: null };
 
