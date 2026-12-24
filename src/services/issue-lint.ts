@@ -115,7 +115,7 @@ function lintDirectives(body: string): IssueLintFinding[] {
 
 // The same marker the shared visual check reads: the first one anywhere in the
 // body, on one line, fenced code and inline code included.
-const VISUAL_EXPECT_RE = /<!--[ \t]*visual-expect:([^>\r\n]*)-->/;
+const VISUAL_EXPECT_RE = /<!--[ \t]*visual-expect:([^<>\r\n]*)-->/;
 
 function lintVisualExpect(body: string, sceneNames: readonly string[]): IssueLintFinding[] {
   const finding = (message: string): IssueLintFinding => ({
@@ -202,7 +202,7 @@ const BARE_ISSUE_RE = /(?<![\w/#&.-])#\d+\b/g;
 // Anything else in the paragraph a worker can follow: a URL, inline code, or a
 // file path / file name.
 const OTHER_REFERENCE_RE =
-  /https?:\/\/|`[^`]+`|[\w-]\/[\w.-]+\.\w|\b[\w-]+\.(?:ts|tsx|mjs|js|json|md|sql|yml|yaml|sh|css)\b/;
+  /https?:\/\/|`[^`]+`|[\w-]\/[\w.-]+\.\w|[\w-]\.(?:ts|tsx|mjs|js|json|md|sql|yml|yaml|sh|css)\b/;
 
 function lintBareReferences(body: string): IssueLintFinding[] {
   const findings: IssueLintFinding[] = [];
