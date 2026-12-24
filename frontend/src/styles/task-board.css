@@ -452,6 +452,9 @@
 .stacked-section {
   display: flex;
   flex-direction: column;
+}
+/* A jump lands below the sticky status strip, where there is one. */
+.stacked-board--strip .stacked-section {
   scroll-margin-top: 52px;
 }
 .stacked-section-header {
@@ -482,6 +485,9 @@
 }
 /* A card scrolled into view lands below the sticky status strip, not under it. */
 .stacked-section-body .task-card {
+  scroll-margin-top: 4px;
+}
+.stacked-board--strip .stacked-section-body .task-card {
   scroll-margin-top: 56px;
 }
 .stacked-section-body .kanban-column {

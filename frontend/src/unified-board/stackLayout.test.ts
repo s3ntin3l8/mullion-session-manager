@@ -3,6 +3,7 @@ import { makeTask } from "../test/fixtures.js";
 import {
   STACKED_BELOW_WIDTH,
   boardStacks,
+  boardCompactsToolbar,
   initialOpenSections,
   stackSections,
 } from "./stackLayout.js";
@@ -21,6 +22,14 @@ describe("boardStacks", () => {
 
   it("keeps lanes while the width is unmeasured", () => {
     expect(boardStacks(0)).toBe(false);
+  });
+});
+
+describe("boardCompactsToolbar", () => {
+  it("is compact under 900px, and full from there or unmeasured", () => {
+    expect(boardCompactsToolbar(0)).toBe(false);
+    expect(boardCompactsToolbar(899)).toBe(true);
+    expect(boardCompactsToolbar(900)).toBe(false);
   });
 });
 

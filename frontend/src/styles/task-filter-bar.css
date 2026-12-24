@@ -634,3 +634,162 @@ button.task-slots-host-name:hover,
     height: 36px;
   }
 }
+
+/* The compact toolbar of a board under 900px (#4384, TaskFilterBar.tsx): one row,
+   two while stacked, every control the same height and nothing wrapping. The
+   padding keeps two rows of 44px controls within 110px. */
+.task-compact-toolbar {
+  --task-compact-h: 28px;
+  padding: 6px 10px;
+}
+@media (pointer: coarse) {
+  .task-compact-toolbar {
+    --task-compact-h: 44px;
+  }
+}
+.task-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.task-compact-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.task-filter-bar--stacked .task-compact-row {
+  flex-wrap: wrap;
+}
+.task-filter-bar--stacked .task-compact-head {
+  flex: 0 0 100%;
+}
+.task-compact-row
+  :is(.task-pop-btn, .tasks-phone-filter-btn, .tasks-panel-new-btn, .task-filter-search) {
+  box-sizing: border-box;
+  height: var(--task-compact-h);
+  min-height: var(--task-compact-h);
+}
+.task-compact-row .task-filter-search {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+}
+.task-compact-row :is(.tasks-phone-filter-btn, .task-select-btn--idle, .tasks-panel-new-btn) {
+  justify-content: center;
+  flex: none;
+  width: var(--task-compact-h);
+  margin-left: 0;
+  padding: 0;
+}
+.task-compact-row .tasks-phone-filter-btn {
+  border-radius: 6px;
+}
+.task-compact-row .tasks-phone-filter-badge {
+  top: -4px;
+  right: -4px;
+}
+.task-compact-row .task-select-btn--idle > svg {
+  display: block;
+}
+.task-compact-row :is(.task-select-label, .tasks-panel-new-label) {
+  display: none;
+}
+.task-compact-row .task-select-btn:not(.task-select-btn--idle) .task-select-label {
+  display: inline;
+}
+.task-compact-row .task-slots {
+  flex: none;
+}
+/* New task ends its row, with or without a slots button before it. */
+.task-compact-row .tasks-panel-new-btn {
+  margin-left: auto;
+}
+.task-compact-row .task-slots + .tasks-panel-new-btn {
+  margin-left: 0;
+}
+.task-filter-bar--stacked .task-compact-head .task-slots {
+  margin-left: auto;
+}
+/* The quick view menu takes what the row's other controls leave it. */
+.task-compact-row .task-quick-menu {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.task-quick-menu > .task-pop-btn {
+  max-width: 220px;
+  min-width: 0;
+}
+.task-quick-menu .task-pop-btn > svg {
+  flex: none;
+}
+.task-quick-menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-quick-menu-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--y);
+}
+.task-quick-menu .task-pop-panel {
+  width: 240px;
+}
+.task-quick-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-quick-menu-item:hover {
+  background: var(--surface-hover);
+}
+.task-quick-menu-check {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+}
+.task-quick-menu-item.attention .task-view-n {
+  color: var(--status-warn-fg);
+}
+@media (pointer: coarse) {
+  .task-quick-menu-item {
+    min-height: 44px;
+  }
+  .task-compact-row .task-filter-search {
+    font-size: 1rem;
+  }
+}
+/* Active filters stay on one line that scrolls sideways. */
+.task-token-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-filter-bar:is(.task-filter-bar--lanes, .task-filter-bar--stacked) > .task-filter-tokens {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.task-filter-bar:is(.task-filter-bar--lanes, .task-filter-bar--stacked) > .task-filter-tokens > * {
+  flex: none;
+}
+/* Under the narrowest board's width, so a long name ends in its ellipsis. */
+.task-filter-bar:is(.task-filter-bar--lanes, .task-filter-bar--stacked) .task-token {
+  max-width: 260px;
+}
