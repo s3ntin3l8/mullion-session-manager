@@ -14,6 +14,8 @@ import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as GitHubModule from "../../src/services/github.js";
 
+const { noteGitHubBudget, resetGitHubBudgetForTests } =
+  await import("../../src/services/github-budget.js");
 const mockClaimTask = vi.hoisted(() => vi.fn());
 const mockResolveRepoRef = vi.hoisted(() => vi.fn());
 const mockResolveGitHubToken = vi.hoisted(() => vi.fn());
@@ -26,6 +28,7 @@ const mockBroadcastTaskEvent = vi.hoisted(() => vi.fn());
 
 vi.mock("../../src/services/task-claim.js", () => ({
   claimTask: mockClaimTask,
+  enqueueTask: mockClaimTask,
 }));
 vi.mock("../../src/services/host-git.js", () => ({
   resolveRepoRef: mockResolveRepoRef,
@@ -65,6 +68,7 @@ vi.mock("../../src/plugins/task-watcher.js", async () => {
   return { taskWatcherPlugin: fp(async () => {}) };
 });
 
+const { GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -200,6 +204,48 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
     vi.setSystemTime(Date.now() + ms - 1_000);
     await vi.advanceTimersByTimeAsync(1_000);
   }
+
+  // #4238 — the display-only passes are background work: with the reserve
+  // reached they are not made at all, and nothing counts as a failed attempt.
+  it("skips the display-only checks while the request budget is in reserve", async () => {
+    const projectId = await createProject();
+    const t1 = insertChildTask(projectId, { parentIssueNumber: 30 });
+    noteGitHubBudget(
+      "Bearer ghp_token",
+      "/user",
+      new Headers({
+        "x-ratelimit-limit": "100",
+        "x-ratelimit-remaining": "1",
+        "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600),
+      }),
+    );
+    try {
+      await runOneSweep();
+
+      expect(mockGetIssueTitle).not.toHaveBeenCalled();
+      expect(mockGetIssueSummary).not.toHaveBeenCalled();
+      expect(mockListLabeledIssues).toHaveBeenCalled();
+      expect(getTask(t1).parentIssueTitle).toBeNull();
+      // The unlabel read-back changes task status, so the reserve leaves it on.
+      expect(mockGetIssueState).toHaveBeenCalled();
+    } finally {
+      resetGitHubBudgetForTests();
+    }
+  });
+
+  // A token mint refused during the pause skips only the GitHub part.
+  it("still auto-claims when no token can be minted during the pause", async () => {
+    const projectId = await createProject();
+    insertChildTask(projectId, { status: "ready" });
+    mockResolveGitHubToken.mockRejectedValue(new GitHubRateLimitError("paused", 429, 60_000));
+    const error = vi.spyOn(app.log, "error");
+
+    await runOneSweep();
+
+    expect(mockClaimTask).toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
 
   it("fetches once per distinct parent and fills every sibling's title", async () => {
     const projectId = await createProject();

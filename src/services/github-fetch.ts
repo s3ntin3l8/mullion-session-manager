@@ -11,6 +11,14 @@
 
 import { githubFetch } from "./github-connection.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
+import {
+  githubReserve,
+  githubResourceOf,
+  isBackgroundGitHubRequest,
+  noteGitHubBudget,
+  noteGitHubPause,
+  resetGitHubBudgetForTests,
+} from "./github-budget.js";
 
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -139,6 +147,49 @@ let rateLimitedUntil = 0;
 
 export function recordGitHubRateLimit(resumeAt: number): void {
   rateLimitedUntil = Math.max(rateLimitedUntil, resumeAt);
+  noteGitHubPause(resumeAt);
+}
+
+/** When the pause ends, or null while there is none. */
+export function githubRateLimitedUntil(): number | null {
+  return isGitHubRateLimited() ? rateLimitedUntil : null;
+}
+
+/**
+ * Throws instead of sending: during the shared pause, and for a background
+ * request whose budget is down to the reserve (#4238). The second is this
+ * request's problem alone and must not start the pause.
+ */
+export function assertGitHubRequestAllowed(authorization: string | null, path: string): void {
+  if (isGitHubRateLimited()) {
+    throw new GitHubRateLimitError(
+      "GitHub rate limit is in effect — not making this request",
+      429,
+      githubRateLimitRemainingMs(),
+    );
+  }
+  if (!authorization || !isBackgroundGitHubRequest()) return;
+  const reserve = githubReserve(authorization, githubResourceOf(path));
+  if (reserve.level !== "refuse") return;
+  throw new GitHubRateLimitError(
+    "GitHub request budget is low — not making this background request",
+    429,
+    Math.max(0, reserve.resetAt - Date.now()),
+  );
+}
+
+/** What the one warning for a refusal says about the request and its budget. */
+export function githubRefusalDetails(method: string, path: string, res: Response): object {
+  const header = (name: string) => res.headers?.get(name) ?? null;
+  return {
+    method,
+    path: path.split("?")[0],
+    status: res.status,
+    resource: header("x-ratelimit-resource") ?? githubResourceOf(path),
+    limit: header("x-ratelimit-limit"),
+    remaining: header("x-ratelimit-remaining"),
+    retryAfter: header("retry-after"),
+  };
 }
 
 export function isGitHubRateLimited(): boolean {
@@ -154,6 +205,7 @@ export function githubRateLimitRemainingMs(): number {
 // test files/cases that share a Vitest worker.
 export function resetGitHubRateLimitForTests(): void {
   rateLimitedUntil = 0;
+  resetGitHubBudgetForTests();
 }
 
 export function resetGitHubApiBaseForTests(): void {
@@ -261,13 +313,8 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   // #759 — fail fast and locally rather than spending a request (and its
   // own 5s timeout) proving what the install-wide budget above already
   // knows. Every caller through this shared chokepoint gets this for free.
-  if (isGitHubRateLimited()) {
-    throw new GitHubRateLimitError(
-      "GitHub rate limit is in effect — not making this request",
-      429,
-      githubRateLimitRemainingMs(),
-    );
-  }
+  const authorization = authorizationOf(init.headers);
+  assertGitHubRequestAllowed(authorization, path);
 
   const maxRetries = IDEMPOTENT_GITHUB_METHODS.has((init.method ?? "GET").toUpperCase())
     ? GITHUB_FETCH_MAX_RETRIES
@@ -277,7 +324,7 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   const sent = {
     method: init.method ?? "GET",
     path,
-    authorization: authorizationOf(init.headers),
+    authorization,
   };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -316,11 +363,12 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   // 403) still gets the response returned as-is, per this function's own
   // doc comment above, but the install-wide budget still learns about the
   // rate limit either way.
+  noteGitHubBudget(authorization, path, res.headers);
   const rateLimit = classifyRateLimit(res);
   if (rateLimit) {
     const resumeAt = Date.now() + rateLimit.retryAfterMs;
     recordGitHubRateLimit(resumeAt);
-    noteGitHubRefusal(resumeAt);
+    noteGitHubRefusal(resumeAt, "rest", githubRefusalDetails(sent.method, path, res));
   }
   return res;
 }

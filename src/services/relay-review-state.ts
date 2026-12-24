@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { GitHubRateLimitError } from "./github-fetch.js";
 import type { RelayReviewState } from "../shared/types.js";
 import type { PROrWithChecks } from "./github.js";
 import { listPullRequestReviews, listReviewMarkers } from "./github-write.js";
@@ -452,7 +453,10 @@ async function readLandedFromMarker(
       };
     }
   } catch (err) {
-    app.log.warn({ detail: (err as Error).message, ...t }, "relay-state: rehydrate failed");
+    // A rate limit is logged once where it starts (#4238), not per PR.
+    if (!(err instanceof GitHubRateLimitError)) {
+      app.log.warn({ detail: (err as Error).message, ...t }, "relay-state: rehydrate failed");
+    }
   }
   return null;
 }

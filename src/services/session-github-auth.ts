@@ -12,6 +12,7 @@ import {
   resolveGitHubToken,
   resolveReviewerSessionReadToken,
 } from "./github-integration.js";
+import { GitHubRateLimitError } from "./github-fetch.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import {
   GITHUB_TOKEN_MISSING_HINT,
@@ -127,6 +128,8 @@ export async function refreshSessionGithubAuth(
       else await getRemoteHostClient(app, entry.hostId).sessions.sendGithubAuth(sessionId, auth);
       entry.expiresAt = auth.expiresAt;
     } catch (err) {
+      // Refused during a GitHub pause (#4238): retried on the next tick.
+      if (err instanceof GitHubRateLimitError) continue;
       // The host may be offline; the next tick tries again while the old
       // token is still valid (it is renewed 10 minutes ahead of expiry).
       app.log.warn({ err, sessionId, hostId: entry.hostId }, "session GitHub token refresh failed");

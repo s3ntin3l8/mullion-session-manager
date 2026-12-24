@@ -21,7 +21,14 @@ import {
   normalizeRollupState,
   type PROrWithChecks,
 } from "./github.js";
-import { classifyRateLimit, githubApiBase, isGitHubRateLimited } from "./github-fetch.js";
+import {
+  assertGitHubRequestAllowed,
+  classifyRateLimit,
+  githubApiBase,
+  githubRefusalDetails,
+  GitHubRateLimitError,
+} from "./github-fetch.js";
+import { noteGitHubBudget, noteGitHubPause } from "./github-budget.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
 import { githubFetch } from "./github-connection.js";
 import { cachedBehindBy, peekBehindBy } from "./github-compare.js";
@@ -176,9 +183,15 @@ export async function graphql<T>(
 ): Promise<T | null> {
   // Don't pile onto a REST rate limit either — same GitHub account, and the
   // caller (the poller) will simply retry next tick.
-  if (isGitHubRateLimited() || Date.now() < graphqlBackoffUntil) return null;
+  if (Date.now() < graphqlBackoffUntil) return null;
 
   const sent = { method: "POST", path: "/graphql", authorization: `Bearer ${token}` };
+  try {
+    assertGitHubRequestAllowed(sent.authorization, sent.path);
+  } catch (err) {
+    if (err instanceof GitHubRateLimitError) return null;
+    throw err;
+  }
   let res: Response;
   try {
     res = await githubFetch(`${githubApiBase()}/graphql`, {
@@ -199,6 +212,7 @@ export async function graphql<T>(
   }
 
   recordGitHubRequest({ ...sent, status: res.status });
+  noteGitHubBudget(sent.authorization, sent.path, res.headers);
 
   if (res.status === 429 || res.status === 403) {
     noteFailure(log, kind, `http ${res.status}`);
@@ -207,7 +221,11 @@ export async function graphql<T>(
       Date.now() +
       (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : DEFAULT_BACKOFF_MS);
     // A 403 without rate-limit headers is a permission problem, not a limit.
-    if (classifyRateLimit(res)) noteGitHubRefusal(graphqlBackoffUntil, "graphql");
+    if (classifyRateLimit(res)) {
+      noteGitHubPause(graphqlBackoffUntil);
+      const details = githubRefusalDetails(sent.method, sent.path, res);
+      noteGitHubRefusal(graphqlBackoffUntil, "graphql", details);
+    }
     return null;
   }
   if (!res.ok) {
@@ -225,7 +243,9 @@ export async function graphql<T>(
   else lastWarnedFailure.delete(kind); // a clean response re-arms this query's warning
   if (json.errors?.some((e) => e.type === "RATE_LIMITED")) {
     graphqlBackoffUntil = Date.now() + DEFAULT_BACKOFF_MS;
-    noteGitHubRefusal(graphqlBackoffUntil, "graphql");
+    noteGitHubPause(graphqlBackoffUntil);
+    const details = githubRefusalDetails(sent.method, sent.path, res);
+    noteGitHubRefusal(graphqlBackoffUntil, "graphql", details);
     return null;
   }
   // Partial data (e.g. one field denied by a narrow token) is still useful.

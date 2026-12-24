@@ -136,7 +136,10 @@ export interface SystemStats {
     error?: string;
   }>;
   /** Absent from a backend that predates it, which reads as reachable. */
-  github?: { unreachableSince: number | null };
+  github?: {
+    unreachableSince: number | null;
+    rateLimit?: { limitedUntil: number | null; backgroundPausedUntil: number | null };
+  };
 }
 
 export interface SpaceReportStatus {

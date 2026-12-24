@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import "../helpers/no-github-retry-delay.js";
 import type * as GithubAppModule from "../../src/services/github-app.js";
 
+const { GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const mockGetInstallationToken = vi.hoisted(() => vi.fn());
 const mockClearInstallationTokenCacheForApp = vi.hoisted(() => vi.fn());
 const mockMintWorkflowWriteToken = vi.hoisted(() => vi.fn());
@@ -36,10 +37,10 @@ import {
   setGitHubApp,
   clearGitHubApp,
   resolveGitHubToken,
+  resolveChecksReadToken,
+  resolveChecksToken,
   resolveReviewerToken,
   resolveReviewerSessionReadToken,
-  resolveChecksToken,
-  resolveChecksReadToken,
   resolveMarkerTokens,
   markerUnavailableMessage,
   clearChecksMarkerOutcomesForTests,
@@ -196,6 +197,22 @@ describe("github-integration service", () => {
   });
 
   describe("resolveGitHubToken (#489)", () => {
+    it("does not fall back to the PAT or warn when the pause refuses the mint (#4238)", async () => {
+      fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
+      const app = await suiteApp();
+      await setPat(app, "ghp_shared");
+      setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
+      mockGetInstallationToken.mockRejectedValue(new GitHubRateLimitError("paused", 429, 60_000));
+      const warn = vi.spyOn(app.log, "warn");
+      const repo = { owner: "acme", repo: "widgets" };
+
+      await expect(resolveGitHubToken(app, repo)).rejects.toBeInstanceOf(GitHubRateLimitError);
+      await expect(resolveReviewerToken(app, repo)).resolves.toBeNull();
+      await expect(resolveChecksReadToken(app, repo)).resolves.toBeNull();
+      await expect(resolveChecksToken(app, repo)).resolves.toMatchObject({ token: null });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it("falls back to the shared PAT when no GitHub App is configured", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
       const app = await suiteApp();

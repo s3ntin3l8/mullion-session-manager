@@ -591,7 +591,8 @@ export async function beforeScene({ context, page, scene, cfg }) {
   // and memory are fine (except the memory-alert scene, which gets a fixed
   // warning); disk numbers stay real. GitHub is reachable too, except in the
   // github-unreachable scene, whose outage began 5 minutes before the scenes'
-  // frozen clock.
+  // frozen clock, and the github-rate-limited scene's limit lifts 15 minutes
+  // after it.
   await context.route(
     (url) => url.pathname === "/api/system-stats",
     async (route) => {
@@ -601,6 +602,11 @@ export async function beforeScene({ context, page, scene, cfg }) {
       stats.github = {
         unreachableSince:
           scene.name === "github-unreachable" ? Date.parse("2026-10-01T08:55:00Z") : null,
+        rateLimit: {
+          limitedUntil:
+            scene.name === "github-rate-limited" ? Date.parse("2026-10-01T09:15:00Z") : null,
+          backgroundPausedUntil: null,
+        },
       };
       if (stats.memory) {
         if (scene.name === "memory-alert") {

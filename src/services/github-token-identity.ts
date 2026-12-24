@@ -22,6 +22,24 @@ export function registerGitHubTokenIdentity(token: string, identity: string): vo
   registered.set(digest(token), identity);
 }
 
+// Which request budget a token spends from. GitHub counts per App installation,
+// whatever repository or permission set a token was narrowed to, so this is
+// coarser than the identity above.
+const budgetRegistered = new Map<string, string>();
+
+export function registerGitHubBudgetIdentity(token: string, identity: string): void {
+  if (budgetRegistered.size >= MAX_REGISTERED_TOKENS) {
+    const oldest = budgetRegistered.keys().next().value;
+    if (oldest !== undefined) budgetRegistered.delete(oldest);
+  }
+  budgetRegistered.set(digest(token), identity);
+}
+
+export function githubBudgetIdentity(token: string): string {
+  const key = digest(token);
+  return budgetRegistered.get(key) ?? `token:${key}`;
+}
+
 export function githubTokenIdentity(token: string): string {
   const key = digest(token);
   return registered.get(key) ?? `token:${key}`;

@@ -333,6 +333,7 @@ export type MarkerUnavailableReason =
   | "not-installed"
   | "permission-not-granted"
   | "mint-failed"
+  | "rate-limited"
   | "write-failed";
 
 export interface IssueComment {

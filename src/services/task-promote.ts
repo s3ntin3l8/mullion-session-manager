@@ -51,6 +51,7 @@
 // preparePromotion with promoteTaskToPR below) — its own caller
 // (task-reconciler.ts) never separately records a sync error itself, since
 // this module already does for every reason that deserves one.
+import { GitHubRateLimitError } from "./github-fetch.js";
 import type { FastifyInstance } from "fastify";
 import type { ComparedPush } from "./git-push.js";
 import type { tasks, projects } from "../db/schema.js";
@@ -259,6 +260,13 @@ function workflowGateBlock(
     return { ok: false, reason: "push-failed", detail: gate.detail };
   }
   return null;
+}
+
+/** A token mint refused during the rate-limit pause (#4238), as a failure the
+ * promotion can report. Anything else is rethrown. */
+function rateLimitRefusal(err: unknown): { ok: false; detail: string } {
+  if (!(err instanceof GitHubRateLimitError)) throw err;
+  return { ok: false, detail: err.message };
 }
 
 /**
@@ -486,7 +494,9 @@ async function preparePromotion(
   if (gate.kind === "approved") {
     // No PAT/OAuth fallback: a workflow edit must never go out under the
     // operator's own broad credential. A failed mint says what to grant.
-    const elevated = await resolveWorkflowWriteToken(app, repoRef);
+    const elevated = await resolveWorkflowWriteToken(app, repoRef).catch((err: unknown) =>
+      rateLimitRefusal(err),
+    );
     if (!elevated.ok) {
       recordGithubSyncError(app, task.id, elevated.detail);
       return {
@@ -514,7 +524,14 @@ async function preparePromotion(
   // #489 — repo-scoped (App installation token when configured, falling
   // back to the shared PAT/OAuth token) rather than the plain getToken this
   // used before.
-  const token = await resolveGitHubToken(app, repoRef);
+  let token: string | null;
+  try {
+    token = await resolveGitHubToken(app, repoRef);
+  } catch (err) {
+    const { detail } = rateLimitRefusal(err);
+    recordGithubSyncError(app, task.id, detail);
+    return { ok: false, outcome: { ok: false, reason: "no-token", detail } };
+  }
   if (!token) {
     recordGithubSyncError(app, task.id, "No GitHub token connected");
     return {
@@ -1043,10 +1060,9 @@ export async function closeDraftPRForTask(
   // task now that promotion itself does.
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) return;
-  const token = await resolveGitHubToken(app, repoRef);
-  if (!token) return;
-
   try {
+    const token = await resolveGitHubToken(app, repoRef);
+    if (!token) return;
     await closePullRequest(token, repoRef.owner, repoRef.repo, task.prNumber);
     clearGithubSyncError(app, task.id);
   } catch (err) {
