@@ -1368,6 +1368,7 @@ export function App() {
       <ResourceAlertBanner
         onOpenStorage={() => openSettings("storage")}
         onOpenServerInfo={() => openSettings("server")}
+        onOpenGitHub={() => openSettings("github")}
       />
       {updateCheck?.updateAvailable && updateCheck.latestVersion !== dismissedUpdateVersion && (
         <ActionBanner

@@ -3,6 +3,7 @@ import type { SessionMemoryUsage } from "../../src/shared/types.js";
 import { api } from "./api/index.js";
 import type { ResourceSeverity, SystemStats } from "./api/index.js";
 import { formatBytes } from "./formatBytes.js";
+import { formatClockTime } from "./relativeTime.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { WarningTriangleIcon } from "./ui/icons.js";
 import { ActionBanner } from "./ActionBanner.js";
@@ -11,6 +12,8 @@ import { useDashboardStore } from "./store/index.js";
 import { liveChildCount } from "./sidebarHierarchy.js";
 
 const POLL_MS = 60_000;
+// Shorter outages are retried away before anyone needs to know.
+const GITHUB_OUTAGE_MS = 2 * 60_000;
 const DISMISS_MS = 24 * 60 * 60 * 1000;
 const STORAGE_DISMISS_KEY = "mullion:storage-warning-dismissed-at";
 const MEMORY_DISMISS_KEY = "mullion:memory-warning-dismissed-at";
@@ -99,11 +102,15 @@ function SessionMemoryRow({
 export function ResourceAlertBanner({
   onOpenStorage,
   onOpenServerInfo,
+  onOpenGitHub,
 }: {
   onOpenStorage: () => void;
   onOpenServerInfo: () => void;
+  onOpenGitHub: () => void;
 }) {
   const [stats, setStats] = useState<SystemStats | null>(null);
+  // Set only once the outage is old enough to show; re-judged on every poll.
+  const [githubOutageSince, setGithubOutageSince] = useState<number | null>(null);
   const [stoppedSessionIds, setStoppedSessionIds] = useState<ReadonlySet<number>>(() => new Set());
   const [storageDismissed, setStorageDismissed] = useState(() =>
     dismissedRecently(STORAGE_DISMISS_KEY),
@@ -117,7 +124,12 @@ export function ResourceAlertBanner({
       void api
         .getSystemStats(false, { sessionMemory: true })
         .then((value) => {
-          if (!isCancelled()) setStats(value);
+          if (isCancelled()) return;
+          setStats(value);
+          const since = value.github?.unreachableSince ?? null;
+          setGithubOutageSince(
+            since !== null && Date.now() - since >= GITHUB_OUTAGE_MS ? since : null,
+          );
         })
         .catch(() => {});
     },
@@ -132,7 +144,7 @@ export function ResourceAlertBanner({
   const showMemory =
     memorySeverity === "critical" || (memorySeverity === "warning" && !memoryDismissed);
 
-  if (!showDisk && !showMemory) return null;
+  if (!showDisk && !showMemory && githubOutageSince === null) return null;
 
   const affected =
     stats?.filesystems
@@ -199,6 +211,15 @@ export function ResourceAlertBanner({
             </section>
           )}
         </>
+      )}
+      {githubOutageSince !== null && (
+        <ActionBanner
+          className="resource-alert warning"
+          icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
+          title={`GitHub unreachable since ${formatClockTime(githubOutageSince)}. Pull requests, reviews and issue sync are delayed and will be retried.`}
+          subtext="Open GitHub settings"
+          onOpen={onOpenGitHub}
+        />
       )}
     </>
   );

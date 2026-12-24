@@ -541,13 +541,19 @@ export async function beforeScene({ context, page, scene, cfg }) {
   // host's real free space and memory: a "Critical disk space" or "Low memory"
   // banner came and went between captures. The page is told every filesystem
   // and memory are fine (except the memory-alert scene, which gets a fixed
-  // warning); disk numbers stay real.
+  // warning); disk numbers stay real. GitHub is reachable too, except in the
+  // github-unreachable scene, whose outage began 5 minutes before the scenes'
+  // frozen clock.
   await context.route(
     (url) => url.pathname === "/api/system-stats",
     async (route) => {
       const response = await route.fetch();
       const stats = await response.json();
       for (const filesystem of stats.filesystems ?? []) filesystem.severity = "normal";
+      stats.github = {
+        unreachableSince:
+          scene.name === "github-unreachable" ? Date.parse("2026-10-01T08:55:00Z") : null,
+      };
       if (stats.memory) {
         if (scene.name === "memory-alert") {
           const GiB = 1024 ** 3;

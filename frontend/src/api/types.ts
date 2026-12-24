@@ -129,6 +129,8 @@ export interface SystemStats {
     severity?: ResourceSeverity;
     error?: string;
   }>;
+  /** Absent from a backend that predates it, which reads as reachable. */
+  github?: { unreachableSince: number | null };
 }
 
 export interface SpaceReportStatus {

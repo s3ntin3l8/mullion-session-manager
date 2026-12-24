@@ -44,6 +44,7 @@ import {
   type WorktreeArtifactOptions,
 } from "../services/worktree-artifacts.js";
 import { findMergedPullRequestByHead } from "../services/github-write.js";
+import { getGitHubConnectionState } from "../services/github-connection.js";
 import {
   getLocalProject,
   listActiveLocalSessionEnvs,
@@ -219,6 +220,20 @@ export async function systemResourcesRoute(app: FastifyInstance) {
           type: "object",
           properties: { refresh: { type: "string" }, sessionMemory: { type: "string" } },
         },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: true,
+            required: ["github"],
+            properties: {
+              github: {
+                type: "object",
+                required: ["unreachableSince"],
+                properties: { unreachableSince: { type: ["integer", "null"] } },
+              },
+            },
+          },
+        },
       },
     },
     async (request) => {
@@ -226,7 +241,9 @@ export async function systemResourcesRoute(app: FastifyInstance) {
         const value = await sampleSystemStats(monitoredPaths(app));
         cached = { expiresAt: Date.now() + STATS_CACHE_MS, value };
       }
-      const stats = cached.value;
+      // Read on every request: an outage must not wait out the stats cache.
+      const { unreachableSince } = getGitHubConnectionState();
+      const stats = { ...cached.value, github: { unreachableSince } };
       if (request.query.sessionMemory !== "1" || stats.memory.severity === "normal") return stats;
 
       memoryInFlight ??= topSessionMemory(app)
