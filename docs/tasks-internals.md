@@ -500,7 +500,7 @@ deferred follow-up without a human (`task-follow-up.ts`):
   task's worker, and becomes `tasks.originTaskId` when the poll ingests the issue.
   Only a claim by a task of the ingesting project counts, and the issue's GitHub
   `created_at` must be close to the report (10 seconds of clock skew after it to
-  10 minutes before), so an older or a not-yet-filed issue cannot be claimed. Two
+  30 seconds before), so an older or a not-yet-filed issue cannot be claimed. Two
   tasks claiming one issue link neither. A worker can still claim another bot
   issue of its project filed inside that window if its real filer reports nothing.
 - **Rule.** When the link is made, the proposal is approved if the origin task was

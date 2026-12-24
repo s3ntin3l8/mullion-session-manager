@@ -44,20 +44,17 @@ function run(args: string[]) {
 
 describe("bin/gh issue report", () => {
   it.each([
-    ["issue", "create", "--title", "t"],
-    ["issue", "new"],
-    ["-R", "o/r", "issue", "create"],
-    ["--repo", "o/r", "issue", "create"],
-    ["--repo=o/r", "issue", "create"],
-    ["issue", "-R", "o/r", "create"],
-  ])("reports the issue made by gh %s %s %s", (...args) => {
-    expect(run(args.filter((a) => a !== undefined))).toBe(URL_7);
+    "issue create --title t",
+    "issue new",
+    "-R o/r issue create",
+    "--repo o/r issue create",
+    "--repo=o/r issue create",
+    "issue -R o/r create",
+  ])("reports the issue made by gh %s", (args) => {
+    expect(run(args.split(" "))).toBe(URL_7);
   });
 
-  it.each([
-    ["issue", "view", "7"],
-    ["-R", "issue", "create"],
-  ])("reports nothing for gh %s %s %s", (...args) => {
-    expect(run(args)).toBeNull();
+  it.each(["issue view 7", "-R issue create"])("reports nothing for gh %s", (args) => {
+    expect(run(args.split(" "))).toBeNull();
   });
 });

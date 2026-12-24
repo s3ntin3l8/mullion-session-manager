@@ -16,11 +16,12 @@ import { AUTO_APPROVED_FOLLOW_UP } from "../shared/constants.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 
 // How far apart GitHub's `created_at` and the report may be. The report follows
-// `gh issue create` at once, so "before" is only clock skew: any wider and a
-// worker could claim the next issue number ahead of time. "After" stops it
-// claiming an older issue (someone else's proposal) as its follow-up.
+// `gh issue create` at once, so both bounds are small. A report ahead of the
+// issue is only clock skew: any wider and a worker could claim the next issue
+// number ahead of time. One behind it is delivery time: any wider and a worker
+// could claim an existing issue (someone else's proposal) as its follow-up.
 const CLOCK_SKEW_MS = 10 * 1000;
-const REPORT_AFTER_CREATED_MS = 10 * 60 * 1000;
+const REPORT_AFTER_CREATED_MS = 30 * 1000;
 // A report whose issue never gets ingested (no task label) is dropped after this.
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 

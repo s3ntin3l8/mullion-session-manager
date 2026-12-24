@@ -177,6 +177,17 @@ describe("follow-up auto-approval", () => {
     });
   });
 
+  it("does not let a worker claim another proposal filed a minute earlier", async () => {
+    const { projectId, hookToken } = await boot();
+    await report(hookToken, 7);
+    const createdAt = new Date(Date.now() - 60 * 1000).toISOString();
+    expect(ingest(projectId, 7, { createdAt })).toMatchObject({
+      status: "backlog",
+      proposalState: "proposed",
+      originTaskId: null,
+    });
+  });
+
   it("does not let a worker claim an issue not filed yet", async () => {
     const { projectId, hookToken } = await boot();
     await report(hookToken, 7);
