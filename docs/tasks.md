@@ -728,7 +728,7 @@ The strip is on every layout, phone included.
   the first time the board loads, then removed.
 - **Saved views** (`#4226`, the **Views** button before Filter): a view is a name
   for the whole filter state (search text and "Show archived" included), the
-  grouping and "Hide Done & Failed". They are stored in the app settings
+  grouping, the sort (see "Sort by") and "Hide Done & Failed". They are stored in the app settings
   (`settings.taskBoard.savedViews`, at most 30, names of 1 to 40 characters,
   unique ignoring case), so every device sees the same list; which one is chosen
   is remembered per browser (`crs.taskSavedView`). The menu saves the current
@@ -796,6 +796,22 @@ The strip is on every layout, phone included.
   sits where its first member was, so blocked cards that were not adjacent are
   gathered together and the on-screen order can differ slightly from the saved
   order around a stack; dragging still reorders the saved order correctly.
+- **Sort by** (Display menu, `#4387`, `crs.taskSort`): **Queue order** (the
+  default), **Issue number** or **Time in status** (the age on the card). The last
+  two take a direction, **Newest first** (the default; for issues, the highest
+  number) or **Oldest first**. It changes what the board shows only: the stored
+  order is untouched, so it **never changes which task is claimed next**, and
+  cards keep their queue number. It sorts inside each status in every column,
+  lane, stacked section and phone tab. Proposals still lead the backlog, running
+  tasks still come before queued ones, and blocked stacks stay. A task with no
+  issue number (or no timestamp) comes last in either direction, and equal values
+  stay in queue order. It replaces the "Unblocks others" order while chosen.
+  While the board is sorted, a token next to the filter tokens ("Sorted: issue
+  number, newest first") removes it (no token on phone: use the filter sheet);
+  "Clear all" leaves it. A drag cannot reorder a column or pick a place in the
+  queue: the "Queued" divider is hidden, a claim dropped on a queued card goes to
+  the back (on a running card, still to the front), and a move to another status
+  appends the card there. A saved view from before this option means Queue order.
 - **Group by** (Display menu, `crs.taskGroupBy`): None, **Epic** or **Project**.
   Grouped, the board becomes swimlanes, each with its own columns. An epic lane
   is titled `#N title` with a link to the issue and a progress bar — the epic's

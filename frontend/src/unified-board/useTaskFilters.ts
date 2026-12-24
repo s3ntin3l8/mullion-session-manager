@@ -33,6 +33,9 @@ import type { FacetsSetting, QuickView, TaskFilters } from "./taskFilters.js";
 import type { TaskWaitKind } from "../../../src/shared/types.js";
 import { isCardDensity, isGroupBy } from "./taskLanes.js";
 import { readChosenView, readViewFilters, writeChosenView } from "./savedViews.js";
+import { QUEUE_ORDER, readTaskSort } from "../tasksBoard.js";
+import type { TaskSort } from "../tasksBoard.js";
+import { isPlainObject } from "../../../src/shared/is-plain-object.js";
 import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import type { CardDensity, GroupBy } from "./taskLanes.js";
@@ -150,6 +153,11 @@ export function useTaskFilters(
   const [groupBy, setGroupByState] = useState<GroupBy>(() => {
     const raw = readString(STORAGE_KEYS.taskGroupBy, "");
     return isGroupBy(raw) ? raw : "none";
+  });
+  // What is shown only, never the stored order, so not a filter either.
+  const [sort, setSortState] = useState<TaskSort>(() => {
+    const raw = readJSON<unknown>(STORAGE_KEYS.taskSort, null);
+    return isPlainObject(raw) ? readTaskSort(raw.by, raw.dir) : QUEUE_ORDER;
   });
   const [density, setDensityState] = useState<CardDensity>(() => {
     const raw = readString(STORAGE_KEYS.taskDensity, "");
@@ -423,6 +431,10 @@ export function useTaskFilters(
     setGroupByState(next);
     writeString(STORAGE_KEYS.taskGroupBy, next);
   }, []);
+  const setSort = useCallback((next: TaskSort) => {
+    setSortState(next);
+    writeJSON(STORAGE_KEYS.taskSort, next);
+  }, []);
   const setDensity = useCallback((next: CardDensity) => {
     setDensityState(next);
     writeString(STORAGE_KEYS.taskDensity, next);
@@ -452,7 +464,7 @@ export function useTaskFilters(
     setUnblocking,
   ]);
 
-  // Replaces the whole filter state, the grouping and Hide Done with the view's.
+  // Replaces the whole filter state, the grouping, the sort and Hide Done with the view's.
   const applyView = useCallback(
     (saved: SavedTaskView) => {
       const next = readViewFilters(saved.filters);
@@ -469,6 +481,7 @@ export function useTaskFilters(
       setShowArchived(next.showArchived);
       setHideDone(saved.hideDone);
       setGroupBy(saved.groupBy);
+      setSort(readTaskSort(saved.sortBy, saved.sortDir));
       setChosen({ id: saved.id, filters: next, text: next.text });
     },
     [
@@ -482,6 +495,7 @@ export function useTaskFilters(
       setAreas,
       setUnblocking,
       setGroupBy,
+      setSort,
     ],
   );
 
@@ -567,6 +581,8 @@ export function useTaskFilters(
     setFacets,
     groupBy,
     setGroupBy,
+    sort,
+    setSort,
     density,
     setDensity,
     clearFilters,

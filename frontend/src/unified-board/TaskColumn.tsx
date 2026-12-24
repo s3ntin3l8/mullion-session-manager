@@ -61,6 +61,7 @@ export function TaskColumn({
   claimDrop = false,
   unblocks,
   sortedByUnblocks = false,
+  sorted = false,
   selection,
 }: {
   title: string;
@@ -103,6 +104,8 @@ export function TaskColumn({
   unblocks?: ReadonlyMap<number, number>;
   // `tasks` is in dependent-count order, which a blocked stack would break.
   sortedByUnblocks?: boolean;
+  // `tasks` is in the order "Sort by" chose: stacks stay, the queue divider goes.
+  sorted?: boolean;
   selection?: TaskSelection;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
@@ -341,8 +344,9 @@ export function TaskColumn({
           items.map((item, i) => {
             const node =
               item.kind === "card" ? renderCard(item.task, item.index) : renderStack(item);
-            // Not under "Unblocks others": the cards are not in queue order there.
-            if (!sortedByUnblocks && runningCount > 0 && i === firstQueued) {
+            // Not under "Unblocks others" or "Sort by": the cards are not in queue
+            // order there.
+            if (!sortedByUnblocks && !sorted && runningCount > 0 && i === firstQueued) {
               return (
                 <Fragment key="queued">
                   {queueDivider}

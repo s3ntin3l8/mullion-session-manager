@@ -51,6 +51,12 @@
     "frontend/src/unified-board/TaskViewsPanel.tsx",
     "frontend/src/unified-board/useTaskViews.ts"
   ],
+  "tasks-sorted": [
+    "frontend/src/unified-board/DisplayLayoutControls.tsx",
+    "frontend/src/unified-board/FilterPopover.tsx",
+    "frontend/src/unified-board/TaskFilterBar.tsx",
+    "frontend/src/unified-board/TaskFilterPanels.tsx"
+  ],
   "tasks-slots": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/taskSlots.ts",

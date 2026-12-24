@@ -16,10 +16,14 @@ import {
   BOARD_COLUMNS,
   boardColumnOf,
   boardColumnTasks,
+  statusTimestamp,
+  readTaskSort,
+  QUEUE_ORDER,
   foldClaimedCounts,
   openingPhoneSegment,
   phoneSegmentsNeedingYou,
 } from "./tasksBoard.js";
+import type { TaskSort } from "./tasksBoard.js";
 import type { PhoneSegmentId } from "./tasksBoard.js";
 import { TASK_STATUSES } from "./api/index.js";
 import type { Task, TaskStatus } from "./api/index.js";
@@ -518,5 +522,87 @@ describe("queuePositions for a project with auto-claim off (#4215)", () => {
     const on = makeTask({ id: 2, projectId: 2, status: "ready" });
     const positions = queuePositions([off, on], Date.now(), new Set([1]));
     expect([...positions]).toEqual([[2, 1]]);
+  });
+});
+
+describe("boardColumnTasks with Sort by", () => {
+  const ids = (tasks: Task[], column: TaskStatus, sort: TaskSort) =>
+    boardColumnTasks(tasks, column, undefined, sort).map((t) => t.id);
+  const at = (day: number) => `2026-01-0${day}T00:00:00.000Z`;
+
+  it.each([
+    ["issue", "newest", [2, 3, 4, 1, 5]],
+    ["issue", "oldest", [1, 3, 4, 2, 5]],
+    ["time", "newest", [2, 3, 4, 1, 5]],
+    ["time", "oldest", [1, 3, 4, 2, 5]],
+  ] as const)(
+    "sorts by %s, %s first: ties in queue order, missing values last",
+    (by, dir, expected) => {
+      const make = (id: number, n: number | null, boardOrder: number) =>
+        makeTask({
+          id,
+          status: "ready",
+          boardOrder,
+          issueNumber: by === "issue" ? n : null,
+          createdAt: by === "time" && n !== null ? at(n) : "",
+        });
+      const tasks = [make(1, 1, 0), make(2, 9, 1), make(3, 5, 2), make(4, 5, 3), make(5, null, 4)];
+      expect(ids(tasks, "ready", { by, dir })).toEqual(expected);
+    },
+  );
+
+  it("keeps proposals before the backlog and running tasks before queued ones", () => {
+    const tasks = [
+      makeTask({ id: 1, status: "backlog", issueNumber: 9 }),
+      makeTask({ id: 2, status: "backlog", issueNumber: 1, proposalState: "proposed" }),
+      makeTask({ id: 3, status: "backlog", issueNumber: null, proposalState: "proposed" }),
+      makeTask({ id: 4, status: "claimed", issueNumber: 30 }),
+      makeTask({ id: 5, status: "claimed", issueNumber: 40 }),
+      makeTask({ id: 6, status: "in_progress", issueNumber: 2 }),
+      makeTask({ id: 7, status: "in_progress", issueNumber: 3 }),
+    ];
+    const sort: TaskSort = { by: "issue", dir: "newest" };
+    expect(ids(tasks, "backlog", sort)).toEqual([2, 3, 1]);
+    expect(ids(tasks, "in_progress", sort)).toEqual([7, 6, 5, 4]);
+  });
+
+  it("replaces the unblocks order, and leaves it alone in queue order", () => {
+    const tasks = [
+      makeTask({ id: 1, status: "ready", boardOrder: 1, issueNumber: 1 }),
+      makeTask({ id: 2, status: "ready", boardOrder: 0, issueNumber: 2 }),
+    ];
+    const unblocks = new Map([[1, 5]]);
+    const order = (sort?: TaskSort) =>
+      boardColumnTasks(tasks, "ready", unblocks, sort).map((t) => t.id);
+    expect(order()).toEqual([1, 2]);
+    expect(order(QUEUE_ORDER)).toEqual([1, 2]);
+    expect(order({ by: "issue", dir: "newest" })).toEqual([2, 1]);
+    expect(ids(tasks, "ready", QUEUE_ORDER)).toEqual([2, 1]);
+  });
+
+  it("reads an unknown stored sort as queue order", () => {
+    expect(readTaskSort("title", "sideways")).toEqual(QUEUE_ORDER);
+    expect(readTaskSort("time", "oldest")).toEqual({ by: "time", dir: "oldest" });
+  });
+
+  it.each([
+    ["backlog", "createdAt"],
+    ["ready", "createdAt"],
+    ["claimed", "queuedAt"],
+    ["in_progress", "claimedAt"],
+    ["reviewing", "reviewingAt"],
+    ["done", "completedAt"],
+    ["failed", "createdAt"],
+    ["cancelled", "completedAt"],
+  ] as const)("measures the time in %s from %s", (status, field) => {
+    const task = makeTask({
+      status,
+      createdAt: at(1),
+      queuedAt: at(2),
+      claimedAt: at(3),
+      reviewingAt: at(4),
+      completedAt: at(5),
+    });
+    expect(statusTimestamp(task)).toBe(task[field]);
   });
 });

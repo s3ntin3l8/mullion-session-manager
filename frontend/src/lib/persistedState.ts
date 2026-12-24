@@ -151,6 +151,8 @@ export const STORAGE_KEYS = {
   // #2841 — how the board groups its columns (none / epic / project) and card density.
   taskGroupBy: "crs.taskGroupBy",
   taskDensity: "crs.taskDensity",
+  // #4387 — the order the board shows each status in (JSON {by, dir}).
+  taskSort: "crs.taskSort",
   // #4226 — the saved view chosen on this browser (JSON {id, filters, text}).
   taskSavedView: "crs.taskSavedView",
   // #2858 — the board's project filter follows the project the right sidebar follows

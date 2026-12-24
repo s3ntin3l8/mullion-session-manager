@@ -10,18 +10,24 @@ const MAX_VIEW_ID_LENGTH = 100;
 
 export type SavedViewGroupBy = "none" | "epic" | "project";
 
+export type SavedViewSortBy = "queue" | "issue" | "time";
+export type SavedViewSortDir = "newest" | "oldest";
+
 export interface SavedTaskView {
   id: string;
   name: string;
   filters: Record<string, unknown>;
   groupBy: SavedViewGroupBy;
   hideDone: boolean;
+  // Absent in views saved before the board could be sorted: queue order.
+  sortBy?: SavedViewSortBy;
+  sortDir?: SavedViewSortDir;
 }
 
 /** One view with its name trimmed, or why it is refused. */
 function parseView(raw: unknown): SavedTaskView | string {
   if (!isPlainObject(raw)) return "each view must be an object";
-  const { id, filters, groupBy, hideDone } = raw;
+  const { id, filters, groupBy, hideDone, sortBy, sortDir } = raw;
   if (typeof id !== "string" || id === "" || id.length > MAX_VIEW_ID_LENGTH) {
     return `each view needs an id of 1 to ${MAX_VIEW_ID_LENGTH} characters`;
   }
@@ -37,7 +43,21 @@ function parseView(raw: unknown): SavedTaskView | string {
     return 'a view\'s groupBy must be "none", "epic" or "project"';
   }
   if (typeof hideDone !== "boolean") return "a view's hideDone must be a boolean";
-  return { id, name, filters, groupBy, hideDone };
+  if (sortBy !== undefined && sortBy !== "queue" && sortBy !== "issue" && sortBy !== "time") {
+    return 'a view\'s sortBy must be "queue", "issue" or "time"';
+  }
+  if (sortDir !== undefined && sortDir !== "newest" && sortDir !== "oldest") {
+    return 'a view\'s sortDir must be "newest" or "oldest"';
+  }
+  return {
+    id,
+    name,
+    filters,
+    groupBy,
+    hideDone,
+    ...(sortBy !== undefined && { sortBy }),
+    ...(sortDir !== undefined && { sortDir }),
+  };
 }
 
 /** The valid views of a list, and the first reason anything was left out. */

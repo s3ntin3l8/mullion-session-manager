@@ -282,11 +282,15 @@ export function UnifiedBoard({
   // The statuses with their counts under the current filters: the stacked
   // sections, and what the left rail lists in Tasks mode (#3026), so the two
   // cannot drift. Published to the store for the rail.
-  // "Unblocks others" shows the columns by dependent count instead of queue order.
-  const unblockSort = filters.unblocking ? filterApi.unblocks : undefined;
+  // "Sort by" and "Unblocks others" show the columns in an order that is not the
+  // queue's. A chosen sort wins over the filter's.
+  const sort = filterApi.sort;
+  const sorted = sort.by !== "queue";
+  const sortedByUnblocks = filters.unblocking && !sorted;
+  const unblockSort = sortedByUnblocks ? filterApi.unblocks : undefined;
   const statusSections = useMemo(
-    () => stackSections(visibleTasks, unblockSort),
-    [visibleTasks, unblockSort],
+    () => stackSections(visibleTasks, unblockSort, sort),
+    [visibleTasks, unblockSort, sort],
   );
   const stackedSections = stacked ? statusSections : EMPTY_SECTIONS;
   useEffect(() => {
@@ -435,14 +439,14 @@ export function UnifiedBoard({
     // A claim has its own endpoint, which also takes the place in the queue.
     // No optimistic move: a refused claim leaves the card in Ready.
     if (action === "claim") {
-      // In "Unblocks others" order the queued cards name no place: only a drop on
+      // Out of queue order the queued cards name no place: only a drop on
       // or above the running ones (FRONT_OF_QUEUE included) keeps the front.
       const running = scope.filter((t) => t.status === "in_progress").length;
       useDashboardStore
         .getState()
         .claimTask(draggedId, {
           beforeTaskId:
-            unblockSort && visibleIndex >= running
+            (sorted || unblockSort) && visibleIndex >= running
               ? null
               : claimBeforeId(tasks, scope, visibleIndex),
         })
@@ -456,13 +460,18 @@ export function UnifiedBoard({
       targetStatus = "claimed";
       columnIndex = Math.max(0, visibleIndex - running);
     }
-    // With "Unblocks others" on, the shown order is not the queue order: a drop
-    // cannot reorder, and a move to another column goes to the end of it.
-    if (unblockSort && action === "reorder") {
-      setDragError('Reordering is off while "Unblocks others" is on.');
+    // Where the shown order is not the queue order a drop cannot reorder, and a
+    // move to another column goes to the end of it.
+    const outOfOrder = sorted || unblockSort !== undefined;
+    if (outOfOrder && action === "reorder") {
+      setDragError(
+        sorted
+          ? "Reordering is off while the board is sorted."
+          : 'Reordering is off while "Unblocks others" is on.',
+      );
       return;
     }
-    const targetIndex = unblockSort
+    const targetIndex = outOfOrder
       ? orderTasksForColumn(tasks, targetStatus).length
       : absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
@@ -678,6 +687,8 @@ export function UnifiedBoard({
               <DisplayLayoutControls
                 groupBy={filterApi.groupBy}
                 onGroupBy={filterApi.setGroupBy}
+                sort={filterApi.sort}
+                onSort={filterApi.setSort}
                 density={density}
                 onDensity={filterApi.setDensity}
                 showGroupBy={!phone}
@@ -763,7 +774,8 @@ export function UnifiedBoard({
                       onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
                       queuePositions={queue}
                       unblocks={filterApi.unblocks}
-                      sortedByUnblocks={filters.unblocking}
+                      sortedByUnblocks={sortedByUnblocks}
+                      sorted={sorted}
                       onDragBegin={setDraggingId}
                       onDragFinish={() => setDraggingId(null)}
                       loading={!tasksLoaded}
@@ -805,7 +817,12 @@ export function UnifiedBoard({
                           ? BOARD_COLUMNS.filter((c) => visibleColumnIds.includes(c.id))
                           : BOARD_COLUMNS
                         ).map((column) => {
-                          const columnTasks = boardColumnTasks(lane.tasks, column.id, unblockSort);
+                          const columnTasks = boardColumnTasks(
+                            lane.tasks,
+                            column.id,
+                            unblockSort,
+                            sort,
+                          );
                           // Cancelled is rare: no empty column until something is withdrawn.
                           if (column.id === "cancelled" && columnTasks.length === 0) return null;
                           // A card can only be dropped in its own lane: a lane is an epic or
@@ -844,7 +861,8 @@ export function UnifiedBoard({
                               onDragBegin={setDraggingId}
                               queuePositions={queue}
                               unblocks={filterApi.unblocks}
-                              sortedByUnblocks={filters.unblocking}
+                              sortedByUnblocks={sortedByUnblocks}
+                              sorted={sorted}
                               onDragFinish={() => setDraggingId(null)}
                               collapsed={
                                 hideDone &&

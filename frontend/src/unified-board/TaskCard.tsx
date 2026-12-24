@@ -24,6 +24,7 @@ import {
 import { MergeBlockedThreadsDetail } from "../MergeBlockedThreadsDetail.js";
 import { describeTaskHost } from "../lib/hostBadge.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
+import { statusTimestamp } from "../tasksBoard.js";
 import { isPlainClick, openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { parseWorkflowChange, visibleTaskSyncError } from "../workflowChange.js";
 import {
@@ -287,38 +288,14 @@ export function TaskCard({
 
   // D3 — time in the task's current status, at scan distance rather than
   // only in the task detail's own "Created ... Claimed ... Completed" footer
-  // (TaskDetail.tsx). The timestamp that means "how long has this been
-  // sitting here" changes with the column: queuedAt for claimed (task-claim
-  // queueing, rate-limit-storm fix — claimed now means "waiting for a
-  // slot," not "actively spawning," so its age chip should answer "how
-  // long has it been queued," not read claimedAt, which is null until
-  // dispatch actually starts it), claimedAt for in_progress (the current
-  // worker spell), reviewingAt once it's waiting on a look, completedAt
-  // once it's settled, createdAt otherwise (backlog/ready, never yet
-  // claimed). Task's own timestamps are ISO strings (api.ts) but
-  // formatRelativeAge takes epoch ms — converted via Date.parse here vs.
-  // TaskDetail.tsx's own footer's `new Date(x).getTime()`; same numeric
-  // result for an ISO string, just a shorter spelling, not the literal
-  // same call.
+  // (TaskDetail.tsx). Which timestamp that is: tasksBoard.ts's statusTimestamp.
+  // Task's timestamps are ISO strings, formatRelativeAge takes epoch ms.
   //
-  // Hermes review — a Failed task also falls into that createdAt bucket,
-  // but "how long has this been sitting here" is the wrong story for it: a
-  // task can be claimed, run for weeks, and fail yesterday, and would still
-  // read "3w ago" — time since creation, not time in Failed. There's no
-  // failedAt column to read instead (schema.ts), so createdAt stays the
-  // best available timestamp, but the label is honest about what it means
-  // only for Failed rather than implying it's freshness of the failure.
-  const statusTimestamp =
-    task.status === "claimed"
-      ? task.queuedAt
-      : task.status === "in_progress"
-        ? task.claimedAt
-        : task.status === "reviewing"
-          ? task.reviewingAt
-          : task.status === "done" || task.status === "cancelled"
-            ? task.completedAt
-            : task.createdAt;
-  const statusAge = statusTimestamp ? formatRelativeAge(Date.parse(statusTimestamp)) : null;
+  // Hermes review — a Failed task's timestamp is createdAt, so it can read
+  // "3w ago" the day after it failed: the label says "created" only for Failed
+  // rather than implying it is the freshness of the failure.
+  const since = statusTimestamp(task);
+  const statusAge = since ? formatRelativeAge(Date.parse(since)) : null;
   const statusAgeLabel = statusAge && task.status === "failed" ? `created ${statusAge}` : statusAge;
 
   // Task-claim queueing (rate-limit-storm fix) — "review in flight" vs.

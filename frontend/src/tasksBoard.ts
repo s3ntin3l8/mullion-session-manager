@@ -4,6 +4,7 @@
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
 import { isSlotWaitDetail } from "../../src/shared/constants.js";
+import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
 import { TASK_STATUSES } from "./api/index.js";
@@ -125,23 +126,86 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
     .sort((a, b) => proposed(a) - proposed(b) || a.boardOrder - b.boardOrder || a.id - b.id);
 }
 
+/**
+ * The timestamp that means "how long has this been in this status": the card's
+ * age, and what "Sort by: Time in status" compares. queuedAt for claimed (queued
+ * for a slot; claimedAt is null until dispatch starts it), claimedAt for
+ * in_progress (the current worker spell), reviewingAt while reviewing,
+ * completedAt once settled, createdAt otherwise. A failed task falls in that
+ * last group for want of a failedAt column, so the card says "created".
+ */
+export function statusTimestamp(task: Task): string | null {
+  switch (task.status) {
+    case "claimed":
+      return task.queuedAt;
+    case "in_progress":
+      return task.claimedAt;
+    case "reviewing":
+      return task.reviewingAt;
+    case "done":
+    case "cancelled":
+      return task.completedAt;
+    case "backlog":
+    case "ready":
+    case "failed":
+      return task.createdAt;
+  }
+}
+
+/** How the board shows each status. It never changes `boardOrder`. */
+export interface TaskSort {
+  by: SavedViewSortBy;
+  dir: SavedViewSortDir;
+}
+
+export const QUEUE_ORDER: TaskSort = { by: "queue", dir: "newest" };
+
+/** A stored sort; anything unknown means queue order, newest first. */
+export function readTaskSort(by: unknown, dir: unknown): TaskSort {
+  return {
+    by: by === "issue" || by === "time" ? by : QUEUE_ORDER.by,
+    dir: dir === "oldest" ? "oldest" : QUEUE_ORDER.dir,
+  };
+}
+
+// Tasks without the value come last in both directions; equal ones return 0, so
+// a stable sort over a queue-ordered list leaves them in queue order.
+function compareBySort(sort: TaskSort): (a: Task, b: Task) => number {
+  const value = (t: Task): number | null => {
+    if (sort.by === "issue") return t.issueNumber;
+    const at = statusTimestamp(t);
+    return at ? Date.parse(at) : null;
+  };
+  const sign = sort.dir === "newest" ? -1 : 1;
+  return (a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return sign * (x - y);
+  };
+}
+
 // What one board column lists: the tasks of its status, plus Claimed ones in In
 // progress (after the running ones: queued work is waiting behind them). Each group
 // keeps its boardOrder.
 // `unblocks` (the "Unblocks others" filter) lists the highest count first instead,
-// inside the same groups: running before queued, proposals before the backlog.
+// and a `sort` other than queue order replaces both. Either stays inside the same
+// groups: running before queued, proposals before the backlog.
 export function boardColumnTasks(
   tasks: Task[],
   columnId: TaskStatus,
   unblocks?: ReadonlyMap<number, number>,
+  sort: TaskSort = QUEUE_ORDER,
 ): Task[] {
+  const compare =
+    sort.by !== "queue"
+      ? compareBySort(sort)
+      : unblocks && ((a: Task, b: Task) => (unblocks.get(b.id) ?? 0) - (unblocks.get(a.id) ?? 0));
   const ordered = (status: TaskStatus) => {
     const list = orderTasksForColumn(tasks, status);
-    if (!unblocks) return list;
+    if (!compare) return list;
     const proposed = (t: Task) => (status === "backlog" && t.proposalState === "proposed" ? 0 : 1);
-    return list.sort(
-      (a, b) => proposed(a) - proposed(b) || (unblocks.get(b.id) ?? 0) - (unblocks.get(a.id) ?? 0),
-    );
+    return list.sort((a, b) => proposed(a) - proposed(b) || compare(a, b));
   };
   if (columnId !== "in_progress") return ordered(columnId);
   return [...ordered("in_progress"), ...ordered("claimed")];
