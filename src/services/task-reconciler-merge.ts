@@ -25,7 +25,7 @@ import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-g
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
-import { resolveGitHubToken } from "./github-integration.js";
+import { resolveGitHubToken, type GitHubCredentialSource } from "./github-integration.js";
 import { getPullRequestByNumber, mergePullRequest, deleteRemoteBranch } from "./github-write.js";
 import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 import { isRedCheckConclusion, GitHubApiError } from "./github.js";
@@ -295,7 +295,10 @@ async function attemptMerge(
   // keeps getting bitten by (see REVIEW_FINDINGS_GRACE_MS's own history).
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) return;
-  const token = await resolveGitHubToken(app, repoRef);
+  let credentialSource: GitHubCredentialSource = "pat";
+  const token = await resolveGitHubToken(app, repoRef, "write", (source) => {
+    credentialSource = source;
+  });
   if (!token) return;
 
   try {
@@ -463,6 +466,9 @@ async function attemptMerge(
           token,
           prNumber: task.prNumber,
           headSha: pr.headSha,
+          mergeableState: pr.mergeableState,
+          mergeable: pr.mergeable,
+          credentialSource,
         });
         return;
       }

@@ -2359,6 +2359,15 @@ and `REVIEW_REQUIRED` rows keep their message: a missing approval or a
 requested change is not a CI stall, and saying so is more actionable than
 naming a check.
 
+A hold that ends on the generic message is also logged at `warn` (#4270):
+task id, PR number, head SHA, `mergeableState` and `mergeable`, the review
+decision (`APPROVED`, `no-requirement` or `read-failed`), whether the check
+run lookup answered, the red, pending and cancelled check names, and the
+credential source (`app` or `pat`, never the token). Each distinct
+combination is logged once; that memory is in process, so a restart logs a
+still-held PR again. For this log, check runs are read even when the review
+decision read failed.
+
 **Re-asserting a dismissed approval.** A task only ever reaches `attemptMerge`
 once it's `done` — a human clicked Approve, or auto-approve's own gate
 fired — so an `APPROVED` review going missing here can only mean something
