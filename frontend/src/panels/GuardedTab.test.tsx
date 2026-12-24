@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+// The file editor's own tab, in a real dockview: its close routes must ask
+// before unsaved edits are thrown away.
+import { mockCodeEditorFactory, mockFetch } from "../test/fileEditorPanelHarness.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { DockviewReact, type DockviewApi } from "dockview-react";
+import { components, tabComponents, defaultTabComponent } from "./registry.js";
+import { DiscardDraftDialog } from "../ui/DiscardDraftDialog.js";
+import { getDraft } from "../lib/fileDrafts.js";
+
+vi.mock("../components/CodeEditor.js", () => mockCodeEditorFactory());
+
+const PANEL = "file-editor-1";
+
+async function openEditor() {
+  vi.stubGlobal("fetch", mockFetch().fn);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  let api!: DockviewApi;
+  render(
+    <>
+      <DockviewReact
+        components={components}
+        tabComponents={tabComponents}
+        defaultTabComponent={defaultTabComponent}
+        onReady={(event) => {
+          api = event.api;
+          api.addPanel({
+            id: PANEL,
+            component: "file-editor",
+            title: "Files: demo",
+            params: { projectId: 1, path: ".env", mode: "editor" },
+          });
+        }}
+      />
+      <DiscardDraftDialog />
+    </>,
+  );
+  await screen.findByLabelText("editor:.env");
+  return api;
+}
+
+const closeButton = () => screen.getByRole("button", { name: "Close tab" });
+const tab = () => screen.getByRole("tab", { name: /Files: demo/ });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("a file editor's tab", () => {
+  const routes = {
+    "close button": async (user: ReturnType<typeof userEvent.setup>) => user.click(closeButton()),
+    "middle click": async () => {
+      const inner = screen.getByTestId("dockview-dv-default-tab");
+      fireEvent.pointerDown(inner, { button: 1 });
+      fireEvent.pointerUp(inner, { button: 1 });
+    },
+    "Delete key": async () => fireEvent.keyDown(tab(), { key: "Delete" }),
+  };
+
+  it.each(Object.entries(routes))("asks on %s, and Cancel keeps the draft", async (_, close) => {
+    const user = userEvent.setup();
+    const api = await openEditor();
+    await user.type(screen.getByLabelText("editor:.env"), "B=2");
+
+    await act(async () => {
+      await close(user);
+    });
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(api.getPanel(PANEL)).toBeDefined();
+    expect(getDraft(1, undefined, ".env")?.text).toBe("A=1\nB=2");
+
+    await act(async () => {
+      await close(user);
+    });
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(api.getPanel(PANEL)).toBeUndefined());
+    expect(getDraft(1, undefined, ".env")).toBeUndefined();
+  });
+
+  it.each(Object.entries(routes))("closes a clean pane at once on %s", async (_, close) => {
+    const user = userEvent.setup();
+    const api = await openEditor();
+    await act(async () => {
+      await close(user);
+    });
+    await waitFor(() => expect(api.getPanel(PANEL)).toBeUndefined());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});

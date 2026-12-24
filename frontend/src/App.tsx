@@ -50,7 +50,12 @@ import { useShallow } from "zustand/react/shallow";
 import type { Session } from "./api/index.js";
 import { getSchemeBackground } from "./terminalTheme.js";
 import { initialPaneTitle } from "./paneTitle.js";
-import { components, tabComponents, KanbanBoardOverlay } from "./panels/registry.js";
+import {
+  components,
+  tabComponents,
+  defaultTabComponent,
+  KanbanBoardOverlay,
+} from "./panels/registry.js";
 import {
   isTiledPanel,
   canLaunchTerminal,
@@ -1548,6 +1553,7 @@ export function App() {
                 className={theme === "light" ? "dockview-theme-light" : "dockview-theme-dark"}
                 components={components}
                 tabComponents={tabComponents}
+                defaultTabComponent={defaultTabComponent}
                 rightHeaderActionsComponent={PaneHeaderActions}
                 onReady={onReady}
                 // Keep floating panels' position inside the grid area (the

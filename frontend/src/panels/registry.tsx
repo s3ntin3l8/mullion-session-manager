@@ -19,6 +19,7 @@ import { TaskDetailPanelRedirect } from "../TaskDetailPanelRedirect.js";
 import { TaskDetailView } from "../right-sidebar/TaskDetailView.js";
 import { ErrorBoundary } from "../ErrorBoundary.js";
 import { PaneTab } from "../PaneTab.js";
+import { GuardedTab } from "./GuardedTab.js";
 import { Spinner } from "../ui/Spinner.js";
 import { useDashboardStore } from "../store/index.js";
 import type { Session } from "../api/index.js";
@@ -678,7 +679,13 @@ export const components = {
 // "browserPane" have no session to kill (browserPane's underlying Chromium
 // is owned by BrowserManager, not this panel — closing the pane doesn't
 // kill it, same "detach only" model as terminal), so they fall back to
-// dockview's own default tab (title + plain close), same as this repo's
-// other non-terminal panel types would.
+// defaultTabComponent (title + close), same as this repo's other
+// non-terminal panel types.
 // eslint-disable-next-line react-refresh/only-export-components
 export const tabComponents = { terminal: PaneTab };
+
+// Every panel without a tab component of its own, saved layouts included. It
+// looks like dockview's default tab but its close routes ask before unsaved
+// file edits are thrown away.
+// eslint-disable-next-line react-refresh/only-export-components
+export const defaultTabComponent = GuardedTab;

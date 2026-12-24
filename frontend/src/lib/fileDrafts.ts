@@ -140,6 +140,11 @@ function setPendingClose(next: ClosablePanel | null): void {
   for (const l of closeListeners) l();
 }
 
+/** Whether a panel has shown a draft that is still unsaved. */
+export function panelHoldsDraft(panelId: string): boolean {
+  return [...drafts.values()].some((d) => d.holders.has(panelId));
+}
+
 /** Every user route that closes a pane goes through here: it asks first when
  * closing would throw away unsaved edits. */
 export function requestClosePanel(panel: ClosablePanel): void {
