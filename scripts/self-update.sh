@@ -243,7 +243,9 @@ windows_restart_task() {
 # the bundle: re-signing or rewriting it would silently drop the Full Disk
 # Access the user granted. Only a bundle that cannot run stops the update here,
 # before anything is downloaded: the restart below would bring the job back on
-# a MULLION_NODE_BIN that cannot start, leaving the host without a server.
+# a MULLION_NODE_BIN that cannot start, leaving the host without a server. An
+# intact old-layout bundle (a copy of node) can run: it goes ahead, and the new
+# release's `migrate` moves it to the launcher once `current` points there.
 #
 # Gated on the node this updater was handed sitting inside an .app (an install
 # still in the old layout, whose server is a copy of node inside the bundle) or
@@ -258,8 +260,13 @@ if is_darwin && [ -x "$RUNNING_SCRIPTS_DIR/macos-app-wrapper.sh" ]; then
   if [ "$WRAPPER_IN_USE" = true ] && [ -n "$WRAPPER_CHECK" ]; then
     # shellcheck disable=SC2016  # the backticks are literal: they quote a command in the message
     case "$WRAPPER_CHECK" in
+      *'"oldLayout":true'*) ;;
       *'"exists":false'* | *'"signatureValid":false'*)
-        fail 'the Mullion Server wrapper is missing or its signature does not verify; run `scripts/macos-app-wrapper.sh build`, restart the job, and grant Full Disk Access again'
+        # sed, not node: the node handed to us may be the one that is missing.
+        WRAPPER_ROLE="$(sed -n 's/.*"role": *"\([a-z]*\)".*/\1/p' "$MULLION_HOME/install.json" 2>/dev/null | head -n 1 || true)"
+        [ -n "$WRAPPER_ROLE" ] ||
+          WRAPPER_ROLE="$(sed -n "s/^MULLION_ROLE=[\"']*\([a-z]*\).*/\1/p" "$MULLION_HOME/.env" 2>/dev/null | tail -n 1 || true)"
+        fail "the Mullion Server wrapper is missing or its signature does not verify; re-run the installer (deploy/install.sh --role ${WRAPPER_ROLE:-primary} $MULLION_HOME), then grant Full Disk Access again"
         ;;
     esac
   fi
@@ -433,16 +440,38 @@ MULLION_JSON_HOME="$MULLION_HOME" MULLION_JSON_VERSION="$VERSION" MULLION_JSON_S
 # the job, which would take the dtach masters — and every live session —
 # down with it.
 if is_darwin; then
-  # The launchd plist is NOT rewritten by an update (the `current` symlink is
-  # what moves), so there is nothing to reload — kickstart is enough.
+  # An update does not rewrite the launchd plist (the `current` symlink is what
+  # moves), so kickstart is enough — except for an old-layout app wrapper,
+  # which the NEW release's `migrate` moves to the launcher here (a no-op for
+  # every other install). A rewritten plist is only read by bootout then
+  # bootstrap. Neither touches this job, which has its own label.
+  JOB_PLIST="$HOME/Library/LaunchAgents/$UNIT_NAME.plist"
+  JOB_MIGRATED=false
+  if [ -f "$RELEASE_DIR/scripts/macos-app-wrapper.sh" ] && [ -f "$JOB_PLIST" ]; then
+    if MIGRATION="$(bash "$RELEASE_DIR/scripts/macos-app-wrapper.sh" migrate --json \
+      --home "$MULLION_HOME" --plist "$JOB_PLIST")"; then
+      case "$MIGRATION" in *'"migrated":true'*) JOB_MIGRATED=true ;; esac
+    else
+      echo "WARNING: could not move the Mullion Server wrapper to the launcher; the job keeps running the old one. Re-run deploy/install.sh to fix it." >&2
+    fi
+  fi
   #
   # The bootout of this job's OWN label happens at the very END of the
   # script, not here: booting this job out kills this very process, so
   # anything after it (the release prune, the final status write) would
   # never run — the UI would poll "restarting" forever and the next
   # "Update now" would be refused as in-progress.
-  launchctl kickstart -k "$(launchd_gui_domain)/$UNIT_NAME" ||
-    fail "launchctl kickstart -k $(launchd_gui_domain)/$UNIT_NAME failed"
+  if [ "$JOB_MIGRATED" = true ]; then
+    launchctl bootout "$(launchd_gui_domain)/$UNIT_NAME" 2>/dev/null || true
+    # bootstrap is refused while the label is still registered (#1924). Tried
+    # even if the wait ran out: giving up would leave the job unloaded.
+    launchd_wait_label_gone "$(launchd_gui_domain)/$UNIT_NAME" 100 || true
+    launchctl bootstrap "$(launchd_gui_domain)" "$JOB_PLIST" ||
+      fail "launchctl bootstrap $JOB_PLIST failed — the update is installed but the job is not loaded: run 'launchctl bootstrap $(launchd_gui_domain) $JOB_PLIST'"
+  else
+    launchctl kickstart -k "$(launchd_gui_domain)/$UNIT_NAME" ||
+      fail "launchctl kickstart -k $(launchd_gui_domain)/$UNIT_NAME failed"
+  fi
 elif is_windows; then
   windows_restart_task
 else

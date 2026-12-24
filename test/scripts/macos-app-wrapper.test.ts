@@ -365,6 +365,7 @@ describeOffWindows("scripts/macos-app-wrapper.sh", () => {
         nodeSource: cellarNode,
         currentNode: path.join(binDir, "node"),
         stale: false,
+        oldLayout: false,
       });
     });
 
@@ -389,9 +390,28 @@ describeOffWindows("scripts/macos-app-wrapper.sh", () => {
       expect(await check()).toMatchObject({ exists: true, signatureValid: true, stale: true });
     });
 
-    it("reports an old-layout bundle as missing (it has no launcher)", async () => {
+    it("reports an intact old-layout bundle as such, not just as missing", async () => {
       writeOldLayoutBundle();
-      expect(await check()).toMatchObject({ exists: false, stale: false });
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      expect(await check()).toMatchObject({
+        exists: false,
+        stale: false,
+        oldLayout: true,
+        state: "active",
+        plistPointsAtWrapper: false,
+      });
+    });
+
+    it("does not call a damaged old-layout bundle, a new or a missing one old-layout", async () => {
+      expect(await check()).toMatchObject({ exists: false, oldLayout: false });
+      writeOldLayoutBundle();
+      fs.appendFileSync(path.join(home, OLD_WRAPPER_EXE), "# tampered\n");
+      expect(await check()).toMatchObject({ exists: false, oldLayout: false });
+      fs.rmSync(installed(), { recursive: true });
+      await run(["build", "--home", home]);
+      expect(await check()).toMatchObject({ exists: true, oldLayout: false });
+      fs.appendFileSync(installed("Contents", "MacOS", "mullion-server"), "# tampered\n");
+      expect(await check()).toMatchObject({ signatureValid: false, oldLayout: false });
     });
 
     it("is not stale just because node changed", async () => {
@@ -411,6 +431,7 @@ describeOffWindows("scripts/macos-app-wrapper.sh", () => {
         nodeSource: cellarNode,
         currentNode: path.join(binDir, "node"),
         stale: false,
+        oldLayout: false,
       });
     });
 
@@ -443,12 +464,175 @@ describeOffWindows("scripts/macos-app-wrapper.sh", () => {
           "currentNode",
           "exists",
           "nodeSource",
+          "oldLayout",
           "plistPointsAtWrapper",
           "signatureValid",
           "stale",
           "state",
         ].sort(),
       );
+    });
+  });
+
+  describe("build over an old-layout bundle", () => {
+    beforeEach(() => {
+      writeOldLayoutBundle();
+    });
+
+    it("refuses while the job's plist still runs it, naming migrate", async () => {
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      await expect(run(["build", "--home", home])).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("macos-app-wrapper.sh migrate"),
+      });
+      expect(fs.existsSync(path.join(home, OLD_WRAPPER_EXE))).toBe(true);
+      expect(stagingDirs()).toEqual([]);
+    });
+
+    it("goes ahead with the installer's --rewrites-plist", async () => {
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      const { stdout } = await run(["build", "--json", "--rewrites-plist", "--home", home]);
+      expect(JSON.parse(stdout)).toMatchObject({ rebuilt: true });
+      expect(fs.existsSync(installed("Contents", "MacOS", "mullion-server"))).toBe(true);
+    });
+  });
+
+  describe("migrate", () => {
+    // migrate rewrites the plist with the node it names, so it has to be a
+    // real one (the one running this test).
+    const realNode = process.execPath;
+    const plistPath = () =>
+      path.join(fakeHome, "Library", "LaunchAgents", "com.mullion.primary.plist");
+    const readPlist = () => fs.readFileSync(plistPath(), "utf8");
+    const backups = () =>
+      fs.readdirSync(home).filter((name) => name.startsWith(".mullion-wrapper-migrate."));
+
+    function writeInstall(node: string, state = "active"): void {
+      fs.writeFileSync(
+        path.join(home, "install.json"),
+        JSON.stringify(
+          {
+            role: "primary",
+            node,
+            macosAppWrapper: { path: path.join(home, WRAPPER_DIR), state },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+    }
+
+    async function migrate(): Promise<Record<string, unknown>> {
+      const { stdout } = await run(["migrate", "--json", "--home", home]);
+      return JSON.parse(stdout) as Record<string, unknown>;
+    }
+
+    // Everything under the bundle, and the plist, as bytes.
+    function snapshot(): Record<string, string> {
+      const files: Record<string, string> = { plist: readPlist() };
+      for (const name of fs.readdirSync(installed(), { recursive: true }) as string[]) {
+        const file = installed(name);
+        if (fs.statSync(file).isFile()) files[name] = sha256File(file);
+      }
+      return files;
+    }
+
+    it.each([
+      ["with a MULLION_REAL_NODE to replace", "/somewhere/else/node"],
+      ["without a MULLION_REAL_NODE", undefined],
+    ])("moves an old-layout install to the launcher, %s", async (_label, previous) => {
+      writeOldLayoutBundle();
+      writeInstall(realNode);
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE), previous);
+      const before = readPlist();
+
+      const { stdout, stderr } = await run(["migrate", "--json", "--home", home]);
+      expect(JSON.parse(stdout)).toEqual({ migrated: true, plist: plistPath() });
+      expect(stderr.match(/must be granted again/g)).toHaveLength(1);
+      expect(fs.existsSync(path.join(home, OLD_WRAPPER_EXE))).toBe(false);
+      expect(await check()).toMatchObject({ exists: true, signatureValid: true, oldLayout: false });
+
+      // Only the two keys differ.
+      const after = readPlist();
+      writeJobPlist(path.join(home, WRAPPER_EXE), realNode);
+      expect(after).toBe(readPlist());
+      expect(after).not.toBe(before);
+      expect(backups()).toEqual([]);
+
+      fs.writeFileSync(plistPath(), after);
+      expect(await migrate()).toMatchObject({ migrated: false });
+    });
+
+    it("fixes a plist that still names the old executable after the bundle was replaced", async () => {
+      await run(["build", "--home", home]);
+      writeInstall(realNode);
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      expect(await migrate()).toMatchObject({ migrated: true });
+      expect(readPlist()).toContain(`<string>${path.join(home, WRAPPER_EXE)}</string>`);
+    });
+
+    it.each(["opt-out", "fallback"])("is a no-op for a wrapper in state %s", async (state) => {
+      writeOldLayoutBundle();
+      writeInstall(realNode, state);
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      const before = snapshot();
+      expect(await migrate()).toMatchObject({ migrated: false });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it("is a no-op for an install already on the launcher", async () => {
+      await run(["build", "--home", home]);
+      writeInstall(realNode);
+      writeJobPlist(path.join(home, WRAPPER_EXE), cellarNode);
+      const before = snapshot();
+      expect(await migrate()).toMatchObject({ migrated: false });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it.each([
+      ["the bundle's own copy of node", () => path.join(home, OLD_WRAPPER_EXE)],
+      ["the launcher", () => path.join(home, WRAPPER_EXE)],
+      ["a node inside another app", () => "/Applications/X.app/Contents/MacOS/node"],
+      ["a symlink to the bundle's copy", () => path.join(tmp, "link-node")],
+      ["a node that is gone", () => path.join(tmp, "gone", "node")],
+      ["nothing", () => ""],
+    ])("never writes %s into MULLION_REAL_NODE", async (_label, node) => {
+      writeOldLayoutBundle();
+      fs.symlinkSync(path.join(home, OLD_WRAPPER_EXE), path.join(tmp, "link-node"));
+      writeInstall(node());
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      const before = snapshot();
+      await expect(run(["migrate", "--home", home])).rejects.toMatchObject({ code: 1 });
+      expect(snapshot()).toEqual(before);
+    });
+
+    it("leaves bundle and plist as they were when the launcher does not start", async () => {
+      writeOldLayoutBundle();
+      writeInstall(realNode);
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      writeShippedLauncher(shipped, "exit 134");
+      const before = snapshot();
+      await expect(run(["migrate", "--home", home])).rejects.toMatchObject({ code: 1 });
+      expect(snapshot()).toEqual(before);
+      expect(backups()).toEqual([]);
+    });
+
+    it("restores the replaced bundle and the plist when the rewrite fails", async () => {
+      // Passes the smoke test, then fails to edit the plist.
+      const node = path.join(tmp, "Cellar", "no-eval-node");
+      fs.writeFileSync(node, '#!/bin/sh\n[ "$1" = "-e" ] && exit 1\necho v1.0.0\n', {
+        mode: 0o755,
+      });
+      writeOldLayoutBundle();
+      writeInstall(node);
+      writeJobPlist(path.join(home, OLD_WRAPPER_EXE));
+      const before = snapshot();
+      await expect(run(["migrate", "--home", home])).rejects.toMatchObject({
+        stderr: expect.stringContaining("could not rewrite"),
+      });
+      expect(snapshot()).toEqual(before);
+      expect(backups()).toEqual([]);
+      expect(fs.readdirSync(path.dirname(plistPath()))).toEqual(["com.mullion.primary.plist"]);
     });
   });
 });

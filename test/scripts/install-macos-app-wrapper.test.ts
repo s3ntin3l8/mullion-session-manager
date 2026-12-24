@@ -155,6 +155,14 @@ describeOnLinux("deploy/install.sh — the macOS app wrapper", () => {
     fs.mkdirSync(path.dirname(old), { recursive: true });
     fs.writeFileSync(old, "#!/bin/sh\necho copy of node\n", { mode: 0o755 });
     sealBundle(path.join(home, WRAPPER_DIR));
+    // The job still runs it: `build` alone refuses that, so the installer has
+    // to say it rewrites the plist itself.
+    const agents = path.join(fakeHome, "Library", "LaunchAgents");
+    fs.mkdirSync(agents, { recursive: true });
+    fs.writeFileSync(
+      path.join(agents, "com.mullion.primary.plist"),
+      `<key>MULLION_NODE_BIN</key>\n<string>${old}</string>\n`,
+    );
 
     const first = await install(home);
     expect(`${first.stdout}${first.stderr}`.match(/must be granted again/g)).toHaveLength(1);
