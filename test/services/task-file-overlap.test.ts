@@ -234,6 +234,22 @@ describe("auto-claim file-overlap hold", () => {
     expect(getTask(parked)).toMatchObject({ status: "claimed", failureReason: null });
   });
 
+  it("restores a park's marker when the hold clears without a claim", async () => {
+    const projectId = insertProject();
+    const id = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #1 is changing src/a.ts`,
+      rateLimitUntil: new Date(Date.now() - 1_000),
+      resumeQueued: true,
+    });
+    const candidate = { id, projectId, issueNumber: null, body: "`src/a.ts`" };
+
+    const gate = await createFileOverlapGate(app, [candidate]);
+
+    expect(gate.check(candidate)).toBe(false);
+    expect(getTask(id).failureReason).toBe(RATE_LIMIT_PARK_REASON);
+  });
+
   it("does not block a manual claim", async () => {
     const projectId = insertProject();
     insertTask(projectId, { status: "in_progress", body: "`src/a.ts`" });
