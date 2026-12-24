@@ -106,6 +106,15 @@ See `AGENTS.md`. **Red flag:** a new `process.env.SOMETHING` read outside
 See `AGENTS.md`. **Red flag:** a schema change with no corresponding new
 file under `drizzle/`.
 
+Migrations run with `foreign_keys` off (`src/db/migrate-safely.ts`), because
+a table rebuild's `DROP TABLE` would otherwise cascade-delete every child row:
+SQLite ignores the generated `PRAGMA foreign_keys=OFF` inside drizzle's
+transaction. So no `ON DELETE` action fires while migrating. **Red flag:** a
+migration that deletes parent rows (or drops a referenced table for good) and
+relies on a cascade or set-null; it must handle the child rows itself. Also
+**red flag:** migrating through drizzle's `migrate()` directly in `src/`
+instead of `ensureDb()`, which also copies the database first.
+
 ## The two worktree concepts — don't conflate them
 
 See `AGENTS.md` for the base rule. Reconciliation detail beyond its
