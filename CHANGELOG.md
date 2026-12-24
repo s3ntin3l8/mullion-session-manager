@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.3.88](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.87...v0.3.88) (2026-12-24)
+
+
+### Features
+
+* **tasks:** group the board filters into collapsible sections shared by the menu and facets panel ([4f81d34](https://github.com/s3ntin3l8/mullion-session-manager/commit/4f81d341394d616a1bc56caf7cd337a378b52b38))
+* **tasks:** let shared files such as docs overlap between running tasks ([05bdb55](https://github.com/s3ntin3l8/mullion-session-manager/commit/05bdb5539469cd8176a69c6c9459d203b9f57980))
+* **tasks:** pace auto-claim from host load and provider limits instead of a manual pause ([ff548cf](https://github.com/s3ntin3l8/mullion-session-manager/commit/ff548cfaee44415e2c718e7e07e873a7515c4184))
+* **tasks:** save board filter combinations as named views ([bc59b12](https://github.com/s3ntin3l8/mullion-session-manager/commit/bc59b12633d310606edad9dd23ca062638b58d01))
+* **tasks:** show on the card why auto-approve is holding an approved task ([81b7fd8](https://github.com/s3ntin3l8/mullion-session-manager/commit/81b7fd8192d2cd231166ea8819ff30ddbc70c167))
+* **windows:** stop a session through a per-session job object ([d808c36](https://github.com/s3ntin3l8/mullion-session-manager/commit/d808c36597e0fdf4ce88ec546879b0594f385743))
+
+
+### Bug Fixes
+
+* **files:** keep unsaved file edits across workspace switch, close and reload ([0b0534c](https://github.com/s3ntin3l8/mullion-session-manager/commit/0b0534c5d9222d4498341e64715f22ccef00e5ff))
+* **hosts:** replay a Claude Code turn end lost across an agent restart ([7b8572a](https://github.com/s3ntin3l8/mullion-session-manager/commit/7b8572a7e3bd3bf812d1840b055ba58a29290051))
+* **macos:** agent self-update refuses a Mac whose Mullion Server.app is still in the old layout ([f9bf09e](https://github.com/s3ntin3l8/mullion-session-manager/commit/f9bf09e5c6735eafe00aeb41044f721b02d6b83e))
+* **mobile:** back from a PR or issue returns to the Tasks screen it was opened from ([2c9a08b](https://github.com/s3ntin3l8/mullion-session-manager/commit/2c9a08b741cb0e7c5550415aa8a89a348cf79473))
+* **mobile:** the terminal copy sheet is blank for a fullscreen agent ([2779b15](https://github.com/s3ntin3l8/mullion-session-manager/commit/2779b15df315f425ea58605627a6e3c64eb5e8c6))
+* **settings:** a settings change does not reach dashboards that are already open ([b608017](https://github.com/s3ntin3l8/mullion-session-manager/commit/b6080175304e5891f6e86da28e0c04cabc37ffc0))
+* **settings:** decide request protection from the matched route ([#4467](https://github.com/s3ntin3l8/mullion-session-manager/issues/4467)) ([5493f58](https://github.com/s3ntin3l8/mullion-session-manager/commit/5493f58ca811ce1cd254d97c7d5668ed0bf60d92))
+* **tasks:** an opencode worker with an unclassified error is not continued after a lost connection ([0b781f0](https://github.com/s3ntin3l8/mullion-session-manager/commit/0b781f03510612edf62c97dbefdfb28fd7d470e6))
+* **tasks:** approving a task must not force-push a worktree that is only behind its pull request ([ac738ec](https://github.com/s3ntin3l8/mullion-session-manager/commit/ac738ecb821c7adea62351d8905aff650850e068))
+* **tasks:** check a rebased branch against the current base before it is pushed or handed off ([d2a3999](https://github.com/s3ntin3l8/mullion-session-manager/commit/d2a39996f5fd539d5eb7cad87144cfd0df358ed4))
+* **tasks:** continue a worker that lost its connection to the model instead of failing the task ([1bc9c61](https://github.com/s3ntin3l8/mullion-session-manager/commit/1bc9c61010e56484c4c7499ba16fa202d7ec32a7))
+* **tasks:** replay a local Claude Code turn end lost across a server restart ([e6a81c2](https://github.com/s3ntin3l8/mullion-session-manager/commit/e6a81c2bc364f8e44a1c5d7d2613884407fd6466)), refs [#4373](https://github.com/s3ntin3l8/mullion-session-manager/issues/4373)
+
 ## [0.3.87](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.86...v0.3.87) (2026-12-24)
 
 
