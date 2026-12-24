@@ -227,6 +227,16 @@
     "frontend/src/models/modelCatalogs.ts",
     "frontend/src/taskConfig.ts"
   ],
+  "settings-task-master-projects": [
+    "frontend/src/settings/sections/TaskMasterSection.tsx",
+    "frontend/src/settings/sections/TaskMasterProjects.tsx",
+    "frontend/src/settings/sections/RoundModelRows.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/taskConfig.ts"
+  ],
   "settings-mcp-servers": ["frontend/src/settings/sections/McpServersSection.tsx"],
   "settings-devices-ios-form": [
     "frontend/src/settings/sections/DevicesSection.tsx",

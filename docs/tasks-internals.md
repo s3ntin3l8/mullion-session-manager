@@ -17,6 +17,12 @@ candidate (`task-file-overlap.ts`).
 
 - **Named files** are backticked tokens in the issue body that contain a `/` and
   end in a file extension, fenced code skipped. A task naming none is never held.
+- **Ignored files** never cause a hold:
+  `settings.taskMaster.fileOverlapIgnore`, by default `**/*.md`,
+  `visual/scenes.json` and `visual/covers.json`. `*` matches within one path
+  segment, `**` any number of segments, everything else is literal. The reason
+  names, and counts, only the shared files that are left. An empty list counts
+  every file.
 - **A task in flight touches** the files its issue names plus those its branch
   changed (`git diff --name-only <base_sha>...HEAD`, cached per head). Once the
   default branch contains `base_sha`, the diff starts from the default branch
@@ -26,7 +32,8 @@ candidate (`task-file-overlap.ts`).
   host is unreachable, or its agent predates that route, only the named files
   count.
 - When that diff cannot be read, the task holds every candidate that names a
-  file (with its last diff still counted), and the failure is logged.
+  file that is not ignored (with its last diff still counted), and the failure is
+  logged.
 - The skipped task stays `ready` with `Held for file overlap: …` in
   `failureReason`, which the card shows. The next sweep after the holder is
   finished clears it.
