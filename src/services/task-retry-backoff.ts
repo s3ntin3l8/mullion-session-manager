@@ -38,6 +38,9 @@ export interface RetryBackoffEntry {
    * is 1 after the very first attempt.
    */
   attempts: number;
+  /** A fixed wait before the next attempt, in place of the curve. Dropped by
+   * the next `record` that does not set it again. */
+  delayMs?: number;
 }
 
 /**
@@ -82,6 +85,8 @@ export interface RetryBackoffRecordOptions<E extends object> {
    * it read. Defaults to the recorded count plus one.
    */
   attempts?: number;
+  /** A fixed wait before the next attempt, in place of the curve. */
+  delayMs?: number;
   /**
    * Per-site fields, merged over the ones already recorded. This is how the
    * merge site carries its `lastReassertedSha` without needing a fourth
@@ -161,7 +166,7 @@ export function createRetryBackoff<K, E extends object = RetryBackoffFields>(
     shouldAttempt(key, now) {
       const entry = entries.get(key);
       if (entry === undefined) return true;
-      return now - entry.lastAttemptedAt >= backoffMs(entry.attempts);
+      return now - entry.lastAttemptedAt >= (entry.delayMs ?? backoffMs(entry.attempts));
     },
 
     record(key, now, recordOptions) {
@@ -185,7 +190,9 @@ export function createRetryBackoff<K, E extends object = RetryBackoffFields>(
         ...(recordOptions?.extra ?? {}),
         lastAttemptedAt: now,
         attempts,
+        delayMs: recordOptions?.delayMs,
       } as RetryBackoffEntry & E;
+      if (entry.delayMs === undefined) delete entry.delayMs;
       entries.set(key, entry);
       return entry;
     },
