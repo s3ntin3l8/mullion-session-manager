@@ -305,7 +305,7 @@ waiting for a free concurrency slot. It never holds a session; see the
   (#4218). The task stays `claimed` until its GitHub blockers close. When some of
   them would not start by themselves (or cannot be queued), Claim first opens
   "#N is waiting for K other tasks": the prerequisites in run order, with the
-  `ready` ones ticked and the Backlog ones not. **Queue all** queues the ticked
+  `ready` ones ticked, along with any Backlog one they need. **Queue all** queues the ticked
   ones ahead of the task; **Only #N** claims just the task, which then waits.
   A task whose blockers cannot be read from GitHub is held too, not started (a
   project without a repository or token is the exception).

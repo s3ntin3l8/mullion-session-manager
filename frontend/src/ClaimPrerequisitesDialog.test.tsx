@@ -207,18 +207,21 @@ describe("the dialog", () => {
       "#4 issue 4Under way · demo",
       "#5 issue 5The task failed · demo",
     ]);
-    expect(boxes(box)).toEqual([true, false, true]);
+    // #2 is in Backlog, but the ticked #3 needs it.
+    expect(boxes(box)).toEqual([true, true, true]);
     expect(within(box).getByText("#7 will wait until it is closed.")).toBeInTheDocument();
-    await userEvent.click(within(box).getByRole("button", { name: "Queue all 3" }));
-    expect(claim).toHaveBeenCalledWith(4, { prerequisiteTaskIds: [10, 30] });
+    await userEvent.click(within(box).getByRole("button", { name: "Queue all 4" }));
+    expect(claim).toHaveBeenCalledWith(4, { prerequisiteTaskIds: [10, 20, 30] });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("ticks an entry's own prerequisites, and unticks what needs an unticked one", async () => {
     await renderTaskActions();
     const box = await dialog();
-    const [, second] = within(box).getAllByRole("checkbox");
+    const [, second, third] = within(box).getAllByRole("checkbox");
     await userEvent.click(second);
+    expect(boxes(box)).toEqual([true, false, false]);
+    await userEvent.click(third);
     expect(boxes(box)).toEqual([true, true, true]);
     await userEvent.click(within(box).getAllByRole("checkbox")[0]);
     expect(boxes(box)).toEqual([false, false, false]);
@@ -248,7 +251,7 @@ describe("the dialog", () => {
   it("shows the server's message when queueing fails", async () => {
     claim.mockRejectedValue(new ApiError("Could not queue #3", 409));
     await renderTaskActions();
-    await userEvent.click(within(await dialog()).getByRole("button", { name: "Queue all 3" }));
+    await userEvent.click(within(await dialog()).getByRole("button", { name: "Queue all 4" }));
     expect(await screen.findByText("Could not queue #3")).toBeInTheDocument();
     expect(useDashboardStore.getState().refreshTasks).toHaveBeenCalled();
   });
@@ -284,6 +287,11 @@ describe("the dialog", () => {
 });
 
 describe("ticking", () => {
+  it("starts without a tick for a Backlog entry that nothing ticked needs", () => {
+    const list = [prerequisite(1, { state: "backlog" }), prerequisite(2)];
+    expect([...initialTicks(list)]).toEqual(["o/r#2"]);
+  });
+
   it("follows the chain through an entry without a checkbox", () => {
     const list = [
       prerequisite(1, { state: "backlog" }),

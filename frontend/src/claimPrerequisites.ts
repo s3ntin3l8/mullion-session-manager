@@ -64,8 +64,18 @@ export function isTickable(p: TaskPrerequisite): boolean {
   return p.taskId !== null && (p.state === "queueable" || p.state === "backlog");
 }
 
+/**
+ * Every queueable entry, plus what it needs: a ticked entry with an unticked
+ * prerequisite would be queued behind a task nothing starts.
+ */
 export function initialTicks(list: readonly TaskPrerequisite[]): Set<string> {
-  return new Set(list.filter((p) => isTickable(p) && p.state === "queueable").map((p) => p.key));
+  let ticked = new Set<string>();
+  for (const p of list) {
+    if (p.state === "queueable" && isTickable(p) && !ticked.has(p.key)) {
+      ticked = toggleTick(list, ticked, p.key);
+    }
+  }
+  return ticked;
 }
 
 /** Every key reachable from `start` along `next`, `start` included. */
