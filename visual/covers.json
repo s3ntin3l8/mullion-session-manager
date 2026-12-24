@@ -42,6 +42,11 @@
     "frontend/src/unified-board/FilterPopover.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"
   ],
+  "tasks-saved-views": [
+    "frontend/src/unified-board/FilterPopover.tsx",
+    "frontend/src/unified-board/TaskViewsPanel.tsx",
+    "frontend/src/unified-board/useTaskViews.ts"
+  ],
   "tasks-slots": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/taskSlots.ts",

@@ -319,6 +319,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     delegateModel: null,
   },
   mcpServers: {},
+  taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,

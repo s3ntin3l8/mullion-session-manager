@@ -364,6 +364,25 @@ export async function seedDemo({
     method: "PATCH",
     body: JSON.stringify({
       projectRoots: [scratchRoot],
+      // The Tasks board's saved views (tasks-saved-views scene).
+      taskBoard: {
+        savedViews: [
+          {
+            id: "demo-startable",
+            name: "Can start now",
+            filters: { view: "startable" },
+            groupBy: "none",
+            hideDone: true,
+          },
+          {
+            id: "demo-waiting",
+            name: "Waiting for a slot",
+            filters: { waitKinds: ["slot"] },
+            groupBy: "project",
+            hideDone: false,
+          },
+        ],
+      },
       mcpServers: {
         docs: {
           enabled: true,

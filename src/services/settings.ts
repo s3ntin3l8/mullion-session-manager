@@ -49,6 +49,7 @@ import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeRoundModels, withWholeRoundModels } from "../shared/round-models.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
+import { parseSavedViews } from "../shared/saved-task-views.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -323,6 +324,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     gitIdentity: { name: "", email: "" },
   },
   mcpServers: {},
+  taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
     autoAdoptRebasedRemote: false,
@@ -547,6 +549,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     // Entries that fail validation are dropped (the PATCH route refuses them
     // up front, so this only cleans a hand-edited or older stored blob).
     mcpServers: parseMcpServers(settings.mcpServers).servers,
+    taskBoard: { savedViews: parseSavedViews(settings.taskBoard.savedViews).views },
     // Same explicit-membership-check shape as taskMaster.enabled/
     // skipPermissions below — deepMerge only proves these are *a* string/
     // number, not a value the frontend's layout-tier switch actually
