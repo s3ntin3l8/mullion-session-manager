@@ -9,6 +9,7 @@ import { listHosts } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import { getStoredSettings } from "./settings.js";
 import type { NotificationEvent } from "./pty-manager.js";
+import { isCreatedIssueReport, type CreatedIssueReport } from "./created-issue-reports.js";
 import { noteHostReachable, warnHostThrottled } from "./host-warn-throttle.js";
 
 // Issue #213 cross-host capture — the piece that makes session_events
@@ -119,6 +120,8 @@ export interface RemoteEventSubscriberHandle {
 export function startRemoteEventSubscriber(
   app: FastifyInstance,
   onEvent: (event: NotificationEvent, sourceHostId: string) => void,
+  // Issue #4323 — same ownership duty as onEvent: the caller verifies it.
+  onIssueCreated: (report: CreatedIssueReport, sourceHostId: string) => void = () => {},
 ): RemoteEventSubscriberHandle {
   const subscriptions = new Map<string, HostSubscription>();
   let stopped = false;
@@ -243,6 +246,10 @@ export function startRemoteEventSubscriber(
           { hostId: sub.hostId },
           "[remote-event-subscriber] dropped malformed events frame",
         );
+        return;
+      }
+      if (isCreatedIssueReport(parsed)) {
+        onIssueCreated(parsed, sub.hostId);
         return;
       }
       if (!isNotificationEvent(parsed)) return;

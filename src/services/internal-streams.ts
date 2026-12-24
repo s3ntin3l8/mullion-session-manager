@@ -12,6 +12,7 @@
 // whole subject.
 
 import type { FastifyInstance } from "fastify";
+import { onCreatedIssue } from "./created-issue-reports.js";
 import net from "node:net";
 import { expandHome } from "./project-config.js";
 import { WebSocket as NodeWebSocket } from "ws";
@@ -109,6 +110,10 @@ export function acceptEventsStream(
     attachLocalEventsSocket(app, socket, { onSeenAdvanced });
   } else {
     attachLocalEventsSocket(app, socket);
+    // Issue #4323 — the primary's history subscription, the one stream without
+    // cursors: it also carries the created-issue reports.
+    const unsubscribe = onCreatedIssue(app, (report) => socket.send(JSON.stringify(report)));
+    socket.on("close", unsubscribe);
   }
 }
 

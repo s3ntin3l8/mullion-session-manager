@@ -4,14 +4,19 @@
 // (linkFollowUp) and, with `taskMaster.autoApproveFollowUps` on, approves it.
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, lt } from "drizzle-orm";
-import { projects, taskIssueOrigins, tasks } from "../db/schema.js";
+import { projects, sessions, taskIssueOrigins, tasks } from "../db/schema.js";
 import { readSceneNames } from "../cli/scene-names.mjs";
+import { publishCreatedIssue, type CreatedIssueReport } from "./created-issue-reports.js";
+import { viaRemote } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
+import { parseHookMessage } from "./hook-protocol.js";
 import type { TaskIssue } from "./github.js";
 import { hasManualDirective } from "./issue-body-directives.js";
 import { lintIssue } from "./issue-lint.js";
 import { getStoredSettings } from "./settings.js";
 import { AUTO_APPROVED_NIT_SWEEP, approveProposal } from "./task-proposal-approve.js";
+import { proposalContentSha } from "./task-proposal.js";
+import { resolveSessionHostId } from "./session-host.js";
 import { AUTO_APPROVED_FOLLOW_UP } from "../shared/constants.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 
@@ -32,8 +37,11 @@ const issueKey = (url: string) => url.toLowerCase();
  * session can only ever name its own task. Each task's claim is kept: one task's
  * report must not be able to shut out another's. */
 export function recordCreatedIssue(app: FastifyInstance, sessionId: string, url: string): void {
-  // An agent-role process has no database (remote hosts are not supported).
-  if (!app.db) return;
+  // An agent-role process has no database: the primary records it.
+  if (!app.db) {
+    publishCreatedIssue(app, Number(sessionId), url);
+    return;
+  }
   const task = app.db
     .select({ id: tasks.id })
     .from(tasks)
@@ -53,21 +61,41 @@ export function recordCreatedIssue(app: FastifyInstance, sessionId: string, url:
     .run();
 }
 
-function lintErrors(app: FastifyInstance, projectId: number, issue: TaskIssue) {
-  const project = app.db
-    .select({ cwd: projects.cwd, hostId: projects.hostId })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .get();
+/** recordCreatedIssue for a report an agent host forwarded. A host may only
+ * speak for the sessions that run on it; the URL is checked again because it
+ * did not come through this process's own hook parser. */
+export function recordRemoteCreatedIssue(
+  app: FastifyInstance,
+  sourceHostId: string,
+  { sessionId, url }: CreatedIssueReport,
+): void {
+  // Called from a websocket message handler, where a throw would reach the process.
+  try {
+    if (!parseHookMessage(JSON.stringify({ kind: "issue_created", url })).ok) return;
+    const session = app.db
+      .select({ projectId: sessions.projectId, hostId: sessions.hostId })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (!session || resolveSessionHostId(app, session) !== sourceHostId) {
+      app.log.warn(
+        { sourceHostId, sessionId },
+        "[task-follow-up] dropped a created-issue report for a session this host does not own",
+      );
+      return;
+    }
+    recordCreatedIssue(app, String(sessionId), url);
+  } catch (err) {
+    app.log.error({ err, sourceHostId, sessionId }, "failed to record a created-issue report");
+  }
+}
+
+function lintErrors(app: FastifyInstance, issue: TaskIssue, sceneNames: string[] | undefined) {
   const taskLabel = app.config.MULLION_TASK_LABEL;
   return lintIssue(
     // Ingest only ever sees labeled issues.
     { title: issue.title, body: issue.body ?? "", labels: [taskLabel] },
-    {
-      taskLabel,
-      // Only a local checkout can be read here.
-      sceneNames: project?.hostId === LOCAL_HOST_ID ? readSceneNames(project.cwd) : undefined,
-    },
+    { taskLabel, sceneNames },
   ).filter((finding) => finding.severity === "error");
 }
 
@@ -140,11 +168,80 @@ export function linkFollowUp(app: FastifyInstance, projectId: number, issue: Tas
   }
   if (!enabled || !humanBacked(app, originTaskId)) return;
 
-  const errors = lintErrors(app, projectId, issue);
+  const project = app.db
+    .select({ cwd: projects.cwd, hostId: projects.hostId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .get();
+  if (!project) return;
+  if (project.hostId === LOCAL_HOST_ID) {
+    judge(app, row.id, issue, readSceneNames(project.cwd), newlyLinked);
+  } else {
+    void judgeRemote(app, project, row.id, issue, newlyLinked);
+  }
+}
+
+/** judge() for a project on an agent host, whose scene names only that host can
+ * read. When it cannot, the proposal stays waiting for Approve. */
+async function judgeRemote(
+  app: FastifyInstance,
+  project: { cwd: string; hostId: string },
+  taskId: number,
+  issue: TaskIssue,
+  mayApprove: boolean,
+): Promise<void> {
+  try {
+    const read = await viaRemote(
+      app,
+      project.hostId,
+      (client) => client.files.sceneNames(project.cwd),
+      "project-files",
+    );
+    if (!read.ok) {
+      app.log.warn(
+        { hostId: project.hostId, taskId, reason: read.reason, detail: read.detail },
+        "[task-follow-up] could not read the project's scene names; the proposal waits for Approve",
+      );
+      return;
+    }
+    // The setting or the issue may have changed while the host was answering.
+    if (!getStoredSettings(app.db).taskMaster.autoApproveFollowUps) return;
+    const now = app.db
+      .select({ title: tasks.title, body: tasks.body, proposalState: tasks.proposalState })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .get();
+    if (
+      now?.proposalState !== "proposed" ||
+      proposalContentSha(now.title, now.body) !== proposalContentSha(issue.title, issue.body)
+    ) {
+      return;
+    }
+    judge(app, taskId, issue, read.value, mayApprove);
+  } catch (err) {
+    app.log.error({ err, taskId }, "failed to judge a remote project's follow-up");
+  }
+}
+
+/** Stores the lint errors and, only when the link was just made, approves. */
+function judge(
+  app: FastifyInstance,
+  taskId: number,
+  issue: TaskIssue,
+  sceneNames: string[] | undefined,
+  mayApprove: boolean,
+): void {
+  const row = app.db
+    .select({ proposalLintFindings: tasks.proposalLintFindings })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .get();
+  if (!row) return;
+  const errors = lintErrors(app, issue, sceneNames);
   const stored = errors.length > 0 ? JSON.stringify(errors.map((e) => e.message)) : null;
   if (stored !== row.proposalLintFindings) {
-    app.db.update(tasks).set({ proposalLintFindings: stored }).where(eq(tasks.id, row.id)).run();
+    app.db.update(tasks).set({ proposalLintFindings: stored }).where(eq(tasks.id, taskId)).run();
   }
-  if (!newlyLinked || errors.length > 0 || hasManualDirective(issue.body)) return;
-  approveProposal(app, row.id, { via: AUTO_APPROVED_FOLLOW_UP });
+  if (!mayApprove || errors.length > 0 || hasManualDirective(issue.body)) return;
+  approveProposal(app, taskId, { via: AUTO_APPROVED_FOLLOW_UP });
 }

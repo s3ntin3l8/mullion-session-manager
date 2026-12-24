@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { FastifyReply } from "fastify";
 import type { Readable } from "node:stream";
 import { FsDirsError, listLocalDirectories } from "../services/fs-dirs.js";
+import { readSceneNames } from "../cli/scene-names.mjs";
 import { readFilesLocally, writeEntriesLocally } from "../services/host-files.js";
 import { discoverCommittedScaffold } from "../services/session-lifecycle.js";
 import { PathEscapeError } from "../services/safe-path.js";
@@ -75,6 +76,28 @@ export function registerProjectFilesRoutes(app: FastifyInstance): void {
         if (err instanceof PathEscapeError) return reply.badRequest(err.message);
         throw err;
       }
+    },
+  );
+
+  // Issue #4323 — the visual-expect lint rule's scene names, for the primary to
+  // judge a remote project's follow-up issue.
+  app.post<{ Body: { cwd: string } }>(
+    "/internal/scene-names",
+    {
+      ...INTERNAL_RATE_LIMIT,
+      schema: {
+        body: {
+          type: "object",
+          required: ["cwd"],
+          additionalProperties: false,
+          properties: { cwd: { type: "string", minLength: 1, maxLength: 4096 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const cwd = requireWithinRoots(app, reply, request.body.cwd, "cwd");
+      if (cwd === null) return;
+      return { sceneNames: readSceneNames(cwd) ?? null };
     },
   );
 

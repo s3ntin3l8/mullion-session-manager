@@ -521,8 +521,12 @@ deferred follow-up without a human (`task-follow-up.ts`):
   human-created or human-approved (not an auto-approved follow-up, nor a nit-sweep
   issue approved by `nitSweep.autoApprove`), `lintIssue` reports no errors and the body has no `Manual: true`. Errors are
   shown on the card. It is judged only then, so an edit re-proposes it for a human.
-- Only sessions on the primary host report an origin: a remote host has no database
-  to record it in, so its follow-ups wait for Approve as before.
+- **Remote hosts.** An agent host has no database, so it forwards the report on
+  the events stream the primary subscribes to (`created-issue-reports.ts`). The
+  primary records it only for a session that runs on the reporting host. It is
+  sent live: a report made while that stream is down is lost, and the follow-up
+  waits for Approve. A remote project's scene names (for the visual-expect rule)
+  are read through its host; if that fails, the proposal waits for Approve.
 
 ## The no-commits gate and turn-finished check
 

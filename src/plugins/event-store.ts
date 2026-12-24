@@ -7,6 +7,7 @@ import {
   startEventRetentionSweep,
   type EventWriter,
 } from "../services/event-store.js";
+import { recordRemoteCreatedIssue } from "../services/task-follow-up.js";
 import { refreshUsageForEvent } from "../services/task-usage.js";
 import { startRemoteEventSubscriber } from "../services/remote-event-subscriber.js";
 
@@ -68,13 +69,17 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // onReady runNow() further down), that safety depended on call-order
   // reasoning a reader would have to re-derive. Declaring in dependency
   // order removes the TDZ entirely (Hermes review, PR #564).
-  const remoteSubscriber = startRemoteEventSubscriber(app, (event, sourceHostId) => {
-    writer?.pushEvent(event, sourceHostId);
-    // #4176 — no ownership check needed: the read goes to the session row's own
-    // host, whichever host sent the event.
-    refreshUsageForEvent(app, event);
-    publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
-  });
+  const remoteSubscriber = startRemoteEventSubscriber(
+    app,
+    (event, sourceHostId) => {
+      writer?.pushEvent(event, sourceHostId);
+      // #4176 — no ownership check needed: the read goes to the session row's own
+      // host, whichever host sent the event.
+      refreshUsageForEvent(app, event);
+      publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
+    },
+    (report, sourceHostId) => recordRemoteCreatedIssue(app, sourceHostId, report),
+  );
   reconcileRemote = () => remoteSubscriber.reconcile();
   const retention = startEventRetentionSweep(app, {
     // Hazard 5 fallback: reconcile the remote-subscription set on the same

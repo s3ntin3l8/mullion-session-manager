@@ -87,6 +87,16 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return result.files;
     },
 
+    /** The visual check's scene names of the checkout at `cwd` on this agent
+     * (issue #4323); undefined where there is none. */
+    async sceneNames(cwd: string): Promise<string[] | undefined> {
+      const result = await request<{ sceneNames: string[] | null }>(
+        "/internal/scene-names",
+        postJson({ cwd }),
+      );
+      return result.sceneNames ?? undefined;
+    },
+
     /** Writes `entries` (files and/or symlinks) onto this agent's own
      * filesystem, optionally staging every change afterward via `git add -A`
      * (#895) — mirrors /internal/write-files' `{cwd, entries, stage?}` ->
