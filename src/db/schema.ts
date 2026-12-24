@@ -94,6 +94,10 @@ export const hosts = sqliteTable("hosts", {
   // the only valid non-null values are >= 1. Producer: PATCH /api/hosts/:id.
   // Consumer: the dispatch reservation (task-worker-slots.ts) and placement.
   maxConcurrentTasks: integer("max_concurrent_tasks"),
+  // Issue #4205 — the share of this host's cores and memory that all its
+  // background sessions get together, 10-100. Null = the default (70).
+  backgroundCpuPercent: integer("background_cpu_percent"),
+  backgroundMemoryPercent: integer("background_memory_percent"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}

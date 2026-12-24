@@ -482,6 +482,7 @@ export function ListRow({
   title,
   subtitle,
   trailing,
+  footer,
   unavailable = false,
   stacked = false,
   testId,
@@ -493,6 +494,9 @@ export function ListRow({
   title: ReactNode;
   subtitle?: ReactNode;
   trailing?: ReactNode;
+  // Controls on their own full-width line under the row, for what does not fit
+  // beside the title (#4205). Takes no space while it renders nothing.
+  footer?: ReactNode;
   unavailable?: boolean;
   // Puts the subtitle on its own full-width line under the title (long
   // values like a system-image package path wrap instead of ellipsizing).
@@ -515,6 +519,7 @@ export function ListRow({
       <span className="settings-list-row-title">{title}</span>
       {subtitle && <span className="settings-list-row-subtitle">{subtitle}</span>}
       {trailing && <span className="settings-list-row-trailing">{trailing}</span>}
+      {footer && <div className="settings-list-row-footer">{footer}</div>}
     </div>
   );
 }

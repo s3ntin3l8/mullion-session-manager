@@ -52,6 +52,8 @@ export const hostsApi = {
       role: HostEditableRole;
       // Issue #4016 — per-host Task Master worker cap; null = no limit.
       maxConcurrentTasks: number | null;
+      backgroundCpuPercent: number | null;
+      backgroundMemoryPercent: number | null;
     }>,
   ) =>
     request<Host>(`/api/hosts/${encodeURIComponent(id)}`, {

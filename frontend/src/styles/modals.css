@@ -840,6 +840,19 @@
   border: 1px solid var(--border-soft);
   border-radius: 10px;
 }
+.settings-list-row:has(> .settings-list-row-footer:not(:empty)) {
+  flex-wrap: wrap;
+}
+.settings-list-row-footer {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 14px;
+}
+.settings-list-row-footer:empty {
+  display: none;
+}
 .settings-list-row.unavailable {
   opacity: 0.55;
 }

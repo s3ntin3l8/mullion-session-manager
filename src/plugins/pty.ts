@@ -1,3 +1,4 @@
+import { syncBackgroundPool } from "../services/background-pool.js";
 import { setProtocolTraceEnabled } from "../services/terminal-protocol-trace.js";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
@@ -13,12 +14,7 @@ import { readAgentBundleDisabled } from "../services/agent-bundle-state.js";
 import { isAuthEnabled } from "../services/auth.js";
 import { controlRelaySocketPath } from "../services/control-relay.js";
 import { startKeepAwake } from "../services/keep-awake.js";
-import {
-  computeBackgroundPool,
-  getAvailableHostCores,
-  setHostCpuQuota,
-  setHostMemoryHigh,
-} from "../services/host-resources.js";
+import { setHostCpuQuota, setHostMemoryHigh } from "../services/host-resources.js";
 import { PtyManager } from "../services/pty-manager.js";
 import {
   resolveSshAuthSock,
@@ -844,21 +840,10 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   app.decorate("pty", manager);
 
   // One shared CPU and memory limit for this host's background sessions, on the
-  // primary and an agent alike. Not awaited: boot must not wait on systemd, and
+  // primary (with its stored share) and an agent (the default, until the
+  // primary connects) alike. Not awaited: boot must not wait on systemd, and
   // the backend holds a background launch until the outcome is known.
-  manager
-    .applyBackgroundPool(
-      computeBackgroundPool({
-        totalCores: getAvailableHostCores(),
-        totalMemoryBytes: os.totalmem(),
-      }),
-    )
-    .catch((err: unknown) => {
-      app.log.warn(
-        { err },
-        "could not limit background sessions together; they launch without a shared limit",
-      );
-    });
+  void syncBackgroundPool(app, LOCAL_HOST_ID);
 
   // Issue #1719 (roadmap 8.5) — keep an idle macOS host awake while it has
   // live sessions. Starts on BOTH roles: an agent host runs sessions exactly
