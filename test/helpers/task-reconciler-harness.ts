@@ -40,6 +40,7 @@ export const reconcilerMocks = {
   mockResolveRepoRef: vi.fn(),
   mockResolveGitHubToken: vi.fn(),
   mockResolveReviewerToken: vi.fn(),
+  mockResolveChecksReadToken: vi.fn(),
   mockResolveMullionReviewLogins: vi.fn(),
   mockGetPullRequestByNumber: vi.fn(),
   mockMergePullRequest: vi.fn(),
@@ -139,6 +140,7 @@ const passThroughImpls: {
   pushHostBranch?: (...args: unknown[]) => unknown;
   rebaseRemoteHostBranch?: (...args: unknown[]) => unknown;
   resolveGitHubToken?: (...args: unknown[]) => unknown;
+  resolveChecksReadToken?: (...args: unknown[]) => unknown;
   getPullRequestByNumber?: (...args: unknown[]) => unknown;
   fetchRunsForHead?: (...args: unknown[]) => unknown;
   detectReleasePleaseConfig?: (...args: unknown[]) => unknown;
@@ -166,6 +168,11 @@ export function restorePassThroughMocks(): void {
   }
   if (passThroughImpls.resolveGitHubToken) {
     reconcilerMocks.mockResolveGitHubToken.mockImplementation(passThroughImpls.resolveGitHubToken);
+  }
+  if (passThroughImpls.resolveChecksReadToken) {
+    reconcilerMocks.mockResolveChecksReadToken.mockImplementation(
+      passThroughImpls.resolveChecksReadToken,
+    );
   }
   if (passThroughImpls.getPullRequestByNumber) {
     reconcilerMocks.mockGetPullRequestByNumber.mockImplementation(
@@ -251,8 +258,15 @@ export async function mockGithubIntegrationFactory(importOriginal: ImportOrigina
     ...args: unknown[]
   ) => unknown;
   reconcilerMocks.mockResolveGitHubToken.mockImplementation(passThroughImpls.resolveGitHubToken);
+  passThroughImpls.resolveChecksReadToken = actual.resolveChecksReadToken as (
+    ...args: unknown[]
+  ) => unknown;
+  reconcilerMocks.mockResolveChecksReadToken.mockImplementation(
+    passThroughImpls.resolveChecksReadToken,
+  );
   return {
     ...actual,
+    resolveChecksReadToken: reconcilerMocks.mockResolveChecksReadToken,
     resolveGitHubToken: reconcilerMocks.mockResolveGitHubToken,
     resolveReviewerToken: reconcilerMocks.mockResolveReviewerToken,
     resolveMullionReviewLogins: reconcilerMocks.mockResolveMullionReviewLogins,
