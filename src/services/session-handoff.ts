@@ -6,6 +6,7 @@
 import type { FastifyInstance } from "fastify";
 import { resolveBackend } from "./session-backend.js";
 import { MAX_LIMIT as MAX_TRANSCRIPT_LIMIT, type TranscriptEntry } from "./session-transcript.js";
+import { slowHostDetail } from "./remote-host-errors.js";
 
 export type HandoffMode = "side" | "continue";
 
@@ -105,7 +106,11 @@ export async function readHandoffTranscript(
       });
     } catch (err) {
       app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
-      return { ok: false, status: 503, error: "the session's host is unreachable" };
+      return {
+        ok: false,
+        status: 503,
+        error: slowHostDetail(err) ?? "the session's host is unreachable",
+      };
     }
     if (!result.ok) {
       return { ok: false, status: result.status, error: result.error };

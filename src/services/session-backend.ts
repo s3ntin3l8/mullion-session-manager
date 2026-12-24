@@ -1303,7 +1303,10 @@ export class RemoteBackend implements SessionBackend {
     if (mutating && isOutcomeUnknown(err)) {
       return {
         status: 502,
-        error: `the connection to the session's host was lost after the request was sent, so the ${op} request MAY HAVE BEEN DELIVERED (outcome unknown); check the session's output before sending it again`,
+        error:
+          slowHostDetail(err) === undefined
+            ? `the connection to the session's host was lost after the request was sent, so the ${op} request MAY HAVE BEEN DELIVERED (outcome unknown); check the session's output before sending it again`
+            : unknownOutcomeText(`the ${op} request`, slowHostDetail(err)),
       };
     }
     if (err instanceof HostRequestError) {
@@ -1325,7 +1328,7 @@ export class RemoteBackend implements SessionBackend {
         error: `the session's host rejected the request (HTTP ${err.statusCode})`,
       };
     }
-    return { status: 502, error: "the session's host is unreachable" };
+    return { status: 502, error: slowHostDetail(err) ?? "the session's host is unreachable" };
   }
 
   createWorktree(

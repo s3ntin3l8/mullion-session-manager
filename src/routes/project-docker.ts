@@ -41,6 +41,7 @@ import {
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { resolveSessionHostId } from "../services/session-host.js";
 import type { SessionLiveness } from "../services/session-process.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 // #3051 — moved to services/ so services/dock-control.ts can use them too;
 // re-exported for the callers and tests that import them from here.
@@ -83,7 +84,7 @@ export async function projectDockerRoute(app: FastifyInstance): Promise<void> {
         { hostId: project.hostId, err },
         "host unreachable, docker discovery unavailable",
       );
-      throw app.httpErrors.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+      throw app.httpErrors.serviceUnavailable(hostUnreachableText(project.hostId, err));
     }
     return services.find((s) => `docker:${s.composeProject}:${s.service}` === controlId) ?? null;
   }

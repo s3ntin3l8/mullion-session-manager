@@ -176,6 +176,32 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     await app.close();
   });
 
+  it("moves on from a terminate that is slow to answer, and spawns nothing yet", async () => {
+    const { app, task, worker } = await setup("p-first-rebase-slow");
+    const terminate = vi.spyOn(app.pty, "terminate").mockReturnValue(new Promise(() => {}));
+    const create = vi.spyOn(lifecycle, "createSessionRecord");
+    create.mockClear();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let done = false;
+      const tick = reconcileTasks(app).then(() => (done = true));
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await tick;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(terminate).toHaveBeenCalledWith(String(worker.id));
+    expect(create).not.toHaveBeenCalled();
+    const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    expect(row.sessionId).toBe(worker.id);
+    expect(row.mergeError).toContain("still stopping");
+    await app.close();
+  });
+
   it("keeps the task on the worker and spawns nothing when it cannot be terminated", async () => {
     const { app, task, worker } = await setup("p-first-rebase-fail");
     vi.spyOn(app.pty, "terminate").mockRejectedValue(new Error("pty kill failed"));

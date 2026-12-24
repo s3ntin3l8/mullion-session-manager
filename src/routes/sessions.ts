@@ -599,7 +599,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         });
       } catch (err) {
         app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
-        return reply.code(503).send({ error: "the session's host is unreachable" });
+        return reply
+          .code(503)
+          .send({ error: slowHostDetail(err) ?? "the session's host is unreachable" });
       }
       if (!result.ok) return reply.code(result.status).send({ error: result.error });
       return result;
@@ -645,7 +647,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         );
       } catch (err) {
         app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
-        return reply.code(503).send({ error: "the session's host is unreachable" });
+        return reply
+          .code(503)
+          .send({ error: slowHostDetail(err) ?? "the session's host is unreachable" });
       }
       if (!result.ok) return reply.code(result.status).send({ error: result.error });
       return result;
