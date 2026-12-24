@@ -37,6 +37,7 @@ import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
+import { isTaskBusy, runTaskWork } from "./task-slow-work.js";
 
 // Merge-on-approve sweep — approving a task on a project with
 // projects.mergeOnApprove sets tasks.mergeRequestedAt (routes/tasks.ts's
@@ -577,7 +578,7 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
   for (const { task, project } of rows) {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
     // Same hold as processAutoApprovals: not while the approving review is unposted.
-    if (holdsForReviewPost(task)) continue;
+    if (isTaskBusy(task.id) || holdsForReviewPost(task)) continue;
     if (!mergeRetryBackoff.shouldAttempt(task.id, now)) continue;
     // #759 — see the draft-PR sweep's own comment.
     if (await isProjectGitHubPaused(app, project)) continue;
@@ -594,7 +595,7 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
     // them, so this write carries the memoized SHA over untouched.
     mergeRetryBackoff.record(task.id, now);
 
-    await attemptMerge(app, task, project);
+    await runTaskWork(app, task.id, () => attemptMerge(app, task, project));
   }
 }
 

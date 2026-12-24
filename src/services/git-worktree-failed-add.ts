@@ -1,7 +1,8 @@
 // Issue #4272 — what a failed or half-finished `git worktree add -b` leaves
 // behind, and what of it may be removed; and the one way an add is run. Used by
 // git-worktree.ts and git-worktree-transfer.ts.
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { longPathArgs } from "./git-env.js";
 import { listWorktrees } from "./git-refs.js";
@@ -104,7 +105,7 @@ export async function removeFailedAdd(
         // recognizes as a guard on both calls.
         const target = path.resolve(worktreePath);
         if (target.startsWith(path.resolve(baseDir) + path.sep) && existsSync(target)) {
-          rmSync(target, { recursive: true, force: true });
+          await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         }
         // Fails harmlessly when this add never registered the path.
         await git(cwd, [...longPathArgs(), "worktree", "unlock", worktreePath]);

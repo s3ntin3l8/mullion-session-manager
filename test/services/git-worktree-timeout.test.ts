@@ -197,6 +197,19 @@ describe("a slow or impossible worktree add", () => {
     expect(fs.existsSync(target)).toBe(false);
   });
 
+  it("removes a half-written checkout without blocking when git cannot", async () => {
+    stallAdd();
+    const result = create();
+    const { args } = await spawnedAdd();
+    const target = args.find((arg) => arg.includes(".mullion-worktrees"))!;
+    // Not registered with git, so `git worktree remove` fails.
+    fs.mkdirSync(target, { recursive: true });
+    await vi.advanceTimersByTimeAsync(WORKTREE_ADD_TIMEOUT_MS);
+    await expect(result).resolves.toMatchObject({ created: false, reason: "timeout" });
+    expect(fs.existsSync(target)).toBe(false);
+    expect(fake.rmSync).not.toContain(target);
+  });
+
   describe("clearing an orphan that is not a repository", () => {
     const branch = "mullion/task-1-x";
     const orphan = (dir: string) => {

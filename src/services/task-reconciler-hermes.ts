@@ -33,6 +33,7 @@ import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { ingestReviewOutcome } from "./task-reconciler-review-ingest.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS } from "./task-reconciler-review-spawn.js";
+import { isTaskBusy } from "./task-slow-work.js";
 
 // ---------------------------------------------------------------------------
 // Hermes as the review agent (#2369). A review there is an HTTP run stored on
@@ -176,7 +177,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
 
   await Promise.all(
     rows.map(async ({ task, project }) => {
-      if (!task.worktreePath || task.prNumber === null) return;
+      if (!task.worktreePath || task.prNumber === null || isTaskBusy(task.id)) return;
       // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a
       // Hermes run started in that gap would be stopped by the retry.
       if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) return;
@@ -442,7 +443,7 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
     rows.map(async (row) => {
       const { task } = row;
       const runId = task.reviewRunId;
-      if (runId === null || isUnsentRunId(runId)) return;
+      if (runId === null || isUnsentRunId(runId) || isTaskBusy(task.id)) return;
       // A run the provider's rate limit already ended: waiting for the reset.
       if (task.reviewProviderLimitedRunId === runId) return;
       const dispatchedMs = task.reviewRunDispatchedAt?.getTime() ?? now;

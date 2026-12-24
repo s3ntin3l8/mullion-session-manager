@@ -13,6 +13,7 @@ import { openDraftPRForTask } from "./task-promote.js";
 import { reconcileHeldWorkflowChanges } from "./task-workflow-gate.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { autoApproveRetryBackoff } from "./task-reconciler-shared.js";
+import { isTaskBusy } from "./task-slow-work.js";
 
 /**
  * Opens (or, on a second "-> reviewing", pushes new commits to) a draft PR
@@ -213,7 +214,7 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
-        if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) continue;
+        if (isTaskBusy(task.id) || !draftPrRetryBackoff.shouldAttempt(task.id, now)) continue;
         // #759 — per task, so a limit that lands mid-pass counts, and before
         // the attempt is recorded: a paused repository costs no backoff or slot.
         if (await isProjectGitHubPaused(app, project)) continue;

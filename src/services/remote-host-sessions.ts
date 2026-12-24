@@ -96,7 +96,7 @@ const WAIT_OUTPUT_REQUEST_SLACK_MS = 10_000;
 // a mullion-reviewer pass on PR #1134 found the original literal 420_000
 // would have kept this margin fixed even if the turn budget it's meant to
 // cover changed. Sized as the turn budget + the worktree lifecycle (the create's
-// worst case and three teardown commands) + 60s network/HTTP round-trip margin,
+// worst case and most of a slow teardown) + 60s network/HTTP round-trip margin,
 // the same "agent-side budget plus headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
 const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS =
   WORKTREE_CREATE_WORST_CASE_MS + 3 * WORKTREE_GIT_TIMEOUT_MS;

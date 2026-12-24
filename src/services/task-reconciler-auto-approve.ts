@@ -78,6 +78,7 @@ import {
   recordAutoApprovePureWait,
   resetAutoApproveBackoff,
 } from "./task-reconciler-shared.js";
+import { isTaskBusy, runTaskWork } from "./task-slow-work.js";
 
 // Auto-approve sweep — a per-project projects.autoApprove setting has a
 // "reviewing" task approve itself, no human click, once ALL of these hold:
@@ -1183,7 +1184,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     // An approving verdict whose review has not landed on GitHub yet: GitHub
     // may still hold an older CHANGES_REQUESTED, so approving now would run
     // into it (retryPendingReviewPosts clears the marker once it lands).
-    if (holdsForReviewPost(task)) continue;
+    if (isTaskBusy(task.id) || holdsForReviewPost(task)) continue;
 
     // While a rebase is in flight (rebaseStartedAt !== null), the backoff
     // accumulated during the dirty period would otherwise block
@@ -1212,9 +1213,11 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     autoApproveRetryBackoff.record(task.id, now);
 
     // Recorded before the visit so one that throws still counts.
-    if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
-      recordAutoApprovePureWait(task.id, now);
-    }
+    await runTaskWork(app, task.id, async () => {
+      if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+        recordAutoApprovePureWait(task.id, now);
+      }
+    });
   }
 }
 
