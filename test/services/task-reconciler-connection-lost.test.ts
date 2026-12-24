@@ -200,7 +200,26 @@ describe("reconcileTasks — lost connection to the model (#4360)", () => {
     expect((await tick(app, taskId)).failureReason).toContain("no commits");
   });
 
-  it.each(["authentication_failed", "billing_error"])("fails %s without typing", async (detail) => {
+  it("continues a free-text failure the session flags transient", async () => {
+    const { app, taskId } = await setup();
+    session = { ...failed("socket hang up"), errorTransient: true };
+    await tick(app, taskId);
+    advance(30 * SECOND);
+    const row = await tick(app, taskId);
+    expect(row.status).toBe("in_progress");
+    expect(row.connectionLostDetail).toBe("socket hang up");
+    expect(mockPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "authentication_failed",
+    "billing_error",
+    "provider.auth",
+    "provider.no-route",
+    "provider.invalid-request",
+    // Free text with no `errorTransient` flag.
+    "socket hang up",
+  ])("fails %s without typing", async (detail) => {
     const { app, taskId } = await setup();
     session = { ...failed(detail), lastTurnEndedAt: Date.now() };
     const row = await tick(app, taskId);
