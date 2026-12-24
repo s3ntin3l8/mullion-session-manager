@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.89](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.88...v0.3.89) (2026-12-24)
+
+
+### Bug Fixes
+
+* **previews:** handle socket errors on preview WebSockets ([#4465](https://github.com/s3ntin3l8/mullion-session-manager/issues/4465)) ([c06be95](https://github.com/s3ntin3l8/mullion-session-manager/commit/c06be95e79c2c1f8058a873649ae34813255f808))
+
 ## [0.3.88](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.87...v0.3.88) (2026-12-24)
 
 
