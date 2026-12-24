@@ -23,7 +23,8 @@ export type NeedsHumanReason =
   | "rate-limited"
   | "worker-not-started"
   | "dirty-worktree"
-  | "head-diverged";
+  | "head-diverged"
+  | "review-return-failed";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
  * `ci-cancelled`) cancelled and not re-run, or a code-scanning check with alerts
@@ -182,6 +183,8 @@ export function needsHumanText(
     // was stopped rather than held for days; the card adds the reset time.
     case "rate-limited":
       return "provider quota exhausted";
+    case "review-return-failed":
+      return "could not restart the worker";
     case "head-diverged":
       return "the worktree and pull request heads have diverged";
     case "dirty-worktree":
@@ -234,6 +237,27 @@ export function reviewPhaseText(
     return "No review agent is configured for this task — nothing will start a review, so a human reviews it";
   }
   return null;
+}
+
+/** #4327 — the card and task-detail line for a changes-requested review whose
+ * findings have not reached the worker; null when the task has none. */
+export function reviewReturnText(
+  task: {
+    status: string;
+    needsHumanReason: NeedsHumanReason | null;
+    pendingReviewReturn?: { hostId: string; hostUnreachable: boolean } | null;
+  },
+  hostName: (hostId: string) => string,
+): string | null {
+  if (task.status !== "reviewing") return null;
+  if (task.needsHumanReason === "review-return-failed") {
+    return `Changes requested, ${needsHumanText(task.needsHumanReason)}, needs a human`;
+  }
+  const pending = task.pendingReviewReturn;
+  if (!pending) return null;
+  return pending.hostUnreachable
+    ? `Changes requested, waiting for ${hostName(pending.hostId)} to send them to the worker`
+    : "Changes requested, retrying the worker";
 }
 
 // The foreign review threads blocking a `blocked-threads` merge, as recorded

@@ -6,6 +6,7 @@ import {
 } from "./task-placement-resolve.js";
 import { MAX_WORKER_NUDGES, nudgesThisSpell } from "./task-nudge.js";
 import { withPrTitleFallback } from "./task-pr-title-fallback.js";
+import { withPendingReviewReturn, type PendingReturnRow } from "./task-review-return-record.js";
 
 // Derived fields layered onto a task row by routes/tasks.ts.
 
@@ -72,7 +73,10 @@ export function withTaskDerived<
     nudgeCount: number;
     lastNudgedAt: Date | null;
     workerSessionIdsRaw: string | null;
-  },
+  } & PendingReturnRow,
 >(app: FastifyInstance, row: T) {
-  return withWorkerSessionIds(withNudge(withIssueDirectives(app, withPrTitleFallback(row))));
+  return withPendingReviewReturn(
+    app,
+    withWorkerSessionIds(withNudge(withIssueDirectives(app, withPrTitleFallback(row)))),
+  );
 }

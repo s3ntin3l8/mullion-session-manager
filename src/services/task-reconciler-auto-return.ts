@@ -13,6 +13,7 @@ import { recordTaskTransition } from "./task-state.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+import { pendingReturnPatch, sameReviewConditions } from "./task-review-return-record.js";
 
 // #772's roadmap follow-up — a task's auto-return budget was previously
 // hardcoded to exactly one round, gated on a changes-requested review
@@ -120,9 +121,9 @@ export async function resolveRoundStartHeadSha(
  * function again as long as the underlying condition persists, with no
  * separate retry/backoff mechanism needed. "review" is edge-triggered on a
  * findings file appearing (already unlinked and ingest-marked by the time
- * this runs), so a failure there does NOT self-retry — it still needs a
- * human to notice the stalled "reviewing" task — but at least no longer
- * masquerades as an unrelated session death.
+ * this runs), so the same rollback write stores the prompt in
+ * `pendingReviewReturn` and `processPendingReviewReturns`
+ * (task-review-return.ts) calls this function again with it (#4327).
  *
  * This closes the INDEFINITE version of that exposure (a re-seed that fails
  * outright and returns), but on its own did not close the WINDOW between
@@ -199,6 +200,12 @@ export async function autoReturnTask(
      * conflict — those callers have not just overwritten it).
      */
     roundStartHeadSha?: string | null;
+    /**
+     * A retry of a pending review return: the review its prompt came from. The
+     * forward write requires it to still be the task's, so a review armed while
+     * this call was reading the worktree wins.
+     */
+    expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
   },
 ): Promise<{ ok: boolean }> {
   // A suggestions round (an approved review's leftover nits) spends nothing:
@@ -236,6 +243,8 @@ export async function autoReturnTask(
       // leave a stale announcement behind if that invariant ever slips.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
+      // #4327 — any return supersedes findings still waiting to be sent.
+      pendingReviewReturn: null,
       // Issue #1357 — this is a fresh worker spell (a new session, per
       // reseedTaskIfSessionExited's force:true just below), same reasoning
       // as reject's own claimedAt reset (routes/tasks.ts): leaving the
@@ -266,7 +275,13 @@ export async function autoReturnTask(
           }
         : {}),
     })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "reviewing")))
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.status, "reviewing"),
+        ...(opts.expectedReview ? sameReviewConditions(opts.expectedReview) : []),
+      ),
+    )
     .run();
   if (updated.changes === 0) return { ok: false };
   // The auto-approve retry backoff is per review round: attempts made while
@@ -288,6 +303,7 @@ export async function autoReturnTask(
   const current = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
   const reviewInFlight = !hasIngestedCurrentReview(current);
 
+  let hostTransient = false;
   // force: true — nobody is watching an automated auto-return round the way
   // a human reviewing a reject is; see reseedTaskIfSessionExited's own doc
   // comment on why force is the right default for every unattended caller.
@@ -301,6 +317,9 @@ export async function autoReturnTask(
       force: true,
       endReviewSessionId: reviewInFlight ? current.reviewSessionId : null,
       roundReason: opts.reason,
+      onFailure: (failure) => {
+        hostTransient = failure.hostTransient;
+      },
     },
   );
   // An external run holds no worktree, so it is stopped only once the round
@@ -331,6 +350,15 @@ export async function autoReturnTask(
         needsHumanReason: task.needsHumanReason,
         ciHoldNote: task.ciHoldNote,
         ciBlockerIssue: task.ciBlockerIssue,
+        pendingReviewReturn: task.pendingReviewReturn,
+        // #4327 — "review" is edge-triggered, so this is what retries it.
+        ...(opts.reason === "review"
+          ? pendingReturnPatch(app, task, current, {
+              seedPrompt: opts.seedPrompt,
+              roundStartHeadSha,
+              hostTransient,
+            })
+          : {}),
         // Issue #1357 — claimedAt rolls back too: a failed re-seed means no
         // new spell actually started, so the clock the budget check reads
         // must not have moved either. Same "roll back together" reasoning

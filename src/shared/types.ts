@@ -467,6 +467,14 @@ export interface HtmlItemsSummary {
 // (services/task-wait-kind.ts) and filtered on by the Tasks board (#4224).
 export type TaskWaitKind = "blocker" | "blocker-check" | "slot" | "limit" | "other";
 
+// A changes-requested review whose findings still wait to reach the worker,
+// because restarting it failed (#4327). Never carries the prompt.
+export interface PendingReviewReturnView {
+  since: string;
+  hostId: string;
+  hostUnreachable: boolean;
+}
+
 // The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).
 export type TaskMoveTarget = "top" | "bottom";
 

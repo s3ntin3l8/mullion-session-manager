@@ -85,6 +85,8 @@ const TASK_ROW_COLUMNS = {
   // three-state distinction (see TaskCard.tsx/TaskDetail.tsx).
   autoReturnCapAnnouncedAt: tasks.autoReturnCapAnnouncedAt,
   needsHumanReason: tasks.needsHumanReason,
+  // #4327 — raw record; withTaskDerived replaces it with what the board shows.
+  pendingReviewReturn: tasks.pendingReviewReturn,
   // The check names (and the worker's reason) behind `ci-unfixable` /
   // `ci-still-red` / `ci-cancelled` / `code-scanning-alerts`; without this entry they are written but never reach the UI.
   ciHoldNote: tasks.ciHoldNote,

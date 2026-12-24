@@ -386,6 +386,11 @@ export function registerTaskReviewRoutes(
         ...(existing.needsHumanReason === "review-inconclusive"
           ? { ...mergeHuman.CLEARED_NEEDS_HUMAN, autoReturnCapAnnouncedAt: null }
           : {}),
+        // #4327 — the new review's findings replace any still waiting to be sent.
+        pendingReviewReturn: null,
+        ...(existing.needsHumanReason === "review-return-failed"
+          ? mergeHuman.CLEARED_NEEDS_HUMAN
+          : {}),
         // Part of a Hermes dispatch's idempotency key: a human re-review at the same head
         // keeps round, rearms and head, so without a fresh entry time the second click
         // would replay the first run.

@@ -17,6 +17,7 @@ import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
 import { reviewProviderLimitText } from "../unified-board/reviewProviderLimit.js";
+import { hostDisplayName } from "../lib/hostBadge.js";
 import { parseReviewRounds } from "../lib/reviewRounds.js";
 import {
   ciHoldHint,
@@ -26,6 +27,7 @@ import {
   isMergeNeedsHumanReason,
   needsHumanText,
   reviewPhaseText,
+  reviewReturnText,
 } from "../needsHuman.js";
 import { visibleTaskSyncError } from "../workflowChange.js";
 import { STATUS_PRESENTATION, formatStatusLabel } from "../sessionStatus.js";
@@ -182,6 +184,7 @@ export function TaskDetailView({
   const allTasks = useDashboardStore((s) => s.tasks);
   const sessions = useDashboardStore((s) => s.sessions);
   const projects = useDashboardStore((s) => s.projects);
+  const hosts = useDashboardStore((s) => s.hosts);
   const prsByProject = useDashboardStore((s) => s.prsByProject);
   const openTaskInSidebar = useDashboardStore((s) => s.openRightSidebarTask);
   const requestOpenTask = useDashboardStore((s) => s.requestOpenTask);
@@ -223,6 +226,7 @@ export function TaskDetailView({
     docked ? onBack() : goSidebarBack({ kind: "task", taskId: task.id }, onBack);
   const syncError = visibleTaskSyncError(task);
   const capAnnounced = typeof task.autoReturnCapAnnouncedAt === "string";
+  const returnText = reviewReturnText(task, (id) => hostDisplayName(id, hosts ?? []));
   const alertsUrl = codeScanningAlertsUrl(task.prUrl);
 
   const projectName = projects.find((p) => p.id === task.projectId)?.name ?? task.projectName;
@@ -337,6 +341,8 @@ export function TaskDetailView({
           )}
         </HumanCallout>
       )}
+
+      {returnText && <HumanCallout testId="review-return">{returnText}</HumanCallout>}
 
       {task.status === "in_progress" && task.needsHumanReason === "worker-not-started" && (
         <HumanCallout>{`Needs a human: ${needsHumanText(task.needsHumanReason)}`}</HumanCallout>

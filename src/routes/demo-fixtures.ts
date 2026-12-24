@@ -111,6 +111,7 @@ const taskFixtureProps = {
       "code-scanning-alerts",
       "review-inconclusive",
       "rate-limited",
+      "review-return-failed",
       null,
     ],
   },

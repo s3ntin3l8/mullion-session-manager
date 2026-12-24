@@ -1283,6 +1283,26 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   argv-prompt mechanism every other Task Master spawn uses — it never
   injects keystrokes into a live, possibly mid-tool-call TUI. An `approved`
   verdict never auto-returns — nor does an inconclusive (missing-file) one.
+- **A review return whose restart failed is kept and retried** (`#4327`).
+  A review verdict is ingested once, so nothing re-reads it when
+  `reseedTaskIfSessionExited` fails (a terminate or spawn error). For
+  `reason: "review"` only, `autoReturnTask`'s rollback — the write that restores
+  `reviewing` — also stores `tasks.pendingReviewReturn`: the seed prompt,
+  `roundStartHeadSha`, the ingested review's session or run id, the first
+  failure's time, the failure counts and the next attempt's time.
+  `processPendingReviewReturns` (`task-review-return.ts`, each reconciler tick)
+  calls `autoReturnTask` again when an attempt is due: one minute after the first
+  failure, doubling up to 15 minutes, or at once when a remote host that was
+  seen down answers the heartbeat again. A failed attempt spends no round. An
+  unreachable or busy host, or an unknown outcome, is retried without limit;
+  five failures with the host reachable stop the attempts and set
+  `needsHumanReason: "review-return-failed"`. The record is dropped when the task
+  leaves `reviewing`, when the review it names is no longer the current ingested
+  one (Re-review, a newly armed review), or when any auto-return runs; the retry's
+  forward write also requires that review, so a newer one armed mid-attempt wins.
+  At the round cap the task is parked as `cap`. The task payload carries only
+  `since`, `hostId` and `hostUnreachable`; the column's `toJSON` drops the prompt
+  from raw rows too.
 - **An approval with suggestions gets one more round, and no re-review.** On
   `approved-with-suggestions` (unless every suggestion is `docs`/`nit`, which are
   collected and start no round: tasks.md, "Collected nits"),
