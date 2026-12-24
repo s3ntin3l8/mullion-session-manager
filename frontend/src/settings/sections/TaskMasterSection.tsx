@@ -299,7 +299,7 @@ export function TaskMasterSection() {
       </Row>
       <Row
         label="Auto-approve worker follow-ups"
-        desc="Approve an issue a task's worker files, without waiting for you, when the originating task was created or approved by a human, the issue passes the linter and it has no Manual: true line. Local hosts only."
+        desc="Approve an issue a task's worker files, without waiting for you, when the originating task was created or approved by a human, the issue passes the linter and it has no Manual: true line."
       >
         <Toggle
           on={tm.autoApproveFollowUps}
