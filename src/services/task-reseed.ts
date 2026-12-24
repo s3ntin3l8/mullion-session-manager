@@ -14,6 +14,7 @@ import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerSpawnModels, type WorkerRoundReason } from "./task-model-resolve.js";
 import { resolveBackend } from "./session-backend.js";
+import { refreshSessionUsage } from "./task-usage.js";
 // createSessionRecord is pure business logic filed under services/
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
@@ -259,6 +260,8 @@ export async function reseedTaskIfSessionExited(
       );
       return false;
     }
+    // #4176 — before terminate drops the transcript's path.
+    await refreshSessionUsage(app, task.sessionId);
     try {
       // Issue #1722 / roadmap 8.8 — the SESSION's host: this terminates
       // the task's session, and a session placed on a host of its own runs
@@ -314,6 +317,8 @@ export async function reseedTaskIfSessionExited(
     // tasks #66 / #67) if the brainstorming skill gates on a clarifying
     // question the worker can't answer.
     taskId: task.id,
+    // Only Reject passes no reason, and that is a human's review.
+    roundReason: opts.roundReason ?? "review",
     // Issue #1724 — the re-seed reuses the task's EXISTING worktree
     // (`cwd: task.worktreePath`), which lives on the host the worker was
     // placed on, so the re-seed joins that host.

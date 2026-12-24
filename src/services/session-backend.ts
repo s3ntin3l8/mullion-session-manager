@@ -12,6 +12,7 @@ import {
   type TranscriptResult,
 } from "./session-transcript.js";
 import { readSubagentTranscript } from "./subagent-transcripts.js";
+import { readSessionUsage, type UsageResult, type UsageState } from "./session-usage.js";
 import type { FastifyInstance } from "fastify";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import type { SessionInfo } from "./pty-manager.js";
@@ -307,6 +308,8 @@ export interface SessionBackend {
   // failure the caller can act on (not running, not supported, not reported
   // yet) is a `{ ok: false, status }` result, not a throw.
   getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult>;
+  // Issue #4176 — token usage from that transcript, continuing from `state`.
+  getUsage(id: string, state: UsageState | null): Promise<UsageResult>;
   // Issue #3996 — the same for one of the session's subagents, by agentId.
   getSubagentTranscript(
     id: string,
@@ -692,6 +695,10 @@ class LocalBackend implements SessionBackend {
 
   async getTranscript(id: string, query: TranscriptQuery): Promise<TranscriptResult> {
     return readSessionTranscript(this.app.pty.get(id), query);
+  }
+
+  async getUsage(id: string, state: UsageState | null): Promise<UsageResult> {
+    return readSessionUsage(this.app.pty.get(id), state);
   }
 
   async getSubagentTranscript(
@@ -1156,6 +1163,12 @@ export class RemoteBackend implements SessionBackend {
       // (404), a rejection, or an unreachable host each get their own status.
       return { ok: false, ...this.remoteRefusal(err, "session-transcript", false) };
     }
+  }
+
+  async getUsage(id: string, state: UsageState | null): Promise<UsageResult> {
+    const gate = await gateOperation(this.app, this.hostId, "session-usage");
+    if (!gate.ok) return { ok: false, error: gate.message };
+    return this.client.sessions.usage(id, state);
   }
 
   async getSubagentTranscript(

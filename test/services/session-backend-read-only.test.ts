@@ -43,6 +43,7 @@ const READ_ONLY_CALLS: Record<
   getScrollback: (b) => b.getScrollback("1" as never),
   getRenderedScrollback: (b) => b.getRenderedScrollback("1" as never),
   getTranscript: (b) => b.getTranscript("1" as never, {} as never),
+  getUsage: (b) => b.getUsage("1" as never, null as never),
   getSubagentTranscript: (b) => b.getSubagentTranscript("1" as never, "a" as never, {} as never),
   listSessionProcesses: (b) => b.listSessionProcesses("1" as never),
   waitOutput: (b) =>

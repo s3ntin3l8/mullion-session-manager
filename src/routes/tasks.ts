@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { registerTaskReviewRoutes } from "./tasks-review-routes.js";
 import { registerTaskPrerequisiteRoutes } from "./task-prerequisites-routes.js";
 import { queuePrerequisites } from "../services/task-prerequisites-queue.js";
+import { registerTaskUsageRoutes } from "./tasks-usage-routes.js";
 import {
   deleteTaskWhenStatus,
   getProjectById,
@@ -1381,4 +1382,5 @@ export async function tasksRoute(app: FastifyInstance) {
 
   registerTaskReviewRoutes(app, { getProjectOr404, getLocalTaskOr404 });
   registerTaskPrerequisiteRoutes(app);
+  registerTaskUsageRoutes(app);
 }

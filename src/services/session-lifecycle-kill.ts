@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { cleanupPreviewWorktree } from "./git-worktree.js";
 import { resolveBackend } from "./session-backend.js";
+import { refreshSessionUsage } from "./task-usage.js";
 import { reclaimSessionWorktree } from "./session-worktree-reclaim.js";
 import { untrackSessionGithubAuth } from "./session-github-auth.js";
 import { closeSessionBrowserBindings } from "./session-browsers.js";
@@ -138,6 +139,10 @@ export async function killSession(
       .all();
     return dismissed ?? row;
   }
+
+  // #4176 — a task session's last usage read, before terminate drops the
+  // transcript's path.
+  await refreshSessionUsage(app, sessionId);
 
   try {
     await resolveBackend(app, hostId).terminate(String(sessionId));

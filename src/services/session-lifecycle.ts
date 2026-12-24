@@ -15,7 +15,8 @@ import { and, eq } from "drizzle-orm";
 // re-throws the same error unchanged, so catching it here (at the
 // `app.db.transaction(...)` call site) is the correct, and only, place.
 import BetterSqlite3 from "better-sqlite3";
-import { projects, sessionHandoffs, sessions } from "../db/schema.js";
+import { projects, sessionHandoffs, sessions, sessionUsage } from "../db/schema.js";
+import { commandAgentBin } from "./hook-adapters/index.js";
 import { isDockPreviewWorktree, trackPreviewWorktree } from "./git-worktree.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveBackend, warnHostError, type SpawnOpts } from "./session-backend.js";
@@ -635,6 +636,20 @@ function insertRow(
         })
         .returning()
         .all();
+      // #4176 — a task session's usage row, saying what it was spawned for.
+      if (taskId !== undefined) {
+        const role = params.taskRole ?? "worker";
+        tx.insert(sessionUsage)
+          .values({
+            sessionId: rows[0]!.id,
+            taskId,
+            role,
+            roundReason: params.roundReason ?? (role === "reviewer" ? "review" : "claim"),
+            agent: commandAgentBin(command) ?? "unknown",
+            model: model ?? null,
+          })
+          .run();
+      }
       // Same transaction: a restart must never see the row without its record.
       if (handoffId !== undefined) {
         tx.update(sessionHandoffs)

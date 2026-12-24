@@ -1,4 +1,5 @@
 import type { TerminalPalette } from "./terminal-query-reply.js";
+import type { UsageRoundReason } from "../shared/api-types/tasks.js";
 import type { PlacementTarget } from "./placement.js";
 import type { BuildHandoffSeedInput } from "./session-handoff.js";
 import type { projects, sessions } from "../db/schema.js";
@@ -227,6 +228,9 @@ export type CreateSessionParams = CreateSessionBody & {
   // (the default). Without a `taskId` the session is manual (the user's
   // account). Same posture as `taskId`: set by the spawn sites, never a route.
   taskRole?: "worker" | "reviewer";
+  // Issue #4176 — what spawned this task session, stored on its `session_usage`
+  // row. Set by every spawn site that passes `taskId`.
+  roundReason?: UsageRoundReason;
   // Issue #1724 / roadmap 8.10 — "this session MUST run on this host",
   // bypassing the placement policy entirely.
   //

@@ -12,3 +12,36 @@ export interface TaskWorkerSlot {
    */
   workerHostId: string | null;
 }
+
+/** Issue #4176 — what spawned a task's session. */
+export type UsageRoundReason =
+  "claim" | "review" | "suggestions" | "ci" | "pr-comment" | "conflict" | "rebase" | "retry";
+
+export interface TaskSessionUsage {
+  sessionId: number;
+  taskId: number | null;
+  role: "worker" | "reviewer" | "other";
+  roundReason: UsageRoundReason;
+  agent: string;
+  model: string | null;
+  inputTokens: number;
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+  outputTokens: number;
+  /** When the transcript was last read; null if it never was (the zeros then mean "unknown"). */
+  updatedAt: string | null;
+}
+
+/** GET /api/tasks/:id/usage */
+export interface TaskUsage {
+  sessions: TaskSessionUsage[];
+  byRoundReason: Partial<
+    Record<
+      UsageRoundReason,
+      Omit<
+        TaskSessionUsage,
+        "sessionId" | "taskId" | "role" | "roundReason" | "agent" | "model" | "updatedAt"
+      >
+    >
+  >;
+}

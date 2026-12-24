@@ -85,6 +85,7 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
     getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),
     getRenderedScrollback: vi.fn().mockResolvedValue(""),
     getTranscript: vi.fn().mockResolvedValue({ ok: false, status: 404, error: "not running" }),
+    getUsage: vi.fn().mockResolvedValue({ ok: false, error: "no transcript" }),
     getSubagentTranscript: vi
       .fn()
       .mockResolvedValue({ ok: false, status: 404, error: "not running" }),

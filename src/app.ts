@@ -18,6 +18,7 @@ import { controlRelayFanoutPlugin } from "./plugins/control-relay-fanout.js";
 import { suspendWatcherPlugin } from "./plugins/suspend-watcher.js";
 import { controlSocketPlugin } from "./plugins/control-socket.js";
 import { githubPRPollerPlugin } from "./plugins/github-pr-poller.js";
+import { taskUsagePlugin } from "./plugins/task-usage.js";
 import { taskWatcherPlugin } from "./plugins/task-watcher.js";
 import { webhookReconcilerPlugin } from "./plugins/webhook-reconciler.js";
 import { gitFetcherPlugin } from "./plugins/git-fetcher.js";
@@ -523,6 +524,8 @@ export async function buildApp() {
   // Same ordering requirement as eventStorePlugin just above (needs both
   // app.db and app.pty.onEvent) — see plugins/push.ts's own doc comment.
   await app.register(pushPlugin);
+  // #4176 — same ordering requirement as eventStorePlugin (app.db, app.pty).
+  await app.register(taskUsagePlugin);
   // Same posture as browserPlugin just above — see the agent-role branch's
   // own comment on devicePlugin for its ordering requirement.
   await app.register(devicePlugin);

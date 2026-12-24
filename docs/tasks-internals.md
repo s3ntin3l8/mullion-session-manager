@@ -1613,6 +1613,25 @@ task), and nothing was posted under a Hermes identity. If a run ever does post, 
 in the Hermes host's own configuration (a contract skill delivered by its
 Ansible role), not in this repo.
 
+## Token usage per session (`#4176`)
+
+`session_usage` has one row per Task Master session: `createSessionRecord` inserts
+it in the same transaction as the session, with the task, the role and the
+`roundReason` the spawn site passed (`claim`, `retry`, `rebase`, `review`, or the
+auto-return reason). The token columns are summed from the CLI's own transcript by
+`services/session-usage.ts`, on the host that holds the file
+(`POST /internal/sessions/:id/usage` for a remote one), from a stored byte offset.
+Claude repeats one call's `usage` on every line of its message, so it is counted
+per `message.id`; codex reports a running total, so the latest one wins.
+
+`plugins/task-usage.ts` refreshes a row when a turn ends or the session exits, and
+the teardown paths (kill, reseed, rebase, the exited-session reconciler) read once
+more before `terminate()` drops the transcript's path. A read that fails leaves the
+row alone and logs at debug. `updatedAt: null` means never read, not "cost nothing":
+agy, opencode and mcode are not read yet, and subagent transcripts (separate files)
+are not counted. `GET /api/tasks/:id/usage` returns the rows and totals per
+`roundReason`.
+
 ## Seed delivery
 
 **A claim/retry/review spawn delivers its prompt as the agent's own

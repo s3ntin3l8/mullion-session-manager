@@ -3,6 +3,7 @@ import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js"
 import type { SessionGithubAuth } from "./session-github-token.js";
 import { DEFAULT_GENERATION_TIMEOUT_MS, type GenerationTurnResult } from "./scaffold-turn.js";
 import type { SessionInfo } from "./pty-manager.js";
+import type { UsageResult, UsageState } from "./session-usage.js";
 import type { PromptInput } from "./session-prompt.js";
 import type { PromoteDecision } from "../shared/promote-decision.js";
 import type { WorktreeResult } from "./git-worktree.js";
@@ -568,6 +569,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
       return request<TranscriptResult>(
         `/internal/sessions/${encodeURIComponent(id)}/transcript?${params.toString()}`,
       );
+    },
+
+    /** Token usage (issue #4176), summed ON the agent from `state` onwards. */
+    async usage(id: string, state: UsageState | null): Promise<UsageResult> {
+      return request<UsageResult>(`/internal/sessions/${encodeURIComponent(id)}/usage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ state }),
+      });
     },
 
     /** One page of a subagent's transcript (issue #3996), read ON the agent. */

@@ -1,4 +1,5 @@
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
@@ -286,6 +287,7 @@ async function stopRebaseWorkerSession(
   why: "rapid-exit" | "rate-limited",
 ): Promise<void> {
   if (session.status !== "active") return;
+  await refreshSessionUsage(app, session.id);
   try {
     await resolveBackend(app, resolveSessionHostId(app, session)).terminate(String(session.id));
     app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, session.id)).run();
@@ -603,6 +605,7 @@ export async function attemptAutoRebase(
     // terminate itself fails.
     const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
     if (session?.status === "active") {
+      await refreshSessionUsage(app, task.sessionId);
       try {
         await backend.terminate(String(task.sessionId));
         app.db
@@ -656,6 +659,7 @@ export async function attemptAutoRebase(
       .where(eq(sessions.id, task.reviewSessionId))
       .all();
     if (reviewSession?.status === "active") {
+      await refreshSessionUsage(app, task.reviewSessionId);
       try {
         await backend.terminate(String(task.reviewSessionId));
         app.db
@@ -764,6 +768,7 @@ export async function attemptAutoRebase(
     // The auto-rebase worker is just as exposed to the brainstorming-skill
     // failure mode as any other Task Master worker.
     taskId: task.id,
+    roundReason: "rebase",
     // Issue #1724 — the rebase worker runs in the task's existing worktree
     // (`cwd: worktree.path`), so it joins the host that holds it.
     unattended: true,

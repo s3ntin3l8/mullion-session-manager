@@ -139,6 +139,7 @@ export async function spawnReviewAgentNow(
         smallModel,
         taskId: task.id,
         taskRole: "reviewer",
+        roundReason: "review",
         unattended: true,
         hostId: workerHostId,
       });
