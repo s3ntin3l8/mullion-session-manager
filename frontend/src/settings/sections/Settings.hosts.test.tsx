@@ -159,7 +159,7 @@ describe("Settings -> Hosts", () => {
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
     const row = await screen.findByTestId("host-row-remote-1");
-    expect(within(row).getByText(/12 cores/)).toBeInTheDocument();
+    expect(within(row).getByText(/linux · 12 cores/i)).toBeInTheDocument();
     expect(within(row).getByText(/load 1\.23/)).toBeInTheDocument();
     expect(within(row).getByText(/free of/)).toBeInTheDocument();
     expect(within(row).getByText(/Linux/)).toBeInTheDocument();
