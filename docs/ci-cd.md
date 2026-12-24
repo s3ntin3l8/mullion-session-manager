@@ -53,10 +53,11 @@ repo is live on the next run:
   - `build-tarball` needs `contents: write` (to upload gh release assets)
   - `actions-cache-prune` needs `actions: write` (to delete caches) +
     `pull-requests: read` (to tell which pull requests are closed)
-  - `visual-report-deploy` needs `pages: write` + `id-token: write`. It runs after
-    each visual check (`workflow_run`), so it is not a check of the pull request:
-    a newer deploy cancels a waiting one, and as a job of the check that left the
-    pull request `unstable`, which holds automatic merges.
+  - `visual-report-deploy` needs `contents: read` + `pages: write` +
+    `id-token: write`. It runs after each visual check (`workflow_run`), so it is
+    not a check of the pull request. A newer deploy cancels a waiting one; when the
+    deploy was a job of the check, that left the pull request `unstable`, which
+    holds automatic merges.
   - `visual-refresh` needs `contents: write` +
     `pull-requests: write` + `actions: write`. `actions: write` is unusual:
     this callee pushes with `GITHUB_TOKEN` and then approves the pushed
