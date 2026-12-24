@@ -887,6 +887,8 @@
   border-color: color-mix(in srgb, var(--g) 45%, transparent);
 }
 .notif-gate-approve:hover {
+  /* Toward --fg: --g on its own tint is under 4.5:1 in light mode. */
+  color: color-mix(in srgb, var(--g) 75%, var(--fg));
   background: color-mix(in srgb, var(--g) 14%, transparent);
 }
 .notif-gate-deny,
@@ -896,6 +898,7 @@
 }
 .notif-gate-deny:hover,
 .notif-gate-deny-confirm:hover {
+  color: color-mix(in srgb, var(--r) 75%, var(--fg));
   background: color-mix(in srgb, var(--r) 14%, transparent);
 }
 .notif-gate-deny-reason {
