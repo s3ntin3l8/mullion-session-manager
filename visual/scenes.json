@@ -815,6 +815,27 @@
       }
     },
     {
+      "name": "tasks-connection-lost",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": "text=Connection to the model lost, continuing (2/3)"
+        },
+        {
+          "waitFor": "text=lost the connection to the model provider"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "attention",
       "serial": true,
       "path": "/",

@@ -29,6 +29,7 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { turnEndedOnApiError } from "./session-status.js";
+import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -193,7 +194,7 @@ export async function handoffInProgressWorker(args: {
           .update(tasks)
           .set(
             reseeded
-              ? { claimedAt: new Date(), rapidExitRetryAfter: null }
+              ? { claimedAt: new Date(), rapidExitRetryAfter: null, ...NO_LOST_CONNECTION }
               : { rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS) },
           )
           .where(eq(tasks.id, task.id))

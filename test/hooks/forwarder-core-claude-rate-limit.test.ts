@@ -41,7 +41,7 @@ describe("StopFailure on a rate-limited turn, as Claude Code really sends it (is
     });
   });
 
-  it("does not forward last_assistant_message or classify non-rate-limit StopFailure payloads", () => {
+  it("labels a non-rate-limit StopFailure with its error, without last_assistant_message", () => {
     expect(
       mapClaudeCodeStopFailure({
         error: "invalid_request",
@@ -50,6 +50,7 @@ describe("StopFailure on a rate-limited turn, as Claude Code really sends it (is
     ).toEqual({
       kind: "stop_failure",
       error: "invalid_request",
+      errorType: "invalid_request",
     });
 
     expect(
@@ -60,6 +61,7 @@ describe("StopFailure on a rate-limited turn, as Claude Code really sends it (is
     ).toEqual({
       kind: "stop_failure",
       error: "max_output_tokens",
+      errorType: "max_output_tokens",
     });
   });
 
@@ -75,8 +77,13 @@ describe("StopFailure on a rate-limited turn, as Claude Code really sends it (is
     expect(mapClaudeCodeStopFailure({ error: "max_output_tokens" })).toEqual({
       kind: "stop_failure",
       error: "max_output_tokens",
+      errorType: "max_output_tokens",
     });
-    expect(mapClaudeCodeStopFailure({})).toEqual({ kind: "stop_failure", error: "unknown" });
+    expect(mapClaudeCodeStopFailure({})).toEqual({
+      kind: "stop_failure",
+      error: "unknown",
+      errorType: "unknown",
+    });
     expect(
       mapClaudeCodeStopFailure({
         error: "429",

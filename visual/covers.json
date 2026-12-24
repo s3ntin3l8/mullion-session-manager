@@ -106,6 +106,7 @@
     "frontend/src/WorkflowChangeApproval.tsx",
     "frontend/src/workflowChange.ts"
   ],
+  "tasks-connection-lost": ["frontend/src/unified-board/TaskCard.tsx"],
   "attention": [
     "frontend/src/NotificationBell.tsx",
     "frontend/src/notification-bell/rows.tsx",

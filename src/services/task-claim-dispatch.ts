@@ -82,6 +82,7 @@ import {
 } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
+import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -605,6 +606,7 @@ export async function dispatchClaimedTask(
       .set({
         status: "in_progress",
         claimedAt: new Date(),
+        ...NO_LOST_CONNECTION,
         startedAt: new Date(),
         workerHostId: placement.hostId,
         // A capacity wait ends with the reservation that resolves it.

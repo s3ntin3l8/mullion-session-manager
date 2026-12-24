@@ -46,6 +46,7 @@ import {
   DEFAULT_MAX_AUTO_RETURN_ROUNDS,
   resolveMaxAutoReturnRounds,
 } from "./task-auto-return-rounds.js";
+import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 export { DEFAULT_MAX_AUTO_RETURN_ROUNDS, resolveMaxAutoReturnRounds };
 
 /**
@@ -262,6 +263,7 @@ export async function autoReturnTask(
       // comment (schema.ts) calls this "when did its current spell start";
       // this IS a new spell.
       claimedAt: new Date(),
+      ...NO_LOST_CONNECTION,
       roundStartHeadSha,
       // #3809 — every reason keeps its seed, so a rate-limit park's resume
       // (dispatchQueuedRetry) replays this round instead of a retry prompt.

@@ -46,6 +46,7 @@ import {
   type LiveWorkerState,
 } from "./task-reseed.js";
 import { withReviewReturnHeld } from "./task-review-return-record.js";
+import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
 
@@ -146,6 +147,7 @@ async function writeRejectSpell(
       // reject. Safe direction only — the agent may believe its budget
       // is nearly spent when it isn't — not the reverse.
       claimedAt: new Date(),
+      ...NO_LOST_CONNECTION,
       roundStartHeadSha,
       // Issue #1038 — Reject is exactly the escape hatch a capped,
       // announced task relies on (it doesn't spend a round, see

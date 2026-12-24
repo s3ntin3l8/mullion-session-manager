@@ -498,8 +498,12 @@ Notably, the hook payload carries no `error_type`, `error_details`, or
 the human-readable reset message arrives in `last_assistant_message` (the
 transcript's synthetic assistant entry also carries
 `apiErrorParams.rate_limit_info.resetsAt` / `quotaLimits.resetsAt` as Unix
-seconds). `mapClaudeCodeStopFailure` maps `error === "rate_limit"` to
-`errorType: "rate_limit"` and forwards `last_assistant_message` as
+seconds). `mapClaudeCodeStopFailure` uses `error_type` as
+`errorType` when present, and otherwise copies `error` there when it is one of
+Claude Code's classification tokens (`rate_limit`, `server_error`,
+`overloaded`, `billing_error`, ...). The label therefore wins over free-text
+`error_details` for every one of them, which is what lets Task Master tell a
+transient failure from a lasting one. It also forwards `last_assistant_message` as
 `errorDetails` when `errorType === "rate_limit"` (and `error_details` is
 absent); `parseClaudeCodeResetTime` (`src/services/claude-reset-time.ts`)
 parses the prose reset time and IANA timezone into a `Date`.

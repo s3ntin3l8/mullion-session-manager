@@ -687,8 +687,8 @@ done, so `failReviewingGate` (`task-gate-failure.ts`) first asks
 `nudgeInsteadOfFailing` (`task-nudge.ts`):
 
 - It applies only to an `in_progress` spell whose worker has a finished turn
-  and no rate-limit or `api_error` signal (those keep their own grace and park
-  paths).
+  and no rate-limit or `api_error` signal (those have their own paths, below for
+  a lost model connection).
 - It types one short continuation through `promptLiveTaskWorker` (nothing is
   committed yet; nobody can answer; carry on and commit, or state the blocker in
   one line and end the turn), up to `MAX_WORKER_NUDGES` (2) times per spell.
@@ -732,6 +732,41 @@ for <N> minutes` and `via: "worker-stalled"` through the same
   continuation typed into that prompt would answer it blindly. The check reads
   the snapshot and then the fresh row, because `checkWorkerStarted` can set the
   flag earlier in the same tick. Its budget stays the backstop.
+
+### Lost model connection
+
+A turn that ends on a transient API error (a `stop_failure`, not a real end of
+turn) is handled by `handleLostConnection` (`task-connection-lost.ts`), which
+the `in_progress` sweep calls before the stall nudge and the reviewing gate:
+
+- `isTransientApiError` classifies the error detail: `server_error`,
+  `overloaded`, `unknown` (Claude Code), `provider.error` and
+  `provider.unknown` (opencode), and agy's text starting `UNAVAILABLE`,
+  `INTERNAL` or `DEADLINE_EXCEEDED (code N)`. Everything else is not transient.
+  `rate_limit` keeps its own path (grace window and park) and never reaches it.
+- Up to `MAX_CONNECTION_RETRIES` (3) attempts per spell, 30 seconds, 2 minutes
+  and 5 minutes after the error, through `promptLiveTaskWorker`. The task stays
+  `in_progress` meanwhile, even with commits past base. The waiting does not
+  extend `budgetMinutes`.
+- A CLI that carries on by itself gets nothing typed. A `turn_start`,
+  `tool_done` or non-`done` `progress` hook stamps `SessionInfo.turnResumedAt`,
+  which counts as running when it is later than the error: the hook clears the
+  error state well before the output is sustained enough to read as `working`.
+  Every new `claimedAt` also clears the lost-connection columns
+  (`NO_LOST_CONNECTION`).
+- The state is on the task row (`connectionRetryCount`, `connectionRetryAt`,
+  `connectionLostAt`, `connectionLostDetail`, `connectionRetryPending`), so it
+  survives a restart and the session's error state being cleared. An attempt is
+  claimed with a compare-and-swap before typing, so two ticks cannot send it
+  twice and a Reject, Retry or Cancel stops it. The count belongs to the spell
+  since `claimedAt`, and returns to 0 once a continued turn ends normally. It is
+  separate from `nudgeCount`.
+- Nothing is typed while something runs in the session (the CLI continued by
+  itself).
+- With the attempts used up, or a session that cannot be typed into, the
+  reviewing gate decides as usual. A failure then reads `lost the connection to
+the model provider (<detail>) after <n> attempts to continue`, with a note
+  that the work is saved on the branch when the WIP commit succeeded.
 
 ## The agent's contract
 

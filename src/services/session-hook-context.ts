@@ -255,6 +255,12 @@ export function buildHookContext(
     set currentTodo(v) {
       session.currentTodo = v;
     },
+    get turnResumedAt() {
+      return session.attention.turnResumedAt;
+    },
+    set turnResumedAt(v) {
+      session.attention.turnResumedAt = v;
+    },
     get lastTurnEndedAt() {
       return session.attention.lastTurnEndedAt;
     },

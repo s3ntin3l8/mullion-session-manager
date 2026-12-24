@@ -197,11 +197,24 @@ describe("an idle_prompt after a stop_failure (issue #4199)", () => {
     expect(session.toInfo().errorState).toBe("idle");
   });
 
+  // Task Master reads this to know the CLI carried on by itself (#4360).
+  it.each([
+    { kind: "turn_start" } as const,
+    { kind: "progress", phase: "generating" } as const,
+    { kind: "tool_done", tool: "Bash" } as const,
+  ])("stamps turnResumedAt on $kind", async (message) => {
+    const { session } = await failedSession();
+    expect(session.toInfo().turnResumedAt).toBeNull();
+    session.emitHookEvent(message);
+    expect(session.toInfo().turnResumedAt).not.toBeNull();
+  });
+
   it("is still cleared by a real Stop", async () => {
     const { session } = await failedSession();
     session.emitHookEvent({ kind: "progress", phase: "done" });
     expect(session.toInfo().errorState).toBe("idle");
     expect(session.toInfo().lastTurnEndedAt).not.toBeNull();
+    expect(session.toInfo().turnResumedAt).toBeNull();
   });
 
   it("still ends the turn of a session that is not in an error state", async () => {

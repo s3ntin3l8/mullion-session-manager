@@ -461,7 +461,8 @@ describe("a worker that exits within seconds", () => {
     const { app, task } = await suggestionsTask("p-null-finish-long", { ranMs: 20_000 });
     mockSessionInfo(app, {
       errorState: "api_error",
-      errorDetail: "overloaded",
+      // Not transient: a transient one is continued (task-connection-lost.ts).
+      errorDetail: "billing_error",
       errorAt: task.claimedAt!.getTime() + 5 * 60_000,
       workFinishedAt: null,
     });

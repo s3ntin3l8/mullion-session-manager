@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
+import { hasUnansweredLostConnection } from "./task-connection-lost.js";
 import { isTaskInRateLimitGrace, roundEndedInRateLimit } from "./task-rate-limit-grace.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -101,6 +102,8 @@ type NudgeTask = Pick<
   | "branchName"
   | "sessionId"
   | "needsHumanReason"
+  | "connectionRetryPending"
+  | "connectionLostAt"
 >;
 
 /** The nudges already sent in the task's CURRENT in_progress spell. */
@@ -147,7 +150,13 @@ function evaluateNudgeGuard(
   now: Date,
   requireNewTurnFinish: boolean,
 ): NudgeGuardResult {
-  if (info === null || info.workFinishedAt === null || info.errorState === "api_error") {
+  if (
+    info === null ||
+    info.workFinishedAt === null ||
+    info.errorState === "api_error" ||
+    // A lost connection has its own continuations (task-connection-lost.ts).
+    hasUnansweredLostConnection(task)
+  ) {
     return { action: "stop" };
   }
   // A round that ended in a rate limit keeps its own grace and, once that

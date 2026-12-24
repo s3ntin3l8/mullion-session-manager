@@ -113,6 +113,9 @@ export class AttentionTracker {
   // machine's state so there's only ever one timestamp to keep in sync.
   state: AttentionMachineState = INITIAL_ATTENTION_STATE;
   lastTurnEndedAt: number | null = null;
+  // Issue #4360 — the last hook that showed the agent loop running. Never
+  // cleared: a reader compares it against the time of a failure.
+  turnResumedAt: number | null = null;
   // Issue #1735 — who authored the CURRENT turn, as Claude Code's
   // `UserPromptSubmit` reports it (`user`, `sdk`, `system`, `loop_wakeup`,
   // `schedule_wakeup`, `poll_event`).

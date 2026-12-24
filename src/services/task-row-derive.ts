@@ -5,6 +5,7 @@ import {
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
 import { MAX_WORKER_NUDGES, nudgesThisSpell } from "./task-nudge.js";
+import { connectionRetriesThisSpell, MAX_CONNECTION_RETRIES } from "./task-connection-lost.js";
 import { withPrTitleFallback } from "./task-pr-title-fallback.js";
 import { withPendingReviewReturn, type PendingReturnRow } from "./task-review-return-record.js";
 
@@ -46,6 +47,22 @@ export function withNudge<
   };
 }
 
+// The continuations typed after a lost model connection in the current spell.
+export function withConnectionRetry<
+  T extends {
+    claimedAt: Date | null;
+    connectionRetryCount: number;
+    connectionRetryAt: Date | null;
+  },
+>(row: T): Omit<T, "connectionRetryAt"> & { connectionRetryLimit: number } {
+  const { connectionRetryAt: _, ...rest } = row;
+  return {
+    ...rest,
+    connectionRetryCount: connectionRetriesThisSpell(row),
+    connectionRetryLimit: MAX_CONNECTION_RETRIES,
+  };
+}
+
 // The task's recent worker session ids (newest first), parsed from the raw
 // comma list task-store selects, so the task timeline can still show a
 // session after a park/return cleared `tasks.sessionId`.
@@ -72,11 +89,15 @@ export function withTaskDerived<
     claimedAt: Date | null;
     nudgeCount: number;
     lastNudgedAt: Date | null;
+    connectionRetryCount: number;
+    connectionRetryAt: Date | null;
     workerSessionIdsRaw: string | null;
   } & PendingReturnRow,
 >(app: FastifyInstance, row: T) {
   return withPendingReviewReturn(
     app,
-    withWorkerSessionIds(withNudge(withIssueDirectives(app, withPrTitleFallback(row)))),
+    withWorkerSessionIds(
+      withConnectionRetry(withNudge(withIssueDirectives(app, withPrTitleFallback(row)))),
+    ),
   );
 }
