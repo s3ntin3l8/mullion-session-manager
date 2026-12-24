@@ -67,6 +67,9 @@ export type StoredStateFields = Pick<
   | "currentTodo"
   | "backgroundTasks"
 > & {
+  // The agent's terminal title, which titles an unnamed session. Restored for
+  // display only (see Session.lastTitleRestored). Optional: older files lack it.
+  lastTitle?: string | null;
   // Issue #3996 — the registry entries WITH their server-side transcript path
   // (`SessionInfo.subagents` carries only `hasTranscript`).
   subagents: TrackedSubagent[];
@@ -184,6 +187,8 @@ export interface StoredStateHost {
   setAgentSessionId?(id: string): void;
   /** Issue #3985 — restore when the human last typed genuine input. */
   setLastGenuineUserInputAt?(at: number): void;
+  /** Restore the terminal title, for display only. */
+  setRestoredTitle?(title: string): void;
 }
 
 export interface ApplyStoredStateOptions {
@@ -306,6 +311,9 @@ export function applyStoredState(
   // typed without Enter before a restart still cancels a pending auto-resume.
   if (typeof s.lastGenuineUserInputAt === "number" && Number.isFinite(s.lastGenuineUserInputAt)) {
     host.setLastGenuineUserInputAt?.(s.lastGenuineUserInputAt);
+  }
+  if (typeof s.lastTitle === "string") {
+    host.setRestoredTitle?.(s.lastTitle);
   }
   // The agent's own conversation id, restored from the state file only (a fresh
   // Session object after a Mullion restart, reattaching to the SAME live

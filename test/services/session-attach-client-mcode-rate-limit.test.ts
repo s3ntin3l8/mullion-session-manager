@@ -114,6 +114,37 @@ describe("PtyManager mcode rate-limit detection", () => {
     }
   });
 
+  it("does not feed the detector a title restored after a restart (#4331)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await spawn("mcode");
+      fakePtyChildren[0].emitData(WORKING_TITLE);
+      manager.killAll();
+      manager = new PtyManager({ sessionsDir });
+      const session = manager.getOrCreate({
+        id: "1",
+        cwd: "/tmp",
+        command: "mcode",
+        cols: 80,
+        rows: 24,
+      });
+      await waitForSpawn(session);
+      // Past the spawn-time redraw nudge, which would mute the detector anyway.
+      await vi.advanceTimersByTimeAsync(300 + 400 + NUDGE_REPAINT_GRACE_MS);
+
+      // The screen repaints before the title does. The first LIVE title is
+      // already Failed, so it is a pre-existing failure; a restored "Working"
+      // title, had the detector seen it, would make it look like a new one.
+      fakePtyChildren.at(-1)!.emitData(QUOTA_SCREEN);
+      fakePtyChildren.at(-1)!.emitData(FAILED_TITLE);
+
+      expect(session.toInfo().lastTitle).toContain("Failed");
+      expect(stopFailures(session)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not count a synthesized stop_failure as a delivered hook", async () => {
     const session = await spawn("mcode");
     fakePtyChildren[0].emitData(QUOTA_SCREEN + FAILED_TITLE);
