@@ -22,6 +22,7 @@ describe("agent protocol registry (issue #2248)", () => {
     for (const op of LEGACY_BASELINE.operations) expect(AGENT_OPERATIONS).toContain(op);
     for (const o of LEGACY_BASELINE.launchOptions) expect(AGENT_LAUNCH_OPTIONS).toContain(o);
     expect(LEGACY_BASELINE.operations.length).toBeLessThan(AGENT_OPERATIONS.length);
+    expect(LEGACY_BASELINE.operations).not.toContain("session-usage");
   });
 
   it("advertises its own version as compatible", () => {

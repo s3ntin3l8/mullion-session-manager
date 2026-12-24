@@ -151,6 +151,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "browser-files",
   "session-subagent-transcript",
   "background-pool",
+  "session-usage",
 ]);
 
 /**
