@@ -295,10 +295,23 @@ PR).
   is no pipe on Windows: it is an MSYS-emulated unix socket whose file is
   created readable only by that user and SYSTEM (`msys-socket.ts`, #2131).
 - _Liveness_ is the same `probeSocket()` as macOS, on the pipe (a missing
-  pipe is ENOENT → `dead`). _Teardown_ and the _process inventory_ find the
-  `--serve <endpoint>` master in the CIM process table
-  (`Get-CimInstance Win32_Process`) and `taskkill /T /F` its tree; per-session
-  job objects, which would also reach orphaned grandchildren, are issue #2076.
+  pipe is ENOENT → `dead`).
+- _Teardown_ and the _process inventory_ go through a **job object** per
+  session (#2076, `src/pty-host/job.mjs`, via Node's built-in `node:ffi`),
+  named after the endpoint. The master joins it before it starts the program,
+  so every process of the session is in it, orphans included: stopping is
+  "terminate the job", with no process listing. An outer job around the agent
+  (Task Scheduler, a service wrapper) does not get in the way: since Windows 8
+  jobs nest. No limits are set (closing a
+  handle ends nothing, and no process can break away). The master holds the
+  job's handle, which is what keeps its name findable, so after the program
+  exits it stays until nothing but console hosts is left in the job. `stop()`
+  rejects when the session is still running, and when Mullion itself is in
+  the job (started by hand from inside that session). Sessions of another
+  Mullion instance started inside a session end with it.
+- A master started before there were job objects is found by its `--serve
+<endpoint>` command line in the CIM process table (`Get-CimInstance
+Win32_Process`) and its tree is ended with `taskkill /T /F`.
 - The master itself is platform-neutral (a unix socket elsewhere), which is
   what lets `test/pty-host/` run a real one on Linux CI.
 
