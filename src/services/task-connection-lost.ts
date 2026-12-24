@@ -130,7 +130,10 @@ export async function handleLostConnection(
   const liveError = info.errorState === "api_error";
 
   if (liveError) {
-    if (info.errorDetail === "rate_limit" || !isTransientApiError(info.errorDetail)) {
+    // `errorTransient` is the CLI plugin's own verdict, for a failure whose
+    // detail is free text (#4399).
+    const transient = info.errorTransient === true || isTransientApiError(info.errorDetail);
+    if (info.errorDetail === "rate_limit" || !transient) {
       // A different failure superseded the lost connection.
       if (task.connectionLostAt !== null) {
         save(app, task, { connectionLostAt: null, connectionRetryPending: false });

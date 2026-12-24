@@ -746,7 +746,9 @@ the `in_progress` sweep calls before the stall nudge and the reviewing gate:
 - `isTransientApiError` classifies the error detail: `server_error`,
   `overloaded`, `unknown` (Claude Code), `provider.error` and
   `provider.unknown` (opencode), and agy's text starting `UNAVAILABLE`,
-  `INTERNAL` or `DEADLINE_EXCEEDED (code N)`. Everything else is not transient.
+  `INTERNAL` or `DEADLINE_EXCEEDED (code N)`. A failure the session flags
+  `errorTransient` is transient too (opencode's `unknown` type, whose detail is
+  free text). Everything else is not transient.
   `rate_limit` keeps its own path (grace window and park) and never reaches it.
 - Up to `MAX_CONNECTION_RETRIES` (3) attempts per spell, 30 seconds, 2 minutes
   and 5 minutes after the error, through `promptLiveTaskWorker`. The task stays
