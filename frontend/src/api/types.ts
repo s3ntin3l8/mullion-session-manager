@@ -1844,6 +1844,8 @@ export interface Task extends TaskWorkerSlot {
   // db/schema.ts's own doc comments.
   mergedAt: string | null;
   archivedAt: string | null;
+  // #4337 — set when the task ended `done` as superseded: PR closed, nothing to merge.
+  endedSupersededAt: string | null;
 }
 
 // LOG_LEVELS is a runtime value, so it is shared through

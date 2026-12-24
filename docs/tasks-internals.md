@@ -2005,6 +2005,8 @@ stay blocked until then. A task with no PR to wait for still closes at approve.
 Whether the PR merges is a separate, asynchronous concern; see
 [Merge on approve](#merge-on-approve) below. A PR closed without merging
 leaves the issue open ([#2865](https://github.com/s3ntin3l8/mullion-session-manager/issues/2865)).
+A task that ends superseded is the exception: see
+[Superseded tasks and their issue](#superseded-tasks-and-their-issue-4338).
 
 A task can require a platform or host (`#1954`): `Platform:` / `Host:` lines in
 the issue body, parsed by `task-placement-resolve.ts` (same matching rules as
@@ -2308,7 +2310,9 @@ tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
 webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
 beyond the base ends `done` (superseded), both at once (the diff is read when
 a window opens and when it expires, not in between, so a branch that empties
-mid-window ends `done` at expiry). A PR **closed without
+mid-window ends `done` at expiry). See
+[Superseded tasks and their issue](#superseded-tasks-and-their-issue-4338) for
+what happens to the issue then. A PR **closed without
 merging** ends `failed` ("PR closed without merging") only after a **10-minute
 grace window** (`CLOSED_PR_GRACE_MS`, #2140), because ending the task cleans up
 its worktree and sessions and cannot be undone. A PR closed by mistake, or
@@ -2339,6 +2343,30 @@ closed to be reopened after a rebase, must survive that:
 
 The `reopened` webhook action is not handled. A task ended after its window
 stays ended.
+
+### Superseded tasks and their issue (#4338)
+
+A task that ends `done` (superseded), by either route (a closed PR, or
+`endIfRebaseEmptied`), has no merge coming to close its issue, so
+`syncSupersededIssue` (`task-superseded-close.ts`) settles it instead of the
+ordinary `done` sync. The labels move as for any `done`. An empty branch alone
+proves nothing (a bad reset or rebase empties it too), so the issue is closed
+as completed only when `tasks.last_reviewed_head_sha` is set and:
+
+1. GitHub lists a merged PR into the default branch, other than the task's
+   own, for that commit (`GET /repos/{owner}/{repo}/commits/{sha}/pulls`); or
+2. `git merge-tree --write-tree <default branch> <sha>`, after a fresh fetch,
+   exits 0 and yields the default branch's own tree
+   (`readCommitContainment`, or `/internal/git-contained` for a worktree on a
+   remote host).
+
+The comment names the proof and asks to reopen if that is wrong. With no proof
+(including a failed lookup, an unfetchable origin, or an agent that predates
+the route) the issue stays open with a "could not confirm" comment. A tracking
+epic with open sub-issues stays open too, and an already-closed issue gets the
+labels only. A GitHub failure is recorded on the task and never retried.
+Changes made after the last review (conflict fixes) are not covered by the
+proof.
 
 ### Approved tasks whose PR ends without Mullion's merge (#2865)
 

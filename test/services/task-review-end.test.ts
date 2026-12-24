@@ -154,6 +154,7 @@ describe("task-review-end (#2103)", () => {
       expect(row.status).toBe("done");
       expect(row.mergedAt).not.toBeNull();
       expect(row.archivedAt).not.toBeNull();
+      expect(row.endedSupersededAt).toBeNull();
       expect(row.rebaseStartedAt).toBeNull();
       expect(row.mergeError).toBeNull();
     });
@@ -164,6 +165,7 @@ describe("task-review-end (#2103)", () => {
       const row = reload(task.id);
       expect(row.status).toBe("failed");
       expect(row.failureReason).toBe("PR closed without merging");
+      expect(row.endedSupersededAt).toBeNull();
     });
 
     it("superseded: done without claiming a merge", async () => {
@@ -172,6 +174,7 @@ describe("task-review-end (#2103)", () => {
       const row = reload(task.id);
       expect(row.status).toBe("done");
       expect(row.mergedAt).toBeNull();
+      expect(row.endedSupersededAt).not.toBeNull();
     });
 
     it("loses to a concurrent change of status (CAS on reviewing)", async () => {

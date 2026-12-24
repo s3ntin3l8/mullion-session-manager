@@ -1,5 +1,6 @@
 import { GIT_CLONE_TIMEOUT_MS } from "../../src/services/git-run.js";
 import {
+  REBASE_REMOTE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -568,6 +569,15 @@ describe("RemoteHostClient", () => {
         JSON.stringify({ cwd: "/x/y", onto: "origin/main" }),
       ],
     ]);
+  });
+
+  // Issue #4333 — the rebase route's `git worktree add` has the slow-host limit.
+  it("waits longer than the agent can take to rebase a remote branch", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
+    await client().git.rebaseRemote("/x/y", "feature", "main");
+    expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(REBASE_REMOTE_WORST_CASE_MS);
+    timeoutSpy.mockRestore();
   });
 
   it("deletes a remote branch via /internal/git-branch-delete (issue #442)", async () => {

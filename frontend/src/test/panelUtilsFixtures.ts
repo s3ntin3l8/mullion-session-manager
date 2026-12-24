@@ -242,6 +242,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     completedAt: null,
     mergedAt: null,
     archivedAt: null,
+    endedSupersededAt: null,
     ...overrides,
   };
 }

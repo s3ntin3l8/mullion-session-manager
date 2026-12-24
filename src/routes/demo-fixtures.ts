@@ -29,6 +29,7 @@ const TIMESTAMP_COLUMNS = [
   "reviewingAt",
   "completedAt",
   "mergedAt",
+  "endedSupersededAt",
   "mergeRequestedAt",
   "archivedAt",
   "lastReviewVerdictAt",

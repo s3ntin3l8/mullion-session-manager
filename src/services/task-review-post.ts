@@ -2,6 +2,7 @@
 // the durable marker is `tasks.reviewPostPending`, written by the ingest in
 // task-reconciler.ts's processReviewingTasks. See docs/tasks-internals.md,
 // "A lost post is retried, and holds auto-approve".
+import { runTaskStep } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
@@ -223,55 +224,57 @@ export async function retryPendingReviewPosts(
   const now = Date.now();
   let attempted = 0;
   for (const { task, project } of rows) {
-    const raw = task.reviewPostPending!;
-    if (raw === REVIEW_POST_FAILED_MARKER) {
-      // A terminal hold, never retried: kept while a human can still act on it
-      // (unmerged, and in review or approved and awaiting the merge), dropped
-      // otherwise, including on any task whose PR already merged.
-      const held =
-        task.mergedAt === null && (task.status === "reviewing" || task.status === "done");
-      if (!held) writeReviewPostPending(app, task.id, raw, null);
-      continue;
-    }
-    const pending = parsePendingReviewPost(raw);
-    // A merged task owes nothing, whatever its status: a recorded merge can
-    // land on a claimed or in_progress row, and a late give-up there would
-    // re-set a hold that nothing clears afterwards.
-    const owed =
-      task.mergedAt === null &&
-      (task.status === "reviewing" ||
-        task.status === "claimed" ||
-        task.status === "in_progress" ||
-        task.status === "done");
-    if (pending === null || !owed) {
-      writeReviewPostPending(app, task.id, raw, null);
-      reviewPostRetryBackoff.clear(task.id);
-      continue;
-    }
-    if (now - pending.createdAt > REVIEW_POST_MAX_AGE_MS) {
-      // An approving verdict that never posted leaves GitHub's older
-      // CHANGES_REQUESTED standing: hold instead of releasing. A review that
-      // did post (only its own-thread resolution kept failing) holds nothing.
-      const gaveUp =
-        isApprovingVerdict(pending.verdict) && !pending.posted
-          ? clearMarkerAndHold(app, task.id, raw)
-          : writeReviewPostPending(app, task.id, raw, null);
-      if (gaveUp) {
-        recordGithubSyncError(
-          app,
-          task.id,
-          pending.posted
-            ? "Gave up resolving this round's own review threads on GitHub after 24h of transient failures (the review itself posted)"
-            : "Gave up posting this round's review to GitHub after 24h of transient failures",
-        );
+    await runTaskStep(app, task.id, async () => {
+      const raw = task.reviewPostPending!;
+      if (raw === REVIEW_POST_FAILED_MARKER) {
+        // A terminal hold, never retried: kept while a human can still act on it
+        // (unmerged, and in review or approved and awaiting the merge), dropped
+        // otherwise, including on any task whose PR already merged.
+        const held =
+          task.mergedAt === null && (task.status === "reviewing" || task.status === "done");
+        if (!held) writeReviewPostPending(app, task.id, raw, null);
+        return;
       }
-      reviewPostRetryBackoff.clear(task.id);
-      continue;
-    }
-    if (attempted >= MAX_REVIEW_POST_RETRIES_PER_SWEEP) return;
-    if (!reviewPostRetryBackoff.shouldAttempt(task.id, now)) continue;
-    if (await isProjectGitHubPaused(app, project)) continue;
-    attempted++;
-    await attemptPendingReviewPost(app, task, project, pending, raw, true, onLanded);
+      const pending = parsePendingReviewPost(raw);
+      // A merged task owes nothing, whatever its status: a recorded merge can
+      // land on a claimed or in_progress row, and a late give-up there would
+      // re-set a hold that nothing clears afterwards.
+      const owed =
+        task.mergedAt === null &&
+        (task.status === "reviewing" ||
+          task.status === "claimed" ||
+          task.status === "in_progress" ||
+          task.status === "done");
+      if (pending === null || !owed) {
+        writeReviewPostPending(app, task.id, raw, null);
+        reviewPostRetryBackoff.clear(task.id);
+        return;
+      }
+      if (now - pending.createdAt > REVIEW_POST_MAX_AGE_MS) {
+        // An approving verdict that never posted leaves GitHub's older
+        // CHANGES_REQUESTED standing: hold instead of releasing. A review that
+        // did post (only its own-thread resolution kept failing) holds nothing.
+        const gaveUp =
+          isApprovingVerdict(pending.verdict) && !pending.posted
+            ? clearMarkerAndHold(app, task.id, raw)
+            : writeReviewPostPending(app, task.id, raw, null);
+        if (gaveUp) {
+          recordGithubSyncError(
+            app,
+            task.id,
+            pending.posted
+              ? "Gave up resolving this round's own review threads on GitHub after 24h of transient failures (the review itself posted)"
+              : "Gave up posting this round's review to GitHub after 24h of transient failures",
+          );
+        }
+        reviewPostRetryBackoff.clear(task.id);
+        return;
+      }
+      if (attempted >= MAX_REVIEW_POST_RETRIES_PER_SWEEP) return;
+      if (!reviewPostRetryBackoff.shouldAttempt(task.id, now)) return;
+      if (await isProjectGitHubPaused(app, project)) return;
+      attempted++;
+      await attemptPendingReviewPost(app, task, project, pending, raw, true, onLanded);
+    });
   }
 }

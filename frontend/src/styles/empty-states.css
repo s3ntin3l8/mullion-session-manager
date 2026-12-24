@@ -3290,6 +3290,11 @@ button.github-panel-row.gh-issue-row {
   font: inherit;
 }
 
+.task-card-superseded {
+  font-size: 0.625rem;
+  color: var(--dim);
+}
+
 .task-card-awaiting-merge {
   font-size: 0.625rem;
   padding: 1px 6px;

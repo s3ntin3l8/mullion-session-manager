@@ -200,9 +200,11 @@ export async function closeIssue(
   owner: string,
   repo: string,
   issueNumber: number,
+  stateReason?: "completed",
 ): Promise<void> {
   await githubRequest(token, owner, repo, "PATCH", `/issues/${issueNumber}`, {
     state: "closed",
+    ...(stateReason ? { state_reason: stateReason } : {}),
   });
 }
 
@@ -281,6 +283,22 @@ export async function getMergedClosingPullRequest(
   );
   const hit = data.repository?.issue?.closedByPullRequestsReferences?.nodes.find((n) => n.merged);
   return hit ? { number: hit.number, mergedAt: hit.mergedAt } : null;
+}
+
+/**
+ * The pull requests GitHub associates with a commit. Reads one page of 100: a
+ * PR past it is simply not found, which every caller treats as "no evidence".
+ */
+export async function listPullRequestsForCommit(
+  token: string,
+  owner: string,
+  repo: string,
+  sha: string,
+): Promise<Array<{ number: number; mergedAt: string | null; baseRef: string }>> {
+  const result = await githubRequest<
+    Array<{ number: number; merged_at: string | null; base: { ref: string } }>
+  >(token, owner, repo, "GET", `/commits/${encodeURIComponent(sha)}/pulls?per_page=100`);
+  return result.map((pr) => ({ number: pr.number, mergedAt: pr.merged_at, baseRef: pr.base.ref }));
 }
 
 /** #701 — fetches a single issue's title, used by task-watcher.ts's

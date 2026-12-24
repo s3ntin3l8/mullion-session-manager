@@ -54,7 +54,8 @@ export const clearReviewPostFailedMarker = sql<
 /**
  * The one `.set()` value for every site that records a merge (`mergedAt`): it
  * pairs the date with the reason clear (`clearNeedsHumanOnMerge`) and the
- * review-post marker clear, because a merged PR has nothing left to hold.
+ * review-post marker clear (and `endedSupersededAt`), because a merged PR has
+ * nothing left to hold.
  * `extra` carries the site's own columns (`archivedAt`, `status`, ...).
  * `test/services/task-merge-set-sites.test.ts` fails a site that assigns
  * `mergedAt` without it.
@@ -63,11 +64,13 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
   return {
     ...extra,
     mergedAt,
+    endedSupersededAt: null,
     needsHumanReason: clearNeedsHumanOnMerge,
     reviewPostPending: clearReviewPostFailedMarker,
     pendingReviewReturn: null,
   } as T & {
     mergedAt: Date;
+    endedSupersededAt: null;
     needsHumanReason: typeof clearNeedsHumanOnMerge;
     reviewPostPending: typeof clearReviewPostFailedMarker;
     pendingReviewReturn: null;

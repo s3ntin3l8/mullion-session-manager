@@ -263,6 +263,7 @@ const TASK_ROW_COLUMNS = {
   // above), typechecking clean while the API response quietly omitted it.
   mergedAt: tasks.mergedAt,
   archivedAt: tasks.archivedAt,
+  endedSupersededAt: tasks.endedSupersededAt,
   // Every column the shared task type names must be selected here.
 } satisfies Record<keyof TaskWorkerSlot, unknown> & Record<string, unknown>;
 

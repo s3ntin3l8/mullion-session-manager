@@ -5,6 +5,7 @@ import { LOCAL_HOST_ID } from "./host-registry.js";
 import { noteHostReachable } from "./host-warn-throttle.js";
 import { resolveBackend, warnHostError } from "./session-backend.js";
 import { killSession } from "./session-lifecycle.js";
+import { runTaskStep } from "./task-slow-work.js";
 
 // #2804 — a Task Master session (worker, review, rebase worker) is only ever hidden
 // from the sidebar through the task's CURRENT sessionId/reviewSessionId, and only
@@ -29,7 +30,7 @@ const MSG_BUSY = "task orphan sweep: host busy (concurrency cap reached), retryi
 type Reason = "unlinked" | "archived-task";
 interface Candidate {
   sessionId: number;
-  taskId: number | null;
+  taskId: number;
   hostId: string;
   reason: Reason;
 }
@@ -50,8 +51,9 @@ let sweeping = false;
  * "dead": `killSession` flips the row to `killed` even when the terminate failed,
  * which would leave an untracked process behind. Each candidate is re-read right
  * before its kill, so an unarchive or a relink that lands during the host round
- * trip keeps its session. Returns the number of sessions ended. Never throws; one
- * overlapping call is dropped.
+ * trip keeps its session. Each kill runs as a task step (#4335), so a slow one is
+ * left to finish in the background. Returns the number of sessions ended by the
+ * time it returns. Never throws; one overlapping call is dropped.
  */
 export async function sweepTaskSessions(app: FastifyInstance, now = Date.now()): Promise<number> {
   if (sweeping) return 0;
@@ -82,22 +84,24 @@ export async function sweepTaskSessions(app: FastifyInstance, now = Date.now()):
         }
         noteHostReachable(app.log, hostId, MSG_UNREACHABLE, MSG_BUSY, MSG_REJECTED);
         for (const c of group) {
-          // The candidate list predates the host round trip: an unarchive or a relink
-          // may have landed since, so confirm this one is still due before killing.
-          if (findCandidates(app, Date.now(), c.sessionId).length === 0) continue;
-          app.log.warn(
-            { sessionId: c.sessionId, taskId: c.taskId, hostId, reason: c.reason },
-            "task orphan sweep: ending a task session that should no longer be running",
-          );
-          try {
-            // null: the row is gone, nothing was ended.
-            if ((await killSession(app, c.sessionId, "detach")) !== null) ended += 1;
-          } catch (err) {
+          await runTaskStep(app, c.taskId, async () => {
+            // The candidate list predates the host round trip: an unarchive or a relink
+            // may have landed since, so confirm this one is still due before killing.
+            if (findCandidates(app, Date.now(), c.sessionId).length === 0) return;
             app.log.warn(
-              { err, sessionId: c.sessionId, taskId: c.taskId },
-              "task orphan sweep: killSession threw, retrying next tick",
+              { sessionId: c.sessionId, taskId: c.taskId, hostId, reason: c.reason },
+              "task orphan sweep: ending a task session that should no longer be running",
             );
-          }
+            try {
+              // null: the row is gone, nothing was ended.
+              if ((await killSession(app, c.sessionId, "detach")) !== null) ended += 1;
+            } catch (err) {
+              app.log.warn(
+                { err, sessionId: c.sessionId, taskId: c.taskId },
+                "task orphan sweep: killSession threw, retrying next tick",
+              );
+            }
+          });
         }
       }),
     );
@@ -135,7 +139,8 @@ function findCandidates(app: FastifyInstance, now: number, onlySessionId?: numbe
   for (const row of unlinked) {
     byId.set(row.id, {
       sessionId: row.id,
-      taskId: row.taskId,
+      // Not null: the query filters on it.
+      taskId: row.taskId!,
       hostId: row.hostId ?? LOCAL_HOST_ID,
       reason: "unlinked",
     });

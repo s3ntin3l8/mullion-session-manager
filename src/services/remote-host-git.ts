@@ -1,4 +1,5 @@
 import {
+  REBASE_REMOTE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -19,6 +20,7 @@ import type { BranchHeadComparison } from "./git-diff.js";
 import type { BranchChanges, BranchChangesQuery } from "./git-branch-changes.js";
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
+import type { CommitContainment } from "./git-containment.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { GitDiffStats } from "./git-diff.js";
@@ -166,7 +168,9 @@ const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
 // Issue #1672 — guarded checkout/create/rebase sit above the agent's worst case
 // so a proxy timeout never reports a healthy host as unreachable.
 const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;
-const GIT_REBASE_REQUEST_TIMEOUT_MS = 150_000;
+// Issue #4333 — rebase-remote runs a `git worktree add`, so this waits longer
+// than its worst case, plus headroom. rebase and branch-pull share it.
+const GIT_REBASE_REQUEST_TIMEOUT_MS = REBASE_REMOTE_WORST_CASE_MS + 30_000;
 
 // #484 — the four task-git proxy calls each wrap an agent-side git
 // shell-out with its own timeout (git-push.ts/git-refs.ts/git-status.ts/
@@ -826,6 +830,16 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
       return request(
         `/internal/git-base-ref${q(cwd)}${head}`,
+        undefined,
+        GIT_BASE_REF_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Mirrors /internal/git-contained; it fetches origin first. An agent that
+     * predates it answers 404. */
+    commitContainment(cwd: string, sha: string): Promise<CommitContainment> {
+      return request(
+        `/internal/git-contained${q(cwd)}&sha=${encodeURIComponent(sha)}`,
         undefined,
         GIT_BASE_REF_REQUEST_TIMEOUT_MS,
       );

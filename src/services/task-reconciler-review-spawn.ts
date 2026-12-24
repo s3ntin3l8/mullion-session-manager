@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNull, lt, lte, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -19,7 +20,6 @@ import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task
 import { pushFinishedRebases } from "./task-rebase-push.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
-import { isTaskBusy } from "./task-slow-work.js";
 
 /**
  * Review agent decision (this phase's binding design) — when a project or
@@ -164,158 +164,164 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        // Cheap, before the uncached reviewer resolution below.
-        if (!task.worktreePath || isTaskBusy(task.id)) continue;
-        if (
-          task.rebaseStartedAt !== null &&
-          now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-        ) {
-          continue;
-        }
-        // A rapid-exit rebase abort nulls rebaseStartedAt (settleRapidRebaseExit)
-        // and parks the retry until rapidExitRetryAfter. A reviewer spawned in
-        // that gap would be terminated by the retry's pre-removal cleanup, so
-        // hold until the backoff ends. attemptAutoRebase's own use of
-        // rebaseStartedAt is unchanged.
-        if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) {
-          continue;
-        }
-        const reviewCommand = resolveReviewAgentCommand(app, {
-          taskReviewAgent: task.reviewAgent,
-          issueBody: task.body,
-          projectDefaultReviewAgent: project.defaultReviewAgent,
-        });
-        // No reviewer configured for this task — never spawn one, exactly the
-        // pre-#738-followup behavior. The SAME predicate `deriveReviewPhase`
-        // (task-approval-state.ts) announces a coming review on, called with
-        // the real values rather than relying on call order, so the board
-        // cannot promise what this pass will not do. Cheap check, done before
-        // any network call.
-        const reviewerConfigured = reviewCommand !== null;
-        if (
-          !canSpawnReviewer(task, {
-            taskMasterEnabled: resolvedTaskMaster.enabled,
-            reviewerConfigured,
-          }) ||
-          // Narrows `reviewCommand` for the spawn below; `canSpawnReviewer`
-          // has already refused the null case, so this never fires on its own.
-          reviewCommand === null
-        ) {
-          continue;
-        }
+        await runTaskStep(app, task.id, async () => {
+          // Cheap, before the uncached reviewer resolution below.
+          if (!task.worktreePath) return;
+          if (
+            task.rebaseStartedAt !== null &&
+            now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+          ) {
+            return;
+          }
+          // A rapid-exit rebase abort nulls rebaseStartedAt (settleRapidRebaseExit)
+          // and parks the retry until rapidExitRetryAfter. A reviewer spawned in
+          // that gap would be terminated by the retry's pre-removal cleanup, so
+          // hold until the backoff ends. attemptAutoRebase's own use of
+          // rebaseStartedAt is unchanged.
+          if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) {
+            return;
+          }
+          const reviewCommand = resolveReviewAgentCommand(app, {
+            taskReviewAgent: task.reviewAgent,
+            issueBody: task.body,
+            projectDefaultReviewAgent: project.defaultReviewAgent,
+          });
+          // No reviewer configured for this task — never spawn one, exactly the
+          // pre-#738-followup behavior. The SAME predicate `deriveReviewPhase`
+          // (task-approval-state.ts) announces a coming review on, called with
+          // the real values rather than relying on call order, so the board
+          // cannot promise what this pass will not do. Cheap check, done before
+          // any network call.
+          const reviewerConfigured = reviewCommand !== null;
+          if (
+            !canSpawnReviewer(task, {
+              taskMasterEnabled: resolvedTaskMaster.enabled,
+              reviewerConfigured,
+            }) ||
+            // Narrows `reviewCommand` for the spawn below; `canSpawnReviewer`
+            // has already refused the null case, so this never fires on its own.
+            reviewCommand === null
+          ) {
+            return;
+          }
 
-        const reviewCliModelAgent = commandModelCli(reviewCommand);
-        const reviewModel = commandIsOpencode(reviewCommand)
-          ? (resolveOpenCodeModel(app, {
-              // Not task.model / modelOverride: those are the *worker's*
-              // record and choice, and passing them here would outrank (and
-              // so silently discard) the reviewer-role directive and setting.
-              // The reviewer's own task-level choice is reviewerModel.
-              taskModel: task.reviewerModel ?? null,
-              issueBody: task.body,
-              role: "reviewer",
-            }) ?? undefined)
-          : reviewCliModelAgent !== null
-            ? (resolveCliModel(app, reviewCliModelAgent, {
+          const reviewCliModelAgent = commandModelCli(reviewCommand);
+          const reviewModel = commandIsOpencode(reviewCommand)
+            ? (resolveOpenCodeModel(app, {
+                // Not task.model / modelOverride: those are the *worker's*
+                // record and choice, and passing them here would outrank (and
+                // so silently discard) the reviewer-role directive and setting.
+                // The reviewer's own task-level choice is reviewerModel.
                 taskModel: task.reviewerModel ?? null,
                 issueBody: task.body,
                 role: "reviewer",
               }) ?? undefined)
-            : undefined;
-        const reviewSmallModel = resolveReviewerSmallModel(app, task, reviewCommand);
+            : reviewCliModelAgent !== null
+              ? (resolveCliModel(app, reviewCliModelAgent, {
+                  taskModel: task.reviewerModel ?? null,
+                  issueBody: task.body,
+                  role: "reviewer",
+                }) ?? undefined)
+              : undefined;
+          const reviewSmallModel = resolveReviewerSmallModel(app, task, reviewCommand);
 
-        const ci = await resolveReviewCi(
-          app,
-          task,
-          project,
-          resolvedTaskMaster.reviewCiWaitMinutes,
-          now,
-          resolvedTaskMaster.reviewDuringCi,
-        );
-        if (ci === "wait") continue;
-        if (ci !== undefined && "conflict" in ci) {
-          await holdConflictingReview(
+          const ci = await resolveReviewCi(
             app,
             task,
             project,
-            ci.conflict.baseRef,
-            resolvedTaskMaster,
-            autoReturnTask,
-          );
-          continue;
-        }
-        clearConflictHold(app, task);
-
-        // Claim the slot immediately before the spawn's own I/O (the CI
-        // lookup above is read-only — nothing to protect there) — CAS
-        // re-checks status/reviewSessionId/reviewSpawnClaimedAt all still
-        // match what was read at the top of this pass, so a concurrent
-        // reject/give-up/approve that landed while the CI lookup was in
-        // flight wins outright instead of racing a spawn into existence
-        // for a task that's already moved on. See schema.ts's
-        // `reviewSpawnClaimedAt` doc comment. A claim older than
-        // REVIEW_SPAWN_CLAIM_STALE_MS is treated as abandoned (a prior
-        // attempt's process died mid-claim) and reclaimable, same as a null
-        // one — see that constant's own doc comment.
-        const claimed = app.db
-          .update(tasks)
-          .set({ reviewSpawnClaimedAt: new Date(now) })
-          .where(
-            and(
-              eq(tasks.id, task.id),
-              eq(tasks.status, "reviewing"),
-              isNull(tasks.reviewSessionId),
-              isNull(tasks.reviewRunId),
-              or(
-                isNull(tasks.reviewSpawnClaimedAt),
-                lt(tasks.reviewSpawnClaimedAt, new Date(now - REVIEW_SPAWN_CLAIM_STALE_MS)),
-              ),
-            ),
-          )
-          .run();
-        if (claimed.changes === 0) continue;
-
-        // #3639 — same hold as processHermesDispatch. A session reviewer
-        // reads the worktree, including commits the pull request does not
-        // have yet; dispatching it before the push lands reviews a round
-        // GitHub will not see, and the next pass can park the task as
-        // no-progress. Release the claim so the next tick can retry.
-        const headSha = ci !== undefined && "headSha" in ci ? ci.headSha : null;
-        const baseRef = ci !== undefined && "headSha" in ci ? ci.baseRef : undefined;
-        if (
-          headSha !== null &&
-          (await holdForUnpushedHead(
-            app,
-            task,
-            headSha,
+            resolvedTaskMaster.reviewCiWaitMinutes,
             now,
-            {
-              backoff: draftPrRetryBackoff,
-              push: (compared) => maybeOpenDraftPR(app, task, project, compared),
-            },
-            baseRef,
-          ))
-        ) {
-          app.db
+            resolvedTaskMaster.reviewDuringCi,
+          );
+          if (ci === "wait") return;
+          if (ci !== undefined && "conflict" in ci) {
+            await holdConflictingReview(
+              app,
+              task,
+              project,
+              ci.conflict.baseRef,
+              resolvedTaskMaster,
+              autoReturnTask,
+            );
+            return;
+          }
+          clearConflictHold(app, task);
+
+          // Claim the slot immediately before the spawn's own I/O (the CI
+          // lookup above is read-only — nothing to protect there) — CAS
+          // re-checks status/reviewSessionId/reviewSpawnClaimedAt all still
+          // match what was read at the top of this pass, so a concurrent
+          // reject/give-up/approve that landed while the CI lookup was in
+          // flight wins outright instead of racing a spawn into existence
+          // for a task that's already moved on. See schema.ts's
+          // `reviewSpawnClaimedAt` doc comment. A claim older than
+          // REVIEW_SPAWN_CLAIM_STALE_MS is treated as abandoned (a prior
+          // attempt's process died mid-claim) and reclaimable, same as a null
+          // one — see that constant's own doc comment.
+          const claimed = app.db
             .update(tasks)
-            .set({ reviewSpawnClaimedAt: null })
+            .set({ reviewSpawnClaimedAt: new Date(now) })
             .where(
-              and(eq(tasks.id, task.id), isNull(tasks.reviewSessionId), isNull(tasks.reviewRunId)),
+              and(
+                eq(tasks.id, task.id),
+                eq(tasks.status, "reviewing"),
+                isNull(tasks.reviewSessionId),
+                isNull(tasks.reviewRunId),
+                or(
+                  isNull(tasks.reviewSpawnClaimedAt),
+                  lt(tasks.reviewSpawnClaimedAt, new Date(now - REVIEW_SPAWN_CLAIM_STALE_MS)),
+                ),
+              ),
             )
             .run();
-          continue;
-        }
+          if (claimed.changes === 0) return;
 
-        await spawnReviewAgentNow(
-          app,
-          task,
-          project,
-          resolvedTaskMaster.skipPermissions,
-          reviewCommand,
-          ci,
-          reviewModel,
-          reviewSmallModel,
-        );
+          // #3639 — same hold as processHermesDispatch. A session reviewer
+          // reads the worktree, including commits the pull request does not
+          // have yet; dispatching it before the push lands reviews a round
+          // GitHub will not see, and the next pass can park the task as
+          // no-progress. Release the claim so the next tick can retry.
+          const headSha = ci !== undefined && "headSha" in ci ? ci.headSha : null;
+          const baseRef = ci !== undefined && "headSha" in ci ? ci.baseRef : undefined;
+          if (
+            headSha !== null &&
+            (await holdForUnpushedHead(
+              app,
+              task,
+              headSha,
+              now,
+              {
+                backoff: draftPrRetryBackoff,
+                push: (compared) => maybeOpenDraftPR(app, task, project, compared),
+              },
+              baseRef,
+            ))
+          ) {
+            app.db
+              .update(tasks)
+              .set({ reviewSpawnClaimedAt: null })
+              .where(
+                and(
+                  eq(tasks.id, task.id),
+                  isNull(tasks.reviewSessionId),
+                  isNull(tasks.reviewRunId),
+                ),
+              )
+              .run();
+            return;
+          }
+
+          await spawnReviewAgentNow(
+            app,
+            task,
+            project,
+            resolvedTaskMaster.skipPermissions,
+            reviewCommand,
+            ci,
+            reviewModel,
+            reviewSmallModel,
+          );
+        });
       }
     }),
   );

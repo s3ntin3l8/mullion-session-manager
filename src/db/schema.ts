@@ -2145,6 +2145,12 @@ export const tasks = sqliteTable(
     // services needs no auditing. Unarchive clears only this column, never
     // mergedAt.
     archivedAt: integer("archived_at", { mode: "timestamp" }),
+    // #4337 — this task ended `done` as superseded: its branch held nothing
+    // beyond the base, so its PR is closed and there is nothing to merge.
+    // Set by `endReviewingTask`; cleared when the task leaves `done` or records
+    // a merge. Null = not superseded this way. Not `supersededAt` below, which
+    // marks a copy displaced by a project merge.
+    endedSupersededAt: integer("ended_superseded_at", { mode: "timestamp" }),
     // #2292 — this copy was superseded by a project merge
     // (project-merge.ts's `mergeProjects`): another task now owns the issue,
     // so this row must never start a worker of its own. A durable marker

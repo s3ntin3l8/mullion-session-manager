@@ -6,6 +6,7 @@
 // auto-return, so the two paths can't drift into two different re-seed
 // behaviors — but they DO differ on one thing (see `opts.force` below),
 // because reject and review-feedback have fundamentally different audiences.
+import { runTaskStep } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import { sessions, tasks } from "../db/schema.js";
@@ -620,94 +621,96 @@ export async function recheckAdoptedSeeds(app: FastifyInstance, now = Date.now()
 
 async function recheckEach(app: FastifyInstance, now: number): Promise<void> {
   for (const [taskId, pending] of [...pendingAdoptedSeeds]) {
-    const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (
-      !task ||
-      task.status !== "in_progress" ||
-      task.sessionId !== pending.sessionId ||
-      task.seedDelivered !== false ||
-      now - pending.adoptedAt > ADOPTED_SEED_MAX_AGE_MS
-    ) {
-      pendingAdoptedSeeds.delete(taskId);
-      continue;
-    }
-    if (now - pending.adoptedAt < ADOPTED_SEED_GRACE_MS) continue;
-
-    const state = await readLiveWorkerState(app, task);
-    // Gone: the ordinary dead-session handling owns it. Unreachable or blocked:
-    // say nothing about whether it has the seed, so look again next tick.
-    if (state.kind === "none") {
-      pendingAdoptedSeeds.delete(taskId);
-      continue;
-    }
-    if (state.kind !== "quiet") continue;
-
-    let hasSeed: boolean;
-    let absenceShown: boolean;
-    try {
-      const screen = await resolveBackend(app, state.hostId).getRenderedScrollback(
-        String(task.sessionId),
-      );
-      // true: the seed is there. false: the transcript answered, about a seed it
-      // can measure, and it is not there. null: nothing here can say.
-      let verdict: boolean | null = screenShowsSeed(screen, pending.prompt) ? true : null;
-      if (verdict === null) {
-        const fromTranscript = await transcriptShowsSeed(
-          app,
-          state.hostId,
-          task.sessionId!,
-          pending.prompt,
-        ).catch(() => null);
-        // A prompt too terse to yield a fragment shows up nowhere, so "absent"
-        // would be a guess: it is cannot-say, not false.
-        const measurable = seedFragments(pending.prompt).length > 0;
-        verdict =
-          fromTranscript === true ? true : fromTranscript === false && measurable ? false : null;
+    await runTaskStep(app, taskId, async () => {
+      const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+      if (
+        !task ||
+        task.status !== "in_progress" ||
+        task.sessionId !== pending.sessionId ||
+        task.seedDelivered !== false ||
+        now - pending.adoptedAt > ADOPTED_SEED_MAX_AGE_MS
+      ) {
+        pendingAdoptedSeeds.delete(taskId);
+        return;
       }
-      hasSeed = verdict ?? pending.seedCertain;
-      // Typed because absence was shown, or only because delivery could not be
-      // confirmed: the log says which.
-      absenceShown = verdict === false;
-      if (verdict === null && pending.seedCertain) {
-        app.log.info(
+      if (now - pending.adoptedAt < ADOPTED_SEED_GRACE_MS) return;
+
+      const state = await readLiveWorkerState(app, task);
+      // Gone: the ordinary dead-session handling owns it. Unreachable or blocked:
+      // say nothing about whether it has the seed, so look again next tick.
+      if (state.kind === "none") {
+        pendingAdoptedSeeds.delete(taskId);
+        return;
+      }
+      if (state.kind !== "quiet") return;
+
+      let hasSeed: boolean;
+      let absenceShown: boolean;
+      try {
+        const screen = await resolveBackend(app, state.hostId).getRenderedScrollback(
+          String(task.sessionId),
+        );
+        // true: the seed is there. false: the transcript answered, about a seed it
+        // can measure, and it is not there. null: nothing here can say.
+        let verdict: boolean | null = screenShowsSeed(screen, pending.prompt) ? true : null;
+        if (verdict === null) {
+          const fromTranscript = await transcriptShowsSeed(
+            app,
+            state.hostId,
+            task.sessionId!,
+            pending.prompt,
+          ).catch(() => null);
+          // A prompt too terse to yield a fragment shows up nowhere, so "absent"
+          // would be a guess: it is cannot-say, not false.
+          const measurable = seedFragments(pending.prompt).length > 0;
+          verdict =
+            fromTranscript === true ? true : fromTranscript === false && measurable ? false : null;
+        }
+        hasSeed = verdict ?? pending.seedCertain;
+        // Typed because absence was shown, or only because delivery could not be
+        // confirmed: the log says which.
+        absenceShown = verdict === false;
+        if (verdict === null && pending.seedCertain) {
+          app.log.info(
+            { taskId, sessionId: task.sessionId },
+            `${pending.logContext}: nothing shows the seed on the adopted session and nothing can say it is missing; not typing it again (the spawn certainly carried it)`,
+          );
+        }
+      } catch (err) {
+        app.log.warn(
+          { err, taskId, sessionId: task.sessionId },
+          `${pending.logContext}: could not read the adopted session's output, will check again`,
+        );
+        return;
+      }
+      if (!hasSeed) {
+        const outcome = await promptLiveTaskWorker(
+          app,
+          task,
+          pending.prompt,
+          pending.logContext,
+          state,
+        );
+        if (outcome !== "typed") return;
+        app.log.warn(
           { taskId, sessionId: task.sessionId },
-          `${pending.logContext}: nothing shows the seed on the adopted session and nothing can say it is missing; not typing it again (the spawn certainly carried it)`,
+          absenceShown
+            ? `${pending.logContext}: the adopted re-seed session had no seed — typed it`
+            : `${pending.logContext}: could not confirm the seed reached the adopted re-seed session (delivery was not certain) — typed it`,
         );
       }
-    } catch (err) {
-      app.log.warn(
-        { err, taskId, sessionId: task.sessionId },
-        `${pending.logContext}: could not read the adopted session's output, will check again`,
-      );
-      continue;
-    }
-    if (!hasSeed) {
-      const outcome = await promptLiveTaskWorker(
-        app,
-        task,
-        pending.prompt,
-        pending.logContext,
-        state,
-      );
-      if (outcome !== "typed") continue;
-      app.log.warn(
-        { taskId, sessionId: task.sessionId },
-        absenceShown
-          ? `${pending.logContext}: the adopted re-seed session had no seed — typed it`
-          : `${pending.logContext}: could not confirm the seed reached the adopted re-seed session (delivery was not certain) — typed it`,
-      );
-    }
-    app.db
-      .update(tasks)
-      .set({ seedDelivered: true })
-      .where(
-        and(
-          eq(tasks.id, taskId),
-          eq(tasks.sessionId, pending.sessionId),
-          eq(tasks.status, "in_progress"),
-        ),
-      )
-      .run();
-    pendingAdoptedSeeds.delete(taskId);
+      app.db
+        .update(tasks)
+        .set({ seedDelivered: true })
+        .where(
+          and(
+            eq(tasks.id, taskId),
+            eq(tasks.sessionId, pending.sessionId),
+            eq(tasks.status, "in_progress"),
+          ),
+        )
+        .run();
+      pendingAdoptedSeeds.delete(taskId);
+    });
   }
 }

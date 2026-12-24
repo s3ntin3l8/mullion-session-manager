@@ -1,3 +1,4 @@
+import { runTaskStep } from "./task-slow-work.js";
 import { createHash } from "node:crypto";
 import { and, eq, gte, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -265,55 +266,57 @@ export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstan
   if (rows.length === 0) return;
 
   for (const { task, project } of rows) {
-    if (!hasReviewHandle(task)) continue; // guaranteed by the query above
-    const dueAt = inconclusiveRetryDueAt(task, project, resolvedTaskMaster);
-    if (dueAt === null || now < dueAt.getTime()) continue;
+    await runTaskStep(app, task.id, async () => {
+      if (!hasReviewHandle(task)) return; // guaranteed by the query above
+      const dueAt = inconclusiveRetryDueAt(task, project, resolvedTaskMaster);
+      if (dueAt === null || now < dueAt.getTime()) return;
 
-    // Whichever handle the stalled review has — one of the two is null.
-    const staleReviewSessionId = task.reviewSessionId;
-    const staleReviewRunId = task.reviewRunId;
-    const updated = app.db
-      .update(tasks)
-      .set({
-        reviewSessionId: null,
-        reviewFindingsIngestedSessionId: null,
-        reviewSeedDelivered: null,
-        reviewSpawnClaimedAt: null,
-        ...CLEARED_REVIEW_RUN,
-        inconclusiveReviewRearmCount: task.inconclusiveReviewRearmCount + 1,
-      })
-      .where(
-        and(
-          eq(tasks.id, task.id),
-          eq(tasks.status, "reviewing"),
-          eq(tasks.lastReviewVerdict, "inconclusive"),
-          staleReviewSessionId === null
-            ? isNull(tasks.reviewSessionId)
-            : eq(tasks.reviewSessionId, staleReviewSessionId),
-          staleReviewRunId === null
-            ? isNull(tasks.reviewRunId)
-            : eq(tasks.reviewRunId, staleReviewRunId),
-          eq(tasks.inconclusiveReviewRearmCount, task.inconclusiveReviewRearmCount),
-        ),
-      )
-      .run();
-    if (updated.changes === 0) continue;
+      // Whichever handle the stalled review has — one of the two is null.
+      const staleReviewSessionId = task.reviewSessionId;
+      const staleReviewRunId = task.reviewRunId;
+      const updated = app.db
+        .update(tasks)
+        .set({
+          reviewSessionId: null,
+          reviewFindingsIngestedSessionId: null,
+          reviewSeedDelivered: null,
+          reviewSpawnClaimedAt: null,
+          ...CLEARED_REVIEW_RUN,
+          inconclusiveReviewRearmCount: task.inconclusiveReviewRearmCount + 1,
+        })
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.status, "reviewing"),
+            eq(tasks.lastReviewVerdict, "inconclusive"),
+            staleReviewSessionId === null
+              ? isNull(tasks.reviewSessionId)
+              : eq(tasks.reviewSessionId, staleReviewSessionId),
+            staleReviewRunId === null
+              ? isNull(tasks.reviewRunId)
+              : eq(tasks.reviewRunId, staleReviewRunId),
+            eq(tasks.inconclusiveReviewRearmCount, task.inconclusiveReviewRearmCount),
+          ),
+        )
+        .run();
+      if (updated.changes === 0) return;
 
-    // Same reasoning as the in_progress -> reviewing transition's own kill
-    // call (#772) — the write above just nulled reviewSessionId, orphaning
-    // the stalled session with no task row pointing at it anymore. Killed
-    // AFTER the CAS succeeds, not before: a lost race against a concurrent
-    // approve/reject/give-up must not leave a session killed out from under
-    // a row this sweep no longer actually touched.
-    stopHermesRunQuietly(app, staleReviewRunId);
-    if (staleReviewSessionId !== null) {
-      void killSession(app, staleReviewSessionId).catch((err) => {
-        app.log.warn(
-          { err, taskId: task.id, reviewSessionId: staleReviewSessionId },
-          "task reconcile: failed to kill the stalled review session",
-        );
-      });
-    }
+      // Same reasoning as the in_progress -> reviewing transition's own kill
+      // call (#772) — the write above just nulled reviewSessionId, orphaning
+      // the stalled session with no task row pointing at it anymore. Killed
+      // AFTER the CAS succeeds, not before: a lost race against a concurrent
+      // approve/reject/give-up must not leave a session killed out from under
+      // a row this sweep no longer actually touched.
+      stopHermesRunQuietly(app, staleReviewRunId);
+      if (staleReviewSessionId !== null) {
+        void killSession(app, staleReviewSessionId).catch((err) => {
+          app.log.warn(
+            { err, taskId: task.id, reviewSessionId: staleReviewSessionId },
+            "task reconcile: failed to kill the stalled review session",
+          );
+        });
+      }
+    });
   }
 }
 
@@ -348,55 +351,57 @@ async function flagExhaustedInconclusiveReviews(app: FastifyInstance): Promise<v
     .all();
 
   for (const { task, project } of rows) {
-    // Baseline the head this round reviewed (best effort, from the poller's
-    // cache) so `reannounceCappedTasksAfterHumanPush` re-arms only on a
-    // genuine later push; a null baseline is treated there as "unknown" and
-    // would undo this flag on the next tick (it also skips this reason when
-    // the cache was cold and the baseline stays null).
-    let headSha: string | null = null;
-    if (task.lastReviewedHeadSha === null && task.prNumber !== null) {
-      try {
-        const repoRef = await resolveRepoRef(app, project);
-        const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
-        headSha = cached?.prs.find((p) => p.number === task.prNumber)?.headSha ?? null;
-      } catch {
-        headSha = null;
+    await runTaskStep(app, task.id, async () => {
+      // Baseline the head this round reviewed (best effort, from the poller's
+      // cache) so `reannounceCappedTasksAfterHumanPush` re-arms only on a
+      // genuine later push; a null baseline is treated there as "unknown" and
+      // would undo this flag on the next tick (it also skips this reason when
+      // the cache was cold and the baseline stays null).
+      let headSha: string | null = null;
+      if (task.lastReviewedHeadSha === null && task.prNumber !== null) {
+        try {
+          const repoRef = await resolveRepoRef(app, project);
+          const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
+          headSha = cached?.prs.find((p) => p.number === task.prNumber)?.headSha ?? null;
+        } catch {
+          headSha = null;
+        }
       }
-    }
-    const flagged = app.db
-      .update(tasks)
-      .set({
-        autoReturnCapAnnouncedAt: new Date(),
-        needsHumanReason: "review-inconclusive",
-        ...(headSha !== null ? { lastReviewedHeadSha: headSha } : {}),
-      })
-      .where(
-        and(
-          eq(tasks.id, task.id),
-          eq(tasks.status, "reviewing"),
-          eq(tasks.lastReviewVerdict, "inconclusive"),
-          isNull(tasks.autoReturnCapAnnouncedAt),
-          gte(tasks.inconclusiveReviewRearmCount, MAX_AUTOMATIC_INCONCLUSIVE_REARMS),
-        ),
-      )
-      .run();
-    if (flagged.changes === 0) continue;
-    app.log.warn(
-      { taskId: task.id, rearms: task.inconclusiveReviewRearmCount },
-      "task reconcile: the review ended without a verdict after its automatic re-arm — flagged for a human",
-    );
-    // Set BEFORE the post: a crash in between leaves the banner right with only
-    // the comment missing. A failed post must not fail the tick.
-    try {
-      await postReviewFindingsComment(app, task, project, {
-        body: "The review ended without a verdict twice, and Mullion has stopped re-running it automatically. A human needs to retry the review or review this PR by hand.",
-      });
-    } catch (err) {
+      const flagged = app.db
+        .update(tasks)
+        .set({
+          autoReturnCapAnnouncedAt: new Date(),
+          needsHumanReason: "review-inconclusive",
+          ...(headSha !== null ? { lastReviewedHeadSha: headSha } : {}),
+        })
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.status, "reviewing"),
+            eq(tasks.lastReviewVerdict, "inconclusive"),
+            isNull(tasks.autoReturnCapAnnouncedAt),
+            gte(tasks.inconclusiveReviewRearmCount, MAX_AUTOMATIC_INCONCLUSIVE_REARMS),
+          ),
+        )
+        .run();
+      if (flagged.changes === 0) return;
       app.log.warn(
-        { err, taskId: task.id },
-        "task reconcile: failed to post the inconclusive-review notice",
+        { taskId: task.id, rearms: task.inconclusiveReviewRearmCount },
+        "task reconcile: the review ended without a verdict after its automatic re-arm — flagged for a human",
       );
-    }
+      // Set BEFORE the post: a crash in between leaves the banner right with only
+      // the comment missing. A failed post must not fail the tick.
+      try {
+        await postReviewFindingsComment(app, task, project, {
+          body: "The review ended without a verdict twice, and Mullion has stopped re-running it automatically. A human needs to retry the review or review this PR by hand.",
+        });
+      } catch (err) {
+        app.log.warn(
+          { err, taskId: task.id },
+          "task reconcile: failed to post the inconclusive-review notice",
+        );
+      }
+    });
   }
 }
 

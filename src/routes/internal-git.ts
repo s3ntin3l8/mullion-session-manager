@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import path from "node:path";
 import { parseGitRemote } from "../services/git-remote.js";
+import { readCommitContainment } from "../services/git-containment.js";
 import { readBranchChanges } from "../services/git-branch-changes.js";
 import { readGitBranch } from "../services/git-branch.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "../services/git-status.js";
@@ -697,6 +698,21 @@ export function registerGitRoutes(app: FastifyInstance): void {
   );
 
   const fullCommitSha = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+  // Whether a commit is already on the default branch (fetches origin first).
+  app.get<{ Querystring: { cwd?: string; sha?: string } }>(
+    "/internal/git-contained",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, sha } = request.query;
+      if (!cwd || !sha || !fullCommitSha.test(sha)) {
+        return reply.badRequest("cwd and a full commit SHA are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return readCommitContainment(resolvedCwd, sha);
+    },
+  );
+
   app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string } }>(
     "/internal/git-compare-branch",
     INTERNAL_RATE_LIMIT,

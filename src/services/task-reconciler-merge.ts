@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -37,7 +38,6 @@ import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
-import { isTaskBusy, runTaskWork } from "./task-slow-work.js";
 
 // Merge-on-approve sweep — approving a task on a project with
 // projects.mergeOnApprove sets tasks.mergeRequestedAt (routes/tasks.ts's
@@ -571,31 +571,32 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
 
   // Deliberately NOT grouped/concurrent by host the way retryStrandedDraftPRs
   // is above. That grouping exists because openDraftPRForTask does a real
-  // git push with up to GIT_TIMEOUT_MS (120s); this sweep only ever makes
-  // GitHub API calls with a 5s timeout (REQUEST_TIMEOUT_MS, github-request.ts),
-  // so there's no slow-host stall here worth isolating a flat sequential
-  // loop from.
+  // git push with up to GIT_TIMEOUT_MS (120s). This sweep can also wait on a
+  // slow host (a behind PR is rebased there, for minutes), which runTaskWork
+  // below keeps from holding up the loop.
   for (const { task, project } of rows) {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
-    // Same hold as processAutoApprovals: not while the approving review is unposted.
-    if (isTaskBusy(task.id) || holdsForReviewPost(task)) continue;
-    if (!mergeRetryBackoff.shouldAttempt(task.id, now)) continue;
-    // #759 — see the draft-PR sweep's own comment.
-    if (await isProjectGitHubPaused(app, project)) continue;
+    await runTaskStep(app, task.id, async () => {
+      // Same hold as processAutoApprovals: not while the approving review is unposted.
+      if (holdsForReviewPost(task)) return;
+      if (!mergeRetryBackoff.shouldAttempt(task.id, now)) return;
+      // #759 — see the draft-PR sweep's own comment.
+      if (await isProjectGitHubPaused(app, project)) return;
 
-    attempted++;
-    // Hermes review, PR #827 (round 3): the ledger MUST preserve
-    // `lastReassertedSha` here — this write ran unconditionally, without
-    // preserving it, immediately before every `attemptMerge` call. That
-    // silently wiped the re-assert memoization on the very next tick
-    // regardless of what `attemptMerge` itself had just recorded, making the
-    // round-2 fix a complete no-op: the exact "re-post an identical APPROVE
-    // every tick forever" spin it was written to prevent. The ledger keeps
-    // the site's own fields across a record unless the caller overrides
-    // them, so this write carries the memoized SHA over untouched.
-    mergeRetryBackoff.record(task.id, now);
+      attempted++;
+      // Hermes review, PR #827 (round 3): the ledger MUST preserve
+      // `lastReassertedSha` here — this write ran unconditionally, without
+      // preserving it, immediately before every `attemptMerge` call. That
+      // silently wiped the re-assert memoization on the very next tick
+      // regardless of what `attemptMerge` itself had just recorded, making the
+      // round-2 fix a complete no-op: the exact "re-post an identical APPROVE
+      // every tick forever" spin it was written to prevent. The ledger keeps
+      // the site's own fields across a record unless the caller overrides
+      // them, so this write carries the memoized SHA over untouched.
+      mergeRetryBackoff.record(task.id, now);
 
-    await runTaskWork(app, task.id, () => attemptMerge(app, task, project));
+      await runTaskWork(app, task.id, () => attemptMerge(app, task, project));
+    });
   }
 }
 

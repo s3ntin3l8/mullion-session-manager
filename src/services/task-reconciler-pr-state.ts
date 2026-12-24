@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -20,7 +21,6 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { autoApproveRetryBackoff } from "./task-reconciler-shared.js";
 import { clearStaleNeedsHumanReasons } from "./task-stale-needs-human.js";
-import { isTaskBusy } from "./task-slow-work.js";
 
 /**
  * #2103 — just the PR's lifecycle (state, merged, merge time): one REST call,
@@ -139,27 +139,28 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
-    if (isTaskBusy(task.id)) continue;
-    const last = reviewingPrStateCheckedAt.get(task.id);
-    if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
-    if (await isProjectGitHubPaused(app, project, "read")) continue;
-    checked++;
-    reviewingPrStateCheckedAt.set(task.id, now);
-    try {
-      const current = await fetchPrLifecycle(app, task, project);
-      if (current && (await endReviewingFromPr(app, task, project, current))) {
-        reviewingPrStateCheckedAt.delete(task.id);
-        continue;
+    await runTaskStep(app, task.id, async () => {
+      const last = reviewingPrStateCheckedAt.get(task.id);
+      if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) return;
+      if (await isProjectGitHubPaused(app, project, "read")) return;
+      checked++;
+      reviewingPrStateCheckedAt.set(task.id, now);
+      try {
+        const current = await fetchPrLifecycle(app, task, project);
+        if (current && (await endReviewingFromPr(app, task, project, current))) {
+          reviewingPrStateCheckedAt.delete(task.id);
+          return;
+        }
+        if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
+          reviewingPrStateCheckedAt.delete(task.id);
+        }
+      } catch (err) {
+        app.log.warn(
+          { err, taskId: task.id, prNumber: task.prNumber },
+          "task reconcile: reviewing PR-state check failed — retrying later",
+        );
       }
-      if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
-        reviewingPrStateCheckedAt.delete(task.id);
-      }
-    } catch (err) {
-      app.log.warn(
-        { err, taskId: task.id, prNumber: task.prNumber },
-        "task reconcile: reviewing PR-state check failed — retrying later",
-      );
-    }
+    });
   }
 }
 

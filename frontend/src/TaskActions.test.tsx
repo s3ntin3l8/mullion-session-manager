@@ -280,6 +280,28 @@ describe("TaskActions Send back on an approved task", () => {
     expect(screen.queryByRole("button", { name: "Send back" })).not.toBeInTheDocument();
   });
 
+  it("shows the superseded state with a PR link and no merge actions", () => {
+    render(
+      <TaskActions
+        task={makeTask({
+          ...approved,
+          prUrl: "https://github.com/o/r/pull/5",
+          endedSupersededAt: "2026-12-20T10:00:00.000Z",
+          mergeOverridable: true,
+        })}
+      />,
+    );
+    expect(screen.getByText(/Superseded — PR closed, nothing to merge/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "PR #5" })).toHaveAttribute(
+      "href",
+      "https://github.com/o/r/pull/5",
+    );
+    for (const name of ["Merge now", "Send back", "Merge anyway"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+  });
+
   it("sends the typed feedback through rejectTask", async () => {
     const user = userEvent.setup();
     rejectTask.mockResolvedValue(undefined);
