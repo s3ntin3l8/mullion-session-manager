@@ -111,7 +111,7 @@ describe("TerminalPane scrollback search (U1)", () => {
     // The scrollback viewer is mounted with the alt-screen title (because
     // buffer.active.type is "alternate") and the normal-buffer text — the
     // whole point of routing through term.buffer.normal in
-    // scrollbackToText().
+    // scrollbackSnapshot().
     expect(screen.getByText("Scrollback")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Terminal text" })).toHaveValue("$ echo hi\nhi");
     // And the find bar closed, so the two UI surfaces never overlap.

@@ -2334,6 +2334,10 @@ button.discover-header:hover {
   cursor: pointer;
   touch-action: manipulation;
 }
+.copy-mode-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 
 /* Close (×) + kebab (PaneActionsMenu) buttons in MobileSessionSwitcher's
    sheet — same glyph sizes as .pane-tab-btn's desktop equivalent, just a

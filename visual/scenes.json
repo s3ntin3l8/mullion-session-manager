@@ -1083,6 +1083,37 @@
       "motion": "normal"
     },
     {
+      "name": "terminal-copy-phone",
+      "serial": true,
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".mobile-session-trigger"
+        },
+        {
+          "wait": 800
+        },
+        {
+          "click": ".mobile-session-row-main:has-text(\"mobile demo\")"
+        },
+        {
+          "wait": 1500
+        },
+        {
+          "click": "role=button[name=\"More keys\"]"
+        },
+        {
+          "click": "role=button[name=\"Copy text\"]"
+        },
+        {
+          "waitFor": ".copy-mode-sheet"
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "terminal-stream",
       "serial": true,
       "path": "/",
