@@ -15,6 +15,7 @@ import {
   sessionJobName,
 } from "../../src/pty-host/job.mjs";
 import { isServing } from "../../src/pty-host/master.mjs";
+import { TOKEN_ENV } from "../../src/pty-host/protocol.mjs";
 import { createPtyHostToken } from "../../src/services/pty-host-token.js";
 import { sessionSocketPath } from "../../src/services/scope/dtach.js";
 import { WindowsScopeBackend } from "../../src/services/scope/windows.js";
@@ -179,6 +180,8 @@ const middle = [
   "c.unref(); process.stdout.write(String(c.pid));",
 ].join("");
 const pid = spawnSync(process.execPath, ["-e", middle]).stdout.toString();
+// Its own parent is the master.
+require("node:fs").writeFileSync(process.argv[1] + ".master", String(process.ppid));
 require("node:fs").writeFileSync(process.argv[1], pid);
 if (process.argv[2] === "stay") setTimeout(() => {}, 120000);
 `;
@@ -208,13 +211,14 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
     return { dir, backend, endpoint: sessionSocketPath(dir, "1") };
   }
 
-  /** Starts session "1" and resolves with the orphaned grandchild's pid. */
-  async function startSession(s: ReturnType<typeof setup>, mode: "stay" | "exit") {
-    const pidFile = path.join(s.dir, "orphan.pid");
-    cleanups.push(() => s.backend.stop("1"));
+  /** Starts a session and resolves with the orphaned grandchild's pid. */
+  async function startSession(s: ReturnType<typeof setup>, mode: "stay" | "exit", id = "1") {
+    const endpoint = sessionSocketPath(s.dir, id);
+    const pidFile = path.join(s.dir, `orphan-${id}.pid`);
+    cleanups.push(() => s.backend.stop(id));
     await s.backend.start({
-      id: "1",
-      argv: ["dtach", "-n", s.endpoint, process.execPath, "-e", PROGRAM, pidFile, mode],
+      id,
+      argv: ["dtach", "-n", endpoint, process.execPath, "-e", PROGRAM, pidFile, mode],
       cwd: s.dir,
       env: { ...process.env },
       timeoutMs: 20_000,
@@ -235,6 +239,88 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
     await s.backend.stop("1");
     await vi.waitFor(() => expect(alive(orphan)).toBe(false), { timeout: 10_000 });
     expect(await isServing(s.endpoint)).toBe(false);
+  }, 60_000);
+
+  it("stops one session and leaves another, and this process, running", async () => {
+    const s = setup();
+    const first = await startSession(s, "stay", "1");
+    const second = await startSession(s, "stay", "2");
+    await s.backend.stop("1");
+    await vi.waitFor(() => expect(alive(first)).toBe(false), { timeout: 10_000 });
+    expect(await isServing(sessionSocketPath(s.dir, "2"))).toBe(true);
+    expect(alive(second)).toBe(true);
+    expect(alive(process.pid)).toBe(true);
+  }, 90_000);
+
+  it("ends nothing when a handle to a running session's job is closed", async () => {
+    const s = setup();
+    const orphan = await startSession(s, "stay");
+    const job = openSessionJob(s.endpoint);
+    expect(job?.pids()).toContain(orphan);
+    job?.close();
+    // Time for a kill-on-close job to have taken its processes down.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(await isServing(s.endpoint)).toBe(true);
+    expect(alive(orphan)).toBe(true);
+    // The master's handle is the last one: losing it ends nothing either.
+    process.kill(Number(fs.readFileSync(path.join(s.dir, "orphan-1.pid.master"), "utf8")));
+    // Close every probe: a handle kept here would itself keep the name.
+    await vi.waitFor(
+      () => {
+        const probe = openSessionJob(s.endpoint);
+        probe?.close();
+        expect(probe).toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(alive(orphan)).toBe(true);
+  }, 60_000);
+
+  it("nests inside an outer job, and stopping it leaves the outer one running", async () => {
+    const s = setup();
+    const outerEndpoint = sessionSocketPath(s.dir, "outer");
+    const jobModule = new URL("../../src/pty-host/job.mjs", import.meta.url).href;
+    const backendArgs = JSON.stringify([s.endpoint, process.execPath, PROGRAM, s.dir]);
+    // A process in a job of its own (as under Task Scheduler) that launches a
+    // session from inside it, then stays.
+    const script = path.join(s.dir, "outer.mjs");
+    const pidFile = path.join(s.dir, "orphan-1.pid");
+    const ptyHost = path.resolve(import.meta.dirname, "../../src/pty-host/pty-host.mjs");
+    fs.writeFileSync(
+      script,
+      `import { createSessionJob } from ${JSON.stringify(jobModule)};\n` +
+        `import { spawnSync } from "node:child_process";\n` +
+        `if (!createSessionJob(${JSON.stringify(outerEndpoint)})) process.exit(3);\n` +
+        `const [endpoint, node, program, dir] = ${backendArgs};\n` +
+        `spawnSync(node, [${JSON.stringify(ptyHost)}, "-n", endpoint, node, "-e", program,` +
+        ` ${JSON.stringify(pidFile)}, "stay"], { cwd: dir, stdio: "ignore",` +
+        ` env: { ...process.env, ${TOKEN_ENV}: "outer-test-token" } });\n` +
+        `setTimeout(() => {}, 120000);\n`,
+    );
+    cleanups.push(() => s.backend.stop("1"));
+    const outer = spawn(process.execPath, [script], { stdio: "ignore" });
+    cleanups.push(() => outer.kill());
+    await vi.waitFor(() => expect(Number(fs.readFileSync(pidFile, "utf8"))).toBeGreaterThan(0), {
+      timeout: 20_000,
+    });
+    const orphan = Number(fs.readFileSync(pidFile, "utf8"));
+    cleanups.push(() => alive(orphan) && process.kill(orphan));
+    const inPids = (endpoint: string) => {
+      const job = openSessionJob(endpoint);
+      try {
+        return job?.pids() ?? [];
+      } finally {
+        job?.close();
+      }
+    };
+    // Nested: the session's processes are in both jobs.
+    expect(inPids(s.endpoint)).toContain(orphan);
+    expect(inPids(outerEndpoint)).toContain(orphan);
+    await s.backend.stop("1");
+    await vi.waitFor(() => expect(alive(orphan)).toBe(false), { timeout: 10_000 });
+    expect(outer.exitCode).toBeNull();
+    expect(inPids(outerEndpoint)).toContain(outer.pid);
   }, 60_000);
 
   it("still reaches what an exited program left running", async () => {
@@ -285,4 +371,11 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
     await s.backend.stop("1");
     expect(await isServing(s.endpoint)).toBe(false);
   }, 60_000);
+
+  // Last: it leaves this test worker in a job (one with no limits set).
+  it("refuses to terminate a job this process is in", async () => {
+    const s = setup();
+    expect(createSessionJob(s.endpoint)).not.toBeNull();
+    await expect(s.backend.stop("1")).rejects.toThrow(/Mullion itself is running inside it/);
+  });
 });

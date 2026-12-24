@@ -322,7 +322,10 @@ export class WindowsScopeBackend implements ScopeBackend {
    * master is gone, so there is no file to clean up.
    *
    * Rejects when the session could not be stopped; its token then stays, so
-   * it remains attachable and can be stopped again.
+   * it remains attachable and can be stopped again. That reaches this
+   * backend's callers only: `DELETE /api/sessions/:id` still answers 204,
+   * because killSession (session-lifecycle-kill.ts) logs the rejection and
+   * keeps the row killed.
    */
   async stop(id: string): Promise<void> {
     const endpoint = this.endpointFor(id);
@@ -352,7 +355,7 @@ export class WindowsScopeBackend implements ScopeBackend {
       throw new Error(`could not stop session ${id}: the process listing could not be read`);
     }
     const pid = found.master;
-    let killed = true;
+    let killed = false;
     if (pid !== undefined) {
       killed = await new Promise<boolean>((resolve) => {
         execFile(

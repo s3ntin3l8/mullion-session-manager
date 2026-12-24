@@ -343,9 +343,19 @@ describe("WindowsScopeBackend.stop", () => {
   it("kills nothing when no master serves the session, and clears a stale token", async () => {
     createPtyHostToken(SESSIONS_DIR, "7");
     cimOutput = tableForSession("8");
+    probeResults.set(endpoint("7"), "dead");
     await backend().stop("7");
     expect(taskkillCalls).toEqual([]);
     expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe("");
+  });
+
+  it("rejects when no master is found and the probe cannot tell", async () => {
+    const token = createPtyHostToken(SESSIONS_DIR, "7");
+    cimOutput = tableForSession("8");
+    probeResults.set(endpoint("7"), "unknown");
+    await expect(backend().stop("7")).rejects.toThrow(/may still be running/);
+    expect(taskkillCalls).toEqual([]);
+    expect(readPtyHostToken(SESSIONS_DIR, "7")).toBe(token);
   });
 
   it("rejects when the process table cannot be read — the token stays", async () => {
