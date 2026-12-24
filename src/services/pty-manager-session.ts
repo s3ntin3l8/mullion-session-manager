@@ -609,17 +609,11 @@ export class SessionRuntime {
   // scrollback reasons alone) affects BOTH consumers — keep this comment and
   // both call sites in sync if that ever happens.
   protected readonly redrawNudge = new RedrawNudge({
-    resize: (cols, rows) => {
-      // M9 — a resize against an already-dead pty (EBADF/ESRCH) must not
-      // throw out of a RedrawNudge timer callback as an uncaught exception.
-      try {
-        this.ptyProcess?.resize(cols, rows);
-      } catch (err) {
-        console.error(`[pty-manager] redraw-nudge resize failed for session ${this.id}:`, err);
-      }
-    },
+    resize: (cols, rows) => this.resizeAttachClient(cols, rows),
     getSize: () => ({ cols: this.cols, rows: this.rows }),
   });
+  /** The attach client whose failed resize was already logged. */
+  private resizeFailedClient: AttachClient | null = null;
   protected dataListeners = new Set<DataListener>();
   protected exitListeners = new Set<ExitListener>();
   /**
@@ -2522,9 +2516,27 @@ export class SessionRuntime {
     // regardless of what resize() does in the meantime — its restore stage
     // reads this.cols/this.rows live (via RedrawNudgeHost.getSize()), so it
     // still lands at the right size either way.
-    this.ptyProcess?.resize(clamped.cols, clamped.rows);
+    this.resizeAttachClient(clamped.cols, clamped.rows);
     // Issue #2271 — keep the persisted size current (debounced).
     this.stateFile.schedule();
+  }
+
+  /**
+   * The only way to resize the attach client. node-pty closes the pty's fd
+   * before it emits "exit", and its resize() throws EBADF in that gap. Both
+   * callers run in event handlers (a WebSocket message, a nudge timer), where
+   * a throw is an uncaught exception that ends the server.
+   */
+  private resizeAttachClient(cols: number, rows: number): void {
+    const client = this.ptyProcess;
+    if (!client) return;
+    try {
+      client.resize(cols, rows);
+    } catch (err) {
+      if (this.resizeFailedClient === client) return;
+      this.resizeFailedClient = client;
+      console.debug(`[pty-manager] resize failed for session ${this.id}:`, err);
+    }
   }
 
   /** Kill our attach-client only. The dtach master and the program it's running survive. */
