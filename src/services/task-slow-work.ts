@@ -18,6 +18,7 @@ interface Running {
   parent: Running | undefined;
   /** Whether this run is the one that marked its task busy. */
   holds: boolean;
+  settled: boolean;
   /** Lets this run's caller go on, leaving the work running. */
   release: () => void;
 }
@@ -45,7 +46,6 @@ async function run(
 ): Promise<void> {
   if (busy.has(taskId)) return heldByCaller(taskId) ? work() : undefined;
 
-  let settled = false;
   let detached = false;
   let unblock = () => {};
   const released = new Promise<void>((resolve) => {
@@ -55,8 +55,9 @@ async function run(
     taskId,
     parent: context.getStore(),
     holds: false,
+    settled: false,
     release: () => {
-      if (settled || detached) return;
+      if (current.settled || detached) return;
       detached = true;
       mark();
       unblock();
@@ -69,7 +70,7 @@ async function run(
   if (opts.claim) mark();
 
   const running = context.run(current, work).finally(() => {
-    settled = true;
+    current.settled = true;
     if (current.holds) busy.delete(taskId);
     current.holds = false;
   });
@@ -109,13 +110,18 @@ export function runTaskWork(
 }
 
 /** Marks `kill` as a session kill: one still unanswered after SLOW_KILL_YIELD_MS
- * lets the outermost run's caller go on, with the task marked busy. The work
- * that asked for the kill still gets, and must await, its result. */
+ * lets the caller of the task's outermost live run go on, with the task marked
+ * busy. The work that asked for the kill still gets, and must await, its result.
+ * Runs of other tasks further out are left alone: a dispatch started from inside
+ * one task's step inherits that step's context. */
 export function yieldWhileKilling(kill: Promise<void>): Promise<void> {
-  let outermost = context.getStore();
-  if (!outermost) return kill;
-  while (outermost.parent) outermost = outermost.parent;
-  const timer = setTimeout(outermost.release, SLOW_KILL_YIELD_MS);
+  const current = context.getStore();
+  if (!current) return kill;
+  let target = current;
+  for (let run = current.parent; run; run = run.parent) {
+    if (run.taskId === current.taskId && !run.settled) target = run;
+  }
+  const timer = setTimeout(target.release, SLOW_KILL_YIELD_MS);
   return kill.finally(() => clearTimeout(timer));
 }
 

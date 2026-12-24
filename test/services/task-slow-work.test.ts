@@ -162,4 +162,22 @@ describe("runTaskStep", () => {
     expect(inner).toHaveBeenCalledTimes(1);
     expect(isTaskBusy(1)).toBe(false);
   });
+
+  it("marks the killed task, not the one whose step started its work", async () => {
+    vi.useFakeTimers();
+    const app = fakeApp();
+    const kill = held();
+    let nested!: Promise<void>;
+    await runTaskStep(app, 1, async () => {
+      nested = runTaskWork(app, 2, () => yieldWhileKilling(kill.promise));
+    });
+    await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);
+    await nested;
+    expect(isTaskBusy(1)).toBe(false);
+    expect(isTaskBusy(2)).toBe(true);
+
+    kill.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isTaskBusy(2)).toBe(false);
+  });
 });
