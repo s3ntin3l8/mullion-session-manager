@@ -293,6 +293,14 @@ async function stubQueuedPrompts(context) {
 // to GET /api/tasks inside this scene's browser context only.
 const TASKS_DETAIL_CI_TIMEOUT_TITLE = "Cache the session lookup (CI timeout)";
 
+// A task without a GitHub issue is shown as "Task #<database id>", and the id
+// of this row differs from capture to capture (each one creates and deletes it
+// in the shared DB), which made the scene "change" with no change in the code
+// (#4291). The browser gets this id instead. No demo task or issue uses it, and
+// since the real row is already deleted, the page's requests for this task find
+// nothing under either id.
+const TASKS_DETAIL_CI_TIMEOUT_ID = 900;
+
 async function seedTasksDetailCiTimeout(context, demoUrl) {
   const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
   const aurora = projects.find((p) => p.name === "aurora-web");
@@ -339,6 +347,7 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
     if (!boardRow) {
       throw new Error(`tasks-detail: created fixture task ${created.id} not found in /api/tasks`);
     }
+    boardRow = { ...boardRow, id: TASKS_DETAIL_CI_TIMEOUT_ID };
   } finally {
     // A local reviewing task cannot be deleted directly: move it to failed
     // first, then force-delete it so no other scene sees it.
