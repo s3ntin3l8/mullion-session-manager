@@ -128,7 +128,7 @@ describe("counting at the senders", () => {
     expect(githubRequestStats().total).toBe(2);
   });
 
-  it("logs a refusal seen by githubRequest, without names from the path", async () => {
+  it("logs a refusal seen by githubRequest, with its path but no token or query", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 429, headers: { "retry-after": "60" } })),
@@ -139,10 +139,11 @@ describe("counting at the senders", () => {
 
     expect(warn).toHaveBeenCalledTimes(1);
     const line = JSON.stringify(warn.mock.calls[0]);
-    for (const leak of ["ghs_secret", "acme", "widget", "topsecret", "q=1"]) {
-      expect(line).not.toContain(leak);
-    }
+    for (const leak of ["ghs_secret", "q=1"]) expect(line).not.toContain(leak);
+    // The counters stay free of names; only the refused request is named (#4238).
+    expect(JSON.stringify((warn.mock.calls[0][0] as { top: unknown }).top)).not.toContain("acme");
     expect(warn.mock.calls[0][0]).toMatchObject({
+      path: "/repos/acme/widget/git/ref/heads/topsecret",
       byCredential: { app: { total: 1, notModified: 0 } },
     });
   });

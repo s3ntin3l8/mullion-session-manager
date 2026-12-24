@@ -38,6 +38,13 @@ import { getStoredSettings } from "./settings.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
+import { GitHubRateLimitError, isGitHubRateLimited } from "./github-fetch.js";
+import {
+  BACKGROUND_SLOWDOWN,
+  githubReserve,
+  runAtBackgroundPriority,
+  runAtNormalPriority,
+} from "./github-budget.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -100,6 +107,8 @@ interface RepoPoll {
   // Infinity while its refresh is running.
   dueAt: number;
   lastPolledAt: number | null;
+  // BACKGROUND_SLOWDOWN while this repo's budget is running low (#4238), else 1.
+  slowdown: number;
 }
 
 export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTracker): () => void {
@@ -157,7 +166,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     repo: string,
     repoKey: string,
     projectIds: number[],
-  ): Promise<void> {
+  ): Promise<number> {
     const status = await getRepoPRsStatus(token, owner, repo);
     // Review state (GraphQL) is best-effort and never throws. It carries the
     // head commit's statusCheckRollup, so it reads with a token that sees
@@ -173,10 +182,13 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
       // unmintable token, a bug), the PR list and the default-branch badge must
       // still refresh, so the list is cached un-annotated. Logged at error
       // level so a bug stays loud rather than reading as "no review".
-      app.log.error(
-        { err, owner, repo },
-        "[github-pr-poller] the review relay's state failed, caching PRs un-annotated",
-      );
+      // A rate limit has its own log lines (#4238).
+      if (!(err instanceof GitHubRateLimitError)) {
+        app.log.error(
+          { err, owner, repo },
+          "[github-pr-poller] the review relay's state failed, caching PRs un-annotated",
+        );
+      }
     }
     // Enrichment folds non-Actions checks into each PR's ciStatus, so the
     // summary computed from the Actions runs alone is stale by now.
@@ -194,6 +206,9 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     }
     activityTracker.recordPollResult(repoKey, repoHasActivity(status));
     await refreshDefaultBranchCi(token, owner, repo);
+    const low =
+      githubReserve(token).level !== "ok" || githubReserve(rollupToken, "graphql").level !== "ok";
+    return low ? BACKGROUND_SLOWDOWN : 1;
   }
 
   // Previous metadata is returned alongside the changes' own so a vanished
@@ -285,7 +300,11 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
         let title = meta?.title ?? "";
         let url = meta?.htmlUrl ?? "";
         if (change.kind === "closed") {
-          const state = await getPullRequestMergeState(token, owner, repo, change.number);
+          // Normal priority: a watching session acts on this answer, and a
+          // refused lookup would read as "closed without merging".
+          const state = await runAtNormalPriority(() =>
+            getPullRequestMergeState(token, owner, repo, change.number),
+          );
           // Closed unmerged emits no bell event, but a watching session still has to hear
           // it (and turn its watch off). A failed lookup reads as "closed" too.
           if (!state?.merged) {
@@ -368,6 +387,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
           ...group,
           dueAt: Date.now() + added++ * STAGGER_MS,
           lastPolledAt: null,
+          slowdown: 1,
         });
       }
     }
@@ -382,19 +402,37 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     const { owner, repo } = state.repoRef;
     state.dueAt = Infinity;
     activityTracker.clearDirty(key);
+    // When the reserve lifts, if this refresh is skipped for it.
+    let resumeAt = Infinity;
     try {
+      // Paused: skip quietly, the refusal that started it was logged (#4238).
+      if (isGitHubRateLimited()) return;
       // #489 remaining scope — resolved per-repo, "read" scope (an App
       // installation token is scoped to a single repo, so there's no
       // longer one token to resolve for the whole poll). Falls back to
       // the shared PAT/OAuth token when no App covers this repo or none
       // is configured.
       const token = await resolveGitHubToken(app, state.repoRef, "read");
-      if (token) await refreshRepo(token, owner, repo, key, state.projectIds);
-      else {
+      if (!token) {
         app.log.debug({ owner, repo }, "[github-pr-poller] no GitHub token available, skipping");
+        return;
       }
+      const reserve = githubReserve(token);
+      if (reserve.level === "refuse") {
+        state.slowdown = BACKGROUND_SLOWDOWN;
+        resumeAt = reserve.resetAt;
+        return;
+      }
+      state.slowdown = await refreshRepo(token, owner, repo, key, state.projectIds);
     } catch (err) {
-      if (err instanceof GitHubApiError) {
+      // Refused locally by the reserve or the pause. The pause also covers the
+      // request GitHub itself refused, which arrives as a plain GitHubApiError.
+      if (
+        err instanceof GitHubRateLimitError ||
+        (err instanceof GitHubApiError && isGitHubRateLimited())
+      ) {
+        app.log.debug({ owner, repo }, "[github-pr-poller] skipped for the GitHub rate limit");
+      } else if (err instanceof GitHubApiError) {
         app.log.warn(
           { owner, repo, statusCode: err.statusCode },
           "[github-pr-poller] GitHub API error",
@@ -406,9 +444,9 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
       // Rescheduled whatever happened. `min`, so a webhook that landed during
       // the refresh keeps its earlier due time.
       state.lastPolledAt = Date.now();
-      const interval = activityTracker.getIntervalFor(key);
+      const interval = activityTracker.getIntervalFor(key) * state.slowdown;
       setRepoPollInterval(owner, repo, interval);
-      state.dueAt = Math.min(state.dueAt, state.lastPolledAt + interval);
+      state.dueAt = Math.min(state.dueAt, state.lastPolledAt + interval, resumeAt);
     }
   }
 
@@ -435,7 +473,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     running = true;
     try {
       // Labelled here and not around arm(): a timer keeps the scope it was made in.
-      await runAsGitHubCaller("pr-poller", sweep);
+      await runAsGitHubCaller("pr-poller", () => runAtBackgroundPriority(sweep));
     } catch (err) {
       app.log.error({ err }, "[github-pr-poller] poll cycle failed");
     } finally {
@@ -467,7 +505,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   // Settings changed: re-time every repo from its last refresh.
   function retune(): void {
     for (const [key, state] of repos) {
-      const interval = activityTracker.getIntervalFor(key);
+      const interval = activityTracker.getIntervalFor(key) * state.slowdown;
       setRepoPollInterval(state.repoRef.owner, state.repoRef.repo, interval);
       if (state.lastPolledAt === null || state.dueAt === Infinity) continue;
       if (!activityTracker.isDirty(key)) state.dueAt = state.lastPolledAt + interval;

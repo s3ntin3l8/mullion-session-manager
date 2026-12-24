@@ -111,6 +111,8 @@ export function ResourceAlertBanner({
   const [stats, setStats] = useState<SystemStats | null>(null);
   // Set only once the outage is old enough to show; re-judged on every poll.
   const [githubOutageSince, setGithubOutageSince] = useState<number | null>(null);
+  // Set while GitHub refuses requests; background-only pauses show nothing.
+  const [githubLimitedUntil, setGithubLimitedUntil] = useState<number | null>(null);
   const [stoppedSessionIds, setStoppedSessionIds] = useState<ReadonlySet<number>>(() => new Set());
   const [storageDismissed, setStorageDismissed] = useState(() =>
     dismissedRecently(STORAGE_DISMISS_KEY),
@@ -130,6 +132,8 @@ export function ResourceAlertBanner({
           setGithubOutageSince(
             since !== null && Date.now() - since >= GITHUB_OUTAGE_MS ? since : null,
           );
+          const until = value.github?.rateLimit?.limitedUntil ?? null;
+          setGithubLimitedUntil(until !== null && until > Date.now() ? until : null);
         })
         .catch(() => {});
     },
@@ -144,7 +148,15 @@ export function ResourceAlertBanner({
   const showMemory =
     memorySeverity === "critical" || (memorySeverity === "warning" && !memoryDismissed);
 
-  if (!showDisk && !showMemory && githubOutageSince === null) return null;
+  // One GitHub warning at a time: an outage is the bigger news.
+  const githubWarning =
+    githubOutageSince !== null
+      ? `GitHub unreachable since ${formatClockTime(githubOutageSince)}. Pull requests, reviews and issue sync are delayed and will be retried.`
+      : githubLimitedUntil !== null
+        ? `GitHub request limit reached. Mullion resumes at ${formatClockTime(githubLimitedUntil)}.`
+        : null;
+
+  if (!showDisk && !showMemory && githubWarning === null) return null;
 
   const affected =
     stats?.filesystems
@@ -212,11 +224,11 @@ export function ResourceAlertBanner({
           )}
         </>
       )}
-      {githubOutageSince !== null && (
+      {githubWarning !== null && (
         <ActionBanner
           className="resource-alert warning"
           icon={<WarningTriangleIcon size={16} style={{ flexShrink: 0 }} />}
-          title={`GitHub unreachable since ${formatClockTime(githubOutageSince)}. Pull requests, reviews and issue sync are delayed and will be retried.`}
+          title={githubWarning}
           subtext="Open GitHub settings"
           onOpen={onOpenGitHub}
         />

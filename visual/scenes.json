@@ -1894,6 +1894,21 @@
       "emphasis": {
         "css": ".discover-block { display: none !important; }"
       }
+    },
+    {
+      "name": "github-rate-limited",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "waitFor": ".resource-alert.warning"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
     }
   ],
   "viewports": {

@@ -3,6 +3,7 @@
 // path, both `issue_dependencies` deliveries and a blocker's own "closed"
 // event) so the two paths can't drift — the same reason upsertIssueTask /
 // syncClosedIssueToLocal are shared rather than duplicated per path.
+import { GitHubRateLimitError } from "./github-fetch.js";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
@@ -239,6 +240,8 @@ export async function refreshTaskBlockers(
     });
     return shortfall ? "shortfall" : "ok";
   } catch (err) {
+    // Not asked at all (#4238): no warning, and nothing to back off from.
+    if (err instanceof GitHubRateLimitError) return "error";
     app.log.warn(
       { err, taskId: params.taskId, owner: params.owner, repo: params.repo },
       "[task-dependencies] failed to resolve blockers — leaving prior state (fail closed)",

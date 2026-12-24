@@ -34,9 +34,8 @@ import {
   githubApiBase,
   classifyRateLimit,
   recordGitHubRateLimit,
-  isGitHubRateLimited,
-  githubRateLimitRemainingMs,
-  GitHubRateLimitError,
+  assertGitHubRequestAllowed,
+  githubRefusalDetails,
   GITHUB_FETCH_MAX_RETRIES,
   IDEMPOTENT_GITHUB_METHODS,
   githubRetryDelayMs,
@@ -44,6 +43,7 @@ import {
 } from "./github-fetch.js";
 import { githubFetch } from "./github-connection.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
+import { noteGitHubBudget } from "./github-budget.js";
 import { notifyGitHubPrWrite } from "./github-pr-write-events.js";
 
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -78,23 +78,16 @@ export async function githubRequest<T>(
   validateGitHubRepoRef(owner, repo);
   const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}${pathSuffix}`;
 
-  // #759 — same short-circuit as githubApiFetch's own (github-fetch.ts);
-  // duplicated here, not reused, because this function deliberately bypasses
-  // githubApiFetch entirely (see the file-header comment on why).
-  if (isGitHubRateLimited()) {
-    throw new GitHubRateLimitError(
-      "GitHub rate limit is in effect — not making this request",
-      429,
-      githubRateLimitRemainingMs(),
-    );
-  }
-
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
     "User-Agent": USER_AGENT,
   };
   if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  // #759 — same short-circuit as githubApiFetch's own (github-fetch.ts), which
+  // this function deliberately bypasses (see the file-header comment on why).
+  assertGitHubRequestAllowed(headers.Authorization, path);
 
   const maxRetries = IDEMPOTENT_GITHUB_METHODS.has(method.toUpperCase())
     ? GITHUB_FETCH_MAX_RETRIES
@@ -131,6 +124,7 @@ export async function githubRequest<T>(
     );
   }
 
+  noteGitHubBudget(headers.Authorization, path, res.headers);
   if (!res.ok) {
     const responseBody = await res.text().catch(() => `(no response body — HTTP ${res.status})`);
     // #759 — classify BEFORE the write-scope branch below: a rate-limited
@@ -140,7 +134,7 @@ export async function githubRequest<T>(
     if (rateLimit) {
       const resumeAt = Date.now() + rateLimit.retryAfterMs;
       recordGitHubRateLimit(resumeAt);
-      noteGitHubRefusal(resumeAt);
+      noteGitHubRefusal(resumeAt, "rest", githubRefusalDetails(method, path, res));
       throw rateLimit;
     }
     // A 404 on a write (label/comment/assignee/close/PR-create endpoints

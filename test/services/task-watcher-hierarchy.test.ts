@@ -14,6 +14,8 @@ import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as GitHubModule from "../../src/services/github.js";
 
+const { noteGitHubBudget, resetGitHubBudgetForTests } =
+  await import("../../src/services/github-budget.js");
 const mockClaimTask = vi.hoisted(() => vi.fn());
 const mockResolveRepoRef = vi.hoisted(() => vi.fn());
 const mockResolveGitHubToken = vi.hoisted(() => vi.fn());
@@ -200,6 +202,32 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
     vi.setSystemTime(Date.now() + ms - 1_000);
     await vi.advanceTimersByTimeAsync(1_000);
   }
+
+  // #4238 — the display-only passes are background work: with the reserve
+  // reached they are not made at all, and nothing counts as a failed attempt.
+  it("skips the display-only checks while the request budget is in reserve", async () => {
+    const projectId = await createProject();
+    const t1 = insertChildTask(projectId, { parentIssueNumber: 30 });
+    noteGitHubBudget(
+      "Bearer ghp_token",
+      "/user",
+      new Headers({
+        "x-ratelimit-limit": "100",
+        "x-ratelimit-remaining": "1",
+        "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600),
+      }),
+    );
+    try {
+      await runOneSweep();
+
+      expect(mockGetIssueTitle).not.toHaveBeenCalled();
+      expect(mockGetIssueSummary).not.toHaveBeenCalled();
+      expect(mockListLabeledIssues).toHaveBeenCalled();
+      expect(getTask(t1).parentIssueTitle).toBeNull();
+    } finally {
+      resetGitHubBudgetForTests();
+    }
+  });
 
   it("fetches once per distinct parent and fills every sibling's title", async () => {
     const projectId = await createProject();

@@ -14,7 +14,7 @@ import {
 } from "./github-app.js";
 import { DecryptionError } from "./encryption.js";
 import { GitHubApiError } from "./github.js";
-import { githubApiFetch } from "./github-fetch.js";
+import { githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
 import { fetchViewerLogin } from "./github-write.js";
 import type {
   MintOutcome,
@@ -594,6 +594,9 @@ export async function resolveGitHubToken(
     // (`validateGitHubRepoRef`'s malformed owner/repo rejection) are this
     // function's own documented, expected "fall back to the PAT" failure
     // modes. Anything else is unexpected and rethrown rather than hidden.
+    // A mint refused locally during the pause (#4238) is none of them: no
+    // failed-mint record and no PAT fallback, the caller sees the limit.
+    if (err instanceof GitHubRateLimitError) throw err;
     if (!(
       err instanceof GitHubAppError ||
       err instanceof DecryptionError ||
@@ -655,6 +658,7 @@ export async function resolveChecksReadToken(
     );
     return result.token;
   } catch (err) {
+    if (err instanceof GitHubRateLimitError) return null;
     if (!(
       err instanceof GitHubAppError ||
       err instanceof DecryptionError ||
@@ -865,6 +869,7 @@ export async function resolveChecksToken(
       if (result.installationsChecked === null) return { token: null, reason: "mint-failed" };
       return { token: null, reason: "not-installed" };
     } catch (err) {
+      if (err instanceof GitHubRateLimitError) throw err;
       if (!(
         err instanceof GitHubAppError ||
         err instanceof DecryptionError ||
@@ -885,7 +890,14 @@ export async function resolveChecksToken(
       };
     }
   };
-  const result = await outcome();
+  let result: ChecksTokenResult;
+  try {
+    result = await outcome();
+  } catch (err) {
+    // Refused locally during the pause (#4238): nothing to record or log.
+    if (err instanceof GitHubRateLimitError) return { token: null, reason: "mint-failed" };
+    throw err;
+  }
   // Only a failure is recorded here: "ok" means a marker was WRITTEN, which
   // only the write site knows (a replay or a request with no session writes
   // nothing and must not reset an earlier failure).
@@ -956,6 +968,7 @@ export async function resolveReviewerToken(
     );
     return null;
   } catch (err) {
+    if (err instanceof GitHubRateLimitError) throw err;
     if (!(
       err instanceof GitHubAppError ||
       err instanceof DecryptionError ||
@@ -994,6 +1007,7 @@ export async function resolveReviewerSessionReadToken(
     );
     return result.token;
   } catch (err) {
+    if (err instanceof GitHubRateLimitError) throw err;
     if (!(
       err instanceof GitHubAppError ||
       err instanceof DecryptionError ||

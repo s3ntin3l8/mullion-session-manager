@@ -287,4 +287,43 @@ describe("resource alert banner", () => {
       expect(screen.getByText(/Low memory/)).toBeInTheDocument();
     });
   });
+
+  describe("GitHub request limit", () => {
+    const NOW = new Date(2026, 9, 1, 9, 0).getTime();
+    const limit = "GitHub request limit reached. Mullion resumes at 09:15.";
+
+    async function renderWith(github: NonNullable<SystemStats["github"]>) {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      vi.spyOn(api, "getSystemStats").mockResolvedValue({ ...stats("normal"), github });
+      render(
+        <ResourceAlertBanner
+          onOpenStorage={vi.fn()}
+          onOpenServerInfo={vi.fn()}
+          onOpenGitHub={vi.fn()}
+        />,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+    }
+    const limited = { limitedUntil: NOW + 15 * 60_000, backgroundPausedUntil: null };
+
+    it("says when Mullion resumes", async () => {
+      await renderWith({ unreachableSince: null, rateLimit: limited });
+      expect(screen.getByText(limit)).toBeInTheDocument();
+    });
+
+    it("shows nothing when only background requests are paused", async () => {
+      await renderWith({
+        unreachableSince: null,
+        rateLimit: { limitedUntil: null, backgroundPausedUntil: NOW + 60_000 },
+      });
+      expect(screen.queryByText(/GitHub/)).not.toBeInTheDocument();
+    });
+
+    it("shows only the unreachable text when both apply", async () => {
+      await renderWith({ unreachableSince: NOW - 120_000, rateLimit: limited });
+      expect(screen.getByText(/GitHub unreachable since 08:58/)).toBeInTheDocument();
+      expect(screen.queryByText(limit)).not.toBeInTheDocument();
+    });
+  });
 });

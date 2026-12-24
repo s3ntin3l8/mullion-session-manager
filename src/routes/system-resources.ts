@@ -61,6 +61,8 @@ import {
   listResumableTaskWorktrees,
 } from "../services/worktree-usage.js";
 import { sampleSystemStats, type MonitoredPath } from "../services/system-stats.js";
+import { githubRateLimitedUntil } from "../services/github-fetch.js";
+import { backgroundPausedUntil } from "../services/github-budget.js";
 import { createMeasuredProbe } from "../services/measured-probe.js";
 import { inspectSpaceReport } from "../services/space-report.js";
 import { createOrphanRemovalJob } from "../services/orphan-removal-job.js";
@@ -228,8 +230,18 @@ export async function systemResourcesRoute(app: FastifyInstance) {
             properties: {
               github: {
                 type: "object",
-                required: ["unreachableSince"],
-                properties: { unreachableSince: { type: ["integer", "null"] } },
+                required: ["unreachableSince", "rateLimit"],
+                properties: {
+                  unreachableSince: { type: ["integer", "null"] },
+                  rateLimit: {
+                    type: "object",
+                    required: ["limitedUntil", "backgroundPausedUntil"],
+                    properties: {
+                      limitedUntil: { type: ["integer", "null"] },
+                      backgroundPausedUntil: { type: ["integer", "null"] },
+                    },
+                  },
+                },
               },
             },
           },
@@ -243,7 +255,11 @@ export async function systemResourcesRoute(app: FastifyInstance) {
       }
       // Read on every request: an outage must not wait out the stats cache.
       const { unreachableSince } = getGitHubConnectionState();
-      const stats = { ...cached.value, github: { unreachableSince } };
+      const rateLimit = {
+        limitedUntil: githubRateLimitedUntil(),
+        backgroundPausedUntil: backgroundPausedUntil(),
+      };
+      const stats = { ...cached.value, github: { unreachableSince, rateLimit } };
       if (request.query.sessionMemory !== "1" || stats.memory.severity === "normal") return stats;
 
       memoryInFlight ??= topSessionMemory(app)

@@ -1,4 +1,6 @@
 import type { FastifyInstance } from "fastify";
+import { GitHubRateLimitError, isGitHubRateLimited } from "./github-fetch.js";
+import { BACKGROUND_SLOWDOWN, githubReserve, runAtBackgroundPriority } from "./github-budget.js";
 import { occupiesSlot, projectClaimBudgets } from "./task-project-slots.js";
 import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
@@ -768,6 +770,17 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
 
+  // #4238 — counts sweeps, so that the display-only checks can run on every
+  // BACKGROUND_SLOWDOWN-th one while a budget is low.
+  let sweepCount = 0;
+
+  /** Whether this sweep makes the display-only checks with `token`. */
+  function displayChecksDue(token: string): boolean {
+    const { level } = githubReserve(token);
+    if (level === "ok") return true;
+    return level === "slow" && sweepCount % BACKGROUND_SLOWDOWN === 0;
+  }
+
   // #701 — fillParentIssueTitles' give-up counter, keyed by `repo#number`.
   // Lives at this scope (one per startTaskWatcher instance, i.e. per
   // process) rather than per-tick, so it actually bounds attempts across
@@ -990,13 +1003,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // backlog/ready, leave anything with real work alone) is exactly
       // right for "no longer relevant" regardless of which of the two
       // reasons triggered it.
-      for (const task of disappearedForUnlabel.slice(0, MAX_READBACK_CHECKS_PER_SWEEP)) {
+      const unlabelDue = displayChecksDue(token) ? MAX_READBACK_CHECKS_PER_SWEEP : 0;
+      for (const task of disappearedForUnlabel.slice(0, unlabelDue)) {
         try {
-          const { state, labels } = await getIssueState(
-            token,
-            repoRef.owner,
-            repoRef.repo,
-            task.issueNumber!,
+          const { state, labels } = await runAtBackgroundPriority(() =>
+            getIssueState(token, repoRef.owner, repoRef.repo, task.issueNumber!),
           );
           if (state === "closed") {
             // Closed is closed regardless of the label — record the true
@@ -1009,6 +1020,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
             await syncUnlabeledIssueToLocal(app, task, projectRef, FAILURE_REASON_LABEL_LOST);
           }
         } catch (err) {
+          if (err instanceof GitHubRateLimitError) break;
           app.log.warn(
             { taskId: task.id, issueNumber: task.issueNumber, err },
             "[task-watcher] unlabel read-back check failed",
@@ -1016,7 +1028,17 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         }
       }
     } catch (err) {
-      if (err instanceof GitHubApiError) {
+      // Logged once where the pause starts (#4238), not per repository. The
+      // pause covers the refused request itself, a plain GitHubApiError.
+      if (
+        err instanceof GitHubRateLimitError ||
+        (err instanceof GitHubApiError && isGitHubRateLimited())
+      ) {
+        app.log.debug(
+          { owner: repoRef.owner, repo: repoRef.repo },
+          "[task-watcher] skipped for the GitHub rate limit",
+        );
+      } else if (err instanceof GitHubApiError) {
         app.log.warn(
           { owner: repoRef.owner, repo: repoRef.repo, statusCode: err.statusCode },
           "[task-watcher] GitHub API error",
@@ -1444,6 +1466,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           break;
         } catch (err) {
           lastErr = err;
+          // Not asked (#4238): must not count towards giving up.
+          if (err instanceof GitHubRateLimitError) exhaustedAllTokens = false;
         }
       }
 
@@ -1611,6 +1635,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           lastErr = err;
         }
       }
+      // Not asked (#4238): neither a fetch nor a failure to remember.
+      if (summary === undefined && lastErr instanceof GitHubRateLimitError) continue;
       parentMetaFetchedAt.set(key, now);
       if (parentMetaFetchedAt.size > 1000) {
         const oldest = parentMetaFetchedAt.keys().next().value;
@@ -1747,14 +1773,26 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // and reusing the githubContext already resolved by the ingest loop.
       // refreshedByClaimPath is passed through so a row the claim path just
       // checked this same tick isn't immediately checked again here.
-      await resolveStaleTaskBlockers(githubContext, refreshedByClaimPath);
+      //
+      // #4238 — these three passes only fill in what the board displays, so
+      // they are background requests, and leave out a project whose token's
+      // budget is low (all of them while GitHub is refusing requests).
+      sweepCount++;
+      const displayContext = new Map(
+        isGitHubRateLimited()
+          ? []
+          : [...githubContext].filter(([, ctx]) => displayChecksDue(ctx.token)),
+      );
+      await runAtBackgroundPriority(() =>
+        resolveStaleTaskBlockers(displayContext, refreshedByClaimPath),
+      );
       // #701 — also reuses this tick's githubContext. No Set handshake
       // needed the way resolveStaleTaskBlockers has one for the claim path:
       // fillParentIssueTitles' own candidate query (parentIssueTitle IS
       // NULL) can't overlap with anything the blocker passes above just
       // did, since those only ever touch dependencyCount/blockedBy.
-      await fillParentIssueTitles(githubContext);
-      await refreshParentIssueMeta(githubContext);
+      await runAtBackgroundPriority(() => fillParentIssueTitles(displayContext));
+      await runAtBackgroundPriority(() => refreshParentIssueMeta(displayContext));
     } catch (err) {
       app.log.error({ err }, "[task-watcher] poll cycle failed");
     } finally {

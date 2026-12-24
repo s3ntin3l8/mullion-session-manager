@@ -244,7 +244,11 @@ export function setGitHubRequestStatsLogger(next: GitHubRequestStatsLogger | und
  * Call when GitHub itself refused a request because of a limit, with the time
  * the resulting pause ends. Logs what used the last hour, once per pause.
  */
-export function noteGitHubRefusal(resumeAt: number, pause: "rest" | "graphql" = "rest"): void {
+export function noteGitHubRefusal(
+  resumeAt: number,
+  pause: "rest" | "graphql" = "rest",
+  details: object = {},
+): void {
   try {
     const now = Date.now();
     const logged = now < loggedUntil.rest || now < loggedUntil[pause];
@@ -252,7 +256,13 @@ export function noteGitHubRefusal(resumeAt: number, pause: "rest" | "graphql" = 
     if (logged) return;
     const { total, byCredential, requests } = githubRequestStats();
     logger?.warn(
-      { total, byCredential, top: requests.slice(0, LOG_TOP) },
+      {
+        ...details,
+        resumeAt: new Date(resumeAt).toISOString(),
+        total,
+        byCredential,
+        top: requests.slice(0, LOG_TOP),
+      },
       "[github] GitHub refused a request because of a limit; the largest request sources of the last 60 minutes",
     );
   } catch {

@@ -803,6 +803,45 @@ was reached.
 The dashboard reads `github.unreachableSince` from `GET /api/system-stats` once
 a minute, so the warning can appear or clear up to a minute late.
 
+## Request budget and reserve (#4238)
+
+GitHub gives each credential an hourly budget, counted separately for REST
+(`core`) and GraphQL (`graphql`). Mullion reads the `X-RateLimit-Limit`,
+`-Remaining`, `-Reset` and `-Resource` headers of every response and keeps the
+latest values for each App installation and for the shared token, in memory,
+until they reset. Without these headers nothing changes.
+
+Requests are `normal` or `background`. Background are the pull request poller
+(with the review state and default-branch CI it reads), relay rehydration, and
+the task watcher's display-only checks (blocker badges, parent titles and
+progress, the unlabel read-back). Everything a user asks for, and everything a
+task needs to move on, is normal.
+
+| Remaining budget | Background requests                                  | Normal requests |
+| ---------------- | ---------------------------------------------------- | --------------- |
+| 25% or more      | Unchanged.                                           | Unchanged.      |
+| Under 25%        | Sweeps run at 4 times their interval.                | Unchanged.      |
+| Under 10%        | Not sent until the reset, so the rest is for others. | Unchanged.      |
+
+The thresholds are not settings. A background request held back this way does
+not pause anything else.
+
+When GitHub itself refuses a request (a `429`, or a `403` that names a limit),
+all requests pause until the time it gives. A token mint refused during the
+pause does not fall back to the shared token.
+
+The log has one warning for the refusal (method, path without its query,
+status, resource, limit, remaining, `Retry-After` and resume time), or one
+`info` line when background requests are held back without a refusal, and one
+`info` line, with the duration, when everything is back to normal. Background
+sweeps do not log per repository meanwhile.
+
+While all requests are paused the dashboard shows "GitHub request limit
+reached. Mullion resumes at HH:MM." above the workspace. Holding back only
+background requests shows nothing. If GitHub is also unreachable, only that
+warning shows. Both times are in `github.rateLimit` of `GET /api/system-stats`
+(`limitedUntil` and `backgroundPausedUntil`, epoch ms or `null`).
+
 ## Finding what used the request budget (#4253)
 
 Mullion counts every GitHub API request it sends, per attempt (retries
@@ -822,7 +861,8 @@ Each count is keyed by:
 | `result`     | `304` (a conditional request that did not use the primary limit), `response` (any other status) or `no-response` (timeout or network failure).                                                                                                                               |
 
 When GitHub refuses a request because of a limit, Mullion logs one warning per
-pause, `[github] GitHub refused a request because of a limit; ...`, with `top`
+pause, `[github] GitHub refused a request because of a limit; ...`, with the
+refused request (its path includes the repository name), `top`
 (the ten largest combinations of the last 60 minutes) and `byCredential`
 (`total` and `notModified`, the 304s, for each credential).
 

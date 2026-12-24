@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import { validateGitHubRepoRef } from "./github.js";
-import { githubApiFetch } from "./github-fetch.js";
-import { registerGitHubTokenIdentity } from "./github-token-identity.js";
+import { githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
+import { runAtNormalPriority } from "./github-budget.js";
+import {
+  registerGitHubBudgetIdentity,
+  registerGitHubTokenIdentity,
+} from "./github-token-identity.js";
 
 // #489 — GitHub App installation tokens, configured independently of the
 // shared PAT/OAuth token in github-integration.ts. This is a deliberate,
@@ -112,10 +116,15 @@ interface InstallationSummary {
 export async function listInstallations(appJwt: string): Promise<InstallationSummary[]> {
   let res: Response;
   try {
-    res = await githubApiFetch("/app/installations?per_page=100", {
-      headers: { Authorization: `Bearer ${appJwt}` },
-    });
+    // Normal priority: a token a background sweep needs is not refused by the reserve.
+    res = await runAtNormalPriority(() =>
+      githubApiFetch("/app/installations?per_page=100", {
+        headers: { Authorization: `Bearer ${appJwt}` },
+      }),
+    );
   } catch (err) {
+    // Refused locally during the pause: not a failed mint (#4238).
+    if (err instanceof GitHubRateLimitError) throw err;
     // Hermes review, PR #504 (round 7): a raw network failure or the
     // AbortSignal timeout firing must surface as a `GitHubAppError` too,
     // not a bare `TypeError`/`DOMException` — `resolveGitHubToken`
@@ -403,18 +412,21 @@ export async function mintInstallationToken(
   // mints a token scoped to nothing, cached for ~1h, 404ing every write.
   let res: Response;
   try {
-    res = await githubApiFetch(`/app/installations/${installationId}/access_tokens`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${appJwt}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        repositories: [repo],
-        permissions: permissionsForScope(scope),
+    res = await runAtNormalPriority(() =>
+      githubApiFetch(`/app/installations/${installationId}/access_tokens`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${appJwt}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          repositories: [repo],
+          permissions: permissionsForScope(scope),
+        }),
       }),
-    });
+    );
   } catch (err) {
+    if (err instanceof GitHubRateLimitError) throw err;
     // See the matching comment in listInstallations above — same reason.
     throw new GitHubAppError(
       `GitHub App installation token exchange request failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -660,6 +672,7 @@ export async function getInstallationToken(
     pruneExpiredTokens();
     tokenCache.set(key, { ok: true, token: minted.token, expiresAt: minted.expiresAt });
     registerGitHubTokenIdentity(minted.token, `app:${key}`);
+    registerGitHubBudgetIdentity(minted.token, `installation:${installationId}`);
     return { token: minted.token, installationsChecked: null };
   } catch (err) {
     pruneExpiredTokens();
@@ -722,6 +735,7 @@ export async function mintWorkflowWriteToken(
   }
   try {
     const minted = await mintInstallationToken(appJwt, installationId, owner, repo, "workflows");
+    registerGitHubBudgetIdentity(minted.token, `installation:${installationId}`);
     return { ok: true, token: minted.token };
   } catch (err) {
     if (err instanceof GitHubAppError) {

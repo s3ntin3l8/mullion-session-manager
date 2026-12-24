@@ -2,7 +2,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { resetGitHubConnectionForTests } from "../../src/services/github-connection.js";
-import { resetGitHubApiBaseForTests, setGitHubApiBase } from "../../src/services/github-fetch.js";
+import {
+  recordGitHubRateLimit,
+  resetGitHubApiBaseForTests,
+  resetGitHubRateLimitForTests,
+  setGitHubApiBase,
+} from "../../src/services/github-fetch.js";
+import { noteGitHubBudget } from "../../src/services/github-budget.js";
 import { githubRequest } from "../../src/services/github-request.js";
 import { buildTestApp } from "../helpers/app.js";
 
@@ -36,6 +42,8 @@ afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
+const NO_LIMIT = { limitedUntil: null, backgroundPausedUntil: null };
+
 // POSTs are never retried, so each call is exactly one attempt.
 const post = () => githubRequest("tok", "owner", "repo", "POST", "/issues", {});
 
@@ -46,16 +54,44 @@ describe("GET /api/system-stats GitHub reachability", () => {
     resetGitHubConnectionForTests({ now: () => 1_000_000 });
     const github = async () => (await app.inject("/api/system-stats")).json().github;
 
-    expect(await github()).toEqual({ unreachableSince: null });
+    expect(await github()).toEqual({ unreachableSince: null, rateLimit: NO_LIMIT });
 
     // The stats sample is cached by now; the outage still shows at once.
     await expect(post()).rejects.toThrow("Could not reach GitHub");
-    expect(await github()).toEqual({ unreachableSince: 1_000_000 });
+    expect(await github()).toEqual({ unreachableSince: 1_000_000, rateLimit: NO_LIMIT });
 
     // An error response still means GitHub was reached.
     down = false;
     status = 500;
     await post().catch(() => {});
-    expect(await github()).toEqual({ unreachableSince: null });
+    expect(await github()).toEqual({ unreachableSince: null, rateLimit: NO_LIMIT });
+  });
+});
+
+describe("GET /api/system-stats GitHub rate limit", () => {
+  it("reports the pause and the background pause, without the token", async () => {
+    const app = await buildTestApp();
+    resetGitHubRateLimitForTests();
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    noteGitHubBudget(
+      "Bearer secret-token",
+      "/user",
+      new Headers({
+        "x-ratelimit-limit": "100",
+        "x-ratelimit-remaining": "1",
+        "x-ratelimit-reset": String(reset),
+      }),
+    );
+    const limitedUntil = Date.now() + 60_000;
+    recordGitHubRateLimit(limitedUntil);
+
+    const res = await app.inject("/api/system-stats");
+
+    expect(res.json().github.rateLimit).toEqual({
+      limitedUntil,
+      backgroundPausedUntil: reset * 1000,
+    });
+    expect(res.body).not.toContain("secret-token");
+    resetGitHubRateLimitForTests();
   });
 });
