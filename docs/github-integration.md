@@ -939,7 +939,8 @@ silence limit" (each a live override of its env default, no restart needed).
   `/api/webhooks/github`, which is intentionally unauthenticated at the app
   level (GitHub cannot send custom auth headers) regardless of which gate(s)
   are configured for everything else. Webhook payloads are verified via
-  HMAC-SHA256 instead.
+  HMAC-SHA256 instead. The route is limited to 1000 deliveries per minute,
+  shared by all repositories, because GitHub does not resend a refused one.
 - Webhook secrets are encrypted at rest using the same `DB_ENCRYPTION_KEY`
   used for token storage.
 - The token is never returned by any API response.

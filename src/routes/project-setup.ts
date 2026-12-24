@@ -133,7 +133,7 @@ const SETUP_RATE_LIMIT = { config: { rateLimit: { max: 10, timeWindow: "1 minute
 // genuinely separate bucket — no custom keyGenerator needed. `max: 5` is
 // one of the values app.ts's own assertNoRateLimitMaxCollision comment
 // already enumerates as a per-route limiter's max elsewhere in this repo
-// ("5/10/20/30/60/90/120/200/1000") — reusing a documented value here
+// ("5/10/20/30/60/90/120/1000") — reusing a documented value here
 // rather than introducing a new one that comment would need updating for.
 // Sharing that number with another route's own limiter is fine regardless
 // (that check only compares a per-route max against `RATE_LIMIT_MAX`, the

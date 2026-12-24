@@ -304,7 +304,7 @@ describe("security plugin", () => {
 
   it("boots normally with a RATE_LIMIT_MAX that doesn't collide with any per-route max", async () => {
     // Not one of this codebase's own per-route `max` values (5, 10, 20, 30,
-    // 60, 90, 120, 200, 1000, per the grep the source-scan test above
+    // 60, 90, 120, 1000, per the grep the source-scan test above
     // performs) — proves the guard isn't just always throwing.
     process.env.RATE_LIMIT_MAX = "77";
     const app = await buildTestApp();
