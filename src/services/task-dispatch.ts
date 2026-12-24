@@ -242,9 +242,9 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       continue;
     }
     if (outcome.reason === "review-cap") {
-      // Issue #4239 — enough tasks are in review. `continue`, never `return`:
-      // a queued retry further down finishes existing work and must still
-      // start. A capacity wait: no backoff, no give-up clock.
+      // Issue #4239 — enough tasks are in review or in their first worker
+      // round. `continue`, never `return`: a queued retry further down
+      // finishes existing work and must still start. A capacity wait: no backoff, no give-up clock.
       continue;
     }
     if (outcome.reason === "codex-trust-held") {
