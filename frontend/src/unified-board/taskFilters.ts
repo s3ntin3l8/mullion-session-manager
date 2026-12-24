@@ -304,19 +304,28 @@ export function scopeTasks(
   return tasks.filter((t) => predicates.every((p) => p.matches(t)));
 }
 
-/** The filters that list options or counts: each is counted over the tasks that
- * match every OTHER filter. */
-const FACET_KEYS = [
-  "projectIds",
-  "view",
-  "epicKeys",
-  "agents",
-  "hosts",
-  "waitKinds",
-  "types",
-  "areas",
-] as const satisfies ReadonlyArray<keyof TaskFilters>;
-type FacetKey = (typeof FACET_KEYS)[number];
+/** Which filters list options or counts: each of those is counted over the tasks
+ * that match every OTHER filter. Every `TaskFilters` key has to say, so one added
+ * later fails to compile until it does. */
+const IS_FACET = {
+  projectIds: true,
+  view: true,
+  epicKeys: true,
+  agents: true,
+  hosts: true,
+  waitKinds: true,
+  types: true,
+  areas: true,
+  unblocking: false,
+  text: false,
+  showArchived: false,
+} as const satisfies Record<keyof TaskFilters, boolean>;
+type FacetKey = {
+  [K in keyof TaskFilters]: (typeof IS_FACET)[K] extends true ? K : never;
+}[keyof TaskFilters];
+const FACET_KEYS = (Object.keys(IS_FACET) as Array<keyof TaskFilters>).filter(
+  (k): k is FacetKey => IS_FACET[k],
+);
 
 export interface TaskFacets {
   /** Matching every filter except the quick view. */
