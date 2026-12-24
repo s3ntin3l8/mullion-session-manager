@@ -110,6 +110,25 @@ export async function dispatchReviewCapHeld(app: FastifyInstance): Promise<void>
 let sweepInFlight = false;
 let sweepPending = false;
 
+// Issue #4332 — the sweep waits for a dispatch only until it has reserved its
+// slot; the worktree create and spawn that follow run on alongside the sweep.
+type PendingDispatches = {
+  /** One worktree create per host: creates on one host share a clone. */
+  hostIds: Set<string>;
+  /** A sweep passed over a task because its host was busy. */
+  hostSkipped: boolean;
+};
+const pendingByApp = new WeakMap<FastifyInstance, PendingDispatches>();
+
+function pendingDispatches(app: FastifyInstance): PendingDispatches {
+  let pending = pendingByApp.get(app);
+  if (!pending) {
+    pending = { hostIds: new Set(), hostSkipped: false };
+    pendingByApp.set(app, pending);
+  }
+  return pending;
+}
+
 /** Test-only reset — like resetDispatchBackoffForTests above, this is
  * module-level state, so it would otherwise leak between test cases/files.
  * Specifically: a still-running background sweep from a PRIOR test's app
@@ -143,6 +162,12 @@ export function resetDispatchStateForTests(): void {
  * `from: "in_progress", to: "claimed"` transition — matching this
  * function's own opportunistic trigger condition and re-invoking this same
  * sweep immediately, retrying the identical failure forever.
+ *
+ * One slow host does not hold up the others (#4332): a sweep moves on as soon
+ * as a dispatch has its slot. The returned promise still settles only once the
+ * dispatches that took a slot have finished, but the guard is released before
+ * that wait, so a later trigger sweeps at once. The periodic caller
+ * (task-watcher.ts) therefore does not await it.
  */
 export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
   if (sweepInFlight) {
@@ -150,17 +175,20 @@ export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
     return;
   }
   sweepInFlight = true;
+  const started: Promise<void>[] = [];
   try {
     do {
       sweepPending = false;
-      await runOneSweep(app);
+      await runOneSweep(app, started);
     } while (sweepPending);
   } finally {
     sweepInFlight = false;
   }
+  await Promise.all(started);
 }
 
-async function runOneSweep(app: FastifyInstance): Promise<void> {
+async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Promise<void> {
+  const pending = pendingDispatches(app);
   const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
   const now = Date.now();
   const queued = app.db
@@ -222,29 +250,60 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
     // cutting a fresh worktree. Its failures are terminal — the row is
     // already `failed` with the reason (Retry again is the human's call) —
     // so there is nothing to back off.
-    // Issue #4329 — a slow one is left running: its reservation already counts
-    // it against the caps, and the rest of the queue starts meanwhile.
+    // Issue #4329 — runTaskWork marks the task busy until its dispatch settles,
+    // so every sweep skips it, and bounds the wait for one that is slow before
+    // it reserves. Issue #4332 — a reserved one is not waited for at all.
+    let reservedHost: string | null = null;
+    let signalReserved!: () => void;
+    const reserved = new Promise<void>((resolve) => (signalReserved = resolve));
+    const dispatch = resumeQueued ? dispatchQueuedRetry : dispatchClaimedTask;
+    let settled: Promise<void> = Promise.resolve();
     let stop = false;
-    await runTaskWork(app, taskId, async () => {
-      const outcome = resumeQueued
-        ? await dispatchQueuedRetry(app, taskId)
-        : await dispatchClaimedTask(app, taskId);
-      stop = settleDispatch(app, taskId, resumeQueued, outcome) === "stop";
+    const waited = runTaskWork(app, taskId, () => {
+      settled = dispatch(app, taskId, {
+        isHostBusy: (hostId) => pending.hostIds.has(hostId),
+        onReserved: (hostId) => {
+          reservedHost = hostId;
+          pending.hostIds.add(hostId);
+          signalReserved();
+        },
+      })
+        .then((outcome) => {
+          stop = handleOutcome(app, taskId, resumeQueued, outcome) === "stop";
+        })
+        .finally(() => {
+          if (reservedHost !== null) pending.hostIds.delete(reservedHost);
+        });
+      return settled;
     });
+    await Promise.race([waited, reserved]);
     if (stop) return;
+    const done = settled.then(
+      async () => {
+        if (reservedHost === null || !pending.hostSkipped) return;
+        pending.hostSkipped = false;
+        await dispatchQueuedTasks(app);
+      },
+      (err: unknown) => {
+        app.log.error({ err, taskId }, "[task-dispatch] dispatch failed");
+      },
+    );
+    // Only a dispatch that has its slot is part of this call's result; one still
+    // slow before that is left running (#4329).
+    if (reservedHost !== null) started.push(done);
+    // Left behind by the race; a failure is logged through `settled` above.
+    void waited.catch(() => {});
   }
 }
 
-/** What one dispatch attempt's outcome means for the queue. "stop" ends the
- * sweep: there is no room left. */
-function settleDispatch(
+/** Books one dispatch's outcome. "stop" means no later task can start either. */
+function handleOutcome(
   app: FastifyInstance,
   taskId: number,
   resumeQueued: boolean | null,
-  outcome:
-    | Awaited<ReturnType<typeof dispatchClaimedTask>>
-    | Awaited<ReturnType<typeof dispatchQueuedRetry>>,
-): "stop" | void {
+  outcome: Awaited<ReturnType<typeof dispatchClaimedTask | typeof dispatchQueuedRetry>>,
+): "stop" | undefined {
+  // Read now, not at sweep start: a dispatch can take minutes.
   const now = Date.now();
   if (outcome.ok) {
     clearDispatchBackoff(taskId);
@@ -255,10 +314,15 @@ function settleDispatch(
     // not this task's fault, and no room left either way.
     return "stop";
   }
+  if (outcome.reason === "host-busy") {
+    // Issue #4332 — swept again when the create on that host finishes.
+    pendingDispatches(app).hostSkipped = true;
+    return;
+  }
   if (outcome.reason === "host-cap" || outcome.reason === "project-cap") {
     // Issue #4215 — a full project is skipped the same way as a full host.
     // Issue #4016 — the task's host is at its per-host worker limit. Unlike
-    // the global cap this does NOT end the sweep, so one full
+    // the global cap this does NOT end the sweep: a plain return, so one full
     // host never blocks a later task that fits another host. It is a
     // capacity wait — no backoff and no give-up clock (the hold cleared
     // `dispatchFailingSince`), and it applies to a queued retry too.
@@ -266,20 +330,21 @@ function settleDispatch(
   }
   if (outcome.reason === "review-cap") {
     // Issue #4239 — enough tasks are in review or in their first worker
-    // round. never "stop": a queued retry further down
-    // finishes existing work and must still start. A capacity wait: no backoff, no give-up clock.
+    // round. A plain return, never "stop": a queued retry further down
+    // finishes existing work and must still start. A capacity wait: no backoff,
+    // no give-up clock.
     return;
   }
   if (outcome.reason === "codex-trust-held") {
-    // Issue #3341 — waiting for local Codex `/hooks` trust. `continue`,
-    // never `return`: it holds no slot and must not delay a later task.
+    // Issue #3341 — waiting for local Codex `/hooks` trust. A plain return,
+    // never "stop": it holds no slot and must not delay a later task.
     // No backoff and no give-up clock: it records no transition, and
     // applies to both fresh claims and queued retries.
     return;
   }
   if (outcome.reason === "quota-held") {
     // Issue #4020 — waiting for the agent's Runway quota to reset.
-    // never "stop": it holds no slot and must not delay a
+    // A plain return, never "stop": it holds no slot and must not delay a
     // later task on another agent. No backoff and no 6h give-up clock: a
     // weekly quota can stay exhausted for days and lifts itself on reset.
     return;
@@ -363,13 +428,14 @@ function settleDispatch(
     return;
   }
   if (outcome.reason === "blocked-held") {
-    // Issue #2364 — waiting on an open GitHub blocker. never "stop": it holds no slot and must not delay a later unblocked
+    // Issue #2364 — waiting on an open GitHub blocker. A plain return,
+    // never "stop": it holds no slot and must not delay a later unblocked
     // task. No backoff and no give-up clock: it records no transition,
     // and a blocker can stay open for days.
     return;
   }
   if (outcome.reason === "placement-held") {
-    // Issue #2006 — waiting for a required host. never "stop":
+    // Issue #2006 — waiting for a required host. A plain return, never "stop":
     // a held task at the top of the board must not block the rest of the
     // queue. No backoff either: the check is a cheap in-memory placement
     // read (no I/O) and records no transition, so it cannot feed the
