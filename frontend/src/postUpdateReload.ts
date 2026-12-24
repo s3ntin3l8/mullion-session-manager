@@ -1,3 +1,5 @@
+import { whenNoDrafts } from "./lib/fileDrafts.js";
+
 // Issue #1008 — two independent triggers can each decide "the backend just
 // finished a self-update, reload this tab":
 //
@@ -17,6 +19,14 @@
 // same page load, and an actual navigation away resets this file's module
 // state along with everything else.
 let reloadClaimed = false;
+
+/** What both triggers call: waits for unsaved file edits, then claims and
+ * reloads. The claim is not used up by a reload that is being held back. */
+export function reloadAfterUpdate(): void {
+  whenNoDrafts("post-update", () => {
+    if (claimPostUpdateReload()) window.location.reload();
+  });
+}
 
 /**
  * Returns true the first time it's called — the caller should proceed with

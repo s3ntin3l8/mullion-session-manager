@@ -35,7 +35,8 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./styles/index.css";
-import { claimPostUpdateReload } from "./postUpdateReload.js";
+import { reloadAfterUpdate } from "./postUpdateReload.js";
+import { whenNoDrafts } from "./lib/fileDrafts.js";
 
 // A retriable lazy() (lib/retriableLazy.ts) fixes the case where a dynamic
 // import() rejects for a reason a fresh attempt can recover from (a flaky
@@ -75,7 +76,9 @@ import { claimPostUpdateReload } from "./postUpdateReload.js";
 // reloading at all rather than risking an unbounded loop.
 const PRELOAD_ERROR_RELOAD_GUARD_KEY = "mullion:preload-error-reload-attempted-at";
 const PRELOAD_ERROR_RELOAD_GUARD_WINDOW_MS = 3 * 60 * 1000;
-window.addEventListener("vite:preloadError", () => {
+// Held while a file has unsaved edits; the attempt is recorded only when the
+// reload really happens.
+function reloadForStaleChunk(): void {
   try {
     const last = sessionStorage.getItem(PRELOAD_ERROR_RELOAD_GUARD_KEY);
     const recentlyAttempted =
@@ -86,6 +89,9 @@ window.addEventListener("vite:preloadError", () => {
     return;
   }
   window.location.reload();
+}
+window.addEventListener("vite:preloadError", () => {
+  whenNoDrafts("preload-error", reloadForStaleChunk);
 });
 
 // Issue #87 — registerType: "autoUpdate" (vite.config.ts) only makes the
@@ -105,7 +111,7 @@ window.addEventListener("vite:preloadError", () => {
 // reload just triggers the same reconnect a network blip would.
 //
 // `onNeedReload` (issue #1008) routes the reload through
-// claimPostUpdateReload() instead of registerSW()'s own unconditional
+// reloadAfterUpdate() instead of registerSW()'s own unconditional
 // `window.location.reload()` default — this trigger and
 // ServerInfoSection.tsx's update-status-poll trigger are otherwise
 // unaware of each other, and the tab that initiated an update usually has
@@ -113,9 +119,7 @@ window.addEventListener("vite:preloadError", () => {
 if (import.meta.env.PROD) {
   void import("virtual:pwa-register").then(({ registerSW }) =>
     registerSW({
-      onNeedReload: () => {
-        if (claimPostUpdateReload()) window.location.reload();
-      },
+      onNeedReload: reloadAfterUpdate,
     }),
   );
 }

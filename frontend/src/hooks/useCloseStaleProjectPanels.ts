@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { DockviewApi } from "dockview-react";
 import type { Project } from "../api/index.js";
 import { staleProjectPanelIds } from "../panelUtils.js";
+import { dropDraftsOutsideProjects } from "../lib/fileDrafts.js";
 
 // Extracted from App.tsx (issue #2407). The hook is called at the effect's
 // original position so its order among App's other effects is unchanged.
@@ -33,5 +34,6 @@ export function useCloseStaleProjectPanels({
       projects.map((p) => p.id),
     );
     for (const id of stale) dockviewApi.getPanel(id)?.api.close();
+    dropDraftsOutsideProjects(projects.map((p) => p.id));
   }, [projects, projectsLoaded, projectsError, dockviewApi]);
 }

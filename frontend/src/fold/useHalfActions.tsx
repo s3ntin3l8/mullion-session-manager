@@ -10,6 +10,7 @@ import type { RailPaneEntry } from "../lib/railPanes.js";
 import { focusPanelForTier, isTiledPanel, panelSessionId } from "../panelUtils.js";
 import type { RailEntryMenuItem } from "../rail/RailPaneList.js";
 import { useDashboardStore } from "../store/index.js";
+import { requestClosePanel } from "../lib/fileDrafts.js";
 
 // #3010 — what the two halves' rails and headers do with a pane: move it to
 // the other half, show or hide a right-rail session, rename it, close it.
@@ -68,7 +69,7 @@ export function useHalfActions(
           params={panel.params as TerminalPaneParams | undefined}
           containerApi={dockviewApi}
           onRename={startRename}
-          onClose={() => panel.api.close()}
+          onClose={() => requestClosePanel(panel.api)}
           triggerClassName="half-header-btn half-header-menu"
         />
       );
@@ -96,7 +97,10 @@ export function useHalfActions(
     [dockviewApi],
   );
   const closeHalfPane = useCallback(
-    (panelId: string) => dockviewApi?.getPanel(panelId)?.api.close(),
+    (panelId: string) => {
+      const panel = dockviewApi?.getPanel(panelId);
+      if (panel) requestClosePanel(panel.api);
+    },
     [dockviewApi],
   );
   const halfMenuItems = useCallback(

@@ -542,7 +542,7 @@ describe("FileEditorPanel", () => {
       expect(calls.some((c) => c.url.endsWith("/files/rename"))).toBe(false);
     });
 
-    it("keeps the shared registry in step with the draft, and clears it on unmount", async () => {
+    it("keeps the shared registry in step with the draft, also after unmount", async () => {
       const user = userEvent.setup();
       const { fn } = mockFetch();
       vi.stubGlobal("fetch", fn);
@@ -557,7 +557,8 @@ describe("FileEditorPanel", () => {
       await user.type(screen.getByLabelText("editor:.env"), "y");
       await waitFor(() => expect(hasDirtyFileUnder(1, undefined, ".env")).toBe(true));
       unmount();
-      expect(hasDirtyFileUnder(1, undefined, ".env")).toBe(false);
+      // The draft outlives the panel, so the file stays protected.
+      expect(hasDirtyFileUnder(1, undefined, ".env")).toBe(true);
     });
 
     it("announces the old path as gone after a rename and after a delete", async () => {

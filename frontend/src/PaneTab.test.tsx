@@ -4,6 +4,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expectNameHasVisibleText } from "./test/a11y.js";
 import { PaneTab } from "./PaneTab.js";
+import { putDraft } from "./lib/fileDrafts.js";
 import { api } from "./api/index.js";
 import type { GitStatus, Host, NotificationEvent, Project, Session } from "./api/index.js";
 import { makeHost, makeProject } from "./test/fixtures.js";
@@ -1513,5 +1514,16 @@ describe("new-pane mark (#3122)", () => {
     expect(tab).toHaveClass("attention-ring");
     expect(container.querySelector(".pane-tab-new-dot")).not.toBeNull();
     expect(container.querySelector(".pane-tab-badge")).not.toBeNull();
+  });
+});
+
+// The tab button is one of the close routes that must not drop unsaved edits.
+describe("closing a pane with unsaved file edits", () => {
+  it("does not close it outright", async () => {
+    const props = makeProps();
+    putDraft(1, undefined, { path: ".env", content: "", size: 0, mtimeMs: 1 }, "x", props.api.id);
+    render(<PaneTab {...props} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Close pane" }));
+    expect(props.api.close).not.toHaveBeenCalled();
   });
 });

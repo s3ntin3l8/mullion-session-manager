@@ -1,3 +1,5 @@
+import { cancelWhenNoDrafts, whenNoDrafts } from "../lib/fileDrafts.js";
+
 // Shared fetch plumbing for every domain module under frontend/src/api/ —
 // split out of the former flat frontend/src/api.ts (PR 22 of the refactoring
 // roadmap). `request<T>` already centralizes credentials, content-type,
@@ -238,6 +240,7 @@ function recordAuthExpiryReloadAttempt(): boolean {
 // even though a silent reload was available again.
 function clearAuthExpiryReloadGuard(): void {
   authExpiryInProgress = false;
+  cancelWhenNoDrafts("auth-expiry");
   try {
     sessionStorage.removeItem(AUTH_EXPIRY_RELOAD_GUARD_KEY);
   } catch {
@@ -256,9 +259,14 @@ function clearAuthExpiryReloadGuard(): void {
 // a network blip would"), so this isn't a new risk class for the app.
 function handleAuthExpiry(): never {
   authExpiryInProgress = true;
-  if (!recentlyAttemptedAuthExpiryReload() && recordAuthExpiryReloadAttempt()) {
-    window.location.reload();
-  }
+  // Waits for unsaved file edits. Nothing is recorded until it runs, so
+  // requests keep reaching the network meanwhile and a save works again once
+  // the session is renewed from another tab.
+  whenNoDrafts("auth-expiry", () => {
+    if (!recentlyAttemptedAuthExpiryReload() && recordAuthExpiryReloadAttempt()) {
+      window.location.reload();
+    }
+  });
   throw new AuthExpiredError();
 }
 

@@ -431,7 +431,7 @@ function FileEditorPanelWrapper(props: IDockviewPanelProps<FileEditorPanelParams
           {/* Same intentional per-resetKey component identity as
               the Browser wrapper below. */}
           {/* eslint-disable-next-line react-hooks/static-components */}
-          <LazyFileEditorPanel key={resetKey} params={props.params} />
+          <LazyFileEditorPanel key={resetKey} params={props.params} panelId={props.api.id} />
         </Suspense>
       </div>
     </ErrorBoundary>
