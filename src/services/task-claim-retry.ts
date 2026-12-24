@@ -694,6 +694,7 @@ export async function dispatchQueuedRetry(
       // plans / finishing-a-development-branch denials too (an opencode
       // worker respawned mid-task can hit the same failure mode).
       taskId: task.id,
+      roundReason: roundReason ?? "retry",
       // Issue #1724 — the retry reuses the task's EXISTING worktree
       // (`cwd: worktree.path`), which lives on the host the worker was
       // placed on. So the retry JOINS that host rather than being placed

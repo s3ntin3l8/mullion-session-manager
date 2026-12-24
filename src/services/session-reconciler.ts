@@ -1,4 +1,5 @@
 import { captureDockExitReport, isDevServerSession } from "./dock-exit-report.js";
+import { refreshSessionUsage } from "./task-usage.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -310,6 +311,8 @@ async function reconcileRow(
   if (flipped.changes === 1 && isDevServerSession(row.session)) {
     await captureDockExitReport(app, row.session.id, hostId);
   }
+  // #4176 — the last usage read, while the Session still knows its transcript.
+  if (flipped.changes === 1) await refreshSessionUsage(app, row.session.id);
   if (flipped.changes === 1 && hostId === LOCAL_HOST_ID) {
     await app.pty.terminate(String(row.session.id));
   }

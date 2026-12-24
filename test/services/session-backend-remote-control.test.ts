@@ -7,6 +7,7 @@ const clientMock = vi.hoisted(() => ({
   interrupt: vi.fn(),
   transcript: vi.fn(),
   subagentTranscript: vi.fn(),
+  usage: vi.fn(),
   waitOutput: vi.fn(),
   liveStatus: vi.fn(),
   compareWorktreePaths: vi.fn(),
@@ -422,5 +423,17 @@ describe("RemoteBackend.interrupt", () => {
     const out = await backend().interrupt("5");
     expect(out).toMatchObject({ ok: false, status: 501 });
     expect(out.ok === false && out.error).toMatch(/does not support session-interrupt.*Update/);
+  });
+});
+
+// Issue #4176 — token usage of a session on another host.
+describe("RemoteBackend.getUsage", () => {
+  beforeEach(() => clientMock.usage.mockReset());
+
+  it("hands the stored state to the agent and returns its answer", async () => {
+    const answer = { ok: false, error: "the session is not running" };
+    clientMock.usage.mockResolvedValueOnce(answer);
+    expect(await backend().getUsage("5", null)).toEqual(answer);
+    expect(clientMock.usage).toHaveBeenCalledWith("5", null);
   });
 });

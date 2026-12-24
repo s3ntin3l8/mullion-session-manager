@@ -2709,3 +2709,30 @@ export const sessionHandoffs = sqliteTable("session_handoffs", {
   // finding nothing there is not final.
   settleAt: integer("settle_at").notNull(),
 });
+
+// Issue #4176 — token usage of one Task Master session, one row per session.
+// Inserted at spawn (what the session is for), filled in from the agent CLI's
+// transcript as its turns end. `taskId` has no FK, like sessions.taskId.
+export const sessionUsage = sqliteTable(
+  "session_usage",
+  {
+    sessionId: integer("session_id")
+      .primaryKey()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    taskId: integer("task_id"),
+    role: text("role", { enum: ["worker", "reviewer", "other"] }).notNull(),
+    roundReason: text("round_reason", {
+      enum: ["claim", "review", "suggestions", "ci", "pr-comment", "conflict", "rebase", "retry"],
+    }).notNull(),
+    agent: text("agent").notNull(),
+    model: text("model"),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    cacheCreationInputTokens: integer("cache_creation_input_tokens").notNull().default(0),
+    cacheReadInputTokens: integer("cache_read_input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    // session-usage.ts's UsageState as JSON; null until the first read.
+    cursor: text("cursor"),
+    updatedAt: integer("updated_at", { mode: "timestamp" }),
+  },
+  (table) => [index("session_usage_task_idx").on(table.taskId)],
+);

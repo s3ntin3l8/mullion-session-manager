@@ -7,6 +7,7 @@ import {
   startEventRetentionSweep,
   type EventWriter,
 } from "../services/event-store.js";
+import { refreshUsageForEvent } from "../services/task-usage.js";
 import { startRemoteEventSubscriber } from "../services/remote-event-subscriber.js";
 
 // Issue #213 (roadmap 4.7) — persists NotificationEvents (pty-manager.ts) to
@@ -69,6 +70,9 @@ export const eventStorePlugin = fp(async (app: FastifyInstance) => {
   // order removes the TDZ entirely (Hermes review, PR #564).
   const remoteSubscriber = startRemoteEventSubscriber(app, (event, sourceHostId) => {
     writer?.pushEvent(event, sourceHostId);
+    // #4176 — no ownership check needed: the read goes to the session row's own
+    // host, whichever host sent the event.
+    refreshUsageForEvent(app, event);
     publishVerifiedRemoteEvent(app, remoteEventBus, event, sourceHostId);
   });
   reconcileRemote = () => remoteSubscriber.reconcile();

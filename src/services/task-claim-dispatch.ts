@@ -847,6 +847,7 @@ export async function dispatchClaimedTask(
       // finishing-a-development-branch — verified failing in branchdam-
       // mobile tasks #66 / #67).
       taskId: task.id,
+      roundReason: "claim",
       // Issue #1724 / roadmap 8.10 — the placement policy scores an
       // unattended session differently: no local bonus, because the goal
       // is to drain the primary onto the least-loaded eligible host. This

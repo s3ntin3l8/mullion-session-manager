@@ -7,6 +7,7 @@ import {
   readSessionTranscript,
 } from "../services/session-transcript.js";
 import { readSubagentTranscript } from "../services/subagent-transcripts.js";
+import { readSessionUsage, type UsageState } from "../services/session-usage.js";
 import { expandHome } from "../services/project-config.js";
 import { setSessionPalette } from "../services/terminal-query-reply.js";
 import { compileOutputMatcher, waitForOutput } from "../services/output-wait.js";
@@ -562,6 +563,24 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
         fullTools: request.query.tools === "1",
       }),
+  );
+
+  // Issue #4176 — token usage from the same transcript, continuing from the
+  // state the primary stored. A UsageResult as a 200 either way.
+  app.post<{ Params: { id: string }; Body: { state: UsageState | null } }>(
+    "/internal/sessions/:id/usage",
+    {
+      ...INTERNAL_RATE_LIMIT,
+      schema: {
+        params: SESSION_ID_PARAMS_SCHEMA,
+        body: {
+          type: "object",
+          required: ["state"],
+          properties: { state: { type: ["object", "null"] } },
+        },
+      },
+    },
+    async (request) => readSessionUsage(app.pty.get(request.params.id), request.body.state),
   );
 
   // Issue #3996 — the same for one of the session's subagents.

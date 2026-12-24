@@ -14,6 +14,7 @@ export const READ_ONLY = [
   "getScrollback",
   "getRenderedScrollback",
   "getTranscript",
+  "getUsage",
   "getSubagentTranscript",
   "listSessionProcesses",
   "waitOutput",
