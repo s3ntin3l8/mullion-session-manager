@@ -10,7 +10,7 @@ import { roundTokens, tokensText, totalTokens } from "./taskRoundsModel.js";
 // Issue #4177 — the task detail's "Rounds" section body: one row per task
 // session, oldest first, plus the Hermes run the task stores. It mounts only
 // while the section is open (SidebarSection), so the usage is read then, and
-// again when the task's sessions or status change. No polling.
+// again when the task's sessions, status or Hermes run change. No polling.
 
 function startedText(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
@@ -45,7 +45,7 @@ export function TaskRounds({ task }: { task: Task }) {
   const openSessionInWorkspace = useDashboardStore((s) => s.openSessionInWorkspace);
   const [usage, setUsage] = useState<TaskUsage | null>(null);
   const [failed, setFailed] = useState(false);
-  const { id, status, sessionId, reviewSessionId, reviewRunId } = task;
+  const { id, status, sessionId, reviewSessionId, reviewRunId, reviewRunIngestedId } = task;
 
   useEffect(() => {
     let cancelled = false;
@@ -62,7 +62,7 @@ export function TaskRounds({ task }: { task: Task }) {
     return () => {
       cancelled = true;
     };
-  }, [id, status, sessionId, reviewSessionId, reviewRunId]);
+  }, [id, status, sessionId, reviewSessionId, reviewRunId, reviewRunIngestedId]);
 
   const error = failed && (
     <div className="sb-dim" role="status">

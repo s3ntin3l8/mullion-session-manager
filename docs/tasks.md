@@ -1000,14 +1000,15 @@ round is a task session, and `session_usage` records what started it
   session, oldest first: round, agent, model, tokens, start time and how long
   the session ran, plus a total for the task. A row opens its session while
   that still exists. It reads `GET /api/tasks/:id/usage` when the section is
-  open, and again when the task's sessions or status change.
+  open, and again when the task's sessions, status or Hermes run change.
 - **Tokens** are new input (input plus cache writes), cache reads and output.
   They read "not recorded", never 0, when the transcript was never read or the
   agent is not Claude Code or Codex.
-- **Duration** runs from the session's start to the moment it left `active`
+- **Duration** runs from the session's start to the moment Mullion ended it
   (`session_usage.ended_at`, set by a database trigger). It is left out when
-  that moment was not recorded: a running session, a session from before this
-  was stored, or one interrupted by a reboot.
+  that moment is not known: a running session, a session from before this was
+  stored, or one Mullion only later found gone (it exited by itself, the host
+  rebooted, or its host was removed).
 - **Hermes** reviews have no session. Only the task's latest run is stored, so
   at most that one appears, with no token count.
 

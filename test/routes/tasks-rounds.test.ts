@@ -11,7 +11,9 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { GET } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
-import { sessions, sessionUsage } from "../../src/db/schema.js";
+import { hosts, sessions, sessionUsage } from "../../src/db/schema.js";
+import { deleteHost } from "../../src/services/host-registry.js";
+import { reconcileExitedSessions } from "../../src/services/session-reconciler.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -115,12 +117,30 @@ describe("tasks route: rounds (#4177)", () => {
     setStatus("active");
     expect((await usage()).sessions[0].endedAt).toBeNull();
 
-    // A reboot's flip says nothing about when the session really ended.
+    // The reconciler finds a session gone after the fact (a host reboot, say),
+    // so its flip says nothing about when the session ended.
     app.db
       .update(sessions)
-      .set({ status: "exited", interruptedAt: new Date() })
+      .set({ createdAt: new Date(Date.now() - 60_000) })
       .where(eq(sessions.id, session.id))
       .run();
+    vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids) =>
+      Object.fromEntries(ids.map((id) => [id, "dead" as const])),
+    );
+    await reconcileExitedSessions(app);
+    expect(app.db.select().from(sessions).where(eq(sessions.id, session.id)).get()?.status).toBe(
+      "exited",
+    );
+    expect((await usage()).sessions[0].endedAt).toBeNull();
+
+    // Removing a host marks its sessions killed without having seen them end.
+    app.db.insert(hosts).values({ id: "gone", name: "gone" }).run();
+    app.db
+      .update(sessions)
+      .set({ status: "active", hostId: "gone" })
+      .where(eq(sessions.id, session.id))
+      .run();
+    deleteHost(app, "gone");
     expect((await usage()).sessions[0].endedAt).toBeNull();
 
     const dispatched = new Date("2026-10-01T08:00:00.000Z");

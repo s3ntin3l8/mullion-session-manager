@@ -45,7 +45,8 @@ export function totalTokens(usage: TaskUsage): { sum: RoundTokens | null; missin
 export function formatTokens(count: number): string {
   if (count < 1000) return String(count);
   const inThousands = Math.round(count / 100) / 10;
-  if (inThousands < 1000) {
+  // From 999,500 up, the whole thousands below would read "1000k".
+  if (count < 999_500) {
     return `${inThousands < 10 ? inThousands : Math.round(count / 1000)}k`;
   }
   return `${Math.round(count / 100_000) / 10}M`;
