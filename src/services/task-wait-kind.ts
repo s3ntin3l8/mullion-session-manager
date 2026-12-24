@@ -1,7 +1,11 @@
 // #4224 — why a queued task has not started, as one value the Tasks board can
 // filter on. Read from the stored row only, so it says what the last sweep said.
 
-import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
+import {
+  FILE_OVERLAP_HOLD_PREFIX,
+  isSlotWaitDetail,
+  RATE_LIMIT_PARK_REASON,
+} from "../shared/constants.js";
 import type { TaskWaitKind } from "../shared/types.js";
 import { isBlockedHoldDetail } from "./task-claim-dispatch.js";
 import type { DependencyGate } from "./task-dependencies.js";
@@ -20,7 +24,10 @@ export function taskWaitKind(row: WaitKindRow, now = Date.now()): TaskWaitKind |
   if (row.blockedState === "blocked") return "blocker";
   if (row.blockedState === "unresolved") return "blocker-check";
   if (row.rateLimitUntil !== null && row.rateLimitUntil.getTime() > now) return "limit";
-  if (row.status === "ready") return null;
+  // #4158 — the one ready-task hold that leaves a reason of its own.
+  if (row.status === "ready") {
+    return row.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX) ? "other" : null;
+  }
 
   const reason = row.failureReason;
   // No reason: the global cap, which writes nothing. A blocker hold text on a

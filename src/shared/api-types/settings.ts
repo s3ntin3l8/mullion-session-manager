@@ -803,6 +803,9 @@ export interface AppSettings {
     // Collect an approval's docs/nit suggestions for a later sweep instead of
     // spending a suggestions round on them.
     collectNits: boolean;
+    // Auto-claim holds a ready task whose issue names a file an in-flight task
+    // names or has changed. A manual claim is never held.
+    avoidFileOverlap: boolean;
     // Model per follow-up round and agent; empty = no override. The whole map
     // is replaced by a PATCH that carries it.
     roundModels: RoundModels;

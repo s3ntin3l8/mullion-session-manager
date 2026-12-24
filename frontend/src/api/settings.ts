@@ -324,6 +324,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
+    avoidFileOverlap: true,
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,

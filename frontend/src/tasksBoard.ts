@@ -8,6 +8,7 @@ import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
 import { TASK_STATUSES } from "./api/index.js";
 import type { Task, TaskStatus } from "./api/index.js";
+import { isFileOverlapHeld } from "./taskStatusModel.js";
 
 export const TASK_COLUMNS: { id: TaskStatus; title: string }[] = [
   { id: "backlog", title: "Backlog" },
@@ -157,6 +158,7 @@ export function canStartNow(t: Task, now = Date.now()): boolean {
     t.status === "ready" &&
     awaitsWork(t) &&
     t.blockedState === "clear" &&
+    !isFileOverlapHeld(t) &&
     !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now)
   );
 }

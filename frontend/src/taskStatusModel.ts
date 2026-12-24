@@ -1,4 +1,4 @@
-import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
@@ -27,6 +27,12 @@ export function taskStepIndex(task: Pick<Task, "status">): number | null {
     default:
       return null;
   }
+}
+
+/** True for a ready task auto-claim holds because another task is changing a
+ * file its issue names (the reason is on `failureReason`). */
+export function isFileOverlapHeld(task: Pick<Task, "status" | "failureReason">): boolean {
+  return task.status === "ready" && !!task.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX);
 }
 
 /** Which half of a rate-limit park the card is showing. */
@@ -232,6 +238,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
           tail: more ? `is done${more}.` : "is done.",
         };
       }
+      if (isFileOverlapHeld(task)) return { lead: `${task.failureReason}.` };
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }

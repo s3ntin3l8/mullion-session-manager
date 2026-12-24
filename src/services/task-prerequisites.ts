@@ -8,7 +8,6 @@ import type {
   TaskPrerequisiteList,
   TaskPrerequisiteState,
 } from "../shared/types.js";
-import { RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import {
   dependencyGate,
   parseBlockedBy,
@@ -21,6 +20,7 @@ import type { GitHubRepoRef } from "./git-remote.js";
 import { commandSupportsSeed, resolveAgentCommand } from "./task-agent-resolve.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { getStoredSettings } from "./settings.js";
+import { isParkResume } from "./task-file-overlap.js";
 
 export const MAX_PREREQUISITES = 50;
 const MAX_REFRESHES = 10;
@@ -67,7 +67,7 @@ function classify(
   if (proposalBlocksRun(task)) return unavailable("A proposal waiting for approval");
   if (task.status === "backlog") return { state: "backlog", reason: null };
   // Would the auto-claim sweep take it without help? (autoClaimReadyTasks)
-  const resumesPark = task.failureReason === RATE_LIMIT_PARK_REASON && task.rateLimitUntil !== null;
+  const resumesPark = isParkResume(task);
   const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
   const automatic =
     project.autoClaim !== false &&

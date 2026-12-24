@@ -1,0 +1,376 @@
+// #4158 — the file-overlap hold. The sweep runs against a real DB and the real
+// enqueueTask; dispatch (which would spawn a PTY), the plugin's own watcher and
+// the repo lookups are stubbed. The changed-files case uses a real git repo.
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+import { gitEnv } from "../../src/services/git-env.js";
+
+vi.mock("../../src/services/task-dispatch.js", () => ({
+  dispatchQueuedTasks: vi.fn(async () => {}),
+  registerDispatchCleanup: vi.fn(),
+}));
+vi.mock("../../src/plugins/task-watcher.js", async () => {
+  const { default: fp } = await import("fastify-plugin");
+  return { taskWatcherPlugin: fp(async () => {}) };
+});
+vi.mock("../../src/services/host-git.js", () => ({
+  resolveRepoRef: vi.fn(async () => null),
+  resolveRepoRefResult: vi.fn(async () => ({ ok: true, value: null })),
+}));
+vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitHubIntegrationModule>();
+  return { ...actual, resolveGitHubToken: vi.fn(async () => null) };
+});
+
+const { buildApp } = await import("../../src/app.js");
+const { closeDb } = await import("../../src/db/client.js");
+const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
+const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
+const { createFileOverlapGate, extractNamedPaths } =
+  await import("../../src/services/task-file-overlap.js");
+const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
+  await import("../../src/services/settings.js");
+const { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } =
+  await import("../../src/shared/constants.js");
+const { eq } = await import("drizzle-orm");
+
+describe("extractNamedPaths", () => {
+  it("takes backticked repo paths that end in an extension", () => {
+    expect(
+      extractNamedPaths(
+        "Edit `src/a.ts`, `./frontend/src/B.tsx:42` and `src/a.ts:10-12`; see `.github/workflows/ci.yml`.",
+      ),
+    ).toEqual(["src/a.ts", "frontend/src/B.tsx", ".github/workflows/ci.yml"]);
+  });
+
+  it("ignores everything that is not one repo file", () => {
+    const body = [
+      "`package.json` `src/services` `src/**/*.ts` `/etc/hosts.conf` `~/x/y.md`",
+      "`https://example.com/a.html` `../other/a.ts` `npm run src/a.ts` `go/cmd@v0.3.0`",
+      "src/bare.ts",
+      "```ts",
+      "`src/fenced.ts`",
+      "```",
+    ].join("\n");
+    expect(extractNamedPaths(body)).toEqual([]);
+    expect(extractNamedPaths(null)).toEqual([]);
+  });
+});
+
+const tmpDb = path.join(os.tmpdir(), `task-file-overlap-test-${process.pid}.db`);
+
+describe("auto-claim file-overlap hold", () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cleanup: (() => void) | null = null;
+  const dirs: string[] = [];
+
+  beforeAll(async () => {
+    fs.rmSync(tmpDb, { force: true });
+    process.env.DATABASE_URL = `file:${tmpDb}`;
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "5";
+    process.env.MULLION_TASK_POLL_INTERVAL = "1";
+    app = await buildApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    closeDb();
+    fs.rmSync(tmpDb, { force: true });
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+    delete process.env.DATABASE_URL;
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+    delete process.env.MULLION_TASK_POLL_INTERVAL;
+  });
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = null;
+    vi.useRealTimers();
+    app.db.delete(tasks).run();
+    app.db.delete(projects).run();
+    app.db.delete(settings).run();
+  });
+
+  function tmpDir(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-file-overlap-"));
+    dirs.push(dir);
+    return dir;
+  }
+
+  function insertProject(cwd = tmpDir()): number {
+    const [project] = app.db
+      .insert(projects)
+      .values({ name: `p-${crypto.randomBytes(4).toString("hex")}`, cwd })
+      .returning({ id: projects.id })
+      .all();
+    return project.id;
+  }
+
+  function insertTask(projectId: number, overrides: Partial<typeof tasks.$inferInsert> = {}) {
+    const [row] = app.db
+      .insert(tasks)
+      .values({ projectId, title: "t", status: "ready", boardOrder: 1, ...overrides })
+      .returning({ id: tasks.id })
+      .all();
+    return row.id;
+  }
+
+  const getTask = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+
+  async function runOneSweep() {
+    vi.useFakeTimers();
+    cleanup = startTaskWatcher(app);
+    await vi.advanceTimersByTimeAsync(20_000);
+  }
+
+  function setAvoidFileOverlap(on: boolean) {
+    const next = sanitizeSettings(
+      deepMerge(getStoredSettings(app.db), { taskMaster: { avoidFileOverlap: on } }),
+    );
+    app.db
+      .insert(settings)
+      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
+      .run();
+  }
+
+  it("skips a ready task naming a held file, says why, and claims the next one", async () => {
+    const projectId = insertProject();
+    const holder = insertTask(projectId, {
+      status: "in_progress",
+      issueNumber: 7,
+      body: "Change `src/a.ts`.",
+    });
+    const held = insertTask(projectId, { boardOrder: 0, body: "Also `src/a.ts`." });
+    const free = insertTask(projectId, { body: "Only `src/b.ts`." });
+    const none = insertTask(projectId, { body: "No files here." });
+    const elsewhere = insertTask(insertProject(), { body: "Their own `src/a.ts`." });
+
+    await runOneSweep();
+
+    expect(getTask(held)).toMatchObject({
+      status: "ready",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} (issue #7) is changing src/a.ts`,
+    });
+    // The board's "Waiting for" filter lists it.
+    expect(taskWaitKind({ ...getTask(held), blockedState: "clear" })).toBe("other");
+    expect([free, none, elsewhere].map((id) => getTask(id).status)).toEqual([
+      "claimed",
+      "claimed",
+      "claimed",
+    ]);
+
+    // Released once the holder is finished, on a later sweep.
+    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, holder)).run();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(getTask(held)).toMatchObject({ status: "claimed", failureReason: null });
+  });
+
+  it("holds the second of two ready tasks naming one file within a sweep", async () => {
+    const projectId = insertProject();
+    const first = insertTask(projectId, { boardOrder: 0, body: "`src/a.ts`" });
+    const second = insertTask(projectId, { body: "`src/a.ts`" });
+
+    await runOneSweep();
+
+    expect(getTask(first).status).toBe("claimed");
+    expect(getTask(second).failureReason).toContain(`task #${first} is changing src/a.ts`);
+  });
+
+  it("claims it with the setting off, and leaves a rate-limit park's marker", async () => {
+    setAvoidFileOverlap(false);
+    const projectId = insertProject();
+    insertTask(projectId, { status: "reviewing", body: "`src/a.ts`" });
+    const stale = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}old`,
+    });
+    const parked = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: RATE_LIMIT_PARK_REASON,
+      rateLimitUntil: new Date(Date.now() + 3_600_000),
+    });
+
+    await runOneSweep();
+
+    expect(getTask(stale)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(getTask(parked).failureReason).toBe(RATE_LIMIT_PARK_REASON);
+  });
+
+  it("holds a park's resume, and still resumes it while paused once free", async () => {
+    const projectId = insertProject();
+    const holder = insertTask(projectId, { status: "in_progress", body: "`src/a.ts`" });
+    const parked = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: RATE_LIMIT_PARK_REASON,
+      rateLimitUntil: new Date(Date.now() - 1_000),
+      resumeQueued: true,
+      branchName: "mullion/task-parked",
+    });
+    const next = sanitizeSettings(
+      deepMerge(getStoredSettings(app.db), { taskMaster: { autoClaimPaused: true } }),
+    );
+    app.db
+      .insert(settings)
+      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
+      .run();
+
+    await runOneSweep();
+
+    expect(getTask(parked)).toMatchObject({
+      status: "ready",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} is changing src/a.ts`,
+    });
+
+    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, holder)).run();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(getTask(parked)).toMatchObject({ status: "claimed", failureReason: null });
+  });
+
+  it("restores a park's marker when the hold clears without a claim", async () => {
+    const projectId = insertProject();
+    const id = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #1 is changing src/a.ts`,
+      rateLimitUntil: new Date(Date.now() - 1_000),
+      resumeQueued: true,
+    });
+    const candidate = { id, projectId, issueNumber: null, body: "`src/a.ts`" };
+
+    const gate = await createFileOverlapGate(app, [candidate]);
+
+    expect(gate.check(candidate)).toBe(false);
+    expect(getTask(id).failureReason).toBe(RATE_LIMIT_PARK_REASON);
+  });
+
+  it("does not block a manual claim", async () => {
+    const projectId = insertProject();
+    insertTask(projectId, { status: "in_progress", body: "`src/a.ts`" });
+    const held = insertTask(projectId, {
+      body: "`src/a.ts`",
+      failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #1 is changing src/a.ts`,
+    });
+
+    const res = await app.inject({ method: "POST", url: `/api/tasks/${held}/claim` });
+
+    expect(res.statusCode).toBeLessThan(300);
+    expect(getTask(held)).toMatchObject({ status: "claimed", failureReason: null });
+  });
+
+  it("holds a file the in-flight branch changed, not one main gained", async () => {
+    const cwd = tmpDir();
+    // Commit identity comes from test/setup.ts's GIT_AUTHOR_*/GIT_COMMITTER_* env.
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", cwd, ...args], { env: gitEnv() })
+        .toString()
+        .trim();
+    const commit = (file: string) => {
+      fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), file);
+      git("add", "-A");
+      git("commit", "-q", "-m", file);
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q", "-b", "main");
+    const baseSha = commit("src/base.ts");
+    // Someone else's work lands on the default branch; the task rebases onto it.
+    git("update-ref", "refs/remotes/origin/main", commit("src/theirs.ts"));
+    commit("src/mine.ts");
+
+    const projectId = insertProject(cwd);
+    insertTask(projectId, { status: "in_progress", worktreePath: cwd, baseSha });
+    const candidate = (file: string) => ({
+      id: insertTask(projectId),
+      projectId,
+      issueNumber: null,
+      body: `\`${file}\``,
+    });
+    const mine = candidate("src/mine.ts");
+    const theirs = candidate("src/theirs.ts");
+    const later = candidate("src/later.ts");
+
+    const gate = await createFileOverlapGate(app, [mine, theirs, later]);
+    expect([mine, theirs, later].map((c) => gate.check(c))).toEqual([true, false, false]);
+
+    // A new head is read again.
+    commit("src/later.ts");
+    const next = await createFileOverlapGate(app, [later]);
+    expect(next.check(later)).toBe(true);
+  });
+
+  /** A repo whose `kept` branch changed `src/x.ts`, checked out on `main`. */
+  function repoWithKeptBranch() {
+    const cwd = tmpDir();
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", cwd, ...args], { env: gitEnv() })
+        .toString()
+        .trim();
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    const baseSha = git("rev-parse", "HEAD");
+    git("checkout", "-q", "-b", "kept");
+    fs.mkdirSync(path.join(cwd, "src"));
+    fs.writeFileSync(path.join(cwd, "src/x.ts"), "x");
+    git("add", "-A");
+    git("commit", "-q", "-m", "x");
+    git("checkout", "-q", "main");
+    return { cwd, baseSha };
+  }
+
+  it("holds what a task claimed earlier in the pass had already changed", async () => {
+    const { cwd, baseSha } = repoWithKeptBranch();
+    const projectId = insertProject(cwd);
+    const resumed = insertTask(projectId);
+    const other = { id: insertTask(projectId), projectId, issueNumber: null, body: "`src/x.ts`" };
+    // Real timers: a sweep under fake ones would time the git calls out.
+    const gate = await createFileOverlapGate(app, [other]);
+    expect(gate.check(other)).toBe(false);
+
+    // What the claim of a park's resume leaves; its worktree is gone, so the
+    // branch is read from the checkout.
+    app.db
+      .update(tasks)
+      .set({
+        status: "claimed",
+        resumeQueued: true,
+        branchName: "kept",
+        worktreePath: path.join(cwd, "gone"),
+        baseSha,
+      })
+      .where(eq(tasks.id, resumed))
+      .run();
+    await gate.claimed({ id: resumed, projectId, issueNumber: null, body: null });
+
+    expect(gate.check(other)).toBe(true);
+    expect(getTask(other.id).failureReason).toBe(
+      `${FILE_OVERLAP_HOLD_PREFIX}task #${resumed} is changing src/x.ts`,
+    );
+  });
+
+  it("holds every task naming a file while a branch diff cannot be read", async () => {
+    const { cwd } = repoWithKeptBranch();
+    const projectId = insertProject(cwd);
+    const holder = insertTask(projectId, {
+      status: "in_progress",
+      worktreePath: cwd,
+      baseSha: "0".repeat(40),
+    });
+    const candidate = { id: insertTask(projectId), projectId, issueNumber: null };
+    const named = { ...candidate, body: "`src/other.ts`" };
+
+    const gate = await createFileOverlapGate(app, [named]);
+
+    expect(gate.check(named)).toBe(true);
+    expect(getTask(named.id).failureReason).toBe(
+      `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} has branch changes that could not be read`,
+    );
+    expect(gate.check({ ...candidate, body: "no files" })).toBe(false);
+  });
+});

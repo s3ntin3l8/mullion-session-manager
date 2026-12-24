@@ -9,13 +9,13 @@ import { pickRepoOwners, repoKey, resolveRepoKeys, type ResolvedRepo } from "./r
 import type { GitHubRepoRef } from "./git-remote.js";
 import { GitHubApiError, listLabeledIssues, type TaskIssue } from "./github.js";
 import { getIssueState, getIssueSummary, getIssueTitle } from "./github-write.js";
-import { RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
+import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
   syncClosedIssueToLocal,
@@ -1119,17 +1119,6 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
 
     const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
 
-    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
-    const occupied = countOccupiedSlots(app);
-    let remaining = maxConcurrent - occupied;
-    if (remaining <= 0) {
-      app.log.debug(
-        { occupied, maxConcurrent },
-        "[task-watcher] at capacity, skipping auto-claim sweep entirely",
-      );
-      return refreshedThisSweep;
-    }
-
     const ready = app.db
       .select({
         id: tasks.id,
@@ -1149,6 +1138,22 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
       .all();
 
+    // #4158 — checked for every ready task up front, so a card's hold reason
+    // stays current while the sweep is at capacity or paused.
+    const fileOverlap = await createFileOverlapGate(app, ready);
+    for (const row of ready) fileOverlap.check(row);
+
+    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
+    const occupied = countOccupiedSlots(app);
+    let remaining = maxConcurrent - occupied;
+    if (remaining <= 0) {
+      app.log.debug(
+        { occupied, maxConcurrent },
+        "[task-watcher] at capacity, skipping auto-claim sweep entirely",
+      );
+      return refreshedThisSweep;
+    }
+
     // #4239 — at the review limit nothing new is claimed; a park's resume
     // (`resumeQueued`) finishes existing work and still goes through.
     const reviewFull = reviewCapReached(app) !== null;
@@ -1163,16 +1168,18 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
       if (row.rateLimitUntil != null && row.rateLimitUntil.getTime() > Date.now()) continue;
-      // The reason, not the reset alone, marks a park: a reset can linger on
-      // a row that is waiting for something else.
-      const resumesPark =
-        row.failureReason === RATE_LIMIT_PARK_REASON && row.rateLimitUntil != null;
+      // Not the reset alone: it can linger on a row that is waiting for
+      // something else.
+      const resumesPark = isParkResume(row);
       if (paused && !resumesPark) continue;
       if (reviewFull && !row.resumeQueued) continue;
       // #4215 — auto-claim off, or no free slot under the project's limit.
       // Before the dependency gate (no GitHub call for a skipped task), and it
       // uses up none of the sweep's global slots.
       if (!budgets.hasRoom(row.projectId)) continue;
+      // #4158 — asked again here: a task claimed earlier in this pass holds
+      // files too. A park's resume is held like any other.
+      if (fileOverlap.check(row)) continue;
 
       let gateRow: DependencyGateRow = row;
       let gate = dependencyGate(gateRow);
@@ -1233,6 +1240,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         if (outcome.ok) {
           remaining--;
           budgets.take(row.projectId);
+          await fileOverlap.claimed(row);
         } else {
           app.log.warn(
             { taskId: row.id, reason: outcome.reason },
