@@ -1719,8 +1719,8 @@ export const tasks = sqliteTable(
     // `rebaseStartedAt` is set, and task-rebase-push.ts while a finished rebase
     // may still be unpushed (#4260), so it can outlive the judgement.
     rebaseSpawnHeadSha: text("rebase_spawn_head_sha"),
-    // The default branch's tip when that worker was spawned. A rebase pushed
-    // after its attempt window must contain it (task-rebase-push.ts, #4260).
+    // The tip of the PR's base branch when that worker was spawned. A rebase
+    // pushed after its attempt window must contain it (task-rebase-push.ts, #4260).
     // Null: unknown, then the current tip is required instead.
     rebaseSpawnBaseSha: text("rebase_spawn_base_sha"),
     // Rebase attempts that ended within RAPID_EXIT_MS without moving the PR

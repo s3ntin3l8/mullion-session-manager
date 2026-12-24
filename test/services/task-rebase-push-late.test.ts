@@ -305,6 +305,37 @@ describe("a finished auto-rebase past its window", () => {
     expect(row(app, task.id).rebaseSpawnHeadSha).toBe(expected);
   });
 
+  it.each(["unsupported", "unreadable"])(
+    "spawns nothing on a first attempt when the PR head is unreadable and the tip is %s",
+    async (reason) => {
+      const { app, task, project } = await conflictedProject(`p-spawn-notip-${reason}`);
+      app.db
+        .update(sessions)
+        .set({ hostId: "remote-1", status: "active" })
+        .where(eq(sessions.id, task.sessionId!))
+        .run();
+      await setTask(app, task.id, { rebaseSpawnHeadSha: null });
+      m.getPr.mockRejectedValue(new Error("API rate limit exceeded"));
+      m.tipState.mockResolvedValue({ ok: false, reason });
+      const lifecycle = await import("../../src/services/session-lifecycle.js");
+      const spawn = vi.spyOn(lifecycle, "createSessionRecord");
+      // The worker's host needs a path for the project, or it declines earlier.
+      const onHost = { ...project, hostCwds: JSON.stringify({ "remote-1": "/tmp/p" }) };
+      expect(await attemptAutoRebase(app, row(app, task.id), onHost, "main")).toBe("waiting");
+      expect(m.tipState).toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(m.resume).not.toHaveBeenCalled();
+      expect(row(app, task.id).rebaseAttempts).toBe(1);
+      expect(row(app, task.id).mergeError).toContain("can be read");
+      const [session] = app.db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.id, task.sessionId!))
+        .all();
+      expect(session!.status).toBe("active");
+    },
+  );
+
   async function conflictedProject(name: string) {
     const { app, task } = await conflicted(name, 1);
     const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;

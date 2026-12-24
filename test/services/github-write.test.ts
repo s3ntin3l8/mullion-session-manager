@@ -11,6 +11,7 @@ import {
   findPullRequestByHead,
   findMergedPullRequestByHead,
   getPullRequestByNumber,
+  getBranchHeadSha,
   listIssueComments,
   MAX_ISSUE_COMMENT_CHARS,
   mergePullRequest,
@@ -211,6 +212,15 @@ describe("github-write service", () => {
           draft: true,
         }),
       }),
+    );
+  });
+
+  it("getBranchHeadSha keeps a branch name's slashes and encodes each segment", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { object: { sha: "abc123" } }));
+    expect(await getBranchHeadSha("tok", "owner", "repo", "release/1#2")).toBe("abc123");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.github.com/repos/owner/repo/git/ref/heads/release/1%232",
+      expect.objectContaining({ method: "GET" }),
     );
   });
 

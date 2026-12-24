@@ -223,7 +223,9 @@ async function sweepTask(
   const hostId = resolveTaskWorkerHost(app, task);
   const tip = await readTip(app, task, hostId);
   if (tip === null) return skip("the worktree cannot be read");
-  if (tip === "unsupported") return skip("the worker's host agent cannot report the worktree");
+  if (tip === "unsupported") {
+    return skipForNow("the worker's host agent cannot report the worktree");
+  }
   const unfinished = unfinishedRebaseReason(tip, spawnHead);
   if (unfinished !== null) {
     return tip.headSha === spawnHead ? skipForNow(unfinished) : skip(unfinished);
@@ -276,7 +278,7 @@ async function sweepTask(
     const base = task.rebaseSpawnBaseSha ?? (await readBaseBranchHead(app, project, pr.baseRef));
     if (base === null) return skip("the base commit cannot be read");
     if (!(await branchContains(app, task, hostId, base, tipSha))) {
-      return skip("the branch does not contain the base commit it was to be rebased onto");
+      return skipForNow("the branch does not contain the base commit it was to be rebased onto");
     }
   } else {
     const prHead = await readPrHeadSha(app, task, project);

@@ -151,8 +151,10 @@ async function findRebaseBlocker(
  * still-computing read): the caller must then keep the in-flight marker so a
  * later tick judges again. Also refunds a finished attempt that landed a mergeable head
  * (main outran it), see MAX_REBASE_OUTRUNS: a push recorded as containing the base
- * tip is refunded even when the PR now conflicts or cannot be read; an unknown
- * fact keeps the mergeable read. Mutates `task` in memory like clearRebaseHoldIfWorkerFinished.
+ * tip is refunded even when the PR now conflicts; an unknown fact keeps the
+ * mergeable read. A finished attempt is not judged while the worktree may hold
+ * a rebase the PR lacks (hasUnpushedRebase), an unreadable PR head included, so
+ * that refund waits for a readable one. Mutates `task` in memory like clearRebaseHoldIfWorkerFinished.
  */
 export async function settleRapidRebaseExit(
   app: FastifyInstance,
@@ -592,6 +594,25 @@ export async function attemptAutoRebase(
   }
   rebaseHeldSince.delete(task.id);
 
+  // task.branchName should always be set by this point (Retry resets a
+  // failed task with no branch to "ready" rather than resuming it, so a task
+  // never reaches "done" without one), but fall back the same way task-claim.ts's resume
+  // path does rather than crash on an unexpected null.
+  const branchName = task.branchName ?? deriveTaskBranchName(task);
+
+  // What a late push of this attempt's rebase is leased on and must contain
+  // (#4260). Read before anything is terminated: with no starting head there is
+  // no record to push from later, so the attempt is not started at all.
+  const spawned = await readSpawnRecord(app, task, project, workerHostId, branchName, baseRef);
+  if (spawned.headSha === null) {
+    recordMergeError(
+      app,
+      task.id,
+      "Conflicts with main — auto-rebase waiting: neither the pull request head nor the branch tip can be read",
+    );
+    return "waiting";
+  }
+
   // The task's current worker is about to be replaced: the spawn below
   // overwrites tasks.sessionId, so a still-live one would be orphaned (no task
   // links it, so the sidebar's "Show task sessions" toggle can't hide it) with
@@ -652,12 +673,6 @@ export async function attemptAutoRebase(
       }
     }
   }
-
-  // task.branchName should always be set by this point (Retry resets a
-  // failed task with no branch to "ready" rather than resuming it, so a task
-  // never reaches "done" without one), but fall back the same way task-claim.ts's resume
-  // path does rather than crash on an unexpected null.
-  const branchName = task.branchName ?? deriveTaskBranchName(task);
 
   // Pre-removal cleanup: terminate an active review session before force-removing
   // the worktree it is running in. On a reviewing task's first auto-rebase,
@@ -731,8 +746,6 @@ export async function attemptAutoRebase(
     return "declined";
   }
 
-  // What a late push of this attempt's rebase is leased on and must contain (#4260).
-  const spawned = await readSpawnRecord(app, task, project, workerHostId, worktree.path, baseRef);
   const taskMasterConfig = resolveTaskMasterConfig(app);
   // #778 — resolved against the OWNING host's own sessionsDir; see
   // spawnReviewAgentNow's own comment above for the full rationale.

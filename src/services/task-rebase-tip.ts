@@ -89,14 +89,15 @@ export async function readBaseBranchHead(
  * The head and base a new attempt starts from. An unreadable PR head never
  * replaces an earlier attempt's record with nothing: that record is kept, and a
  * first attempt takes the branch tip instead (a push is still leased on it, so a
- * pull request on any other head is left alone).
+ * pull request on any other head is left alone). A null head means neither can
+ * be read, and no attempt may be spawned: the sweep could never find its rebase.
  */
 export async function readSpawnRecord(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
   hostId: string,
-  worktreePath: string,
+  branchName: string,
   baseRef: string,
 ): Promise<{ headSha: string | null; baseSha: string | null }> {
   const headSha = await readPrHeadSha(app, task, project);
@@ -105,7 +106,7 @@ export async function readSpawnRecord(
   if (task.rebaseSpawnHeadSha !== null) {
     return { headSha: task.rebaseSpawnHeadSha, baseSha: baseSha ?? task.rebaseSpawnBaseSha };
   }
-  const tip = await readTip(app, { ...task, worktreePath }, hostId);
+  const tip = await readTip(app, { ...task, branchName }, hostId);
   return { headSha: typeof tip === "object" ? (tip?.branchSha ?? null) : null, baseSha };
 }
 
