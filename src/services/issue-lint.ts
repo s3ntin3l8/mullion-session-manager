@@ -11,7 +11,7 @@ import { hasManualDirective, stripFencedCode } from "./issue-body-directives.js"
 import { HERMES_REVIEW_AGENT, issueDirectiveNames } from "./task-agent-resolve.js";
 import { validateModel } from "./task-model-resolve.js";
 import { parsePlacementRequirement } from "./task-placement-resolve.js";
-import { resolveTaskPriority } from "./task-priority-resolve.js";
+import { resolveTaskPriority } from "../shared/task-priority.js";
 import { CONVENTIONAL_COMMIT_TITLE_PATTERN } from "./task-prompt.js";
 
 export type IssueLintRule =

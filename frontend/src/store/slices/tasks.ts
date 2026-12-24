@@ -205,6 +205,15 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       return task;
     },
 
+    placeTask: async (id, target) => {
+      const { notice } = await api.placeTask(id, target);
+      await get().refreshTasks();
+      return notice;
+    },
+    setDoNext: async (id, on) => {
+      await (on ? api.markDoNext(id) : api.removeDoNext(id));
+      await get().refreshTasks();
+    },
     unclaimTask: async (id) => {
       const task = await api.unclaimTask(id);
       void get().refreshTasks();

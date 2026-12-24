@@ -44,6 +44,8 @@ export function baseTask(overrides: Partial<typeof tasks.$inferSelect> = {}) {
     htmlUrl: null,
     status: "reviewing",
     boardOrder: 0,
+    placedByHand: false,
+    doNextAt: null,
     sessionId: null,
     reviewSessionId: null,
     reviewSeedDelivered: null,

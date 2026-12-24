@@ -5,6 +5,7 @@
 // unit-testable without mounting anything.
 import { isSlotWaitDetail } from "../../src/shared/constants.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
+import { queueOrder, type QueuePlace } from "../../src/shared/task-queue-order.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
 import { TASK_STATUSES } from "./api/index.js";
@@ -111,13 +112,48 @@ export function claimBeforeId(
   return target?.id ?? null;
 }
 
+const isOpen = (t: Task) =>
+  t.archivedAt === null && t.status !== "done" && t.status !== "failed" && t.status !== "cancelled";
+
+function queuePlaces(tasks: readonly Task[]): Map<number, QueuePlace> {
+  return queueOrder(
+    tasks.filter(isOpen).map((t) => ({
+      ...t,
+      doNextAt: t.doNextAt ? Date.parse(t.doNextAt) : null,
+    })),
+  );
+}
+
+/**
+ * `tasks` with each open one's place in the queue on it. Worked out over the
+ * whole list, so a column, a lane or a filtered view keeps the order the server
+ * claims in even when it hides a task's blockers or waiters.
+ */
+export function withQueuePlaces(tasks: readonly Task[]): Task[] {
+  const places = queuePlaces(tasks);
+  return tasks.map((t) => ({ ...t, queue: places.get(t.id) ?? null }));
+}
+
+/** The columns whose order is the queue's (shared/task-queue-order.ts). */
+export const isQueueStatus = (status: TaskStatus): status is "ready" | "claimed" =>
+  status === "ready" || status === "claimed";
+
 // Groups + orders tasks by their persisted boardOrder (Phase 6's own
 // render/ordering tier, distinct from status). Unlike kanban.ts's sessions
 // (which have no server-side order at all, hence its own client-only
 // `kanbanOrder`), a task's order is already a real column — this just sorts
 // by it, with `id` as a stable tiebreaker for equal/default boardOrder
-// values (e.g. two tasks both left at the 0 default).
+// values (e.g. two tasks both left at the 0 default). Ready and Claimed follow
+// the queue's order instead.
 export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
+  if (isQueueStatus(status)) {
+    const column = tasks.filter((t) => t.status === status);
+    // Not placed yet (withQueuePlaces): the list given is the whole context.
+    const places = column.some((t) => t.queue === undefined) ? queuePlaces(tasks) : null;
+    const rank = (t: Task) =>
+      (places ? places.get(t.id) : t.queue)?.rank ?? Number.MAX_SAFE_INTEGER;
+    return column.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  }
   // Proposals (issues Mullion's own bot filed) lead the backlog: they wait on a
   // human, and the column shows them under their own heading.
   const proposed = (t: Task) => (status === "backlog" && t.proposalState === "proposed" ? 0 : 1);
@@ -187,7 +223,7 @@ function compareBySort(sort: TaskSort): (a: Task, b: Task) => number {
 
 // What one board column lists: the tasks of its status, plus Claimed ones in In
 // progress (after the running ones: queued work is waiting behind them). Each group
-// keeps its boardOrder.
+// keeps its own order (orderTasksForColumn).
 // `unblocks` (the "Unblocks others" filter) lists the highest count first instead,
 // and a `sort` other than queue order replaces both. Either stays inside the same
 // groups: running before queued, proposals before the backlog.
@@ -228,7 +264,8 @@ export function canStartNow(t: Task, now = Date.now()): boolean {
 }
 
 /**
- * Each claimable queued task's place in line, starting at 1: Claimed tasks in
+ * Each claimable queued task's place in line, starting at 1: "Do next" tasks
+ * (and what they wait for) first, whether queued or Ready; then Claimed tasks in
  * the order dispatch takes them, then Ready ones in the order auto-claim does.
  * A task the sweeps would skip now (archived, unapproved, blocked, a Ready one
  * not yet checked, rate-limit parked, in a project with auto-claim off, held or
@@ -242,17 +279,25 @@ export function queuePositions(
   now = Date.now(),
   autoClaimOff: ReadonlySet<number> = new Set(),
 ): Map<number, number> {
+  const placed = tasks.some((t) => t.queue === undefined) ? withQueuePlaces(tasks) : tasks;
   // Every dispatch hold leaves its reason on the row.
-  const claimed = orderTasksForColumn(tasks, "claimed").filter(
+  const claimed = orderTasksForColumn(placed, "claimed").filter(
     (t) =>
       awaitsWork(t) &&
       t.blockedState !== "blocked" &&
       (t.failureReason === null || isSlotWaitDetail(t.failureReason)),
   );
-  const ready = orderTasksForColumn(tasks, "ready").filter(
+  const ready = orderTasksForColumn(placed, "ready").filter(
     (t) => canStartNow(t, now) && !autoClaimOff.has(t.projectId),
   );
-  return new Map([...claimed, ...ready].map((t, i) => [t.id, i + 1]));
+  // Auto-claim queues a marked Ready task even while the slots are full.
+  const marked = (t: Task) => t.queue?.doNextFor != null;
+  const line = [
+    ...[...claimed, ...ready].filter(marked).sort((a, b) => a.queue!.rank - b.queue!.rank),
+    ...claimed.filter((t) => !marked(t)),
+    ...ready.filter((t) => !marked(t)),
+  ];
+  return new Map(line.map((t, i) => [t.id, i + 1]));
 }
 
 /** Per-status counts as the board shows them: queued tasks count under In progress. */
@@ -347,6 +392,28 @@ export function absoluteDropIndex(
   const anchor = visibleColumn[visibleIndex];
   const found = full.findIndex((t) => t.id === anchor.id);
   return found === -1 ? full.length : found;
+}
+
+/**
+ * What a drop at `visibleIndex` of a Ready or queued column lands next to, as
+ * the place endpoint takes it; empty is the bottom. `scope` is the list that
+ * column rendered from. Dragged downwards, a card lands after the one it was
+ * dropped on, else before it.
+ */
+export function dropNeighbour(
+  scope: Task[],
+  draggedId: number,
+  targetStatus: TaskStatus,
+  visibleIndex: number,
+): { beforeTaskId?: number; afterTaskId?: number } {
+  const column = orderTasksForColumn(scope, targetStatus);
+  const from = column.findIndex((t) => t.id === draggedId);
+  const target = column[Math.max(0, visibleIndex)];
+  if (!target) return {};
+  if (target.id === draggedId) return { beforeTaskId: draggedId };
+  return from !== -1 && from < visibleIndex
+    ? { afterTaskId: target.id }
+    : { beforeTaskId: target.id };
 }
 
 // Phone board: four segments instead of one chip per status. Active folds In

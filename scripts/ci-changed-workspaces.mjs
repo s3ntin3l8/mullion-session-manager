@@ -24,7 +24,10 @@ const BOTH_DIRS = [".github/", ".claude/", ".agents/"];
 const SHARED_DIRS = ["src/shared/"];
 const SHARED_FILES = new Set([
   "src/services/hook-adapters/shared.ts",
+  // Imported by src/shared/task-priority.ts, so the board runs it.
+  "src/services/issue-body-directives.ts",
   "test/fixtures/loopback-hosts.json",
+  "test/fixtures/queue-order.json",
 ]);
 
 // Documentation the backend ships and its tests read.

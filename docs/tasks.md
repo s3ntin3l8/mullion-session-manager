@@ -283,24 +283,39 @@ waiting for a free concurrency slot. It never holds a session; see the
   `Manual: true` and the board. Details:
   [`tasks-internals.md`](tasks-internals.md#github-issue-status).
 - **Ready tasks are claimed, and queued ones dispatched, in this order**
-  (`task-claim-order.ts`), not simply in board order:
-  1. the issue body's `Priority:` directive: `high`, then `normal` (also what a
+  (`shared/task-queue-order.ts`, which the board uses too):
+  1. tasks marked **Do next**, the earliest mark first, each with the tasks it
+     waits for ahead of it (see "Do next" below);
+  2. the issue body's `Priority:` directive: `high`, then `normal` (also what a
      body without the line means), then `low`;
-  2. board order (the queue position, see "Queue order" below), so dragging a
-     card still decides within a priority band;
-  3. how many other open tasks (not `done`, `failed` or archived) are
-     `blocked_by` this task's issue, most first. It counts the blockers as last
-     read from GitHub. It only separates tasks with the same board order, and a
-     newly created or ingested task gets its own position at the bottom of its
-     column, so this mostly applies to tasks that predate queue positions;
-  4. oldest task id first.
+  3. tasks placed by hand (a card dropped in Ready or among the queued ones), in
+     the order they were put;
+  4. the others by how many open tasks (not `done`, `failed`, `cancelled` or
+     archived) are `blocked_by` this task's issue, most first, as last read from
+     GitHub;
+  5. their position at the end of the column (`boardOrder`), then task id.
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
   first match wins. Any other value counts as `normal` and is logged once per
   task and value per process; after 1000 such warnings, one line says the rest
-  are suppressed. The board's display order and its queue numbers do not take
-  `Priority:` or the blocker count into account.
+  are suppressed. A card with `high` or `low` shows it as a badge.
+
+- **Do next** (#4228) puts a task above all others, together with what it waits
+  for, directly or through other tasks. It is in a card's ⋯ menu, the task
+  detail and the actions for selected cards, for Ready and queued tasks and for
+  a Backlog task that may move to Ready (which it then does);
+  `POST`/`DELETE /api/tasks/:id/do-next`. Marking again keeps the first time.
+  The pulled-up tasks are worked out from the blockers, not stored: removing the
+  mark undoes it, and their cards read "Needed for #N". Auto-claim queues a
+  marked Ready task, and the Ready tasks it waits for, even while every slot is
+  full, so dispatch takes it when the next one is free. It never starts a task
+  beyond a limit, and every other hold stays (paused auto-claim, a project with
+  auto-claim off or at its limit, the review limit, open blockers, file overlap,
+  a usage limit). A task it waits for in Backlog is not moved; the card names it.
+  The mark survives a failed dispatch and a wait for a usage limit, and is
+  cleared when the task goes to `reviewing`, `done`, `failed`, `cancelled` or
+  `backlog`.
 
 - **Claiming a blocked task queues it, and can queue what it waits for**
   (#4218). The task stays `claimed` until its GitHub blockers close. When some of
@@ -798,14 +813,19 @@ The strip is on every layout, phone included.
   not under a covering view.
 - **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
   carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
-  come first, in `(boardOrder, id)` order, and Ready tasks follow in the same
-  order. Dispatch and auto-claim follow it too, except that a `Priority:`
-  directive goes ahead of board order and tasks with the same board order are
-  taken by how many tasks they unblock (see "Ready tasks are claimed" above). Dragging a card within Ready, or among the queued cards in In
-  progress, changes its place. Claiming (by hand, by auto-claim or by Retry)
-  puts a task at the back of the Claimed queue, so it overtakes one already
-  waiting only through `Priority:`, and the tasks auto-claim takes keep the
-  order it took them in within a priority band. A new task, typed in or ingested from an issue, lands at
+  come first, then Ready ones, each in the order above ("Ready tasks are
+  claimed"), which the board and the server share; "Do next" tasks, queued or
+  Ready, lead both. Dragging a card within Ready, or among the queued cards in In
+  progress, puts it exactly there: it and the cards above it in its group (same
+  `Priority:`, not "Do next") are stored as placed by hand
+  (`POST /api/tasks/:id/place`, by neighbouring card, so cards a filter hides
+  keep their order). A drop outside that group lands at the nearest place inside
+  it, and the board says why; "Do next" cards keep the order they were marked in.
+  Claiming (by hand, by auto-claim or by Retry)
+  puts a task at the back of the Claimed queue with an automatic position, and
+  any change of status drops a hand-placed one. **Bottom of queue** drops it too
+  and puts the task last in its group.
+  A new task, typed in or ingested from an issue, lands at
   the bottom of its column. Running tasks have no place in the queue and cannot
   be reordered; a claimed card dropped on the "Queued" divider goes to the front.
   A Ready card claimed by dropping it on In progress takes the place it was
@@ -815,8 +835,8 @@ The strip is on every layout, phone included.
   skipped: they show no number and do not hold a place. The exception is a
   task waiting only for a worker slot on a full host: it keeps its number,
   though a later task that fits another host can start before it. The number
-  is the board order only: it does not account for `Priority:`, the blocker
-  count, free slots, a paused auto-claim or Task Master being off.
+  is the queue's order only: it does not account for free slots, a paused
+  auto-claim or Task Master being off.
 - **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
   `claimed` (the queue state) is **not** a column: a queued task is listed in
   In progress after the running ones, with its "Queued — waiting for a free
@@ -954,10 +974,10 @@ approval` (generic on purpose, no title: a notification tray is outside the
 
   | Card             | Dropped on              | Result                                  |
   | ---------------- | ----------------------- | --------------------------------------- |
-  | Backlog or Ready | the other one           | Status change (`PATCH /api/tasks/:id`)  |
+  | Backlog or Ready | the other one           | Status change (to Ready: `…/place`)     |
   | Ready            | In progress             | Claim (`POST /api/tasks/:id/claim`)     |
   | Queued           | Ready                   | Unclaim (`POST /api/tasks/:id/unclaim`) |
-  | Any but running  | its own column          | Reorder                                 |
+  | Any but running  | its own column          | Reorder (`POST /api/tasks/:id/place`)   |
   | Anything else    | (running cards: always) | Refused                                 |
 
   A claim by drag is the same claim as the button's, plus a place in the queue
@@ -1382,8 +1402,8 @@ phone's lane strip is navigation, not a filter: a selection spans its lanes.
 **Escape** or **Done** ends the mode.
 
 While something is selected, a bar under the board shows the count and the
-actions: Claim, Back to Ready, Move to Backlog, Move to Ready, Top of queue,
-Bottom of queue, Set worker, Set reviewer, Set model, Set host, Retry and
+actions: Claim, Back to Ready, Move to Backlog, Move to Ready, Do next,
+Remove Do next, Bottom of queue, Set worker, Set reviewer, Set model, Set host, Retry and
 Archive. Each names how many selected tasks it applies to ("Claim 8 of 10") and
 is off at 0, by the same conditions as the single-task controls
 (`frontend/src/taskActionRules.ts`). Set model needs the tasks to share one
@@ -1404,12 +1424,14 @@ is merged, each entry once, without the requested tasks) and shows the
 prerequisites dialog once. Ticked ones are queued first; a task whose ticked
 prerequisite could not be queued is not claimed.
 
-The two queue actions send `POST /api/tasks/move`
-(`{ taskIds, to: "top" | "bottom" }`, 1 to 500 ids): in one transaction the tasks
-move within their own status, keeping their relative order, and that status'
-`boardOrder` is rewritten. The queue is one over all projects, whatever the
-filters show. Only `ready`, `backlog` and `claimed` tasks move; others come back
-as skipped. Neither route is gated on Task Master.
+**Bottom of queue** sends `POST /api/tasks/move`
+(`{ taskIds, to: "bottom" }`, 1 to 500 ids): in one transaction the tasks move to
+the bottom of their own status, keeping their relative order. In `ready` and
+`claimed` they lose a hand-placed position and go last within their group (see
+"Queue order"). The queue is one over all projects, whatever the filters show.
+Only `ready`, `backlog` and `claimed` tasks move; others come back as skipped.
+**Do next** and **Remove Do next** send one `do-next` request per task, one at a
+time in the shown order. None of these routes is gated on Task Master.
 
 ### Merging two projects
 

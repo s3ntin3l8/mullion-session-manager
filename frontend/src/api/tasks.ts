@@ -151,15 +151,25 @@ export const tasksApi = {
   getTasksPrerequisites: (ids: number[]) =>
     request<TaskPrerequisiteList>(`/api/tasks/prerequisites?taskIds=${ids.join(",")}`),
 
-  // To the top or bottom of each task's own queue (at most 500).
-  moveTasks: (taskIds: number[], to: TaskMoveTarget) =>
+  // To the bottom of each task's own queue (at most 500).
+  moveTasks: (taskIds: number[]) =>
     request<TaskMoveResult>("/api/tasks/move", {
       method: "POST",
-      body: JSON.stringify({ taskIds, to }),
+      body: JSON.stringify({ taskIds, to: "bottom" satisfies TaskMoveTarget }),
     }),
-
-  // claimed -> ready. 409 once the task has started.
   unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),
+
+  // #4228 — a drop next to a neighbouring card; neither is the bottom. `notice`
+  // says why the card did not land where it was dropped.
+  placeTask: (id: number, target: { beforeTaskId?: number | null; afterTaskId?: number | null }) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/place`, {
+      method: "POST",
+      body: JSON.stringify(target),
+    }),
+  markDoNext: (id: number) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "POST" }),
+  removeDoNext: (id: number) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "DELETE" }),
 
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic-with-open-sub-issues warning

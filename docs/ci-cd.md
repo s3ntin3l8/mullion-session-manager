@@ -95,7 +95,8 @@ path takes the first rule that matches:
 | `.github/`, `.claude/`, `.agents/`                                           | both     |
 | `frontend/`                                                                  | frontend |
 | `src/shared/`, `src/services/hook-adapters/shared.ts`                        | both     |
-| `test/fixtures/loopback-hosts.json`                                          | both     |
+| `test/fixtures/loopback-hosts.json`, `test/fixtures/queue-order.json`        | both     |
+| `src/services/issue-body-directives.ts`                                      | both     |
 | `docs/agent-guide.md`                                                        | backend  |
 | other files under `src/`, `test/`, `drizzle/`, `deploy/`, `scripts/`         | backend  |
 | other files under `docs/`, other `*.md`                                      | neither  |

@@ -1,0 +1,24 @@
+{
+  "about": "One set of tasks, ordered by the server (test/services/task-claim-order.test.ts) and by the board (frontend/src/UnifiedBoard.doNext.test.tsx).",
+  "tasks": [
+    { "id": 1, "status": "ready", "boardOrder": 0, "body": "Priority: low" },
+    { "id": 2, "status": "ready", "boardOrder": 1 },
+    { "id": 3, "status": "ready", "boardOrder": 9, "placedByHand": true },
+    { "id": 4, "status": "ready", "boardOrder": 7, "body": "Priority: high" },
+    { "id": 5, "status": "ready", "boardOrder": 8 },
+    { "id": 6, "status": "ready", "boardOrder": 2, "blockedBy": [5] },
+    { "id": 7, "status": "ready", "boardOrder": 5 },
+    {
+      "id": 8,
+      "status": "ready",
+      "boardOrder": 6,
+      "blockedBy": [7],
+      "doNextAt": "2026-01-01T00:00:00.000Z"
+    },
+    { "id": 9, "status": "claimed", "boardOrder": 1 },
+    { "id": 10, "status": "claimed", "boardOrder": 0, "body": "Priority: low" },
+    { "id": 11, "status": "claimed", "boardOrder": 2, "body": "```\nPriority: high\n```" }
+  ],
+  "ready": [7, 8, 4, 3, 5, 2, 6, 1],
+  "claimed": [9, 11, 10]
+}

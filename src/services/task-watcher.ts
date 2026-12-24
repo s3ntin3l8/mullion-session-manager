@@ -14,7 +14,7 @@ import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
-import { claimOrderFromDb } from "./task-claim-order.js";
+import { readQueuePlaces, sortByPlace } from "./task-claim-order.js";
 import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
 import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
@@ -1156,7 +1156,13 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
     const occupied = countOccupiedSlots(app);
     let remaining = maxConcurrent - occupied;
-    if (remaining <= 0) {
+    // #4228 — a "Do next" task, and what it waits for, is queued even while the
+    // slots are full, so dispatch takes it when one frees. Every other hold
+    // below still applies, and dispatch alone enforces `maxConcurrent`.
+    const places: ReturnType<typeof readQueuePlaces> =
+      ready.length === 0 ? new Map() : readQueuePlaces(app);
+    const isDoNext = (taskId: number) => places.get(taskId)?.doNextFor != null;
+    if (remaining <= 0 && !ready.some((row) => isDoNext(row.id))) {
       app.log.debug(
         { occupied, maxConcurrent },
         "[task-watcher] at capacity, skipping auto-claim sweep entirely",
@@ -1175,10 +1181,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     let cappedOut = false;
     // #4159 — host load, provider quota and rate-limit parks can lower (never
     // raise) how many NEW tasks this sweep takes.
-    const pacing = startClaimPacing(app, remaining);
+    const pacing = startClaimPacing(app, Math.max(remaining, 1));
 
-    for (const row of claimOrderFromDb(app, ready)) {
-      if (remaining <= 0) break;
+    for (const row of sortByPlace(ready, places)) {
+      if (remaining <= 0 && !isDoNext(row.id)) continue;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
       if (row.rateLimitUntil != null && row.rateLimitUntil.getTime() > Date.now()) continue;

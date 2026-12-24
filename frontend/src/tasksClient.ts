@@ -51,6 +51,7 @@ const TASK_EVENT_KINDS: Record<TaskEvent["kind"], true> = {
   dispatch: true,
   "workflow-hold": true,
   nudge: true,
+  queue: true,
   setup: true,
   project: true,
   settings: true,

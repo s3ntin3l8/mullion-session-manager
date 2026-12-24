@@ -1186,6 +1186,13 @@ export const tasks = sqliteTable(
     // section) — column position / drag order within a status. Deliberately
     // never encoded into `status` itself; never pushed to GitHub.
     boardOrder: integer("board_order").notNull().default(0),
+    // #4228 — a person dropped the card here: among Ready and queued tasks,
+    // these sort by `boardOrder`, ahead of automatic positions. A trigger
+    // (the migration) clears it on every change of status.
+    placedByHand: integer("placed_by_hand", { mode: "boolean" }).notNull().default(false),
+    // #4228 — when the task was marked "Do next"; see shared/task-queue-order.ts.
+    // The same trigger clears it once the task has left the queue for good.
+    doNextAt: integer("do_next_at", { mode: "timestamp_ms" }),
     // Set once claimed — links this task to the currently/most-recently
     // spawned worker session. Cascades to null (not delete) on session
     // removal since the task record itself should survive a killed session

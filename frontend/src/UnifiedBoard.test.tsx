@@ -32,6 +32,7 @@ import {
   boardStoreStubs,
   resetNewTaskFormStub,
   useNewTaskFormTick,
+  placeTask,
 } from "./test/boardStoreStubs.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
@@ -190,7 +191,7 @@ beforeEach(() => {
 });
 
 describe("UnifiedBoard task drag-and-drop", () => {
-  it("persists a same-column reorder via updateTask boardOrder, no status change", () => {
+  it("sends a same-column reorder by neighbour, with no status patch", () => {
     tasks = [
       makeTask({ id: 1, status: "ready", boardOrder: 0, title: "first" }),
       makeTask({ id: 2, status: "ready", boardOrder: 1, title: "second" }),
@@ -207,8 +208,8 @@ describe("UnifiedBoard task drag-and-drop", () => {
     act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 0 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 
   // Hermes review — a completed HTML5 drag-and-drop still fires a plain
@@ -236,7 +237,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(requestOpenTask).not.toHaveBeenCalled();
   });
 
-  it("persists a cross-column drag between backlog and ready with a status patch", () => {
+  it("places a card dragged from backlog into ready", () => {
     tasks = [makeTask({ id: 1, status: "backlog", boardOrder: 0, title: "solo" })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
@@ -255,7 +256,8 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .querySelector(".kanban-column-body")!;
     readyColumnBody.dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "ready" });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, {});
+    expect(updateTask).not.toHaveBeenCalled();
   });
 
   // Real-browser finding (#4147): the board top-aligns its columns, so a body is only
@@ -1016,7 +1018,7 @@ describe("UnifiedBoard run queue", () => {
     fireEvent.dragLeave(divider);
     expect(divider).not.toHaveClass("kanban-card-drop-target");
     fireEvent.drop(divider, drag(3));
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 });

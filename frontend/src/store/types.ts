@@ -520,6 +520,14 @@ export interface TasksSlice {
   ) => Promise<number[] | null>;
   // claimed -> ready: takes a queued task out of the queue.
   unclaimTask: (id: number) => Promise<Task>;
+  // A drop in Ready or among the queued cards; resolves to why the card did not
+  // land where it was dropped, else null.
+  placeTask: (
+    id: number,
+    target: { beforeTaskId?: number | null; afterTaskId?: number | null },
+  ) => Promise<string | null>;
+  // Sets or removes the "Do next" mark.
+  setDoNext: (id: number, on: boolean) => Promise<void>;
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic warning (#1020 advisory,
   // server returns 409 for an approve that would close a tracking epic with

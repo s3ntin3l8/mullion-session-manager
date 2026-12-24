@@ -206,6 +206,8 @@ export type TaskEvent =
   // shape, so the card's "Nudged the worker" note shows without waiting for
   // some unrelated event to trigger a refetch.
   | { taskId: number; projectId: number; kind: "nudge"; ts: number }
+  // #4228 — a task was moved in the queue or its "Do next" mark changed.
+  | { taskId: number; projectId: number; kind: "queue"; ts: number }
   // #2245 — a session's setup recipe started or finished (setup-recipe.ts).
   // Doorbell shape: the frontend refetches its sessions. `taskId` is 0 — the
   // frame is about a session, which may not belong to any task.

@@ -20,6 +20,7 @@ import { ArchiveTaskAction } from "./ArchiveTaskAction.js";
 import { useTaskActions } from "./useTaskActions.js";
 import {
   canClaim,
+  canDoNext,
   canMoveToBacklog,
   canMoveToReady,
   canRetry,
@@ -89,6 +90,7 @@ export function TaskActions({
     approveProposal,
     dismissProposal,
     tasks,
+    setDoNext,
   } = useDashboardStore();
   const [ownSubmitting, setSubmitting] = useState(false);
   // Which free-text-reason-then-confirm flow is open, if any — reject and
@@ -106,6 +108,25 @@ export function TaskActions({
   const actions = useTaskActions(task, { onError: setError });
   const { trackingEpicWarning, setTrackingEpicWarning } = actions;
   const submitting = ownSubmitting || actions.submitting;
+
+  // #4228 — offered where the mark can be set, and removable wherever it shows.
+  const marked = task.doNextAt !== null && task.doNextAt !== undefined;
+  const doNext =
+    marked || canDoNext(task) ? (
+      <button
+        type="button"
+        className="notif-gate-btn"
+        disabled={submitting}
+        onClick={() => {
+          setError(null);
+          setDoNext(task.id, !marked).catch((err: unknown) =>
+            setError(err instanceof ApiError ? err.message : "Could not change Do next"),
+          );
+        }}
+      >
+        {marked ? "Remove Do next" : "Do next"}
+      </button>
+    ) : null;
 
   const disabledHint = !taskMasterEnabled
     ? "Task Master is disabled — enable it to use this action."
@@ -243,6 +264,7 @@ export function TaskActions({
         >
           Move to Ready
         </button>
+        {doNext}
         {archive}
         {error && <span className="task-detail-error">{error}</span>}
       </div>
@@ -259,6 +281,7 @@ export function TaskActions({
         >
           Claim
         </button>
+        {doNext}
         {/* One secondary() so the overflow menu is a single popover. */}
         {secondary((close) => (
           <>
@@ -315,6 +338,7 @@ export function TaskActions({
     return (
       <div className="task-detail-actions">
         {unclaim}
+        {doNext}
         {error && <span className="task-detail-error">{error}</span>}
       </div>
     );
@@ -324,6 +348,7 @@ export function TaskActions({
     return (
       <div className="task-detail-actions">
         {unclaim}
+        {doNext}
         <button
           className="notif-gate-btn notif-gate-deny"
           disabled={submitting || !taskMasterEnabled}
@@ -379,7 +404,9 @@ export function TaskActions({
   }
 
   if (task.status === "done") return <div className="task-detail-actions">{archive}</div>;
-  if (task.status !== "reviewing") return null;
+  if (task.status !== "reviewing") {
+    return doNext && <div className="task-detail-actions">{doNext}</div>;
+  }
 
   if (pendingAction !== null) {
     const isGiveUp = pendingAction === "give-up";

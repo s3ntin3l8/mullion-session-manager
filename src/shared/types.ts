@@ -476,8 +476,8 @@ export interface PendingReviewReturnView {
   hostUnreachable: boolean;
 }
 
-// The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).
-export type TaskMoveTarget = "top" | "bottom";
+// The board's "Bottom of queue" (POST /api/tasks/move).
+export type TaskMoveTarget = "bottom";
 
 export interface TaskMoveResult {
   moved: number[];
