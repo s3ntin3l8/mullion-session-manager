@@ -83,8 +83,11 @@ const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
 // Issue #1896 — the repair does quarantine, fetch --prune, index rebuild and
 // a second fsck; several 30s calls' worth.
 const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
-// #4317 — a few local git reads. Short on purpose: the claim pass waits on it.
-const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 10_000;
+// #4317 — git-branch-changes.ts's read runs in sequence: resolveCommitSha and
+// isAncestorOf (10 s each), getDefaultBaseRef's up to 3 lookups (10 s each
+// allowed for them) and the 15 s diff: 65 s, plus headroom. A shorter budget
+// reports a slow host as unreachable, which drops its branch files from the hold.
+const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
 // Issue #1672 — guarded checkout/create/rebase sit above the agent's worst case
 // so a proxy timeout never reports a healthy host as unreachable.
 const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;

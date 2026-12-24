@@ -704,6 +704,20 @@ describe("RemoteHostClient", () => {
     });
   });
 
+  describe("git.changedFiles (issue #4317)", () => {
+    it("asks with a budget above the agent's sequential git reads", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockResolvedValue(jsonResponse(200, { changes: null }));
+      try {
+        await client().git.changedFiles({ cwd: "/x/y", baseSha: "a".repeat(40) });
+        // Two 10s ref reads, up to three default-branch lookups and a 15s diff.
+        expect(timeoutSpy).toHaveBeenLastCalledWith(80_000);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    });
+  });
+
   // Issue #1896 — the clone REPAIR on the agent that hosts the clone, and
   // the read-only plan of what it would do.
   describe("git.repair (issue #1896)", () => {
