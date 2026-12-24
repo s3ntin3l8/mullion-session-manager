@@ -329,6 +329,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     leanLaunch: true,
     collectNits: true,
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
+    autoApproveFollowUps: false,
     avoidFileOverlap: true,
     enabled: "inherit",
     maxConcurrent: -1,
@@ -779,6 +780,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         settings.taskMaster.nitSweep,
         DEFAULT_SETTINGS.taskMaster.nitSweep,
       ),
+      autoApproveFollowUps: settings.taskMaster.autoApproveFollowUps === true,
       avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:

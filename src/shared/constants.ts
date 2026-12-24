@@ -13,6 +13,9 @@
 // with a genuine runtime use (e.g. iterating TASK_STATUSES, or comparing
 // against LOCAL_HOST_ID) is unaffected.
 
+/** `tasks.approvedVia` / the transition's `via` for the follow-up rule (#4170). */
+export const AUTO_APPROVED_FOLLOW_UP = "auto-approved-follow-up";
+
 // ---------------------------------------------------------------------------
 // db/schema.ts — TASK_STATUSES / TaskStatus
 // ---------------------------------------------------------------------------

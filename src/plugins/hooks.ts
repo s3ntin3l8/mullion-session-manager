@@ -10,6 +10,7 @@ import type {
   ReviewGateHookMessage,
   BrowserActionHookMessage,
   SessionStartHookMessage,
+  IssueCreatedHookMessage,
 } from "../services/hook-protocol.js";
 import type { Page } from "playwright";
 import { eq } from "drizzle-orm";
@@ -44,6 +45,7 @@ import { reclaimSocketPath } from "../services/unix-socket.js";
 import { buildGithubTokenReply, getSessionGithubAuth } from "../services/session-github-token.js";
 import { recoverLocalSessionGithubAuth } from "../services/session-github-auth.js";
 import { HookDeliveryRegistry } from "../services/hook-deliveries.js";
+import { recordCreatedIssue } from "../services/task-follow-up.js";
 
 // The promote decision's type lives in src/shared/promote-decision.ts: two
 // SERVICES resolve the pending promote (session-backend.ts,
@@ -842,6 +844,12 @@ function handleConnection(
         // replies at once (a miss is an actionable `{error}`, never a hang).
         if (result.message.kind === "github_token") {
           await replyWithSessionGithubToken(app, socket, sessionId);
+          continue;
+        }
+
+        // Issue #4170 — no reply and no session event.
+        if (result.message.kind === "issue_created") {
+          recordCreatedIssue(app, sessionId, (result.message as IssueCreatedHookMessage).url);
           continue;
         }
 

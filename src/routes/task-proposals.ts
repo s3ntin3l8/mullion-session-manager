@@ -34,7 +34,7 @@ export async function taskProposalsRoute(app: FastifyInstance) {
       if (seen.title !== existing.title || (seen.body ?? null) !== (existing.body ?? null)) {
         return reply.conflict("The issue changed since you opened it — review the new text first");
       }
-      const updated = approveProposal(app, existing);
+      const updated = approveProposal(app, taskId, { via: "proposal-approved" });
       if (!updated) return reply.conflict("Task changed — refresh and try again");
       return updated;
     },

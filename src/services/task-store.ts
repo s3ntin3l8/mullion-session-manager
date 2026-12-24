@@ -39,6 +39,9 @@ const TASK_ROW_COLUMNS = {
   status: tasks.status,
   // A task from this install's own bot waits for a human Approve (task-proposal.ts).
   proposalState: tasks.proposalState,
+  approvedVia: tasks.approvedVia,
+  originTaskId: tasks.originTaskId,
+  proposalLintFindings: tasks.proposalLintFindings,
   boardOrder: tasks.boardOrder,
   sessionId: tasks.sessionId,
   seedDelivered: tasks.seedDelivered,

@@ -325,6 +325,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     leanLaunch: true,
     collectNits: true,
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
+    autoApproveFollowUps: false,
     avoidFileOverlap: true,
     enabled: "inherit",
     maxConcurrent: -1,

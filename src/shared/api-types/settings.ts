@@ -807,6 +807,9 @@ export interface AppSettings {
     // are `minItems` of them or the oldest is `maxAgeDays` old. `autoApprove`
     // approves that issue's proposal too.
     nitSweep: { minItems: number; maxAgeDays: number; autoApprove: boolean };
+    // Approve a lint-clean follow-up issue filed by the worker of a task a
+    // human created or approved (issue #4170). Off by default.
+    autoApproveFollowUps: boolean;
     // Auto-claim holds a ready task whose issue names a file an in-flight task
     // names or has changed. A manual claim is never held.
     avoidFileOverlap: boolean;

@@ -288,6 +288,11 @@
 .task-card-proposal-dismiss {
   background: transparent;
 }
+.task-card-proposal-finding {
+  flex: 1 1 100%;
+  color: var(--text-muted, inherit);
+  font-size: 0.8em;
+}
 /* Backlog's two groups: proposals first, then everything else. */
 .kanban-column-subhead {
   margin: 4px 2px 0;

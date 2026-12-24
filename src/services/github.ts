@@ -143,6 +143,7 @@ interface GitHubIssueApiItem {
   user: { login: string } | null;
   author_association?: string;
   pull_request?: unknown;
+  created_at?: string;
   // #667 — present on the plain issues-list response (verified live against
   // the API during planning, no extra Accept header or API version needed).
   // Only listLabeledIssues below reads it; getRepoStatus's own use of this
@@ -672,6 +673,8 @@ export interface TaskIssue {
   // represented; an absent association is treated as untrusted.
   authorLogin?: string | null;
   authorAssociation?: string;
+  // GitHub's `created_at`; poll-sourced only (task-follow-up.ts).
+  createdAt?: string;
   // #667 — GitHub's `issue_dependencies_summary.total_blocked_by`, when the
   // response carried it. `undefined` (not `0`) when absent — a webhook-built
   // TaskIssue (routes/webhooks.ts, which has no summary to read) omits this
@@ -765,6 +768,7 @@ export async function listLabeledIssues(
       htmlUrl: item.html_url,
       authorLogin: item.user?.login ?? null,
       authorAssociation: item.author_association,
+      createdAt: item.created_at,
       dependencyCount: item.issue_dependencies_summary?.total_blocked_by,
       // #701 — parent_issue_url is `null` for an issue with no parent (not
       // absent), so this always resolves to a definite value on a real

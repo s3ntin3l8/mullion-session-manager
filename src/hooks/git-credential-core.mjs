@@ -118,3 +118,43 @@ export async function runGhToken(env, request = requestGithubToken) {
   }
   return { stdout: `ok ${hostFirst} ${reply.token}\n`, stderr: "", code: 0 };
 }
+
+/** Tells the host's Mullion which issue `gh issue create` just made (issue
+ * #4170). Best-effort: resolves once sent, or on any failure. */
+export function sendIssueCreated(socketPath, hookToken, url, timeoutMs = TOKEN_REQUEST_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    if (!socketPath || !hookToken) {
+      resolve();
+      return;
+    }
+    let socket;
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      socket?.destroy();
+      resolve();
+    };
+    timer = setTimeout(finish, timeoutMs);
+    try {
+      socket = net.createConnection(socketPath);
+    } catch {
+      finish();
+      return;
+    }
+    socket.on("error", finish);
+    socket.on("close", finish);
+    socket.once("connect", () => {
+      socket.write(`${JSON.stringify({ token: hookToken })}\n`);
+      socket.end(`${JSON.stringify({ kind: "issue_created", url })}\n`);
+    });
+  });
+}
+
+/** `issue-created` mode: `stdoutText` is what `gh issue create` printed. */
+export async function runIssueCreated(env, stdoutText, send = sendIssueCreated) {
+  const urls = String(stdoutText ?? "").match(
+    /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+(?![\w#])/g,
+  );
+  if (urls) await send(env.MULLION_HOOK_SOCKET, env.MULLION_HOOK_TOKEN, urls.at(-1));
+  return { stdout: "", stderr: "", code: 0 };
+}

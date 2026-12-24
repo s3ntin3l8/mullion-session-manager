@@ -11,7 +11,7 @@ import { getStoredSettings } from "./settings.js";
 import { nextBoardOrder } from "./task-store.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CONVENTIONAL_COMMIT_TITLE_PATTERN } from "./task-prompt.js";
-import { approveProposal } from "./task-proposal-approve.js";
+import { AUTO_APPROVED_NIT_SWEEP, approveProposal } from "./task-proposal-approve.js";
 
 type Nit = typeof collectedNits.$inferSelect;
 
@@ -161,7 +161,9 @@ async function sealBatch(
     kind: "ingested",
     ts: Date.now(),
   });
-  if (getStoredSettings(app.db).taskMaster.nitSweep.autoApprove) approveProposal(app, task);
+  if (getStoredSettings(app.db).taskMaster.nitSweep.autoApprove) {
+    approveProposal(app, task.id, { via: AUTO_APPROVED_NIT_SWEEP });
+  }
 }
 
 /** Run from the task watcher's tick, with that tick's per-project repo and

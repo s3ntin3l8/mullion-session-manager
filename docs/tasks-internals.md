@@ -464,7 +464,7 @@ bot-filed issue, so it is ingested as a **proposal** instead:
 - If the issue is edited after approval, the next sweep sees a different hash and
   puts it back to `proposed` (an unstarted `ready` task is demoted; a running one
   is left alone with a warning).
-- Nothing else can make a proposal runnable: `PATCH /api/tasks/:id` refuses a
+- Apart from the follow-up rule below, nothing else can make a proposal runnable: `PATCH /api/tasks/:id` refuses a
   status change with `proposal-needs-approval`, the board will not drag it, the
   `Manual: true`-removal promotion and relabel resurrection keep it in backlog.
   The routes are not exposed as agent tools: an agent must not approve its own
@@ -488,6 +488,27 @@ Approving a `Manual: true` proposal (or an epic with open sub-issues) leaves it 
 backlog as approved: from there it is claimed by hand like any other manual task.
 
 The backlog column lists proposals first, under "Proposed by Mullion".
+
+### Auto-approved follow-ups
+
+`settings.taskMaster.autoApproveFollowUps` (default off) approves a worker's own
+deferred follow-up without a human (`task-follow-up.ts`):
+
+- **Origin link.** In a task session the `gh` wrapper reports the URL a successful
+  `gh issue create` printed, as an `issue_created` hook message. It is recorded only
+  when the session (named by the hook handshake, not the message) is a running
+  task's worker, and becomes `tasks.originTaskId` when the poll ingests the issue.
+  Only a claim by a task of the ingesting project counts, and the issue's GitHub
+  `created_at` must be close to the report (10 seconds of clock skew after it to
+  30 seconds before), so an older or a not-yet-filed issue cannot be claimed. Two
+  tasks claiming one issue link neither. A worker can still claim another bot
+  issue of its project filed inside that window if its real filer reports nothing.
+- **Rule.** When the link is made, the proposal is approved if the origin task was
+  human-created or human-approved (not an auto-approved follow-up, nor a nit-sweep
+  issue approved by `nitSweep.autoApprove`), `lintIssue` reports no errors and the body has no `Manual: true`. Errors are
+  shown on the card. It is judged only then, so an edit re-proposes it for a human.
+- Only sessions on the primary host report an origin: a remote host has no database
+  to record it in, so its follow-ups wait for Approve as before.
 
 ## The no-commits gate and turn-finished check
 

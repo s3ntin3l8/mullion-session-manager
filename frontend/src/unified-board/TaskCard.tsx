@@ -40,6 +40,16 @@ import {
   rateLimitParkStripText,
   reviewRunState,
 } from "../taskStatusModel.js";
+import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
+
+function parseLintFindings(raw: string | null | undefined): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((f): f is string => typeof f === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 // #667 — the synthetic "N blocker(s) not visible to this token" entry
 // (task-dependencies.ts's refreshTaskBlockers, the defensive-count-shortfall
@@ -927,8 +937,18 @@ export function TaskCard({
           >
             Dismiss
           </button>
+          {parseLintFindings(task.proposalLintFindings).map((finding) => (
+            <span key={finding} className="task-card-proposal-finding">
+              {finding}
+            </span>
+          ))}
         </div>
       )}
+      {task.proposalState === "approved" &&
+        task.approvedVia === AUTO_APPROVED_FOLLOW_UP &&
+        task.originTaskId != null && (
+          <div className="task-card-hint">auto-approved follow-up of task {task.originTaskId}</div>
+        )}
       {proposalError !== null && (
         <div className="task-card-hint task-card-start-fresh-error" role="status">
           {proposalError}
