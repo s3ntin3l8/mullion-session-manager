@@ -8,9 +8,15 @@ import { projects, tasks } from "../db/schema.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
+import { CLOSED_PR_GRACE_MS } from "./task-review-end.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { prEndedBeforeReturn } from "./task-reconciler-pr-state.js";
-import { isHostNotOnline, isReturnCurrent } from "./task-review-return-record.js";
+import {
+  isHostNotOnline,
+  isReturnCurrent,
+  isReviewReturnHeld,
+  sameReviewConditions,
+} from "./task-review-return-record.js";
 
 /** Tasks with an attempt in flight: an overlapping tick leaves them alone. */
 const inFlight = new WeakMap<FastifyInstance, Set<number>>();
@@ -95,12 +101,35 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
     return;
   }
 
-  if (await prEndedBeforeReturn(app, task, project)) return;
+  if (await prEndedBeforeReturn(app, task, project)) {
+    // Still reviewing: a closed PR is waiting out its grace window. Look again
+    // once that is over, not on every tick.
+    app.db
+      .update(tasks)
+      .set({
+        pendingReviewReturn: new PendingReviewReturn({
+          ...record,
+          awaitingHost: false,
+          nextAttemptAt: Date.now() + CLOSED_PR_GRACE_MS,
+        }),
+      })
+      .where(
+        and(
+          eq(tasks.id, taskId),
+          eq(tasks.status, "reviewing"),
+          isNotNull(tasks.pendingReviewReturn),
+          ...sameReviewConditions(record),
+        ),
+      )
+      .run();
+    return;
+  }
 
   await autoReturnTask(app, task, project, {
     reason: "review",
     seedPrompt: record.seedPrompt,
     roundStartHeadSha: record.roundStartHeadSha,
     expectedReview: record,
+    isHeld: () => isReviewReturnHeld(app, taskId),
   });
 }

@@ -10,6 +10,7 @@ const mockTerminate = vi.fn();
 const mockLiveStatus = vi.fn();
 const mockIssueContext = vi.fn();
 const mockPullRequest = vi.fn();
+const mockPromote = vi.fn();
 
 vi.mock("../../src/services/session-lifecycle.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -33,11 +34,7 @@ vi.mock("../../src/services/session-backend.js", async (importOriginal) => {
 // Approve opens the pull request first; there is no real worktree to push.
 vi.mock("../../src/services/task-promote.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  promoteTaskToPR: async () => ({
-    ok: true,
-    prUrl: "https://github.com/o/r/pull/9",
-    prNumber: 9,
-  }),
+  promoteTaskToPR: mockPromote,
 }));
 vi.mock("../../src/services/task-issue-context.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -110,6 +107,11 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     mockIssueContext.mockResolvedValue(undefined);
     mockPullRequest.mockResolvedValue({ state: "open", merged: false, mergedAt: null });
     spawnSucceeds();
+    mockPromote.mockResolvedValue({
+      ok: true,
+      prUrl: "https://github.com/o/r/pull/9",
+      prNumber: 9,
+    });
     vi.useFakeTimers({ toFake: ["Date"] });
   });
   afterEach(() => vi.useRealTimers());
@@ -312,6 +314,56 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
       }
     },
   );
+
+  it.each([
+    ["approve", mockPromote, "done"],
+    ["reject", mockIssueContext, "in_progress"],
+  ])("lets %s win over a retry that falls due while it runs", async (action, slow, status) => {
+    const { task } = await failedReturn();
+    mockTerminate.mockResolvedValue(undefined);
+    later(MINUTE);
+    const answer = slow === mockPromote ? await mockPromote() : undefined;
+    slow.mockImplementationOnce(async () => {
+      await reconcileTasks(app);
+      expect(row(task.id)).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
+      return answer;
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${task.id}/${action}`,
+      payload: action === "reject" ? { feedback: "Do it differently." } : {},
+    });
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    expect(row(task.id)).toMatchObject({
+      status,
+      autoReturnRounds: 0,
+      pendingReviewReturn: null,
+    });
+  });
+
+  it("keeps and still sends the findings when an approve fails", async () => {
+    const { task } = await failedReturn();
+    mockPromote.mockResolvedValueOnce({ ok: false, reason: "push-failed" });
+    const res = await app.inject({ method: "POST", url: `/api/tasks/${task.id}/approve` });
+    expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    mockTerminate.mockResolvedValue(undefined);
+    later(MINUTE);
+    await reconcileTasks(app);
+    expect(seedSent()).toContain("UNIQUE-FINDING-TEXT");
+  });
+
+  it("does not re-read a closed pull request on every tick of its grace window", async () => {
+    const { task } = await failedReturn();
+    app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, task.id)).run();
+    mockPullRequest.mockResolvedValue({ state: "closed", merged: false, mergedAt: null });
+    later(MINUTE);
+    await reconcileTasks(app);
+    const reads = mockPullRequest.mock.calls.length;
+    later(MINUTE);
+    await reconcileTasks(app);
+    expect(mockPullRequest).toHaveBeenCalledTimes(reads);
+    expect(row(task.id).pendingReviewReturn).not.toBeNull();
+  });
 
   it("drops the findings, and the needs-human flag, when a newer review is armed", async () => {
     const { task } = await failedReturn();

@@ -28,6 +28,36 @@ export function isHostNotOnline(app: FastifyInstance, hostId: string): boolean {
   return status === "offline" || status === "degraded";
 }
 
+/** Tasks a human's or the sweep's action is working on, counted per
+ * database: a route plugin's `app` is not the instance the reconciler holds. */
+const holds = new WeakMap<FastifyInstance["db"], Map<number, number>>();
+
+/**
+ * Runs an Approve or Reject step with the retry held off: it awaits before its
+ * write, and a retry due meanwhile would take the task first. The record is
+ * left in place, so a step that fails loses nothing.
+ */
+export async function withReviewReturnHeld<T>(
+  app: FastifyInstance,
+  taskId: number,
+  action: () => Promise<T>,
+): Promise<T> {
+  const held = holds.get(app.db) ?? new Map<number, number>();
+  holds.set(app.db, held);
+  held.set(taskId, (held.get(taskId) ?? 0) + 1);
+  try {
+    return await action();
+  } finally {
+    const left = held.get(taskId)! - 1;
+    if (left > 0) held.set(taskId, left);
+    else held.delete(taskId);
+  }
+}
+
+export function isReviewReturnHeld(app: FastifyInstance, taskId: number): boolean {
+  return holds.get(app.db)?.has(taskId) ?? false;
+}
+
 type ReviewRef = Pick<ReviewHandleRow, "reviewSessionId" | "reviewRunId">;
 
 function isSameReview(a: ReviewRef, b: ReviewRef): boolean {

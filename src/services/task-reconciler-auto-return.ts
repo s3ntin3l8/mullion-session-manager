@@ -206,6 +206,8 @@ export async function autoReturnTask(
      * was being built or the worktree read wins.
      */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
+    /** A retry: asked right before the forward write, to yield to a human. */
+    isHeld?: () => boolean;
   },
 ): Promise<{ ok: boolean }> {
   // A suggestions round (an approved review's leftover nits) spends nothing:
@@ -226,6 +228,7 @@ export async function autoReturnTask(
   // covered) is only the fallback when the worktree cannot be read. Null
   // is a recorded "unknown", not the previous spell's head left in place.
   const roundStartHeadSha = await resolveRoundStartHeadSha(app, task, opts.roundStartHeadSha);
+  if (opts.isHeld?.()) return { ok: false };
   const updated = app.db
     .update(tasks)
     .set({

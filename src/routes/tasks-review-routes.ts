@@ -17,6 +17,7 @@ import {
   deliverRejectFeedback,
   reopenApprovedTaskForReject,
 } from "../services/task-reject.js";
+import { withReviewReturnHeld } from "../services/task-review-return-record.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
@@ -200,7 +201,9 @@ export function registerTaskReviewRoutes(
       // escape hatch out of a stranded review. (An unreachable host, an exited
       // session, or an agent that takes no typed prompt is handled after the
       // transition, by deliverRejectFeedback.)
-      const worker = await readLiveWorkerState(app, existing);
+      const worker = await withReviewReturnHeld(app, taskId, () =>
+        readLiveWorkerState(app, existing),
+      );
       if (worker.kind === "blocked") {
         const waiting = worker.status.replace(/^awaiting_/, "").replace(/_/g, " ");
         return reply.conflict(

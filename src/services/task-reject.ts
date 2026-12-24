@@ -45,6 +45,7 @@ import {
   reseedTaskIfSessionExited,
   type LiveWorkerState,
 } from "./task-reseed.js";
+import { withReviewReturnHeld } from "./task-review-return-record.js";
 
 type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
 
@@ -87,7 +88,12 @@ async function resolveRejectSeed(
   });
 }
 
-export async function beginRejectSpell(
+export async function beginRejectSpell(...args: Parameters<typeof writeRejectSpell>) {
+  const [app, task] = args;
+  return withReviewReturnHeld(app, task.id, () => writeRejectSpell(...args));
+}
+
+async function writeRejectSpell(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,

@@ -14,6 +14,7 @@ import { clearMergeNeedsHumanReason, clearReviewPostFailedMarker } from "./task-
 import { promoteTaskToPR } from "./task-promote.js";
 import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
+import { withReviewReturnHeld } from "./task-review-return-record.js";
 // The worktree/session cleanup lives in its own module: task-github-sync.ts
 // needs it too, and importing it from here closed an import cycle with
 // task-approve.ts (issue #2414). Re-exported so every existing importer
@@ -67,6 +68,15 @@ export type ApproveOutcome =
  * one of those without closing any gap the CAS doesn't already close.
  */
 export async function approveTask(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+  via: "approve" | "auto-approve",
+): Promise<ApproveOutcome> {
+  return withReviewReturnHeld(app, task.id, () => promoteAndComplete(app, task, project, via));
+}
+
+async function promoteAndComplete(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
