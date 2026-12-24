@@ -30,7 +30,9 @@ export async function addWorktreeWithoutBranch(
   baseDir: string,
   worktreePath: string,
 ): Promise<GitResult> {
-  const pathExisted = existsSync(worktreePath);
+  // A path outside `baseDir` counts as existing, so it is never removed.
+  const target = path.resolve(worktreePath);
+  const pathExisted = !target.startsWith(path.resolve(baseDir) + path.sep) || existsSync(target);
   const result = await runWorktreeAdd(cwd, args);
   if (result.timedOut && !pathExisted) {
     await removeFailedAdd(cwd, { baseDir, worktreePath, branch: null, baseSha: null });

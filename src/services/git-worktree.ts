@@ -1173,28 +1173,15 @@ export async function clearOrphanedTaskWorktree(
     const projectRoot = path.resolve(cwd);
     const baseDir = path.join(projectRoot, ".mullion-worktrees");
     const resolvedWorktreePath = path.resolve(worktreePath);
-    const contained =
-      isSafeAbsolutePath(resolvedWorktreePath) &&
-      (resolvedWorktreePath === baseDir || resolvedWorktreePath.startsWith(baseDir + path.sep));
-    if (!contained) {
+    // Written as one direct resolve-then-prefix condition, the shape CodeQL's
+    // js/path-injection recognizes as a guard on the `rm` below. `baseDir`
+    // itself is refused too: a leftover is always a directory inside it.
+    if (
+      !isSafeAbsolutePath(resolvedWorktreePath) ||
+      !resolvedWorktreePath.startsWith(baseDir + path.sep)
+    ) {
       return { cleared: false, reason: "path outside .mullion-worktrees" };
     }
-    // CodeQL's js/path-injection query still flags the call below even
-    // with the containment check immediately above it — the same "real
-    // mitigation, not a recognized sanitizer shape" situation git-status.ts's
-    // isGitRepo and git-remote.ts's readOriginUrl already document for this
-    // identical query (CodeQL flagged them under the old inline
-    // `!path.isAbsolute || normalize().includes("..")` shape too).
-    // `contained` applies the absolute-path/no-".."-segment check via
-    // `isSafeAbsolutePath`, ANDed with an explicit `.mullion-worktrees/`
-    // prefix requirement. Dismissed in GHAS as alerts #167 and #168 (on the
-    // earlier synchronous calls here) rather than reshaping already-verified-safe
-    // code to chase a query that doesn't model manual containment checks as
-    // sanitizers. (A `codeql[...]` line comment here would be a real CodeQL
-    // suppression annotation, but this repo's codeql.yml has no follow-up
-    // step to turn that SARIF suppression into an actual Security-tab
-    // dismissal — see dock-config.ts's isSymlinkPath for the fuller note —
-    // so the dismissal above happened via the API instead.)
     // Asynchronous: a leftover with node_modules takes long enough to delete
     // that a synchronous call leaves the whole process answering nothing. The
     // retries are for files still in use on Windows.
