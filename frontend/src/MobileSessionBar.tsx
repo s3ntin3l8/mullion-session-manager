@@ -17,6 +17,7 @@ import type { TerminalPaneParams } from "./TerminalPane.js";
 import { focusPanelForTier, panelSessionId } from "./panelUtils.js";
 import { resolveAgentLogo } from "./cliLogos.js";
 import { describeError } from "./lib/describeError.js";
+import { requestClosePanel } from "./lib/fileDrafts.js";
 
 // The phone's glue between App's dockview panels and MobileSessionSwitcher
 // (which App renders into the toolbar in place of the old `.mobile-tabs`
@@ -252,7 +253,10 @@ export function MobileSessionBar({
         const parent = sessions.find((s) => s.id === sessionId);
         if (parent) onOpenSession(parent);
       }}
-      onClose={(id) => findPanel(id)?.api.close()}
+      onClose={(id) => {
+        const panel = findPanel(id);
+        if (panel) requestClosePanel(panel.api);
+      }}
       onNewSession={onNewSession}
       renderActiveActions={() =>
         activePanel && dockviewApi ? (

@@ -18,6 +18,7 @@ import { panelSessionId } from "./panelUtils.js";
 import { describeError } from "./lib/describeError.js";
 import { sameCwd } from "./lib/sameCwd.js";
 import { TextInput } from "./ui/primitives.js";
+import { requestClosePanel } from "./lib/fileDrafts.js";
 
 // Below this tab width the status badge ("Working"/"Idle"/"Attention") no
 // longer fits alongside the dot, name, and the two action buttons, and would
@@ -584,7 +585,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
         className="pane-tab-btn"
         title="Close pane — detaches your view, session keeps running"
         aria-label="Close pane"
-        onClick={() => props.api.close()}
+        onClick={() => requestClosePanel(props.api)}
       >
         <CloseIcon size={14} />
       </button>

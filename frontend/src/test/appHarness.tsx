@@ -56,12 +56,15 @@ const { splitHarness, sidebarHarness, dockHarness, persistenceHarness } = vi.hoi
 // is out of scope here.
 
 vi.mock("dockview-react", () => ({
-  DockviewReact: (props: { onReady?: (event: { api: unknown }) => void }) => {
+  DockviewReact: (props: {
+    onReady?: (event: { api: unknown }) => void;
+    defaultTabComponent?: unknown;
+  }) => {
     if (splitHarness.api && !splitHarness.announced) {
       splitHarness.announced = true;
       queueMicrotask(() => props.onReady?.({ api: splitHarness.api }));
     }
-    return <div data-testid="dockview" />;
+    return <div data-testid="dockview" data-default-tab={String(!!props.defaultTabComponent)} />;
   },
 }));
 vi.mock("dockview-react/dist/styles/dockview.css", () => ({}));
@@ -206,6 +209,7 @@ vi.mock("../ResourceAlertBanner.js", () => ({ ResourceAlertBanner: () => null })
 vi.mock("../panels/registry.js", () => ({
   components: {},
   tabComponents: {},
+  defaultTabComponent: () => null,
   KanbanBoardOverlay: ({ phone }: { phone?: boolean }) => (
     <div data-testid="kanban-overlay" data-phone={String(!!phone)} />
   ),

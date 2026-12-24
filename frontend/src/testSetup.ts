@@ -6,6 +6,7 @@ import { __resetSessionRefreshBlockForTests } from "./store/slices/sessions.js";
 import { __resetGithubCacheForTests } from "./store/githubCacheReset.js";
 import { __discardPendingSettingsPatchForTests } from "./store/slices/ui.js";
 import { __resetDockAutoAttachStateForTests } from "./dock/dockAutoAttach.js";
+import { __resetFileDraftsForTests } from "./lib/fileDrafts.js";
 
 // vitest.config.ts doesn't set `test.globals: true` (this repo's convention
 // is explicit `import { describe, it, ... } from "vitest"` everywhere), so
@@ -31,6 +32,7 @@ afterEach(cleanup);
 afterEach(() => {
   __resetRateLimitBreakerForTests();
   __resetSessionRefreshBlockForTests();
+  __resetFileDraftsForTests();
 });
 
 // The store/slices/ui.ts settings PATCH debounce is the third piece of

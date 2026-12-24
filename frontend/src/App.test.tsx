@@ -283,6 +283,12 @@ describe("App tier wiring", () => {
     act(() => useDashboardStore.setState({ sidebarCollapsed: false }));
   });
 
+  // Without it dockview's own tab closes a file editor with no prompt.
+  it("gives dockview the guarded default tab", () => {
+    render(<App />);
+    expect(screen.getByTestId("dockview")).toHaveAttribute("data-default-tab", "true");
+  });
+
   it("collapses (rather than opens) the docked sidebar on desktop", () => {
     stubWidth("desktop");
     const { container } = render(<App />);

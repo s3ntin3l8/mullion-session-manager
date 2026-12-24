@@ -36,6 +36,7 @@ import { SettingsLoadingFallback } from "./SettingsLoadingFallback.js";
 import { Dock } from "./Dock.js";
 import { GridIcon, RefreshIcon, ServerRackIcon, WarningTriangleIcon } from "./ui/icons.js";
 import { ToastHost } from "./ui/ToastHost.js";
+import { DiscardDraftDialog } from "./ui/DiscardDraftDialog.js";
 import { ClaimPrerequisitesDialog } from "./ClaimPrerequisitesDialog.js";
 import { HtmlItemsHost } from "./HtmlItemsHost.js";
 import {
@@ -49,7 +50,12 @@ import { useShallow } from "zustand/react/shallow";
 import type { Session } from "./api/index.js";
 import { getSchemeBackground } from "./terminalTheme.js";
 import { initialPaneTitle } from "./paneTitle.js";
-import { components, tabComponents, KanbanBoardOverlay } from "./panels/registry.js";
+import {
+  components,
+  tabComponents,
+  defaultTabComponent,
+  KanbanBoardOverlay,
+} from "./panels/registry.js";
 import {
   isTiledPanel,
   canLaunchTerminal,
@@ -1435,6 +1441,7 @@ export function App() {
           rendered inside a modal or a panel further down. */}
       <HtmlItemsHost dockviewApi={dockviewApi} layout={layout} />
       <ToastHost />
+      <DiscardDraftDialog />
       <ClaimPrerequisitesDialog />
       {/* The top bar is the phone's only (#3009). From 700px its controls
           live on the left rail below: the board toggle is the mode switch,
@@ -1546,6 +1553,7 @@ export function App() {
                 className={theme === "light" ? "dockview-theme-light" : "dockview-theme-dark"}
                 components={components}
                 tabComponents={tabComponents}
+                defaultTabComponent={defaultTabComponent}
                 rightHeaderActionsComponent={PaneHeaderActions}
                 onReady={onReady}
                 // Keep floating panels' position inside the grid area (the

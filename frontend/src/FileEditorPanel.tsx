@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError } from "./api/index.js";
+import { api, ApiError, AuthExpiredError } from "./api/index.js";
 import type { ProjectDirEntry, ProjectFileContent, ProjectSearchListing } from "./api/index.js";
 import { CodeEditor } from "./components/CodeEditor.js";
 import { NonTextFileView, type NonTextReason } from "./components/NonTextFileView.js";
@@ -7,7 +7,15 @@ import { refreshGitStatuses, useTreeGitDecorations } from "./hooks/useTreeGitDec
 import { useTreeUploads } from "./hooks/useTreeUploads.js";
 import { useTreeDropTarget } from "./hooks/useTreeDropTarget.js";
 import { useFileTreeMutations } from "./hooks/useFileTreeMutations.js";
-import { hasDirtyFileUnder, setFileDirty, useDirtyFilesVersion } from "./lib/dirtyFiles.js";
+import { hasDirtyFileUnder, useDirtyFilesVersion } from "./lib/dirtyFiles.js";
+import {
+  deleteDraft,
+  findPanelDraft,
+  getDraft,
+  putDraft,
+  releaseCleanDraft,
+  settleSavedDraft,
+} from "./lib/fileDrafts.js";
 import { emitFilePathGone } from "./lib/filePathEvents.js";
 import { endFileDrag, startFileDrag, type FileDragPayload } from "./lib/fileDrag.js";
 import { GitBadge } from "./ui/GitBadge.js";
@@ -87,9 +95,11 @@ function errorMessage(err: unknown, fallback: string): string {
 // instead of being silently overwritten.
 function FileEditorBody({
   params,
+  panelId,
   onDirtyChange,
 }: {
   params: FileEditorPanelParams;
+  panelId: string;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { projectId, sessionId } = params;
@@ -105,8 +115,17 @@ function FileEditorBody({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
   const [rootError, setRootError] = useState<string | null>(null);
   const [treeError, setTreeError] = useState<string | null>(null);
-  const [file, setFile] = useState<ProjectFileContent | null>(null);
-  const [draft, setDraft] = useState("");
+  // Unsaved text left behind by an earlier mount (a workspace switch): what
+  // this panel was showing, else one for the file it is asked to open.
+  const [restored] = useState(
+    () =>
+      findPanelDraft(projectId, panelId, { sessionId }) ??
+      (params.path ? getDraft(projectId, sessionId, params.path) : undefined),
+  );
+  const [file, setFile] = useState<ProjectFileContent | null>(restored?.file ?? null);
+  const [draft, setDraft] = useState(restored?.text ?? "");
+  // A restored draft's file may have changed on disk meanwhile: stat it at once.
+  const checkNow = useRef(restored !== undefined);
   // A file we can't show as text (too large / binary) or failed to open.
   const [fileNote, setFileNote] = useState<string | null>(null);
   // A file that exists but isn't editable as text: shown with a Download (and
@@ -150,14 +169,15 @@ function FileEditorBody({
     dirtyRef.current = dirty;
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
-  // Tell the other trees (the sidebar's) which file holds unsaved edits, so they
-  // refuse to rename/move/delete it out from under the draft.
+  // Keep unsaved text outside the component. This also marks the file dirty, so
+  // the trees (the sidebar's too) refuse to rename/move/delete it — including
+  // while no panel is mounted on it, hence no cleanup.
   const openPath = file?.path;
   useEffect(() => {
-    if (!openPath) return;
-    setFileDirty(projectId, sessionId, openPath, dirty);
-    return () => setFileDirty(projectId, sessionId, openPath, false);
-  }, [projectId, sessionId, openPath, dirty]);
+    if (!file) return;
+    if (dirty) putDraft(projectId, sessionId, file, draft, panelId);
+    else releaseCleanDraft(projectId, sessionId, file.path, panelId);
+  }, [projectId, sessionId, file, draft, dirty, panelId]);
 
   const loadDir = useCallback(
     async (dirPath: string): Promise<boolean> => {
@@ -183,6 +203,17 @@ function FileEditorBody({
       const seq = ++openSeq.current;
       setActionError(null);
       setConflict(false);
+      // An unsaved draft of this file wins over the copy on disk.
+      const held = getDraft(projectId, sessionId, filePath);
+      if (held) {
+        checkNow.current = true;
+        setFile(held.file);
+        setDraft(held.text);
+        setFileNote(null);
+        setNonText(null);
+        setTreeOpen(false);
+        return;
+      }
       try {
         const loaded = await api.readProjectFile(projectId, filePath, sessionId);
         if (seq !== openSeq.current) return;
@@ -238,16 +269,17 @@ function FileEditorBody({
         return;
       }
       const ok = await loadDir("");
-      if (!ok || cancelled || !params.path) return;
-      await revealFile(params.path);
+      const target = restored?.file.path ?? params.path;
+      if (!ok || cancelled || !target) return;
+      await revealFile(target);
       if (cancelled) return;
       // Never replace an unsaved draft because the panel was re-targeted.
-      if (!dirtyRef.current) await openFile(params.path);
+      if (!dirtyRef.current && params.path) await openFile(params.path);
     })();
     return () => {
       cancelled = true;
     };
-  }, [editorOnly, loadDir, openFile, revealFile, params.path, params.rev]);
+  }, [editorOnly, loadDir, openFile, revealFile, params.path, params.rev, restored]);
 
   // Debounced search; a stale response (older keystroke) is dropped.
   useEffect(() => {
@@ -320,6 +352,10 @@ function FileEditorBody({
           overwrite ? {} : { expectedMtimeMs: file.mtimeMs },
           sessionId,
         );
+        settleSavedDraft(projectId, sessionId, file.path, saved, {
+          size: res.size,
+          mtimeMs: res.mtimeMs,
+        });
         setFile((prev) =>
           prev ? { ...prev, content: saved, size: res.size, mtimeMs: res.mtimeMs } : prev,
         );
@@ -327,6 +363,9 @@ function FileEditorBody({
         refreshGitStatuses();
       } catch (err) {
         if (err instanceof ApiError && err.code === "conflict") setConflict(true);
+        // The reload that would sign in again waits for this draft.
+        else if (err instanceof AuthExpiredError)
+          setActionError("Signed out. Sign in again in another tab, then save.");
         else setActionError(errorMessage(err, "Failed to save"));
       } finally {
         setSaving(false);
@@ -339,14 +378,19 @@ function FileEditorBody({
 
   const handleDiscard = useCallback(() => {
     if (!file) return;
+    deleteDraft(projectId, sessionId, file.path);
     setDraft(file.content);
     setActionError(null);
     setConflict(false);
-  }, [file]);
+    // The base was stale: show what is on disk now.
+    if (conflict) void openFile(file.path);
+  }, [file, conflict, projectId, sessionId, openFile]);
 
   const handleReload = useCallback(() => {
-    if (file) void openFile(file.path);
-  }, [file, openFile]);
+    if (!file) return;
+    deleteDraft(projectId, sessionId, file.path);
+    void openFile(file.path);
+  }, [file, projectId, sessionId, openFile]);
 
   // The open file can change under us — an agent in a terminal edits it. While
   // it is open, look at its mtime now and then (a cheap stat, not a re-read),
@@ -365,6 +409,7 @@ function FileEditorBody({
       inFlight = true;
       try {
         const st = await api.statProjectFile(projectId, openPath, sessionId);
+        if (!stopped) checkNow.current = false;
         // Size too: a write that keeps the mtime (a coarse-grained filesystem, a
         // tool restoring timestamps) would otherwise go unnoticed.
         if (stopped || (st.mtimeMs === loadedMtime && st.size === loadedSize)) return;
@@ -385,6 +430,7 @@ function FileEditorBody({
     const onVisible = () => void check();
     window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
+    if (checkNow.current) void check();
     return () => {
       stopped = true;
       clearInterval(timer);
@@ -974,8 +1020,19 @@ function FileEditorBody({
 // .env is its own) above the editor body. Switching root remounts the body
 // (via `key`) so the tree, open file and draft never leak across roots, and
 // the picker is disabled while the body reports unsaved edits.
-export function FileEditorPanel({ params }: { params: FileEditorPanelParams }) {
-  const [sessionId, setSessionId] = useState<number | undefined>(params.sessionId);
+export function FileEditorPanel({
+  params,
+  panelId = "",
+}: {
+  params: FileEditorPanelParams;
+  /** The dockview panel id: which drafts are this pane's. */
+  panelId?: string;
+}) {
+  // A draft left on a root picked by hand brings that root back.
+  const [sessionId, setSessionId] = useState<number | undefined>(() => {
+    const held = findPanelDraft(params.projectId, panelId);
+    return held ? held.sessionId : params.sessionId;
+  });
   const [dirty, setDirty] = useState(false);
   const project = useDashboardStore((s) => s.projects.find((p) => p.id === params.projectId));
   const hosts = useDashboardStore((s) => s.hosts);
@@ -1057,6 +1114,7 @@ export function FileEditorPanel({ params }: { params: FileEditorPanelParams }) {
       <FileEditorBody
         key={sessionId ?? "project"}
         params={{ ...params, sessionId }}
+        panelId={panelId}
         onDirtyChange={setDirty}
       />
     </div>

@@ -10,7 +10,7 @@ import { Eyebrow, SecondaryButton } from "../../ui/primitives.js";
 import { LogLevelSetting } from "../RuntimeSettings.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { Skeleton } from "../../ui/Skeleton.js";
-import { claimPostUpdateReload } from "../../postUpdateReload.js";
+import { reloadAfterUpdate } from "../../postUpdateReload.js";
 import { formatBytes } from "../../formatBytes.js";
 
 function formatUptime(seconds: number): string {
@@ -308,16 +308,14 @@ function UpdatesSubsection() {
             // The server just restarted itself into the new release —
             // reload so this tab's own websocket reconnects against it too,
             // rather than leaving it talking to a stale in-memory app
-            // state. Routed through claimPostUpdateReload() (issue #1008):
+            // state. Routed through reloadAfterUpdate() (issue #1008):
             // main.tsx's registerSW() reload (every open tab, on
             // service-worker activation) usually fires for this same tab
             // around the same time, and the two triggers don't otherwise
             // know about each other — without the guard, the tab that
             // initiated the update could reload twice in a row.
             if (s.phase === "done") {
-              setTimeout(() => {
-                if (claimPostUpdateReload()) window.location.reload();
-              }, 1500);
+              setTimeout(reloadAfterUpdate, 1500);
             }
           }
         })
