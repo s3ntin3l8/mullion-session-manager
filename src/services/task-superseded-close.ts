@@ -48,11 +48,17 @@ async function findLandingProof(
   const { owner, repo } = repoRef;
   let error: string | null = null;
 
+  // Both proofs are about GitHub's default branch, so neither counts without it.
+  let defaultBranch: string;
   try {
-    const [defaultBranch, pulls] = await Promise.all([
-      getDefaultBranch(token, owner, repo),
-      listPullRequestsForCommit(token, owner, repo, sha),
-    ]);
+    defaultBranch = await getDefaultBranch(token, owner, repo);
+  } catch (err) {
+    app.log.warn({ err, taskId: task.id }, "[task-superseded] default-branch lookup failed");
+    return { proof: null, error: errorMessage(err) };
+  }
+
+  try {
+    const pulls = await listPullRequestsForCommit(token, owner, repo, sha);
     const landed = pulls.find(
       (pr) => pr.number !== task.prNumber && pr.mergedAt !== null && pr.baseRef === defaultBranch,
     );
@@ -71,9 +77,11 @@ async function findLandingProof(
         { taskId: task.id, detail: result.detail },
         "[task-superseded] containment check failed",
       );
-    } else if (result.value.contained === true) {
+    } else if (result.value.contained === true && result.value.branch === defaultBranch) {
+      // The branch test: a clone with a missing or outdated `origin/HEAD` can
+      // compare against a branch that is no longer the default.
       return {
-        proof: `commit ${sha.slice(0, 12)} is already contained in ${result.value.branch}`,
+        proof: `commit ${sha.slice(0, 12)} is already contained in ${defaultBranch}`,
         error: null,
       };
     }

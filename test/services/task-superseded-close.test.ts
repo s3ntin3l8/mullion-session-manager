@@ -237,6 +237,21 @@ describe("a superseded task's issue (#4338)", () => {
     expect(reload(task.id).githubSyncError).toBe("lookup down");
   });
 
+  it("leaves it open when the clone compares against a branch that is not the default", async () => {
+    mockDefaultBranch.mockResolvedValue("develop");
+    insertTask({ lastReviewedHeadSha: emptiedBranch(true) });
+    await processReviewingPrState(app);
+    expectLeftOpen();
+  });
+
+  it("leaves it open when the default branch cannot be read", async () => {
+    mockDefaultBranch.mockRejectedValue(new Error("repo lookup down"));
+    const task = insertTask({ lastReviewedHeadSha: emptiedBranch(true) });
+    await processReviewingPrState(app);
+    expectLeftOpen();
+    expect(reload(task.id).githubSyncError).toBe("repo lookup down");
+  });
+
   it("leaves it open when origin cannot be fetched", async () => {
     const sha = emptiedBranch(true);
     fs.rmSync(origin, { recursive: true, force: true });
