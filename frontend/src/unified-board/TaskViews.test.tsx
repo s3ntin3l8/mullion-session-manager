@@ -117,6 +117,20 @@ describe("saved views on the board", () => {
     ]);
   });
 
+  it("saves a non-default sort and direction with the view", async () => {
+    const user = userEvent.setup();
+    board();
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    await user.click(screen.getByRole("radio", { name: "Issue number" }));
+    await user.click(screen.getByRole("radio", { name: "Oldest first" }));
+    const menu = await openMenu(user);
+    await user.click(within(menu).getByRole("button", { name: "Save current view" }));
+    await user.type(within(menu).getByRole("textbox", { name: "View name" }), "Sorted{Enter}");
+
+    await waitFor(() => expect(menuButton()).toHaveAccessibleName("Views: Sorted"));
+    expect(serverViews()[0]).toMatchObject({ sortBy: "issue", sortDir: "oldest" });
+  });
+
   it("stores the sort, applies it, marks a change to it, and resets an old view to queue order", async () => {
     setViews([
       view({ filters: {}, sortBy: "issue", sortDir: "oldest" }),
