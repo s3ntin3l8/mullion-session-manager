@@ -178,7 +178,7 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
             status: fixture.status,
           };
           // Only the listed columns are ever copied, whatever else got through.
-          for (const column of [...TEXT_COLUMNS, ...INTEGER_COLUMNS]) {
+          for (const column of [...TEXT_COLUMNS, ...BOOLEAN_COLUMNS, ...INTEGER_COLUMNS]) {
             if (fixture[column] !== undefined) values[column] = fixture[column];
           }
           for (const column of TIMESTAMP_COLUMNS) {

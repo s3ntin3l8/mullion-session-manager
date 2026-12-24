@@ -1,12 +1,15 @@
 // Why the auto-approve sweep is holding an approved task, kept on the task row
 // for the board. A database trigger (drizzle/, `tasks_clear_auto_approve_hold`)
 // clears it when the task's status or review verdict changes, so no transition
-// site has to; each sweep attempt overwrites it, which covers a new head.
+// site has to. A new PR head changes neither, so the sweep clears that one
+// itself (`clearHoldOnNewHead`).
 
 import { and, eq, isNull, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { tasks } from "../db/schema.js";
+import { tasks, type projects } from "../db/schema.js";
 import type { AutoApproveHoldReason } from "../shared/types.js";
+import { getPRsStatus } from "./github.js";
+import { resolveRepoRef } from "./host-git.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 import { hasIngestedCurrentReview } from "./task-review-handle.js";
 
@@ -21,7 +24,7 @@ export function recordAutoApproveHold(
   if (!hasIngestedCurrentReview(task) || !isApprovingVerdict(task.lastReviewVerdict)) return;
   app.db
     .update(tasks)
-    .set({ autoApproveHold: reason })
+    .set({ autoApproveHold: reason, autoApproveHoldHeadSha: null })
     .where(
       and(
         eq(tasks.id, task.id),
@@ -33,6 +36,38 @@ export function recordAutoApproveHold(
       ),
     )
     .run();
+}
+
+/**
+ * Clears a hold whose PR has a new head. Reads only the PR poller's cache, so
+ * it costs no GitHub request and can run every tick, ahead of the retry
+ * backoff. The baseline is taken from that same cache, not from the head a
+ * visit fetched live: a cache that lags would otherwise read as a new head on
+ * every tick.
+ */
+export async function clearHoldOnNewHead(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<void> {
+  if (task.autoApproveHold === null || task.prNumber === null) return;
+  const repoRef = await resolveRepoRef(app, project);
+  if (!repoRef) return;
+  const headSha = getPRsStatus(repoRef.owner, repoRef.repo)?.prs.find(
+    (pr) => pr.number === task.prNumber,
+  )?.headSha;
+  if (!headSha || headSha === task.autoApproveHoldHeadSha) return;
+  const moved = task.autoApproveHoldHeadSha !== null;
+  app.db
+    .update(tasks)
+    .set(
+      moved
+        ? { autoApproveHold: null, autoApproveHoldHeadSha: null }
+        : { autoApproveHoldHeadSha: headSha },
+    )
+    .where(and(eq(tasks.id, task.id), eq(tasks.autoApproveHold, task.autoApproveHold)))
+    .run();
+  if (moved) task.autoApproveHold = null;
 }
 
 /** The CI gate's refusal (task-ci-approval-gate.ts) as a hold reason. */

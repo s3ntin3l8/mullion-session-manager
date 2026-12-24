@@ -38,7 +38,8 @@ const { eq } = await import("drizzle-orm");
 const reviewEnd = await import("../../src/services/task-review-end.js");
 const { resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
-const { GitHubApiError } = await import("../../src/services/github.js");
+const { GitHubApiError, setRepoPRsStatus, invalidatePRsCache } =
+  await import("../../src/services/github.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
   await import("../../src/services/github-fetch.js");
 
@@ -1030,6 +1031,31 @@ describe("auto-approve hold reason on the task", () => {
     mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: null }]);
 
     expect((await expectHeld(app, taskId)).autoApproveHold).toBe("ci-pending");
+  });
+
+  it("clears the hold when the PR gets a new head, ahead of the retry backoff", async () => {
+    // What the PR poller has cached for the candidate's PR.
+    const pollerSees = (number: number, headSha: string) =>
+      setRepoPRsStatus("o", "r", {
+        prs: [{ number, headSha }],
+      } as unknown as Parameters<typeof setRepoPRsStatus>[2]);
+    const { app, taskId } = await candidate();
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 403)"));
+    const prNumber = (await getTask(app, taskId)).prNumber!;
+    try {
+      pollerSees(prNumber, "sha-a");
+      await expectHeld(app, taskId);
+
+      // No backoff reset from here on: the next visit is not due yet.
+      await reconcileTasks(app);
+      expect((await getTask(app, taskId)).autoApproveHold).toBe("check-runs-unreadable");
+
+      pollerSees(prNumber, "sha-b");
+      await reconcileTasks(app);
+      expect((await getTask(app, taskId)).autoApproveHold).toBeNull();
+    } finally {
+      invalidatePRsCache("o", "r");
+    }
   });
 
   it("records a sweep skipped for a GitHub rate limit", async () => {

@@ -70,7 +70,11 @@ import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { holdForUnreadComments, readAllReviewComments } from "./task-review-comments-gate.js";
-import { ciHoldReason, recordAutoApproveHold } from "./task-auto-approve-hold.js";
+import {
+  ciHoldReason,
+  clearHoldOnNewHead,
+  recordAutoApproveHold,
+} from "./task-auto-approve-hold.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -1207,6 +1211,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     )
     .all();
   if (rows.length === 0) return;
+
+  for (const { task, project } of rows) await clearHoldOnNewHead(app, task, project);
 
   const now = Date.now();
   let attempted = 0;
