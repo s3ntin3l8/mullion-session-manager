@@ -821,6 +821,7 @@ export class Session extends SessionRuntime {
       // posture as attention/attentionAt just above.
       attentionKind: this.attention.state.confirmedKind,
       errorDetail: this.error.errorDetail,
+      errorTransient: this.error.errorTransient,
       lastAssistantMessage: this.lastAssistantMessage,
       currentTodo: this.currentTodo,
       toolInFlight: this.toolInFlight,

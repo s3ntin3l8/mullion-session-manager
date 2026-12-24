@@ -12,30 +12,35 @@ import type { StoredFieldSetters } from "./session-state-persistence.js";
 
 export type SessionErrorLatch = "idle" | "api_error" | "tool_failure";
 
-const ERROR_KEYS = ["errorState", "errorAt", "errorDetail"] as const;
+const ERROR_KEYS = ["errorState", "errorAt", "errorDetail", "errorTransient"] as const;
 type ErrorKey = (typeof ERROR_KEYS)[number];
 
 export class SessionErrorState {
   errorState: SessionErrorLatch = "idle";
   errorAt: number | null = null;
   errorDetail: string | null = null;
+  /** #4399 — see StopFailureHookMessage.transient. */
+  errorTransient = false;
 
   clear(): void {
     this.errorState = "idle";
     this.errorAt = null;
     this.errorDetail = null;
+    this.errorTransient = false;
   }
 
-  /** The three keys `collectState()` / `SessionInfo` already publish. */
+  /** The keys `collectState()` / `SessionInfo` already publish. */
   snapshot(): {
     errorState: SessionErrorLatch;
     errorAt: number | null;
     errorDetail: string | null;
+    errorTransient: boolean;
   } {
     return {
       errorState: this.errorState,
       errorAt: this.errorAt,
       errorDetail: this.errorDetail,
+      errorTransient: this.errorTransient,
     };
   }
 
@@ -44,12 +49,16 @@ export class SessionErrorState {
     return {
       errorState: (v) => {
         this.errorState = v;
+        this.errorTransient = false;
       },
       errorAt: (v) => {
         this.errorAt = v;
       },
       errorDetail: (v) => {
         this.errorDetail = v;
+      },
+      errorTransient: (v) => {
+        this.errorTransient = v;
       },
     };
   }
@@ -70,7 +79,11 @@ export function defineErrorHookAccessors<T extends object>(
       configurable: true,
       get: () => error[key],
       set: (value: SessionErrorState[ErrorKey]) => {
-        if (key === "errorState") error.errorState = value as SessionErrorLatch;
+        if (key === "errorState") {
+          error.errorState = value as SessionErrorLatch;
+          // Belongs to the failure being replaced; stop_failure sets it again.
+          error.errorTransient = false;
+        } else if (key === "errorTransient") error.errorTransient = value as boolean;
         else if (key === "errorAt") error.errorAt = value as number | null;
         else error.errorDetail = value as string | null;
       },

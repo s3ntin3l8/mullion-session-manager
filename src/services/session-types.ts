@@ -376,6 +376,10 @@ export interface SessionInfo {
    * `errorState` is "idle", or when the hook fired with none of these
    * fields. In-memory only. */
   errorDetail: string | null;
+  /** #4399 — the live `api_error` is transient although `errorDetail` is free
+   * text (StopFailureHookMessage.transient). Optional: a remote host on an
+   * older build does not send it. */
+  errorTransient?: boolean;
   /** The most recent Stop/progress hook's `lastAssistantMessage`, if the
    * adapter forwarded one. Cleared when a new turn begins (turn_start, an
    * agent prompt, a human submit, or non-done progress after a turn end) so

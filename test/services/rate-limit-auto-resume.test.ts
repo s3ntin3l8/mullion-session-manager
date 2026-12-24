@@ -165,6 +165,7 @@ function setup(enabled = true) {
       set errorDetail(v: string | null) {
         live.error.errorDetail = v;
       },
+      errorTransient: false,
       lastAssistantMessage: null,
       currentTodo: null,
       lastTurnEndedAt: null,

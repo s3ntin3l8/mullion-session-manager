@@ -271,3 +271,50 @@ describe("the agent_session handler — an id that would reach a CLI's argv as a
     expect(ctx.agentSessionId).toBe("ses_1");
   });
 });
+
+// Issue #4399 — opencode's unclassified failure is flagged apart from the
+// detail, so the status keeps showing the error's own message.
+describe("an unclassified opencode failure (issue #4399)", () => {
+  let fixture: ReturnType<typeof createPtyManagerFixture>;
+
+  beforeEach(() => {
+    resetPtyManagerMocks();
+    fixture = createPtyManagerFixture(PtyManager);
+  });
+  afterEach(async () => {
+    await destroyPtyManagerFixture(fixture);
+  });
+
+  async function failedSession() {
+    const { mapOpenCodeEvent } = MullionHookEmitterDefault as typeof MullionHookEmitterDefault & {
+      mapOpenCodeEvent: (event: unknown) => HookMessage[] | null;
+    };
+    const [message] = mapOpenCodeEvent({
+      type: "session.execution.failed",
+      data: { error: { type: "unknown", message: "socket hang up" } },
+    })!;
+    const session = await spawnSession(fixture.manager);
+    session.emitHookEvent(message);
+    return session;
+  }
+
+  it("is transient, with the message as the status detail", async () => {
+    const info = (await failedSession()).toInfo();
+
+    expect(info.errorTransient).toBe(true);
+    expect(deriveSessionStatus({ dbStatus: "active", info })).toMatchObject({
+      status: "api_error",
+      detail: "socket hang up",
+    });
+  });
+
+  it.each([
+    ["the next turn", { kind: "turn_start" }],
+    ["a tool failure", { kind: "tool_failure", tool: "shell", error: "exit 1" }],
+    ["a classified failure", { kind: "stop_failure", error: "no", errorType: "provider.auth" }],
+  ] as const)("loses the flag on %s", async (_name, next) => {
+    const session = await failedSession();
+    session.emitHookEvent(next);
+    expect(session.toInfo().errorTransient).toBe(false);
+  });
+});

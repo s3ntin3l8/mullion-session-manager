@@ -138,6 +138,7 @@ export interface SessionHookContext {
   errorState: "idle" | "api_error" | "tool_failure";
   errorAt: number | null;
   errorDetail: string | null;
+  errorTransient: boolean;
 
   lastAssistantMessage: string | null;
   currentTodo: { content: string; status: string } | null;
@@ -757,6 +758,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // exact string the grace window matches on
       // (task-rate-limit-grace.ts).
       ctx.errorDetail = sf.errorType ?? sf.errorDetails ?? (sf.error || null);
+      ctx.errorTransient = sf.transient === true;
       // Issue #1364 self-review finding — for Claude Code, Stop and
       // StopFailure are two SEPARATE hook registrations (forwarder-core.mjs's
       // mapClaudeCodeEvent), so a real StopFailure never has an accompanying

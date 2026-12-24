@@ -179,6 +179,24 @@ describe("Session state file persistence (issue #323)", () => {
     expect(info.errorDetail).toBe("Bash");
   });
 
+  it("restores errorTransient with its error (#4399)", () => {
+    fs.writeFileSync(
+      stateFilePath("1"),
+      JSON.stringify({
+        v: 1,
+        launchedAtVersion: "0.0.0",
+        state: {
+          errorState: "api_error",
+          errorAt: 1_700_000_000_000,
+          errorDetail: "socket hang up",
+          errorTransient: true,
+        },
+      }),
+    );
+
+    expect(makeSession("1").toInfo().errorTransient).toBe(true);
+  });
+
   it("restores a persisted subagent registry from state file, keyed correctly on reconstruction", () => {
     const state = {
       v: 1,
