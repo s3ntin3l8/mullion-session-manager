@@ -20,6 +20,7 @@ import { reviewProviderLimitText } from "../unified-board/reviewProviderLimit.js
 import { hostDisplayName } from "../lib/hostBadge.js";
 import { parseReviewRounds } from "../lib/reviewRounds.js";
 import {
+  approvalStateText,
   ciHoldHint,
   codeScanningAlertsUrl,
   inconclusiveRetryText,
@@ -419,7 +420,7 @@ export function TaskDetailView({
               {task.approvalState === "awaiting-human"
                 ? "waiting for a human"
                 : task.approvalState === "auto-pending"
-                  ? "automatic when the review passes"
+                  ? approvalStateText(task.approvalState, 0, task.autoApproveHold)
                   : "—"}
             </dd>
             <dt>Sessions</dt>

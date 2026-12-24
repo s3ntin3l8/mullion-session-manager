@@ -6,6 +6,7 @@ import {
   insertDemoTasks,
   TASK_STATUSES,
 } from "../services/demo-fixtures.js";
+import { AUTO_APPROVE_HOLD_REASONS } from "../shared/types.js";
 import { getProjectRow } from "../services/session-host.js";
 import { addHtmlItem } from "../services/session-html-items.js";
 import { DEMO_HTML_ITEM } from "../services/demo-html-item.js";
@@ -74,9 +75,12 @@ const TEXT_COLUMNS = [
   // read as awaiting approval (task-approval-state.ts) without a session.
   "reviewRunId",
   "reviewRunIngestedId",
+  "autoApproveHold",
   // JSON array of open blockers, as task-dependencies.ts writes it.
   "blockedBy",
 ] as const;
+
+const BOOLEAN_COLUMNS = ["lastReviewUnfinished"] as const;
 
 const INTEGER_COLUMNS = [
   // The issue a `ci-unfixable` park waits on (the card reads "Waiting for #N").
@@ -116,7 +120,9 @@ const taskFixtureProps = {
       null,
     ],
   },
+  autoApproveHold: { enum: [...AUTO_APPROVE_HOLD_REASONS, null] },
   ...Object.fromEntries(INTEGER_COLUMNS.map((c) => [c, { type: ["integer", "null"] }])),
+  ...Object.fromEntries(BOOLEAN_COLUMNS.map((c) => [c, { type: ["boolean", "null"] }])),
   // ISO-8601 strings; the route turns them into Dates.
   ...Object.fromEntries(
     TIMESTAMP_COLUMNS.map((c) => [c, { type: ["string", "null"], format: "date-time" }]),
@@ -145,7 +151,10 @@ const createTasksSchema = {
   },
 } as const;
 
-type FixtureTask = Record<string, string | number | null> & { title: string; status: string };
+type FixtureTask = Record<string, string | number | boolean | null> & {
+  title: string;
+  status: string;
+};
 
 export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
   if (!app.config.MULLION_DEMO) return;
@@ -169,7 +178,7 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
             status: fixture.status,
           };
           // Only the listed columns are ever copied, whatever else got through.
-          for (const column of [...TEXT_COLUMNS, ...INTEGER_COLUMNS]) {
+          for (const column of [...TEXT_COLUMNS, ...BOOLEAN_COLUMNS, ...INTEGER_COLUMNS]) {
             if (fixture[column] !== undefined) values[column] = fixture[column];
           }
           for (const column of TIMESTAMP_COLUMNS) {

@@ -414,7 +414,8 @@ export async function seedDemo({
   // POST ignores devServerUrl; only PATCH sets it.
   await api(`/api/projects/${auroraProject.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ devServerUrl: String(DEV_SERVER_PORT) }),
+    // autoApprove: for the held, approved task on the Task Master board below.
+    body: JSON.stringify({ devServerUrl: String(DEV_SERVER_PORT), autoApprove: true }),
   });
   const orbitProject = await api("/api/projects", {
     method: "POST",
@@ -760,6 +761,27 @@ export async function seedDemo({
           reviewRunIngestedId: "demo-run-1",
           reviewFindings:
             "## Round 1\n\nApproved. The focus handling matches the other form fields.",
+          // aurora-web auto-approves: this keeps the card waiting on a human.
+          lastReviewUnfinished: true,
+        },
+        {
+          // Approved, and held by auto-approve: fake-github answers 403 for
+          // this PR's check runs, so the live sweep records the same reason.
+          title: "Show the last sign-in time on the account page",
+          status: "reviewing",
+          prNumber: 26,
+          prUrl: prUrl("aurora-web", 26),
+          branchName: "feat/last-sign-in",
+          agent: "claude",
+          claimedAt: ago(240),
+          startedAt: ago(235),
+          reviewingAt: ago(35),
+          lastReviewVerdict: "approved",
+          lastReviewVerdictAt: ago(18),
+          reviewRunId: "demo-run-2",
+          reviewRunIngestedId: "demo-run-2",
+          reviewFindings: "## Round 1\n\nApproved.",
+          autoApproveHold: "check-runs-unreadable",
         },
         {
           title: "refactor(uiux): Rework the settings page layout",

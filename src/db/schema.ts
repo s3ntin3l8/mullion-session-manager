@@ -23,6 +23,7 @@ import {
   TASK_STATUSES,
   type TaskStatus,
 } from "../shared/constants.js";
+import { AUTO_APPROVE_HOLD_REASONS } from "../shared/types.js";
 
 export { TASK_STATUSES, type TaskStatus };
 
@@ -1829,6 +1830,15 @@ export const tasks = sqliteTable(
     // findings is a supported completion and stays eligible for auto-approve.
     // Null on rows written before this column; only `true` holds the gate.
     lastReviewUnfinished: integer("last_review_unfinished", { mode: "boolean" }),
+    // Why the auto-approve sweep is holding this approved task
+    // (task-auto-approve-hold.ts). Cleared by a trigger on a status or verdict
+    // change (the `tasks_clear_auto_approve_hold` migration): a future table
+    // rebuild must recreate it. A new PR head clears it from the sweep.
+    autoApproveHold: text("auto_approve_hold", { enum: AUTO_APPROVE_HOLD_REASONS }),
+    // The PR head the hold applies to: the live one the sweep's visit read. The
+    // poller's cache only fills an empty value where the visit read no head;
+    // a null one takes the live head on a later `clearHoldOnNewHead`.
+    autoApproveHoldHeadSha: text("auto_approve_hold_head_sha"),
     // Durable "this round's review post has not landed on GitHub yet" marker:
     // a JSON `PendingReviewPost` (task-github-sync.ts) holding everything a
     // retry needs to re-post the round — the findings file is gone by then.

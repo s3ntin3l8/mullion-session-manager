@@ -375,7 +375,8 @@ describe("seedDemo git depth and dock", () => {
     // pre-made branch or path of that name would make the server refuse it.
     expect(existsSync(path.join(aurora, ".mullion-worktrees", "feat-dark-palette"))).toBe(false);
     expect(tracks).not.toContain("feat/dark-palette");
-    expect(patch?.body).toEqual({ devServerUrl: "3958" });
+    // autoApprove: for the held, approved task on the demo Task Master board.
+    expect(patch?.body).toEqual({ devServerUrl: "3958", autoApprove: true });
   });
 });
 

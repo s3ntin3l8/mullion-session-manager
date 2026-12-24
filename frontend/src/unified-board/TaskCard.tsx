@@ -13,6 +13,7 @@ import { formatRelativeAge } from "../relativeTime.js";
 import { hostDisplayName } from "../lib/hostBadge.js";
 import {
   approvalStateText,
+  holdNeedsPerson,
   inconclusiveRetryText,
   isCiHoldReason,
   isMergeNeedsHumanReason,
@@ -656,13 +657,15 @@ export function TaskCard({
       {task.approvalState && (
         <div
           className={
-            task.approvalState === "awaiting-human"
+            task.approvalState === "awaiting-human" || holdNeedsPerson(task.autoApproveHold)
               ? "task-card-approval-strip"
               : "task-card-approval-strip task-card-approval-strip-auto"
           }
           role="status"
         >
-          <span>{approvalStateText(task.approvalState, task.autoReturnRounds)}</span>
+          <span>
+            {approvalStateText(task.approvalState, task.autoReturnRounds, task.autoApproveHold)}
+          </span>
         </div>
       )}
       {/* D5 — a Failed column of several identical-looking cards conveys

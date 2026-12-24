@@ -513,3 +513,31 @@ export interface TaskPrerequisiteList {
   /** The task's own blockers could not be read. */
   blockersUnknown: boolean;
 }
+
+/** Why the auto-approve sweep is holding an approved task (`tasks.autoApproveHold`). */
+export const AUTO_APPROVE_HOLD_REASONS = [
+  "github-rate-limited",
+  "github-unavailable",
+  "ci-pending",
+  "ci-failing",
+  "ci-cancelled",
+  "ci-missing",
+  "ci-runs-unreadable",
+  "check-runs-unreadable",
+  "mergeability-pending",
+  "merge-conflict",
+  "pr-closed",
+  "pr-comments",
+  "review-post-pending",
+  "review-unfinished",
+  "review-comments-unreadable",
+  "review-comments-incomplete",
+  "dirty-tree",
+  "workflow-approval-required",
+  "rebase-needed",
+  "push-forbidden",
+  "push-failed",
+  "host-unsupported",
+  "no-worktree",
+] as const;
+export type AutoApproveHoldReason = (typeof AUTO_APPROVE_HOLD_REASONS)[number];

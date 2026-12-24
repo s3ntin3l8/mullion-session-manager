@@ -10,7 +10,11 @@
 // from here for their function signatures; api/index.ts re-exports every
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
-import type { TaskWaitKind, PendingReviewReturnView } from "../../../src/shared/types.js";
+import type {
+  AutoApproveHoldReason,
+  TaskWaitKind,
+  PendingReviewReturnView,
+} from "../../../src/shared/types.js";
 export type {
   TaskMoveResult,
   TaskMoveTarget,
@@ -1603,6 +1607,8 @@ export interface Task extends TaskWorkerSlot {
   // waits on a manual Approve; `auto-pending` = the approve sweep will take it.
   // `null` for every other task.
   approvalState: "awaiting-human" | "auto-pending" | null;
+  /** Why the sweep is holding an `auto-pending` approval; null before its first attempt. */
+  autoApproveHold?: AutoApproveHoldReason | null;
   // Derived server-side (services/task-approval-state.ts deriveReviewPhase):
   // a `reviewing` task with no live review session. `rebasing` = an
   // auto-rebase worker is (or was just) resolving a merge conflict and the

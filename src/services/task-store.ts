@@ -118,6 +118,9 @@ const TASK_ROW_COLUMNS = {
   // `undefined` and still reports `auto-pending` for a review the sweep will
   // not merge — the same TASK_ROW_COLUMNS silent-drop as lastReviewVerdict.
   lastReviewUnfinished: tasks.lastReviewUnfinished,
+  // Why the sweep is holding an approval; withApprovalState nulls it unless
+  // the task is `auto-pending`.
+  autoApproveHold: tasks.autoApproveHold,
   // Raw retry payload — not surfaced; withAutoReturnCapped turns it into the
   // `reviewPostPending` boolean the board shows ("review waiting to be posted").
   reviewPostPending: tasks.reviewPostPending,

@@ -859,10 +859,20 @@ The strip is on every layout, phone included.
   a reading of the fleet _now_: load can move it before the claim happens.
 - A `reviewing` task whose last review **approved** (and whose findings are
   ingested) shows a status strip — "Round N · approved, needs your approval",
-  or "approved, auto-approving once CI is green" when the project
-  auto-approves, the task has a PR and Task Master is on (the approve sweep's
-  own gates; otherwise a human still has to approve) — instead of "returned to worker". The task row carries it as the derived
-  `approvalState` (`awaiting-human` / `auto-pending` / `null`). The task detail's
+  or why the sweep is holding it when the project auto-approves, the task has a
+  PR and Task Master is on (the approve sweep's own gates; otherwise a human
+  still has to approve) — instead of "returned to worker". The task row carries
+  the derived `approvalState` (`awaiting-human` / `auto-pending` / `null`) and,
+  for `auto-pending`, `autoApproveHold`: the reason code the sweep last recorded
+  (`AUTO_APPROVE_HOLD_REASONS`, `src/shared/types.ts`; `null` before its first
+  attempt), shown as one sentence. "once CI is green" appears only for
+  `ci-pending`. Unreadable check runs or review comments also put the task on
+  the needs-you list, and the sentence says it can be approved by hand. The
+  code is cleared when the task's status or verdict changes, or once the PR
+  poller reports a new head and a live read of the PR confirms it (the sweep
+  checks every tick; the poller's cache can lag), and each attempt
+  overwrites it. A new head's own reason appears at the next attempt (the
+  sweep's backoff can delay that by up to 30 minutes). The task detail's
   Review section leads with the latest round (verdict and finding counts) and
   collapses earlier rounds.
 - **Push notification when a human has to approve (#2252).** The same
