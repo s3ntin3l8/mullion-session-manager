@@ -6,6 +6,7 @@ import type { HostAddresses } from "../shared/api-types/settings.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
+import { parseSavedViews } from "../shared/saved-task-views.js";
 import { dispatchReviewCapHeld } from "../services/task-dispatch.js";
 
 // The whole preferences blob is one JSON body — additionalProperties: true
@@ -95,6 +96,15 @@ export async function settingsRoute(app: FastifyInstance) {
         }
         const { errors } = parseMcpServers(raw);
         if (errors.length > 0) return reply.badRequest(`mcpServers: ${errors.join("; ")}`);
+      }
+      // Refused, not repaired, for the same reason: the list is replaced whole.
+      if (Object.prototype.hasOwnProperty.call(request.body, "taskBoard")) {
+        const taskBoard = request.body.taskBoard;
+        if (!isPlainObject(taskBoard)) return reply.badRequest("taskBoard must be an object");
+        if (Object.prototype.hasOwnProperty.call(taskBoard, "savedViews")) {
+          const { error } = parseSavedViews(taskBoard.savedViews);
+          if (error) return reply.badRequest(`taskBoard.savedViews: ${error}`);
+        }
       }
       // Deep-merge + upsert + live-reconfigure — see applySettingsPatch's
       // own doc comment (services/settings.ts). Shared with

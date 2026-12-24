@@ -13,6 +13,10 @@ export const boardStoreStubs = {
   statusJumpRequest: null,
   setBoardStatuses: () => {},
   requestStatusJump: () => {},
+  // #4226 — the saved views; none unless a test's own `settings` has some.
+  taskViewRequest: null,
+  requestTaskView: () => {},
+  refreshTaskViews: async () => {},
 };
 
 // The new-task form's open state (#3288), which the board reads from the store

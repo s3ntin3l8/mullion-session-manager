@@ -1,3 +1,4 @@
+import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
 import type { ProjectPreviewConfig } from "../api/types.js";
 import type { ClaimPrompt } from "../claimPrerequisites.js";
 import type { BrowserPanelParams } from "../lib/browserPanelParams.js";
@@ -410,6 +411,16 @@ export interface GithubSlice {
   unsubscribeFromGitHubProject: (projectId: number) => void;
 }
 
+export interface TaskViewsSlice {
+  /** A view the board has yet to apply: the command palette asked for it. */
+  taskViewRequest: string | null;
+  requestTaskView: (id: string | null) => void;
+  /** Re-reads the saved views, which another device may have changed. */
+  refreshTaskViews: () => Promise<void>;
+  /** Applies `change` to the server's list and saves it. Rejects on failure. */
+  saveTaskViews: (change: (views: SavedTaskView[]) => SavedTaskView[]) => Promise<SavedTaskView[]>;
+}
+
 export interface TasksSlice {
   // Phase 6 Task Master (6.5/#218) — the full task board's backing list.
   // taskMasterEnabled (server-info's flag) no longer gates whether this is
@@ -671,6 +682,8 @@ export interface WorkspacesSlice {
 }
 
 export interface HostsSlice {
+  /** A fetch of the host list has succeeded, so an unknown id is a deleted host. */
+  hostsLoaded: boolean;
   // Registered hosts (issue #26) — includes the always-present "local" row.
   // Fetched independently of projects/sessions since it's needed wherever a
   // host picker renders (CreateProjectModal, Sidebar's discovery flow),
@@ -1317,6 +1330,7 @@ export interface ProjectSettingsSlice {
 }
 
 export type DashboardState = ProjectsSlice &
+  TaskViewsSlice &
   SessionsSlice &
   GitSlice &
   GithubSlice &

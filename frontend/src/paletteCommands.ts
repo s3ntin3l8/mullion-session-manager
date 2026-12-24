@@ -94,6 +94,8 @@ export interface PaletteCommandOpeners {
   // shape as toggleRightSidebar. App.tsx passes the same openSettings /
   // onOpenTimeline the rest of the UI uses.
   tasks?: () => void;
+  /** Opens the board with one saved view applied. */
+  taskView?: (id: string) => void;
   devices?: () => void;
   hosts?: () => void;
   settings?: () => void;
@@ -148,6 +150,8 @@ export interface PaletteCommandContext {
   // #3537 — whether the palette's project is pinned to the active workspace;
   // null (or absent) leaves the pin command out.
   workspacePinned?: boolean | null;
+  /** #4226 — the Tasks board's saved views. */
+  taskViews?: ReadonlyArray<{ id: string; name: string }>;
 }
 
 // The empty-query list: two groups, in this order. `id`s of the `top` rows.
@@ -167,6 +171,7 @@ export function buildPaletteCommands({
   prs = [],
   branches = [],
   workspacePinned = null,
+  taskViews = [],
 }: PaletteCommandContext): PaletteCommand[] {
   const name = projectName ?? "this project";
   const commands: PaletteCommand[] = [];
@@ -458,6 +463,19 @@ export function buildPaletteCommands({
       placement: "top",
       run: openTasks,
     });
+    for (const view of taskViews) {
+      commands.push({
+        id: `task-view-${view.id}`,
+        title: `Tasks: ${view.name}`,
+        subtitle: "Open the task board with this saved view",
+        icon: CheckIcon,
+        keywords: ["tasks", "view", "board"],
+        placement: "search",
+        run: () => {
+          open.taskView?.(view.id);
+        },
+      });
+    }
   }
 
   // The default list's one Browser row: the session's own browser when there

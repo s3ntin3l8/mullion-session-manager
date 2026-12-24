@@ -7,6 +7,7 @@ import { UnifiedBoard } from "../UnifiedBoard.js";
 import { taskBucket, taskNeedsYou } from "../github/taskMasterSummary.js";
 import { taskNextStep } from "../taskStatusModel.js";
 import type { Session, Task } from "../api/index.js";
+import { boardStoreStubs } from "../test/boardStoreStubs.js";
 import { makeHost, makeProject, makeSession, makeTask } from "../test/fixtures.js";
 
 let tasks: Task[];
@@ -14,6 +15,7 @@ let sessions: Session[];
 
 function storeState() {
   return {
+    ...boardStoreStubs,
     sessions,
     hosts: [makeHost({ id: "h1", name: "Mac" })],
     projects: [makeProject({ id: 1, name: "demo" })],

@@ -365,6 +365,30 @@
       }
     },
     {
+      "name": "tasks-saved-views",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=/^Views/]"
+        },
+        {
+          "waitFor": "text=Save current view"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "kanban-tall-column",
       "path": "/",
       "tags": ["check"],

@@ -717,6 +717,21 @@ The strip is on every layout, phone included.
   keys (`crs.taskBlockedOnlyFilter`, `crs.taskAwaitingMergeOnly`,
   `crs.taskParentFilter`) are migrated into the quick view and the epic filter
   the first time the board loads, then removed.
+- **Saved views** (`#4226`, the **Views** button before Filter): a view is a name
+  for the whole filter state (search text and "Show archived" included), the
+  grouping and "Hide Done & Failed". They are stored in the app settings
+  (`settings.taskBoard.savedViews`, at most 30, names of 1 to 40 characters,
+  unique ignoring case), so every device sees the same list; which one is chosen
+  is remembered per browser (`crs.taskSavedView`). The menu saves the current
+  view, renames, deletes (after a second click) and moves views up or down.
+  Choosing one replaces the filters and the button shows its name; after a change
+  it reads "(changed)" and the menu offers **Update view** and **Reset to view**.
+  A saved view only changes through **Update view**. Deleting the chosen view
+  leaves the filters as they are. A view that names a deleted project, host or
+  epic keeps the value, shown as a removable token such as "Project no longer
+  exists", rather than widening to everything. The command palette offers each
+  view as **Tasks: name**, and on phone the views are at the top of the filter
+  sheet.
 - **Worker slots** (`frontend/src/unified-board/TaskSlotsControl.tsx`): the
   button before New task reads "5/9 slots": running tasks against the global
   limit (**Max concurrent claims**), counted over every project whatever the board
