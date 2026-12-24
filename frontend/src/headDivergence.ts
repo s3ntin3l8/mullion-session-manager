@@ -25,12 +25,19 @@ export function parseHeadDivergence(raw: string | null | undefined): HeadDiverge
       (c): c is LocalOnlyCommit =>
         !!c && typeof c.sha === "string" && typeof c.subject === "string",
     );
+    const base = v.baseCommits;
     return {
       prHeadSha: v.prHeadSha,
       localTip: v.localTip,
       dirty: v.dirty,
       detachedOrBusy: v.detachedOrBusy,
       localOnlyCommits,
+      ...(base &&
+      typeof base.branch === "string" &&
+      typeof base.count === "number" &&
+      base.count > 0
+        ? { baseCommits: { branch: base.branch, count: base.count } }
+        : {}),
       matchedCount: v.matchedCount,
       unknown: v.unknown,
       canAdopt: v.canAdopt,
@@ -43,4 +50,8 @@ export function parseHeadDivergence(raw: string | null | undefined): HeadDiverge
 export function formatLocalOnlyCommit(c: LocalOnlyCommit): string {
   const short = c.sha.slice(0, 7);
   return c.subject ? `${short} ${c.subject}` : short;
+}
+
+export function formatBaseCommits({ branch, count }: { branch: string; count: number }): string {
+  return `${count} commit${count === 1 ? "" : "s"} from ${branch}`;
 }

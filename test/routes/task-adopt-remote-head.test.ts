@@ -223,6 +223,50 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.localTip);
   });
 
+  it("counts the PR base branch's commits apart from the local ones (#4261)", async () => {
+    const repo = makeRebasedRepo();
+    dirs.push(repo.root);
+    git(repo.dir, "fetch", "origin", "main");
+    git(repo.dir, "rebase", "origin/main");
+    fs.writeFileSync(path.join(repo.dir, "extra.txt"), "extra\n");
+    git(repo.dir, "add", "extra.txt");
+    git(repo.dir, "commit", "-m", "feat: unpushed commit");
+    const extra = git(repo.dir, "rev-parse", "HEAD");
+    // A PR head that predates the base commit, as before the rebase.
+    const oldHead = repo.localTip;
+    git(repo.dir, "push", "--force", "origin", `${oldHead}:refs/heads/${repo.branch}`);
+    const { task } = await seedReviewingTask(app, repo.dir, repo.branch);
+    vi.mocked(getPullRequestByNumber).mockResolvedValue({
+      headSha: oldHead,
+      baseRef: "main",
+    } as never);
+    const expected = {
+      localOnlyCommits: [{ sha: extra, subject: "feat: unpushed commit" }],
+      baseCommits: { branch: "main", count: 1 },
+    };
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${task.id}/adopt-remote-head`,
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().info).toMatchObject(expected);
+    expect(res.json().message).toBe(
+      "Refused to adopt: 1 local commit(s) and 1 commit(s) from main have no patch-equivalent on the remote head",
+    );
+
+    // The reconciler's hold stores the same split.
+    app.db.update(tasks).set({ headDivergence: null }).where(eq(tasks.id, task.id)).run();
+    const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    const deps = {
+      backoff: { shouldAttempt: () => false, record: () => {} },
+      push: async () => null,
+    };
+    await holdForUnpushedHead(app, row, oldHead, Date.now(), deps, "main");
+    const held = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
+    expect(JSON.parse(held.headDivergence!)).toMatchObject(expected);
+  });
+
   it("auto-adopts in holdForUnpushedHead only when autoAdoptRebasedRemote is enabled", async () => {
     const repo = makeRebasedRepo();
     dirs.push(repo.root);

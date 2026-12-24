@@ -87,7 +87,15 @@ export interface HeadDivergenceInfo {
   localTip: string;
   dirty: boolean;
   detachedOrBusy: boolean;
+  /** Without the ones counted in `baseCommits`. */
   localOnlyCommits: LocalOnlyCommit[];
+  /**
+   * Local commits with no patch-equivalent on the PR head that are already on
+   * the PR's base branch (#4261), typically after a rebase onto a newer base.
+   * They still block adoption. Absent when there are none, or when the base
+   * could not be resolved.
+   */
+  baseCommits?: { branch: string; count: number };
   matchedCount: number;
   unknown: boolean;
   canAdopt: boolean;

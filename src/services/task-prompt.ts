@@ -1251,6 +1251,8 @@ export function buildRejectFollowUpPrompt(opts: {
  */
 export interface ReviewCiInfo {
   headSha: string;
+  /** The PR's base branch, for the head-divergence report. Not rendered. */
+  baseRef?: string;
   status: "success" | "failure" | "in_progress" | null;
   runs: { name: string; conclusion: string | null; htmlUrl: string }[];
   note?: string;

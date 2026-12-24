@@ -678,31 +678,43 @@ export function registerGitRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string } }>(
+  // `baseRef` is optional and not validated here: `inspectHeadDivergence`
+  // ignores one it cannot use, which only costs the list its filtering.
+  app.get<{ Querystring: { cwd?: string; branch?: string; sha?: string; baseRef?: string } }>(
     "/internal/git-head-divergence",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd, branch, sha } = request.query;
+      const { cwd, branch, sha, baseRef } = request.query;
       if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
         return reply.badRequest("cwd, a branch and a full commit SHA are required");
       }
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return inspectHeadDivergence(resolvedCwd, branch, sha);
+      return inspectHeadDivergence(
+        resolvedCwd,
+        branch,
+        sha,
+        typeof baseRef === "string" ? baseRef : undefined,
+      );
     },
   );
 
-  app.post<{ Body: { cwd?: string; branch?: string; sha?: string } }>(
+  app.post<{ Body: { cwd?: string; branch?: string; sha?: string; baseRef?: string } }>(
     "/internal/git-adopt-remote",
     INTERNAL_RATE_LIMIT,
     async (request, reply) => {
-      const { cwd, branch, sha } = request.body ?? {};
+      const { cwd, branch, sha, baseRef } = request.body ?? {};
       if (!cwd || !branch || !isPlainBranchName(branch) || !sha || !fullCommitSha.test(sha)) {
         return reply.badRequest("cwd, a branch and a full commit SHA are required");
       }
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      return adoptRemoteHead(resolvedCwd, branch, sha);
+      return adoptRemoteHead(
+        resolvedCwd,
+        branch,
+        sha,
+        typeof baseRef === "string" ? baseRef : undefined,
+      );
     },
   );
 

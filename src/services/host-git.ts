@@ -471,11 +471,14 @@ export async function inspectHostHeadDivergence(
   cwd: string,
   branch: string,
   prHeadSha: string,
+  baseRef?: string,
 ): Promise<HostGitResult<HeadDivergenceInfo>> {
   if (hostId === LOCAL_HOST_ID) {
-    return { ok: true, value: await inspectHeadDivergence(cwd, branch, prHeadSha) };
+    return { ok: true, value: await inspectHeadDivergence(cwd, branch, prHeadSha, baseRef) };
   }
-  return viaGit(app, hostId, (client) => client.git.inspectHeadDivergence(cwd, branch, prHeadSha));
+  return viaGit(app, hostId, (client) =>
+    client.git.inspectHeadDivergence(cwd, branch, prHeadSha, baseRef),
+  );
 }
 
 /**
@@ -508,11 +511,14 @@ export async function adoptHostRemoteHead(
   cwd: string,
   branch: string,
   prHeadSha: string,
+  baseRef?: string,
 ): Promise<HostGitResult<AdoptRemoteHeadResult>> {
   if (hostId === LOCAL_HOST_ID) {
-    return { ok: true, value: await adoptRemoteHead(cwd, branch, prHeadSha) };
+    return { ok: true, value: await adoptRemoteHead(cwd, branch, prHeadSha, baseRef) };
   }
-  return viaGit(app, hostId, (client) => client.git.adoptRemoteHead(cwd, branch, prHeadSha));
+  return viaGit(app, hostId, (client) =>
+    client.git.adoptRemoteHead(cwd, branch, prHeadSha, baseRef),
+  );
 }
 
 /**
