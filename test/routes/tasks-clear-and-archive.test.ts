@@ -154,6 +154,7 @@ describe("local task clear-done & archive (#746, #1015)", () => {
       const { resetGitHubRateLimitForTests, recordGitHubRateLimit } =
         await import("../../src/services/github-fetch.js");
       resetGitHubRateLimitForTests();
+      await connectPat(app, "ghp_clear_done_ratelimit");
 
       const projectId = await createProject(app, projectId1Cwd);
       const linkedRow = insertTask(app, {
@@ -169,7 +170,7 @@ describe("local task clear-done & archive (#746, #1015)", () => {
       // module-level budget in production; this test file has no live
       // GitHub call to trigger that naturally, so it's armed directly via
       // the same test helper github-write.test.ts uses.
-      recordGitHubRateLimit(Date.now() + 60_000);
+      recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
 
       const res = await POST(app, "/api/tasks/clear-done", { projectIds: [projectId] });
       expect(res.statusCode).toBe(200);

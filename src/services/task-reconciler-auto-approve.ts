@@ -54,7 +54,7 @@ import { resolveGitHubToken, resolveMullionReviewLogins } from "./github-integra
 import { getPullRequestByNumber, fetchPullRequestReviewThreads } from "./github-write.js";
 import { isTrustedPrAuthor, logIgnoredPrComments, resolveTrustedPrLogins } from "./task-trust.js";
 import { isRedCheckConclusion, actionsRunIdFromCheckUrl, latestCheckRunsByName } from "./github.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import {
   holdCodeScanningAlerts,
   holdRedCiWithoutProgress,
@@ -75,7 +75,6 @@ import {
   autoApproveRetryBackoff,
   recordAutoApprovePureWait,
   resetAutoApproveBackoff,
-  skipSweepIfGitHubRateLimited,
 } from "./task-reconciler-shared.js";
 
 // Auto-approve sweep — a per-project projects.autoApprove setting has a
@@ -1136,7 +1135,6 @@ export async function notifyApprovalsAwaitingHuman(app: FastifyInstance): Promis
 async function processAutoApprovals(app: FastifyInstance): Promise<void> {
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
   if (!resolvedTaskMaster.enabled) return;
-  if (skipSweepIfGitHubRateLimited(app, "processAutoApprovals")) return;
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -1153,8 +1151,6 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
 
   for (const { task, project } of rows) {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
-    if (isGitHubRateLimited()) return; // #759 — see the draft-PR sweep's own comment
-
     // An approving verdict whose review has not landed on GitHub yet: GitHub
     // may still hold an older CHANGES_REQUESTED, so approving now would run
     // into it (retryPendingReviewPosts clears the marker once it lands).
@@ -1166,7 +1162,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
     // on every tick so attemptAutoApprove remains reachable throughout the
     // rebase window. The blast radius of the extra getPullRequestByNumber
-    // polls is bounded by isGitHubRateLimited() (line above). The single
+    // polls is bounded by the pause check below. The single
     // reset inside attemptAutoApprove's clearing block (mergeable===true path)
     // handles the post-conflict immediate-attempt case.
     // #2103 — only while the attempt is inside its window. A stale
@@ -1180,6 +1176,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     }
 
     if (!autoApproveRetryBackoff.shouldAttempt(task.id, now)) continue;
+    // #759 — see the draft-PR sweep's own comment.
+    if (await isProjectGitHubPaused(app, project)) continue;
 
     attempted++;
     autoApproveRetryBackoff.record(task.id, now);

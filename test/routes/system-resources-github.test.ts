@@ -83,7 +83,10 @@ describe("GET /api/system-stats GitHub rate limit", () => {
       }),
     );
     const limitedUntil = Date.now() + 60_000;
-    recordGitHubRateLimit(limitedUntil);
+    recordGitHubRateLimit("Bearer t", limitedUntil);
+    // Neither an earlier pause nor one on unauthenticated requests moves it.
+    recordGitHubRateLimit("Bearer u", limitedUntil - 30_000, "core");
+    recordGitHubRateLimit(null, limitedUntil + 60_000);
 
     const res = await app.inject("/api/system-stats");
 

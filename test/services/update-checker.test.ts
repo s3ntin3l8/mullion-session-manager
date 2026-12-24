@@ -582,7 +582,7 @@ describe("resolveReleaseByTag", () => {
     });
 
     it("is set when the request is refused because a limit is already in effect", async () => {
-      recordGitHubRateLimit(Date.now() + 300_000);
+      recordGitHubRateLimit(null, Date.now() + 300_000);
 
       expect((await failure()).retryAt).toBeGreaterThan(Date.now() + 290_000);
       expect(fetchMock).not.toHaveBeenCalled();

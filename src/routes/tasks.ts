@@ -64,7 +64,7 @@ import { resolveRepoRef } from "../services/host-git.js";
 import { isMergeOverridable } from "../services/task-merge-override.js";
 import { removeLabel } from "../services/github-write.js";
 import { isPullRequestMerged } from "../services/github-merged-prs.js";
-import { isGitHubRateLimited } from "../services/github-fetch.js";
+import { isProjectGitHubPaused } from "../services/github-project-pause.js";
 import { killSession } from "../services/session-lifecycle.js";
 
 import { KNOWN_AGENTS } from "../services/agent-detect.js";
@@ -1028,12 +1028,11 @@ export async function tasksRoute(app: FastifyInstance) {
   // costs one isIssueStillTrackable round-trip, and 50+ of those in one
   // request is exactly the call-volume pattern #759/#777 exist to prevent.
   // The remainder is reported, not silently dropped; the frontend calls
-  // again for the next batch. The install-wide rate-limit budget
-  // (isGitHubRateLimited, github-fetch.ts) is checked ONCE per request, not
-  // once per task — a GitHub-linked candidate caught by it is reported
-  // failed with a rate-limit reason rather than opening a call the
-  // transport layer already knows will fail; a local (no issueNumber)
-  // candidate is entirely unaffected, since it needs no GitHub call at all.
+  // again for the next batch. A GitHub-linked candidate whose repository's
+  // credential is paused (isProjectGitHubPaused) is reported failed with a
+  // rate-limit reason rather than opening a call the transport layer already
+  // knows will fail; the other repositories' candidates, and a local (no
+  // issueNumber) one that needs no GitHub call at all, are unaffected.
   const MAX_CLEAR_DONE_BATCH = 20;
 
   app.post<{ Body: { projectIds?: number[]; deleteBranches?: boolean } }>(
@@ -1053,7 +1052,6 @@ export async function tasksRoute(app: FastifyInstance) {
         );
       }
 
-      const rateLimited = isGitHubRateLimited();
       const deleted: number[] = [];
       const failed: { id: number; error: string }[] = [];
       const branches: {
@@ -1065,6 +1063,8 @@ export async function tasksRoute(app: FastifyInstance) {
       }[] = [];
 
       for (const task of attempted) {
+        const owner = getProjectOr404(task.projectId);
+        const rateLimited = owner ? await isProjectGitHubPaused(app, owner) : false;
         if (task.issueNumber !== null && rateLimited) {
           failed.push({
             id: task.id,
@@ -1147,8 +1147,7 @@ export async function tasksRoute(app: FastifyInstance) {
   // and the ongoing reconciliation path for a merge task-reconciler.ts never
   // observed (mergeOnApprove off, so nothing ever set mergeRequestedAt to
   // arm that sweep). Modeled directly on /api/tasks/clear-done above: same
-  // MAX_CLEAR_DONE_BATCH-shaped cap, same "check the install-wide rate
-  // limit once per request, not once per task" reasoning.
+  // MAX_CLEAR_DONE_BATCH-shaped cap, same per-repository rate-limit check.
   //
   // Review fix — candidates gate on `isNull(tasks.mergedAt)`, not just
   // `isNull(tasks.archivedAt)`. Unarchive (DELETE .../archive) deliberately
@@ -1169,18 +1168,17 @@ export async function tasksRoute(app: FastifyInstance) {
       const attempted = candidates.slice(0, MAX_CLEAR_DONE_BATCH);
       const remaining = candidates.length - attempted.length;
 
-      const rateLimited = isGitHubRateLimited();
       const archived: number[] = [];
       const failed: { id: number; error: string }[] = [];
 
       for (const task of attempted) {
-        if (rateLimited) {
-          failed.push({ id: task.id, error: "GitHub rate limit is in effect — try again shortly" });
-          continue;
-        }
         const project = getProjectOr404(task.projectId);
         if (!project) {
           failed.push({ id: task.id, error: "Project not found" });
+          continue;
+        }
+        if (await isProjectGitHubPaused(app, project)) {
+          failed.push({ id: task.id, error: "GitHub rate limit is in effect — try again shortly" });
           continue;
         }
         const repoRef = await resolveRepoRef(app, project);

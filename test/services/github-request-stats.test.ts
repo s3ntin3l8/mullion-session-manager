@@ -117,10 +117,11 @@ describe("counting at the senders", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     // Two requests already in flight when the limit hits.
-    const inFlight = [githubApiFetch("/repos/o/r"), githubApiFetch("/repos/o/r")];
+    const authed = () => githubApiFetch("/repos/o/r", { headers: { Authorization: "Bearer t" } });
+    const inFlight = [authed(), authed()];
     release();
     await Promise.all(inFlight);
-    await expect(githubApiFetch("/repos/o/r")).rejects.toThrow("rate limit is in effect");
+    await expect(authed()).rejects.toThrow("rate limit is in effect");
     await expect(githubRequest("t", "o", "r", "GET", "")).rejects.toThrow("in effect");
     expect(await graphql("t", "query {}", {})).toBeNull();
 

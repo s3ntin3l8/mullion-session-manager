@@ -12,12 +12,15 @@
 import { githubFetch } from "./github-connection.js";
 import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
 import {
+  ANONYMOUS_CREDENTIAL,
+  githubCredentialKey,
   githubReserve,
   githubResourceOf,
   isBackgroundGitHubRequest,
   noteGitHubBudget,
   noteGitHubPause,
   resetGitHubBudgetForTests,
+  type GitHubResource,
 } from "./github-budget.js";
 
 const DEFAULT_GITHUB_API_BASE = "https://api.github.com";
@@ -97,8 +100,8 @@ export class GitHubApiError extends Error {
  * (GitHubWriteScopeError), but GitHub also returns 403 for a secondary
  * rate limit and for a primary limit exhausted (`X-RateLimit-Remaining:
  * 0`). `retryAfterMs` is how long the caller should treat GitHub as
- * unreachable for — same number that's fed into recordGitHubRateLimit
- * below (#759).
+ * unreachable for (#759); recordGitHubRateLimitResponse below decides
+ * which credentials that applies to.
  */
 export class GitHubRateLimitError extends GitHubApiError {
   constructor(
@@ -117,55 +120,88 @@ export class GitHubRateLimitError extends GitHubApiError {
 const DEFAULT_RATE_LIMIT_BACKOFF_MS = 60_000;
 
 /**
- * Install-wide rate-limit budget (#759) — one module-scope "don't call
- * GitHub again until T", observed by every request this process makes
- * (githubApiFetch below and github-write.ts's own raw-fetch `githubRequest`,
- * which deliberately bypasses githubApiFetch — see that file's own doc
- * comment — but calls recordGitHubRateLimit/isGitHubRateLimited directly).
- * Deliberately process-local, not persisted: same posture as
- * task-reconciler.ts's per-task backoff ledgers (draftPrRetryBackoff and
- * siblings) — a restart just means one extra live check against GitHub,
- * not a correctness problem.
+ * Install-wide rate-limit budget (#759) — "don't call GitHub with this
+ * credential again until T", observed by every request this process makes
+ * (githubApiFetch below, github-request.ts's `githubRequest` and the PR review
+ * poller's GraphQL reads). Process-local, not persisted: a restart just means
+ * one extra live check against GitHub.
  *
- * This is the PRIMARY defense against hammering a rate-limited GitHub, not
- * a supplement to per-task backoff ledgers. It's enforced here, at the
- * transport, rather than threaded into task-reconciler.ts's independent
- * backoff ledgers (draftPrRetryBackoff/mergeRetryBackoff/
- * releaseRetryBackoff/autoApproveRetryBackoff): those ledgers record an
- * attempt OPTIMISTICALLY, before the network call even happens (see
- * draftPrRetryBackoff's own comment), so there's no single catch site to
- * hook a rate-limit-aware resume time into without a deeper refactor of the
- * discriminated-result types those sweeps already use to swallow errors
- * (ApproveOutcome/PromoteOutcome-style shapes). A transport-level budget
- * gets the same practical protection — no sweep, and no individual GitHub
- * call anywhere in the process, makes a network request while rate-limited
- * — without that refactor, and it also covers call sites #759 doesn't
- * enumerate (task-watcher.ts's dependency/readback checks, the parent-title
- * backfill, ...).
+ * GitHub counts limits per credential (an App installation, an App JWT, the
+ * shared token, no token at all), so the pause is kept per credential too, by
+ * the same identity the request budget uses (githubCredentialKey). Two kinds:
+ *
+ *  - a primary limit (the hourly budget is spent) pauses only the credential
+ *    and resource (`core`, `graphql`) that hit it;
+ *  - a secondary limit pauses every authenticated credential. It does not pause
+ *    unauthenticated requests, and a limit on those pauses only them.
+ *
+ * This is the PRIMARY defense against hammering a rate-limited GitHub, not a
+ * supplement to the reconciler's per-task backoff ledgers: it is enforced here,
+ * at the transport, so no call site can send with a paused credential. A sweep
+ * over several repositories may also check ahead of time, to skip the paused
+ * ones without spending its own backoff on them (github-project-pause.ts).
  */
-let rateLimitedUntil = 0;
+const primaryPauses = new Map<string, number>(); // "<credential> <resource>" -> until
+let authenticatedPausedUntil = 0; // secondary limit
+let anonymousPausedUntil = 0;
 
-export function recordGitHubRateLimit(resumeAt: number): void {
-  rateLimitedUntil = Math.max(rateLimitedUntil, resumeAt);
+/**
+ * Starts (or extends, never shortens) a pause. With a `resource` it is a primary
+ * limit of that credential; without one, a secondary limit.
+ */
+export function recordGitHubRateLimit(
+  authorization: string | null,
+  resumeAt: number,
+  resource?: GitHubResource,
+): void {
+  const credential = githubCredentialKey(authorization);
+  if (credential === ANONYMOUS_CREDENTIAL) {
+    anonymousPausedUntil = Math.max(anonymousPausedUntil, resumeAt);
+  } else if (resource === undefined) {
+    authenticatedPausedUntil = Math.max(authenticatedPausedUntil, resumeAt);
+  } else {
+    const key = `${credential} ${resource}`;
+    primaryPauses.set(key, Math.max(primaryPauses.get(key) ?? 0, resumeAt));
+  }
   noteGitHubPause(resumeAt);
 }
 
-/** When the pause ends, or null while there is none. */
-export function githubRateLimitedUntil(): number | null {
-  return isGitHubRateLimited() ? rateLimitedUntil : null;
+/** When this credential's pause ends; a time in the past means there is none. */
+function pauseEndFor(authorization: string | null, resource: GitHubResource): number {
+  const credential = githubCredentialKey(authorization);
+  if (credential === ANONYMOUS_CREDENTIAL) return anonymousPausedUntil;
+  const key = `${credential} ${resource}`;
+  const primary = primaryPauses.get(key) ?? 0;
+  if (primary !== 0 && primary <= Date.now()) primaryPauses.delete(key);
+  return Math.max(authenticatedPausedUntil, primary);
+}
+
+/** Whether a request with this token would be refused for a pause. */
+export function isGitHubRateLimited(token: string, resource: GitHubResource = "core"): boolean {
+  return Date.now() < pauseEndFor(`Bearer ${token}`, resource);
 }
 
 /**
- * Throws instead of sending: during the shared pause, and for a background
- * request whose budget is down to the reserve (#4238). The second is this
- * request's problem alone and must not start the pause.
+ * When the last pause of any authenticated credential ends, or null while there
+ * is none. A limit on unauthenticated requests does not count.
+ */
+export function githubRateLimitedUntil(): number | null {
+  const until = Math.max(authenticatedPausedUntil, ...primaryPauses.values());
+  return until > Date.now() ? until : null;
+}
+
+/**
+ * Throws instead of sending: while this request's credential is paused, and for
+ * a background request whose budget is down to the reserve (#4238). The second
+ * is this request's problem alone and must not start a pause.
  */
 export function assertGitHubRequestAllowed(authorization: string | null, path: string): void {
-  if (isGitHubRateLimited()) {
+  const pauseMs = pauseEndFor(authorization, githubResourceOf(path)) - Date.now();
+  if (pauseMs > 0) {
     throw new GitHubRateLimitError(
       "GitHub rate limit is in effect — not making this request",
       429,
-      githubRateLimitRemainingMs(),
+      pauseMs,
     );
   }
   if (!authorization || !isBackgroundGitHubRequest()) return;
@@ -192,19 +228,13 @@ export function githubRefusalDetails(method: string, path: string, res: Response
   };
 }
 
-export function isGitHubRateLimited(): boolean {
-  return Date.now() < rateLimitedUntil;
-}
-
-export function githubRateLimitRemainingMs(): number {
-  return Math.max(0, rateLimitedUntil - Date.now());
-}
-
 // clearAgentsCacheForTests pattern (agent-detect.ts) for a module-level
 // singleton — this budget is process-wide and would otherwise leak between
 // test files/cases that share a Vitest worker.
 export function resetGitHubRateLimitForTests(): void {
-  rateLimitedUntil = 0;
+  primaryPauses.clear();
+  authenticatedPausedUntil = 0;
+  anonymousPausedUntil = 0;
   resetGitHubBudgetForTests();
 }
 
@@ -245,6 +275,11 @@ function rateLimitResetMsFrom(res: Response): number | null {
   return remaining > 0 ? remaining : null;
 }
 
+/** How long a spent hourly budget lasts, or `null` if this is not that. */
+function primaryResetMsFrom(res: Response): number | null {
+  return res.headers.get("x-ratelimit-remaining") === "0" ? rateLimitResetMsFrom(res) : null;
+}
+
 /**
  * Classifies a non-ok Response as a GitHub rate limit, or returns `null` if
  * it isn't one — callers decide what to do with `null` (their own existing
@@ -264,12 +299,16 @@ function rateLimitResetMsFrom(res: Response): number | null {
  */
 export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
   if (res.status === 429) {
-    return new GitHubRateLimitError("GitHub rate limit hit (HTTP 429)", 429, retryAfterMsFrom(res));
+    const spentMs = res.headers.get("retry-after") === null ? primaryResetMsFrom(res) : null;
+    return new GitHubRateLimitError(
+      "GitHub rate limit hit (HTTP 429)",
+      429,
+      spentMs ?? retryAfterMsFrom(res),
+    );
   }
   if (res.status === 403) {
     const retryAfterHeader = res.headers.get("retry-after");
-    const remainingIsZero = res.headers.get("x-ratelimit-remaining") === "0";
-    const resetMs = rateLimitResetMsFrom(res);
+    const resetMs = primaryResetMsFrom(res);
     if (retryAfterHeader !== null) {
       return new GitHubRateLimitError(
         "GitHub rate limit hit (HTTP 403 with Retry-After)",
@@ -277,7 +316,7 @@ export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
         retryAfterMsFrom(res),
       );
     }
-    if (remainingIsZero && resetMs !== null) {
+    if (resetMs !== null) {
       return new GitHubRateLimitError(
         "GitHub rate limit hit (HTTP 403, X-RateLimit-Remaining: 0)",
         403,
@@ -286,6 +325,37 @@ export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
     }
   }
   return null;
+}
+
+/**
+ * classifyRateLimit, plus starting the pauses the response calls for and logging
+ * the refusal. A spent budget with no Retry-After is a primary limit; everything
+ * else (Retry-After, or a 429 without budget headers) is a secondary one, and a
+ * response that says both starts both.
+ */
+export function recordGitHubRateLimitResponse(
+  authorization: string | null,
+  method: string,
+  path: string,
+  res: Response,
+): GitHubRateLimitError | null {
+  const rateLimit = classifyRateLimit(res);
+  if (!rateLimit) return null;
+  const now = Date.now();
+  const spentMs = primaryResetMsFrom(res);
+  const secondary = spentMs === null || res.headers.get("retry-after") !== null;
+  if (spentMs !== null) {
+    recordGitHubRateLimit(authorization, now + spentMs, githubResourceOf(path));
+  }
+  if (secondary) recordGitHubRateLimit(authorization, now + rateLimit.retryAfterMs);
+  const credential = githubCredentialKey(authorization);
+  noteGitHubRefusal(
+    now + rateLimit.retryAfterMs,
+    "rest",
+    githubRefusalDetails(method, path, res),
+    secondary && credential !== ANONYMOUS_CREDENTIAL ? "" : credential,
+  );
+  return rateLimit;
 }
 
 // Only for the request counter, so a header set it cannot read counts as none
@@ -364,11 +434,6 @@ export async function githubApiFetch(path: string, init: RequestInit = {}): Prom
   // doc comment above, but the install-wide budget still learns about the
   // rate limit either way.
   noteGitHubBudget(authorization, path, res.headers);
-  const rateLimit = classifyRateLimit(res);
-  if (rateLimit) {
-    const resumeAt = Date.now() + rateLimit.retryAfterMs;
-    recordGitHubRateLimit(resumeAt);
-    noteGitHubRefusal(resumeAt, "rest", githubRefusalDetails(sent.method, path, res));
-  }
+  recordGitHubRateLimitResponse(authorization, sent.method, path, res);
   return res;
 }

@@ -32,17 +32,15 @@
 import { GitHubApiError, validateGitHubRepoRef } from "./github.js";
 import {
   githubApiBase,
-  classifyRateLimit,
-  recordGitHubRateLimit,
+  recordGitHubRateLimitResponse,
   assertGitHubRequestAllowed,
-  githubRefusalDetails,
   GITHUB_FETCH_MAX_RETRIES,
   IDEMPOTENT_GITHUB_METHODS,
   githubRetryDelayMs,
   sleepMs,
 } from "./github-fetch.js";
 import { githubFetch } from "./github-connection.js";
-import { noteGitHubRefusal, recordGitHubRequest } from "./github-request-stats.js";
+import { recordGitHubRequest } from "./github-request-stats.js";
 import { noteGitHubBudget } from "./github-budget.js";
 import { notifyGitHubPrWrite } from "./github-pr-write-events.js";
 
@@ -130,13 +128,8 @@ export async function githubRequest<T>(
     // #759 — classify BEFORE the write-scope branch below: a rate-limited
     // 403 must never be reported as "the token lacks write access" (the
     // exact misdiagnosis this feature exists to fix).
-    const rateLimit = classifyRateLimit(res);
-    if (rateLimit) {
-      const resumeAt = Date.now() + rateLimit.retryAfterMs;
-      recordGitHubRateLimit(resumeAt);
-      noteGitHubRefusal(resumeAt, "rest", githubRefusalDetails(method, path, res));
-      throw rateLimit;
-    }
+    const rateLimit = recordGitHubRateLimitResponse(headers.Authorization, method, path, res);
+    if (rateLimit) throw rateLimit;
     // A 404 on a write (label/comment/assignee/close/PR-create endpoints
     // all live under an issue/repo path a write implies exists) almost
     // always means "no write access" rather than "not found" — GitHub

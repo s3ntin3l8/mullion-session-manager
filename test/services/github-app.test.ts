@@ -2,6 +2,10 @@ import "../helpers/no-github-retry-delay.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "node:crypto";
 import {
+  GitHubRateLimitError,
+  resetGitHubRateLimitForTests,
+} from "../../src/services/github-fetch.js";
+import {
   signAppJwt,
   listInstallations,
   mintInstallationToken,
@@ -192,6 +196,22 @@ describe("github-app (#489)", () => {
   });
 
   describe("mintInstallationToken", () => {
+    it("reports a rate limit as one, so no caller treats it as a failed mint", async () => {
+      resetGitHubRateLimitForTests();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("{}", { status: 403, headers: { "retry-after": "60" } })),
+      );
+      try {
+        await expect(
+          mintInstallationToken("fake.jwt.token", 7, "acme", "widgets"),
+        ).rejects.toBeInstanceOf(GitHubRateLimitError);
+      } finally {
+        resetGitHubRateLimitForTests();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("narrows the request to exactly one repo and the minimum permission set", async () => {
       const fetchMock = vi
         .fn()

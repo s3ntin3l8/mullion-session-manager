@@ -29,7 +29,7 @@ import { resolveGitHubToken, type GitHubCredentialSource } from "./github-integr
 import { getPullRequestByNumber, mergePullRequest, deleteRemoteBranch } from "./github-write.js";
 import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 import { isRedCheckConclusion, GitHubApiError } from "./github.js";
-import { isGitHubRateLimited } from "./github-fetch.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { flagClosedUnmergedDoneTask } from "./task-pr-closed.js";
 import { classifyMergeReadiness } from "./merge-readiness.js";
 import { unstableHeldReason } from "./task-merge-override.js";
@@ -37,7 +37,6 @@ import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
-import { skipSweepIfGitHubRateLimited } from "./task-reconciler-shared.js";
 
 // Merge-on-approve sweep — approving a task on a project with
 // projects.mergeOnApprove sets tasks.mergeRequestedAt (routes/tasks.ts's
@@ -555,7 +554,6 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
   // Same gate as the transition itself — a merge is real GitHub state, not
   // a passive read.
   if (!resolvedTaskMaster.enabled) return;
-  if (skipSweepIfGitHubRateLimited(app, "processMergeRequests")) return;
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -578,11 +576,11 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
   // loop from.
   for (const { task, project } of rows) {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
-    if (isGitHubRateLimited()) return; // #759 — see the draft-PR sweep's own comment
-
     // Same hold as processAutoApprovals: not while the approving review is unposted.
     if (holdsForReviewPost(task)) continue;
     if (!mergeRetryBackoff.shouldAttempt(task.id, now)) continue;
+    // #759 — see the draft-PR sweep's own comment.
+    if (await isProjectGitHubPaused(app, project)) continue;
 
     attempted++;
     // Hermes review, PR #827 (round 3): the ledger MUST preserve

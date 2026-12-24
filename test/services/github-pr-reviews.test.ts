@@ -448,7 +448,7 @@ describe("enrichPrsWithReviewState", () => {
     );
     await enrichPrsWithReviewState("tok", "o", "limit-repo", [pr(1)]);
     expect(graphqlBackoffRemainingMs()).toBeGreaterThan(60_000);
-    expect(isGitHubRateLimited()).toBe(false);
+    expect(isGitHubRateLimited("tok")).toBe(false);
 
     // Backed off: no further request is made.
     fetchMock.mockClear();

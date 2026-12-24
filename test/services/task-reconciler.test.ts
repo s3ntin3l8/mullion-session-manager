@@ -36,6 +36,9 @@ const { eq } = await import("drizzle-orm");
 const { taskCommitTitlePath } = await import("../../src/services/task-prompt.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
   await import("../../src/services/github-fetch.js");
+const { githubRequest } = await import("../../src/services/github-request.js");
+const { registerGitHubBudgetIdentity } =
+  await import("../../src/services/github-token-identity.js");
 
 const {
   mockNotifyTaskNeedsAttention,
@@ -509,13 +512,77 @@ describe("reconcileTasks", () => {
     it("#759 — does not attempt a draft PR while the install-wide GitHub rate-limit budget is in effect", async () => {
       const app = await openApp();
       try {
+        // The sweep skips a repository by its own credential, so it needs one.
+        reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+        reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
         await createReviewingTaskWithNoPR(app);
-        recordGitHubRateLimit(Date.now() + 60_000);
+        recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
 
         await reconcileTasks(app);
 
         expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
       } finally {
+        resetGitHubRateLimitForTests();
+      }
+    });
+
+    it("still opens a draft PR for a repository whose installation has budget while another's is paused", async () => {
+      const app = await openApp();
+      registerGitHubBudgetIdentity("ghs_org_a", "installation:101");
+      registerGitHubBudgetIdentity("ghs_org_b", "installation:102");
+      const sent: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL, init?: RequestInit) => {
+          const auth = new Headers(init?.headers).get("authorization");
+          sent.push(`${init?.method ?? "GET"} ${new URL(input).pathname} ${auth}`);
+          if (auth !== "Bearer ghs_org_a") return new Response("{}", { status: 201 });
+          const reset = String(Math.floor(Date.now() / 1000) + 600);
+          return new Response("{}", {
+            status: 403,
+            headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset },
+          });
+        }),
+      );
+      try {
+        const taskIdFor = async (org: string) => {
+          const project = await app.inject({
+            method: "POST",
+            url: "/api/projects",
+            payload: { createDir: true, name: org, cwd: path.join(os.tmpdir(), `pause-${org}`) },
+          });
+          const [row] = app.db
+            .insert(tasks)
+            .values({ projectId: project.json().id, title: org, status: "reviewing" })
+            .returning()
+            .all();
+          return row.id;
+        };
+        await taskIdFor("org-a");
+        const healthy = await taskIdFor("org-b");
+        reconcilerMocks.mockResolveRepoRef.mockImplementation(async (...args: unknown[]) => {
+          const { cwd } = args[1] as { cwd: string };
+          return { owner: cwd.endsWith("org-a") ? "org-a" : "org-b", repo: "r" };
+        });
+        mockResolveGitHubToken.mockImplementation(async (...args: unknown[]) =>
+          (args[1] as { owner: string }).owner === "org-a" ? "ghs_org_a" : "ghs_org_b",
+        );
+        mockOpenDraftPRForTask.mockImplementation(async () => {
+          await githubRequest("ghs_org_b", "org-b", "r", "POST", "/pulls", { draft: true });
+          return { ok: true, prUrl: "https://github.com/org-b/r/pull/7", prNumber: 7 };
+        });
+        await expect(githubRequest("ghs_org_a", "org-a", "r", "GET", "/pulls")).rejects.toThrow(
+          /rate limit/,
+        );
+
+        await reconcileTasks(app);
+
+        expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
+        expect((await getTask(app, healthy)).prNumber).toBe(7);
+        expect(sent).toContain("POST /repos/org-b/r/pulls Bearer ghs_org_b");
+        expect(sent.filter((line) => line.endsWith("ghs_org_a"))).toHaveLength(1);
+      } finally {
+        vi.unstubAllGlobals();
         resetGitHubRateLimitForTests();
       }
     });
@@ -527,12 +594,15 @@ describe("reconcileTasks", () => {
     it("#759 — stops attempting further draft PRs mid-pass once the rate limit lands, rather than continuing to the next task", async () => {
       const app = await openApp();
       try {
+        // The sweep skips a repository by its own credential, so it needs one.
+        reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+        reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
         await createReviewingTaskWithNoPR(app);
         await createReviewingTaskWithNoPR(app);
         mockOpenDraftPRForTask.mockImplementation(async () => {
           // Simulates the limit being discovered via this exact attempt's
           // own response — recorded here, not before the sweep started.
-          recordGitHubRateLimit(Date.now() + 60_000);
+          recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
           return { ok: false, reason: "dirty-tree" };
         });
 

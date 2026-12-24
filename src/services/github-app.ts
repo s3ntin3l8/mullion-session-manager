@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { validateGitHubRepoRef } from "./github.js";
-import { githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
+import { classifyRateLimit, githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
 import { runAtNormalPriority } from "./github-budget.js";
 import {
   registerGitHubBudgetIdentity,
@@ -94,6 +94,14 @@ export function signAppJwt(appId: string, privateKeyPem: string): string {
   return `${signingInput}.${base64url(signature)}`;
 }
 
+// A refusal by GitHub for a limit is the same as one refused locally during the
+// pause: not a failed mint, so it is not negative-cached and no caller falls
+// back to the shared token.
+function throwIfRateLimited(res: Response): void {
+  const rateLimit = classifyRateLimit(res);
+  if (rateLimit) throw rateLimit;
+}
+
 interface InstallationSummary {
   id: number;
   login: string;
@@ -138,6 +146,7 @@ export async function listInstallations(appJwt: string): Promise<InstallationSum
     );
   }
   if (!res.ok) {
+    throwIfRateLimited(res);
     throw new GitHubAppError(
       `GitHub App installations list failed (HTTP ${res.status})`,
       res.status,
@@ -433,6 +442,7 @@ export async function mintInstallationToken(
     );
   }
   if (!res.ok) {
+    throwIfRateLimited(res);
     // A mint may only request a SUBSET of what the installation was
     // granted at install time (#489 remaining scope) — an App configured
     // before `actions`/`metadata` permissions existed on it will 422 here

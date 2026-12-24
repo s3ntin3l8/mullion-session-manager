@@ -232,9 +232,10 @@ export function githubRequestStats(): GitHubRequestStats {
 // ------------------------------------------------------------------- the log
 
 let logger: GitHubRequestStatsLogger | undefined;
-// Until when each pause has already been logged. A REST pause stops every
-// sender; a GraphQL pause stops only the review poller's GraphQL reads.
-const loggedUntil = { rest: 0, graphql: 0 };
+// Until when each pause has already been logged, keyed `<pause> <credential>`.
+// An empty credential is a pause of every authenticated one (a secondary REST
+// limit) or the review poller's own GraphQL backoff.
+const loggedUntil = new Map<string, number>();
 
 export function setGitHubRequestStatsLogger(next: GitHubRequestStatsLogger | undefined): void {
   logger = next;
@@ -248,11 +249,13 @@ export function noteGitHubRefusal(
   resumeAt: number,
   pause: "rest" | "graphql" = "rest",
   details: object = {},
+  credential = "",
 ): void {
   try {
     const now = Date.now();
-    const logged = now < loggedUntil.rest || now < loggedUntil[pause];
-    loggedUntil[pause] = Math.max(loggedUntil[pause], resumeAt);
+    const key = `${pause} ${credential}`;
+    const logged = now < (loggedUntil.get("rest ") ?? 0) || now < (loggedUntil.get(key) ?? 0);
+    loggedUntil.set(key, Math.max(loggedUntil.get(key) ?? 0, resumeAt));
     if (logged) return;
     const { total, byCredential, requests } = githubRequestStats();
     logger?.warn(
@@ -272,6 +275,5 @@ export function noteGitHubRefusal(
 
 export function resetGitHubRequestStatsForTests(): void {
   buckets.clear();
-  loggedUntil.rest = 0;
-  loggedUntil.graphql = 0;
+  loggedUntil.clear();
 }

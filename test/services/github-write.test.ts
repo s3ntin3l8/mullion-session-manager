@@ -701,7 +701,7 @@ describe("github-write service", () => {
       await expect(addLabels("tok", "owner", "repo", 5, ["x"])).rejects.toBeInstanceOf(
         GitHubRateLimitError,
       );
-      expect(isGitHubRateLimited()).toBe(true);
+      expect(isGitHubRateLimited("tok")).toBe(true);
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       await expect(removeLabel("tok", "owner", "repo", 5, "x")).rejects.toBeInstanceOf(
