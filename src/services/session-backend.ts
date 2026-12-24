@@ -681,7 +681,7 @@ class LocalBackend implements SessionBackend {
   }
 
   async terminate(id: string): Promise<void> {
-    await this.app.pty.terminate(id);
+    await yieldWhileKilling(this.app.pty.terminate(id));
   }
 
   async getScrollback(id: string): Promise<Buffer> {
