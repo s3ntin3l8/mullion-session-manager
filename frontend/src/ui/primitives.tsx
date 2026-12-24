@@ -8,7 +8,7 @@
 // `settings-*` class-name prefix below is kept as historical: renaming 130
 // `.settings-*` rules in styles.css for a file move is pure
 // visual-regression risk for zero functional gain.
-import { createContext, useContext, useId, useRef } from "react";
+import { createContext, useContext, useId, useRef, useState } from "react";
 import type { ComponentPropsWithRef, MouseEvent, ReactNode } from "react";
 import { useCoarsePointer } from "../lib/layoutTier.js";
 import { DropdownListbox } from "./DropdownListbox.js";
@@ -329,6 +329,7 @@ export function NumberField({
   min,
   max,
   ariaLabel,
+  decimal = false,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -345,22 +346,32 @@ export function NumberField({
   max?: number;
   // Overrides the name the enclosing Row would otherwise supply.
   ariaLabel?: string;
+  // For a field that takes fractions. A browser reports a half-typed "1." as
+  // "", which a controlled number would turn into 0 and write back over the
+  // text, so the field keeps its own text until blur, and an empty one commits
+  // nothing.
+  decimal?: boolean;
 }) {
   const label = useControlLabel(ariaLabel);
+  const [text, setText] = useState<string | null>(null);
   return (
     <div className="settings-numberfield">
       <input
         type="number"
         style={{ width }}
-        value={value}
+        value={text ?? value}
+        step={decimal ? "any" : undefined}
         min={min}
         max={max}
         onChange={(e) => {
+          if (decimal) setText(e.target.value);
+          if (decimal && e.target.value === "") return;
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onChange(n);
         }}
         onBlur={(e) => {
-          if (!onCommit) return;
+          if (decimal) setText(null);
+          if (!onCommit || (decimal && e.target.value === "")) return;
           const n = Number(e.target.value);
           if (!Number.isNaN(n)) onCommit(n);
         }}

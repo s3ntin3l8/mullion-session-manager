@@ -1507,6 +1507,8 @@ export interface ClearDoneResult {
 // /api/tasks/:id) 1:1 — issue #214/#219, extended through Phase 6 (#233,
 // #215, #217, #220, #283).
 export interface Task extends TaskWorkerSlot {
+  /** #4159 — why auto-claim is passing this ready task over right now. */
+  claimPacingReason?: string | null;
   id: number;
   projectId: number;
   projectName: string;

@@ -20,7 +20,9 @@ on every interface with no credential at all.
 
 The simplest option: one shared secret gates every `/api/*` route and every
 `/ws/*` upgrade (`isProtectedPath`'s prefix match, `src/plugins/auth.ts`, so
-any future `/ws/*` route inherits it too), not just `/ws/terminal` — the
+any future `/ws/*` route inherits it too), not just `/ws/terminal`. The gate
+follows the matched route; a request that matches no `/api/` or `/ws/` route is
+judged by its path, so an unknown `/api/...` path answers 401. The
 two narrow exceptions are `/ws/agent-bridge` and the SSH-agent bridge's own
 `POST /api/bridges/renew` (see `deploy/README.md`'s "Optional: SSH-agent
 bridge" section), which authenticate with the helper's own credential
@@ -176,10 +178,11 @@ configured" and "reachable by anyone who can route to this host":
   already authenticates every request before it reaches this process. Before
   this flag existed, that combination just logged a boot-time warning and
   ran wide open — every `/api/*` route and every `/ws/*` upgrade reachable
-  with no credential at all, since `authPlugin`'s own `!isAuthEnabled(...)`
-  early return (`src/plugins/auth.ts`) installs no `onRequest` hook
-  whatsoever in that case (see "Preview-host auth token" below for the one
-  other place this same early-return matters).
+  with no credential at all. In that case `authPlugin`
+  (`src/plugins/auth.ts`) authenticates nothing: its one `onRequest` hook is an
+  origin check, which refuses a write or a `/ws/*` upgrade carrying an `Origin`
+  other than the dashboard's own (see "Preview-host auth token" below for the
+  one other place this mode matters).
 - **`MULLION_GATEWAY_LOGOUT_URL`** (default empty) — enables gateway logout
   from Settings → Account and requires `MULLION_TRUST_GATEWAY=true`. Use
   `/outpost.goauthentik.io/sign_out` for single-app Authentik forward auth,

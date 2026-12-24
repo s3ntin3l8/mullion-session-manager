@@ -280,7 +280,7 @@ export async function previewsRoute(app: FastifyInstance) {
   // top-level navigation to this, the dashboard's own origin, can.
   //
   // Exempted from the ordinary /api/* auth gate (src/plugins/auth.ts's
-  // isProtectedPath — see PREVIEW_OPEN_PATH_PATTERN there for why), so this
+  // UNPROTECTED_ROUTES, which says why), so this
   // handler is the one place that decides what an unauthenticated visitor
   // sees. That gate's usual plain-JSON 401 is a dead end for a visitor who
   // just clicked a plain `<a href>` on the preview-auth 401 page — there's

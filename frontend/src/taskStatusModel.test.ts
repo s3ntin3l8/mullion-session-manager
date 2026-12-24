@@ -118,6 +118,10 @@ describe("taskNextStep", () => {
     expect(taskNextStep(task({ status: "backlog" })).lead).toMatch(/Parked/);
     expect(taskNextStep(task()).lead).toMatch(/Queued/);
     expect(taskNextStep(task({ blockedState: "unresolved" })).lead).toMatch(/Checking/);
+    const paced = task({ claimPacingReason: "host load 1.3 per core" });
+    expect(taskNextStep(paced).lead).toBe("Claiming slowed: host load 1.3 per core.");
+    expect(taskNextStep(paced, { autoClaimPaused: true }).lead).toMatch(/paused/);
+    expect(taskNextStep(paced, { projectAutoClaimOff: true }).lead).toMatch(/off for this project/);
     expect(taskNextStep(task({ status: "claimed", failureReason: "host offline" })).lead).toBe(
       "Waiting: host offline",
     );
