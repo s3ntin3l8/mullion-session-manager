@@ -87,7 +87,7 @@ ingest — doesn't survive this feature's own motivating scenario: a
 32-issue roadmap labeled `ready` up front has ~31 candidates with
 dependencies, so "only check tasks with dependencies" filters nothing, and
 a per-sweep cap alone would still mean dozens of calls/project/poll against
-GitHub's rate limit. (`#759` added install-wide 429/`Retry-After` handling —
+GitHub's rate limit. (`#759` added 429/`Retry-After` handling —
 see "GitHub rate limiting" below — as the actual backstop against that
 overrun; the per-sweep caps here still matter on their own terms, to keep
 one project/pass from starving the others out of a poll tick, not just to

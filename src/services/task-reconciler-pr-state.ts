@@ -118,7 +118,7 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
     const last = reviewingPrStateCheckedAt.get(task.id);
     if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
-    if (await isProjectGitHubPaused(app, project)) continue;
+    if (await isProjectGitHubPaused(app, project, "read")) continue;
     checked++;
     reviewingPrStateCheckedAt.set(task.id, now);
     try {

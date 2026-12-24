@@ -120,7 +120,7 @@ export class GitHubRateLimitError extends GitHubApiError {
 const DEFAULT_RATE_LIMIT_BACKOFF_MS = 60_000;
 
 /**
- * Install-wide rate-limit budget (#759) — "don't call GitHub with this
+ * Per-credential rate-limit pause (#759) — "don't call GitHub with this
  * credential again until T", observed by every request this process makes
  * (githubApiFetch below, github-request.ts's `githubRequest` and the PR review
  * poller's GraphQL reads). Process-local, not persisted: a restart just means

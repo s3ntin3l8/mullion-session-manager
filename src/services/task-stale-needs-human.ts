@@ -204,7 +204,7 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
     if (checked >= MAX_STALE_CHECKS_PER_SWEEP) return;
     const last = staleCheckedAt.get(task.id);
     if (last !== undefined && now - last < STALE_CHECK_INTERVAL_MS) continue;
-    if (await isProjectGitHubPaused(app, project)) continue;
+    if (await isProjectGitHubPaused(app, project, "read")) continue;
     checked++;
     staleCheckedAt.set(task.id, now);
     const reason = task.needsHumanReason as StaleCheckableReason;

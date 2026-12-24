@@ -15,12 +15,15 @@ import { resolveRepoRef } from "./host-git.js";
 export async function isProjectGitHubPaused(
   app: FastifyInstance,
   project: { cwd: string; hostId: string },
+  // The scope the sweep is about to use. A "write" mint can fall back to the
+  // shared token where a "read" one does not, which has a different pause.
+  scope: "read" | "write" = "write",
 ): Promise<boolean> {
   // The usual case, at no cost: nothing is paused, so nothing needs resolving.
   if (githubRateLimitedUntil() === null) return false;
   try {
     const repo = await resolveRepoRef(app, project);
-    const token = repo ? await resolveGitHubToken(app, repo) : null;
+    const token = repo ? await resolveGitHubToken(app, repo, scope) : null;
     return token !== null && isGitHubRateLimited(token);
   } catch (err) {
     // No token could be minted because the App itself is paused. Any other

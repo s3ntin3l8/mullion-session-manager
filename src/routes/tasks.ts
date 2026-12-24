@@ -1177,7 +1177,7 @@ export async function tasksRoute(app: FastifyInstance) {
           failed.push({ id: task.id, error: "Project not found" });
           continue;
         }
-        if (await isProjectGitHubPaused(app, project)) {
+        if (await isProjectGitHubPaused(app, project, "read")) {
           failed.push({ id: task.id, error: "GitHub rate limit is in effect — try again shortly" });
           continue;
         }

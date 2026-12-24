@@ -95,7 +95,7 @@ export async function retryUnpushedExistingPrs(
         if (task.prNumber === null) continue;
         if (!deps.backoff.shouldAttempt(task.id, now)) continue;
         if (!headReadBackoff.shouldAttempt(task.id, now)) continue;
-        if (await isProjectGitHubPaused(app, project)) continue;
+        if (await isProjectGitHubPaused(app, project, "read")) continue;
         if (attempted >= MAX_PER_SWEEP) return;
         // Synchronous with the cap check: two host loops only interleave at await.
         attempted++;
