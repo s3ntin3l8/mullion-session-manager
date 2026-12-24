@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import { useDashboardStore } from "../../store/index.js";
@@ -228,6 +228,20 @@ describe("Settings -> Task Master", () => {
       quotaSlowdownPercent: 100,
       rateLimitParkThreshold: 3,
     });
+  });
+
+  it("leaves a half-typed load limit alone and commits nothing for an empty one", async () => {
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    const row = (await screen.findByText("Slow claiming: host load")).closest(".settings-row");
+    const input = row!.querySelector("input[type=number]") as HTMLInputElement;
+
+    // What a browser reports while the text is "1.".
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.blur(input);
+
+    expect(input.value).toBe("1");
+    expect(useDashboardStore.getState().settings.taskMaster.pacing.maxLoadPerCore).toBe(1);
   });
 
   it("edits the rate-limit grace period and shows its server default", async () => {

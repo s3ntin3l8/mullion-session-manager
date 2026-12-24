@@ -38,7 +38,6 @@ export function TaskMasterSection() {
   // this draft (so typing/clearing stays responsive); the settings PATCH
   // fires from `onCommit` (blur/Enter) instead, so a momentarily-cleared
   // field never reaches the debounced patch as a persisted "0".
-  const [loadDraft, setLoadDraft] = useState<number | null>(null);
   const [quotaDraft, setQuotaDraft] = useState<number | null>(null);
   const [parksDraft, setParksDraft] = useState<number | null>(null);
   const [maxConcurrentDraft, setMaxConcurrentDraft] = useState<number | null>(null);
@@ -99,14 +98,14 @@ export function TaskMasterSection() {
         desc="Auto-claim takes nothing for a host whose 1-minute load average per core is at or above this. A host with no recent load report is not limited. Manual claims are never slowed."
       >
         <NumberField
-          value={loadDraft ?? tm.pacing.maxLoadPerCore}
+          decimal
+          value={tm.pacing.maxLoadPerCore}
           min={0.1}
           max={100}
           width={54}
           suffix="per core"
-          onChange={setLoadDraft}
+          onChange={() => {}}
           onCommit={(v) => {
-            setLoadDraft(null);
             updateSettings({
               taskMaster: { pacing: { maxLoadPerCore: clampNumberFieldOnCommit(v, 0.1, 100) } },
             });
