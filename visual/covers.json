@@ -1,0 +1,250 @@
+{
+  "git-panel": [
+    "frontend/src/right-sidebar/GitSidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/git/BranchesSection.tsx",
+    "frontend/src/git/ChangesSection.tsx",
+    "frontend/src/git/WorktreesSection.tsx",
+    "frontend/src/git/HostPullControls.tsx",
+    "frontend/src/git/useSourceControl.ts"
+  ],
+  "git-diff": [
+    "frontend/src/right-sidebar/GitSidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/git/BranchesSection.tsx",
+    "frontend/src/git/ChangesSection.tsx",
+    "frontend/src/git/WorktreesSection.tsx",
+    "frontend/src/git/HostPullControls.tsx",
+    "frontend/src/git/useSourceControl.ts",
+    "frontend/src/DiffView.tsx",
+    "frontend/src/CommentableDiff.tsx",
+    "frontend/src/diffUtils.ts",
+    "frontend/src/SourceControlSection.tsx"
+  ],
+  "git-diff-comment": [
+    "frontend/src/right-sidebar/GitSidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/git/BranchesSection.tsx",
+    "frontend/src/git/ChangesSection.tsx",
+    "frontend/src/git/WorktreesSection.tsx",
+    "frontend/src/git/HostPullControls.tsx",
+    "frontend/src/git/useSourceControl.ts",
+    "frontend/src/DiffView.tsx",
+    "frontend/src/CommentableDiff.tsx",
+    "frontend/src/diffUtils.ts",
+    "frontend/src/SourceControlSection.tsx",
+    "frontend/src/DiffCommentsBar.tsx",
+    "frontend/src/lib/diffComments.ts"
+  ],
+  "session-kill-cascade": ["frontend/src/PaneActionsMenu.tsx"],
+  "subagent-transcript": ["frontend/src/session-row/SubagentTranscript.tsx"],
+  "tasks-filter-menu": [
+    "frontend/src/unified-board/FilterPopover.tsx",
+    "frontend/src/unified-board/TaskFilterPanels.tsx"
+  ],
+  "tasks-slots": [
+    "frontend/src/unified-board/TaskSlotsControl.tsx",
+    "frontend/src/unified-board/taskSlots.ts",
+    "frontend/src/unified-board/FilterPopover.tsx"
+  ],
+  "tasks-claim-prerequisites": [
+    "frontend/src/ClaimPrerequisitesDialog.tsx",
+    "frontend/src/claimPrerequisites.ts"
+  ],
+  "github-pr": [
+    "frontend/src/right-sidebar/GitHubSidebarView.tsx",
+    "frontend/src/GitHubPanel.tsx",
+    "frontend/src/github/CommentCard.tsx",
+    "frontend/src/github/Composer.tsx",
+    "frontend/src/github/PrDetailView.tsx",
+    "frontend/src/github/PrActionBar.tsx",
+    "frontend/src/github/PrStatusViews.tsx",
+    "frontend/src/github/ReviewGateActions.tsx",
+    "frontend/src/github/prNextStep.ts"
+  ],
+  "github-issues": [
+    "frontend/src/right-sidebar/GitHubSidebarView.tsx",
+    "frontend/src/GitHubPanel.tsx",
+    "frontend/src/github/IssuesView.tsx",
+    "frontend/src/github/issueWork.ts",
+    "frontend/src/github/PrRow.tsx",
+    "frontend/src/github/PrStatusViews.tsx"
+  ],
+  "github-issue-epic": [
+    "frontend/src/right-sidebar/GitHubSidebarView.tsx",
+    "frontend/src/GitHubPanel.tsx",
+    "frontend/src/github/IssuesView.tsx",
+    "frontend/src/github/issueWork.ts",
+    "frontend/src/github/CommentCard.tsx",
+    "frontend/src/github/Composer.tsx"
+  ],
+  "github-issue-child": [
+    "frontend/src/right-sidebar/GitHubSidebarView.tsx",
+    "frontend/src/GitHubPanel.tsx",
+    "frontend/src/github/IssuesView.tsx",
+    "frontend/src/github/issueWork.ts",
+    "frontend/src/github/CommentCard.tsx",
+    "frontend/src/github/Composer.tsx"
+  ],
+  "tasks-host-choice": [
+    "frontend/src/TaskModelControls.tsx",
+    "frontend/src/right-sidebar/TaskAgents.tsx",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts"
+  ],
+  "tasks-workflow-approval": [
+    "frontend/src/WorkflowChangeApproval.tsx",
+    "frontend/src/workflowChange.ts"
+  ],
+  "attention": [
+    "frontend/src/NotificationBell.tsx",
+    "frontend/src/notification-bell/rows.tsx",
+    "frontend/src/notification-bell/feed.ts"
+  ],
+  "tasks-slots-phone": [
+    "frontend/src/unified-board/TaskSlotsControl.tsx",
+    "frontend/src/unified-board/taskSlots.ts"
+  ],
+  "phone-more": ["frontend/src/PhoneModeBar.tsx"],
+  "phone-sidebar-view": [
+    "frontend/src/right-sidebar/GitSidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/git/BranchesSection.tsx",
+    "frontend/src/git/ChangesSection.tsx",
+    "frontend/src/git/WorktreesSection.tsx",
+    "frontend/src/git/HostPullControls.tsx",
+    "frontend/src/git/useSourceControl.ts"
+  ],
+  "phone-inbox": [
+    "frontend/src/NotificationBell.tsx",
+    "frontend/src/notification-bell/rows.tsx",
+    "frontend/src/notification-bell/feed.ts"
+  ],
+  "session-list": [
+    "frontend/src/MobileSessionSwitcher.tsx",
+    "frontend/src/MobileSessionBar.tsx",
+    "frontend/src/lib/mobileSessionPicker.ts"
+  ],
+  "terminal": ["frontend/src/MobileSessionBar.tsx", "frontend/src/MobileKeyBar.tsx"],
+  "terminal-motion": ["frontend/src/MobileSessionBar.tsx", "frontend/src/MobileKeyBar.tsx"],
+  "history": [
+    "frontend/src/right-sidebar/HistorySidebarView.tsx",
+    "frontend/src/git/GitHistorySection.tsx",
+    "frontend/src/git/HistoryGraph.tsx",
+    "frontend/src/git/graphLayout.ts",
+    "frontend/src/git/historyRefs.ts"
+  ],
+  "files": [
+    "frontend/src/right-sidebar/FilesSidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutChip.tsx"
+  ],
+  "workspace-picker": ["frontend/src/WorkspaceSwitcher.tsx"],
+  "devices-view": [
+    "frontend/src/right-sidebar/DevicesSidebarView.tsx",
+    "frontend/src/right-sidebar/devicesViewActions.ts",
+    "frontend/src/SidebarDevices.tsx"
+  ],
+  "html-pane": [
+    "frontend/src/HtmlItemPane.tsx",
+    "frontend/src/HtmlItemsHost.tsx",
+    "frontend/src/htmlItemPanels.ts"
+  ],
+  "devices-empty": [
+    "frontend/src/right-sidebar/DevicesSidebarView.tsx",
+    "frontend/src/right-sidebar/devicesViewActions.ts"
+  ],
+  "devices-pair": ["frontend/src/right-sidebar/PairDeviceFlow.tsx"],
+  "devices-pair-hosts": ["frontend/src/right-sidebar/PairDeviceFlow.tsx"],
+  "devices-screen-view": [
+    "frontend/src/DevicePane.tsx",
+    "frontend/src/DeviceToolbar.tsx",
+    "frontend/src/lib/deviceScreen.ts"
+  ],
+  "devices-pair-qr": [
+    "frontend/src/right-sidebar/PairDeviceFlow.tsx",
+    "frontend/src/right-sidebar/QrPairingTab.tsx"
+  ],
+  "devices-emulator": ["frontend/src/settings/sections/DeviceCreateForm.tsx"],
+  "fold-two-halves": [
+    "frontend/src/fold/RightHalfPane.tsx",
+    "frontend/src/fold/HalfHeader.tsx",
+    "frontend/src/lib/foldHalves.ts"
+  ],
+  "settings-devices": [
+    "frontend/src/settings/sections/DevicesSection.tsx",
+    "frontend/src/settings/sections/SdkSystemImages.tsx",
+    "frontend/src/settings/sections/deviceReconnect.ts"
+  ],
+  "project-allowed-hosts": [
+    "frontend/src/CreateProjectModal.tsx",
+    "frontend/src/CreateProjectModal.form.tsx",
+    "frontend/src/CreateProjectModal.sections.tsx",
+    "frontend/src/createProjectModalUtils.ts",
+    "frontend/src/ProjectTaskSettingsFields.tsx",
+    "frontend/src/sidebar/ProjectEditModal.tsx"
+  ],
+  "settings-hosts": [
+    "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/sections/HostPairings.tsx",
+    "frontend/src/settings/sections/BridgesSection.tsx",
+    "frontend/src/settings/sections/AutomationTokensSection.tsx",
+    "frontend/src/settings/sections/HostBackgroundShare.tsx",
+    "frontend/src/settings/sections/HostMaxTaskWorkers.tsx",
+    "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/HostAddressSettings.tsx",
+    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+  ],
+  "settings-hosts-update-unavailable": [
+    "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/sections/HostPairings.tsx",
+    "frontend/src/settings/sections/BridgesSection.tsx",
+    "frontend/src/settings/sections/AutomationTokensSection.tsx",
+    "frontend/src/settings/sections/HostBackgroundShare.tsx",
+    "frontend/src/settings/sections/HostMaxTaskWorkers.tsx",
+    "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/HostAddressSettings.tsx",
+    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+  ],
+  "settings-task-master": [
+    "frontend/src/settings/sections/TaskMasterSection.tsx",
+    "frontend/src/settings/sections/TaskMasterProjects.tsx",
+    "frontend/src/settings/sections/RoundModelRows.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/taskConfig.ts"
+  ],
+  "settings-mcp-servers": ["frontend/src/settings/sections/McpServersSection.tsx"],
+  "settings-devices-ios-form": [
+    "frontend/src/settings/sections/DevicesSection.tsx",
+    "frontend/src/settings/sections/SdkSystemImages.tsx",
+    "frontend/src/settings/sections/deviceReconnect.ts",
+    "frontend/src/settings/sections/DeviceCreateForm.tsx",
+    "frontend/src/settings/sections/NewSimulatorForm.tsx",
+    "frontend/src/settings/sections/SimulatorPicker.tsx",
+    "frontend/src/settings/sections/simulatorList.ts"
+  ],
+  "session-handoff": [
+    "frontend/src/SessionHandoffDialog.tsx",
+    "frontend/src/handoffHosts.ts",
+    "frontend/src/PaneActionsMenu.tsx"
+  ],
+  "session-handoff-host": [
+    "frontend/src/SessionHandoffDialog.tsx",
+    "frontend/src/handoffHosts.ts",
+    "frontend/src/PaneActionsMenu.tsx"
+  ],
+  "prompt-queue": ["frontend/src/QueuedPromptsModal.tsx", "frontend/src/PaneActionsMenu.tsx"],
+  "prompt-queue-phone": [
+    "frontend/src/QueuedPromptsModal.tsx",
+    "frontend/src/PaneActionsMenu.tsx",
+    "frontend/src/MobileSessionBar.tsx",
+    "frontend/src/MobileKeyBar.tsx"
+  ],
+  "memory-alert": ["frontend/src/ResourceAlertBanner.tsx", "frontend/src/ActionBanner.tsx"],
+  "github-unreachable": ["frontend/src/ResourceAlertBanner.tsx", "frontend/src/ActionBanner.tsx"]
+}

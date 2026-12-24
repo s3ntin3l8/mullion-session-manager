@@ -154,6 +154,14 @@ These scheduled and on-demand workflows keep the images current without a local 
   nodes by `visual / health` on `main`. A narrowed run adds the earlier serial check scenes by itself, so authors
   no longer need to name them or drop the marker for this reason. A scene that reads what a serial scene writes
   must itself be `"serial": true` and stay after its writer (already stated under "Parallel scenes").
+- **Files behind a scene:** `visual/covers.json` maps a check scene to path patterns
+  (`{"<scene>": ["<pattern>", ...]}`). A narrowed pull request that changes a matching file renders that scene too,
+  whatever its marker says. The patterns are git `:(glob)` pathspecs: `*` stays within a directory, `**/` does not.
+  Whoever adds a scene for one page or dialog adds its files here too. List only files that one or a few scenes show:
+  leave out shared ones (`frontend/src/api/`, `store/`, `ui/`, tokens and styles) and those only the smoke scenes
+  show, which stay the drift check's job. `scripts/check-visual-covers.mjs` (in `make lint` and pre-commit) fails on a
+  key that is not a check scene, a pattern that matches no tracked file or only test files, and a file that adds more
+  than 5 scenes, so renaming a listed file means updating the list.
 - **Base cache:** every push to `main` renders that commit once and caches it as the base, and a pull request whose
   merge base is cached renders only its own side. That run also checks the commit against its parent: a changed scene that the merged PR neither showed in its visual check nor declared in `visual-expect` is drift, flagged by a red `drift` check on the commit and a comment on the PR (shots that a renderer bump, a commit changing `visual/Dockerfile`, moves are reported, not judged). Every report from a branch in this repository is published on its GitHub Pages site (`pr-<n>/`, `main/`), and the PR comment shows the changed shots with a link to it.
 - **Parallel scenes:** `"workers": 3` in `visual/scenes.json` renders three shots at once against the one demo, for

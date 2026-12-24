@@ -96,6 +96,17 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Issue #4292 — visual/covers.json (which source files each visual scene
+      # shows) must match the tree. `always_run`, because a rename or a removal
+      # anywhere can leave a pattern matching nothing. `npm run lint` runs it too.
+      - id: visual-covers
+        name: visual/covers.json matches the tree
+        entry: node scripts/check-visual-covers.mjs
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Issue #647 / roadmap 7.8 — added while hardening scripts/self-update.sh
       # (the agent auto-update mechanism). Uses the already-installed system
       # `shellcheck` binary, same "language: system" convention as every

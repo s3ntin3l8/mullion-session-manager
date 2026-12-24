@@ -127,7 +127,8 @@ How this repo applies the conventions above — facts and commands, not rules.
   an HTML comment, `<!-- visual-expect: scene-a, scene-b -->`, naming the
   scenes (from `visual/scenes.json`, names checked against it) that should
   move, or `none` if no screen should. A PR renders only those scenes plus the
-  smoke set in `.github/workflows/visual.yml`. It renders every scene when
+  smoke set in `.github/workflows/visual.yml`, plus the scenes whose source
+  files it changes, as listed in `visual/covers.json`. It renders every scene when
   there is no marker, a name is not a check scene, the PR changes the render
   harness, or it comes from a fork. The first marker wins, the PR body before
   the closing issue, so don't quote an example marker ahead of the real one.
