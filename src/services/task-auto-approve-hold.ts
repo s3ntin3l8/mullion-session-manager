@@ -35,12 +35,12 @@ async function liveHeadSha(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
 ): Promise<string | null> {
-  if (task.prNumber === null || isGitHubRateLimited()) return null;
+  if (task.prNumber === null) return null;
   try {
     const repoRef = await resolveRepoRef(app, project);
     if (!repoRef) return null;
     const token = await resolveGitHubToken(app, repoRef, "read");
-    if (!token) return null;
+    if (!token || isGitHubRateLimited(token)) return null;
     const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
     return pr.headSha || null;
   } catch (err) {
