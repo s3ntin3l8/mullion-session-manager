@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi, onTestFinished } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -372,6 +372,7 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
       const uncaught: Error[] = [];
       const record = (err: Error) => uncaught.push(err);
       process.on("uncaughtExceptionMonitor", record);
+      onTestFinished(() => void process.off("uncaughtExceptionMonitor", record));
 
       let serverSocket: Duplex | undefined;
       app.server.prependOnceListener("upgrade", (_req, socket) => {
@@ -398,7 +399,6 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
 
       await serverClosed;
       await expectStillServing(port, slug);
-      process.off("uncaughtExceptionMonitor", record);
       expect(uncaught).toEqual([]);
       await app.close();
     });

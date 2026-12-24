@@ -453,7 +453,7 @@ async function handlePreviewRequest(
 
 // Largest message accepted from the browser side of a preview WebSocket. HMR
 // clients send small JSON messages; this leaves generous room for an app's own
-// traffic while staying far below `ws`'s 100 MiB default.
+// traffic.
 const PREVIEW_WS_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 
 function rejectUpgrade(socket: Duplex, statusLine: string) {
