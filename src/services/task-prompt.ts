@@ -592,7 +592,7 @@ export function taskCommitTitlePath(sessionsDir: string, taskId: number): string
 // marks a breaking change; `(scope)` is optional. Intentionally permissive
 // on `description` (`.+`) — this validates the STRUCTURE Mullion needs to
 // trust the title enough to use it verbatim, not the prose an agent chose.
-const CONVENTIONAL_COMMIT_TITLE_PATTERN =
+export const CONVENTIONAL_COMMIT_TITLE_PATTERN =
   /^(feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(\([^)]+\))?!?: .+/;
 // GitHub itself allows PR titles far longer than this; bounded here to keep
 // a malformed/runaway agent write from becoming a wall of text in the PR

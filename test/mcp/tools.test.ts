@@ -124,6 +124,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "list_previews",
       "get_project_tooling",
       "set_project_tooling",
+      "lint_issue",
     ]);
   });
 

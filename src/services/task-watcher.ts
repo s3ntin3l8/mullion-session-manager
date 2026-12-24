@@ -31,7 +31,7 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
 import { reconcileIssueStatus } from "./task-issue-status.js";
 import { proposalContentSha, type ProposalState } from "./task-proposal.js";
-import { stripFencedCode } from "./issue-body-directives.js";
+import { hasManualDirective as isManualOnly } from "./issue-body-directives.js";
 import {
   dependencyGate,
   refreshTaskBlockers,
@@ -147,16 +147,7 @@ const MAX_PARENT_TITLE_ATTEMPTS = 3;
 // disproportionately likely to be one already at its give-up limit.
 const MAX_PARENT_TITLE_ATTEMPT_ENTRIES = 500;
 
-// Phase 6 (6.9/#233) — an ingested issue's body opts a task OUT of
-// auto-claim eligibility with a `Manual: true` line, mirroring the
-// roadmap's own documented convention. Matched case-insensitively, on its
-// own line (not just "contains the substring" — a task whose spec merely
-// *mentions* "Manual: true" in prose shouldn't be silently exempted).
-const MANUAL_LINE_RE = /^\s*Manual:\s*true\s*$/im;
-
-export function isManualOnly(body: string | null): boolean {
-  return body !== null && MANUAL_LINE_RE.test(stripFencedCode(body));
-}
+export { isManualOnly };
 
 // #1016 — an issue with GitHub sub-issues that still has OPEN children is a
 // tracking epic, not leaf work: dispatching it to a worker produces a

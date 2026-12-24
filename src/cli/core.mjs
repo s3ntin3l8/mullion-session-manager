@@ -17,6 +17,7 @@ import { deviceCommands } from "./core-device.mjs";
 import { dockCommands } from "./core-dock.mjs";
 import { eventsCommands, runHistory } from "./core-events.mjs";
 import { fileCommands } from "./core-file.mjs";
+import { issueCommands } from "./core-issue.mjs";
 import { parseGlobalFlags } from "./core-flags.mjs";
 import { formatError } from "./core-format.mjs";
 import { runNotify } from "./core-notify.mjs";
@@ -87,6 +88,7 @@ const NOUNS = new Set([
   "device",
   "task",
   "file",
+  "issue",
 ]);
 
 /** Resolves the leading tokens of a (post-global-flag-extraction) argv into
@@ -133,6 +135,7 @@ export const COMMANDS = {
   events: eventsCommands,
   task: taskCommands,
   file: fileCommands,
+  issue: issueCommands,
   notify: runNotify,
   status: runStatus,
   review: runReview,
@@ -174,6 +177,9 @@ Commands:
   task archive <id>
   task unarchive <id>
   task push        push your Task Master branch through Mullion (gated; never git push)
+  issue lint --title <t> --body-file <path> [--label <l>]...
+                               check an issue against the Task Master authoring rules (exit 1
+                               on an error) before "gh issue create"
   bundle status|resync|remove
   events tail [--children]
   history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]

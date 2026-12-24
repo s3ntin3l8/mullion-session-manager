@@ -20,6 +20,11 @@ outbound mailer silently drops it.
 - [ ] Test coverage: one rejected malformed address, one accepted valid address, both via `app.inject()` against the route.
 - [ ] Update `docs/api.md`'s `/api/users/:id/email` entry to document the new 400 case.
 
+## Acceptance criteria
+
+- `updateEmail()` writes nothing for a malformed address.
+- The route answers 400 for a malformed address and stores a valid one.
+
 ## Out of scope
 
 - Validating email format anywhere else it's set (signup, admin import) — file a follow-up if those need the same check.

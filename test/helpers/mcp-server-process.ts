@@ -91,8 +91,12 @@ export function serverEnv(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
  * attempt instead of the clean "not configured" no-op path these tests
  * need. `env` supplies genuine overrides on top of that clean base.
  */
-export function spawnServer(env: NodeJS.ProcessEnv = {}): ChildProcessWithoutNullStreams {
+export function spawnServer(
+  env: NodeJS.ProcessEnv = {},
+  { cwd }: { cwd?: string } = {},
+): ChildProcessWithoutNullStreams {
   return spawn(process.execPath, [SERVER_PATH], {
+    cwd,
     env: serverEnv(env),
     stdio: ["pipe", "pipe", "pipe"],
   });

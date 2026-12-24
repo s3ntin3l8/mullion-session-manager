@@ -24,6 +24,17 @@ function parseDirectiveLine(body: string | null, re: RegExp): string | null {
   return match ? match[1] : null;
 }
 
+/** The agents the body's `Agent:` / `ReviewAgent:` lines name, unvalidated. */
+export function issueDirectiveNames(body: string | null): {
+  agent: string | null;
+  reviewAgent: string | null;
+} {
+  return {
+    agent: parseDirectiveLine(body, AGENT_LINE_RE),
+    reviewAgent: parseDirectiveLine(body, REVIEW_AGENT_LINE_RE),
+  };
+}
+
 /** True when the task's own `agent` column names a known agent — i.e. the
  * worker is pinned and neither the issue body, the project nor the install
  * default can move it (issue #2491's family-drift guard keys off it).

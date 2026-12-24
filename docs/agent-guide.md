@@ -121,6 +121,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `session spawn-child` / `spawn_child_session`                                                            | full or session                                                           |
 | `show-html` / `show_html`                                                                                | full or session; your own session; static HTML, max 512 KiB               |
 | `models.list` / `mullion models` / `list_spawn_models`                                                   | full or session; the primary host's CLIs                                  |
+| `issue lint` / `lint_issue`                                                                              | full or session; checks an issue before filing it                         |
 | `project actions`                                                                                        | full or session                                                           |
 | `project targets` / `list_spawn_targets`                                                                 | full or session; coordinators only                                        |
 | `project list`, `project dock`                                                                           | **full only**                                                             |

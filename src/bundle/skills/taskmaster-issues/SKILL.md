@@ -112,6 +112,14 @@ clicks Approve (the body is pinned at that point; editing it later sends it back
 for approval). So write them for a reader who decides whether to run them, and do
 not expect one to start by itself.
 
+## Lint it before you file it
+
+Before `gh issue create`, run
+`mullion issue lint --title "…" --body-file body.md --label mullion-task` (or the
+`lint_issue` MCP tool with the same title, body and labels) and fix every
+`error` it reports. It reads `visual/scenes.json` from your checkout, so a scene
+the issue itself adds is reported as unknown: that one you can ignore.
+
 ## Writing a body a worker can implement
 
 This is the part that decides whether autonomous pickup produces a usable
