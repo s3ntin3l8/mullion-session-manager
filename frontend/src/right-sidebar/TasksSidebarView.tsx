@@ -58,12 +58,31 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
   const canPopOut = useCanPopOutTask();
   const selectedTaskId = useDashboardStore((s) => s.selectedTaskId);
   const selectTask = useDashboardStore((s) => s.selectTask);
-  const [filter, setFilter] = useState<StatusFilter>("all");
+  // A PR or issue replaces this whole view, so the chip and the search are
+  // saved to the store on the way out and picked up again on the way back (#4381).
+  const [saved] = useState(() => {
+    const ui = useDashboardStore.getState().tasksListUi;
+    return ui?.projectId === projectId ? ui : null;
+  });
+  const [filter, setFilter] = useState<StatusFilter>(saved?.filter ?? "all");
   // The sidebar's own search, separate from the board's; a project change clears it.
-  const [search, setSearch] = useState({ projectId, text: "" });
+  const [search, setSearch] = useState({ projectId, text: saved?.search ?? "" });
   if (search.projectId !== projectId) setSearch({ projectId, text: "" });
   const query = search.projectId === projectId ? search.text : "";
   const setQuery = (text: string) => setSearch({ projectId, text });
+  const latest = useRef({ projectId, filter, search: query });
+  useLayoutEffect(() => {
+    latest.current = { projectId, filter, search: query };
+  });
+  // Kept only when the GitHub view is what replaces the list.
+  useLayoutEffect(
+    () => () => {
+      const s = useDashboardStore.getState();
+      const toGithub = s.rightSidebarOpen && s.rightSidebarView === "github";
+      s.setTasksListUi(toGithub ? latest.current : null);
+    },
+    [],
+  );
   // Opening a task swaps the list for its detail inside this same component,
   // so the filter above survives the round trip; the scroll position does not
   // (the content changes height), so it is saved on the way in and restored on

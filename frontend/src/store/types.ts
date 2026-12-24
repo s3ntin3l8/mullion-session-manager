@@ -1,4 +1,5 @@
 import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
+import type { TaskBucket } from "../github/taskMasterSummary.js";
 import type { ProjectPreviewConfig } from "../api/types.js";
 import type { ClaimPrompt } from "../claimPrerequisites.js";
 import type { BrowserPanelParams } from "../lib/browserPanelParams.js";
@@ -76,7 +77,17 @@ export type ViewMode = "list" | "kanban";
 export type SidebarBack =
   | { kind: "task"; taskId: number }
   | { kind: "pr"; projectId: number; number: number }
-  | { kind: "issue"; projectId: number; number: number };
+  | { kind: "issue"; projectId: number; number: number }
+  // #4381 — the Tasks view's list, of the project it was showing.
+  | { kind: "tasks"; projectId: number };
+
+/** The Tasks list's status chip and search text, kept while a PR or an issue
+ * has replaced the list (#4381). */
+export interface TasksListUi {
+  projectId: number;
+  filter: TaskBucket | "all";
+  search: string;
+}
 
 /** One step of the right sidebar's navigation history: Back from `to` returns
  * to `back`. Entries are tagged with their destination so a stale one never
@@ -1109,6 +1120,14 @@ export interface UiSlice {
   sidebarHistory: SidebarHistoryEntry[];
   // Consumes the Back target recorded for `to`, or null when none applies.
   takeSidebarBack: (to: SidebarBack) => SidebarBack | null;
+  // Back to the Tasks list of `projectId` (#4381).
+  openRightSidebarTasksList: (projectId: number) => void;
+  tasksListUi: TasksListUi | null;
+  setTasksListUi: (ui: TasksListUi | null) => void;
+  // The project the right sidebar is showing, fallback and pin included
+  // (unlike followedProjectId below, which names only an "active" project).
+  sidebarProjectId: number | null;
+  setSidebarProjectId: (projectId: number | null) => void;
   // The project the right sidebar currently follows (useFollowedProject's
   // effectiveProjectId), published by RightSidebar so the Task Master board can follow
   // it too (#2858). Null while no project exists, or on phone while no panel has focus

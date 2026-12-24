@@ -16,6 +16,7 @@ export function goSidebarBack(to: SidebarBack, fallback: () => void): void {
     return;
   }
   if (back.kind === "task") store.openRightSidebarTask(back.taskId, null);
+  else if (back.kind === "tasks") store.openRightSidebarTasksList(back.projectId);
   else if (back.kind === "pr") store.openRightSidebarPr(back.projectId, back.number, null);
   else store.openRightSidebarIssue(back.projectId, back.number, null);
 }
