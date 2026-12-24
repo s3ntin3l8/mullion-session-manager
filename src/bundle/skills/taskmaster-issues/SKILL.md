@@ -127,9 +127,9 @@ When splitting work into an ordered roadmap, sequence it with GitHub's own
 **`blocked_by` dependency** — that's what actually gates auto-claim (a
 dependent issue stays `ready` but isn't claimed until its blocker closes).
 Parent/sub-issue nesting does **not** gate anything; it's board display
-only. One caveat: a **human clicking Claim bypasses the dependency gate
-entirely**, so `blocked_by` protects automation, not a person who ignores
-it on purpose.
+only. A **human clicking Claim does not bypass the gate** either: the claimed
+task is held in the queue until its blockers close (the dialog can queue the
+prerequisites along with it).
 
 Set it with the REST API — both ids are REST `id`s, not issue numbers:
 

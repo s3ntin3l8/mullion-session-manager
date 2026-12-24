@@ -1,4 +1,5 @@
 import type { ProjectPreviewConfig } from "../api/types.js";
+import type { ClaimPrompt } from "../claimPrerequisites.js";
 import type { BrowserPanelParams } from "../lib/browserPanelParams.js";
 import type { BrowserMode } from "../lib/browserTitles.js";
 import type { TaskStatus } from "../api/index.js";
@@ -485,7 +486,9 @@ export interface TasksSlice {
   claimTask: (
     id: number,
     opts?: { agent?: string | null; reviewAgent?: string | null; beforeTaskId?: number | null },
-  ) => Promise<Task>;
+  ) => Promise<Task | null>;
+  // #4218 — the question claimTask is waiting on (claimPrerequisites.ts).
+  claimPrompt: ClaimPrompt | null;
   // claimed -> ready: takes a queued task out of the queue.
   unclaimTask: (id: number) => Promise<Task>;
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.

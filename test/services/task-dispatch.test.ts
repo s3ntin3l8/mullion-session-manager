@@ -600,7 +600,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       delete process.env.MULLION_TASK_MAX_CONCURRENT;
     });
 
-    it("dispatches anyway when the blockers were never observed and cannot be refreshed", async () => {
+    it("dispatches anyway when the blockers can never be checked (no repository)", async () => {
       process.env.MULLION_TASK_MAX_CONCURRENT = "5";
       const app = await buildApp();
       const cwd = createGitRepo();

@@ -341,6 +341,33 @@
       }
     },
     {
+      "name": "tasks-claim-prerequisites",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": ".task-card:has-text(\"Paginate the orders export\")"
+        },
+        {
+          "click": "[data-testid=\"task-detail-view\"] button:text-is(\"Claim\")"
+        },
+        {
+          "waitFor": ".claim-prereq-list"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "github-pr",
       "path": "/",
       "tags": ["presentation", "check", "audit"],

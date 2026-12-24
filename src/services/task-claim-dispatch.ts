@@ -42,8 +42,13 @@ import {
 import { clearOrphanedCheckout } from "./checkout-removal.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
 import { getHostRow } from "./host-registry.js";
-import { resolveHostBaseRef, resolveRepoRef } from "./host-git.js";
-import { resolveGitHubToken } from "./github-integration.js";
+import { resolveHostBaseRef, resolveRepoRefResult } from "./host-git.js";
+import {
+  getConfiguredAppId,
+  getToken,
+  hasTransientMintFailure,
+  resolveGitHubToken,
+} from "./github-integration.js";
 import { dependencyGate, parseBlockedBy, refreshTaskBlockers } from "./task-dependencies.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -80,6 +85,12 @@ const BLOCKED_HOLD_PREFIX = "Waiting for ";
 // the watcher's display pass keep the stored blockers current in between.
 const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
 
+// #4218 — a task whose blockers could not be read waits too, and is re-checked
+// at most this often. Keyed per app, so a test's app never sees another's.
+const UNKNOWN_BLOCKERS_RETRY_MS = 60 * 1000;
+export const UNKNOWN_BLOCKERS_DETAIL = "Waiting to check this task's blockers on GitHub";
+const unknownCheckedAt = new WeakMap<FastifyInstance, Map<number, number>>();
+
 function blockedHoldDetail(blockedBy: string | null): string {
   const blockers = parseBlockedBy(blockedBy) ?? [];
   const names = blockers.map((b) => (b.number > 0 ? `#${b.number}` : b.title));
@@ -90,18 +101,74 @@ function blockedHoldDetail(blockedBy: string | null): string {
  * "Waiting for " prefix and are not it. */
 export function isBlockedHoldDetail(reason: string): boolean {
   return (
-    reason.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !isSlotWaitDetail(reason) &&
-    !isQuotaHoldDetail(reason)
+    reason === UNKNOWN_BLOCKERS_DETAIL ||
+    (reason.startsWith(BLOCKED_HOLD_PREFIX) &&
+      !isSlotWaitDetail(reason) &&
+      !isQuotaHoldDetail(reason))
   );
+}
+
+/** Writes a blocker hold's text on a claimed task; no give-up clock, no slot. */
+function holdForBlockers(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  projectId: number,
+  detail: string,
+): DispatchTaskOutcome {
+  if (task.failureReason !== detail) {
+    const written = app.db
+      .update(tasks)
+      .set({ failureReason: detail })
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .run();
+    if (written.changes > 0) {
+      app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
+      broadcastTaskEvent({ taskId: task.id, projectId, kind: "dispatch", ts: Date.now() });
+    }
+  }
+  return { ok: false, reason: "blocked-held", detail };
+}
+
+/**
+ * Reads a task's blockers from GitHub. "impossible" means the project has no
+ * repository or no token, so no later attempt can succeed either; "failed"
+ * covers everything that may work next time.
+ */
+async function readBlockers(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect & { issueNumber: number },
+  project: typeof projects.$inferSelect,
+): Promise<"done" | "failed" | "impossible"> {
+  try {
+    // With no GitHub connection at all, nothing needs to be asked of the host.
+    if (getConfiguredAppId(app) === null && getToken(app) === null) return "impossible";
+    const repo = await resolveRepoRefResult(app, project);
+    if (!repo.ok) return "failed";
+    if (!repo.value) return "impossible";
+    const token = await resolveGitHubToken(app, repo.value);
+    if (!token) return hasTransientMintFailure(repo.value) ? "failed" : "impossible";
+    await refreshTaskBlockers(app, {
+      taskId: task.id,
+      projectId: project.id,
+      owner: repo.value.owner,
+      repo: repo.value.repo,
+      issueNumber: task.issueNumber,
+      dependencyCount: task.dependencyCount,
+      token,
+    });
+    return "done";
+  } catch (err) {
+    app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
+    return "failed";
+  }
 }
 
 /**
  * Issue #2364 — the dependency gate for a task that is already `claimed`.
  * Returns a "blocked-held" outcome while the issue has an open blocker, else
- * null (dispatch proceeds). Never-observed blockers are refreshed once; if
- * that cannot be done the task is dispatched anyway (fail-open, logged) so a
- * GitHub outage cannot strand a claimed task.
+ * null (dispatch proceeds). Blockers that were never observed are read first;
+ * while that fails the task is held too (#4218), retried once a minute, unless
+ * it can never succeed (no repository or token), which dispatches with a warning.
  */
 async function blockedHold(
   app: FastifyInstance,
@@ -114,57 +181,39 @@ async function blockedHold(
     current.blockedByCheckedAt === null ||
     Date.now() - current.blockedByCheckedAt.getTime() >= BLOCKED_HOLD_RECHECK_MS;
   if (gate !== "clear" && (gate === "unresolved" || stale) && current.issueNumber !== null) {
-    try {
-      const repoRef = await resolveRepoRef(app, project);
-      const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;
-      if (repoRef && token) {
-        await refreshTaskBlockers(app, {
-          taskId: current.id,
-          projectId: project.id,
-          owner: repoRef.owner,
-          repo: repoRef.repo,
-          issueNumber: current.issueNumber,
-          dependencyCount: current.dependencyCount,
-          token,
-        });
-        const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-        if (row) current = row;
-        gate = dependencyGate(current);
-      }
-    } catch (err) {
-      app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
+    let attempts = unknownCheckedAt.get(app);
+    if (!attempts) unknownCheckedAt.set(app, (attempts = new Map()));
+    const lastFailed = attempts.get(task.id);
+    if (
+      gate === "unresolved" &&
+      lastFailed !== undefined &&
+      Date.now() - lastFailed < UNKNOWN_BLOCKERS_RETRY_MS
+    ) {
+      return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
     }
+    const read = await readBlockers(app, { ...current, issueNumber: current.issueNumber }, project);
+    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    if (row) current = row;
+    gate = dependencyGate(current);
     if (gate === "unresolved") {
+      if (read !== "impossible") {
+        attempts.set(task.id, Date.now());
+        return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
+      }
       app.log.warn(
         { taskId: task.id },
-        "task dispatch: blockers could not be resolved — dispatching anyway",
+        "task dispatch: blockers cannot be checked (no repository or token) — dispatching anyway",
       );
-      return null;
+    } else {
+      attempts.delete(task.id);
     }
   }
   if (gate === "blocked") {
-    const detail = blockedHoldDetail(current.blockedBy);
-    if (task.failureReason !== detail) {
-      const written = app.db
-        .update(tasks)
-        .set({ failureReason: detail })
-        .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
-        .run();
-      if (written.changes > 0) {
-        app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
-        broadcastTaskEvent({
-          taskId: task.id,
-          projectId: project.id,
-          kind: "dispatch",
-          ts: Date.now(),
-        });
-      }
-    }
-    return { ok: false, reason: "blocked-held", detail };
+    return holdForBlockers(app, task, project.id, blockedHoldDetail(current.blockedBy));
   }
-  // Gate is clear: drop a hold text left by an earlier sweep.
-  // (Capacity and quota waits also start "Waiting for ", but they are not this
-  // gate's to drop — task-worker-slots.ts, task-project-slots.ts,
+  // Gate is clear (or can never be checked): drop a hold text left by an earlier
+  // sweep. (Capacity and quota waits also start "Waiting for ", but they are not
+  // this gate's to drop — task-worker-slots.ts, task-project-slots.ts,
   // task-review-cap.ts and task-runway-hold.ts own them.)
   if (task.failureReason && isBlockedHoldDetail(task.failureReason)) {
     app.db

@@ -278,6 +278,7 @@ export type {
 } from "./types.js";
 export type { ClearDoneBranchResult } from "./clearDoneTypes.js";
 export type { BrowserDestination, BrowserDestinations } from "../../../src/shared/types.js";
+export type { TaskPrerequisite, TaskPrerequisiteList } from "./types.js";
 
 export { ApiError, AuthExpiredError, RateLimitedError } from "./client.js";
 
