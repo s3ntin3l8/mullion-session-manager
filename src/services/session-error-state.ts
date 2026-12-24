@@ -1,12 +1,13 @@
 // One session's error latch (issue #3274). `errorState`, `errorAt` and
 // `errorDetail` used to be three private fields on Session, repeated at every
 // reset, restore and `toInfo()` site. They are one value now so a new error
-// field is a change here, not a 15-line edit of pty-manager.ts.
+// field (`errorTransient` is the fourth) is a change here, not a 15-line edit
+// of pty-manager.ts.
 //
 // The public names are the persisted ones. `.state.json` and `SessionInfo`
-// still store `errorState` / `errorAt` / `errorDetail` as three sibling keys;
-// restore and the hook-handler context write those keys one at a time, and
-// `clear()` is the only place all three go back to idle together.
+// still store the four as sibling keys; restore and the hook-handler context
+// write those keys one at a time. `clear()` is the only place all four go back
+// to idle together; writing `errorState` alone also resets `errorTransient`.
 
 import type { StoredFieldSetters } from "./session-state-persistence.js";
 
