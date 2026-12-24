@@ -67,6 +67,7 @@ type UnexplainedHold = {
   checkRunsAnswered: boolean;
   redChecks: string[];
   pendingChecks: string[];
+  cancelledChecks: string[];
   credentialSource: GitHubCredentialSource;
 };
 
@@ -403,6 +404,8 @@ export async function holdBlockedPullRequest(
       checkRunsAnswered: checkRuns.ok,
       redChecks: checkNames(runs, (run) => isRedCheckConclusion(run.conclusion)),
       pendingChecks: checkNames(runs, (run) => run.conclusion === null),
+      // Not red, but it does not satisfy a required check either (#3546).
+      cancelledChecks: checkNames(runs, (run) => run.conclusion === "cancelled"),
       credentialSource: args.credentialSource,
     });
   }

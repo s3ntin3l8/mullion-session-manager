@@ -452,7 +452,8 @@ describe("reconcileTasks — logging a hold nothing explains (#4270)", () => {
   async function blockedWithWarnSpy() {
     const { app, taskId } = await pendingMerge();
     mockResolveGitHubToken.mockImplementation(async (...args: unknown[]) => {
-      (args[3] as (source: string) => void)("app");
+      // The same sweep also resolves tokens without the callback.
+      if (typeof args[3] === "function") args[3]("app");
       return "secret-token";
     });
     mockGetPullRequestReviewDecision.mockResolvedValue(null);
@@ -487,23 +488,29 @@ describe("reconcileTasks — logging a hold nothing explains (#4270)", () => {
       checkRunsAnswered: true,
       redChecks: [],
       pendingChecks: [],
+      cancelledChecks: [],
       credentialSource: "app",
     });
     expect(JSON.stringify(holds())).not.toContain("secret-token");
   });
 
-  it("logs again when what it read changes, naming red and pending checks", async () => {
+  it("logs again when what it read changes, naming red, pending and cancelled checks", async () => {
     const { holds, tick } = await blockedWithWarnSpy();
     mockFetchCheckRunsForHead.mockResolvedValue([]);
     await tick();
     mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "lint", conclusion: "failure", status: "completed" },
       { name: "e2e", conclusion: null, status: "in_progress" },
+      { name: "build", conclusion: "cancelled", status: "completed" },
     ]);
     await tick();
 
     expect(holds()).toHaveLength(2);
-    expect(holds()[1]![0]).toMatchObject({ redChecks: ["lint"], pendingChecks: ["e2e"] });
+    expect(holds()[1]![0]).toMatchObject({
+      redChecks: ["lint"],
+      pendingChecks: ["e2e"],
+      cancelledChecks: ["build"],
+    });
   });
 
   it("tells a failed decision read and check lookup from empty answers", async () => {
