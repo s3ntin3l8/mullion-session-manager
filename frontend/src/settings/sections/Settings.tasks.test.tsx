@@ -512,4 +512,31 @@ describe("Settings -> Task Master", () => {
     const input = row.querySelector("input[type=number]") as HTMLInputElement;
     expect(input).toHaveValue(24);
   });
+
+  it("writes the three nit sweep settings", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const rowOf = async (label: string) =>
+      (await screen.findByText(label)).closest(".settings-row") as HTMLElement;
+    const type = async (label: string, value: string) => {
+      const input = (await rowOf(label)).querySelector("input[type=number]") as HTMLInputElement;
+      await user.clear(input);
+      await user.type(input, value);
+      await user.tab();
+    };
+
+    await type("Nit sweep: batch size", "25");
+    await type("Nit sweep: longest wait", "3");
+    await user.click(
+      (await rowOf("Nit sweep: approve automatically")).querySelector("button") as HTMLElement,
+    );
+
+    expect(useDashboardStore.getState().settings.taskMaster.nitSweep).toEqual({
+      minItems: 25,
+      maxAgeDays: 3,
+      autoApprove: true,
+    });
+    __flushPendingSettingsPatchForTests();
+  });
 });

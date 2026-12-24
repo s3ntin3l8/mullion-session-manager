@@ -33,6 +33,7 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
 import { reconcileIssueStatus } from "./task-issue-status.js";
 import { proposalContentSha, type ProposalState } from "./task-proposal.js";
+import { sweepCollectedNits } from "./task-nit-sweep.js";
 import { hasManualDirective as isManualOnly } from "./issue-body-directives.js";
 import {
   dependencyGate,
@@ -326,6 +327,9 @@ export function upsertIssueTask(
     .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, issue.number)))
     .get();
   const existed = existingRow !== undefined;
+  // A row Mullion filed as a proposal itself (the nit sweep) stays one even
+  // when the token that filed its issue belongs to a trusted human.
+  const proposed = isProposal || (existingRow !== undefined && existingRow.proposalState !== null);
 
   const initialStatus =
     isProposal || isManualOnly(issue.body) || isEpicIssue(issue) ? "backlog" : "ready";
@@ -443,7 +447,7 @@ export function upsertIssueTask(
   // bot lost trust, say) becomes one; an approved one stays approved only
   // while title+body are exactly what the human approved. Both demote an
   // unstarted `ready` task, like the untrusted-author branch above.
-  if (isProposal && existingRow !== undefined) {
+  if (proposed && existingRow !== undefined) {
     const stillApproved =
       existingRow.proposalState === "approved" &&
       existingRow.approvedBodySha === proposalContentSha(issue.title, issue.body);
@@ -589,7 +593,7 @@ export function upsertIssueTask(
     isManualOnly(existingRow.body) &&
     !isManualOnly(issue.body) &&
     !isEpicIssue(issue) &&
-    !isProposal
+    !proposed
   ) {
     const promoted = app.db
       .update(tasks)
@@ -651,7 +655,7 @@ export function upsertIssueTask(
     existingRow.worktreePath === null
   ) {
     const resurrectableStatus =
-      isProposal || isManualOnly(issue.body) || isEpicIssue(issue) ? "backlog" : "ready";
+      proposed || isManualOnly(issue.body) || isEpicIssue(issue) ? "backlog" : "ready";
     const resurrected = app.db
       .update(tasks)
       .set({
@@ -662,7 +666,7 @@ export function upsertIssueTask(
         // Like a retry (task-retry.ts): a task the user archived while it was
         // failed comes back visible, not hidden on the backlog.
         archivedAt: null,
-        ...(isProposal
+        ...(proposed
           ? { proposalState: "proposed" satisfies ProposalState, approvedBodySha: null }
           : {}),
       })
@@ -1765,6 +1769,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
           resolved.get(row.id)?.ref ?? null,
         );
       }
+      // Collected review nits become one issue per project once due.
+      await sweepCollectedNits(app, githubContext, repoOwners);
       // Independent of whether a GitHub token is configured (Hermes/
       // independent review posture carried into 6.2): a locally-created
       // task can reach "ready" with no GitHub connection at all, and the

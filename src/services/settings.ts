@@ -328,6 +328,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
+    nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     avoidFileOverlap: true,
     enabled: "inherit",
     maxConcurrent: -1,
@@ -446,6 +447,18 @@ function safeNumber(
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
     ? value
     : fallback;
+}
+
+type NitSweep = AppSettings["taskMaster"]["nitSweep"];
+
+function sanitizeNitSweep(value: NitSweep, defaults: NitSweep): NitSweep {
+  const whole = (v: number, max: number, fallback: number) =>
+    safeNumber(Number.isInteger(v) ? v : fallback, { min: 1, max, fallback });
+  return {
+    minItems: whole(value.minItems, 100, defaults.minItems),
+    maxAgeDays: whole(value.maxAgeDays, 365, defaults.maxAgeDays),
+    autoApprove: value.autoApprove === true,
+  };
 }
 
 // Like safeNumber, but for a field with a reserved "inherit from env"
@@ -762,6 +775,10 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
       collectNits: settings.taskMaster.collectNits !== false,
+      nitSweep: sanitizeNitSweep(
+        settings.taskMaster.nitSweep,
+        DEFAULT_SETTINGS.taskMaster.nitSweep,
+      ),
       avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:

@@ -424,6 +424,27 @@ export async function createPullRequest(
   return { number: result.number, htmlUrl: result.html_url, nodeId: result.node_id };
 }
 
+/** Files an issue. The returned title and body are what GitHub stored. */
+export async function createIssue(
+  token: string,
+  owner: string,
+  repo: string,
+  params: { title: string; body: string; labels: string[] },
+): Promise<{ number: number; title: string; body: string | null; htmlUrl: string }> {
+  const result = await githubRequest<{
+    number: number;
+    title: string;
+    body: string | null;
+    html_url: string;
+  }>(token, owner, repo, "POST", `/issues`, params);
+  return {
+    number: result.number,
+    title: result.title,
+    body: result.body,
+    htmlUrl: result.html_url,
+  };
+}
+
 /**
  * Squash-merges a PR — `PUT /pulls/:number/merge`. Used only by the
  * merge-on-approve sweep (`processMergeRequests`, task-reconciler.ts), which

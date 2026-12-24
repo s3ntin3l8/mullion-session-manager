@@ -3,12 +3,11 @@
 // upsertIssueTask). Split out of tasks.ts, which is at its size ceiling.
 import type { FastifyInstance } from "fastify";
 import { getProjectById, getTaskById, updateTask } from "../services/task-store.js";
-import { recordTaskTransition, type TaskStatus } from "../services/task-state.js";
+import { recordTaskTransition } from "../services/task-state.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 import { resolveRepoRef } from "../services/host-git.js";
 import { closeIssue } from "../services/github-write.js";
-import { proposalContentSha } from "../services/task-proposal.js";
-import { isManualOnly } from "../services/task-watcher.js";
+import { approveProposal } from "../services/task-proposal-approve.js";
 import { FAILURE_REASON_ISSUE_CLOSED } from "../services/task-github-sync.js";
 
 export async function taskProposalsRoute(app: FastifyInstance) {
@@ -35,28 +34,8 @@ export async function taskProposalsRoute(app: FastifyInstance) {
       if (seen.title !== existing.title || (seen.body ?? null) !== (existing.body ?? null)) {
         return reply.conflict("The issue changed since you opened it — review the new text first");
       }
-      const openChildren = (existing.subIssueTotal ?? 0) - (existing.subIssueCompleted ?? 0) > 0;
-      const target: TaskStatus = openChildren || isManualOnly(existing.body) ? "backlog" : "ready";
-      const updated = updateTask(
-        app,
-        taskId,
-        {
-          proposalState: "approved",
-          approvedBodySha: proposalContentSha(existing.title, existing.body),
-          status: target,
-        },
-        { whenStatus: "backlog" },
-      );
+      const updated = approveProposal(app, existing);
       if (!updated) return reply.conflict("Task changed — refresh and try again");
-      if (target !== existing.status) {
-        recordTaskTransition(app, {
-          taskId,
-          projectId: updated.projectId,
-          from: "backlog",
-          to: target,
-          via: "proposal-approved",
-        });
-      }
       return updated;
     },
   );
