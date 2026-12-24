@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.90](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.89...v0.3.90) (2026-12-24)
+
+
+### Features
+
+* **tasks:** auto-approve follow-ups filed by workers on remote hosts ([9cd6292](https://github.com/s3ntin3l8/mullion-session-manager/commit/9cd62923b80fb73d7f014d6140b826db3d3ad092))
+
+
+### Bug Fixes
+
+* **tasks:** continue an opencode worker whose failure is flagged transient ([3b3d549](https://github.com/s3ntin3l8/mullion-session-manager/commit/3b3d5495ac2382fd67863c3b2439ee7dc042f295))
+* **tasks:** push a finished auto-rebase that missed its window ([8c7e561](https://github.com/s3ntin3l8/mullion-session-manager/commit/8c7e56174994ec7b8f5c87c594d6198a54e30ab4))
+* **windows:** stop sessions reliably and report a stop that failed ([5fd2f7f](https://github.com/s3ntin3l8/mullion-session-manager/commit/5fd2f7ffa6e4f04dadcf5df57f33d3c4a8c6abe8))
+
 ## [0.3.89](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.88...v0.3.89) (2026-12-24)
 
 
