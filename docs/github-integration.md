@@ -814,8 +814,9 @@ until they reset. Without these headers nothing changes.
 Requests are `normal` or `background`. Background are the pull request poller
 (with the review state and default-branch CI it reads), relay rehydration, and
 the task watcher's display-only checks (blocker badges, parent titles and
-progress, the unlabel read-back). Everything a user asks for, and everything a
-task needs to move on, is normal.
+progress). Everything a user asks for, and everything a task needs to move on,
+is normal. So is the unlabel read-back, which takes a closed or unlabeled
+issue's task out of `ready` before auto-claim can start it.
 
 | Remaining budget | Background requests                                  | Normal requests |
 | ---------------- | ---------------------------------------------------- | --------------- |
