@@ -8,7 +8,8 @@ import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { TaskSlotsControl } from "./TaskSlotsControl.js";
-import { DisplayMenuPanel, FilterMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { DisplayMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { TaskFilterSections } from "./TaskFilterSections.js";
 import {
   NO_EPIC,
   QUICK_VIEWS,
@@ -111,31 +112,7 @@ export function TaskFilterBar({
       follow={followOption(api, projects, phone)}
     />
   );
-  const filterPanel = (
-    <FilterMenuPanel
-      epicOpts={api.epicOpts}
-      noEpic={api.noEpic}
-      selectedEpics={filters.epicKeys}
-      onToggleEpic={api.toggleEpic}
-      agentOpts={api.agentOpts}
-      selectedAgents={filters.agents}
-      onToggleAgent={api.toggleAgent}
-      hostOpts={api.hostOpts}
-      selectedHosts={filters.hosts}
-      onToggleHost={api.showHostFacet ? api.toggleHost : undefined}
-      waitOpts={api.waitOpts}
-      selectedWaitKinds={filters.waitKinds}
-      onToggleWaitKind={api.toggleWaitKind}
-      typeOpts={api.typeOpts}
-      selectedTypes={filters.types}
-      onToggleType={api.toggleType}
-      areaOpts={api.areaOpts}
-      selectedAreas={filters.areas}
-      onToggleArea={api.toggleArea}
-      unblocking={filters.unblocking}
-      onUnblocking={api.setUnblocking}
-    />
-  );
+  const filterPanel = <TaskFilterSections api={api} />;
   const displayPanel = (
     <DisplayMenuPanel
       hideDone={api.hideDone}
@@ -309,7 +286,7 @@ export function TaskFilterBar({
             className={`task-pop-btn task-facets-toggle${facetsShown ? " active" : ""}`}
             aria-label="Facets panel"
             aria-pressed={facetsShown}
-            title="Show or hide the facets panel (state, projects, epics)"
+            title="Show or hide the facets panel (state, projects and filters)"
             onClick={() => api.setFacets(facetsShown ? "off" : "on")}
           >
             <SidebarToggleIcon size={14} aria-hidden="true" />

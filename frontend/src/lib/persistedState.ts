@@ -145,6 +145,8 @@ export const STORAGE_KEYS = {
   taskAreaFilter: "crs.taskAreaFilter",
   taskUnblocking: "crs.taskUnblocking",
   taskFacets: "crs.taskFacets",
+  // Which filter sections are open in the board's facets panel (#4289).
+  taskFacetSections: "crs.taskFacetSections",
   taskRecentProjects: "crs.taskRecentProjects",
   // #2841 — how the board groups its columns (none / epic / project) and card density.
   taskGroupBy: "crs.taskGroupBy",

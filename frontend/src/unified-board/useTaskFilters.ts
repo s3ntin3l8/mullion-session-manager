@@ -318,15 +318,30 @@ export function useTaskFilters(
     },
     [activeEpicKeys, setEpicKeys],
   );
+  const setAgents = useCallback((next: string[]) => {
+    setSelectedAgents(next);
+    writeJSON(STORAGE_KEYS.taskAgentFilter, next);
+  }, []);
+  const setWaitKinds = useCallback((next: TaskWaitKind[]) => {
+    setSelectedWaitKinds(next);
+    writeJSON(STORAGE_KEYS.taskWaitFilter, next);
+  }, []);
+  const setTypes = useCallback((next: string[]) => {
+    setSelectedTypes(next);
+    writeJSON(STORAGE_KEYS.taskTypeFilter, next);
+  }, []);
+  const setAreas = useCallback((next: string[]) => {
+    setSelectedAreas(next);
+    writeJSON(STORAGE_KEYS.taskAreaFilter, next);
+  }, []);
   const toggleAgent = useCallback(
     (value: string) => {
       const next = activeAgents.includes(value)
         ? activeAgents.filter((a) => a !== value)
         : [...activeAgents, value];
-      setSelectedAgents(next);
-      writeJSON(STORAGE_KEYS.taskAgentFilter, next);
+      setAgents(next);
     },
-    [activeAgents],
+    [activeAgents, setAgents],
   );
   const setHosts = useCallback((next: string[]) => {
     setSelectedHosts(next);
@@ -346,30 +361,27 @@ export function useTaskFilters(
       const next = selectedWaitKinds.includes(value)
         ? selectedWaitKinds.filter((k) => k !== value)
         : [...selectedWaitKinds, value];
-      setSelectedWaitKinds(next);
-      writeJSON(STORAGE_KEYS.taskWaitFilter, next);
+      setWaitKinds(next);
     },
-    [selectedWaitKinds],
+    [selectedWaitKinds, setWaitKinds],
   );
   const toggleType = useCallback(
     (value: string) => {
       const next = activeTypes.includes(value)
         ? activeTypes.filter((v) => v !== value)
         : [...activeTypes, value];
-      setSelectedTypes(next);
-      writeJSON(STORAGE_KEYS.taskTypeFilter, next);
+      setTypes(next);
     },
-    [activeTypes],
+    [activeTypes, setTypes],
   );
   const toggleArea = useCallback(
     (value: string) => {
       const next = activeAreas.includes(value)
         ? activeAreas.filter((v) => v !== value)
         : [...activeAreas, value];
-      setSelectedAreas(next);
-      writeJSON(STORAGE_KEYS.taskAreaFilter, next);
+      setAreas(next);
     },
-    [activeAreas],
+    [activeAreas, setAreas],
   );
   const setUnblocking = useCallback((next: boolean) => {
     setUnblockingState(next);
@@ -394,18 +406,23 @@ export function useTaskFilters(
     setViewState("all");
     writeString(STORAGE_KEYS.taskQuickView, "all");
     setEpicKeys([]);
-    setSelectedAgents([]);
-    writeJSON(STORAGE_KEYS.taskAgentFilter, []);
+    setAgents([]);
     setHosts([]);
-    setSelectedWaitKinds([]);
-    writeJSON(STORAGE_KEYS.taskWaitFilter, []);
-    setSelectedTypes([]);
-    writeJSON(STORAGE_KEYS.taskTypeFilter, []);
-    setSelectedAreas([]);
-    writeJSON(STORAGE_KEYS.taskAreaFilter, []);
+    setWaitKinds([]);
+    setTypes([]);
+    setAreas([]);
     setUnblocking(false);
     setText("");
-  }, [setProjectIds, setEpicKeys, setHosts, setUnblocking]);
+  }, [
+    setProjectIds,
+    setEpicKeys,
+    setAgents,
+    setHosts,
+    setWaitKinds,
+    setTypes,
+    setAreas,
+    setUnblocking,
+  ]);
 
   return {
     filters,
@@ -444,6 +461,10 @@ export function useTaskFilters(
     toggleAgent,
     toggleHost,
     setHosts,
+    setAgents,
+    setWaitKinds,
+    setTypes,
+    setAreas,
     setText,
     toggleHideDone: () => setHideDone((v) => !v),
     toggleShowArchived: () => setShowArchived((v) => !v),

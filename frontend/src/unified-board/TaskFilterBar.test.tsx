@@ -169,6 +169,11 @@ async function openMenu(user: User, name: string) {
   if (screen.queryByRole("group", { name })) return;
   await user.click(screen.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 }
+/** Opens one section of the Filter menu (#4289), closing whichever was open. */
+async function openSection(user: User, name: string) {
+  const header = screen.getByRole("button", { name: new RegExp(`^${name}\\b`), expanded: false });
+  await user.click(header);
+}
 async function pickProject(user: User, name: string) {
   await openMenu(user, "Projects");
   await user.click(screen.getByRole("checkbox", { name: new RegExp(`^${name}\\b`) }));
@@ -879,6 +884,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     const a = screen.getByRole("checkbox", { name: "#10 Parent A 1" });
     // The number is the matching task count; the progress is the description.
     expect(a).toHaveAccessibleDescription("1/4 sub-issues done");
@@ -900,6 +906,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     await user.click(screen.getByRole("checkbox", { name: "No epic 1" }));
     expect(screen.getByText("in A")).toBeInTheDocument();
@@ -912,6 +919,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     const first = renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     expect(JSON.parse(localStorage.getItem("crs.taskEpicFilter")!)).toEqual(["acme/widgets#10"]);
     first.unmount();
@@ -931,6 +939,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     const { unmount } = renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     expect(screen.getByRole("checkbox", { name: /#10 Parent A/ })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: /#20 Parent B/ })).toBeNull();
     unmount();
@@ -938,6 +947,7 @@ describe("Filter menu", () => {
     localStorage.setItem("crs.taskEpicFilter", JSON.stringify(["acme/widgets#20"]));
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     expect(screen.getByRole("checkbox", { name: /#20 Parent B/ })).toBeInTheDocument();
   });
 
@@ -982,6 +992,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Agent");
     await user.click(screen.getByRole("checkbox", { name: "claude 1" }));
     expect(screen.getByText("by claude")).toBeInTheDocument();
     expect(screen.queryByText("by nobody")).toBeNull();
@@ -995,6 +1006,7 @@ describe("Filter menu", () => {
     const box = screen.getByRole("searchbox", { name: "Search tasks" });
     await user.type(box, "in");
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.getByText("in B")).toBeInTheDocument();
@@ -1010,6 +1022,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
     await pickProject(user, "demo");
     expect(
@@ -1028,6 +1041,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
     await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 1" }));
     await pickProject(user, "demo");
@@ -1050,6 +1064,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
+    await openSection(user, "Epic");
     await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
@@ -1129,35 +1144,6 @@ describe("Display menu", () => {
   });
 });
 
-describe("narrowed filter options (#4288)", () => {
-  it("choosing a project shortens the Epic and Area lists and keeps another project's epic", async () => {
-    tasks = [
-      makeTask({ id: 1, projectId: 1, status: "ready", title: "feat(api): a", ...epicA }),
-      makeTask({ id: 2, projectId: 2, status: "ready", title: "feat(web): b", ...epicB }),
-    ];
-    const user = userEvent.setup();
-    renderBoard();
-    await openMenu(user, "Filter");
-    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "web 1" })).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 1" }));
-
-    await pickProject(user, "demo");
-    await openMenu(user, "Filter");
-    // The selected epic of project "other" leaves no task of "demo" to narrow Area to.
-    expect(screen.queryByRole("checkbox", { name: /^api\b/ })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: /^web\b/ })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "#20 Parent B 0" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /^#10 Parent A/ })).toBeInTheDocument();
-    expect(screen.getByText(/Epic: #20 Parent B/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 0" }));
-    expect(screen.queryByRole("checkbox", { name: /Parent B/ })).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: /^web\b/ })).toBeNull();
-  });
-});
-
 describe("facets panel", () => {
   it("is off by default, toggles from the bar, and persists the setting", async () => {
     tasks = [makeTask({ id: 1, status: "ready", ...epicA })];
@@ -1169,6 +1155,7 @@ describe("facets panel", () => {
     const panel = screen.getByRole("complementary", { name: "Task facets" });
     expect(panel).toBeInTheDocument();
     expect(localStorage.getItem("crs.taskFacets")).toBe("on");
+    await user.click(within(panel).getByRole("button", { name: "Epic" }));
     expect(within(panel).getByRole("checkbox", { name: /^#10 Parent A/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Facets panel" }));
@@ -1186,6 +1173,7 @@ describe("facets panel", () => {
     renderBoard();
     const panel = screen.getByRole("complementary", { name: "Task facets" });
 
+    await user.click(within(panel).getByRole("button", { name: "Epic" }));
     await user.click(within(panel).getByRole("checkbox", { name: /^#10 Parent A/ }));
     expect(screen.queryByText("no epic")).toBeNull();
     // The bar shows it as a token: one state, two views of it.

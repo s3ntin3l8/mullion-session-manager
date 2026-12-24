@@ -631,12 +631,12 @@ export async function seedDemo({
   // (src/routes/demo-fixtures.ts, registered because instance.mjs sets
   // MULLION_DEMO): it inserts rows describing the state, nothing runs.
   const backlogTasks = [
-    "Add dark mode toggle to Settings",
-    "Fix flaky session-reconciler test",
-    "Document the webhook retry policy",
-    "Migrate PR badge polling to WS push",
-    "Investigate slow cold-start on Preview panel",
-    "Add keyboard shortcut for Command Palette history",
+    "feat(settings): add dark mode toggle",
+    "fix(sessions): stabilise the flaky session-reconciler test",
+    "docs(webhooks): document the retry policy",
+    "refactor(github): migrate PR badge polling to WS push",
+    "fix(previews): investigate slow cold-start",
+    "feat(palette): add keyboard shortcut for history",
   ];
   for (const title of backlogTasks) {
     await api("/api/tasks", {
@@ -648,7 +648,7 @@ export async function seedDemo({
     method: "POST",
     body: JSON.stringify({
       projectId: orbitProject.id,
-      title: "Speed up orders query with an index",
+      title: "perf(db): speed up orders query with an index",
       status: "ready",
     }),
   });
@@ -709,7 +709,7 @@ export async function seedDemo({
         },
         {
           // Queued behind the running tasks (tasks-queued scene).
-          title: "Expire idle sessions after a week",
+          title: "feat(auth): Expire idle sessions after a week",
           status: "claimed",
         },
         {
@@ -743,7 +743,7 @@ export async function seedDemo({
             "## Round 1\n\nApproved. The focus handling matches the other form fields.",
         },
         {
-          title: "Rework the settings page layout",
+          title: "refactor(uiux): Rework the settings page layout",
           status: "failed",
           prNumber: 18,
           prUrl: prUrl("aurora-web", 18),
@@ -811,7 +811,7 @@ export async function seedDemo({
           // Filter menu counts one task waiting for a blocker. fake-github serves
           // this blocker (BLOCKED_BY) but lists no issue 8, so the issue sync
           // leaves this row alone.
-          title: "Paginate the orders export",
+          title: "feat(export): Paginate the orders export",
           status: "ready",
           issueNumber: 8,
           htmlUrl: issueUrl("orbit-api", 8),
