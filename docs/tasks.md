@@ -581,7 +581,9 @@ The issue waits as a **proposal**, whichever credential filed it. With
 Approve button would, and goes to `ready`.
 
 Nothing is filed while Task Master is off, or for a project with no usable
-GitHub token. After a failed filing, that project is retried an hour later.
+GitHub token. While an older project's repository cannot be resolved, no
+project can be named as the importer of a younger one's repository, so those
+nits wait unsealed. After a failed filing, that project is retried an hour later.
 Projects that share a repository batch their nits separately, and the task
 lands on the project that imports the repository's issues.
 

@@ -110,18 +110,6 @@ async function sealBatch(
     body,
     labels: [app.config.MULLION_TASK_LABEL],
   });
-  // Sealed before anything else can fail, so these are never filed twice.
-  app.db
-    .update(collectedNits)
-    .set({ sweepIssueNumber: issue.number })
-    .where(
-      inArray(
-        collectedNits.id,
-        included.map((n) => n.id),
-      ),
-    )
-    .run();
-
   // The task row is written here, not left to the next poll: with a personal
   // token the issue's author is a trusted human, and the poll would make it
   // `ready` without a proposal.
@@ -132,22 +120,36 @@ async function sealBatch(
     status: "backlog",
     proposalState: "proposed",
   } as const;
-  const task = app.db
-    .insert(tasks)
-    .values({
-      ...proposal,
-      projectId: taskProjectId,
-      issueNumber: issue.number,
-      boardOrder: nextBoardOrder(app.db, "backlog"),
-    })
-    // A webhook may have ingested it while the create call was returning.
-    .onConflictDoUpdate({
-      target: [tasks.projectId, tasks.issueNumber],
-      set: proposal,
-      setWhere: and(isNull(tasks.sessionId), inArray(tasks.status, ["backlog", "ready"])),
-    })
-    .returning()
-    .get();
+  // One transaction: a row is never sealed without the issue's task row.
+  const task = app.db.transaction((tx) => {
+    tx.update(collectedNits)
+      .set({ sweepIssueNumber: issue.number })
+      .where(
+        inArray(
+          collectedNits.id,
+          included.map((n) => n.id),
+        ),
+      )
+      .run();
+    return (
+      tx
+        .insert(tasks)
+        .values({
+          ...proposal,
+          projectId: taskProjectId,
+          issueNumber: issue.number,
+          boardOrder: nextBoardOrder(app.db, "backlog"),
+        })
+        // A webhook may have ingested it while the create call was returning.
+        .onConflictDoUpdate({
+          target: [tasks.projectId, tasks.issueNumber],
+          set: proposal,
+          setWhere: and(isNull(tasks.sessionId), inArray(tasks.status, ["backlog", "ready"])),
+        })
+        .returning()
+        .get()
+    );
+  });
   app.log.info(
     { projectId: taskProjectId, issueNumber: issue.number, nits: count },
     "[task-nit-sweep] filed a sweep issue for collected review nits",
@@ -186,8 +188,11 @@ export async function sweepCollectedNits(
       if (nits.length < minItems && !aged) continue;
       if (Date.now() < (failures.get(projectId) ?? 0)) continue;
       if (isGitHubRateLimited(ctx.token)) continue;
-      // Projects sharing a repo: issues are imported by the owner only.
-      await sealBatch(app, ctx, nits, repoOwners.get(repoKey(ctx)) ?? projectId);
+      // Projects sharing a repo: issues are imported by the owner only. Owner
+      // 0 (nobody yet, an older project is unresolved) has no row to take it.
+      const ownerId = repoOwners.get(repoKey(ctx));
+      if (!ownerId) continue;
+      await sealBatch(app, ctx, nits, ownerId);
       failures.delete(projectId);
     } catch (err) {
       failures.set(projectId, Date.now() + FAILURE_BACKOFF_MS);

@@ -42,6 +42,7 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => {
   return { ...actual, createIssue };
 });
 
+const { resolveRepoRefResult } = await import("../../src/services/host-git.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects, settings, collectedNits } = await import("../../src/db/schema.js");
@@ -240,6 +241,28 @@ describe("collected nit sweep", () => {
     await sweep();
 
     expect(createIssue).toHaveBeenCalledTimes(1);
+    expect(unsealed()).toHaveLength(10);
+  });
+
+  it("files nothing while an older unresolved project may own the repo", async () => {
+    const older = addProject();
+    const olderCwd = app.db.select().from(projects).where(eq(projects.id, older)).get()!.cwd;
+    addNits(addProject(), 10);
+    const resolve = vi.mocked(resolveRepoRefResult);
+    const resolved = resolve.getMockImplementation()!;
+    resolve.mockImplementation(async (a, target) =>
+      target.cwd === olderCwd
+        ? { ok: false, reason: "unreachable", detail: "offline" }
+        : resolved(a, target),
+    );
+
+    try {
+      await sweep();
+    } finally {
+      resolve.mockImplementation(resolved);
+    }
+
+    expect(createIssue).not.toHaveBeenCalled();
     expect(unsealed()).toHaveLength(10);
   });
 
