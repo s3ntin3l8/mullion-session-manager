@@ -7,7 +7,14 @@ import { render, screen, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Project, Task } from "../api/index.js";
-import { makeProject, makeTask } from "../test/fixtures.js";
+import {
+  makeAppSettings,
+  makeProject,
+  makeTask,
+  makeTaskMaster,
+  makeTaskMasterEnv,
+} from "../test/fixtures.js";
+import { expectNameHasVisibleText } from "../test/a11y.js";
 import { boardStoreStubs } from "../test/boardStoreStubs.js";
 import { STORAGE_KEYS } from "../lib/persistedState.js";
 
@@ -25,7 +32,11 @@ function storeState() {
     kanbanOrder: {},
     hideEndedSessions: false,
     refreshTasks: vi.fn(async () => {}),
-    settings: { sessions: { confirmBeforeKill: false } },
+    taskMasterEnv: makeTaskMasterEnv({ maxConcurrent: 9 }),
+    settings: {
+      ...makeAppSettings({ taskMaster: makeTaskMaster() }),
+      sessions: { confirmBeforeKill: false },
+    },
     theme: "dark",
     events: {},
     sessionGitStatuses: {},
@@ -129,8 +140,8 @@ describe.each([
     const names = controlNames().slice(1);
     expect(names).toEqual(
       layout === "stacked"
-        ? ["New task", "Search tasks", "Filter", "Select"]
-        : ["Search tasks", "Filter", "Select", "New task"],
+        ? ["1/9 slots", "New task", "Search tasks", "Filter", "Select"]
+        : ["Search tasks", "Filter", "Select", "1/9 slots", "New task"],
     );
   });
 
@@ -146,6 +157,8 @@ describe.each([
     expect(sheet.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
     expect(sheet.queryByRole("group", { name: "Quick views" })).toBeNull();
     const facets = sheet.queryByRole("radiogroup", { name: "Facets panel" });
+    // Only lanes are grouped.
+    expect(sheet.queryByRole("radiogroup", { name: "Group by" }) !== null).toBe(layout === "lanes");
     if (layout === "stacked") {
       expect(facets).toBeNull();
       return;
@@ -158,7 +171,8 @@ describe.each([
 describe("compact toolbar quick view menu", () => {
   it("shows the current view and count, and choosing one narrows the board and closes", async () => {
     renderBoard(400);
-    expect(viewButton()).toHaveTextContent("All3");
+    expect(viewButton()).toHaveTextContent("All 3");
+    expectNameHasVisibleText(viewButton());
     await userEvent.click(viewButton());
     const menu = within(screen.getByRole("group", { name: "Quick views" }));
     expect(menu.getAllByRole("button")).toHaveLength(7);
@@ -166,7 +180,8 @@ describe("compact toolbar quick view menu", () => {
     await userEvent.click(menu.getByRole("button", { name: "Needs me 1" }));
     expect(screen.queryByRole("group", { name: "Quick views" })).toBeNull();
     expect(cards()).toEqual(["Waiting on you"]);
-    expect(viewButton()).toHaveTextContent("Needs me1");
+    expect(viewButton()).toHaveTextContent("Needs me 1");
+    expectNameHasVisibleText(viewButton());
   });
 
   it("dots the button while another view hides tasks that need you", async () => {

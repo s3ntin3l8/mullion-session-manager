@@ -27,7 +27,7 @@ export function QuickViewMenu({
       buttonLabel={name}
       label={
         <>
-          <span className="task-quick-menu-label">{label}</span>
+          <span className="task-quick-menu-label">{label}</span>{" "}
           <span className="task-view-n">{counts[view]}</span>
           {attention && <span className="task-quick-menu-dot" aria-hidden="true" />}
         </>

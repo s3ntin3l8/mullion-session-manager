@@ -419,6 +419,18 @@ describe("UnifiedBoard stacked layout", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  it("a jump from the rail still lands on its section with the strip left out", () => {
+    boardWidth = 378;
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} railStatusList />);
+    expect(screen.queryByRole("navigation", { name: "Jump to status" })).toBeNull();
+    scrollIntoView.mockClear();
+    act(() => requestStatusJump("backlog"));
+    expect(header("Backlog")).toHaveAttribute("aria-expanded", "true");
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(
+      screen.getByRole("region", { name: "Backlog" }),
+    );
+  });
+
   it("does not replay a jump that was requested before the board mounted", () => {
     jumpRequest = { status: "backlog", nonce: 4 };
     boardWidth = 378;

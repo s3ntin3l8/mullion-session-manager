@@ -5,7 +5,7 @@ import type { CardDensity, GroupBy } from "./taskLanes.js";
 
 // The Display menu's layout entries (epic #2847, #2841): how the columns are grouped into
 // lanes, what order each status is in and how roomy a card is. They slot into DisplayMenuPanel through TaskFilterBar's
-// `displayExtra`. Group by is hidden on phone, which shows one column at a time.
+// `displayExtra`. Group by is hidden where no lanes show: the phone and a stacked board.
 export function DisplayLayoutControls({
   groupBy,
   onGroupBy,

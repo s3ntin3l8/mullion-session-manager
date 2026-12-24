@@ -845,8 +845,8 @@ The strip is on every layout, phone included.
   task opens beside it and goes back to lanes when the sidebar closes, and a
   narrow desktop window stacks too. The selected card stays in view across the
   switch (its section opens if it was folded) and travels to its new place;
-  under reduced motion it fades in place. In stacked mode Group by is ignored
-  (the sections are flat), the facets panel is hidden, Hide done leaves Done
+  under reduced motion it fades in place. In stacked mode Group by is hidden
+  (the sections are flat), so is the facets panel, Hide done leaves Done
   and Failed as headers only, and cards can still be dragged within a section
   and between Backlog and Ready while both are open.
 - **Status list in the left rail** (`#3026`): in Tasks mode, from 700px, the

@@ -698,7 +698,8 @@ export function UnifiedBoard({
                 onSort={filterApi.setSort}
                 density={density}
                 onDensity={filterApi.setDensity}
-                showGroupBy={!phone}
+                // Only the lanes are grouped, so a stacked board has no use for it.
+                showGroupBy={!phone && compactToolbar !== "stacked"}
               />
             }
           />
