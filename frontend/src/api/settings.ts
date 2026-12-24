@@ -321,6 +321,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mcpServers: {},
   taskMaster: {
     autoClaimPaused: false,
+    pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,

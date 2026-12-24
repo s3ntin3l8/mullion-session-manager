@@ -1,0 +1,225 @@
+// #4159 — auto-claim paced by host load, provider quota and rate-limit parks,
+// driven through the watcher sweep against a real DB and the real enqueueTask.
+// Stubbed: dispatch, the plugin's own watcher, the repo and token lookups, and
+// the host's own load reading.
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+import type * as HostCapacityModule from "../../src/services/host-capacity.js";
+import type * as RunwayQuarantineModule from "../../src/services/runway-quarantine.js";
+
+const load = vi.hoisted(() => ({ perCore: 0 }));
+// The poll would drop the seeded quota reading: no Runway is configured here.
+vi.mock("../../src/services/runway-quarantine.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof RunwayQuarantineModule>();
+  return { ...actual, pollRunwayQuota: vi.fn(async () => {}) };
+});
+vi.mock("../../src/services/host-capacity.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof HostCapacityModule>();
+  return {
+    ...actual,
+    measureHostCapacity: vi.fn(() => ({
+      platform: "linux",
+      logicalCores: 4,
+      loadAverage1m: load.perCore * 4,
+      memory: { totalBytes: 2, freeBytes: 1 },
+      sessions: { tracked: 0, alive: 0 },
+    })),
+  };
+});
+vi.mock("../../src/services/task-dispatch.js", () => ({
+  dispatchQueuedTasks: vi.fn(async () => {}),
+  registerDispatchCleanup: vi.fn(),
+}));
+vi.mock("../../src/plugins/task-watcher.js", async () => {
+  const { default: fp } = await import("fastify-plugin");
+  return { taskWatcherPlugin: fp(async () => {}) };
+});
+
+vi.mock("../../src/services/host-git.js", () => ({
+  resolveRepoRef: vi.fn(async () => null),
+  resolveRepoRefResult: vi.fn(async () => ({ ok: true, value: null })),
+}));
+vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitHubIntegrationModule>();
+  return { ...actual, resolveGitHubToken: vi.fn(async () => null) };
+});
+
+const { buildApp } = await import("../../src/app.js");
+const { closeDb } = await import("../../src/db/client.js");
+const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
+const { applyRunwaySnapshot, resetRunwayQuarantine } =
+  await import("../../src/services/runway-quarantine.js");
+const { claimPacingReason } = await import("../../src/services/task-claim-pacing-sweep.js");
+const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
+const { eq } = await import("drizzle-orm");
+
+const tmpDb = path.join(os.tmpdir(), `task-watcher-pacing-test-${process.pid}.db`);
+const HOUR = 3_600_000;
+
+describe("auto-claim pacing (#4159)", () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cleanup: (() => void) | null = null;
+
+  beforeAll(async () => {
+    fs.rmSync(tmpDb, { force: true });
+    process.env.DATABASE_URL = `file:${tmpDb}`;
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "3";
+    process.env.MULLION_TASK_POLL_INTERVAL = "1";
+    app = await buildApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    closeDb();
+    fs.rmSync(tmpDb, { force: true });
+    delete process.env.DATABASE_URL;
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+    delete process.env.MULLION_TASK_POLL_INTERVAL;
+  });
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = null;
+    vi.useRealTimers();
+    load.perCore = 0;
+    resetRunwayQuarantine();
+    app.db.delete(tasks).run();
+    app.db.delete(projects).run();
+    app.db.delete(settings).run();
+  });
+
+  /** A project with `count` ready tasks. */
+  function setup(count = 3) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-watcher-pacing-"));
+    const [project] = app.db
+      .insert(projects)
+      .values({ name: `p-${crypto.randomBytes(4).toString("hex")}`, cwd })
+      .returning({ id: projects.id })
+      .all();
+    const ready = Array.from({ length: count }, (_, i) =>
+      insertTask(project.id, { boardOrder: i }),
+    );
+    return { projectId: project.id, ready };
+  }
+
+  function insertTask(projectId: number, overrides: Partial<typeof tasks.$inferInsert> = {}) {
+    const [row] = app.db
+      .insert(tasks)
+      .values({ projectId, title: "t", status: "ready", boardOrder: 1, ...overrides })
+      .returning({ id: tasks.id })
+      .all();
+    return row.id;
+  }
+
+  function statuses(ids: number[]) {
+    return ids.map((id) => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!.status);
+  }
+
+  function quota(pctUsed: number) {
+    applyRunwaySnapshot(app, {
+      fetchedAt: new Date(),
+      cards: [
+        {
+          providerId: "anthropic",
+          windowType: "weekly",
+          pctUsed,
+          usedValue: null,
+          limitValue: null,
+          isUnlimited: false,
+          resetAt: null,
+          stale: false,
+          errorType: null,
+        },
+      ],
+    });
+  }
+
+  async function runOneSweep() {
+    vi.useFakeTimers();
+    cleanup = startTaskWatcher(app);
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+
+  it("claims as before when every signal is clear", async () => {
+    const { ready } = setup(4);
+    load.perCore = 0.9;
+    quota(79);
+
+    await runOneSweep();
+
+    expect(statuses(ready)).toEqual(["claimed", "claimed", "claimed", "ready"]);
+    expect(ready.map((id) => claimPacingReason(app, id))).toEqual([null, null, null, null]);
+  });
+
+  it("claims nothing onto a loaded host, and resumes once the load drops", async () => {
+    const { ready } = setup();
+    load.perCore = 1.3;
+
+    await runOneSweep();
+
+    expect(statuses(ready)).toEqual(["ready", "ready", "ready"]);
+    expect(claimPacingReason(app, ready[0])).toBe("host load 1.3 per core");
+
+    load.perCore = 0.5;
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(statuses(ready)).toEqual(["claimed", "claimed", "claimed"]);
+    expect(claimPacingReason(app, ready[0])).toBeNull();
+  });
+
+  it("claims one task per sweep for an agent near its quota", async () => {
+    const { ready } = setup();
+    quota(85);
+    vi.useFakeTimers();
+    cleanup = startTaskWatcher(app);
+    // Just past the first sweep (the watcher's initial delay), before the next.
+    while (statuses(ready)[0] === "ready") await vi.advanceTimersByTimeAsync(100);
+
+    expect(statuses(ready)).toEqual(["claimed", "ready", "ready"]);
+    expect(claimPacingReason(app, ready[1])).toBe("claude quota at 85%");
+  });
+
+  it("claims nothing for an agent with two rate-limit parks, but still resumes one", async () => {
+    const { projectId, ready } = setup(2);
+    const parkedFor = (ms: number) =>
+      insertTask(projectId, {
+        failureReason: RATE_LIMIT_PARK_REASON,
+        rateLimitUntil: new Date(Date.now() + ms),
+        branchName: `mullion/task-parked-${ms}`,
+        resumeQueued: true,
+      });
+    parkedFor(HOUR);
+    parkedFor(2 * HOUR);
+    const due = parkedFor(-HOUR);
+    // Another agent is not held back.
+    const other = insertTask(projectId, { agent: "codex", boardOrder: 9 });
+
+    await runOneSweep();
+
+    expect(statuses(ready)).toEqual(["ready", "ready"]);
+    expect(statuses([due, other])).toEqual(["claimed", "claimed"]);
+    expect(claimPacingReason(app, ready[0])).toBe("2 claude tasks waiting on a rate limit");
+  });
+
+  it("reports the reason on GET /api/tasks", async () => {
+    const { ready } = setup(1);
+    load.perCore = 2;
+    await runOneSweep();
+    cleanup?.();
+    cleanup = null;
+    vi.useRealTimers();
+
+    const list = await app.inject({ method: "GET", url: "/api/tasks" });
+    const one = await app.inject({ method: "GET", url: `/api/tasks/${ready[0]}` });
+
+    expect(list.json()[0].claimPacingReason).toBe("host load 2.0 per core");
+    expect(one.json().claimPacingReason).toBe("host load 2.0 per core");
+  });
+});

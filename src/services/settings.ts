@@ -325,6 +325,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mcpServers: {},
   taskMaster: {
     autoClaimPaused: false,
+    pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
@@ -773,6 +774,23 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     },
     taskMaster: {
       ...settings.taskMaster,
+      pacing: {
+        maxLoadPerCore: safeNumber(settings.taskMaster.pacing?.maxLoadPerCore, {
+          min: 0.1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.maxLoadPerCore,
+        }),
+        quotaSlowdownPercent: safeNumber(settings.taskMaster.pacing?.quotaSlowdownPercent, {
+          min: 1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.quotaSlowdownPercent,
+        }),
+        rateLimitParkThreshold: safeNumber(settings.taskMaster.pacing?.rateLimitParkThreshold, {
+          min: 1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.rateLimitParkThreshold,
+        }),
+      },
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
       collectNits: settings.taskMaster.collectNits !== false,

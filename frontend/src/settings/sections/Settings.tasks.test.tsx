@@ -206,6 +206,30 @@ describe("Settings -> Task Master", () => {
     __flushPendingSettingsPatchForTests();
   });
 
+  it("edits the three claim-pacing settings, clamped on commit (#4159)", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    await screen.findByText("Slow claiming: host load");
+
+    for (const [label, typed] of [
+      ["Slow claiming: host load", "1.5"],
+      ["Slow claiming: provider quota", "200"],
+      ["Slow claiming: rate-limited tasks", "3"],
+    ]) {
+      const row = screen.getByText(label).closest(".settings-row") as HTMLElement;
+      const input = row.querySelector("input[type=number]") as HTMLInputElement;
+      await user.clear(input);
+      await user.type(input, typed);
+      await user.tab();
+    }
+
+    expect(useDashboardStore.getState().settings.taskMaster.pacing).toEqual({
+      maxLoadPerCore: 1.5,
+      quotaSlowdownPercent: 100,
+      rateLimitParkThreshold: 3,
+    });
+  });
+
   it("edits the rate-limit grace period and shows its server default", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

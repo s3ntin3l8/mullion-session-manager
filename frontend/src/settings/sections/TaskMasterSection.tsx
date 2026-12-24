@@ -38,6 +38,9 @@ export function TaskMasterSection() {
   // this draft (so typing/clearing stays responsive); the settings PATCH
   // fires from `onCommit` (blur/Enter) instead, so a momentarily-cleared
   // field never reaches the debounced patch as a persisted "0".
+  const [loadDraft, setLoadDraft] = useState<number | null>(null);
+  const [quotaDraft, setQuotaDraft] = useState<number | null>(null);
+  const [parksDraft, setParksDraft] = useState<number | null>(null);
   const [maxConcurrentDraft, setMaxConcurrentDraft] = useState<number | null>(null);
   const [inReviewDraft, setInReviewDraft] = useState<number | null>(null);
   const [startDraft, setStartDraft] = useState<number | null>(null);
@@ -89,6 +92,65 @@ export function TaskMasterSection() {
           on={tm.avoidFileOverlap !== false}
           disabled={!resolved.enabled}
           onChange={(v) => updateSettings({ taskMaster: { avoidFileOverlap: v } })}
+        />
+      </Row>
+      <Row
+        label="Slow claiming: host load"
+        desc="Auto-claim takes nothing for a host whose 1-minute load average per core is at or above this. A host with no recent load report is not limited. Manual claims are never slowed."
+      >
+        <NumberField
+          value={loadDraft ?? tm.pacing.maxLoadPerCore}
+          min={0.1}
+          max={100}
+          width={54}
+          suffix="per core"
+          onChange={setLoadDraft}
+          onCommit={(v) => {
+            setLoadDraft(null);
+            updateSettings({
+              taskMaster: { pacing: { maxLoadPerCore: clampNumberFieldOnCommit(v, 0.1, 100) } },
+            });
+          }}
+        />
+      </Row>
+      <Row
+        label="Slow claiming: provider quota"
+        desc="When Runway reports an agent's provider window at or above this, auto-claim takes at most one new task per check for that agent."
+      >
+        <NumberField
+          value={quotaDraft ?? tm.pacing.quotaSlowdownPercent}
+          min={1}
+          max={100}
+          width={46}
+          suffix="%"
+          onChange={setQuotaDraft}
+          onCommit={(v) => {
+            setQuotaDraft(null);
+            updateSettings({
+              taskMaster: { pacing: { quotaSlowdownPercent: clampNumberFieldOnCommit(v, 1, 100) } },
+            });
+          }}
+        />
+      </Row>
+      <Row
+        label="Slow claiming: rate-limited tasks"
+        desc="When this many of an agent's tasks are waiting on a provider rate limit, auto-claim takes nothing more for that agent until one of them resets."
+      >
+        <NumberField
+          value={parksDraft ?? tm.pacing.rateLimitParkThreshold}
+          min={1}
+          max={100}
+          width={46}
+          suffix="tasks"
+          onChange={setParksDraft}
+          onCommit={(v) => {
+            setParksDraft(null);
+            updateSettings({
+              taskMaster: {
+                pacing: { rateLimitParkThreshold: clampNumberFieldOnCommit(v, 1, 100) },
+              },
+            });
+          }}
         />
       </Row>
       <Row
