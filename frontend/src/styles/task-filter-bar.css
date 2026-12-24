@@ -211,6 +211,80 @@
   color: inherit;
   cursor: pointer;
 }
+/* The filter sections (#4289), shared by the Filter menu, facets panel and sheet. */
+.task-filter-section-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-filter-section-btn:hover {
+  background: var(--surface-hover);
+}
+.task-filter-section-btn > svg {
+  flex: none;
+  color: var(--dim);
+  transform: rotate(-90deg);
+}
+.task-filter-section-btn[aria-expanded="true"] > svg {
+  transform: none;
+}
+.task-filter-section-name {
+  flex: none;
+}
+.task-filter-section-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: 0.6875rem;
+}
+.task-filter-section-actions {
+  display: flex;
+  gap: 12px;
+  padding: 0 8px;
+}
+.task-filter-section-actions > button {
+  padding: 3px 0;
+}
+.task-filter-section-clear {
+  margin-left: auto;
+}
+.task-type-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.task-type-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.task-type-toggle[aria-pressed="true"] {
+  border-color: var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+}
 /* The optional left rail (mockup variant 1c). */
 .task-board-body {
   display: contents;

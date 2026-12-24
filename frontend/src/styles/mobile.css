@@ -527,6 +527,8 @@
   min-height: 44px;
 }
 .tasks-phone-filter-sheet .task-view,
+.tasks-phone-filter-sheet .task-filter-section-btn,
+.tasks-phone-filter-sheet .task-type-toggle,
 .tasks-phone-filter-sheet .task-pop-item,
 .tasks-phone-filter-sheet .task-facets-view,
 .tasks-phone-filter-sheet .settings-segmented-btn {
@@ -1008,6 +1010,8 @@
     .task-view,
     .task-pop-btn,
     .task-pop-panel,
+    .task-filter-section-btn,
+    .task-type-toggle,
     .settings-segmented-btn,
     .tasks-panel-clear-done-btn,
     .tasks-panel-filter-clear {
@@ -1016,6 +1020,7 @@
     .task-pop-h,
     .task-pop-n,
     .task-view-n,
+    .task-filter-section-summary,
     .task-pop-note {
       font-size: 0.75rem;
     }

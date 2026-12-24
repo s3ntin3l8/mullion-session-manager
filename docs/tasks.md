@@ -655,8 +655,7 @@ The strip is on every layout, phone included.
   the row (on phone it is the first item of the filter sheet). Every word must
   match, in any order, case ignored: a word matches part of the title, or, as a
   number with or without `#`, the issue or PR number. Escape clears it. A
-  **Filter** menu (`#4224`: "Unblocks others", "Waiting for",
-  Type and Area, then epic, agent and host; see below) whose
+  **Filter** menu (`#4224`; the filter sections below) whose
   active choices show as removable tokens under the row; and a **Display** menu
   (Hide Done & Failed, Show archived, the facets panel setting, Clear done).
   "Needs me", "Running" and "Awaiting merge" use the same definitions as the
@@ -689,10 +688,22 @@ The strip is on every layout, phone included.
   about every 10 minutes; until the first fetch it shows done tasks / tasks),
   plus "No epic"; it is multi-select. A closed epic whose tasks are all done
   is left out of the list unless it is currently selected; any other epic is
-  listed while at least one of its tasks matches the other filters. An optional **facets
+  listed while at least one of its tasks matches the other filters.
+  The **filter sections** (`#4289`, `unified-board/TaskFilterSections.tsx`) are
+  the same in the Filter menu, the facets panel and the phone's filter sheet: the
+  "Unblocks others" checkbox, then Waiting for, Type, Area, Epic, Agent and Host,
+  leaving out one with no options (Host also needs a remote host). A section
+  header names what is selected (one or two values, else "3 selected"); its open
+  part has a "Clear" for that filter alone. Sections start closed. The menu and
+  the sheet show one at a time; the facets panel allows several and remembers
+  them (`crs.taskFacetSections`). A section with more than 8 options (Type, a row
+  of toggle buttons, excepted) shows the selected values first and then the most
+  used, 8 rows in all (more if more are selected; "None" and its like rank
+  last), with "Show all N" / "Show fewer" and a search box; rows keep their order
+  while the section is open. Epics are listed by task count. An optional **facets
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
   Auto opens it from a 1440px window or with more than 8 projects) shows the
-  same state, project and epic choices with counts; it edits the same filter
+  the quick views and projects above the filter sections; it edits the same filter
   state as the row. On phone the row collapses to the "Needs you" chip, the
   worker slots button and an icon-only Filter button carrying the active-filter
   count, and the same controls live in the filter sheet; New task is the tab bar's New entry.
