@@ -1185,7 +1185,7 @@ elif [ "$PLATFORM_KIND" = "launchd" ]; then
   if [ "${MULLION_MACOS_APP_WRAPPER:-1}" = "0" ]; then
     WRAPPER_STATE="opt-out"
     echo "==> MULLION_MACOS_APP_WRAPPER=0: the job runs $NODE_PATH directly"
-  elif WRAPPER_JSON="$("$SCRIPT_DIR/../scripts/macos-app-wrapper.sh" build --json --home "$MULLION_HOME" --node "$NODE_PATH")"; then
+  elif WRAPPER_JSON="$("$SCRIPT_DIR/../scripts/macos-app-wrapper.sh" build --json --rewrites-plist --home "$MULLION_HOME" --node "$NODE_PATH")"; then
     WRAPPER_STATE="active"
     JOB_NODE="$WRAPPER_PATH/Contents/MacOS/mullion-server"
     echo "==> The job runs $JOB_NODE"

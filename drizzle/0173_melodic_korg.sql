@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `pending_review_return` text;

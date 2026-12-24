@@ -27,7 +27,7 @@ export type { GitFileStatusCode, GitFileStatus, GitStatus };
 // array, never a shell string" is this repo's standing injection guard for
 // every child_process call, not just PtyManager's.
 
-const GIT_TIMEOUT_MS = 5_000;
+export const GIT_TIMEOUT_MS = 5_000;
 
 /** Why a `git status` run produced nothing, for callers that want to tell the
  * user more than "not a git repository" (issue #1602). */

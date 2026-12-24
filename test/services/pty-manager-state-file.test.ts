@@ -10,7 +10,12 @@ import {
   bundleSyncMock,
   cgroupInventoryMock,
   childProcessMock,
+  createPtyManagerFixture,
+  destroyPtyManagerFixture,
+  fakePtyChildren,
   nodePtyMock,
+  resetPtyManagerMocks,
+  spawnSession,
 } from "../helpers/pty-manager-harness.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -846,5 +851,95 @@ describe("Session state file persistence (issue #323)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("terminal title across a restart (issue #4331)", () => {
+  let fixture: ReturnType<typeof createPtyManagerFixture>;
+
+  beforeEach(() => {
+    resetPtyManagerMocks();
+    fixture = createPtyManagerFixture(PtyManager);
+  });
+
+  afterEach(async () => {
+    await destroyPtyManagerFixture(fixture);
+  });
+
+  const emitTitle = (title: string) => fakePtyChildren.at(-1)!.emitData(`\x1b]2;${title}\x07`);
+  const statePath = () => path.join(fixture.sessionsDir, "1.state.json");
+
+  async function restart() {
+    fixture.manager.killAll();
+    fixture = { ...fixture, manager: new PtyManager({ sessionsDir: fixture.sessionsDir }) };
+    return spawnSession(fixture.manager, { command: "claude" });
+  }
+
+  it("restores the title for display without reading status from it", async () => {
+    await spawnSession(fixture.manager, { command: "claude" });
+    emitTitle("✳ Working…");
+
+    const session = await restart();
+
+    expect(session.toInfo()).toMatchObject({ lastTitle: "✳ Working…", activity: "idle" });
+
+    // The restored "working" title was never a live read, so an idle one
+    // arriving now is not a working->idle transition.
+    emitTitle("Ready");
+    expect(session.toInfo()).toMatchObject({ lastTitle: "Ready", attention: false });
+  });
+
+  it("classifies a title received live after the restore, even an identical one", async () => {
+    await spawnSession(fixture.manager, { command: "claude" });
+    emitTitle("Working…");
+
+    const session = await restart();
+    emitTitle("Working…");
+
+    expect(session.toInfo().activity).toBe("working");
+    emitTitle("Ready");
+    expect(session.toInfo()).toMatchObject({ activity: "idle", attention: true });
+  });
+
+  it("keeps reading status from a live title when the same session re-attaches", async () => {
+    await spawnSession(fixture.manager, { command: "claude" });
+    emitTitle("Ready");
+
+    const session = await restart();
+    emitTitle("Working…");
+    // Only the attach client dies; getOrCreate() re-spawns the same Session.
+    fakePtyChildren.at(-1)!.kill();
+    expect(await spawnSession(fixture.manager, { command: "claude" })).toBe(session);
+    expect(session.toInfo()).toMatchObject({ lastTitle: "Working…", activity: "working" });
+  });
+
+  it("writes the state file for a changed title only", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await spawnSession(fixture.manager, { command: "claude" });
+      emitTitle("Fix the release");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(JSON.parse(fs.readFileSync(statePath(), "utf8")).state.lastTitle).toBe(
+        "Fix the release",
+      );
+
+      fs.rmSync(statePath());
+      emitTitle("Fix the release");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fs.existsSync(statePath())).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loads a state file written without a title", async () => {
+    fs.writeFileSync(
+      statePath(),
+      JSON.stringify({ v: 1, launchedAtVersion: "0.0.0", state: { permissionState: "pending" } }),
+    );
+
+    const session = await spawnSession(fixture.manager, { command: "claude" });
+
+    expect(session.toInfo()).toMatchObject({ permissionState: "pending", lastTitle: null });
   });
 });

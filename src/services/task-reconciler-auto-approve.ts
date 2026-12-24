@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -68,7 +69,12 @@ import {
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { ciAllowsAutoApprovalOrRecover, LOST_RUN_WORKFLOWS } from "./task-ci-approval-gate.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
-import { allReviewCommentsRead, holdForUnreadComments } from "./task-review-comments-gate.js";
+import { holdForUnreadComments, readAllReviewComments } from "./task-review-comments-gate.js";
+import {
+  ciHoldReason,
+  clearHoldOnNewHead,
+  recordAutoApproveHold,
+} from "./task-auto-approve-hold.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -78,6 +84,7 @@ import {
   recordAutoApprovePureWait,
   resetAutoApproveBackoff,
 } from "./task-reconciler-shared.js";
+import type { AutoApproveHoldReason } from "../shared/types.js";
 
 // Auto-approve sweep — a per-project projects.autoApprove setting has a
 // "reviewing" task approve itself, no human click, once ALL of these hold:
@@ -185,7 +192,7 @@ async function attemptReturnRedCiToWorker(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>,
-): Promise<boolean> {
+): Promise<boolean | "cancelled"> {
   // `current.status` folds Actions runs only, so a red check from another app
   // (codecov/patch, ...) never turns it to "failure" — GitHub's own `unstable`
   // merge state ("a non-required check is failing or still running") is the
@@ -277,7 +284,7 @@ async function attemptReturnRedCiToWorker(
     await holdCancelledCi(app, task, project, current, [...cancelled]);
     // Not a claim on the tick: PR comments and the auto-rebase still run, and
     // a failed aggregate is never approved.
-    return false;
+    return "cancelled";
   }
   if (redChecks.length === 0 && !workflowOnly) {
     // Nothing for the worker. A red code-scanning check goes to a human — ahead
@@ -855,13 +862,18 @@ async function attemptAutoApprove(
     );
   }
 
+  // Every return below that does not approve records why, for the board.
+  const held = async (reason: AutoApproveHoldReason): Promise<undefined> => {
+    await recordAutoApproveHold(app, task, project, reason, current?.headSha);
+  };
+
   // #2103 — a PR that was merged or closed is the end of this task; without
   // this the sweep polled it forever (and kept resetting its own backoff).
-  if (current && (await endReviewingFromPr(app, task, project, current))) return;
+  if (current && (await endReviewingFromPr(app, task, project, current))) return held("pr-closed");
   // #2140 — a PR closed without merging that is still inside its grace window
   // is left alone: nothing below (red-CI return, PR comments, approve/merge)
   // may act on a closed PR. It ends, or resumes once reopened, on a later tick.
-  if (current && current.prState === "closed" && !current.merged) return;
+  if (current && current.prState === "closed" && !current.merged) return held("pr-closed");
   // The branch a rebase emptied (the change landed on the base another way)
   // keeps an OPEN PR with nothing in it; this is where autoApprove projects,
   // the only ones that auto-rebase, notice it once the window has ended.
@@ -874,13 +886,14 @@ async function attemptAutoApprove(
     return;
   }
 
-  if (current && (await attemptReturnRedCiToWorker(app, task, project, current))) return;
+  const redCi = current && (await attemptReturnRedCiToWorker(app, task, project, current));
+  if (redCi === true) return held("ci-failing");
   // A red-CI park whose check has since been re-run green on the same head: lift
   // it here, before the verdict gates — an inconclusive review is only re-armed
   // for an unparked task, so the park would otherwise outlive its cause forever.
   if (current) await releaseGreenRedCiPark(app, task, current);
-  if (await attemptReturnPrCommentsToWorker(app, task, project)) return;
-  if (!current) return;
+  if (await attemptReturnPrCommentsToWorker(app, task, project)) return held("pr-comments");
+  if (!current) return held("github-unavailable");
 
   // If a previous auto-rebase attempt resolved the conflict (PR is now cleanly
   // mergeable), clear mergeError and reset the auto-approve backoff so the
@@ -936,6 +949,8 @@ async function attemptAutoApprove(
     // Judge a finished attempt first: a rapid exit is refunded, which can
     // take the task back under the cap.
     await settleRapidRebaseExit(app, task, project);
+    // Before the rebase: whatever it resets also clears this.
+    await held("merge-conflict");
     if (project.autoApprove && task.rebaseAttempts < MAX_REBASE_ATTEMPTS) {
       await attemptAutoRebase(app, task, project, current.baseRef, { alreadySettled: true });
       return;
@@ -959,10 +974,21 @@ async function attemptAutoApprove(
   // Same posture as the merge sweep's own "computing" case: wait and retry
   // on a later tick, no error recorded — this is a common, transient window,
   // not a stuck task.
-  if (current.mergeable !== true) return current.mergeable === null ? "pure-wait" : undefined;
+  if (current.mergeable !== true) {
+    await held("mergeability-pending");
+    return current.mergeable === null ? "pure-wait" : undefined;
+  }
 
   const ci = await ciAllowsAutoApprovalOrRecover(app, task, project, current);
-  if (ci !== "approve") return ci === "pending" ? "pure-wait" : undefined;
+  if (!ci.ok) {
+    // `pending` wins over the refusal's name: a head with no workflow runs can
+    // still have a check run in progress.
+    // A cancelled job fails its workflow run (#4290): the gate reads that as
+    // failed, but nothing on the head is red.
+    const refusal = redCi === "cancelled" ? "check-run-cancelled" : ci.reason;
+    await held(ci.pending ? "ci-pending" : ciHoldReason(refusal));
+    return ci.pending ? "pure-wait" : undefined;
+  }
 
   // #3348 — every other gate passed, including a conflicted PR's auto-rebase
   // above. A turn-capped Hermes verdict can still read as approving; it must
@@ -973,10 +999,13 @@ async function attemptAutoApprove(
       { taskId: task.id },
       "task reconcile: auto-approve held — the approving review did not finish",
     );
-    return;
+    return held("review-unfinished");
   }
 
-  if (!(await allReviewCommentsRead(app, task, project))) return;
+  const comments = await readAllReviewComments(app, task, project);
+  if (comments !== "read") {
+    return held(comments === "unavailable" ? "github-unavailable" : `review-comments-${comments}`);
+  }
 
   const outcome = await approveTask(app, task, project, "auto-approve");
   if (outcome.ok) {
@@ -1021,7 +1050,7 @@ async function attemptAutoApprove(
         { taskId: task.id },
         "task reconcile: auto-approve blocked on a dirty worktree — retrying",
       );
-      return;
+      return held("dirty-tree");
     case "remote-not-supported":
       // Permanent for this host — logged once per attempt (the backoff
       // below still bounds how often that is). #760 made review-findings
@@ -1031,7 +1060,7 @@ async function attemptAutoApprove(
         { taskId: task.id },
         "task reconcile: auto-approve not supported for this task's host",
       );
-      return;
+      return held("host-unsupported");
     case "workflow-approval-required":
       // Waiting on the operator, not failing: nothing was pushed and the
       // hold is on the task row (task-workflow-gate.ts). The ordinary
@@ -1040,7 +1069,7 @@ async function attemptAutoApprove(
         { taskId: task.id },
         "task reconcile: auto-approve held — workflow change needs operator approval",
       );
-      return;
+      return held("workflow-approval-required");
     case "rebase-needed":
       // Waiting on a rebase (a human's, or the auto-rebase worker the push
       // already handed off to), not failing: nothing was pushed. The
@@ -1049,7 +1078,7 @@ async function attemptAutoApprove(
         { taskId: task.id, detail: outcome.detail },
         "task reconcile: auto-approve held — the branch needs a rebase onto the default branch's workflow changes",
       );
-      return;
+      return held("rebase-needed");
     case "push-forbidden":
       // Permanent until the operator fixes the App installation (the task
       // already carries the actionable githubSyncError): warn, and go
@@ -1062,7 +1091,7 @@ async function attemptAutoApprove(
       // Parked at the ceiling, so the next attempt waits the full slowest
       // cadence instead of climbing the doubling ramp.
       autoApproveRetryBackoff.record(task.id, Date.now(), { attempts: PERMANENT_FAILURE_ATTEMPTS });
-      return;
+      return held("push-forbidden");
     case "no-worktree":
     case "no-repo":
     case "no-token":
@@ -1074,7 +1103,13 @@ async function attemptAutoApprove(
         { taskId: task.id, reason: outcome.reason, detail: outcome.detail },
         "task reconcile: auto-approve attempt failed — retrying",
       );
-      return;
+      return held(
+        outcome.reason === "no-worktree"
+          ? "no-worktree"
+          : outcome.reason === "no-repo" || outcome.reason === "no-token"
+            ? "github-unavailable"
+            : "push-failed",
+      );
     default: {
       // Hermes review, PR #768 — exhaustiveness guard: if ApproveOutcome's
       // failure-reason union ever grows, this line fails to typecheck
@@ -1129,35 +1164,37 @@ export async function notifyApprovalsAwaitingHuman(app: FastifyInstance): Promis
   let sent = 0;
   for (const { task, projectAutoApprove } of rows) {
     if (sent >= MAX_APPROVAL_NOTIFICATIONS_PER_SWEEP) return;
-    if (deriveApprovalState({ ...task, projectAutoApprove }, true) !== "awaiting-human") continue;
+    await runTaskStep(app, task.id, async () => {
+      if (deriveApprovalState({ ...task, projectAutoApprove }, true) !== "awaiting-human") return;
 
-    const claimed = app.db
-      .update(tasks)
-      .set({ approvalNotifiedVerdictAt: sql`${tasks.lastReviewVerdictAt}` })
-      .where(
-        and(
-          eq(tasks.id, task.id),
-          eq(tasks.status, "reviewing"),
-          isNotNull(tasks.lastReviewVerdictAt),
-          or(
-            isNull(tasks.approvalNotifiedVerdictAt),
-            ne(tasks.approvalNotifiedVerdictAt, tasks.lastReviewVerdictAt),
+      const claimed = app.db
+        .update(tasks)
+        .set({ approvalNotifiedVerdictAt: sql`${tasks.lastReviewVerdictAt}` })
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.status, "reviewing"),
+            isNotNull(tasks.lastReviewVerdictAt),
+            or(
+              isNull(tasks.approvalNotifiedVerdictAt),
+              ne(tasks.approvalNotifiedVerdictAt, tasks.lastReviewVerdictAt),
+            ),
           ),
-        ),
-      )
-      .run();
-    if (claimed.changes === 0) continue;
+        )
+        .run();
+      if (claimed.changes === 0) return;
 
-    sent++;
-    try {
-      await notifyTaskNeedsAttention(
-        app,
-        task.id,
-        `Task #${task.id}: approved, needs your approval`,
-      );
-    } catch (err) {
-      app.log.warn({ err, taskId: task.id }, "task reconcile: approval notification failed");
-    }
+      sent++;
+      try {
+        await notifyTaskNeedsAttention(
+          app,
+          task.id,
+          `Task #${task.id}: approved, needs your approval`,
+        );
+      } catch (err) {
+        app.log.warn({ err, taskId: task.id }, "task reconcile: approval notification failed");
+      }
+    });
   }
 }
 
@@ -1175,46 +1212,65 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     .all();
   if (rows.length === 0) return;
 
+  for (const { task, project } of rows) {
+    await runTaskStep(app, task.id, () => clearHoldOnNewHead(app, task, project));
+  }
+
   const now = Date.now();
   let attempted = 0;
 
   for (const { task, project } of rows) {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
-    // An approving verdict whose review has not landed on GitHub yet: GitHub
-    // may still hold an older CHANGES_REQUESTED, so approving now would run
-    // into it (retryPendingReviewPosts clears the marker once it lands).
-    if (holdsForReviewPost(task)) continue;
+    await runTaskStep(app, task.id, async () => {
+      // An approving verdict whose review has not landed on GitHub yet: GitHub
+      // may still hold an older CHANGES_REQUESTED, so approving now would run
+      // into it (retryPendingReviewPosts clears the marker once it lands).
+      if (holdsForReviewPost(task)) {
+        await recordAutoApproveHold(app, task, project, "review-post-pending");
+        return;
+      }
 
-    // While a rebase is in flight (rebaseStartedAt !== null), the backoff
-    // accumulated during the dirty period would otherwise block
-    // attemptAutoApprove — preventing it from ever seeing the resolved
-    // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
-    // on every tick so attemptAutoApprove remains reachable throughout the
-    // rebase window. The blast radius of the extra getPullRequestByNumber
-    // polls is bounded by the pause check below. The single
-    // reset inside attemptAutoApprove's clearing block (mergeable===true path)
-    // handles the post-conflict immediate-attempt case.
-    // #2103 — only while the attempt is inside its window. A stale
-    // `rebaseStartedAt` (its worker is long gone) used to keep resetting the
-    // backoff here, so the task was re-polled on every tick forever.
-    if (
-      task.rebaseStartedAt !== null &&
-      now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-    ) {
-      resetAutoApproveBackoff(task.id);
-    }
+      // While a rebase is in flight (rebaseStartedAt !== null), the backoff
+      // accumulated during the dirty period would otherwise block
+      // attemptAutoApprove — preventing it from ever seeing the resolved
+      // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
+      // on every tick so attemptAutoApprove remains reachable throughout the
+      // rebase window. The blast radius of the extra getPullRequestByNumber
+      // polls is bounded by the pause check below. The single
+      // reset inside attemptAutoApprove's clearing block (mergeable===true path)
+      // handles the post-conflict immediate-attempt case.
+      // #2103 — only while the attempt is inside its window. A stale
+      // `rebaseStartedAt` (its worker is long gone) used to keep resetting the
+      // backoff here, so the task was re-polled on every tick forever.
+      if (
+        task.rebaseStartedAt !== null &&
+        now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+      ) {
+        resetAutoApproveBackoff(task.id);
+      }
 
-    if (!autoApproveRetryBackoff.shouldAttempt(task.id, now)) continue;
-    // #759 — see the draft-PR sweep's own comment.
-    if (await isProjectGitHubPaused(app, project)) continue;
+      // #759 — see the draft-PR sweep's own comment. Ahead of the backoff, so a
+      // task still waiting out a retry delay says it is the limit holding it.
+      if (await isProjectGitHubPaused(app, project)) {
+        await recordAutoApproveHold(app, task, project, "github-rate-limited");
+        return;
+      }
+      // The limit has lifted: try now, so the card does not name it until the
+      // backoff runs out.
+      if (task.autoApproveHold === "github-rate-limited") resetAutoApproveBackoff(task.id);
 
-    attempted++;
-    autoApproveRetryBackoff.record(task.id, now);
+      if (!autoApproveRetryBackoff.shouldAttempt(task.id, now)) return;
 
-    // Recorded before the visit so one that throws still counts.
-    if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
-      recordAutoApprovePureWait(task.id, now);
-    }
+      attempted++;
+      autoApproveRetryBackoff.record(task.id, now);
+
+      // Recorded before the visit so one that throws still counts.
+      await runTaskWork(app, task.id, async () => {
+        if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+          recordAutoApprovePureWait(task.id, now);
+        }
+      });
+    });
   }
 }
 

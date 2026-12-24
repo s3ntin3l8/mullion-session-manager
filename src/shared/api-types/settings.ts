@@ -10,6 +10,7 @@
 import type { CacheDirId } from "./storage.js";
 import type { LogLevel, OptInId } from "../constants.js";
 import type { RoundModels } from "../round-models.js";
+import type { SavedTaskView } from "../saved-task-views.js";
 
 // ---------------------------------------------------------------------------
 // settings.ts — AppSettings's leaf unions
@@ -794,6 +795,11 @@ export interface AppSettings {
   // Extra MCP servers for every session (Claude Code, Codex, opencode, agy, mcode), by name (`[a-z0-9_-]`,
   // `mullion` reserved). The whole map is replaced by a PATCH that carries it.
   mcpServers: Record<string, McpServerEntry>;
+  // #4226 — the Task Master board's saved views, the same on every device.
+  // Validated by src/shared/saved-task-views.ts.
+  taskBoard: {
+    savedViews: SavedTaskView[];
+  };
   taskMaster: {
     autoClaimPaused: boolean;
     autoAdoptRebasedRemote: boolean;
@@ -813,6 +819,9 @@ export interface AppSettings {
     // Auto-claim holds a ready task whose issue names a file an in-flight task
     // names or has changed. A manual claim is never held.
     avoidFileOverlap: boolean;
+    // Repo-relative path patterns (`*`, `**`) that never cause that hold;
+    // empty = every file counts.
+    fileOverlapIgnore: string[];
     // Model per follow-up round and agent; empty = no override. The whole map
     // is replaced by a PATCH that carries it.
     roundModels: RoundModels;

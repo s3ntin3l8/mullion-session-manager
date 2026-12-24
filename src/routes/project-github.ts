@@ -97,6 +97,7 @@ import type {
   ReleaseApproveRunsResult,
   ReleaseRunResult,
 } from "../shared/types.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 interface ProjectRepoContext {
   project: ProjectRow;
@@ -190,7 +191,12 @@ export async function loadProjectRepoContext(
       },
       message,
     );
-    reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+    reply.serviceUnavailable(
+      hostUnreachableText(
+        project.hostId,
+        result.reason === "unreachable" ? result.detail : undefined,
+      ),
+    );
     return null;
   }
 

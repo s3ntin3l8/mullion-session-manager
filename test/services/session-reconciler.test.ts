@@ -885,6 +885,19 @@ describe("reconcileExitedSessions", () => {
     expect(fs.existsSync(tokenPath)).toBe(false);
   });
 
+  // #2076 — stop() can reject; the row is already flipped, so what follows
+  // the terminate must still run.
+  it("still cleans up after a terminate that fails", async () => {
+    const { app } = await openWithSession();
+    vi.spyOn(app.pty, "terminate").mockRejectedValue(new Error("could not stop"));
+    const cleanup = vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockResolvedValue(true);
+    mockMasterAlive(app, false);
+
+    await reconcileExitedSessions(app);
+
+    expect(cleanup).toHaveBeenCalled();
+  });
+
   it("does not terminate when it lost the CAS to another writer (H7)", async () => {
     const { app, sessionId } = await openWithSession();
     const terminateSpy = vi.spyOn(app.pty, "terminate");

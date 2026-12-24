@@ -82,7 +82,8 @@ type DrillState = Pick<
   DashboardState,
   "rightSidebarView" | "selectedTaskId" | "githubOpenPrByProject" | "githubOpenIssueByProject"
 >;
-function drillOf(s: DrillState, projectId: number | null): SidebarBack | null {
+type Drill = Exclude<SidebarBack, { kind: "tasks" }>;
+function drillOf(s: DrillState, projectId: number | null): Drill | null {
   if (s.rightSidebarView === "tasks" && s.selectedTaskId !== null) {
     return { kind: "task", taskId: s.selectedTaskId };
   }
@@ -95,7 +96,7 @@ function drillOf(s: DrillState, projectId: number | null): SidebarBack | null {
   return null;
 }
 
-function drillKey(drill: SidebarBack | null): string | null {
+function drillKey(drill: Drill | null): string | null {
   if (!drill) return null;
   return drill.kind === "task"
     ? `task:${drill.taskId}`
@@ -112,7 +113,7 @@ function phoneEntryFocus(root: HTMLElement | null, key: string | null): HTMLElem
 }
 
 // Back from a drill-in: the sidebar history's step back, else the view's list.
-function leaveDrillIn(drill: SidebarBack): void {
+function leaveDrillIn(drill: Drill): void {
   goSidebarBack(drill, () => {
     const store = useDashboardStore.getState();
     if (drill.kind === "task") store.selectTask(null);
@@ -183,6 +184,12 @@ export function RightSidebar({
   }, [publishedProjectId, setFollowedProjectId]);
   // Clear it on unmount only, so a project switch is one store write, not null then id.
   useEffect(() => () => setFollowedProjectId(null), [setFollowedProjectId]);
+  // And the one actually shown, which the sidebar's Back history is read against.
+  const setSidebarProjectId = useDashboardStore((s) => s.setSidebarProjectId);
+  useEffect(() => {
+    setSidebarProjectId(followedProjectId);
+  }, [followedProjectId, setSidebarProjectId]);
+  useEffect(() => () => setSidebarProjectId(null), [setSidebarProjectId]);
   useEffect(() => {
     if (followedProjectId != null) prefetchGithubProject(followedProjectId);
   }, [followedProjectId, prefetchGithubProject]);
@@ -320,7 +327,16 @@ export function RightSidebar({
         !prev.rightSidebarOpen ||
         (s.rightSidebarView !== prev.rightSidebarView && s.sidebarHistory.length === 0)
       ) {
-        setOpenedAt(drillKey(drillOf(s, followedRef.current)));
+        // The store names the project a PR or issue was just opened for,
+        // before the sidebar has followed it there.
+        const next = drillOf(s, s.sidebarProjectId ?? followedRef.current);
+        const nextKey = drillKey(next);
+        // Opened while closed, a detail is the entry point. Reached from
+        // another view, a PR or issue has that view's list behind it unless it
+        // is the one the view opened at; a task is always an entry point.
+        setOpenedAt((at) =>
+          !prev.rightSidebarOpen || next?.kind === "task" || nextKey === at ? nextKey : null,
+        );
         return;
       }
       // A mode change while the view is open (a cross-link to a session,

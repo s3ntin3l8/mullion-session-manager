@@ -2,25 +2,27 @@ import type { DashboardState, SidebarBack, SidebarHistoryEntry } from "./types.j
 
 export function sameSidebarTarget(a: SidebarBack, b: SidebarBack): boolean {
   if (a.kind === "task") return b.kind === "task" && a.taskId === b.taskId;
-  return (
-    b.kind === a.kind && "projectId" in b && a.projectId === b.projectId && a.number === b.number
-  );
+  if (a.kind === "tasks") return b.kind === "tasks" && a.projectId === b.projectId;
+  return b.kind === a.kind && a.projectId === b.projectId && a.number === b.number;
 }
 
 const SIDEBAR_HISTORY_CAP = 20;
 
-// Where the right sidebar is showing a detail right now (a task, a PR or an
-// issue), or null on a list / another view. A navigation that does not name its
-// own origin records this one, so Back returns to it.
+// Where the right sidebar is right now, as far as Back can return there: a
+// detail (a task, a PR or an issue) or the Tasks list; null anywhere else. A
+// navigation that does not name its own origin records this one, so Back
+// returns to it.
 export function currentSidebarLocation(s: DashboardState): SidebarBack | null {
   if (!s.rightSidebarOpen) return null;
+  const projectId = s.sidebarProjectId ?? s.followedProjectId;
   if (s.rightSidebarView === "tasks") {
-    return s.selectedTaskId !== null ? { kind: "task", taskId: s.selectedTaskId } : null;
+    if (s.selectedTaskId !== null) return { kind: "task", taskId: s.selectedTaskId };
+    return projectId !== null ? { kind: "tasks", projectId } : null;
   }
   if (s.rightSidebarView !== "github") return null;
   // The drill-in maps are keyed per project and shared with dock-panel GitHub hosts, but the
-  // sidebar shows one project: the one it follows (every project when none is published yet).
-  const shown = (id: string) => s.followedProjectId === null || Number(id) === s.followedProjectId;
+  // sidebar shows one project (every project when none is published yet).
+  const shown = (id: string) => projectId === null || Number(id) === projectId;
   for (const [id, number] of Object.entries(s.githubOpenPrByProject)) {
     if (number != null && shown(id)) return { kind: "pr", projectId: Number(id), number };
   }

@@ -5,6 +5,7 @@ import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { sessionCwdOnHost } from "./session-host.js";
 import { replayDroppedCodexStop } from "./codex-stop-replay.js";
+import { replayDroppedClaudeStop } from "./claude-stop-replay.js";
 import type { SessionInfo } from "./pty-manager.js";
 
 export interface AttachSessionParams {
@@ -178,6 +179,10 @@ async function adopt(app: FastifyInstance, id: string): Promise<AdoptOutcome> {
   // #2939 — a Stop rejected before this attach is still in the rollout.
   await replayDroppedCodexStop(app, id).catch((err) => {
     app.log.warn({ err, sessionId: id }, "codex stop replay after adoption failed");
+  });
+  // #4373 — the same for Claude Code, from the session's transcript.
+  await replayDroppedClaudeStop(app, id).catch((err) => {
+    app.log.warn({ err, sessionId: id }, "claude stop replay after adoption failed");
   });
   return "adopted";
 }

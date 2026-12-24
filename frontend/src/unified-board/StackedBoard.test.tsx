@@ -48,6 +48,7 @@ function storeState() {
     requestOpenTask,
     openRightSidebarTask,
     hideEndedSessions: false,
+    refreshTaskViews: vi.fn(async () => {}),
     refreshTasks: vi.fn(async () => {}),
     updateTask,
     createTask: vi.fn(),

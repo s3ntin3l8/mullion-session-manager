@@ -49,6 +49,10 @@ export function redact(text: string, ...secrets: string[]): string {
 /** How long a timed-out git process gets to die on SIGTERM before SIGKILL. */
 export const GIT_KILL_ESCALATION_MS = 2_000;
 
+/** How long a Windows tree kill (`kill-tree`) may take before the call resolves
+ * anyway. */
+export const GIT_TREE_KILL_WAIT_MS = 10_000;
+
 /**
  * What happens when a call outruns `timeoutMs`:
  *
@@ -64,9 +68,13 @@ export const GIT_KILL_ESCALATION_MS = 2_000;
  * - `kill-group`: the child is spawned `detached` (its own process group), and
  *   the whole group is SIGKILLed at once and the call resolved — a pre-push
  *   hook's own children die with it (runGitCommand).
+ * - `kill-tree`: `kill-group`, except on Windows, which has no process groups
+ *   (and where `detached` opens a console): `taskkill /T /F` stops the whole
+ *   tree first, and the call resolves only once that has ended (`git worktree
+ *   add`, whose checkout subprocess would otherwise keep writing).
  */
 export type GitTimeoutPolicy =
-  "settle-then-escalate" | "await-close-escalate" | "native" | "kill-group";
+  "settle-then-escalate" | "await-close-escalate" | "native" | "kill-group" | "kill-tree";
 
 /** One git invocation. */
 export interface GitInvocation {
@@ -114,6 +122,8 @@ export interface GitResult {
   code: number | null;
   stdout: string;
   stderr: string;
+  /** Set only when the timer fired; `stderr` may still hold progress output. */
+  timedOut?: true;
 }
 
 // A transient lock held by another git process (an agent's commit or fetch in
@@ -164,7 +174,8 @@ function spawnRaw(
   // Process groups are POSIX: elsewhere a fetch keeps the plain policy.
   if (process.platform === "win32") fetching = false;
   return new Promise((resolve) => {
-    const policy = inv.onTimeout ?? "settle-then-escalate";
+    let policy = inv.onTimeout ?? "settle-then-escalate";
+    if (policy === "kill-tree" && process.platform !== "win32") policy = "kill-group";
     const stdio = stdioFor(inv.capture ?? "stdout+stderr", inv.input !== undefined);
     const argv = [
       ...(inv.globalArgs ?? []),
@@ -176,6 +187,7 @@ function spawnRaw(
     let bytes = 0;
     let settled = false;
     let timedOut = false;
+    let killingTree = false;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
 
     const child = spawnChild("git", [...GIT_NO_AUTO_GC, ...argv], {
@@ -262,6 +274,29 @@ function spawnRaw(
       });
     };
 
+    // Windows: stop git and everything under it BEFORE the parent is killed
+    // (/T walks the tree from a live parent), and resolve only afterwards.
+    const killTree = () => {
+      killingTree = true;
+      let ended = false;
+      let bound: ReturnType<typeof setTimeout> | null = null;
+      const end = () => {
+        if (ended) return;
+        ended = true;
+        if (bound) clearTimeout(bound);
+        child.kill(); // a no-op once taskkill got it
+        finish({ code: null });
+      };
+      if (!child.pid) return end();
+      bound = setTimeout(end, GIT_TREE_KILL_WAIT_MS);
+      const killer = spawnChild("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      killer.on("error", end);
+      killer.on("close", end);
+    };
+
     const timer =
       policy === "native" && !fetching
         ? null
@@ -278,6 +313,7 @@ function spawnRaw(
               finish({ code: null });
               return;
             }
+            if (policy === "kill-tree") return killTree();
             terminate();
             if (policy === "settle-then-escalate") finish({ code: null });
           }, inv.timeoutMs);
@@ -286,6 +322,7 @@ function spawnRaw(
     child.on("error", (err: Error) => {
       clearKillTimer();
       win?.end({ failed: false, pid: null });
+      if (killingTree) return;
       finish({ code: null, spawnError: err });
     });
     // 'exit', not 'close': the call may have resolved already, and the group wait
@@ -296,6 +333,8 @@ function spawnRaw(
     child.on("close", (code: number | null) => {
       // A fetch keeps its escalation: the group may outlive the parent.
       if (!fetching) clearKillTimer();
+      // The tree kill resolves the call itself, once taskkill has ended.
+      if (killingTree) return;
       finish({ code });
     });
 
@@ -326,7 +365,12 @@ export async function runGit(inv: GitInvocation): Promise<GitOutcome> {
 export async function runGitResult(inv: GitInvocation): Promise<GitResult> {
   const out = await runGit(inv);
   if (out.spawnError) return { code: null, stdout: out.stdout, stderr: String(out.spawnError) };
-  return { code: out.code, stdout: out.stdout, stderr: out.stderr };
+  return {
+    code: out.code,
+    stdout: out.stdout,
+    stderr: out.stderr,
+    ...(out.timedOut ? { timedOut: true as const } : {}),
+  };
 }
 
 /** `runGit` as stdout on a clean exit, null on anything else. */

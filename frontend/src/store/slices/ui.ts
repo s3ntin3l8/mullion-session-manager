@@ -40,7 +40,7 @@ import {
   resolveTheme,
   guardTasksView,
 } from "../helpers.js";
-import type { DashboardState, UiSlice } from "../types.js";
+import type { DashboardState, SidebarBack, UiSlice } from "../types.js";
 import {
   EMPTY_FOLD_HALVES,
   moveToHalf,
@@ -61,6 +61,7 @@ import {
   pushSidebarHistory,
   sameSidebarTarget,
 } from "../sidebarHistory.js";
+import { createSettingsReader, shareUnchanged } from "../settingsSync.js";
 
 // How many recently focused sessions the store remembers (recentSessionIds).
 const RECENT_SESSION_LIMIT = 20;
@@ -172,6 +173,50 @@ export function __discardPendingSettingsPatchForTests(): void {
 let launcherSeq = 0;
 
 export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set, get) => {
+  // The patch that pins the sidebar to a project (RightSidebar reads the request).
+  const projectRequest = (s: DashboardState, projectId: number) => ({
+    sidebarProjectId: projectId,
+    rightSidebarProjectRequest: {
+      projectId,
+      nonce: (s.rightSidebarProjectRequest?.nonce ?? 0) + 1,
+    },
+  });
+
+  // Opens a PR or an issue in one store update, so no subscriber sees the GitHub
+  // view without its detail (the phone reads that to tell what the view opened at).
+  const openGithubDetail = (
+    to: Extract<SidebarBack, { kind: "pr" | "issue" }>,
+    back: SidebarBack | null | undefined,
+  ) => {
+    writeString(STORAGE_KEYS.rightSidebarView, "github");
+    writeBool(STORAGE_KEYS.rightSidebarOpen, true);
+    set((s) => {
+      const current = currentSidebarLocation(s);
+      const reset = sidebarEntryReset(s, "github");
+      // The panel renders an open PR before an open issue, so a leftover drill-in of the
+      // other kind would hide this one: only one is ever open.
+      return {
+        ...reset,
+        rightSidebarView: "github",
+        rightSidebarOpen: true,
+        githubOpenPrByProject: {
+          ...(reset.githubOpenPrByProject ?? s.githubOpenPrByProject),
+          [to.projectId]: to.kind === "pr" ? to.number : null,
+        },
+        githubOpenIssueByProject: {
+          ...(reset.githubOpenIssueByProject ?? s.githubOpenIssueByProject),
+          [to.projectId]: to.kind === "issue" ? to.number : null,
+        },
+        sidebarHistory: pushSidebarHistory(
+          back === null ? s.sidebarHistory : pruneSidebarHistory(s.sidebarHistory, current),
+          to,
+          back === undefined ? current : back,
+        ),
+        ...projectRequest(s, to.projectId),
+      };
+    });
+  };
+
   // Closure-scoped (not React/store state) — accumulates across rapid
   // updateSettings() calls between debounce windows, same pattern
   // startLiveRefresh's own timer/cleanup closures use (slices/sessions.ts).
@@ -222,7 +267,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     set({
       settings: next,
       theme: resolveTheme(next.theme),
-      terminalPrefs: deriveTerminalPrefs(next),
+      terminalPrefs: shareUnchanged(get().terminalPrefs, deriveTerminalPrefs(next)),
       hideEndedSessions: next.sessions.hideEndedSessions,
       showTaskSessions: next.sessions.showTaskSessions,
       // Task Master Settings UI follow-up — recomputed on every settings
@@ -244,6 +289,32 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     });
     writeString(STORAGE_KEYS.themeHint, resolveTheme(next.theme));
   }
+
+  function withPatch(base: AppSettings, patch: SettingsPatch): AppSettings {
+    // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
+    // param) — `base` has already drifted from the defaults once one patch is
+    // on it, so deepMerge can't infer a field's nullability from it alone. See
+    // deepMerge's own doc comment (settingsMerge.ts) for the null <-> value
+    // transition bug this fixes.
+    return withWholeRoundModels(
+      withWholeMcpServers(
+        withWholeProviderMap(deepMerge(base, patch, DEFAULT_SETTINGS), patch),
+        patch,
+      ),
+      patch,
+    );
+  }
+
+  // An edit still waiting for its debounce stays on top of the server's copy.
+  const readSettings = createSettingsReader((fetched) => {
+    const { settings, settingsLoaded } = get();
+    const next = shareUnchanged(
+      settings,
+      pendingPatch ? withPatch(fetched, pendingPatch) : fetched,
+    );
+    if (next !== settings || !settingsLoaded) applySettings(next);
+    if (!settingsLoaded) set({ settingsLoaded: true });
+  });
 
   // #3010 — applies one change to the active workspace's halves and keeps
   // the device-local copy in step. A no-op change writes nothing.
@@ -311,6 +382,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     taskSelectionSeq: 0,
     sidebarHistory: [],
     followedProjectId: null,
+    sidebarProjectId: null,
+    tasksListUi: null,
     highlightedPanelId: null,
     newPanelIds: [],
     activePanelId: null,
@@ -415,27 +488,15 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       get().setViewMode("list");
     },
 
-    hydrateSettings: async () => {
-      const settings = await api.getSettings();
-      applySettings(settings);
-      set({ settingsLoaded: true });
-    },
+    hydrateSettings: readSettings,
+
+    refetchSettings: () =>
+      readSettings().catch((err) => {
+        console.error("Failed to refetch settings", err);
+      }),
 
     updateSettings: (patch) => {
-      // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
-      // param) — `get().settings` has already drifted from the defaults by
-      // the time a second updateSettings() call lands, so deepMerge can't
-      // infer a field's nullability from it alone. See deepMerge's own doc
-      // comment (settingsMerge.ts) for the null <-> value transition bug
-      // this fixes.
-      const next = withWholeRoundModels(
-        withWholeMcpServers(
-          withWholeProviderMap(deepMerge(get().settings, patch, DEFAULT_SETTINGS), patch),
-          patch,
-        ),
-        patch,
-      );
-      applySettings(next);
+      applySettings(withPatch(get().settings, patch));
 
       pendingPatch = pendingPatch
         ? withWholeRoundModels(
@@ -511,12 +572,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         rightSidebarOpen: true,
         sidebarHistory: [],
         ...sidebarEntryReset(s, view),
-        ...(projectId !== undefined && {
-          rightSidebarProjectRequest: {
-            projectId,
-            nonce: (s.rightSidebarProjectRequest?.nonce ?? 0) + 1,
-          },
-        }),
+        ...((!s.rightSidebarOpen || s.rightSidebarView !== view) && { tasksListUi: null }),
+        ...(projectId !== undefined && projectRequest(s, projectId)),
       }));
     },
 
@@ -591,37 +648,11 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
 
     clearRightSidebarPruneRequest: () => set({ rightSidebarPruneRequest: null }),
 
-    openRightSidebarPr: (projectId, number, back) => {
-      // View switch first: entering GitHub resets the drill-in, so the PR is
-      // set after it.
-      const current = currentSidebarLocation(get());
-      const origin = back === undefined ? current : back;
-      const history =
-        back === null ? get().sidebarHistory : pruneSidebarHistory(get().sidebarHistory, current);
-      get().openRightSidebarView("github", projectId);
-      // The panel renders an open PR before an open issue, so a leftover issue drill-in would
-      // hide this PR's sibling (and vice versa below): only one is ever open.
-      get().setGithubOpenIssue(projectId, null);
-      get().setGithubOpenPr(projectId, number);
-      set({
-        sidebarHistory: pushSidebarHistory(history, { kind: "pr", projectId, number }, origin),
-      });
-    },
+    openRightSidebarPr: (projectId, number, back) =>
+      openGithubDetail({ kind: "pr", projectId, number }, back),
 
-    openRightSidebarIssue: (projectId, number, back) => {
-      // Same ordering as openRightSidebarPr: entering GitHub resets the
-      // drill-in, so the issue is set after the view switch.
-      const current = currentSidebarLocation(get());
-      const origin = back === undefined ? current : back;
-      const history =
-        back === null ? get().sidebarHistory : pruneSidebarHistory(get().sidebarHistory, current);
-      get().openRightSidebarView("github", projectId);
-      get().setGithubOpenPr(projectId, null);
-      get().setGithubOpenIssue(projectId, number);
-      set({
-        sidebarHistory: pushSidebarHistory(history, { kind: "issue", projectId, number }, origin),
-      });
-    },
+    openRightSidebarIssue: (projectId, number, back) =>
+      openGithubDetail({ kind: "issue", projectId, number }, back),
 
     toggleRightSidebar: () => {
       if (get().rightSidebarOpen) {
@@ -645,6 +676,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       set({
         rightSidebarOpen: false,
         sidebarHistory: [],
+        tasksListUi: null,
         // A task detail is transient too (#2973): without this, every way of
         // closing the drawer left the detail selected, so reopening Tasks
         // landed on it again and only the Back chevron led to the list.
@@ -770,12 +802,42 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     },
 
     selectTask: (taskId) => {
+      set((s) => {
+        // A row of the Tasks list opens its task here: remember the list (#4381).
+        const current = currentSidebarLocation(s);
+        return {
+          selectedTaskId: taskId,
+          taskSelectionSeq: s.taskSelectionSeq + 1,
+          sidebarHistory:
+            taskId !== null && current?.kind === "tasks"
+              ? pushSidebarHistory([], { kind: "task", taskId }, current)
+              : [],
+        };
+      });
+    },
+
+    openRightSidebarTasksList: (projectId) => {
+      // Task Master was turned off meanwhile: the guard picks another view.
+      if (guardTasksView("tasks", get()) !== "tasks") {
+        get().openRightSidebarView("tasks", projectId);
+        return;
+      }
+      writeString(STORAGE_KEYS.rightSidebarView, "tasks");
+      writeBool(STORAGE_KEYS.rightSidebarOpen, true);
       set((s) => ({
-        selectedTaskId: taskId,
+        rightSidebarView: "tasks",
+        rightSidebarOpen: true,
+        selectedTaskId: null,
         taskSelectionSeq: s.taskSelectionSeq + 1,
         sidebarHistory: [],
+        // Pinned only when the sidebar is elsewhere, so a following picker stays following.
+        ...(s.sidebarProjectId !== projectId && projectRequest(s, projectId)),
       }));
     },
+
+    setTasksListUi: (tasksListUi) => set({ tasksListUi }),
+
+    setSidebarProjectId: (sidebarProjectId) => set({ sidebarProjectId }),
 
     takeSidebarBack: (to) => {
       const history = get().sidebarHistory;

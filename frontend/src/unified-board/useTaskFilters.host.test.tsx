@@ -3,7 +3,7 @@
 // local-only install, and a saved host that has since vanished matches nothing until
 // the user resets filters.
 import { describe, it, expect, beforeEach } from "vitest";
-import { render, screen, renderHook, act } from "@testing-library/react";
+import { render, screen, renderHook, act, fireEvent } from "@testing-library/react";
 import { makeHost, makeTask } from "../test/fixtures.js";
 import { STORAGE_KEYS } from "../lib/persistedState.js";
 import { TaskFacetsPanel } from "./TaskFacetsPanel.js";
@@ -57,7 +57,7 @@ describe("host facet", () => {
       return render(<TaskFacetsPanel api={result.current} projects={[]} />);
     };
     const withRemote = view(remote);
-    expect(screen.getByText("Host")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Host" }));
     expect(screen.getByText("mac-mini")).toBeTruthy();
     expect(screen.getByText("Not placed yet")).toBeTruthy();
     withRemote.unmount();

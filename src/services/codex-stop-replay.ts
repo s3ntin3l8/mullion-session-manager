@@ -4,11 +4,10 @@
 // that the reconciler never saw, as the same progress message mapCodexStop
 // emits (forwarder-core.mjs). A failed completion, rate-limited or otherwise,
 // is not a Stop.
-import { eq, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
-import { tasks } from "../db/schema.js";
 import type { HookMessage } from "./hook-protocol.js";
+import { taskReplaySince } from "./task-replay-since.js";
 
 /** session id -> turn id already replayed in this process. The persisted
  * `lastTurnEndedAt` check is what actually stops a second apply; this only
@@ -39,21 +38,9 @@ export async function replayDroppedCodexStop(
   app: FastifyInstance,
   sessionId: string,
 ): Promise<void> {
-  const sessionNumericId = Number(sessionId);
-  if (!Number.isInteger(sessionNumericId)) return;
-
-  const rows = app.db
-    .select()
-    .from(tasks)
-    .where(or(eq(tasks.sessionId, sessionNumericId), eq(tasks.reviewSessionId, sessionNumericId)))
-    .all();
-  const task = rows.find(
-    (row) => row.status === "claimed" || row.status === "in_progress" || row.status === "reviewing",
-  );
-  if (!task) return;
-  const since = task.sessionId === sessionNumericId ? task.claimedAt : task.reviewingAt;
+  const since = taskReplaySince(app, sessionId);
   if (since === null) return;
-  await replayCodexStopSince(app, sessionId, since.getTime());
+  await replayCodexStopSince(app, sessionId, since);
 }
 
 /**

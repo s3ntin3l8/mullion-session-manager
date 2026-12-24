@@ -1,9 +1,10 @@
 import { QUICK_VIEWS, followOption } from "./taskFilters.js";
 import type { TaskFilterApi } from "./useTaskFilters.js";
-import { EpicChecklist, HostChecklist, ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { TaskFilterSections } from "./TaskFilterSections.js";
 
 // The optional left rail of the board's filter bar (#2840, mockup variant 1c): state,
-// projects and epics with counts, for installs with many of each. A second view of
+// projects and the filter sections with counts, for installs with many of each. A second view of
 // the same filter state the bar edits, not a second state: both write through `api`.
 export function TaskFacetsPanel({
   api,
@@ -42,15 +43,7 @@ export function TaskFacetsPanel({
           follow={followOption(api, projects)}
         />
       )}
-      <EpicChecklist
-        epicOpts={api.epicOpts}
-        noEpic={api.noEpic}
-        selectedEpics={filters.epicKeys}
-        onToggleEpic={api.toggleEpic}
-      />
-      {api.showHostFacet && (
-        <HostChecklist hostOpts={api.hostOpts} selected={filters.hosts} onToggle={api.toggleHost} />
-      )}
+      <TaskFilterSections api={api} multiple />
     </aside>
   );
 }

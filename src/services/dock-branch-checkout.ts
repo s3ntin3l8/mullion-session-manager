@@ -11,7 +11,7 @@ import {
 } from "./git-worktree.js";
 import { getHostRow } from "./host-registry.js";
 import { ensureHostBranch } from "./host-git.js";
-import { isOutcomeUnknown } from "./remote-host-errors.js";
+import { isOutcomeUnknown, slowHostDetail } from "./remote-host-errors.js";
 import { resolveBackend } from "./session-backend.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
 
@@ -80,7 +80,9 @@ export async function checkoutDockBranch(
       "checkoutBranchWorktree: host unreachable or rejected the request",
     );
     const message = err instanceof Error ? err.message : String(err);
-    if (isOutcomeUnknown(err)) return { ok: false, reason: "outcome-unknown", detail: message };
+    if (isOutcomeUnknown(err)) {
+      return { ok: false, reason: "outcome-unknown", detail: slowHostDetail(err) ?? message };
+    }
     return { ok: false, reason: "worktree-failed", detail: `${hostName}: ${message}` };
   }
   if (result !== null && !isCheckoutFailure(result)) return { ok: true, path: result.path };

@@ -81,8 +81,19 @@ describe("createFilesClient", () => {
       ["/internal/project-files/search", { cwd: "/p", query: "needle" }],
       ["/internal/scaffold-scan", { cwd: "/p" }],
     ]);
-    // None of them overrides the client's default budget.
-    expect(request.mock.calls.every((call) => call[2] === undefined)).toBe(true);
+    // Every change states its own budget (#4328); the reads keep the default.
+    expect(request.mock.calls.map((call) => call[2])).toEqual([
+      60_000,
+      undefined,
+      undefined,
+      undefined,
+      15_000,
+      15_000,
+      60_000,
+      15_000,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("streams an upload over the host's transport under the idle budget", async () => {

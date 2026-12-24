@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { LOCAL_HOST_ID, getHostRow, isHostApproved } from "./host-registry.js";
-import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
+import { HOST_AWAITING_APPROVAL_MESSAGE, hostUnreachableText } from "./remote-host-errors.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { isSiblingWorktreeCwd } from "./session-cwd.js";
@@ -207,7 +207,7 @@ export async function resolveExecutionContext(
       );
     }
     app.log.warn({ err, hostId }, "couldn't reach the remote host to list its worktrees");
-    return fail("host_unavailable", `Host ${hostId} is unreachable`);
+    return fail("host_unavailable", hostUnreachableText(hostId, err));
   }
 }
 

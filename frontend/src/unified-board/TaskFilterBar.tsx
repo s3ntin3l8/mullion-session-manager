@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
@@ -8,7 +8,11 @@ import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { TaskSlotsControl } from "./TaskSlotsControl.js";
-import { DisplayMenuPanel, FilterMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { DisplayMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
+import { TaskFilterSections } from "./TaskFilterSections.js";
+import { TaskViewsPanel } from "./TaskViewsPanel.js";
+import { useTaskViews } from "./useTaskViews.js";
+import type { TaskViewsApi } from "./useTaskViews.js";
 import {
   NO_EPIC,
   QUICK_VIEWS,
@@ -37,6 +41,14 @@ function FilterToken({
       </button>
     </span>
   );
+}
+
+// Re-reads the list each time the menu opens: another device may have changed it.
+function ViewsMenuBody({ api, close }: { api: TaskViewsApi; close: () => void }) {
+  const { refresh } = api;
+  const [onOpen] = useState(() => refresh);
+  useEffect(onOpen, [onOpen]);
+  return <TaskViewsPanel api={api} onChosen={close} />;
 }
 
 // The Task Master board's single filter row (epic #2847, #2840; mockup view
@@ -79,6 +91,10 @@ export function TaskFilterBar({
 }) {
   const { filters } = api;
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const savedViews = useTaskViews(api);
+  const viewName = savedViews.current
+    ? `${savedViews.current.name}${savedViews.changed ? " (changed)" : ""}`
+    : null;
 
   const newBtn = (
     // Named and titled "New task" either way: where the filter row is too
@@ -111,31 +127,7 @@ export function TaskFilterBar({
       follow={followOption(api, projects, phone)}
     />
   );
-  const filterPanel = (
-    <FilterMenuPanel
-      epicOpts={api.epicOpts}
-      noEpic={api.noEpic}
-      selectedEpics={filters.epicKeys}
-      onToggleEpic={api.toggleEpic}
-      agentOpts={api.agentOpts}
-      selectedAgents={filters.agents}
-      onToggleAgent={api.toggleAgent}
-      hostOpts={api.hostOpts}
-      selectedHosts={filters.hosts}
-      onToggleHost={api.showHostFacet ? api.toggleHost : undefined}
-      waitOpts={api.waitOpts}
-      selectedWaitKinds={filters.waitKinds}
-      onToggleWaitKind={api.toggleWaitKind}
-      typeOpts={api.typeOpts}
-      selectedTypes={filters.types}
-      onToggleType={api.toggleType}
-      areaOpts={api.areaOpts}
-      selectedAreas={filters.areas}
-      onToggleArea={api.toggleArea}
-      unblocking={filters.unblocking}
-      onUnblocking={api.setUnblocking}
-    />
-  );
+  const filterPanel = <TaskFilterSections api={api} />;
   const displayPanel = (
     <DisplayMenuPanel
       hideDone={api.hideDone}
@@ -219,6 +211,46 @@ export function TaskFilterBar({
     </div>
   );
 
+  // What a saved view names that is gone. It stays selected, so it has to be
+  // visible and removable.
+  const projectIdsWithout = (id: number) => filters.projectIds.filter((p) => p !== id);
+  const missingProjectTokens = api.missing.projectIds.map((id) => (
+    <FilterToken
+      key={`project-${id}`}
+      text="Project no longer exists"
+      removeLabel="Remove missing project filter"
+      onRemove={() => api.setProjectIds(projectIdsWithout(id))}
+    />
+  ));
+  const epicText = (key: string) =>
+    api.missing.epicKeys.includes(key)
+      ? "Epic no longer exists"
+      : `Epic: ${key === NO_EPIC ? "No epic" : (api.epicOpts.find((o) => o.key === key)?.label ?? key)}`;
+  const epicTokens = (keys: string[]) =>
+    keys.map((key) => (
+      <FilterToken
+        key={key}
+        text={epicText(key)}
+        removeLabel={`Remove epic filter ${epicText(key).replace(/^Epic: /, "")}`}
+        onRemove={() => api.toggleEpic(key)}
+      />
+    ));
+  const hostTokens = (ids: string[]) =>
+    ids.map((host) => {
+      const gone = api.missing.hosts.includes(host);
+      const label = api.hostLabel(host);
+      return (
+        <FilterToken
+          key={host}
+          text={gone ? "Host no longer exists" : `Host: ${label}`}
+          removeLabel={`Remove host filter ${label}`}
+          onRemove={() => api.toggleHost(host)}
+        />
+      );
+    });
+  const missingCount =
+    api.missing.projectIds.length + api.missing.epicKeys.length + api.missing.hosts.length;
+
   if (phone) {
     const count = activeFilterCount(filters, api.hideDone);
     return (
@@ -244,7 +276,11 @@ export function TaskFilterBar({
           aria-haspopup="dialog"
           aria-label={count > 0 ? `Filter, ${count} active` : "Filter"}
           title="Filter"
-          onClick={() => setFilterSheetOpen(true)}
+          onClick={() => {
+            // The sheet's counterpart to ViewsMenuBody's refresh on open.
+            savedViews.refresh();
+            setFilterSheetOpen(true);
+          }}
         >
           <FilterIcon size={18} aria-hidden="true" />
           {count > 0 && (
@@ -265,6 +301,15 @@ export function TaskFilterBar({
           portal={false}
         >
           <div className="tasks-phone-filter-body">
+            <TaskViewsPanel api={savedViews} />
+            {viewName !== null && <div className="task-pop-note">Showing {viewName}</div>}
+            {missingCount > 0 && (
+              <div className="task-filter-tokens" role="group" aria-label="Missing filters">
+                {missingProjectTokens}
+                {epicTokens(api.missing.epicKeys)}
+                {hostTokens(api.missing.hosts)}
+              </div>
+            )}
             {searchBox}
             {quickViews}
             {showProjects && projectsPanel}
@@ -276,10 +321,10 @@ export function TaskFilterBar({
     );
   }
 
-  const projectNames = projects
-    .filter((p) => filters.projectIds.includes(p.id))
-    .map((p) => p.name)
-    .join(", ");
+  const projectNames = [
+    ...projects.filter((p) => filters.projectIds.includes(p.id)).map((p) => p.name),
+    ...api.missing.projectIds.map(() => "Missing project"),
+  ].join(", ");
   const projectSummary = api.followActive
     ? `◎ ${projectNames || "All projects"}`
     : filters.projectIds.length === 0
@@ -295,9 +340,6 @@ export function TaskFilterBar({
     (filters.types.length > 0 ? 1 : 0) +
     (filters.areas.length > 0 ? 1 : 0) +
     (filters.unblocking ? 1 : 0);
-  const epicLabel = (key: string) =>
-    key === NO_EPIC ? "No epic" : (api.epicOpts.find((o) => o.key === key)?.label ?? key);
-
   return (
     <div className="task-filter-bar">
       <div className="tasks-panel-toolbar task-filter-row">
@@ -309,7 +351,7 @@ export function TaskFilterBar({
             className={`task-pop-btn task-facets-toggle${facetsShown ? " active" : ""}`}
             aria-label="Facets panel"
             aria-pressed={facetsShown}
-            title="Show or hide the facets panel (state, projects, epics)"
+            title="Show or hide the facets panel (state, projects and filters)"
             onClick={() => api.setFacets(facetsShown ? "off" : "on")}
           >
             <SidebarToggleIcon size={14} aria-hidden="true" />
@@ -326,6 +368,15 @@ export function TaskFilterBar({
           )}
           {quickViews}
           {searchBox}
+          <FilterPopover
+            ariaLabel="Views"
+            buttonLabel={viewName === null ? "Views" : `Views: ${viewName}`}
+            label={<span className="task-views-label">{viewName ?? "Views"}</span>}
+            active={viewName !== null}
+            className="task-views-pop"
+          >
+            {(close) => <ViewsMenuBody api={savedViews} close={close} />}
+          </FilterPopover>
           <FilterPopover
             ariaLabel="Filter"
             buttonLabel={filterDims > 0 ? `Filter ${filterDims} active` : "Filter"}
@@ -353,20 +404,10 @@ export function TaskFilterBar({
         </div>
         {newBtn}
       </div>
-      {filterDims > 0 && (
+      {(filterDims > 0 || missingCount > 0) && (
         <div className="task-filter-tokens" role="group" aria-label="Active filters">
-          {filters.epicKeys.map((key) => (
-            <span key={key} className="task-token">
-              Epic: {epicLabel(key)}
-              <button
-                type="button"
-                aria-label={`Remove epic filter ${epicLabel(key)}`}
-                onClick={() => api.toggleEpic(key)}
-              >
-                <CloseIcon size={10} aria-hidden="true" />
-              </button>
-            </span>
-          ))}
+          {missingProjectTokens}
+          {epicTokens(filters.epicKeys)}
           {filters.agents.map((agent) => (
             <span key={agent} className="task-token">
               Agent: {agent}
@@ -379,21 +420,7 @@ export function TaskFilterBar({
               </button>
             </span>
           ))}
-          {filters.hosts.map((host) => {
-            const label = api.hostLabel(host);
-            return (
-              <span key={host} className="task-token">
-                Host: {label}
-                <button
-                  type="button"
-                  aria-label={`Remove host filter ${label}`}
-                  onClick={() => api.toggleHost(host)}
-                >
-                  <CloseIcon size={10} aria-hidden="true" />
-                </button>
-              </span>
-            );
-          })}
+          {hostTokens(filters.hosts)}
           {filters.unblocking && (
             <FilterToken
               text="Unblocks others"

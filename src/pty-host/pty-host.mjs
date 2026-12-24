@@ -30,8 +30,10 @@
 //
 // The master itself (internal: `-n` launches it, detached). Exits when the
 // program does. The logic lives in master.mjs; this file only parses argv.
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSession, serve } from "./master.mjs";
+import { createSessionJob, lingerWhileOccupied } from "./job.mjs";
+import { createSession, isServing, serve } from "./master.mjs";
 import { TOKEN_ENV } from "./protocol.mjs";
 
 const [mode, endpoint, program, ...args] = process.argv.slice(2);
@@ -44,14 +46,25 @@ if (mode === "-n") {
     await createSession(endpoint, program, args, { entry: fileURLToPath(import.meta.url) }),
   );
 } else {
+  // Before the program starts, so that everything it starts is born in the
+  // session's job (job.mjs); null everywhere but Windows.
+  const job = createSessionJob(endpoint);
   const master = serve(endpoint, program, args, {
     // The session token comes from the environment (never argv, which other
     // processes can read); serve() keeps it out of the program's own env.
     token: process.env[TOKEN_ENV] ?? "",
-    onExit: (code) => process.exit(code),
+    onExit: async (code) => {
+      // 0: the program ran and has exited (1: it never started).
+      if (job && code === 0) {
+        // Not to hold the session's directory open while waiting.
+        process.chdir(path.dirname(process.execPath));
+        await lingerWhileOccupied(job, { replaced: () => isServing(endpoint) });
+      }
+      process.exit(code);
+    },
   });
   // A polite stop (POSIX) takes the program down with the master; its exit
-  // then ends the master. On Windows the backend stops the whole tree with
-  // `taskkill /T /F` instead.
+  // then ends the master. On Windows the backend terminates the session's job
+  // instead.
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => master.stop());
 }

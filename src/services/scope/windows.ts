@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openSessionJob, type SessionJob } from "../../pty-host/job.mjs";
 import { EXIT_ENDPOINT_IN_USE } from "../../pty-host/master.mjs";
 import { TOKEN_ENV } from "../../pty-host/protocol.mjs";
 import type { CgroupProcess } from "../cgroup-inventory.js";
@@ -14,13 +15,8 @@ import { probeSocket } from "../unix-socket.js";
 import { descendantsOf, type ProcessEntry } from "./detached.js";
 import { sessionSocketPath } from "./dtach.js";
 import { spawnScopeProcess } from "./spawn.js";
+import { PROCESS_TABLE_TIMEOUT_MS, TASKKILL_TIMEOUT_MS } from "../terminate-budget.js";
 import type { ScopeBackend, ScopeLaunchSpec, ScopeLiveness } from "./types.js";
-
-/** How long the process-table read may take before it counts as "could not read". */
-const PROCESS_TABLE_TIMEOUT_MS = 15_000;
-
-/** How long `taskkill` may take. */
-const TASKKILL_TIMEOUT_MS = 10_000;
 
 /**
  * The process table, as JSON, from the CIM provider — the one source on
@@ -131,9 +127,10 @@ export interface WindowsScopeBackendOptions {
  * session's named pipe: something accepts -> alive; no such pipe (ENOENT) ->
  * dead; anything else -> unknown, never widened to dead.
  *
- * **Identity** is the endpoint again: the master's command line names it
- * (`--serve <endpoint>`), which is what teardown and the process inventory
- * match the process table against.
+ * **Identity** is the endpoint again: the session's job object is named after
+ * it (src/pty-host/job.mjs), and teardown and the process inventory go through
+ * that job. A master started before there were jobs is still found the old
+ * way, by its command line (`--serve <endpoint>`) in the process table.
  */
 export class WindowsScopeBackend implements ScopeBackend {
   readonly kind = "pty-host";
@@ -312,43 +309,93 @@ export class WindowsScopeBackend implements ScopeBackend {
   }
 
   /**
-   * Stops the session: the master AND everything under it — the shell, the
-   * agent, its MCP servers — with `taskkill /T /F`, the Windows equivalent of
-   * stopping a scope's whole cgroup. A pipe leaves nothing behind once its
+   * Stops the session by terminating its job object: the master and every
+   * process the session started, orphans included, with no process listing —
+   * the Windows equivalent of stopping a scope's whole cgroup. A session
+   * without a job (started by an older release) has its master's tree killed
+   * with `taskkill /T /F` instead. A pipe leaves nothing behind once its
    * master is gone, so there is no file to clean up.
+   *
+   * Rejects when the session could not be stopped; its token then stays, so
+   * it remains attachable and can be stopped again. That reaches this
+   * backend's callers only: `DELETE /api/sessions/:id` still answers 204,
+   * because killSession (session-lifecycle-kill.ts) logs the rejection and
+   * keeps the row killed.
    */
   async stop(id: string): Promise<void> {
+    const endpoint = this.endpointFor(id);
+    const job = openSessionJob(endpoint);
+    if (job) {
+      try {
+        await terminateJob(job, id);
+      } finally {
+        job.close();
+      }
+      // Still served: a master outside the job (one that could not join it).
+      if ((await probeSocket(endpoint)) !== "live") {
+        removePtyHostToken(this.opts.sessionsDir, id);
+        return;
+      }
+    }
+    await this.killMasterTree(id, endpoint);
+    removePtyHostToken(this.opts.sessionsDir, id);
+  }
+
+  /** The stop for a master that is in no job: find it, and kill its tree. */
+  private async killMasterTree(id: string, endpoint: string): Promise<void> {
     const found = await this.findMaster(id);
-    // Could not read the process table: the master may still be running, so
-    // its token stays — removing it would make a live session unattachable.
-    if (found === null) return;
+    if (found === null) {
+      // Nothing serves the pipe, so there is no master left to look for.
+      if ((await probeSocket(endpoint)) === "dead") return;
+      throw new Error(`could not stop session ${id}: the process listing could not be read`);
+    }
     const pid = found.master;
+    let killed = false;
     if (pid !== undefined) {
-      await new Promise<void>((resolve) => {
+      killed = await new Promise<boolean>((resolve) => {
         execFile(
           "taskkill",
           ["/T", "/F", "/PID", String(pid)],
           { timeout: TASKKILL_TIMEOUT_MS, windowsHide: true },
-          // Already gone, or not ours to kill — either way nothing to do here.
-          () => resolve(),
+          (err) => resolve(!err),
         );
       });
     }
-    removePtyHostToken(this.opts.sessionsDir, id);
+    // The pipe decides, not the exit code: taskkill can report an error for a
+    // child that was ending anyway.
+    const probe = await probeSocket(endpoint);
+    if (probe === "live" || (!killed && probe !== "dead")) {
+      throw new Error(`could not stop session ${id}: it may still be running`);
+    }
   }
 
   /**
-   * The processes in this session — the master, the program, and everything
-   * under them. `cmdline` is a DISPLAY string split on whitespace, as on
-   * macOS: Windows hands out a command line, not an argv.
+   * The processes in this session — everything in its job, or for a session
+   * without one the master and everything under it. `cmdline` is a DISPLAY
+   * string split on whitespace, as on macOS: Windows hands out a command line,
+   * not an argv.
    */
   async listProcesses(id: string): Promise<CgroupProcess[]> {
-    const found = await this.findMaster(id);
-    if (!found || found.master === undefined) return [];
-    const { table, master } = found;
+    const job = openSessionJob(this.endpointFor(id));
+    let pids: number[] | null = null;
+    if (job) {
+      try {
+        pids = job.pids();
+      } finally {
+        job.close();
+      }
+    }
+    let table: ProcessEntry[];
+    if (pids) {
+      table = (await this.readProcessTable()) ?? [];
+    } else {
+      const found = await this.findMaster(id);
+      if (!found || found.master === undefined) return [];
+      table = found.table;
+      pids = [found.master, ...descendantsOf(table, found.master).map((entry) => entry.pid)];
+    }
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
-    const tree = [master, ...descendantsOf(table, master).map((entry) => entry.pid)];
-    return tree.map((pid) => {
+    return pids.map((pid) => {
       const entry = byPid.get(pid);
       const argv = entry ? splitCommandLine(entry.command) : [];
       return {
@@ -358,6 +405,29 @@ export class WindowsScopeBackend implements ScopeBackend {
         cmdline: argv,
       };
     });
+  }
+}
+
+/** How long a terminated job may take to empty (termination is asynchronous). */
+const JOB_EXIT_TIMEOUT_MS = 10_000;
+const JOB_EXIT_POLL_MS = 50;
+
+/** Terminates `job` and waits for it to empty; rejects when it does not. */
+async function terminateJob(job: SessionJob, id: string): Promise<void> {
+  // A Mullion started by hand from inside the session is in its job, along
+  // with every session it launched since: terminating would take them all.
+  if (job.pids()?.includes(process.pid)) {
+    throw new Error(`could not stop session ${id}: Mullion itself is running inside it`);
+  }
+  if (!job.terminate()) {
+    throw new Error(`could not stop session ${id}: its job object could not be terminated`);
+  }
+  const deadline = Date.now() + JOB_EXIT_TIMEOUT_MS;
+  while (job.pids()?.length !== 0) {
+    if (Date.now() > deadline) {
+      throw new Error(`could not stop session ${id}: processes are still running in its job`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, JOB_EXIT_POLL_MS));
   }
 }
 

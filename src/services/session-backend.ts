@@ -25,6 +25,7 @@ import {
   HostOutcomeUnknownError,
   isHostBusyError,
   isOutcomeUnknown,
+  slowHostDetail,
   unknownOutcomeText,
 } from "./remote-host-errors.js";
 import { invalidateRemoteWorktreeCache } from "./remote-worktree-cache.js";
@@ -87,6 +88,7 @@ import {
   type WaitOutputRequest,
 } from "./session-prompt.js";
 import type { PromptInput } from "./session-prompt.js";
+import { yieldWhileKilling } from "./task-slow-work.js";
 import { deliverInterrupt, type InterruptOutcome } from "./session-interrupt.js";
 
 /**
@@ -104,7 +106,7 @@ export class MutationOutcomeUnknownError extends HostOutcomeUnknownError {
   ) {
     super(hostId, cause);
     this.name = "MutationOutcomeUnknownError";
-    this.message = unknownOutcomeText(`the ${op} request`);
+    this.message = unknownOutcomeText(`the ${op} request`, slowHostDetail(cause));
   }
 }
 
@@ -113,7 +115,7 @@ export class MutationOutcomeUnknownError extends HostOutcomeUnknownError {
 export function unknownOutcomeMessage(err: unknown): string | null {
   if (err instanceof MutationOutcomeUnknownError) return err.message;
   if (isOutcomeUnknown(err)) {
-    return unknownOutcomeText("the request");
+    return unknownOutcomeText("the request", slowHostDetail(err));
   }
   return null;
 }
@@ -680,7 +682,7 @@ class LocalBackend implements SessionBackend {
   }
 
   async terminate(id: string): Promise<void> {
-    await this.app.pty.terminate(id);
+    await yieldWhileKilling(this.app.pty.terminate(id));
   }
 
   async getScrollback(id: string): Promise<Buffer> {
@@ -1140,7 +1142,7 @@ export class RemoteBackend implements SessionBackend {
   }
 
   terminate(id: string): Promise<void> {
-    return this.mutating("terminate", this.client.sessions.terminate(id));
+    return yieldWhileKilling(this.mutating("terminate", this.client.sessions.terminate(id)));
   }
 
   getScrollback(id: string): Promise<Buffer> {
@@ -1302,7 +1304,10 @@ export class RemoteBackend implements SessionBackend {
     if (mutating && isOutcomeUnknown(err)) {
       return {
         status: 502,
-        error: `the connection to the session's host was lost after the request was sent, so the ${op} request MAY HAVE BEEN DELIVERED (outcome unknown); check the session's output before sending it again`,
+        error:
+          slowHostDetail(err) === undefined
+            ? `the connection to the session's host was lost after the request was sent, so the ${op} request MAY HAVE BEEN DELIVERED (outcome unknown); check the session's output before sending it again`
+            : unknownOutcomeText(`the ${op} request`, slowHostDetail(err)),
       };
     }
     if (err instanceof HostRequestError) {
@@ -1324,7 +1329,7 @@ export class RemoteBackend implements SessionBackend {
         error: `the session's host rejected the request (HTTP ${err.statusCode})`,
       };
     }
-    return { status: 502, error: "the session's host is unreachable" };
+    return { status: 502, error: slowHostDetail(err) ?? "the session's host is unreachable" };
   }
 
   createWorktree(

@@ -14,9 +14,9 @@ export type { GitPullReason, GitPullResult };
 // Same absolute-path + no-".."-segment guard, gitEnv(), and timeout posture
 // as git-fetch.ts and git-branch-delete.ts.
 
-const FETCH_TIMEOUT_MS = 30_000;
-const MERGE_TIMEOUT_MS = 10_000;
-const STATUS_TIMEOUT_MS = 5_000;
+export const PULL_FETCH_TIMEOUT_MS = 30_000;
+export const PULL_MERGE_TIMEOUT_MS = 10_000;
+export const PULL_STATUS_TIMEOUT_MS = 5_000;
 
 function runGit(
   cwd: string,
@@ -106,7 +106,7 @@ export async function runGitPull(cwd: string): Promise<GitPullResult> {
   const statusRes = await runGit(
     cwd,
     ["status", "--porcelain=v2", "--branch"],
-    STATUS_TIMEOUT_MS,
+    PULL_STATUS_TIMEOUT_MS,
     gitReadOnlyEnv(),
   );
   if (statusRes.code !== 0) {
@@ -166,7 +166,7 @@ export async function runGitPull(cwd: string): Promise<GitPullResult> {
   const fetchRes = await runGitWithLockRetry(
     cwd,
     ["fetch", "--quiet", "--prune"],
-    FETCH_TIMEOUT_MS,
+    PULL_FETCH_TIMEOUT_MS,
   );
   if (fetchRes.code !== 0) {
     if (isLockError(fetchRes.stderr)) return busyResult(fetchRes.stderr);
@@ -182,7 +182,7 @@ export async function runGitPull(cwd: string): Promise<GitPullResult> {
   const postFetchStatus = await runGit(
     cwd,
     ["status", "--porcelain=v2", "--branch"],
-    STATUS_TIMEOUT_MS,
+    PULL_STATUS_TIMEOUT_MS,
     gitReadOnlyEnv(),
   );
   if (postFetchStatus.code !== 0) {
@@ -209,7 +209,11 @@ export async function runGitPull(cwd: string): Promise<GitPullResult> {
   }
 
   // Fast-forward merge upstream
-  const mergeRes = await runGitWithLockRetry(cwd, ["merge", "--ff-only", "@{u}"], MERGE_TIMEOUT_MS);
+  const mergeRes = await runGitWithLockRetry(
+    cwd,
+    ["merge", "--ff-only", "@{u}"],
+    PULL_MERGE_TIMEOUT_MS,
+  );
   if (mergeRes.code === 0) {
     return { pulled: true };
   }

@@ -308,7 +308,13 @@ export type CreateSessionResult =
   // does not exist: ..." from pty-manager.ts's bootstrapMaster, rather than
   // the misleading raw "spawn systemd-run ENOENT"), so callers that log a
   // spawn failure (task-reseed.ts) can say what actually happened.
-  | { ok: false; reason: "spawn-failed"; detail?: string }
+  | {
+      ok: false;
+      reason: "spawn-failed";
+      detail?: string;
+      /** The host was unreachable or busy, so trying again can help. */
+      hostTransient?: boolean;
+    }
   // Issue #2621 — an in-flight mutation over the outbound channel whose connection
   // closed, so whether the spawn or worktree operation executed on the host is unknown.
   | { ok: false; reason: "outcome-unknown"; detail?: string; sessionId?: number }

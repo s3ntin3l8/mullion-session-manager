@@ -135,3 +135,18 @@ describe("taskNeedsYou (#3459)", () => {
     expect(needsYouTasks(tasks).map((e) => e.kind)).toEqual(["failed", "review", "failed"]);
   });
 });
+
+describe("an auto-approve hold", () => {
+  const held = { status: "reviewing", approvalState: "auto-pending" } as const;
+
+  it("lists a hold only a person can clear, with the by-hand sentence", () => {
+    expect(taskNeedsYou(t({ ...held, autoApproveHold: "review-comments-unreadable" }))).toEqual({
+      reason: "Approved, can't read the PR's review comments; you can approve by hand",
+      kind: "review",
+    });
+  });
+
+  it("leaves a hold that waiting clears off the list", () => {
+    expect(taskNeedsYou(t({ ...held, autoApproveHold: "ci-pending" }))).toBeNull();
+  });
+});

@@ -1,3 +1,5 @@
+import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
+import type { TaskBucket } from "../github/taskMasterSummary.js";
 import type { ProjectPreviewConfig } from "../api/types.js";
 import type { ClaimPrompt } from "../claimPrerequisites.js";
 import type { BrowserPanelParams } from "../lib/browserPanelParams.js";
@@ -75,7 +77,17 @@ export type ViewMode = "list" | "kanban";
 export type SidebarBack =
   | { kind: "task"; taskId: number }
   | { kind: "pr"; projectId: number; number: number }
-  | { kind: "issue"; projectId: number; number: number };
+  | { kind: "issue"; projectId: number; number: number }
+  // #4381 — the Tasks view's list, of the project it was showing.
+  | { kind: "tasks"; projectId: number };
+
+/** The Tasks list's status chip and search text, kept while a PR or an issue
+ * has replaced the list (#4381). */
+export interface TasksListUi {
+  projectId: number;
+  filter: TaskBucket | "all";
+  search: string;
+}
 
 /** One step of the right sidebar's navigation history: Back from `to` returns
  * to `back`. Entries are tagged with their destination so a stale one never
@@ -410,6 +422,16 @@ export interface GithubSlice {
   unsubscribeFromGitHubProject: (projectId: number) => void;
 }
 
+export interface TaskViewsSlice {
+  /** A view the board has yet to apply: the command palette asked for it. */
+  taskViewRequest: string | null;
+  requestTaskView: (id: string | null) => void;
+  /** Re-reads the saved views, which another device may have changed. */
+  refreshTaskViews: () => Promise<void>;
+  /** Applies `change` to the server's list and saves it. Rejects on failure. */
+  saveTaskViews: (change: (views: SavedTaskView[]) => SavedTaskView[]) => Promise<SavedTaskView[]>;
+}
+
 export interface TasksSlice {
   // Phase 6 Task Master (6.5/#218) — the full task board's backing list.
   // taskMasterEnabled (server-info's flag) no longer gates whether this is
@@ -671,6 +693,8 @@ export interface WorkspacesSlice {
 }
 
 export interface HostsSlice {
+  /** A fetch of the host list has succeeded, so an unknown id is a deleted host. */
+  hostsLoaded: boolean;
   // Registered hosts (issue #26) — includes the always-present "local" row.
   // Fetched independently of projects/sessions since it's needed wherever a
   // host picker renders (CreateProjectModal, Sidebar's discovery flow),
@@ -922,6 +946,8 @@ export interface UiSlice {
   // above. Safe to call more than once — always just re-syncs from the
   // server's current copy.
   hydrateSettings: () => Promise<void>;
+  /** #4376 — reads the settings again; keeps the current ones on failure. */
+  refetchSettings: () => Promise<void>;
   // The one write path for every preference: deep-merges `patch` into local
   // `settings` optimistically (so the UI reflects it immediately), then
   // fires a debounced PATCH /api/settings so a slider/number-field drag
@@ -1096,6 +1122,14 @@ export interface UiSlice {
   sidebarHistory: SidebarHistoryEntry[];
   // Consumes the Back target recorded for `to`, or null when none applies.
   takeSidebarBack: (to: SidebarBack) => SidebarBack | null;
+  // Back to the Tasks list of `projectId` (#4381).
+  openRightSidebarTasksList: (projectId: number) => void;
+  tasksListUi: TasksListUi | null;
+  setTasksListUi: (ui: TasksListUi | null) => void;
+  // The project the right sidebar is showing, fallback and pin included
+  // (unlike followedProjectId below, which names only an "active" project).
+  sidebarProjectId: number | null;
+  setSidebarProjectId: (projectId: number | null) => void;
   // The project the right sidebar currently follows (useFollowedProject's
   // effectiveProjectId), published by RightSidebar so the Task Master board can follow
   // it too (#2858). Null while no project exists, or on phone while no panel has focus
@@ -1317,6 +1351,7 @@ export interface ProjectSettingsSlice {
 }
 
 export type DashboardState = ProjectsSlice &
+  TaskViewsSlice &
   SessionsSlice &
   GitSlice &
   GithubSlice &

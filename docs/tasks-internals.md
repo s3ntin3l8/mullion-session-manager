@@ -17,6 +17,12 @@ candidate (`task-file-overlap.ts`).
 
 - **Named files** are backticked tokens in the issue body that contain a `/` and
   end in a file extension, fenced code skipped. A task naming none is never held.
+- **Ignored files** never cause a hold:
+  `settings.taskMaster.fileOverlapIgnore`, by default `**/*.md`,
+  `visual/scenes.json` and `visual/covers.json`. `*` matches within one path
+  segment, `**` any number of segments, everything else is literal. The reason
+  names, and counts, only the shared files that are left. An empty list counts
+  every file.
 - **A task in flight touches** the files its issue names plus those its branch
   changed (`git diff --name-only <base_sha>...HEAD`, cached per head). Once the
   default branch contains `base_sha`, the diff starts from the default branch
@@ -26,7 +32,8 @@ candidate (`task-file-overlap.ts`).
   host is unreachable, or its agent predates that route, only the named files
   count.
 - When that diff cannot be read, the task holds every candidate that names a
-  file (with its last diff still counted), and the failure is logged.
+  file that is not ignored (with its last diff still counted), and the failure is
+  logged.
 - The skipped task stays `ready` with `Held for file overlap: …` in
   `failureReason`, which the card shows. The next sweep after the holder is
   finished clears it.
@@ -141,6 +148,13 @@ actually about to try, bounded three ways, cheapest first:
 `claimOrder` (`task-claim-order.ts`): `Priority:`, `boardOrder`, how many open
 tasks each one unblocks, then `id`. The last-but-one key reads the stored
 `blockedBy` this section describes. See [`tasks.md`](tasks.md#lifecycle).
+
+The dispatch sweep waits for a dispatch only until it has reserved its slot
+(#4332), so a slow worktree create on one host does not delay the others, and
+the watcher tick does not wait for the sweep at all. One create runs per host
+at a time: a task placed on a busy host stays `claimed` and is swept again when
+that create finishes. A dispatch that is slow before it has a slot is left
+running after 15 s, like other slow per-task work.
 
 A resolved `blocked_by` response's blocker count is compared against the
 stored `dependencyCount`: a shortfall (fewer blockers returned than GitHub's
@@ -1287,6 +1301,29 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   argv-prompt mechanism every other Task Master spawn uses — it never
   injects keystrokes into a live, possibly mid-tool-call TUI. An `approved`
   verdict never auto-returns — nor does an inconclusive (missing-file) one.
+- **A review return whose restart failed is kept and retried** (`#4327`).
+  A review verdict is ingested once, so nothing re-reads it when
+  `reseedTaskIfSessionExited` fails (a terminate or spawn error). For
+  `reason: "review"` only, `autoReturnTask`'s rollback — the write that restores
+  `reviewing` — also stores `tasks.pendingReviewReturn`: the seed prompt,
+  `roundStartHeadSha`, the ingested review's session or run id, the first
+  failure's time, the failure counts and the next attempt's time.
+  `processPendingReviewReturns` (`task-review-return.ts`, each reconciler tick)
+  calls `autoReturnTask` again when an attempt is due: one minute after the first
+  failure, doubling up to 15 minutes, or at once when a remote host that was
+  seen down answers the heartbeat again. A failed attempt spends no round. An
+  unreachable or busy host, or an unknown outcome, is retried without limit;
+  five failures with the host reachable stop the attempts and set
+  `needsHumanReason: "review-return-failed"`. The record is dropped when the task
+  leaves `reviewing`, when the review it names is no longer the current ingested
+  one (Re-review, a newly armed review), or when any auto-return runs; the retry's
+  forward write also requires that review, so a newer one armed mid-attempt wins.
+  Approve, Reject, Give up and every recorded merge clear the record in their own
+  write. A recorded merge or archive also blocks any auto-return, and a due retry
+  reads the PR first, so a merge or close not recorded yet starts no worker.
+  At the round cap the task is parked as `cap`. The task payload carries only
+  `since`, `hostId` and `hostUnreachable`; the column's `toJSON` drops the prompt
+  from raw rows too.
 - **An approval with suggestions gets one more round, and no re-review.** On
   `approved-with-suggestions` (unless every suggestion is `docs`/`nit`, which are
   collected and start no round: tasks.md, "Collected nits"),
@@ -1979,6 +2016,8 @@ stay blocked until then. A task with no PR to wait for still closes at approve.
 Whether the PR merges is a separate, asynchronous concern; see
 [Merge on approve](#merge-on-approve) below. A PR closed without merging
 leaves the issue open ([#2865](https://github.com/s3ntin3l8/mullion-session-manager/issues/2865)).
+A task that ends superseded is the exception: see
+[Superseded tasks and their issue](#superseded-tasks-and-their-issue-4338).
 
 A task can require a platform or host (`#1954`): `Platform:` / `Host:` lines in
 the issue body, parsed by `task-placement-resolve.ts` (same matching rules as
@@ -2282,7 +2321,9 @@ tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
 webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
 beyond the base ends `done` (superseded), both at once (the diff is read when
 a window opens and when it expires, not in between, so a branch that empties
-mid-window ends `done` at expiry). A PR **closed without
+mid-window ends `done` at expiry). See
+[Superseded tasks and their issue](#superseded-tasks-and-their-issue-4338) for
+what happens to the issue then. A PR **closed without
 merging** ends `failed` ("PR closed without merging") only after a **10-minute
 grace window** (`CLOSED_PR_GRACE_MS`, #2140), because ending the task cleans up
 its worktree and sessions and cannot be undone. A PR closed by mistake, or
@@ -2313,6 +2354,30 @@ closed to be reopened after a rebase, must survive that:
 
 The `reopened` webhook action is not handled. A task ended after its window
 stays ended.
+
+### Superseded tasks and their issue (#4338)
+
+A task that ends `done` (superseded), by either route (a closed PR, or
+`endIfRebaseEmptied`), has no merge coming to close its issue, so
+`syncSupersededIssue` (`task-superseded-close.ts`) settles it instead of the
+ordinary `done` sync. The labels move as for any `done`. An empty branch alone
+proves nothing (a bad reset or rebase empties it too), so the issue is closed
+as completed only when `tasks.last_reviewed_head_sha` is set and:
+
+1. GitHub lists a merged PR into the default branch, other than the task's
+   own, for that commit (`GET /repos/{owner}/{repo}/commits/{sha}/pulls`); or
+2. `git merge-tree --write-tree <default branch> <sha>`, after a fresh fetch,
+   exits 0 and yields the default branch's own tree
+   (`readCommitContainment`, or `/internal/git-contained` for a worktree on a
+   remote host).
+
+The comment names the proof and asks to reopen if that is wrong. With no proof
+(including a failed lookup, an unfetchable origin, or an agent that predates
+the route) the issue stays open with a "could not confirm" comment. A tracking
+epic with open sub-issues stays open too, and an already-closed issue gets the
+labels only. A GitHub failure is recorded on the task and never retried.
+Changes made after the last review (conflict fixes) are not covered by the
+proof.
 
 ### Approved tasks whose PR ends without Mullion's merge (#2865)
 
@@ -2571,6 +2636,34 @@ the task's branch to fix the conflict instead of just backing off:
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
   `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
   other files is never rebased.
+- **The rebased branch is checked against the current base** (#4352). The
+  base can move while the worker runs the verification gate, so before the
+  head goes anywhere Mullion fetches the default branch on the worker's host
+  and runs `git merge-tree --write-tree --name-only` on the branch tip
+  (`git-merge-check.ts`; index and worktree are untouched; a remote host
+  answers on `/internal/git-base-ref?merge=1`). The answer is `clean`,
+  `conflicts` with the paths, or `unknown`. `unknown` (failed fetch, a git
+  without `--write-tree`, an unreachable host, an older agent) never blocks.
+  Two places ask (`task-base-conflict.ts`):
+  - `POST /api/sessions/:id/task-push` while an attempt is open
+    (`rebaseSpawnHeadSha` set, task not `in_progress`): `conflicts` answers 409
+    `base-conflict` without pushing, naming the paths.
+  - The `in_progress` → `reviewing` handoff of a conflict round (the `conflict`
+    auto-return below, not a later reject or retry): `conflicts` keeps the task
+    `in_progress` and types a follow-up into the live worker. The turn that
+    follow-up answered is not answered again (if it still reads as finished after
+    `NUDGE_TURN_GRACE_MS`, the task is handed off). A follow-up that starts no
+    turn at all is left to the stall nudge and the budget, as an
+    uncommitted-work nudge is. A session that cannot be typed into (dialog,
+    gone, API error, rate limit) is handed off.
+
+  At most `MAX_BASE_CONFLICT_REPEATS` (2) per attempt or round, counted in
+  `tasks.baseConflictRepeats` before the answer is sent and cleared when a new
+  attempt or auto-return round starts; after that the push and handoff go ahead.
+  The repeats spend no rebase attempt, review round or worker nudge. The
+  [rebase push sweep](#auto-rebase-758) for a worker that already ended its
+  turn does not check.
+
 - The task's status never changes as a _direct_ result of this function —
   a `done` task stays `done` throughout its own call site; a `reviewing`
   task stays `reviewing` throughout its own (the rebase worker's eventual

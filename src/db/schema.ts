@@ -8,6 +8,7 @@ import {
   primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
+import { pendingReviewReturnColumn } from "./pending-review-return.js";
 // TASK_STATUSES/TaskStatus now physically live in src/shared/constants.ts
 // (re-exported by the frontend too, from the same file — see
 // frontend/src/api.ts's own re-export). Re-exported below so every existing
@@ -22,6 +23,7 @@ import {
   TASK_STATUSES,
   type TaskStatus,
 } from "../shared/constants.js";
+import { AUTO_APPROVE_HOLD_REASONS } from "../shared/types.js";
 
 export { TASK_STATUSES, type TaskStatus };
 
@@ -1434,8 +1436,14 @@ export const tasks = sqliteTable(
         "dirty-worktree",
         // Review dispatch is held while the worktree and PR heads diverge.
         "head-diverged",
+        // #4327 — a review's findings could not be delivered to a restarted
+        // worker after repeated tries with the host reachable.
+        "review-return-failed",
       ],
     }),
+    // #4327 — a changes-requested review whose worker restart failed; the
+    // reconciler retries it (task-review-return.ts). Null otherwise.
+    pendingReviewReturn: pendingReviewReturnColumn("pending_review_return"),
     // `ci-unfixable` — the worker was returned for a red check and declared, in
     // its `task-<id>.ci-unfixable.<head>` file, that no change to this PR can fix
     // it (an upstream advisory with no patched release, an outside service down);
@@ -1672,6 +1680,14 @@ export const tasks = sqliteTable(
     nudgeCount: integer("nudge_count").notNull().default(0),
     lastNudgedAt: integer("last_nudged_at", { mode: "timestamp" }),
     lastStallNudgedAt: integer("last_stall_nudged_at", { mode: "timestamp" }),
+    // #4352 — times this rebase attempt or conflict round was sent back
+    // because the branch still conflicted with the freshly fetched base
+    // (task-base-conflict.ts). Cleared when a new attempt or round starts.
+    baseConflictRepeats: integer("base_conflict_repeats").notNull().default(0),
+    // When the last conflict-round follow-up was typed (primary clock), and
+    // the `workFinishedAt` of the turn it answered (worker host clock, ms).
+    baseConflictRepeatAt: integer("base_conflict_repeat_at", { mode: "timestamp" }),
+    baseConflictRepeatTurnEnd: integer("base_conflict_repeat_turn_end"),
     // #758 — set when an auto-rebase worker is spawned, read back on the
     // next merge-sweep tick to decide "is an attempt already in flight" —
     // NOT session-exited detection, because a Task Master worker is told to
@@ -1814,6 +1830,15 @@ export const tasks = sqliteTable(
     // findings is a supported completion and stays eligible for auto-approve.
     // Null on rows written before this column; only `true` holds the gate.
     lastReviewUnfinished: integer("last_review_unfinished", { mode: "boolean" }),
+    // Why the auto-approve sweep is holding this approved task
+    // (task-auto-approve-hold.ts). Cleared by a trigger on a status or verdict
+    // change (the `tasks_clear_auto_approve_hold` migration): a future table
+    // rebuild must recreate it. A new PR head clears it from the sweep.
+    autoApproveHold: text("auto_approve_hold", { enum: AUTO_APPROVE_HOLD_REASONS }),
+    // The PR head the hold applies to: the live one the sweep's visit read. The
+    // poller's cache only fills an empty value where the visit read no head;
+    // a null one takes the live head on a later `clearHoldOnNewHead`.
+    autoApproveHoldHeadSha: text("auto_approve_hold_head_sha"),
     // Durable "this round's review post has not landed on GitHub yet" marker:
     // a JSON `PendingReviewPost` (task-github-sync.ts) holding everything a
     // retry needs to re-post the round — the findings file is gone by then.
@@ -2138,6 +2163,12 @@ export const tasks = sqliteTable(
     // services needs no auditing. Unarchive clears only this column, never
     // mergedAt.
     archivedAt: integer("archived_at", { mode: "timestamp" }),
+    // #4337 — this task ended `done` as superseded: its branch held nothing
+    // beyond the base, so its PR is closed and there is nothing to merge.
+    // Set by `endReviewingTask`; cleared when the task leaves `done` or records
+    // a merge. Null = not superseded this way. Not `supersededAt` below, which
+    // marks a copy displaced by a project merge.
+    endedSupersededAt: integer("ended_superseded_at", { mode: "timestamp" }),
     // #2292 — this copy was superseded by a project merge
     // (project-merge.ts's `mergeProjects`): another task now owns the issue,
     // so this row must never start a worker of its own. A durable marker

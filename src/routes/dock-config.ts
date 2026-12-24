@@ -38,6 +38,7 @@ import {
   isTransientReadError,
   type DockConfigReadResult,
 } from "../services/dock-config.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 const DOCK_CONFIG_RATE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
 
@@ -145,7 +146,7 @@ export async function dockConfigRoute(app: FastifyInstance) {
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: target.hostId, err }, "host unreachable, dock config unavailable");
-        return reply.serviceUnavailable(`Host ${target.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(target.hostId, err));
       }
     },
   );

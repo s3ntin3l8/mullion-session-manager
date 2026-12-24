@@ -37,6 +37,7 @@ import { discoveredDockerControls } from "./docker-discovery.js";
 import type { DockerDockControl } from "./docker-service-detect.js";
 import { createKeyedLock } from "./keyed-lock.js";
 import { findActiveDockSession } from "./project-records.js";
+import { hostUnreachableText } from "./remote-host-errors.js";
 
 export interface DockControlView {
   id: string;
@@ -111,7 +112,7 @@ export async function configuredControls(
     });
   }
   app.log.warn({ hostId: host, detail: read.detail }, "host unreachable, dock unavailable");
-  return fail(503, `Host ${host} is unreachable`);
+  return fail(503, hostUnreachableText(host, read.detail));
 }
 
 /** The active dock session launched from `controlId`, newest first. */
@@ -184,7 +185,7 @@ async function resolveDockerControl(
     controls = await dockerLogControls(app, project);
   } catch (err) {
     app.log.warn({ hostId: project.hostId, err }, "docker discovery unavailable");
-    return fail(503, `Host ${project.hostId} is unreachable`);
+    return fail(503, hostUnreachableText(project.hostId, err));
   }
   const control = controls.find((c) => c.id === controlId);
   return control ? { ok: true, value: control } : fail(404, "Dock control not found");

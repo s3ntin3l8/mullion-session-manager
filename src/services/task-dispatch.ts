@@ -27,6 +27,7 @@ import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
 import { refreshReviewCapHolds } from "./task-review-cap.js";
+import { isTaskBusy, resetTaskWorkForTests, runTaskWork } from "./task-slow-work.js";
 
 // Same backoff shape as task-reconciler.ts's retryStrandedDraftPRs /
 // draftPrRetryBackoff — process-local, not a DB column (a restart resetting
@@ -109,6 +110,25 @@ export async function dispatchReviewCapHeld(app: FastifyInstance): Promise<void>
 let sweepInFlight = false;
 let sweepPending = false;
 
+// Issue #4332 — the sweep waits for a dispatch only until it has reserved its
+// slot; the worktree create and spawn that follow run on alongside the sweep.
+type PendingDispatches = {
+  /** One worktree create per host: creates on one host share a clone. */
+  hostIds: Set<string>;
+  /** A sweep passed over a task because its host was busy. */
+  hostSkipped: boolean;
+};
+const pendingByApp = new WeakMap<FastifyInstance, PendingDispatches>();
+
+function pendingDispatches(app: FastifyInstance): PendingDispatches {
+  let pending = pendingByApp.get(app);
+  if (!pending) {
+    pending = { hostIds: new Set(), hostSkipped: false };
+    pendingByApp.set(app, pending);
+  }
+  return pending;
+}
+
 /** Test-only reset — like resetDispatchBackoffForTests above, this is
  * module-level state, so it would otherwise leak between test cases/files.
  * Specifically: a still-running background sweep from a PRIOR test's app
@@ -123,6 +143,7 @@ let sweepPending = false;
 export function resetDispatchStateForTests(): void {
   sweepInFlight = false;
   sweepPending = false;
+  resetTaskWorkForTests();
 }
 
 /**
@@ -141,6 +162,12 @@ export function resetDispatchStateForTests(): void {
  * `from: "in_progress", to: "claimed"` transition — matching this
  * function's own opportunistic trigger condition and re-invoking this same
  * sweep immediately, retrying the identical failure forever.
+ *
+ * One slow host does not hold up the others (#4332): a sweep moves on as soon
+ * as a dispatch has its slot. The returned promise still settles only once the
+ * dispatches that took a slot have finished, but the guard is released before
+ * that wait, so a later trigger sweeps at once. The periodic caller
+ * (task-watcher.ts) therefore does not await it.
  */
 export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
   if (sweepInFlight) {
@@ -148,17 +175,20 @@ export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
     return;
   }
   sweepInFlight = true;
+  const started: Promise<void>[] = [];
   try {
     do {
       sweepPending = false;
-      await runOneSweep(app);
+      await runOneSweep(app, started);
     } while (sweepPending);
   } finally {
     sweepInFlight = false;
   }
+  await Promise.all(started);
 }
 
-async function runOneSweep(app: FastifyInstance): Promise<void> {
+async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Promise<void> {
+  const pending = pendingDispatches(app);
   const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
   const now = Date.now();
   const queued = app.db
@@ -180,7 +210,7 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
 
   for (const queuedTask of claimOrderFromDb(app, queued)) {
     const { id: taskId, resumeQueued } = queuedTask;
-    if (isBackedOff(taskId, now)) continue;
+    if (isTaskBusy(taskId) || isBackedOff(taskId, now)) continue;
 
     // A queued task whose proposal was edited after approval goes back to the
     // backlog for a fresh Approve instead of starting on text no human saw.
@@ -220,152 +250,209 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
     // cutting a fresh worktree. Its failures are terminal — the row is
     // already `failed` with the reason (Retry again is the human's call) —
     // so there is nothing to back off.
-    const outcome = resumeQueued
-      ? await dispatchQueuedRetry(app, taskId)
-      : await dispatchClaimedTask(app, taskId);
-    if (outcome.ok) {
-      clearDispatchBackoff(taskId);
-      continue;
-    }
-    if (outcome.reason === "cap") {
-      // Lost a race with another dispatch attempt for the last slot —
-      // not this task's fault, and no room left either way.
-      return;
-    }
-    if (outcome.reason === "host-cap" || outcome.reason === "project-cap") {
-      // Issue #4215 — a full project is skipped the same way as a full host.
-      // Issue #4016 — the task's host is at its per-host worker limit. Unlike
-      // the global cap this does NOT end the sweep: `continue`, so one full
-      // host never blocks a later task that fits another host. It is a
-      // capacity wait — no backoff and no give-up clock (the hold cleared
-      // `dispatchFailingSince`), and it applies to a queued retry too.
-      continue;
-    }
-    if (outcome.reason === "review-cap") {
-      // Issue #4239 — enough tasks are in review or in their first worker
-      // round. `continue`, never `return`: a queued retry further down
-      // finishes existing work and must still start. A capacity wait: no backoff, no give-up clock.
-      continue;
-    }
-    if (outcome.reason === "codex-trust-held") {
-      // Issue #3341 — waiting for local Codex `/hooks` trust. `continue`,
-      // never `return`: it holds no slot and must not delay a later task.
-      // No backoff and no give-up clock: it records no transition, and
-      // applies to both fresh claims and queued retries.
-      continue;
-    }
-    if (outcome.reason === "quota-held") {
-      // Issue #4020 — waiting for the agent's Runway quota to reset.
-      // `continue`, never `return`: it holds no slot and must not delay a
-      // later task on another agent. No backoff and no 6h give-up clock: a
-      // weekly quota can stay exhausted for days and lifts itself on reset.
-      continue;
-    }
-    if (outcome.reason === "retry-waiting") {
-      // Issue #3194 — a retry waiting for a HOST: the preserved branch lives
-      // on its original host, so failing the task after 6h would free
-      // nothing there — it would only throw the work away.
-      //
-      // The exemption is scoped to THAT wait, and giveUpIfOverdue is where it
-      // is enforced: it skips a task whose branch is CONFIRMED stranded on
-      // the host it waits for (`retryStrandedOnHost`), and applies the 6h
-      // bound to every other retry wait — a checkout being prepared on the
-      // replacement host, say, where nothing is stranded on the original
-      // host — exactly like every other placement wait.
-      //
-      // A give-up ends the row's queued spell, so the backoff goes with it:
-      // a leftover entry would delay the operator's next manual Retry of this
-      // task by up to an hour.
-      if (giveUpIfOverdue(app, taskId, now)) {
-        clearDispatchBackoff(taskId);
-      }
-      continue;
-    }
-    if (outcome.reason === "checkout-failed") {
-      // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
-      // (the clone on the replacement host failed). This is the ONE
-      // queued-retry failure that does not fail the row: it stays `claimed`
-      // and the next sweep tries the clone again — so the 6-hour give-up is
-      // the only thing that ends it, and it has to be evaluated HERE (the
-      // generic queued-retry branch below never reaches it).
-      //
-      // The clock it reads survives the attempts: task-claim.ts's own failure
-      // write KEEPS the original `dispatchFailingSince` (exactly like the
-      // fresh-claim path), so the bound accumulates over the repeated clone
-      // attempts instead of restarting on every sweep.
-      //
-      // Nothing is stranded on the original host here — the branch is on
-      // origin, which is the only reason the retry may leave it — so this
-      // wait keeps the give-up, like every other placement wait.
-      if (giveUpIfOverdue(app, taskId, now)) {
-        clearDispatchBackoff(taskId);
-        continue;
-      }
-      // The clone attempts are spaced out like every other failed dispatch:
-      // a host that cannot clone would otherwise be asked to clone again on
-      // every sweep for the whole six hours.
-      recordDispatchFailure(taskId, now);
-      app.log.info(
-        { taskId, reason: outcome.reason, detail: outcome.detail },
-        "[task-dispatch] queued retry could not prepare its checkout — the retry stays queued",
-      );
-      continue;
-    }
-    if (resumeQueued && outcome.reason !== "not-queued" && outcome.reason !== "not-found") {
-      // Every remaining queued-retry failure fails the row where it happens
-      // (dispatchQueuedRetry's own release() / failQueuedTask), so there is
-      // nothing pending — and a backoff left over from an earlier attempt
-      // must not delay the operator's NEXT manual Retry of this task.
-      clearDispatchBackoff(taskId);
-      app.log.info(
-        { taskId, reason: outcome.reason, detail: outcome.detail },
-        "[task-dispatch] queued retry did not start, task failed (no retry pending)",
-      );
-      continue;
-    }
-    if (outcome.reason === "placement-refused") {
-      // The claim was refused outright and the task is already `failed`, with
-      // the reason on it (task-claim.ts's refuseClaim): nothing is pending, so
-      // there is nothing to back off.
-      app.log.info(
-        { taskId, detail: outcome.detail },
-        "[task-dispatch] claim refused, task failed (no retry pending)",
-      );
-      continue;
-    }
-    if (outcome.reason === "not-queued") {
-      // Something else already moved this row (another dispatch attempt
-      // won it, or it was deleted/edited concurrently) — not a failure of
-      // this task's own dispatch, no backoff, just move on.
-      continue;
-    }
-    if (outcome.reason === "blocked-held") {
-      // Issue #2364 — waiting on an open GitHub blocker. `continue`, never
-      // `return`: it holds no slot and must not delay a later unblocked
-      // task. No backoff and no give-up clock: it records no transition,
-      // and a blocker can stay open for days.
-      continue;
-    }
-    if (outcome.reason === "placement-held") {
-      // Issue #2006 — waiting for a required host. `continue`, never `return`:
-      // a held task at the top of the board must not block the rest of the
-      // queue. No backoff either: the check is a cheap in-memory placement
-      // read (no I/O) and records no transition, so it cannot feed the
-      // opportunistic-sweep loop the backoff exists to prevent — and a
-      // backed-off hold would start up to an hour after the host came back.
-      giveUpIfOverdue(app, taskId, now);
-      continue;
-    }
-    app.log.warn(
-      { taskId, reason: outcome.reason, detail: outcome.detail },
-      "[task-dispatch] dispatch failed, backing off this task",
+    // Issue #4329 — runTaskWork marks the task busy until its dispatch settles,
+    // so every sweep skips it, and bounds the wait for one that is slow before
+    // it reserves. Issue #4332 — a reserved one is not waited for at all.
+    let reservedHost: string | null = null;
+    let signalReserved!: () => void;
+    const reserved = new Promise<void>((resolve) => (signalReserved = resolve));
+    const dispatch = resumeQueued ? dispatchQueuedRetry : dispatchClaimedTask;
+    let settled: Promise<void> = Promise.resolve();
+    let stop = false;
+    const waited = runTaskWork(app, taskId, () => {
+      settled = dispatch(app, taskId, {
+        isHostBusy: (hostId) => pending.hostIds.has(hostId),
+        onReserved: (hostId) => {
+          reservedHost = hostId;
+          pending.hostIds.add(hostId);
+          signalReserved();
+        },
+      })
+        .then((outcome) => {
+          stop = handleOutcome(app, taskId, resumeQueued, outcome) === "stop";
+        })
+        .finally(() => {
+          if (reservedHost !== null) pending.hostIds.delete(reservedHost);
+        });
+      return settled;
+    });
+    await Promise.race([waited, reserved]);
+    if (stop) return;
+    const done = settled.then(
+      async () => {
+        if (reservedHost === null || !pending.hostSkipped) return;
+        pending.hostSkipped = false;
+        await dispatchQueuedTasks(app);
+      },
+      (err: unknown) => {
+        app.log.error({ err, taskId }, "[task-dispatch] dispatch failed");
+      },
     );
+    // Only a dispatch that has its slot is part of this call's result; one still
+    // slow before that is left running (#4329).
+    if (reservedHost !== null) started.push(done);
+    // Left behind by the race; a failure is logged through `settled` above.
+    void waited.catch(() => {});
+  }
+}
+
+/** Books one dispatch's outcome. "stop" means no later task can start either. */
+function handleOutcome(
+  app: FastifyInstance,
+  taskId: number,
+  resumeQueued: boolean | null,
+  outcome: Awaited<ReturnType<typeof dispatchClaimedTask | typeof dispatchQueuedRetry>>,
+): "stop" | undefined {
+  // Read now, not at sweep start: a dispatch can take minutes.
+  const now = Date.now();
+  if (outcome.ok) {
+    clearDispatchBackoff(taskId);
+    return;
+  }
+  if (outcome.reason === "cap") {
+    // Lost a race with another dispatch attempt for the last slot —
+    // not this task's fault, and no room left either way.
+    return "stop";
+  }
+  if (outcome.reason === "host-busy") {
+    // Issue #4332 — swept again when the create on that host finishes.
+    pendingDispatches(app).hostSkipped = true;
+    return;
+  }
+  if (outcome.reason === "host-cap" || outcome.reason === "project-cap") {
+    // Issue #4215 — a full project is skipped the same way as a full host.
+    // Issue #4016 — the task's host is at its per-host worker limit. Unlike
+    // the global cap this does NOT end the sweep: a plain return, so one full
+    // host never blocks a later task that fits another host. It is a
+    // capacity wait — no backoff and no give-up clock (the hold cleared
+    // `dispatchFailingSince`), and it applies to a queued retry too.
+    return;
+  }
+  if (outcome.reason === "review-cap") {
+    // Issue #4239 — enough tasks are in review or in their first worker
+    // round. A plain return, never "stop": a queued retry further down
+    // finishes existing work and must still start. A capacity wait: no backoff,
+    // no give-up clock.
+    return;
+  }
+  if (outcome.reason === "codex-trust-held") {
+    // Issue #3341 — waiting for local Codex `/hooks` trust. A plain return,
+    // never "stop": it holds no slot and must not delay a later task.
+    // No backoff and no give-up clock: it records no transition, and
+    // applies to both fresh claims and queued retries.
+    return;
+  }
+  if (outcome.reason === "quota-held") {
+    // Issue #4020 — waiting for the agent's Runway quota to reset.
+    // A plain return, never "stop": it holds no slot and must not delay a
+    // later task on another agent. No backoff and no 6h give-up clock: a
+    // weekly quota can stay exhausted for days and lifts itself on reset.
+    return;
+  }
+  if (outcome.reason === "retry-waiting") {
+    // Issue #3194 — a retry waiting for a HOST: the preserved branch lives
+    // on its original host, so failing the task after 6h would free
+    // nothing there — it would only throw the work away.
+    //
+    // The exemption is scoped to THAT wait, and giveUpIfOverdue is where it
+    // is enforced: it skips a task whose branch is CONFIRMED stranded on
+    // the host it waits for (`retryStrandedOnHost`), and applies the 6h
+    // bound to every other retry wait — a checkout being prepared on the
+    // replacement host, say, where nothing is stranded on the original
+    // host — exactly like every other placement wait.
+    //
+    // A give-up ends the row's queued spell, so the backoff goes with it:
+    // a leftover entry would delay the operator's next manual Retry of this
+    // task by up to an hour.
     if (giveUpIfOverdue(app, taskId, now)) {
       clearDispatchBackoff(taskId);
-      continue;
     }
-    recordDispatchFailure(taskId, now);
+    return;
   }
+  if (outcome.reason === "checkout-failed") {
+    // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
+    // (the clone on the replacement host failed). This is the ONE
+    // queued-retry failure that does not fail the row: it stays `claimed`
+    // and the next sweep tries the clone again — so the 6-hour give-up is
+    // the only thing that ends it, and it has to be evaluated HERE (the
+    // generic queued-retry branch below never reaches it).
+    //
+    // The clock it reads survives the attempts: task-claim.ts's own failure
+    // write KEEPS the original `dispatchFailingSince` (exactly like the
+    // fresh-claim path), so the bound accumulates over the repeated clone
+    // attempts instead of restarting on every sweep.
+    //
+    // Nothing is stranded on the original host here — the branch is on
+    // origin, which is the only reason the retry may leave it — so this
+    // wait keeps the give-up, like every other placement wait.
+    if (giveUpIfOverdue(app, taskId, now)) {
+      clearDispatchBackoff(taskId);
+      return;
+    }
+    // The clone attempts are spaced out like every other failed dispatch:
+    // a host that cannot clone would otherwise be asked to clone again on
+    // every sweep for the whole six hours.
+    recordDispatchFailure(taskId, now);
+    app.log.info(
+      { taskId, reason: outcome.reason, detail: outcome.detail },
+      "[task-dispatch] queued retry could not prepare its checkout — the retry stays queued",
+    );
+    return;
+  }
+  if (resumeQueued && outcome.reason !== "not-queued" && outcome.reason !== "not-found") {
+    // Every remaining queued-retry failure fails the row where it happens
+    // (dispatchQueuedRetry's own release() / failQueuedTask), so there is
+    // nothing pending — and a backoff left over from an earlier attempt
+    // must not delay the operator's NEXT manual Retry of this task.
+    clearDispatchBackoff(taskId);
+    app.log.info(
+      { taskId, reason: outcome.reason, detail: outcome.detail },
+      "[task-dispatch] queued retry did not start, task failed (no retry pending)",
+    );
+    return;
+  }
+  if (outcome.reason === "placement-refused") {
+    // The claim was refused outright and the task is already `failed`, with
+    // the reason on it (task-claim.ts's refuseClaim): nothing is pending, so
+    // there is nothing to back off.
+    app.log.info(
+      { taskId, detail: outcome.detail },
+      "[task-dispatch] claim refused, task failed (no retry pending)",
+    );
+    return;
+  }
+  if (outcome.reason === "not-queued") {
+    // Something else already moved this row (another dispatch attempt
+    // won it, or it was deleted/edited concurrently) — not a failure of
+    // this task's own dispatch, no backoff, just move on.
+    return;
+  }
+  if (outcome.reason === "blocked-held") {
+    // Issue #2364 — waiting on an open GitHub blocker. A plain return,
+    // never "stop": it holds no slot and must not delay a later unblocked
+    // task. No backoff and no give-up clock: it records no transition,
+    // and a blocker can stay open for days.
+    return;
+  }
+  if (outcome.reason === "placement-held") {
+    // Issue #2006 — waiting for a required host. A plain return, never "stop":
+    // a held task at the top of the board must not block the rest of the
+    // queue. No backoff either: the check is a cheap in-memory placement
+    // read (no I/O) and records no transition, so it cannot feed the
+    // opportunistic-sweep loop the backoff exists to prevent — and a
+    // backed-off hold would start up to an hour after the host came back.
+    giveUpIfOverdue(app, taskId, now);
+    return;
+  }
+  app.log.warn(
+    { taskId, reason: outcome.reason, detail: outcome.detail },
+    "[task-dispatch] dispatch failed, backing off this task",
+  );
+  if (giveUpIfOverdue(app, taskId, now)) {
+    clearDispatchBackoff(taskId);
+    return;
+  }
+  recordDispatchFailure(taskId, now);
 }
 
 /** Issue #1997 — fails a queued task that has been failing/held longer than

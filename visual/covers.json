@@ -1,4 +1,8 @@
 {
+  "terminal-copy-phone": [
+    "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/lib/terminalBufferText.ts"
+  ],
   "git-panel": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
     "frontend/src/right-sidebar/CheckoutChip.tsx",
@@ -41,6 +45,11 @@
   "tasks-filter-menu": [
     "frontend/src/unified-board/FilterPopover.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"
+  ],
+  "tasks-saved-views": [
+    "frontend/src/unified-board/FilterPopover.tsx",
+    "frontend/src/unified-board/TaskViewsPanel.tsx",
+    "frontend/src/unified-board/useTaskViews.ts"
   ],
   "tasks-slots": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
@@ -209,6 +218,16 @@
     "frontend/src/settings/useHostUpdateStatusPoll.ts"
   ],
   "settings-task-master": [
+    "frontend/src/settings/sections/TaskMasterSection.tsx",
+    "frontend/src/settings/sections/TaskMasterProjects.tsx",
+    "frontend/src/settings/sections/RoundModelRows.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/taskConfig.ts"
+  ],
+  "settings-task-master-projects": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
     "frontend/src/settings/sections/RoundModelRows.tsx",

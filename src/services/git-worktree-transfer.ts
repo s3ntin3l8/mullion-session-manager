@@ -19,6 +19,12 @@ import { MAX_WORKTREE_BUNDLE_BYTES } from "../shared/constants.js";
 import { gitIdentityEnv, longPathArgs } from "./git-env.js";
 import type { GitWorktreeInfo } from "./git-refs.js";
 import { GIT_FETCH_TIMEOUT_MS, runGitResult, type GitResult } from "./git-run.js";
+import {
+  removeFailedAdd,
+  runWorktreeAdd,
+  WORKTREE_ADD_TIMEOUT_MESSAGE,
+} from "./git-worktree-failed-add.js";
+import { WORKTREE_ADD_ATTEMPT_MS } from "./git-worktree-timeouts.js";
 import { isSafeAbsolutePath, resolveWithin } from "./safe-path.js";
 
 // Worktree state transfer between hosts (issue #4009): exports a checkout or
@@ -56,9 +62,12 @@ export const WORKTREE_IMPORT_GIT_COMMAND_COUNT = 16;
 /** Worst-case sequential agent-side budget for exporting a worktree bundle. */
 export const WORKTREE_EXPORT_TIMEOUT_MS =
   WORKTREE_EXPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS;
-/** Worst-case sequential agent-side budget for importing a worktree bundle. */
+/** Worst-case sequential agent-side budget for importing a worktree bundle. One
+ * of the counted commands is the `git worktree add`, which has its own limit. */
 export const WORKTREE_IMPORT_TIMEOUT_MS =
-  GIT_FETCH_TIMEOUT_MS + WORKTREE_IMPORT_GIT_COMMAND_COUNT * WORKTREE_GIT_COMMAND_TIMEOUT_MS;
+  GIT_FETCH_TIMEOUT_MS +
+  (WORKTREE_IMPORT_GIT_COMMAND_COUNT - 1) * WORKTREE_GIT_COMMAND_TIMEOUT_MS +
+  WORKTREE_ADD_ATTEMPT_MS;
 
 const SNAPSHOT_IDENTITY = { name: "Mullion Snapshot", email: "mullion@localhost" };
 
@@ -729,7 +738,7 @@ export async function importWorktreeState(
     createdBranch = newBranch;
     attemptedWorktreePath = worktreePath;
 
-    const addRes = await runGit(projectRoot, [
+    const addRes = await runWorktreeAdd(projectRoot, [
       ...longPathArgs(),
       "worktree",
       "add",
@@ -739,6 +748,12 @@ export async function importWorktreeState(
       worktreePath,
       headSha,
     ]);
+    if (addRes.timedOut) {
+      // The killed add leaves a locked registration, which would also keep the
+      // branch from being deleted below.
+      await removeFailedAdd(projectRoot, { baseDir, worktreePath, branch: null, baseSha: null });
+      return { ok: false, reason: "import-failed", error: WORKTREE_ADD_TIMEOUT_MESSAGE };
+    }
     if (addRes.code !== 0) {
       return {
         ok: false,

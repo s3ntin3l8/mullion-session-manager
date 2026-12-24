@@ -36,7 +36,7 @@ export type { GitDiffStats };
 // contents, a much heavier operation for a number this feature only ever
 // uses as a rough "how much has changed" glance.
 
-const GIT_TIMEOUT_MS = 5_000;
+export const GIT_TIMEOUT_MS = 5_000;
 
 /** Runs `git -C <cwd> diff [baseRef]...HEAD --numstat`. When `baseRef` is provided, diffs the branch's work vs that base
  * (e.g. `origin/main`) instead of vs HEAD alone (uncommitted changes only).

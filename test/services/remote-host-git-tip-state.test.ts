@@ -15,6 +15,15 @@ describe("git.worktreeTipState", () => {
     ]);
   });
 
+  it("asks /internal/git-contained for a commit (#4338)", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const git = createGitClient({ request: request as unknown as GitRequest });
+    await git.commitContainment("/x/y z", "a".repeat(40));
+    expect(request.mock.calls[0]?.[0]).toBe(
+      `/internal/git-contained?cwd=%2Fx%2Fy%20z&sha=${"a".repeat(40)}`,
+    );
+  });
+
   it("passes a dedicated timeout budget to inspectHeadDivergence", async () => {
     const request = vi.fn().mockResolvedValue({ canAdopt: false, unknown: false });
     const git = createGitClient({ request: request as unknown as GitRequest });

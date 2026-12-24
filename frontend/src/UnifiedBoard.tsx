@@ -187,6 +187,9 @@ export function UnifiedBoard({
   const {
     tasks,
     tasksLoaded,
+    projectsLoaded,
+    projectsError,
+    hostsLoaded,
     tasksError,
     sessions,
     projects,
@@ -199,6 +202,9 @@ export function UnifiedBoard({
     useShallow((s) => ({
       tasks: s.tasks,
       tasksLoaded: s.tasksLoaded,
+      projectsLoaded: s.projectsLoaded,
+      projectsError: s.projectsError,
+      hostsLoaded: s.hostsLoaded,
       tasksError: s.tasksError,
       sessions: s.sessions,
       projects: s.projects,
@@ -231,7 +237,19 @@ export function UnifiedBoard({
   // combination of filters produced `visibleTasks`.
   // The project the right sidebar follows, for the project picker's "follow" option (#2858).
   const followedProjectId = useDashboardStore((s) => s.followedProjectId);
-  const filterApi = useTaskFilters(tasks, projects, followedProjectId, sessions, hosts ?? []);
+  const filterApi = useTaskFilters(
+    tasks,
+    projects,
+    followedProjectId,
+    sessions,
+    hosts ?? [],
+    // A failed first load has nothing to say about what was deleted.
+    {
+      projects: projectsLoaded && (!projectsError || projects.length > 0),
+      epics: tasksLoaded && (!tasksError || tasks.length > 0),
+      hosts: hostsLoaded,
+    },
+  );
   const { visibleTasks, filters, effectiveHideDone: hideDone, density } = filterApi;
   // #2841 — grouping into lanes needs width and a second axis; phone shows one status
   // column at a time and stays flat.

@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import type { FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { type MuxChannel, MuxBusyError } from "./ssh-agent-mux.js";
 import type { ConnectedAgentChannel } from "../shared/agent-channel.js";
 import {
@@ -91,6 +91,11 @@ export class ChannelTransportError extends Error {
     /** The transfer outgrew the channel's size limit (#2674): a refusal of the
      * request (413), not a sign the host is down. */
     readonly tooLarge: boolean = false,
+    /** The exchange ran out of time on an open channel (#4328): the host is
+     * connected but slow, not gone. */
+    readonly timedOut: boolean = false,
+    /** The limit that ran out, when `timedOut`. */
+    readonly limitMs: number | null = null,
   ) {
     super(message);
     this.name = "ChannelTransportError";
@@ -348,7 +353,17 @@ async function exchange(
     message: string,
     phase: "before-send" | "after-send",
     tooLarge = false,
-  ): ChannelTransportError => new ChannelTransportError(message, phase, entry.terminal, tooLarge);
+  ): ChannelTransportError => {
+    const expired = message === timeoutMessage;
+    return new ChannelTransportError(
+      message,
+      phase,
+      entry.terminal,
+      tooLarge,
+      expired,
+      expired ? limitMs : null,
+    );
+  };
   let sendStarted = false;
   let channel: MuxChannel | null = null;
   let timedOut = false;
@@ -716,11 +731,12 @@ export function mapChannelError(
       ? new HostRequestError(hostId, 413, body)
       : new HostResponseTooLargeError(hostId, body);
   }
+  const timedOutAfterMs = err.timedOut ? err.limitMs : null;
   if (err.phase === "after-send" && !isIdempotentRequest(method, path, body)) {
-    return new HostOutcomeUnknownError(hostId, err);
+    return new HostOutcomeUnknownError(hostId, err, timedOutAfterMs);
   }
   if (err.terminal) return new HostRequestError(hostId, 401, err.message);
-  return new HostUnreachableError(hostId, err);
+  return new HostUnreachableError(hostId, err, timedOutAfterMs);
 }
 
 /** The error a non-2xx status stands for (4xx a rejection, 5xx unreachable), or null. */
@@ -756,6 +772,25 @@ export function unsupportedOperationError(hostId: string, operation: string): Ho
   );
 }
 
+/** A channel request that takes longer than this is logged (#4328). */
+export const SLOW_CHANNEL_REQUEST_MS = 3_000;
+
+/** The one line that says since when a host has been slow. The path is logged
+ * without its query string (it can name files and branches), and neither
+ * headers nor bodies are. */
+function logSlowRequest(
+  log: FastifyBaseLogger | undefined,
+  fields: { hostId: string; method: string; path: string; limitMs: number },
+  startedAt: number,
+  outcome: "ok" | "timed out" | "closed" | "failed",
+): void {
+  const durationMs = Date.now() - startedAt;
+  if (!log || durationMs <= SLOW_CHANNEL_REQUEST_MS) return;
+  const line = { ...fields, path: fields.path.split("?")[0]!, durationMs, outcome };
+  if (outcome === "ok") log.info(line, "slow host channel request");
+  else log.warn(line, "slow host channel request");
+}
+
 /**
  * Issue #2451 — RemoteHostClient.request() over the channel. Same taxonomy as
  * the inbound path: a 4xx is HostRequestError, a 5xx or a transport failure
@@ -770,12 +805,15 @@ export async function requestViaChannel<T>(
   path: string,
   init: RequestInit | undefined,
   timeoutMs: number,
+  log?: FastifyBaseLogger,
 ): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
   const body = init?.body;
   if (body !== undefined && body !== null && typeof body !== "string" && !Buffer.isBuffer(body)) {
     throw new Error("outbound channel requests carry string or Buffer bodies only");
   }
+  const fields = { hostId, method, path, limitMs: timeoutMs };
+  const startedAt = Date.now();
   let res: ChannelResponse;
   try {
     res = await channelFetch(channel, {
@@ -786,9 +824,17 @@ export async function requestViaChannel<T>(
       timeoutMs,
     });
   } catch (err) {
+    const lost = err instanceof ChannelTransportError && !err.tooLarge;
+    logSlowRequest(
+      log,
+      fields,
+      startedAt,
+      lost ? (err.timedOut ? "timed out" : "closed") : "failed",
+    );
     throw mapChannelError(hostId, err, method, path, body);
   }
   const refusal = refusalForStatus(hostId, res.status, () => res.body.toString("utf8"));
+  logSlowRequest(log, fields, startedAt, refusal ? "failed" : "ok");
   if (refusal) throw refusal;
   if (res.status === 204) return undefined as T;
   return JSON.parse(res.body.toString("utf8")) as T;

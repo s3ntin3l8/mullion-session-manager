@@ -19,6 +19,12 @@ vi.mock("../../src/services/unix-socket.js", async (importOriginal) => ({
   probeSocket: async (p: string) => (p.includes("7104") ? "dead" : "live"),
 }));
 const { replaySpy } = vi.hoisted(() => ({ replaySpy: vi.fn().mockResolvedValue(undefined) }));
+const { claudeReplaySpy } = vi.hoisted(() => ({
+  claudeReplaySpy: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../src/services/claude-stop-replay.js", () => ({
+  replayClaudeStopSince: claudeReplaySpy,
+}));
 vi.mock("../../src/services/codex-stop-replay.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   replayCodexStopSince: replaySpy,
@@ -93,6 +99,7 @@ describe("POST /internal/sessions with reattachOnly (agent role)", () => {
     expect(res.statusCode).toBe(201);
     expect(app.pty.get("7103")).toBeDefined();
     expect(replaySpy).toHaveBeenCalledWith(expect.anything(), "7103", 1234);
+    expect(claudeReplaySpy).toHaveBeenCalledWith(expect.anything(), "7103", 1234);
     await app.close();
   });
 

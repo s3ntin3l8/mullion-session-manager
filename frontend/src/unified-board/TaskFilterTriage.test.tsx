@@ -89,6 +89,22 @@ function drag(source: HTMLElement, target: HTMLElement) {
   act(() => void fireEvent.drop(target, { dataTransfer }));
 }
 
+const epic = (parentIssueNumber: number, parentIssueTitle: string) => ({
+  parentIssueNumber,
+  parentIssueRepo: "acme/widgets",
+  parentIssueTitle,
+});
+/** Opens one of the bar's menus unless it is already open. */
+async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+  if (screen.queryByRole("group", { name })) return;
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
+}
+/** Opens one section of the Filter menu (#4289), closing whichever was open. */
+async function openSection(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const closed = { name: new RegExp(`^${name}\\b`), expanded: false };
+  await user.click(screen.getByRole("button", closed));
+}
+
 beforeEach(() => {
   localStorage.clear();
   updateTask.mockClear();
@@ -99,31 +115,48 @@ beforeEach(() => {
 
 describe("triage filter groups", () => {
   it.each([
-    [/^Blocker \d/, "Waiting for: Blocker", "crs.taskWaitFilter", ["dep c"]],
-    [/^feat \d/, "Type: feat", "crs.taskTypeFilter", ["feat(tasks): one"]],
-    [/^uiux \d/, "Area: uiux", "crs.taskAreaFilter", ["fix(uiux): two"]],
     [
+      "Waiting for",
+      "checkbox",
+      /^Blocker \d/,
+      "Waiting for: Blocker",
+      "crs.taskWaitFilter",
+      ["dep c"],
+    ],
+    ["Type", "button", /^feat \d/, "Type: feat", "crs.taskTypeFilter", ["feat(tasks): one"]],
+    ["Area", "checkbox", /^uiux \d/, "Area: uiux", "crs.taskAreaFilter", ["fix(uiux): two"]],
+    [
+      null,
+      "checkbox",
       /^Unblocks others/,
       "Unblocks others",
       "crs.taskUnblocking",
       ["feat(tasks): one", "fix(uiux): two"],
     ],
-  ])("%s shows a token, is saved, and Clear removes it", async (name, token, key, shown) => {
-    const user = userEvent.setup();
-    renderBoard();
-    await user.click(screen.getByRole("button", { name: /^Filter/ }));
-    await user.click(screen.getByRole("checkbox", { name }));
+  ])(
+    "%s %s %s shows a token, is saved, and Clear removes it",
+    async (section, role, name, token, key, shown) => {
+      const user = userEvent.setup();
+      renderBoard();
+      await user.click(screen.getByRole("button", { name: /^Filter/ }));
+      if (section) {
+        await user.click(screen.getByRole("button", { name: new RegExp(`^${section}`) }));
+      }
+      await user.click(screen.getByRole(role, { name }));
 
-    expect(within(tokens()!).getByText(token)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Filter 1 active" })).toBeInTheDocument();
-    const visible = [...document.querySelectorAll(".task-card-title")].map((el) => el.textContent);
-    expect(visible.sort()).toEqual([...shown].sort());
-    expect(localStorage.getItem(key)).not.toBeNull();
+      expect(within(tokens()!).getByText(token)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Filter 1 active" })).toBeInTheDocument();
+      const visible = [...document.querySelectorAll(".task-card-title")].map(
+        (el) => el.textContent,
+      );
+      expect(visible.sort()).toEqual([...shown].sort());
+      expect(localStorage.getItem(key)).not.toBeNull();
 
-    await user.click(within(tokens()!).getByRole("button", { name: "Clear all" }));
-    expect(tokens()).toBeNull();
-    expect(document.querySelectorAll(".task-card-title")).toHaveLength(tasks.length);
-  });
+      await user.click(within(tokens()!).getByRole("button", { name: "Clear all" }));
+      expect(tokens()).toBeNull();
+      expect(document.querySelectorAll(".task-card-title")).toHaveLength(tasks.length);
+    },
+  );
 
   it("restores a saved choice and removes it from its token", async () => {
     localStorage.setItem("crs.taskWaitFilter", JSON.stringify(["blocker", "nonsense"]));
@@ -206,5 +239,51 @@ describe("unblocks others", () => {
     drag(card("fix(uiux): two"), column("backlog"));
     expect(updateTask).toHaveBeenCalledWith(2, expect.objectContaining({ status: "backlog" }));
     expect(updateTask).toHaveBeenCalledWith(2, { status: "backlog", boardOrder: 2 });
+  });
+});
+
+describe("narrowed filter options (#4288)", () => {
+  it("choosing a project shortens the Epic and Area lists and keeps another project's epic", async () => {
+    projects = [makeProject({ id: 1, name: "demo" }), makeProject({ id: 2, name: "other" })];
+    tasks = [
+      makeTask({
+        id: 1,
+        projectId: 1,
+        status: "ready",
+        title: "feat(api): a",
+        ...epic(10, "Parent A"),
+      }),
+      makeTask({
+        id: 2,
+        projectId: 2,
+        status: "ready",
+        title: "feat(web): b",
+        ...epic(20, "Parent B"),
+      }),
+    ];
+    const user = userEvent.setup();
+    renderBoard();
+    await openMenu(user, "Filter");
+    await openSection(user, "Area");
+    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "web 1" })).toBeInTheDocument();
+    await openSection(user, "Epic");
+    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 1" }));
+
+    await openMenu(user, "Projects");
+    await user.click(screen.getByRole("checkbox", { name: /^demo\b/ }));
+    await openMenu(user, "Filter");
+    // The selected epic of project "other" leaves no task of "demo" to narrow Area to.
+    expect(screen.queryByRole("button", { name: /^Area\b/ })).toBeNull();
+    await openSection(user, "Epic");
+    expect(screen.getByRole("checkbox", { name: "#20 Parent B 0" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^#10 Parent A/ })).toBeInTheDocument();
+    expect(screen.getByText(/Epic: #20 Parent B/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 0" }));
+    expect(screen.queryByRole("checkbox", { name: /Parent B/ })).toBeNull();
+    await openSection(user, "Area");
+    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /^web\b/ })).toBeNull();
   });
 });

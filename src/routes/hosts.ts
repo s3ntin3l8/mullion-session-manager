@@ -35,7 +35,10 @@ import { getRemoteHostClient, HostRequestError } from "../services/remote-host-c
 import { measureHostCapacity } from "../services/host-capacity.js";
 import { autoFillHostCwds } from "../services/host-checkout-detect.js";
 import { forwardHostRequestError, replyHostUnreachable } from "../services/host-error-reply.js";
-import { HOST_AWAITING_APPROVAL_MESSAGE } from "../services/remote-host-errors.js";
+import {
+  HOST_AWAITING_APPROVAL_MESSAGE,
+  hostUnreachableText,
+} from "../services/remote-host-errors.js";
 import { MAX_PROJECTS_ROOTS } from "../services/agent-projects-roots.js";
 import { buildAgentConfig } from "./internal.js";
 import { appVersion, reportedVersion } from "./server-info.js";
@@ -497,7 +500,7 @@ export async function hostsRoute(app: FastifyInstance) {
       // distinction issue #244 already makes in projects.ts).
       if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
       app.log.warn({ hostId: id, err }, "host unreachable, config unavailable");
-      return reply.serviceUnavailable(`Host ${id} is unreachable`);
+      return reply.serviceUnavailable(hostUnreachableText(id, err));
     }
   });
 
@@ -614,7 +617,7 @@ export async function hostsRoute(app: FastifyInstance) {
     } catch (err) {
       if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
       app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      return reply.serviceUnavailable(`Host ${id} is unreachable`);
+      return reply.serviceUnavailable(hostUnreachableText(id, err));
     }
 
     if (!(await gateOperation(app, id, "updates")).ok) return updatesUnavailable(hostVersion);
@@ -632,7 +635,7 @@ export async function hostsRoute(app: FastifyInstance) {
       }
       if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
       app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      return reply.serviceUnavailable(`Host ${id} is unreachable`);
+      return reply.serviceUnavailable(hostUnreachableText(id, err));
     }
 
     const upToDate = hostVersion === appVersion;
@@ -740,7 +743,7 @@ export async function hostsRoute(app: FastifyInstance) {
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: id, err }, "host unreachable, update apply failed");
-        return reply.serviceUnavailable(`Host ${id} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(id, err));
       }
 
       let release;

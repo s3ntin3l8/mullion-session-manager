@@ -10,7 +10,11 @@
 // from here for their function signatures; api/index.ts re-exports every
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
-import type { TaskWaitKind } from "../../../src/shared/types.js";
+import type {
+  AutoApproveHoldReason,
+  TaskWaitKind,
+  PendingReviewReturnView,
+} from "../../../src/shared/types.js";
 export type {
   TaskMoveResult,
   TaskMoveTarget,
@@ -1603,6 +1607,8 @@ export interface Task extends TaskWorkerSlot {
   // waits on a manual Approve; `auto-pending` = the approve sweep will take it.
   // `null` for every other task.
   approvalState: "awaiting-human" | "auto-pending" | null;
+  /** Why the sweep is holding an `auto-pending` approval; null before its first attempt. */
+  autoApproveHold?: AutoApproveHoldReason | null;
   // Derived server-side (services/task-approval-state.ts deriveReviewPhase):
   // a `reviewing` task with no live review session. `rebasing` = an
   // auto-rebase worker is (or was just) resolving a merge conflict and the
@@ -1799,6 +1805,9 @@ export interface Task extends TaskWorkerSlot {
   // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
   // null when it is not waiting. Optional: an older backend does not send it.
   waitKind?: TaskWaitKind | null;
+  // #4327 — set while a changes-requested review's findings have not reached
+  // the worker because restarting it failed.
+  pendingReviewReturn?: PendingReviewReturnView | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,
@@ -1841,6 +1850,8 @@ export interface Task extends TaskWorkerSlot {
   // db/schema.ts's own doc comments.
   mergedAt: string | null;
   archivedAt: string | null;
+  // #4337 — set when the task ended `done` as superseded: PR closed, nothing to merge.
+  endedSupersededAt: string | null;
 }
 
 // LOG_LEVELS is a runtime value, so it is shared through

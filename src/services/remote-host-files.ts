@@ -10,6 +10,10 @@ import type {
   ProjectFileStat,
   ProjectSearchListing,
 } from "./project-files.js";
+import {
+  AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
+  AGENT_QUICK_WRITE_TIMEOUT_MS,
+} from "./remote-host-budgets.js";
 
 // RemoteHostClient files facet (issue #3289 / #3622; convention in
 // remote-host-devices.ts): the project file editor's calls, the scaffold's
@@ -104,6 +108,7 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return request<{ ignored?: unknown }>(
         "/internal/write-files",
         postJson({ cwd, entries, stage }),
+        AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
       );
     },
 
@@ -142,6 +147,7 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return request<ProjectFileWriteResult>(
         "/internal/project-files/write",
         postJson({ cwd, path: relPath, content, ...opts }),
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
     },
 
@@ -149,6 +155,7 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return request<{ path: string }>(
         "/internal/project-files/mkdir",
         postJson({ cwd, path: relPath }),
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
     },
 
@@ -156,6 +163,7 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return request<{ path: string }>(
         "/internal/project-files/delete",
         postJson({ cwd, path: relPath }),
+        AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
       );
     },
 
@@ -163,6 +171,7 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return request<{ path: string }>(
         "/internal/project-files/rename",
         postJson({ cwd, from, to }),
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
     },
 

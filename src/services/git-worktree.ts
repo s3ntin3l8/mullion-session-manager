@@ -7,18 +7,23 @@ import {
   rmSync,
   type Dirent,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { gitIdentityArgs, gitIdentityEnv, longPathArgs, type GitIdentity } from "./git-env.js";
-import { runGitResult, type GitResult, type GitTimeoutPolicy } from "./git-run.js";
+import { runGitResult, type GitResult } from "./git-run.js";
 import { getGitStatus } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import {
   commitOf,
   deleteBranchWithoutCommits,
   removeFailedAdd,
+  addWorktreeWithoutBranch,
+  runWorktreeAdd,
+  WORKTREE_ADD_TIMEOUT_MESSAGE,
 } from "./git-worktree-failed-add.js";
+import { WORKTREE_GIT_TIMEOUT_MS, WORKTREE_REBASE_TIMEOUT_MS } from "./git-worktree-timeouts.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 import { forkPreviewBranch } from "../shared/constants.js";
@@ -67,8 +72,7 @@ import { forkPreviewBranch } from "../shared/constants.js";
 // resolveWithinRoots (routes/internal.ts), never a raw, unauthenticated
 // request value.
 
-const GIT_TIMEOUT_MS = 15_000;
-const REBASE_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS;
 
 /** Runs `git -C <cwd> <args>`. Never rejects — a spawn error or timeout
  * resolves with `code: null` the same way a non-zero exit does, so every
@@ -79,9 +83,8 @@ function runGit(
   args: string[],
   extraEnv: NodeJS.ProcessEnv = {},
   timeoutMs = GIT_TIMEOUT_MS,
-  onTimeout?: GitTimeoutPolicy,
 ): Promise<GitResult> {
-  return runGitResult({ cwd, args, timeoutMs, extraEnv, onTimeout });
+  return runGitResult({ cwd, args, timeoutMs, extraEnv });
 }
 
 // Same absolute-path + no-".."-segment guard as git-refs.ts/git-status.ts —
@@ -403,16 +406,7 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   const pathExisted = !target.startsWith(path.resolve(baseDir) + path.sep) || existsSync(target);
   const branchExisted = (await commitOf(projectRoot, `refs/heads/${branch}`)) !== null;
   const baseSha = await commitOf(projectRoot, baseRef);
-  // A timed-out add takes its checkout subprocess down with it, so nothing is
-  // still writing while the leftovers are removed. Not on Windows, where
-  // `detached` (what a group kill needs) opens a console.
-  const result = await runGit(
-    projectRoot,
-    args,
-    {},
-    GIT_TIMEOUT_MS,
-    process.platform === "win32" ? undefined : "kill-group",
-  );
+  const result = await runWorktreeAdd(projectRoot, args);
   if (result.code !== 0) {
     const reason = result.code === null ? null : classifyCreateFailure(result.stderr);
     // "already exists" means git refused before creating anything at the path
@@ -425,19 +419,11 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
         baseSha,
       });
     }
-    if (result.code === null) {
-      // Hermes review, this PR — runGit's `child.on("error")` handler also
-      // resolves `{code: null, stderr: String(err)}` for a genuine spawn
-      // failure (e.g. `git` not on PATH), the same shape a real timeout
-      // produces. A timeout's own kill path never sets stderr (the process
-      // is still running when the timer fires), so non-empty stderr here
-      // means this was a spawn error, not a timeout — classify it as such
-      // instead of dropping the detail under a misleading "timeout" reason.
-      const tail = gitStderrTail(result.stderr);
-      if (tail.length > 0) {
-        return { created: false, reason: "create-failed", detail: tail, command };
-      }
-      return { created: false, reason: "timeout", command };
+    // Only the flag says so: a timed-out add has usually printed progress, so
+    // stderr is not empty. A spawn error (git not on PATH) is `code: null`
+    // without it, and falls through to "create-failed" with its detail.
+    if (result.timedOut) {
+      return { created: false, reason: "timeout", detail: WORKTREE_ADD_TIMEOUT_MESSAGE, command };
     }
     const tail = gitStderrTail(result.stderr);
     return {
@@ -499,15 +485,13 @@ export async function checkoutBranchWorktree(
 
   await runGit(projectRoot, ["worktree", "prune"]);
   const args = [...longPathArgs(), "worktree", "add", "--detach", worktreePath, branch];
-  const result = await runGit(projectRoot, args);
+  const result = await addWorktreeWithoutBranch(projectRoot, args, baseDir, worktreePath);
+  if (result.timedOut) return refuse(WORKTREE_ADD_TIMEOUT_MESSAGE, `git ${args.join(" ")}`);
   if (result.code !== 0) {
     // Issue #3620 — git's own reason, not a bare null: "invalid reference:
     // <branch>" is how a branch this clone does not have reads.
     const tail = gitStderrTail(result.stderr);
-    return refuse(
-      tail.length > 0 ? tail : result.code === null ? "git timed out" : "git worktree add failed",
-      `git ${args.join(" ")}`,
-    );
+    return refuse(tail.length > 0 ? tail : "git worktree add failed", `git ${args.join(" ")}`);
   }
   // Only after a successful add: a leftover directory makes the add fail, so
   // a re-used or stale preview is never copied over.
@@ -1185,34 +1169,31 @@ export async function clearOrphanedTaskWorktree(
     // See the doc comment above for why a leftover non-repo directory
     // still needs clearing here. Containment is validated FIRST, against
     // the resolved path — only that resolved (never the raw) path ever
-    // reaches `existsSync`/`rmSync` below.
+    // reaches `rm` below.
     const projectRoot = path.resolve(cwd);
     const baseDir = path.join(projectRoot, ".mullion-worktrees");
     const resolvedWorktreePath = path.resolve(worktreePath);
-    const contained =
-      isSafeAbsolutePath(resolvedWorktreePath) &&
-      (resolvedWorktreePath === baseDir || resolvedWorktreePath.startsWith(baseDir + path.sep));
-    if (!contained) {
+    // Written as one direct resolve-then-prefix condition, the shape CodeQL's
+    // js/path-injection recognizes as a guard on the `rm` below. `baseDir`
+    // itself is refused too: a leftover is always a directory inside it.
+    if (
+      !isSafeAbsolutePath(resolvedWorktreePath) ||
+      !resolvedWorktreePath.startsWith(baseDir + path.sep)
+    ) {
       return { cleared: false, reason: "path outside .mullion-worktrees" };
     }
-    // CodeQL's js/path-injection query still flags the two calls below even
-    // with the containment check immediately above it — the same "real
-    // mitigation, not a recognized sanitizer shape" situation git-status.ts's
-    // isGitRepo and git-remote.ts's readOriginUrl already document for this
-    // identical query (CodeQL flagged them under the old inline
-    // `!path.isAbsolute || normalize().includes("..")` shape too).
-    // `contained` applies the absolute-path/no-".."-segment check via
-    // `isSafeAbsolutePath`, ANDed with an explicit `.mullion-worktrees/`
-    // prefix requirement. Dismissed in GHAS as alerts #167 (existsSync below) and
-    // #168 (rmSync below) rather than reshaping already-verified-safe code
-    // to chase a query that doesn't model manual containment checks as
-    // sanitizers. (A `codeql[...]` line comment here would be a real CodeQL
-    // suppression annotation, but this repo's codeql.yml has no follow-up
-    // step to turn that SARIF suppression into an actual Security-tab
-    // dismissal — see dock-config.ts's isSymlinkPath for the fuller note —
-    // so the dismissal above happened via the API instead.)
-    if (existsSync(resolvedWorktreePath)) {
-      rmSync(resolvedWorktreePath, { recursive: true, force: true });
+    // Asynchronous: a leftover with node_modules takes long enough to delete
+    // that a synchronous call leaves the whole process answering nothing. The
+    // retries are for files still in use on Windows.
+    try {
+      await rm(resolvedWorktreePath, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 200,
+      });
+    } catch (err) {
+      return { cleared: false, reason: `could not remove the leftover directory: ${String(err)}` };
     }
   }
 
@@ -1370,13 +1351,12 @@ export async function resumeTaskWorktree(
     return { path: worktreePath, branch: branchName, reused: true };
   }
 
-  const result = await runGit(projectRoot, [
-    ...longPathArgs(),
-    "worktree",
-    "add",
+  const result = await addWorktreeWithoutBranch(
+    projectRoot,
+    [...longPathArgs(), "worktree", "add", worktreePath, branchName],
+    baseDir,
     worktreePath,
-    branchName,
-  ]);
+  );
   if (result.code !== 0) return null;
   return { path: worktreePath, branch: branchName };
 }
@@ -1434,7 +1414,7 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
 
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "mullion-rebase-"));
   try {
-    const added = await runGit(cwd, [
+    const added = await runWorktreeAdd(cwd, [
       ...longPathArgs(),
       "worktree",
       "add",
@@ -1443,15 +1423,25 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
       tmpDir,
       oldLocalSha,
     ]);
+    if (added.timedOut) {
+      // mkdtemp made the directory, so it is ours. The killed add's
+      // registration is locked, which the single --force below leaves behind.
+      await removeFailedAdd(cwd, {
+        baseDir: os.tmpdir(),
+        worktreePath: tmpDir,
+        branch: null,
+        baseSha: null,
+      });
+    }
     if (added.code !== 0) return false;
     const rebased = await runGit(
       tmpDir,
       ["-c", "core.editor=true", "rebase", remoteRef],
       {},
-      REBASE_TIMEOUT_MS,
+      WORKTREE_REBASE_TIMEOUT_MS,
     );
     if (rebased.code !== 0) {
-      await runGit(tmpDir, ["rebase", "--abort"], {}, REBASE_TIMEOUT_MS);
+      await runGit(tmpDir, ["rebase", "--abort"], {}, WORKTREE_REBASE_TIMEOUT_MS);
       return false;
     }
     const newHead = await runGit(tmpDir, ["rev-parse", "HEAD"]);

@@ -963,7 +963,9 @@ mullion.service -f`). The server rotates it itself at 10 MiB, keeping one
 - **Updates.** The in-app "Update now" button works the same way: the updater
   runs as its own **one-shot launchd job** (the app's own job is killed by
   the restart the update triggers, so the updater cannot be a child of it),
-  and finishes with `launchctl kickstart -k gui/$UID/<label>`.
+  and finishes with `launchctl kickstart -k gui/$UID/<label>` (or, after
+  moving an old-layout app wrapper to the launcher and so rewriting the plist,
+  `bootout` then `bootstrap`).
 
 **The one property to know about:** the plists set `AbandonProcessGroup`.
 launchd otherwise SIGTERMs "all child processes of the job" when the job
@@ -1039,10 +1041,22 @@ child
   only if your sessions need it.
 - **After a node or Homebrew upgrade, or a Mullion update:** nothing to do. The
   launcher starts whichever node is at `MULLION_REAL_NODE` on the next start,
-  and the grant stays. (An install that still has the old layout, a copy of
-  node inside the bundle, is replaced by the launcher the next time the
-  installer or `mullion-host wrapper refresh` runs: **grant Full Disk Access
-  again** that one time.)
+  and the grant stays.
+- **An install that still has the old layout** (a copy of node inside the
+  bundle, `Contents/MacOS/mullion-node`) is moved to the launcher by the in-app
+  update, `mullion-host wrapper refresh` or the installer: **grant Full Disk
+  Access again** that one time. The first two run `macos-app-wrapper.sh
+migrate`, which replaces the bundle and rewrites the job's plist together (or
+  neither) and then reloads the job; `build` on its own refuses such a bundle
+  while the plist still points at it.
+- **A Mac on 0.3.82 or later that still has the old bundle must run the
+  installer once by hand** (`deploy/install.sh --role <role> <install root>`,
+  then grant Full Disk Access again). This applies up to and including the last
+  release without the fix for
+  [#4355](https://github.com/s3ntin3l8/mullion-session-manager/issues/4355):
+  the updater that runs is the installed release's own, and there it refuses
+  the old bundle as "missing", so no fix can reach those Macs through the
+  button.
 - **When the launcher itself changes:** a release that ships a different
   launcher (`deploy/macos/launcher.cdhash` differs from the installed bundle's
   cdhash; `check` reports `stale: true`) is installed by `mullion-host wrapper
@@ -1054,14 +1068,16 @@ gui/$(id -u)/com.mullion.<role>`; see "Machine-level commands
   old one, and **grant Full Disk Access again** (remove the old "Mullion
   Server" entry and add the bundle anew). The in-app update only refuses to run
   when the bundle is missing or no longer passes `codesign --verify` (the
-  restart would leave no running server), and says so; a node change or an
-  outdated launcher does not stop it. A re-install with the shipped launcher
+  restart would leave no running server), and says to re-run the installer; a
+  node change, an outdated launcher or an intact old-layout bundle does not
+  stop it. A re-install with the shipped launcher
   already in place leaves it untouched (no copy, no re-sign), and the grant with
   it; a damaged one is replaced by the same `build`.
 - **Checking it:** `scripts/macos-app-wrapper.sh check` (the tray reads the
   same object from `mullion-host status --json`'s `macosAppWrapper`) reports whether the bundle exists, its
   signature verifies, the job runs it, which node the launcher will start
-  (`nodeSource`) and whether the launcher is outdated (`stale`). `install.json` records the install's choice under `macosAppWrapper`
+  (`nodeSource`), whether the launcher is outdated (`stale`) and whether the
+  bundle is an intact old-layout one (`oldLayout`). `install.json` records the install's choice under `macosAppWrapper`
   (`state`: `active`, `opt-out` or `fallback`).
 - **Fallback:** when the launcher cannot be installed or verified, the installer warns
   and the job runs node directly, as before; a host is never left without a
@@ -1723,13 +1739,13 @@ location (`<home>/releases/<v>/dist/cli/host.mjs`), or from `--home DIR`.
 `install.json` names the exact command as `hostCli`, an argv array: the
 install's own node, then `<home>/current/dist/cli/host.mjs`.
 
-| Command                                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mullion-host status [--json]`                                                                                          | Reports the install: role, version, service, whether it runs (`GET /ready` on the configured `HOST`/`PORT`, loopback for a wildcard), sessions, pairing, the agent's channel, the dashboard URL and any available update. Exits 0 even when nothing is running: state is data, not an error.                                                                                                                                                                                                                                                                                                                                                            |
-| `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]`                    | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given.                                                           |
-| `mullion-host update [--json]`                                                                                          | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                                                                                  |
-| `mullion-host agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]` | Agent only. The one writer of the agent's connection settings (`MULLION_PRIMARY_URL`, `MULLION_AGENT_NAME`, `PROJECTS_ROOTS`): it validates every value first, writes only what changed in one atomic replace of the `.env` (every other line kept), then restarts the service the way `pair` does. With no option, or nothing changed, it only prints the effective values. `--projects-roots` takes the `.env`'s comma-separated list (repeatable; `""` clears it, as `--name ""` does). Changing the primary URL of a paired agent is refused (exit 15) unless `--force`: the identity belongs to the old primary, so pair with the new one instead. |
-| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). Runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle with the shipped launcher's cdhash, whatever node), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new launcher was installed: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that.                                                                                                                        |
+| Command                                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mullion-host status [--json]`                                                                                          | Reports the install: role, version, service, whether it runs (`GET /ready` on the configured `HOST`/`PORT`, loopback for a wildcard), sessions, pairing, the agent's channel, the dashboard URL and any available update. Exits 0 even when nothing is running: state is data, not an error.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `mullion-host pair <primary-url> [--name N] [--advertise-url URL] [--force] [--no-restart] [--json]`                    | Pairs this agent with the primary at `<primary-url>`: an http(s) base URL with no credentials, query or fragment (a path prefix is kept, as `install.sh`'s `MULLION_AGENT_PRIMARY_URL` allows). It reads the code from the **first line of stdin** only, and refuses a code given as an argument without echoing it. It redeems the code (reusing `pairing-request.json`, so a retry converges on the same host), points `MULLION_PRIMARY_URL` in the `.env` at the primary if it named another one, then restarts the service. An already-paired agent is refused unless `--force` is given.                                                                                              |
+| `mullion-host update [--json]`                                                                                          | Starts updating to `status`'s `update.targetVersion`. It uses the same self-update path, lock and phases as the dashboard's **Update**. An agent follows its primary's version; a primary follows GitHub's latest release. It refuses when there is no target, or the target is the installed version.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `mullion-host agent configure [--primary-url URL] [--name N] [--projects-roots DIRS] [--force] [--no-restart] [--json]` | Agent only. The one writer of the agent's connection settings (`MULLION_PRIMARY_URL`, `MULLION_AGENT_NAME`, `PROJECTS_ROOTS`): it validates every value first, writes only what changed in one atomic replace of the `.env` (every other line kept), then restarts the service the way `pair` does. With no option, or nothing changed, it only prints the effective values. `--projects-roots` takes the `.env`'s comma-separated list (repeatable; `""` clears it, as `--name ""` does). Changing the primary URL of a paired agent is refused (exit 15) unless `--force`: the identity belongs to the old primary, so pair with the new one instead.                                    |
+| `mullion-host wrapper refresh [--json]`                                                                                 | macOS only (exit 2 elsewhere). An old-layout install is moved with `macos-app-wrapper.sh migrate` and the job reloaded (`bootout`, `bootstrap`), reporting `rebuilt: true`. Otherwise it runs `scripts/macos-app-wrapper.sh build` for the install's own node (a no-op for an intact bundle with the shipped launcher's cdhash, whatever node), then restarts the job (`launchctl kickstart -k`), even when nothing was rebuilt, so a bundle rebuilt out of band is picked up too. `rebuilt: true` means a new launcher was installed: grant "Mullion Server" Full Disk Access again. Refused (exit 16) unless the job runs the wrapper (`state` `active`); re-run the installer for that. |
 
 `deploy/install.sh`'s pairing step runs `mullion-host pair … --force
 --no-restart`. It decides "already paired" itself, with
@@ -1808,14 +1824,15 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   `{"path": "/Users/me/opt/mullion/Mullion Server.app", "exists": true,
 "signatureValid": true, "plistPointsAtWrapper": true, "state": "active",
 "nodeSource": "/opt/homebrew/bin/node", "currentNode":
-"/opt/homebrew/bin/node", "stale": true}`. `state` is
+"/opt/homebrew/bin/node", "stale": true, "oldLayout": false}`. `state` is
   `active` or `fallback` (the job runs node directly); a `fallback` the
   installer recorded also carries a `reason` string saying why. `nodeSource` is the node the launcher will
   start (the plist's `MULLION_REAL_NODE`, or the launcher's fallback); `stale: true`
   means the installed launcher is outdated, its cdhash not the one in
   `deploy/macos/launcher.cdhash`: run `wrapper refresh`, then grant Full
   Disk Access again. So do `exists: false` or `signatureValid: false` on an
-  `active` wrapper.
+  `active` wrapper. `oldLayout: true` is an intact bundle from before the
+  launcher (`exists` is false for it): `wrapper refresh` migrates it.
 - `updateStatus` is that same file with its age: `phase`, `updatedAt` (Unix
   **seconds**, as `self-update.sh` writes it, or null when the file has none)
   and `stale`. It is null when the file is missing, unreadable or has no

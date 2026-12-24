@@ -2494,6 +2494,36 @@ usual re-attach scrollback replay / events replay snapshot resynchronizes it.
   idempotent request, or a 5xx HTTP response. The transport does not retry; callers
   that poll (probes, reconcilers) try again on their next tick.
 
+### A host that is slow, not gone
+
+A request that runs out of time on a channel that is still open says so, and is
+otherwise handled exactly like any other failure above (same error classes, status
+codes, no retry). Both errors carry `timedOut`.
+
+- A read, or a request that never got sent: `Host <id> is connected but did not
+answer within <n> s`.
+- A change: `Host <id> was slow to answer: <operation> may still have completed;
+check the state on the host before retrying`.
+
+A channel that really closed keeps the "lost mid-request" / "is unreachable"
+wording. The limit is per operation: plain reads and health checks keep 5 s,
+while a change (and a read whose own git limit is 5 s or more) is given the sum of
+the limits the agent applies to it, plus headroom. So a terminate on a loaded
+Windows host may take up to 75 s before it is reported, but a host whose channel
+is down still fails at once.
+
+The Task Master auto-rebase sweeps visit tasks one after another, so they wait
+only 5 s for a terminate. The request keeps running under its own limit, the
+task's worktree is left alone until the kill is confirmed, and a later tick
+carries on.
+
+The primary logs one line, `slow host channel request`, for each channel request
+that takes longer than 3 s: `hostId`, `method`, `path` (without its query
+string), `durationMs`, `limitMs` and `outcome` (`ok`, `timed out`, `closed` or
+`failed`). It is `info` when the request succeeded and `warn` when it did not.
+Streams (and the file and worktree transfers) are not logged. Search for it to see
+since when a host has been slow.
+
 **Troubleshooting.** A host that never leaves `pending`: its channel
 has not connected; check the agent's log for `[agent-channel]` lines and that
 `MULLION_PRIMARY_URL` is reachable from the agent (outbound `https`/`wss` is

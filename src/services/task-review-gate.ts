@@ -27,6 +27,7 @@ import { resolveWorkerDelegation } from "./task-delegation.js";
 import type { resolveTaskMasterConfig } from "./task-config.js";
 import { buildMergeConflictPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import type { ReviewCiInfo } from "./task-prompt.js";
+import { runTaskWork } from "./task-slow-work.js";
 
 /** `autoReturnTask` (task-reconciler.ts), passed in to avoid an import cycle. */
 type AutoReturn = (
@@ -258,6 +259,19 @@ export async function resolveReviewCi(
  * human, so the loop cannot spin.
  */
 export async function holdConflictingReview(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  baseRef: string,
+  resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
+  autoReturn: AutoReturn,
+): Promise<void> {
+  await runTaskWork(app, task.id, () =>
+    resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
+  );
+}
+
+async function resolveConflictingReview(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
