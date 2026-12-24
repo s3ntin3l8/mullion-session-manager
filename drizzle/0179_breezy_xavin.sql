@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `rebase_spawn_base_sha` text;

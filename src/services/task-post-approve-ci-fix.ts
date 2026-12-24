@@ -134,7 +134,6 @@ async function reopen(
       mergeError: null,
       mergeOverrideHeadSha: null,
       rebaseStartedAt: null,
-      rebaseSpawnHeadSha: null,
       worktreePath: worktree.path,
       branchName: worktree.branch,
       postApproveCiFixHeadSha: current.headSha,

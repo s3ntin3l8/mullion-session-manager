@@ -21,6 +21,8 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 // needs it too.
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
+import { resolveHostBaseRef } from "./host-git.js";
+import { hasUnpushedRebase, pushRecordedRebase } from "./task-rebase-tip.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
 import {
@@ -218,6 +220,9 @@ export async function settleRapidRebaseExit(
   // dirty tick, so this never clears a marker the hold-back still depends on.
   if (rapid && opts.outrunOnly) return "settled";
   if (!rapid) {
+    // A finished rebase the PR does not carry yet keeps its record until it is
+    // pushed (task-rebase-push.ts), and is judged then.
+    if (await hasUnpushedRebase(app, task, project)) return "undetermined";
     // An attempt that pushed a head containing the then-current base tip did
     // its job: refund it (bounded by MAX_REBASE_OUTRUNS, once — this clears
     // the marker and the fact) even when the PR now conflicts or cannot be
@@ -262,8 +267,9 @@ export async function settleRapidRebaseExit(
   }
   const aborted = task.rebaseAbortedAttempts + 1;
   const exhausted = aborted >= MAX_RAPID_REBASE_ABORTS;
+  // `rebaseSpawnHeadSha` is kept: it is the record of a rebase this worker may
+  // have finished without pushing (#4260). With no start stamp it is not re-judged.
   const patch = {
-    rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
@@ -372,8 +378,8 @@ async function holdRateLimitedRebase(
   const refund = aborted < MAX_RAPID_REBASE_ABORTS && retryAt.getTime() - now <= maxHoldMs;
   // An expired reset has nothing to wait for: refund, and the next tick retries.
   const hold = refund && !expired;
+  // `rebaseSpawnHeadSha` is kept, as on a rapid exit (#4260).
   const patch: Partial<typeof tasks.$inferSelect> = {
-    rebaseSpawnHeadSha: null,
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
     rebaseAbortedAttempts: aborted,
@@ -524,6 +530,10 @@ export async function attemptAutoRebase(
       return "waiting";
     }
   }
+
+  // A finished rebase that was never pushed is pushed rather than redone. If it
+  // cannot be, the next attempt starts from the branch, which keeps its commits.
+  if (await pushRecordedRebase(app, task, project)) return "waiting";
 
   // Second review, PR #783 — checked before the stale-attempt termination
   // below, not after: terminating a possibly-still-working session only to
@@ -723,6 +733,12 @@ export async function attemptAutoRebase(
   }
 
   const spawnHeadSha = await readPrHeadSha(app, task, project);
+  // The base commit this attempt rebases onto, which a late push must contain.
+  const base = await resolveHostBaseRef(app, workerHostId, worktree.path);
+  const spawnBaseSha =
+    base.ok && base.value.fetched !== false && base.value.baseRef !== "HEAD"
+      ? base.value.sha
+      : null;
   const taskMasterConfig = resolveTaskMasterConfig(app);
   // #778 — resolved against the OWNING host's own sessionsDir; see
   // spawnReviewAgentNow's own comment above for the full rationale.
@@ -819,6 +835,7 @@ export async function attemptAutoRebase(
       rebaseAttempts: task.rebaseAttempts + 1,
       rebaseStartedAt: new Date(now),
       rebaseSpawnHeadSha: spawnHeadSha,
+      rebaseSpawnBaseSha: spawnBaseSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
       ...CLEARED_BASE_CONFLICT_REPEATS,

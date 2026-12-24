@@ -265,7 +265,8 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS - 1);
     expect(row.rebaseAbortedAttempts).toBe(1);
     expect(row.rebaseStartedAt).toBeNull();
-    expect(row.rebaseSpawnHeadSha).toBeNull();
+    // Kept: the worker may have finished a rebase it never pushed (#4260).
+    expect(row.rebaseSpawnHeadSha).toBe("sha-head");
     // The end of the stated minute (Codex truncates to minutes).
     expect(row.rapidExitRetryAfter?.getTime()).toBe(reset.getTime() + 60_000);
     expect(row.rateLimitMessage).toBe(message);

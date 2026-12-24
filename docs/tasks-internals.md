@@ -2804,6 +2804,21 @@ the task's branch to fix the conflict instead of just backing off:
   `rateLimitMaxParkHours`; both reviewer gates honour `rapidExitRetryAfter`, so
   a days-long hold would starve them. The give-up then names the provider's
   rate limit.
+- **A finished rebase is pushed even after its window (#4260).**
+  `pushFinishedRebases` (`src/services/task-rebase-push.ts`) covers every
+  unmerged `reviewing`/`done` task with `tasks.rebaseSpawnHeadSha` set, whatever
+  the age of `rebaseStartedAt`. The rebase counts as finished when the worktree
+  `HEAD` is the task branch tip, no rebase or merge is stopped mid-way, the tree
+  is clean and the tip has left the starting head. Past the window the push also
+  needs an open PR still on that starting head, a branch that contains the base
+  commit recorded at spawn (`tasks.rebaseSpawnBaseSha`; without one, the
+  freshly fetched tip), and a worker that is not running a turn (an exited one
+  counts). Every push from the sweep is leased against the compared head, so a
+  head someone else moved is never overwritten. A skip or failure is logged once
+  per change of reason. While such a rebase is unpushed the record is kept:
+  `settleRapidRebaseExit` reads undetermined instead of judging, an aborted or
+  rate-limited attempt, a send-back and a post-approve CI fix leave the head in
+  place, and `attemptAutoRebase` pushes it before it would spawn another worker.
 - **A rebase that landed on the default branch's tip is refunded when main outruns it.**
   On a busy repo each rebase can make the PR mergeable only for the next merge
   to `main` to re-conflict it, and two such attempts would otherwise exhaust

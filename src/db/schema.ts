@@ -1714,10 +1714,15 @@ export const tasks = sqliteTable(
     // reviewing sweep clears it. Session status alone was never safe (a
     // finished worker stays "active"); `workFinishedAt` is the signal.
     rebaseStartedAt: integer("rebase_started_at", { mode: "timestamp" }),
-    // Rapid-exit guard (src/services/worker-rapid-exit.ts). The PR head when
-    // the auto-rebase worker was spawned; non-null means that attempt has not
-    // been judged yet. Judged once, then cleared.
+    // The PR head when the auto-rebase worker was spawned: the record of that
+    // attempt. The judge (settleRapidRebaseExit) reads it while
+    // `rebaseStartedAt` is set, and task-rebase-push.ts while a finished rebase
+    // may still be unpushed (#4260), so it can outlive the judgement.
     rebaseSpawnHeadSha: text("rebase_spawn_head_sha"),
+    // The default branch's tip when that worker was spawned. A rebase pushed
+    // after its attempt window must contain it (task-rebase-push.ts, #4260).
+    // Null: unknown, then the current tip is required instead.
+    rebaseSpawnBaseSha: text("rebase_spawn_base_sha"),
     // Rebase attempts that ended within RAPID_EXIT_MS without moving the PR
     // head. Refunded from `rebaseAttempts` until the cap, so a dead agent does
     // not spend the real attempts.
