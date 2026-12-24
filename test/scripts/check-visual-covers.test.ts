@@ -37,7 +37,14 @@ describe("check-visual-covers.mjs", () => {
     const check = scenes.map((name) => ({ name, tags: ["check"] }));
     write(
       "visual/scenes.json",
-      JSON.stringify({ scenes: [...check, { name: "audit-only", tags: ["audit"] }] }),
+      JSON.stringify({
+        scenes: [
+          ...check,
+          { name: "audit-only", tags: ["audit"] },
+          { name: "loop-only", tags: ["check"], stills: false },
+          { name: "untagged" },
+        ],
+      }),
     );
     write("src/Page.tsx");
     write("src/deep/Other.tsx");
@@ -58,17 +65,26 @@ describe("check-visual-covers.mjs", () => {
   it.each([
     ["a key that is no scene", { nope: ["src/Page.tsx"] }, '"nope" is not a scene'],
     ["a scene not tagged check", { "audit-only": ["src/Page.tsx"] }, '"audit-only" is not a scene'],
+    ["a scene without stills", { "loop-only": ["src/Page.tsx"] }, '"loop-only" is not a scene'],
     ["a pattern that matches nothing", { a: ["src/Gone.tsx"] }, "matches no tracked file"],
     ["a `*` that would cross a directory", { a: ["*.tsx"] }, "matches no tracked file"],
     ["a test file", { a: ["src/Page.test.tsx"] }, "matches test files only"],
     ["a test helper", { a: ["src/test/*"] }, "matches test files only"],
     ["a path with ..", { a: ["../x"] }, 'contains ".."'],
     ["a wrong shape", { a: "src/Page.tsx" }, "must be an object"],
+    ["a top-level boolean", true, "must be an object"],
+    ["a top-level number", 5, "must be an object"],
   ])("fails on %s", async (_name, covers, message) => {
     await expect(run(covers)).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining(message),
     });
+  });
+
+  it("takes a scene with no tags as a check scene", async () => {
+    const { stdout } = await run({ untagged: ["src/Page.tsx"] });
+
+    expect(stdout).toContain("1 scenes, 1 files");
   });
 
   it("fails after a listed file is renamed", async () => {

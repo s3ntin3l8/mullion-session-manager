@@ -52,12 +52,20 @@ function trackedFiles(pattern) {
 
 const covers = readJson(COVERS);
 const isList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-if (!covers || Array.isArray(covers) || !Object.values(covers).every(isList)) {
+if (
+  typeof covers !== "object" ||
+  covers === null ||
+  Array.isArray(covers) ||
+  !Object.values(covers).every(isList)
+) {
   fail([`${COVERS} must be an object of scene names, each with a list of path patterns.`]);
 }
+// As the shared check picks them: tags default to both, and a loop-only scene has no shot to compare.
+const isCheckScene = (scene) =>
+  (scene.tags ?? ["check", "audit"]).includes("check") && scene.stills !== false;
 const checkScenes = new Set(
   readJson(SCENES)
-    .scenes.filter((scene) => scene.tags?.includes("check"))
+    .scenes.filter(isCheckScene)
     .map((scene) => scene.name),
 );
 
@@ -66,7 +74,7 @@ const scenesByFile = new Map();
 for (const [scene, patterns] of Object.entries(covers)) {
   if (!checkScenes.has(scene)) {
     problems.push(
-      `${COVERS}: "${scene}" is not a scene tagged "check" in ${SCENES}. Rename or remove the entry.`,
+      `${COVERS}: "${scene}" is not a scene of ${SCENES} that the check renders (tagged "check", with stills). Rename or remove the entry.`,
     );
   }
   for (const pattern of patterns) {

@@ -88,7 +88,10 @@
   ],
   "tasks-host-choice": [
     "frontend/src/TaskModelControls.tsx",
-    "frontend/src/right-sidebar/TaskAgents.tsx"
+    "frontend/src/right-sidebar/TaskAgents.tsx",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts"
   ],
   "tasks-workflow-approval": [
     "frontend/src/WorkflowChangeApproval.tsx",
@@ -209,7 +212,11 @@
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
     "frontend/src/settings/sections/RoundModelRows.tsx",
-    "frontend/src/settings/sections/maxTaskWorkers.ts"
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
+    "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/taskConfig.ts"
   ],
   "settings-mcp-servers": ["frontend/src/settings/sections/McpServersSection.tsx"],
   "settings-devices-ios-form": [
