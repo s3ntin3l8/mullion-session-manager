@@ -305,6 +305,17 @@ describe("a finished auto-rebase past its window", () => {
     expect(row(app, task.id).rebaseSpawnHeadSha).toBe(expected);
   });
 
+  it("reads the tip of the derived branch when the task has none on record", async () => {
+    const { app, task, project } = await conflictedProject("p-spawn-nobranch");
+    await setTask(app, task.id, { rebaseSpawnHeadSha: null, branchName: null });
+    m.getPr.mockRejectedValue(new Error("API rate limit exceeded"));
+    const session = fixture.addSession(app, task.projectId);
+    const lifecycle = await import("../../src/services/session-lifecycle.js");
+    fixture.spawnsAs(vi.spyOn(lifecycle, "createSessionRecord"), session.id);
+    expect(await attemptAutoRebase(app, row(app, task.id), project, "main")).toBe("spawned");
+    expect(row(app, task.id).rebaseSpawnHeadSha).toBe("sha-new");
+  });
+
   it.each(["unsupported", "unreadable"])(
     "spawns nothing on a first attempt when the PR head is unreadable and the tip is %s",
     async (reason) => {
