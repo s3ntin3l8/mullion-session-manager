@@ -987,10 +987,13 @@ describe("Filter menu", () => {
     tasks = epicTasks();
     const user = userEvent.setup();
     renderBoard();
+    const box = screen.getByRole("searchbox", { name: "Search tasks" });
+    await user.type(box, "in");
     await openMenu(user, "Filter");
     await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.getByText("in B")).toBeInTheDocument();
+    expect(box).toHaveValue("");
     expect(screen.queryByRole("group", { name: "Active filters" })).toBeNull();
   });
 

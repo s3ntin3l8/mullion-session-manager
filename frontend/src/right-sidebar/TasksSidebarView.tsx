@@ -182,7 +182,11 @@ export function TasksSidebarView({ projectId, actions }: RightSidebarViewProps) 
             ))}
           </div>
           {searching && shown.length === 0 && (
-            <EmptyStateNote>No tasks match your search.</EmptyStateNote>
+            <EmptyStateNote>
+              {matched.length > 0 && active !== "all"
+                ? `No tasks under "${BUCKET_LABEL[active]}" match your search.`
+                : "No tasks match your search."}
+            </EmptyStateNote>
           )}
           {shown.map(({ task, bucket, reason }) => {
             return (

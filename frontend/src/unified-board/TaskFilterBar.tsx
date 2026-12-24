@@ -40,8 +40,8 @@ function FilterToken({
 }
 
 // The Task Master board's single filter row (epic #2847, #2840; mockup view
-// "1 · Filter bar"): facets toggle, project picker, quick-view tabs, Filter menu,
-// search box, Display menu, the worker slots button and New task. Active filters other
+// "1 · Filter bar"): facets toggle, project picker, quick-view tabs, search box,
+// Filter menu, Display menu, the worker slots button and New task. Active filters other
 // than the text, which the box shows, appear as removable tokens under it. On phone the
 // row collapses to [Needs you] [slots] [Filter] and the filters move into a sheet,
 // rendering the same panels inline; New task is the phone tab bar's New entry there

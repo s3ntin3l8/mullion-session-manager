@@ -377,7 +377,8 @@ describe("TasksSidebarView search", () => {
     await user.type(box(), "fresh");
     expect(chip("0 failed")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText(/Fresh work/)).toBeNull();
-    expect(screen.getByText("No tasks match your search.")).toBeTruthy();
+    // "fresh" does match a task, just not under the selected chip.
+    expect(screen.getByText('No tasks under "failed" match your search.')).toBeTruthy();
     await user.clear(box());
     expect(chip("1 failed")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/Broken job/)).toBeTruthy();
