@@ -30,6 +30,8 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 setupReconcilerTestLifecycle("task-reconciler-pr-comment-trust");
 
+const { collectedNits } = await import("../../src/db/schema.js");
+const { eq } = await import("drizzle-orm");
 const { DEFAULT_SETTINGS } = await import("../../src/services/settings.js");
 
 const UNTRUSTED_TEXT = "UNTRUSTED-TEXT-MARKER";
@@ -106,7 +108,7 @@ async function tick(
   }
   const row = await getTask(app, c.taskId);
   const calls = m.mockReseedTaskIfSessionExited.mock.calls;
-  return { row, returned: calls.length > 0, prompt: String(calls.at(-1)?.[3] ?? "") };
+  return { app, row, returned: calls.length > 0, prompt: String(calls.at(-1)?.[3] ?? "") };
 }
 
 describe("PR review comment trust", () => {
@@ -150,6 +152,18 @@ describe("PR review comment trust", () => {
     expect(prompt).toContain(TRUSTED_TEXT);
     expect(prompt).not.toContain(UNTRUSTED_TEXT);
     expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");
+  });
+
+  it("collects nit comments from an approving review and starts no round", async () => {
+    const body = "[suggestion · nit] rename x";
+    const { app, row, returned } = await tick([comment(maintainer, body, "APPROVED")]);
+    expect(returned).toBe(false);
+    expect(row.lastAutoReturnReason).toBeNull();
+    expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");
+    expect(row.reviewFindings).toContain("1 docs/nit suggestion(s) collected");
+    expect(
+      app.db.select().from(collectedNits).where(eq(collectedNits.taskId, row.id)).all(),
+    ).toMatchObject([{ file: "src/x.ts", line: 1, kind: "nit", text: body }]);
   });
 
   it.each<[string, Kind]>([

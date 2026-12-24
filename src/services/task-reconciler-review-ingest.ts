@@ -41,6 +41,7 @@ import {
   parseReviewFindings,
   renderReviewFindingsMarkdown,
 } from "./task-prompt.js";
+import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { rereviewRequestKey } from "./task-review-signals.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
@@ -520,10 +521,6 @@ async function ingestReviewOutcome(
     ? `${roundLabel}\n\n${renderReviewFindingsMarkdown(parsed)}${cutShortNote(finished, latch)}`
     : `${roundLabel}\n\n${noFindingsReason} — treat this review as inconclusive.`;
 
-  const appendedFindings = task.reviewFindings
-    ? `${task.reviewFindings}\n\n${commentBody}`
-    : commentBody;
-
   // Hermes review, PR #576 — a non-seed-capable worker adapter (e.g.
   // gemini/pi — every registered adapter, including OpenCode,
   // has initialPromptArgs by now; see getAdapterInitialPromptArgs's
@@ -582,10 +579,28 @@ async function ingestReviewOutcome(
   const stall =
     wantsAutoReturn && !capReached ? await detectReviewStall(app, task, project, parsed!) : null;
   const shouldAutoReturn = wantsAutoReturn && !capReached && stall === null;
+  // Docs and nit suggestions are collected for a later sweep, not applied: the
+  // verdict then proceeds like a plain approval. An unfinished run is held for a
+  // human, so nothing is collected from it.
+  const nits =
+    (latch.kind === "session" || finished) &&
+    parsed?.verdict === "approved-with-suggestions" &&
+    resolvedTaskMaster.enabled
+      ? collectableNits(
+          app,
+          parsed.findings.map((f) => ({
+            file: f.path,
+            line: f.line,
+            kind: f.kind,
+            text: f.body,
+          })),
+        )
+      : null;
   // An approval that left only suggestions: same preconditions as any
   // auto-return (a finished review, a worker that can take a seed) but
   // NOT capped — the round it sends costs nothing.
   const wantsSuggestionsRound =
+    nits === null &&
     finished &&
     parsed !== null &&
     parsed.verdict === "approved-with-suggestions" &&
@@ -714,6 +729,10 @@ async function ingestReviewOutcome(
         }
       : null;
   const pendingRaw = pendingPost ? JSON.stringify(pendingPost) : null;
+  const historyBody = nits ? `${commentBody}\n\n${collectedNitsNote(nits)}` : commentBody;
+  const appendedFindings = task.reviewFindings
+    ? `${task.reviewFindings}\n\n${historyBody}`
+    : historyBody;
   const updated = app.db
     .update(tasks)
     .set({
@@ -778,6 +797,7 @@ async function ingestReviewOutcome(
   // autoReturnRounds unchanged) to re-ingest THIS round's content as
   // if it were fresh.
   await cleanupFindingsFile();
+  if (nits) recordCollectedNits(app, task, nits);
   // A freshly ingested verdict deserves an immediate auto-approve
   // attempt, not the wait built up by earlier rounds' not-yet-eligible
   // visits.
