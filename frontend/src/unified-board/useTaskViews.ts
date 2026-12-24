@@ -48,7 +48,12 @@ export function useTaskViews(api: TaskFilterApi) {
 
   // A deleted view leaves the filters as they are and simply isn't named.
   const current = views.find((v) => v.id === api.chosenViewId) ?? null;
-  const state = { filters: api.filters, groupBy: api.groupBy, hideDone: api.hideDone };
+  const state = {
+    filters: api.filters,
+    groupBy: api.groupBy,
+    hideDone: api.hideDone,
+    sort: api.sort,
+  };
   const changed = current !== null && !viewMatches(current, state);
 
   const save = (change: (list: SavedTaskView[]) => SavedTaskView[]) =>
@@ -63,6 +68,8 @@ export function useTaskViews(api: TaskFilterApi) {
     filters: { ...api.filters },
     groupBy: api.groupBy,
     hideDone: api.hideDone,
+    sortBy: api.sort.by,
+    sortDir: api.sort.dir,
   });
 
   return {

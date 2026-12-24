@@ -340,6 +340,13 @@ export function TaskFilterBar({
     (filters.types.length > 0 ? 1 : 0) +
     (filters.areas.length > 0 ? 1 : 0) +
     (filters.unblocking ? 1 : 0);
+  const { sort } = api;
+  // Not a filter: it is neither counted nor cleared with them.
+  const sortText =
+    sort.by === "queue"
+      ? null
+      : `Sorted: ${sort.by === "issue" ? "issue number" : "time in status"}, ${sort.dir} first`;
+  const filtered = filterDims > 0 || missingCount > 0;
   return (
     <div className="task-filter-bar">
       <div className="tasks-panel-toolbar task-filter-row">
@@ -404,8 +411,12 @@ export function TaskFilterBar({
         </div>
         {newBtn}
       </div>
-      {(filterDims > 0 || missingCount > 0) && (
-        <div className="task-filter-tokens" role="group" aria-label="Active filters">
+      {(filtered || sortText !== null) && (
+        <div
+          className="task-filter-tokens"
+          role="group"
+          aria-label={filtered ? "Active filters" : "Board order"}
+        >
           {missingProjectTokens}
           {epicTokens(filters.epicKeys)}
           {filters.agents.map((agent) => (
@@ -452,9 +463,18 @@ export function TaskFilterBar({
               onRemove={() => api.toggleArea(area)}
             />
           ))}
-          <button type="button" className="tasks-panel-filter-clear" onClick={api.clearFilters}>
-            Clear all
-          </button>
+          {filtered && (
+            <button type="button" className="tasks-panel-filter-clear" onClick={api.clearFilters}>
+              Clear all
+            </button>
+          )}
+          {sortText !== null && (
+            <FilterToken
+              text={sortText}
+              removeLabel="Remove sort"
+              onRemove={() => api.setSort({ ...sort, by: "queue" })}
+            />
+          )}
         </div>
       )}
       {newForm}

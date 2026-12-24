@@ -49,6 +49,12 @@ describe("saved task views", () => {
     expect(await stored(app)).toEqual([]);
   });
 
+  it("keeps a view's sort, and leaves a view without one as it was", async () => {
+    const views = [view({ sortBy: "issue", sortDir: "oldest" }), view({ id: "v2", name: "Old" })];
+    expect((await save(app, views)).statusCode).toBe(200);
+    expect(await stored(app)).toEqual(views);
+  });
+
   it("reads settings stored before views existed as having none", async () => {
     app.db
       .insert(settingsTable)
@@ -69,6 +75,8 @@ describe("saved task views", () => {
     ["filters that are not an object", [view({ filters: [] })]],
     ["an unknown grouping", [view({ groupBy: "host" })]],
     ["a non-boolean hideDone", [view({ hideDone: "yes" })]],
+    ["an unknown sort", [view({ sortBy: "title" })]],
+    ["an unknown sort direction", [view({ sortDir: "up" })]],
     ["an entry that is not an object", [null]],
     ["a list that is not a list", {}],
   ])("refuses %s and keeps what was stored", async (_label, savedViews) => {

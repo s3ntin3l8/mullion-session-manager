@@ -5,6 +5,7 @@
 import type { Task, TaskStatus } from "../api/index.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
 import { BOARD_COLUMNS, boardColumnTasks } from "../tasksBoard.js";
+import type { TaskSort } from "../tasksBoard.js";
 
 // Three lanes at the unified board's own column floor (160px, empty-states.css
 // `.kanban-unified-columns .kanban-column`), two 14px gaps between them and the
@@ -66,7 +67,7 @@ export interface StatusEntry {
 export interface StackSection {
   id: TaskStatus;
   title: string;
-  /** The section's tasks in board order (Claimed folded into In progress). */
+  /** The section's tasks in the shown order (Claimed folded into In progress). */
   tasks: Task[];
   /** Whether a task in it needs the owner (the board's "Needs me" definition). */
   needsYou: boolean;
@@ -78,10 +79,11 @@ export interface StackSection {
 export function stackSections(
   tasks: Task[],
   unblocks?: ReadonlyMap<number, number>,
+  sort?: TaskSort,
 ): StackSection[] {
   const sections: StackSection[] = [];
   for (const id of STACK_ORDER) {
-    const sectionTasks = boardColumnTasks(tasks, id, unblocks);
+    const sectionTasks = boardColumnTasks(tasks, id, unblocks, sort);
     if ((id === "failed" || id === "cancelled") && sectionTasks.length === 0) continue;
     const needsYouCount = sectionTasks.filter((t) => needsYouReason(t) !== null).length;
     sections.push({

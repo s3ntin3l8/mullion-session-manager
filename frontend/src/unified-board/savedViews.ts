@@ -8,6 +8,8 @@ import { STORAGE_KEYS, readJSON, removeItem, writeJSON } from "../lib/persistedS
 import { NO_FILTERS, isQuickView, isWaitKind } from "./taskFilters.js";
 import type { TaskFilters } from "./taskFilters.js";
 import type { GroupBy } from "./taskLanes.js";
+import { readTaskSort } from "../tasksBoard.js";
+import type { TaskSort } from "../tasksBoard.js";
 
 const strings = (raw: unknown): string[] =>
   Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
@@ -45,14 +47,18 @@ export interface BoardState {
   filters: TaskFilters;
   groupBy: GroupBy;
   hideDone: boolean;
+  sort: TaskSort;
 }
 
 /** A selection's order says nothing, so two orders of it compare equal. */
-function canonical({ filters, groupBy, hideDone }: BoardState): string {
+function canonical({ filters, groupBy, hideDone, sort }: BoardState): string {
   return JSON.stringify([
     Object.values(filters).map((v) => (Array.isArray(v) ? [...v].sort() : v)),
     groupBy,
     hideDone,
+    sort.by,
+    // Queue order has no direction.
+    sort.by === "queue" ? null : sort.dir,
   ]);
 }
 
@@ -62,6 +68,7 @@ export function viewMatches(view: SavedTaskView, state: BoardState): boolean {
       filters: readViewFilters(view.filters),
       groupBy: view.groupBy,
       hideDone: view.hideDone,
+      sort: readTaskSort(view.sortBy, view.sortDir),
     }) === canonical({ ...state, filters: readViewFilters(state.filters) })
   );
 }

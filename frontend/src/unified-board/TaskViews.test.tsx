@@ -13,6 +13,7 @@ import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 import { readViewFilters, viewMatches } from "./savedViews.js";
 import { NO_FILTERS } from "./taskFilters.js";
+import { QUEUE_ORDER } from "../tasksBoard.js";
 
 const view = (over: Partial<SavedTaskView> = {}): SavedTaskView => ({
   id: "v1",
@@ -85,7 +86,7 @@ describe("reading a view's filters", () => {
 
   it("matches whatever order a selection is in", () => {
     const saved = view({ filters: { types: ["a", "b"] } });
-    const state = { groupBy: "none" as const, hideDone: false };
+    const state = { groupBy: "none" as const, hideDone: false, sort: QUEUE_ORDER };
     expect(viewMatches(saved, { ...state, filters: { ...NO_FILTERS, types: ["b", "a"] } })).toBe(
       true,
     );
@@ -110,8 +111,37 @@ describe("saved views on the board", () => {
         filters: { ...NO_FILTERS, text: "docs" },
         groupBy: "none",
         hideDone: false,
+        sortBy: "queue",
+        sortDir: "newest",
       },
     ]);
+  });
+
+  it("stores the sort, applies it, marks a change to it, and resets an old view to queue order", async () => {
+    setViews([
+      view({ filters: {}, sortBy: "issue", sortDir: "oldest" }),
+      view({ id: "v2", name: "Old", filters: {} }),
+    ]);
+    const user = userEvent.setup();
+    board();
+    await choose(user, "Docs");
+    expect(screen.getByText("Sorted: issue number, oldest first")).toBeInTheDocument();
+    expect(menuButton()).toHaveAccessibleName("Views: Docs");
+
+    await user.click(screen.getByRole("button", { name: "Remove sort" }));
+    expect(menuButton()).toHaveAccessibleName("Views: Docs (changed)");
+    let menu = await openMenu(user);
+    await user.click(within(menu).getByRole("button", { name: "Update view" }));
+    await waitFor(() => expect(menuButton()).toHaveAccessibleName("Views: Docs"));
+    expect(serverViews()[0]).toMatchObject({ sortBy: "queue" });
+
+    await user.click(screen.getByRole("button", { name: "Display" }));
+    await user.click(screen.getByRole("radio", { name: "Time in status" }));
+    expect(menuButton()).toHaveAccessibleName("Views: Docs (changed)");
+    menu = await openMenu(user);
+    await user.click(within(menu).getByRole("button", { name: "Old" }));
+    expect(screen.queryByText(/^Sorted:/)).not.toBeInTheDocument();
+    expect(menuButton()).toHaveAccessibleName("Views: Old");
   });
 
   it("applies a view, marks a change, resets and updates", async () => {
