@@ -21,6 +21,7 @@ import { pushBranch } from "./git-push.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import { rebaseRemoteBranch, type RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
+import type { BranchChanges, BranchChangesQuery } from "./git-branch-changes.js";
 import {
   adoptRemoteHead,
   inspectHeadDivergence,
@@ -291,6 +292,18 @@ export function compareHostBranchToCommit(
   sha: string,
 ): Promise<HostGitResult<BranchHeadComparison>> {
   return viaGit(app, hostId, (client) => client.git.compareBranchToCommit(cwd, branch, sha));
+}
+
+/**
+ * The files a task branch changed, read on a REMOTE host (#4317) for the
+ * file-overlap hold. An agent that predates the route is `unsupported`.
+ */
+export function resolveHostBranchChanges(
+  app: FastifyInstance,
+  hostId: string,
+  query: BranchChangesQuery,
+): Promise<HostGitResult<{ changes: BranchChanges | null }>> {
+  return viaGit(app, hostId, (client) => client.git.changedFiles(query));
 }
 
 /**

@@ -1,13 +1,13 @@
-import { existsSync } from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
-import { getDefaultBaseRef } from "./git-diff.js";
-import { isAncestorOf, resolveCommitSha } from "./git-refs.js";
-import { listBranchChangedFiles } from "./git-worktree.js";
+import { readBranchChanges, type BranchChanges } from "./git-branch-changes.js";
+import { resolveHostBranchChanges } from "./host-git.js";
+import { parseHostCwds } from "./host-cwds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { stripFencedCode } from "./issue-body-directives.js";
+import { projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -56,35 +56,6 @@ function changedFilesCacheFor(app: FastifyInstance): ChangedFilesCache {
   return cache;
 }
 
-/**
- * The files `ref` has changed in `dir`, or `null` when that could not be read.
- * A branch rebased onto a newer default branch also contains everyone else's
- * commits since `baseSha`, so while `baseSha` is on the default branch the diff
- * starts from there.
- */
-async function branchChangedFiles(
-  cache: ChangedFilesCache,
-  taskId: number,
-  dir: string,
-  ref: string,
-  baseSha: string,
-): Promise<string[] | null> {
-  const head = await resolveCommitSha(dir, ref);
-  if (head === null) return null;
-  const key = `${dir}\0${baseSha}\0${head}`;
-  const cached = cache.get(taskId);
-  if (cached?.key === key) return cached.files;
-
-  const defaultRef = getDefaultBaseRef(dir);
-  const from =
-    defaultRef !== null && (await isAncestorOf(dir, baseSha, defaultRef)) ? defaultRef : baseSha;
-  const files = await listBranchChangedFiles(dir, from, head);
-  // A failed diff is not cached: the next sweep asks again.
-  if (files === null) return null;
-  cache.set(taskId, { key, files });
-  return files;
-}
-
 interface Holder {
   taskId: number;
   projectId: number;
@@ -109,6 +80,7 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       resumeQueued: tasks.resumeQueued,
       hostId: projects.hostId,
       cwd: projects.cwd,
+      hostCwds: projects.hostCwds,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
@@ -117,35 +89,73 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
     .all();
 }
 
+/**
+ * The files the task's branch changed, read on the host its worktree is on.
+ * `null` when a reachable host could not read them. An agent that is
+ * unreachable, or too old to be asked, answers none: only the named paths
+ * count then.
+ */
+async function branchChangedFiles(
+  app: FastifyInstance,
+  task: ReturnType<typeof selectHolderRows>[number],
+  baseSha: string,
+): Promise<string[] | null> {
+  const cache = changedFilesCacheFor(app);
+  const cached = cache.get(task.id);
+  const projectHostId = task.hostId || LOCAL_HOST_ID;
+  const hostId = resolveTaskWorkerHost(app, task, { hostId: projectHostId });
+  const cwd = projectCwdOnHost(
+    { hostId: projectHostId, cwd: task.cwd },
+    hostId,
+    parseHostCwds(task.hostCwds),
+  );
+  if (cwd === null) return [];
+  const query = {
+    cwd,
+    worktreePath: task.worktreePath,
+    branch: task.branchName,
+    baseSha,
+    knownKey: cached?.key,
+  };
+
+  let changes: BranchChanges | null;
+  if (hostId === LOCAL_HOST_ID) {
+    changes = await readBranchChanges(query);
+  } else {
+    const result = await resolveHostBranchChanges(app, hostId, query);
+    if (!result.ok) {
+      app.log.debug(
+        { taskId: task.id, hostId, detail: result.detail },
+        "[task-file-overlap] the host did not report changed files; using the named paths",
+      );
+      return [];
+    }
+    changes = result.value.changes;
+  }
+  // A failed diff is not cached: the next sweep asks again.
+  if (changes === null) return null;
+  if (changes.files === null) return cached?.files ?? [];
+  cache.set(task.id, { key: changes.key, files: changes.files });
+  return changes.files;
+}
+
 async function holderFor(
   app: FastifyInstance,
   task: ReturnType<typeof selectHolderRows>[number],
 ): Promise<Holder> {
   const files = new Set(extractNamedPaths(task.body));
   let unreadable = false;
-  // A worktree on a remote host is not read: only its named paths count.
-  const local =
-    resolveTaskWorkerHost(app, task, { hostId: task.hostId || LOCAL_HOST_ID }) === LOCAL_HOST_ID;
   // A fresh claim has no branch yet; only a kept one (`resumeQueued`) does.
   const hasBranch = task.status !== "claimed" || task.resumeQueued;
-  if (local && hasBranch && task.baseSha && (task.worktreePath || task.branchName)) {
-    const cache = changedFilesCacheFor(app);
-    // A kept branch whose worktree is gone is read from the project checkout.
-    const inWorktree = !!task.worktreePath && existsSync(task.worktreePath);
-    let changed: string[] | null = null;
-    if (inWorktree) {
-      changed = await branchChangedFiles(cache, task.id, task.worktreePath!, "HEAD", task.baseSha);
-    } else if (task.branchName) {
-      const ref = `refs/heads/${task.branchName}`;
-      changed = await branchChangedFiles(cache, task.id, task.cwd, ref, task.baseSha);
-    }
+  if (hasBranch && task.baseSha && (task.worktreePath || task.branchName)) {
+    let changed = await branchChangedFiles(app, task, task.baseSha);
     if (changed === null) {
       unreadable = true;
       app.log.warn(
         { taskId: task.id },
         "[task-file-overlap] could not read the branch's changed files; holding tasks that name files",
       );
-      changed = cache.get(task.id)?.files ?? [];
+      changed = changedFilesCacheFor(app).get(task.id)?.files ?? [];
     }
     for (const file of changed) files.add(file);
   }
