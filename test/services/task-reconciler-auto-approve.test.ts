@@ -38,6 +38,7 @@ const { eq } = await import("drizzle-orm");
 const reviewEnd = await import("../../src/services/task-review-end.js");
 const { resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
+const { GitHubApiError } = await import("../../src/services/github.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
   await import("../../src/services/github-fetch.js");
 
@@ -49,6 +50,7 @@ const {
   mockGetPullRequestByNumber,
   mockFetchRunsForHead,
   mockFetchCheckRunsForHead,
+  mockResolveChecksReadToken,
   mockResumeTaskWorktree,
 } = reconcilerMocks;
 
@@ -297,6 +299,22 @@ describe("reconcileTasks — auto-approve sweep", () => {
 
       expect(row.status).toBe("done");
       expect(row.prUrl).toBe("https://github.com/o/r/pull/9");
+    });
+
+    // #4281 — a private repository's check runs 403 under the read scope.
+    it("reads check runs with the checks-read token, so a read token that 403s still auto-approves", async () => {
+      const { app, taskId } = await candidate();
+      mockResolveChecksReadToken.mockResolvedValue("checks-tok");
+      mockFetchCheckRunsForHead.mockImplementation(async (token: string) => {
+        if (token !== "checks-tok") throw new GitHubApiError("HTTP 403", 403);
+        return [{ name: "CI / test", conclusion: "success" }];
+      });
+      promoteOk();
+
+      const row = await tick(app, taskId);
+
+      expect(row.status).toBe("done");
+      expect(mockFetchCheckRunsForHead).toHaveBeenCalledWith("checks-tok", "o", "r", "sha-head");
     });
 
     // #4161 — the review can now approve while CI is still running.

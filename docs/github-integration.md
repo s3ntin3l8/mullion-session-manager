@@ -311,9 +311,12 @@ write`, a permission none of the other sets grants, so it is its own set
 
 - **checks-read** (#1672) — the **read** set plus Checks: read and Commit
   statuses: read — used for the PR reads that select the head commit's
-  `statusCheckRollup`: the PR poller's review-state enrichment (the PR list's
-  CI dot) and the PR drill-in. With only the **read** set, that rollup sees
-  just the Actions check runs; a third-party CI's check runs need Checks:
+  `statusCheckRollup` (the PR poller's review-state enrichment, which feeds the
+  PR list's CI dot, and the PR drill-in) and for Task Master's check-run reads.
+  **Auto-approve on a private repository needs Checks: read:** the **read** set
+  cannot list its check runs (403), so an approved task is held until the
+  grant is approved. Public repositories are readable without it. With only the
+  **read** set, that rollup sees just the Actions check runs; a third-party CI's check runs need Checks:
   read, and a commit status (posted through the statuses API, the way many
   external CI services report) needs Commit statuses: read. It is a separate
   set, not two more keys on **read**, so an installation that hasn't

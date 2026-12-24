@@ -28,7 +28,9 @@
 
 import type { FastifyInstance } from "fastify";
 import type { tasks } from "../db/schema.js";
-import { fetchCheckRunsForHead, type CheckRunResult } from "./github.js";
+import { fetchCheckRunsForHead, GitHubApiError, type CheckRunResult } from "./github.js";
+import { GitHubRateLimitError } from "./github-fetch.js";
+import { getConfiguredAppId, resolveChecksReadToken } from "./github-integration.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { createThrottledWarn } from "./throttled-warn.js";
 
@@ -66,7 +68,9 @@ const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);
  *
  * @param app the Fastify instance (for the throttled warning)
  * @param task the task whose PR is being read
- * @param token a GitHub token with read scope
+ * @param token a GitHub token with read scope, used when the App cannot mint a
+ *   `checks-read` one (#4281: the read scope lacks `checks: read`, so a private
+ *   repository's check runs 403 under it)
  * @param repoRef the PR's repository
  * @param headSha the PR's head commit
  */
@@ -79,7 +83,8 @@ export async function readPrCheckRuns(
   source: PrCheckRunsSource,
 ): Promise<PrCheckRuns> {
   try {
-    const runs = await fetchCheckRunsForHead(token, repoRef.owner, repoRef.repo, headSha);
+    const checksToken = (await resolveChecksReadToken(app, repoRef)) ?? token;
+    const runs = await fetchCheckRunsForHead(checksToken, repoRef.owner, repoRef.repo, headSha);
     return { ok: true, runs };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
@@ -100,6 +105,16 @@ function warnUnreadable(
   err: unknown,
   source: PrCheckRunsSource,
 ): void {
+  // A 403 that is not a rate limit, with an App configured, is a missing grant:
+  // the `checks-read` mint 422s until the installation has approved it.
+  const missingGrant =
+    err instanceof GitHubApiError &&
+    !(err instanceof GitHubRateLimitError) &&
+    err.statusCode === 403 &&
+    getConfiguredAppId(app) !== null;
+  const hint = missingGrant
+    ? ". The GitHub App installation needs `checks: read` granted and approved"
+    : "";
   warnUnreadableCheckRuns(
     app,
     task.id,
@@ -113,7 +128,7 @@ function warnUnreadable(
       err,
       detail,
     },
-    "task reconcile: could not read the PR's check runs — the checks are unknown, not 'no checks'",
+    `task reconcile: could not read the PR's check runs — the checks are unknown, not 'no checks'${hint}`,
   );
 }
 
