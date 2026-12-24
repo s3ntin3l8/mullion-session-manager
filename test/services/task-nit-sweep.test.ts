@@ -51,7 +51,7 @@ const { buildNitSweepBody } = await import("../../src/services/task-nit-sweep.js
 const { resolveTaskPriority } = await import("../../src/services/task-priority-resolve.js");
 const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
-const { eq } = await import("drizzle-orm");
+const { eq, sql } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-nit-sweep-test-${process.pid}.db`);
 const DAY = 24 * 60 * 60_000;
@@ -154,7 +154,8 @@ describe("collected nit sweep", () => {
     cleanup?.();
     vi.useFakeTimers({ now: Date.now() });
     cleanup = startTaskWatcher(app);
-    await vi.advanceTimersByTimeAsync(10_000);
+    // The first poll is scheduled later the more projects there are (12s for two).
+    await vi.advanceTimersByTimeAsync(20_000);
     cleanup();
     cleanup = null;
     vi.useRealTimers();
@@ -239,6 +240,23 @@ describe("collected nit sweep", () => {
     addNits(addProject(), 10);
 
     await sweep();
+
+    expect(createIssue).toHaveBeenCalledTimes(1);
+    expect(unsealed()).toHaveLength(10);
+  });
+
+  it("keeps the nits unsealed when the task row cannot be written", async () => {
+    app.db.run(
+      sql`CREATE TRIGGER refuse_task BEFORE INSERT ON tasks WHEN NEW.issue_number = 901
+          BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    );
+    addNits(addProject(), 10);
+
+    try {
+      await sweep();
+    } finally {
+      app.db.run(sql`DROP TRIGGER refuse_task`);
+    }
 
     expect(createIssue).toHaveBeenCalledTimes(1);
     expect(unsealed()).toHaveLength(10);
