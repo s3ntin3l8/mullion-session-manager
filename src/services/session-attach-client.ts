@@ -79,6 +79,7 @@ export interface AttachWiringSession {
     now?: number,
     options?: { provesHookPipeline?: boolean },
   ): void;
+  interruptSubagentsIfProgramGone(): Promise<void>;
 }
 
 /** The parts of a Session that stay private on Session — its terminal-state
@@ -408,6 +409,8 @@ export function wireAttachClient(
     ports.emitEvent("status_change", {
       reason: e.incompatible ? "incompatible" : "exited",
     });
+    // #4200 — a detach (retired) leaves the program and its subagents running.
+    if (!ports.isRetired() && !e.incompatible) void session.interruptSubagentsIfProgramGone();
     for (const listener of ports.exitListeners) {
       try {
         listener();

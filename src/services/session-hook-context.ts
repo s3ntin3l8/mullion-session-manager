@@ -68,6 +68,7 @@ export interface HookContextOps {
   bumpSubagentActivity: Ctx["bumpSubagentActivity"];
   recordSubagentStart: Ctx["recordSubagentStart"];
   recordSubagentStop: Ctx["recordSubagentStop"];
+  interruptSubagents: Ctx["interruptSubagents"];
 }
 
 /**
@@ -352,6 +353,7 @@ export function buildHookContext(
       ops.recordSubagentStart(agentId, agentType, now, transcriptPath),
     recordSubagentStop: (agentId, summary, now, transcriptPath) =>
       ops.recordSubagentStop(agentId, summary, now, transcriptPath),
+    interruptSubagents: (now) => ops.interruptSubagents(now),
     registerPendingGate: (gid, prompt) => session.registerPendingGate(gid, prompt, session.hookNow),
     resolveGate: (gateId, decision, reason) => session.resolveGate(gateId, decision, reason),
     pendingGateIds: () => session.pendingGateIds(),

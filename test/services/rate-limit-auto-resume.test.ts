@@ -191,6 +191,7 @@ function setup(enabled = true) {
       bumpSubagentActivity: vi.fn(),
       recordSubagentStart: vi.fn(),
       recordSubagentStop: vi.fn(),
+      interruptSubagents: vi.fn(),
       registerPendingGate: vi.fn(),
       resolveGate: vi.fn(),
       pendingGateIds: () => [],

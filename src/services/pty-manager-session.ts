@@ -1682,18 +1682,51 @@ export class SessionRuntime {
   /** Phase 5 (Track A) — closes a registry entry on SubagentStop. A no-op
    * if this session never saw the matching start (e.g. one that began just
    * before this process restarted) — same defensive posture as
-   * subagentCount's own clamp-at-0 for the identical race. */
+   * subagentCount's own clamp-at-0 for the identical race.
+   *
+   * Returns true for a late stop of an entry already closed as interrupted:
+   * it only fills in what the entry lacks, and the caller must leave
+   * subagentCount alone (the interrupt already reset it, so a decrement would
+   * come off a subagent started since). */
   protected recordSubagentStop(
     agentId: string,
     summary: string | null,
     now: number,
     transcriptPath?: string,
-  ): void {
+  ): boolean {
     const entry = this.subagents.get(agentId);
-    if (entry === undefined) return;
-    entry.endedAt = now;
+    if (entry === undefined) return false;
     if (transcriptPath) entry.transcriptPath = transcriptPath;
     if (summary !== null) entry.summary = summary;
+    if (entry.endReason === "interrupted") return true;
+    entry.endedAt = now;
+    entry.endReason = "stopped";
+    return false;
+  }
+
+  /** #4200 — the parent's turn or session ended under its subagents, so no
+   * SubagentStop is coming: close every open entry and reset the count. Not
+   * for a normal turn end, which background subagents outlive. */
+  protected interruptSubagents(now: number): void {
+    let interrupted = this.subagentCount > 0;
+    for (const info of this.subagents.values()) {
+      if (info.endedAt !== null) continue;
+      info.endedAt = now;
+      info.endReason = "interrupted";
+      interrupted = true;
+    }
+    this.subagentCount = 0;
+    this.subagentCountAt = null;
+    if (interrupted) this.emitEvent("status_change", { reason: "subagents_interrupted" });
+  }
+
+  /** The attach client died on its own. Only a dead master means the program
+   * is gone; a client that crashed alone leaves its subagents running. */
+  async interruptSubagentsIfProgramGone(): Promise<void> {
+    if ((await probeSocket(this.socketPath)) !== "dead") return;
+    // A kill() or respawn while probing owns the session's state now.
+    if (this.retired || this.ptyProcess) return;
+    this.interruptSubagents(Date.now());
   }
 
   /** Phase 5 (Track A) — attributes one file_change/tool_failure hook to
@@ -1776,6 +1809,7 @@ export class SessionRuntime {
           this.recordSubagentStart(agentId, agentType, now, transcriptPath),
         recordSubagentStop: (agentId, summary, now, transcriptPath) =>
           this.recordSubagentStop(agentId, summary, now, transcriptPath),
+        interruptSubagents: (now) => this.interruptSubagents(now),
       });
       const prevNow = this.hookNow;
       this.hookNow = now;
@@ -2431,6 +2465,7 @@ export class SessionRuntime {
         // No summary, distinguishing a stale clear from a genuine
         // SubagentStop (which may carry one).
         info.endedAt = now;
+        info.endReason = "stale";
         staleSubagentsCleared = true;
       }
     }

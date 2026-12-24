@@ -6,6 +6,7 @@
 // helpers live in test/helpers/pty-manager-harness.ts.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createServer } from "node:net";
 import {
   bundleSyncMock,
   cgroupInventoryMock,
@@ -17,6 +18,7 @@ import {
   resetPtyManagerMocks,
   spawnSession,
 } from "../helpers/pty-manager-harness.js";
+import { deriveSessionStatus } from "../../src/services/session-status.js";
 
 vi.mock("node-pty", () => nodePtyMock());
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
@@ -542,6 +544,161 @@ describe("PtyManager", () => {
         // Already cleared states
         session.emitHookEvent({ kind: "progress", phase: "done" });
         expect(session.clearStaleBlockedIfOlderThan(600_000, 600_000, now)).toBe(false);
+      });
+    });
+
+    describe("closing subagents with their parent's turn or session (#4200)", () => {
+      async function withSubagent() {
+        const session = await spawnSession(manager);
+        session.emitHookEvent({
+          kind: "subagent",
+          state: "started",
+          agentId: "a1",
+          agentType: "reviewer",
+        });
+        return session;
+      }
+      const stopFailure = {
+        kind: "stop_failure",
+        error: "limit",
+        errorType: "rate_limit",
+      } as const;
+
+      it("closes an open subagent as interrupted on stop_failure", async () => {
+        const session = await withSubagent();
+        session.emitHookEvent({
+          kind: "tool_failure",
+          tool: "Bash",
+          error: "boom",
+          agentId: "a1",
+        });
+        session.emitHookEvent(stopFailure);
+
+        const info = session.toInfo();
+        expect(info.subagents[0]).toMatchObject({ endReason: "interrupted", toolFailures: 1 });
+        expect(info.subagents[0].endedAt).not.toBeNull();
+        expect(info.subagentCount).toBe(0);
+        expect(info.subagentCountAt).toBeNull();
+        expect(deriveSessionStatus({ dbStatus: "active", info }).status).not.toBe("subagent");
+        expect(session.getEvents().map((e) => e.payload?.reason)).toContain(
+          "subagents_interrupted",
+        );
+      });
+
+      it("leaves a background subagent open on a normal turn end", async () => {
+        const session = await withSubagent();
+        session.emitHookEvent({
+          kind: "progress",
+          phase: "done",
+          backgroundTasks: [{ id: "a1", type: "subagent", status: "running", description: "x" }],
+        });
+
+        expect(session.toInfo().subagents[0].endedAt).toBeNull();
+        expect(session.toInfo().subagentCount).toBe(1);
+      });
+
+      it("a late SubagentStop only adds the summary, and spares a newer subagent's count", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const session = await withSubagent();
+          session.emitHookEvent(stopFailure);
+          const { endedAt } = session.toInfo().subagents[0];
+          session.emitHookEvent({ kind: "subagent", state: "started", agentId: "a2" });
+
+          vi.setSystemTime(Date.now() + 5_000);
+          session.emitHookEvent({
+            kind: "subagent",
+            state: "finished",
+            agentId: "a1",
+            summary: "late words",
+          });
+
+          expect(session.toInfo().subagents[0]).toMatchObject({
+            endedAt,
+            endReason: "interrupted",
+            summary: "late words",
+          });
+          expect(session.toInfo().subagentCount).toBe(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("marks a real stop and a stale sweep with their own endReason", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const session = await withSubagent();
+          session.emitHookEvent({ kind: "subagent", state: "finished", agentId: "a1" });
+          session.emitHookEvent({ kind: "subagent", state: "started", agentId: "a2" });
+          vi.setSystemTime(Date.now() + 700_000);
+          session.clearStaleBlockedIfOlderThan(600_000, 600_000, Date.now());
+
+          expect(session.toInfo().subagents.map((s) => s.endReason)).toEqual(["stopped", "stale"]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("leaves an already-finished entry as it was when a sibling is interrupted", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const session = await withSubagent();
+          session.emitHookEvent({ kind: "subagent", state: "finished", agentId: "a1" });
+          const { endedAt } = session.toInfo().subagents[0];
+          session.emitHookEvent({ kind: "subagent", state: "started", agentId: "a2" });
+          vi.setSystemTime(Date.now() + 5_000);
+          session.emitHookEvent(stopFailure);
+
+          expect(session.toInfo().subagents).toMatchObject([
+            { agentId: "a1", endReason: "stopped", endedAt },
+            { agentId: "a2", endReason: "interrupted" },
+          ]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("closes an open subagent on session_end", async () => {
+        const session = await withSubagent();
+        session.emitHookEvent({ kind: "session_end", reason: "other" });
+
+        expect(session.toInfo().subagents[0].endReason).toBe("interrupted");
+        expect(session.toInfo().subagentCount).toBe(0);
+      });
+
+      it("closes an open subagent when the process exits", async () => {
+        const session = await withSubagent();
+        // The fake bootstrap leaves no dtach socket, so the probe reads dead.
+        for (const cb of fakePtyChildren.at(-1)!.exitListeners) cb({ exitCode: 0 });
+
+        await vi.waitFor(() => expect(session.toInfo().subagents[0].endReason).toBe("interrupted"));
+        expect(session.toInfo().subagentCount).toBe(0);
+      });
+
+      it("keeps subagents open when the attach client dies but the dtach master lives", async () => {
+        const session = await withSubagent();
+        const master = createServer((socket) => socket.destroy());
+        await new Promise<void>((resolve) => master.listen(session.socketPath, resolve));
+        try {
+          const probe = vi.spyOn(session, "interruptSubagentsIfProgramGone");
+          for (const cb of fakePtyChildren.at(-1)!.exitListeners) cb({ exitCode: 1 });
+          expect(probe).toHaveBeenCalledOnce();
+          await probe.mock.results[0].value;
+
+          expect(session.toInfo().subagents[0].endedAt).toBeNull();
+          expect(session.toInfo().subagentCount).toBe(1);
+        } finally {
+          await new Promise((resolve) => master.close(resolve));
+        }
+      });
+
+      it("keeps subagents open when Mullion only detaches", async () => {
+        const session = await withSubagent();
+        session.kill();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        expect(session.toInfo().subagents[0].endedAt).toBeNull();
+        expect(session.toInfo().subagentCount).toBe(1);
       });
     });
   });

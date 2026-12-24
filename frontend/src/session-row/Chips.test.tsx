@@ -176,6 +176,22 @@ describe("SessionRow row 5 — subagents (Phase 5 Track A, #195/5.5a)", () => {
     );
   });
 
+  it("renders an interrupted subagent as ended, not running", () => {
+    const session = makeRow5Session({
+      hookEmits: ["subagent"],
+      subagents: [{ ...FINISHED_SUBAGENT, endReason: "interrupted" }],
+    });
+    const { container } = render(
+      <SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />,
+    );
+    openDetails(container);
+    openSubagentHistory(container);
+
+    const chip = container.querySelector(".session-subagent-history .session-subagent-chip")!;
+    expect(chip.querySelector(".session-subagent-age")?.textContent).toContain("interrupted");
+    expect(chip.querySelector(".github-panel-ci-dot")?.className).toBe("github-panel-ci-dot none");
+  });
+
   it("shows finished subagents newest-first in the history list", () => {
     const OLDER_FINISHED = {
       ...FINISHED_SUBAGENT,

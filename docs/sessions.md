@@ -315,6 +315,21 @@ host's channel connects, so an offline or restarted host catches up; until then
 a restarted agent uses 70%. An agent build without the route keeps 70% until it
 is updated. macOS and Windows have no such limit.
 
+## The subagent registry
+
+Each session record lists its subagents in `subagents[]`, next to the running
+`subagentCount`. A closed entry has `endedAt` set, and `endReason` says how it
+was closed (absent from an older remote agent):
+
+- `stopped`: its `SubagentStop` arrived.
+- `stale`: no stop arrived within the busy max age
+  (`settings.sessions.staleBusySeconds`).
+- `interrupted`: the parent's turn ended on a `stop_failure` (a rate limit, for
+  example), or the session ended. Every open entry is closed and the count is
+  reset. A `SubagentStop` that arrives afterwards only adds the final message.
+
+A normal turn end closes nothing: a background subagent outlives the turn.
+
 ## Reading a subagent's conversation
 
 A Claude Code session's subagents show as chips under its row. Expanding a chip
