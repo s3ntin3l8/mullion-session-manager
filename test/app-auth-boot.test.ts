@@ -121,7 +121,7 @@ bootCases("MULLION_TRUST_GATEWAY boot invariant (issue #603)", [
 const PREVIEW_AUTH = { PREVIEW_AUTH_REQUIRED: "true" };
 bootCases("PREVIEW_AUTH_REQUIRED boot invariant (issue #383)", [
   // MULLION_AUTH_TOKEN and MULLION_OIDC_* both left unset — authPlugin's own
-  // onRequest gate installs no hook at all in that combination (see its
+  // onRequest gate authenticates nothing in that combination (see its
   // early return), so PREVIEW_AUTH_REQUIRED alone would otherwise let anyone
   // reach POST /api/previews/:slug/token uncredentialed.
   [

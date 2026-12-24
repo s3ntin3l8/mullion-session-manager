@@ -368,7 +368,7 @@ router are unaffected until this is explicitly enabled.
 **Requires in-process auth to already be configured.** The bootstrap-token
 mint route (`POST /api/previews/:slug/token`) sits behind the same
 `src/plugins/auth.ts` gate as every other `/api/*` route — but that gate
-installs no hook at all when neither `MULLION_AUTH_TOKEN` nor
+authenticates nothing when neither `MULLION_AUTH_TOKEN` nor
 `MULLION_OIDC_*` is set (see "Shared token"/"Native OIDC login" above). So
 `src/app.ts`'s boot-time invariant refuses to start with
 `PREVIEW_AUTH_REQUIRED=true` unless one of those is also configured —
