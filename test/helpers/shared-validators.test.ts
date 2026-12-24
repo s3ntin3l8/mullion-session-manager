@@ -12,8 +12,8 @@ afterEach(async () => {
 });
 
 /** An app with one POST route; `seen` collects the validator each request ran. */
-async function appWith(body: object) {
-  const app = Fastify();
+async function appWith(body: object, customOptions: { coerceTypes?: boolean } = {}) {
+  const app = Fastify({ ajv: { customOptions } });
   apps.push(app);
   const seen: unknown[] = [];
   app.post("/thing", { schema: { body } }, async (request) => {
@@ -65,6 +65,15 @@ describe("shared validators", () => {
     const second = await appWith(bodyWith("a"));
     expect(validate.errors).toBeNull();
     expect((await second.post({ a: 1 })).statusCode).toBe(200);
+  });
+
+  it("gives two sets of Ajv options a validator each", async () => {
+    const withDefaults = await appWith(bodyWith("a"));
+    const strictTypes = await appWith(bodyWith("a"), { coerceTypes: false });
+
+    expect((await withDefaults.post({ a: "1" })).statusCode).toBe(200);
+    expect((await strictTypes.post({ a: "1" })).statusCode).toBe(400);
+    expect(strictTypes.seen[0]).not.toBe(withDefaults.seen[0]);
   });
 
   it("does not share a schema that holds something JSON drops", async () => {
