@@ -554,6 +554,23 @@ export async function deleteRemoteBranch(
   }
 }
 
+/** The commit a branch points at on GitHub right now. */
+export async function getBranchHeadSha(
+  token: string,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<string> {
+  const ref = await githubRequest<{ object: { sha: string } }>(
+    token,
+    owner,
+    repo,
+    "GET",
+    `/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`,
+  );
+  return ref.object.sha;
+}
+
 /**
  * A single anchored review comment, GitHub's own `path`/`line`/`side` shape
  * — mirrors `task-prompt.ts`'s `ReviewFinding` so `task-github-sync.ts` can

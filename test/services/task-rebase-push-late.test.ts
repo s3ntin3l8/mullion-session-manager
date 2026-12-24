@@ -2,7 +2,7 @@
 // driven through the reconciler tick, and only onto the head it started from.
 import { ne, eq } from "drizzle-orm";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach, beforeEach } from "vitest";
-import { sessions, tasks } from "../../src/db/schema.js";
+import { projects, sessions, tasks } from "../../src/db/schema.js";
 import {
   closeOpenApps,
   mockChildProcessFactory,
@@ -23,11 +23,14 @@ const m = vi.hoisted(() => ({
   sha: vi.fn(),
   inProgress: vi.fn(),
   compare: vi.fn(),
+  baseHead: vi.fn(),
+  tipState: vi.fn(),
 }));
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveRepoRef: m.repo,
+  resolveHostWorktreeTipState: m.tipState,
 }));
 vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -36,6 +39,7 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
 vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getPullRequestByNumber: m.getPr,
+  getBranchHeadSha: m.baseHead,
 }));
 vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -63,6 +67,8 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 const { closeDb } = await import("../../src/db/client.js");
 const { resetRebasePushState } = await import("../../src/services/task-rebase-push.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { attemptAutoRebase } = await import("../../src/services/task-auto-rebase.js");
+const { hasUnpushedRebase } = await import("../../src/services/task-rebase-tip.js");
 await import("../../src/app.js");
 
 beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
@@ -75,6 +81,8 @@ beforeEach(() => {
   m.push.mockReset().mockResolvedValue({ ok: true, prUrl: "u", prNumber: 9 });
   m.sha.mockReset().mockResolvedValue("sha-new");
   m.inProgress.mockReset().mockResolvedValue(false);
+  m.baseHead.mockReset().mockResolvedValue("sha-base");
+  m.tipState.mockReset();
   m.compare
     .mockReset()
     .mockResolvedValue({ ahead: true, tip: "sha-new", carriesCommits: true, sameTree: false });
@@ -222,6 +230,86 @@ describe("a finished auto-rebase past its window", () => {
     await reconcileTasks(app);
     expect(row(app, task.id).rebaseSpawnHeadSha).toBe("sha-head");
   });
+
+  it("checks a row with no base on record against the PR's base branch", async () => {
+    const { app } = await parked("p-late-oldrow", { rebaseSpawnBaseSha: null });
+    m.getPr.mockResolvedValue(mockPr({ headSha: "sha-head", baseRef: "release/1" }));
+    m.baseHead.mockResolvedValue("sha-release");
+    await reconcileTasks(app);
+    expect(m.baseHead.mock.calls[0]![3]).toBe("release/1");
+    expect(m.compare.mock.calls.map((c) => c[2])).toContain("sha-release");
+    expect(m.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not re-read a moved PR head on every tick", async () => {
+    const { app } = await parked("p-late-backoff");
+    fixture.mockPr("sha-human");
+    await reconcileTasks(app);
+    const reads = m.inProgress.mock.calls.length;
+    await reconcileTasks(app);
+    expect(m.inProgress.mock.calls.length).toBe(reads);
+  });
+
+  it("logs why a task with no worktree on record is not pushed", async () => {
+    const { app } = await parked("p-late-noworktree", { worktreePath: null });
+    const info = vi.spyOn(app.log, "info");
+    await reconcileTasks(app);
+    expect(info.mock.calls.map((c) => (c[0] as { reason?: string }).reason)).toContain(
+      "the task has no worktree or branch on record",
+    );
+  });
+
+  it("keeps the record when the branch moved on after a recorded push", async () => {
+    const { app, task } = await parked("p-keep-fact", { rebasePushContainedBaseTip: true });
+    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+    expect(await hasUnpushedRebase(app, row(app, task.id), project)).toBe(true);
+  });
+
+  it("keeps the record when the worker's host agent cannot report the worktree", async () => {
+    const { app, task } = await parked("p-keep-old-agent");
+    app.db
+      .update(sessions)
+      .set({ hostId: "remote-1" })
+      .where(eq(sessions.id, task.sessionId!))
+      .run();
+    m.tipState.mockResolvedValue({ ok: false, reason: "unsupported" });
+    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+    expect(await hasUnpushedRebase(app, row(app, task.id), project)).toBe(true);
+    expect(m.tipState).toHaveBeenCalled();
+  });
+
+  it("records the tip of the PR's base branch when it spawns an attempt", async () => {
+    const { app, task, project } = await conflictedProject("p-spawn-base");
+    m.baseHead.mockResolvedValue("sha-release");
+    const session = fixture.addSession(app, task.projectId);
+    const lifecycle = await import("../../src/services/session-lifecycle.js");
+    fixture.spawnsAs(vi.spyOn(lifecycle, "createSessionRecord"), session.id);
+    // A tip still on the starting head: nothing to push, so a new attempt spawns.
+    m.sha.mockResolvedValue("sha-head");
+    expect(await attemptAutoRebase(app, task, project, "release/1")).toBe("spawned");
+    expect(m.baseHead.mock.calls.at(-1)![3]).toBe("release/1");
+    expect(row(app, task.id).rebaseSpawnBaseSha).toBe("sha-release");
+  });
+
+  it.each([
+    ["keeps the earlier record", "sha-head", "sha-head"],
+    ["takes the branch tip on a first attempt", null, "sha-new"],
+  ])("%s when the PR head cannot be read at spawn", async (_, recorded, expected) => {
+    const { app, task, project } = await conflictedProject(`p-spawn-nohead-${expected}`);
+    await setTask(app, task.id, { rebaseSpawnHeadSha: recorded });
+    m.getPr.mockRejectedValue(new Error("API rate limit exceeded"));
+    const session = fixture.addSession(app, task.projectId);
+    const lifecycle = await import("../../src/services/session-lifecycle.js");
+    fixture.spawnsAs(vi.spyOn(lifecycle, "createSessionRecord"), session.id);
+    expect(await attemptAutoRebase(app, row(app, task.id), project, "main")).toBe("spawned");
+    expect(row(app, task.id).rebaseSpawnHeadSha).toBe(expected);
+  });
+
+  async function conflictedProject(name: string) {
+    const { app, task } = await conflicted(name, 1);
+    const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
+    return { app, task: row(app, task.id), project };
+  }
 
   it("is not pushed inside the window over a PR head someone else moved", async () => {
     const { app } = await parked("p-window-moved", {

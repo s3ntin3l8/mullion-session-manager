@@ -13,7 +13,7 @@ import { resolveBackend } from "./session-backend.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import { compareHostBranchToCommit, resolveHostBaseRef, resolveRepoRef } from "./host-git.js";
+import { compareHostBranchToCommit, resolveRepoRef } from "./host-git.js";
 import { compareBranchToCommit } from "./git-diff.js";
 import type { ComparedPush } from "./git-push.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -30,7 +30,12 @@ import {
 } from "./task-auto-rebase.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { recordRebasePushAncestry } from "./task-rebase-ancestry.js";
-import { readTip, registerRebasePusher, unfinishedRebaseReason } from "./task-rebase-tip.js";
+import {
+  readBaseBranchHead,
+  readTip,
+  registerRebasePusher,
+  unfinishedRebaseReason,
+} from "./task-rebase-tip.js";
 import { recordMergeError } from "./task-merge-human.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
 import { runTaskStep } from "./task-slow-work.js";
@@ -129,14 +134,15 @@ async function readOpenPrHead(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
-): Promise<{ headSha: string } | "ended" | null> {
+): Promise<{ headSha: string; baseRef: string } | "ended" | null> {
   if (task.prNumber === null) return null;
   try {
     const repoRef = await resolveRepoRef(app, project);
     const token = repoRef ? await resolveGitHubToken(app, repoRef, "read") : null;
     if (!repoRef || !token) return null;
     const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
-    return pr.merged || pr.state === "closed" ? "ended" : { headSha: pr.headSha };
+    if (pr.merged || pr.state === "closed") return "ended";
+    return { headSha: pr.headSha, baseRef: pr.baseRef };
   } catch {
     return null;
   }
@@ -158,22 +164,6 @@ async function branchContains(
   }
   const res = await compareHostBranchToCommit(app, hostId, cwd, branch, sha);
   return res.ok && res.value.ahead && res.value.tip === tip;
-}
-
-/**
- * The base commit the attempt was spawned to rebase onto. A row with none
- * recorded must contain the base branch's current, freshly fetched tip, which
- * is stricter.
- */
-async function attemptBaseSha(
-  app: FastifyInstance,
-  task: TaskRow,
-  hostId: string,
-): Promise<string | null> {
-  if (task.rebaseSpawnBaseSha !== null) return task.rebaseSpawnBaseSha;
-  const res = await resolveHostBaseRef(app, hostId, task.worktreePath!);
-  if (!res.ok || res.value.fetched === false || res.value.baseRef === "HEAD") return null;
-  return res.value.sha;
 }
 
 /** A pushed head ends the park the unpushed rebase caused. */
@@ -200,7 +190,7 @@ async function sweepTask(
 ): Promise<boolean> {
   const startedAt = task.rebaseStartedAt;
   const spawnHead = task.rebaseSpawnHeadSha;
-  if (spawnHead === null || !task.worktreePath || !task.branchName) return false;
+  if (spawnHead === null) return false;
   const key = `${spawnHead}:${task.sessionId}`;
   let state = attempts.get(task.id);
   if (state === undefined || state.key !== key) {
@@ -217,6 +207,15 @@ async function sweepTask(
     logOnce(app, task.id, state, reason);
     return false;
   };
+  // A skip that will not change by itself is re-checked on the backoff, not
+  // every tick: the record is kept, so it would be re-read for good.
+  const skipForNow = (reason: string): false => {
+    if (late) state.retryAfter = Date.now() + RETRY_BACKOFF_MS;
+    return skip(reason);
+  };
+  if (!task.worktreePath || !task.branchName) {
+    return skipForNow("the task has no worktree or branch on record");
+  }
 
   // Guards before any push, and before the session lookup (so a worker that
   // has not moved HEAD costs no live-status read): a detached HEAD or a
@@ -226,7 +225,9 @@ async function sweepTask(
   if (tip === null) return skip("the worktree cannot be read");
   if (tip === "unsupported") return skip("the worker's host agent cannot report the worktree");
   const unfinished = unfinishedRebaseReason(tip, spawnHead);
-  if (unfinished !== null) return skip(unfinished);
+  if (unfinished !== null) {
+    return tip.headSha === spawnHead ? skipForNow(unfinished) : skip(unfinished);
+  }
   const tipSha = tip.headSha!;
 
   let turnEnd: number | null = null;
@@ -262,15 +263,17 @@ async function sweepTask(
   if (late) {
     const pr = await readOpenPrHead(app, task, project);
     if (pr === null) return skip("the pull request head cannot be read");
-    if (pr === "ended") return skip("the pull request is closed or merged");
+    if (pr === "ended") return skipForNow("the pull request is closed or merged");
     if (pr.headSha === tipSha) {
       state.settled = true;
       return false;
     }
     if (pr.headSha !== spawnHead) {
-      return skip("the pull request head moved since the attempt started");
+      return skipForNow("the pull request head moved since the attempt started");
     }
-    const base = await attemptBaseSha(app, task, hostId);
+    // A row with no base recorded must contain the base branch's current tip,
+    // which is stricter.
+    const base = task.rebaseSpawnBaseSha ?? (await readBaseBranchHead(app, project, pr.baseRef));
     if (base === null) return skip("the base commit cannot be read");
     if (!(await branchContains(app, task, hostId, base, tipSha))) {
       return skip("the branch does not contain the base commit it was to be rebased onto");

@@ -21,8 +21,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 // needs it too.
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
-import { resolveHostBaseRef } from "./host-git.js";
-import { hasUnpushedRebase, pushRecordedRebase } from "./task-rebase-tip.js";
+import { hasUnpushedRebase, pushRecordedRebase, readSpawnRecord } from "./task-rebase-tip.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
 import {
@@ -732,13 +731,8 @@ export async function attemptAutoRebase(
     return "declined";
   }
 
-  const spawnHeadSha = await readPrHeadSha(app, task, project);
-  // The base commit this attempt rebases onto, which a late push must contain.
-  const base = await resolveHostBaseRef(app, workerHostId, worktree.path);
-  const spawnBaseSha =
-    base.ok && base.value.fetched !== false && base.value.baseRef !== "HEAD"
-      ? base.value.sha
-      : null;
+  // What a late push of this attempt's rebase is leased on and must contain (#4260).
+  const spawned = await readSpawnRecord(app, task, project, workerHostId, worktree.path, baseRef);
   const taskMasterConfig = resolveTaskMasterConfig(app);
   // #778 — resolved against the OWNING host's own sessionsDir; see
   // spawnReviewAgentNow's own comment above for the full rationale.
@@ -834,8 +828,8 @@ export async function attemptAutoRebase(
       seedDelivered,
       rebaseAttempts: task.rebaseAttempts + 1,
       rebaseStartedAt: new Date(now),
-      rebaseSpawnHeadSha: spawnHeadSha,
-      rebaseSpawnBaseSha: spawnBaseSha,
+      rebaseSpawnHeadSha: spawned.headSha,
+      rebaseSpawnBaseSha: spawned.baseSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
       ...CLEARED_BASE_CONFLICT_REPEATS,

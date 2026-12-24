@@ -6,7 +6,9 @@ import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
 import { operationInProgress } from "./git-branch-ops.js";
 import { resolveCommitSha } from "./git-refs.js";
-import { resolveHostWorktreeTipState } from "./host-git.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import { getBranchHeadSha } from "./github-write.js";
+import { resolveHostWorktreeTipState, resolveRepoRef } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { readPrHeadSha } from "./worker-rapid-exit.js";
@@ -65,9 +67,54 @@ export function unfinishedRebaseReason(tip: TipState, spawnHead: string): string
 }
 
 /**
+ * The tip of the pull request's base branch on GitHub, which is what the worker
+ * is told to rebase onto (not necessarily the default branch). Null when unreadable.
+ */
+export async function readBaseBranchHead(
+  app: FastifyInstance,
+  project: ProjectRow,
+  baseRef: string,
+): Promise<string | null> {
+  try {
+    const repoRef = await resolveRepoRef(app, project);
+    const token = repoRef ? await resolveGitHubToken(app, repoRef, "read") : null;
+    if (!repoRef || !token) return null;
+    return await getBranchHeadSha(token, repoRef.owner, repoRef.repo, baseRef);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The head and base a new attempt starts from. An unreadable PR head never
+ * replaces an earlier attempt's record with nothing: that record is kept, and a
+ * first attempt takes the branch tip instead (a push is still leased on it, so a
+ * pull request on any other head is left alone).
+ */
+export async function readSpawnRecord(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+  hostId: string,
+  worktreePath: string,
+  baseRef: string,
+): Promise<{ headSha: string | null; baseSha: string | null }> {
+  const headSha = await readPrHeadSha(app, task, project);
+  const baseSha = await readBaseBranchHead(app, project, baseRef);
+  if (headSha !== null) return { headSha, baseSha };
+  if (task.rebaseSpawnHeadSha !== null) {
+    return { headSha: task.rebaseSpawnHeadSha, baseSha: baseSha ?? task.rebaseSpawnBaseSha };
+  }
+  const tip = await readTip(app, { ...task, worktreePath }, hostId);
+  return { headSha: typeof tip === "object" ? (tip?.branchSha ?? null) : null, baseSha };
+}
+
+/**
  * True when the attempt's record must be kept: the worktree holds a finished
  * rebase and the pull request is still on the head the attempt started from, or
- * either side cannot be read right now.
+ * either side cannot be read right now (an agent too old to report the worktree
+ * included). A recorded push fact does not release it: the branch may have moved
+ * on since that push.
  */
 export async function hasUnpushedRebase(
   app: FastifyInstance,
@@ -76,11 +123,9 @@ export async function hasUnpushedRebase(
 ): Promise<boolean> {
   const spawnHead = task.rebaseSpawnHeadSha;
   if (spawnHead === null || !task.worktreePath || !task.branchName) return false;
-  // A recorded push fact means this attempt's rebase already reached origin.
-  if (task.rebasePushContainedBaseTip !== null) return false;
   const tip = await readTip(app, task, resolveTaskWorkerHost(app, task));
-  if (tip === "unsupported") return false;
-  if (tip !== null && unfinishedRebaseReason(tip, spawnHead) !== null) return false;
+  const read = tip !== null && tip !== "unsupported";
+  if (read && unfinishedRebaseReason(tip, spawnHead) !== null) return false;
   const prHead = await readPrHeadSha(app, task, project);
   return prHead === null || prHead === spawnHead;
 }

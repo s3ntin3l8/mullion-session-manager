@@ -2811,9 +2811,9 @@ the task's branch to fix the conflict instead of just backing off:
   `HEAD` is the task branch tip, no rebase or merge is stopped mid-way, the tree
   is clean and the tip has left the starting head. Past the window the push also
   needs an open PR still on that starting head, a branch that contains the base
-  commit recorded at spawn (`tasks.rebaseSpawnBaseSha`; without one, the
-  freshly fetched tip), and a worker that is not running a turn (an exited one
-  counts). Every push from the sweep is leased against the compared head, so a
+  commit recorded at spawn (`tasks.rebaseSpawnBaseSha`, the PR base branch's
+  tip on GitHub; without one, that branch's current tip), and a worker that is
+  not running a turn (an exited one counts). An attempt spawned while the PR head cannot be read keeps the earlier record, or takes the branch tip. Every push from the sweep is leased against the compared head, so a
   head someone else moved is never overwritten. A skip or failure is logged once
   per change of reason. While such a rebase is unpushed the record is kept:
   `settleRapidRebaseExit` reads undetermined instead of judging, an aborted or
