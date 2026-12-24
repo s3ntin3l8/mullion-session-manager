@@ -204,6 +204,29 @@ describe("internal routes (agent role, issue #26)", () => {
     await app.close();
   });
 
+  it("reports the sampled CPU load on Windows, where os.loadavg() is zero", async () => {
+    const app = await buildApp();
+    const platform = process.platform;
+    const times = { user: 3000, nice: 0, sys: 0, irq: 0, idle: 1000 };
+    const cpus = vi
+      .spyOn(os, "cpus")
+      .mockReturnValue(Array.from({ length: 8 }, () => ({ times }) as os.CpuInfo));
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const res = await app.inject({
+        method: "GET",
+        url: "/internal/capacity",
+        headers: agentAuth(app),
+      });
+      // 8 cores, busy three quarters of the time since boot.
+      expect(res.json()).toMatchObject({ platform: "win32", loadAverage1m: 6 });
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      cpus.mockRestore();
+      await app.close();
+    }
+  });
+
   it("discovers candidates from this agent's own PROJECTS_ROOTS", async () => {
     const app = await buildApp();
     const res = await app.inject({

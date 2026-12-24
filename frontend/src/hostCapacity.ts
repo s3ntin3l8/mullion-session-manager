@@ -11,9 +11,9 @@
 //     older agent build without the route, or one that has not been polled
 //     yet) is `known: false`. A zero load would not just be a wrong number
 //     — it would read as "this machine is idle", which is the one thing a
-//     missing reading must never say. `HostCapacityReport.loadAverage1m`'s own
-//     doc comment (src/services/host-capacity.ts) makes the same point
-//     about a zero load on a platform that does not report one.
+//     missing reading must never say. (A Windows agent older than
+//     `hostLoad1m()`, src/services/host-load.ts, still sends a constant 0;
+//     that is a reading it sent, so it is shown as one.)
 //   - **A READING IS NOT A FACT.** Capacity is cached in memory on the
 //     heartbeat sweep, so it is always a little old. A host that stopped
 //     reporting keeps its last known numbers, so the numbers stay visible

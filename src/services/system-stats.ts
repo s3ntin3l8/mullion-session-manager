@@ -2,6 +2,7 @@ import type { PathLike, Stats, StatsFs } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import type { ResourceSeverity } from "../shared/types.js";
+import { hostLoad1m } from "./host-load.js";
 export type { ResourceSeverity } from "../shared/types.js";
 
 export interface MonitoredPath {
@@ -36,7 +37,7 @@ export interface StatsDependencies {
 
 const defaultDependencies: StatsDependencies = {
   cpus: os.cpus,
-  loadavg: os.loadavg,
+  loadavg: () => [hostLoad1m()],
   totalmem: os.totalmem,
   freemem: os.freemem,
   stat: fs.stat,

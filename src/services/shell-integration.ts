@@ -1,6 +1,6 @@
 import { mkdirSync, openSync, writeSync, closeSync, constants as fsConstants } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { hostLoad1m } from "./host-load.js";
 import { computeAdaptiveWorkers, getAvailableHostCores } from "./host-resources.js";
 
 // Injects an OSC 7 ("here is my current working directory") announcement
@@ -131,7 +131,7 @@ function writeShimFileSync(filePath: string, content: string): void {
  *
  * Resource governor concurrency caps (`VITEST_MAX_WORKERS` and
  * `PYTEST_XDIST_AUTO_NUM_WORKERS`) are computed once at session launch from
- * host cores and 1-minute load average (`os.loadavg()`) via
+ * host cores and 1-minute load (`hostLoad1m()`, host-load.ts) via
  * `computeAdaptiveWorkers()`, while `MAKEFLAGS` is sized to `-j <cores> -l <cores>`
  * from raw cores with make's native load-limiting backoff, preserving any
  * caller-pre-set values. `MULLION_HOST_CORES` is published as a convenience.
@@ -152,7 +152,7 @@ export function applyShellIntegrationEnv(
 ): void {
   const totalCores = getAvailableHostCores();
   env.MULLION_HOST_CORES = String(totalCores);
-  const initialWorkers = computeAdaptiveWorkers(totalCores, os.loadavg()[0] ?? 0);
+  const initialWorkers = computeAdaptiveWorkers(totalCores, hostLoad1m());
   if (!env.VITEST_MAX_WORKERS) {
     env.VITEST_MAX_WORKERS = String(initialWorkers);
   }

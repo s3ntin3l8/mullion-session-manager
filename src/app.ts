@@ -16,6 +16,7 @@ import { sshAgentPlugin } from "./plugins/ssh-agent.js";
 import { controlRelayPlugin } from "./plugins/control-relay.js";
 import { controlRelayFanoutPlugin } from "./plugins/control-relay-fanout.js";
 import { suspendWatcherPlugin } from "./plugins/suspend-watcher.js";
+import { hostLoadPlugin } from "./plugins/host-load.js";
 import { controlSocketPlugin } from "./plugins/control-socket.js";
 import { githubPRPollerPlugin } from "./plugins/github-pr-poller.js";
 import { taskUsagePlugin } from "./plugins/task-usage.js";
@@ -400,6 +401,8 @@ export async function buildApp() {
   // to re-arm after a sleep, and an agent needs to revalidate its
   // credential (which may have been rotated while it slept).
   await app.register(suspendWatcherPlugin);
+  // Both roles; only Windows samples (os.loadavg() reports nothing there).
+  await app.register(hostLoadPlugin);
 
   // Issue #1006 — the frontend's global 429 gate (frontend/src/api/client.ts)
   // tells a global-bucket 429 apart from a per-route one by comparing the

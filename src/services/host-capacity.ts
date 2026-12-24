@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { FastifyInstance } from "fastify";
 import type { HostCapacity } from "../shared/types.js";
+import { hostLoad1m } from "./host-load.js";
 export type { HostCapacity, HostCapacityReport } from "../shared/types.js";
 
 /**
@@ -19,7 +20,7 @@ export interface CapacityDependencies {
 const defaultDependencies: CapacityDependencies = {
   platform: () => process.platform,
   availableParallelism: () => os.availableParallelism(),
-  loadavg: () => os.loadavg(),
+  loadavg: () => [hostLoad1m()],
   totalmem: () => os.totalmem(),
   freemem: () => os.freemem(),
 };
