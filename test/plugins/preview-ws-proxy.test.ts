@@ -327,6 +327,14 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
       return { app, port, slug };
     }
 
+    function recordUncaught(): Error[] {
+      const uncaught: Error[] = [];
+      const record = (err: Error) => uncaught.push(err);
+      process.on("uncaughtExceptionMonitor", record);
+      onTestFinished(() => void process.off("uncaughtExceptionMonitor", record));
+      return uncaught;
+    }
+
     async function expectStillServing(port: number, slug: string) {
       const next = openPreviewSocket(port, slug);
       expect(await waitForOpenOrClose(next)).toBe("open");
@@ -339,6 +347,7 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
       ["a message is over the size limit", OVERSIZED_FRAME_HEADER, 1009],
     ])("closes only the affected socket when %s", async (_label, bytes, expectedCode) => {
       const { app, port, slug } = await setup();
+      const uncaught = recordUncaught();
       const upstreamClosed = new Promise<void>((resolve) => {
         stubWss.once("connection", (socket) => socket.once("close", () => resolve()));
       });
@@ -352,11 +361,13 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
       expect(await closed).toBe(expectedCode);
       await upstreamClosed;
       await expectStillServing(port, slug);
+      expect(uncaught).toEqual([]);
       await app.close();
     });
 
     it("handles an unreadable frame on a socket whose upstream was refused", async () => {
       const { app, port, slug } = await setup();
+      const uncaught = recordUncaught();
       const refused = createExternalPreview(app, `http://127.0.0.1:${stubPort}/ext`);
       const ws = openPreviewSocket(port, refused.slug);
       const closed = closeCode(ws);
@@ -364,15 +375,15 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
 
       await closed;
       await expectStillServing(port, slug);
+      expect(uncaught).toEqual([]);
       await app.close();
     });
 
     it("drops an upgrade whose client resets while the target is looked up", async () => {
       const { app, port, slug } = await setup();
-      const uncaught: Error[] = [];
-      const record = (err: Error) => uncaught.push(err);
-      process.on("uncaughtExceptionMonitor", record);
-      onTestFinished(() => void process.off("uncaughtExceptionMonitor", record));
+      const uncaught = recordUncaught();
+      const accepted = vi.spyOn(WebSocketServer.prototype, "handleUpgrade");
+      onTestFinished(() => accepted.mockRestore());
 
       let serverSocket: Duplex | undefined;
       app.server.prependOnceListener("upgrade", (_req, socket) => {
@@ -398,6 +409,9 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
       );
 
       await serverClosed;
+      // The lookup finishes after this; give the upgrade a turn to carry on.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(accepted).not.toHaveBeenCalled();
       await expectStillServing(port, slug);
       expect(uncaught).toEqual([]);
       await app.close();
