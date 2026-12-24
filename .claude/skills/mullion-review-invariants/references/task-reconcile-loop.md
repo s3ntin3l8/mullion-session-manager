@@ -59,7 +59,9 @@ either level.
 **Invariant.** An `approved-with-suggestions` review returns the task to the
 worker without spending a round and without a new review: the `in_progress` to
 `reviewing` transition keeps the review handle so the auto-approve gate reads the
-already-ingested verdict. `hasCurrentApproval` (an approving verdict AND ingested
+already-ingested verdict. The exception: when every suggestion is `docs`/`nit` and
+`taskMaster.collectNits` is on, no return happens; they go to `collected_nits`
+(`collectableNits`, docs/tasks.md "Collected nits"). `hasCurrentApproval` (an approving verdict AND ingested
 for the current review handle) gates any carry. A human reject clears
 `approvalCarriedAt`; a fresh ingest overwrites it. A re-review asked for through
 the escape hatch spends a round, which is its only bound. An approval is not

@@ -367,7 +367,8 @@ waiting for a free concurrency slot. It never holds a session; see the
   automatic. The human one is Reject (see "Board actions" below). The
   automatic one is the review-findings loop's own auto-return (a
   `changes-requested` review, or an approval that left suggestions for the
-  worker to apply — the latter spends no round and is not re-reviewed), and a
+  worker to apply — the latter spends no round and is not re-reviewed; docs and
+  nit suggestions are [collected](#collected-nits) instead and return nothing), and a
   red CI check (required or not) or an unresolved PR review comment can trigger the
   same transition too — see
   [`tasks-internals.md`](tasks-internals.md#review-agent-mechanics) and
@@ -1651,7 +1652,8 @@ earlier maintainer comment. A missing association is treated as untrusted.
 
 The same rule covers **pull request review comments**. Only trusted authors'
 unresolved comments return a task to its worker, or count toward the
-"approved, with suggestions" round. A comment from anyone else starts no round,
+"approved, with suggestions" round (or are [collected](#collected-nits) when
+all are tagged docs or nit). A comment from anyone else starts no round,
 spends none, and is logged by author. If the repository requires conversations
 to be resolved, its thread still blocks the merge, and the task then shows as
 needing a human ("blocked on unresolved review conversations"). The PR view's

@@ -13,4 +13,5 @@ CREATE TABLE `collected_nits` (
 	FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `collected_nits_project_idx` ON `collected_nits` (`project_id`);
+CREATE INDEX `collected_nits_project_idx` ON `collected_nits` (`project_id`);--> statement-breakpoint
+CREATE INDEX `collected_nits_task_idx` ON `collected_nits` (`task_id`);

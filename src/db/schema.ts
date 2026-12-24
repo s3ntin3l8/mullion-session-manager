@@ -2758,5 +2758,8 @@ export const collectedNits = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
     sweepIssueNumber: integer("sweep_issue_number"),
   },
-  (table) => [index("collected_nits_project_idx").on(table.projectId)],
+  (table) => [
+    index("collected_nits_project_idx").on(table.projectId),
+    index("collected_nits_task_idx").on(table.taskId),
+  ],
 );

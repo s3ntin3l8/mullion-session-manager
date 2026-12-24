@@ -1235,7 +1235,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   injects keystrokes into a live, possibly mid-tool-call TUI. An `approved`
   verdict never auto-returns — nor does an inconclusive (missing-file) one.
 - **An approval with suggestions gets one more round, and no re-review.** On
-  `approved-with-suggestions`, `processReviewingTasks` calls `autoReturnTask`
+  `approved-with-suggestions` (unless every suggestion is `docs`/`nit`, which are
+  collected and start no round: tasks.md, "Collected nits"),
+  `processReviewingTasks` calls `autoReturnTask`
   with `reason: "suggestions"` and `buildSuggestionsPrompt`: the worker is told
   the work was approved, to apply what it agrees with, skip (and explain) the
   rest, and that nobody reviews the result. This round **spends no budget**
@@ -3452,7 +3454,9 @@ its cap, and the approval carried (see
 not trigger a re-review. A return that ended in a rate limit without moving
 the worktree head does not complete that carry (`#3807`); it is held, and
 parked when a reset is known, on the rate-limit signal rather than the 60 s
-rapid-exit guard. Requiring Task Master's own approval keeps an external
+rapid-exit guard. When every one of those comments opens with a `docs`/`nit` tag,
+no round starts and they are collected instead (tasks.md, "Collected nits").
+Requiring Task Master's own approval keeps an external
 `APPROVED` review from resuming a changes-requested task past its cap. A reply
 under such a review is its own `COMMENTED` review, so it — and any batch that
 mixes the two — takes the ordinary `pr-comment` path below.

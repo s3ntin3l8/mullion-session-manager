@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cad8e963-0579-43a6-8a9b-91d310d9308e",
+  "id": "201b881d-496e-4981-b4c1-ecaa23d89048",
   "prevId": "b2fe092c-963a-45f8-afae-5f733a91d0c6",
   "tables": {
     "automation_tokens": {
@@ -482,6 +482,13 @@
           "name": "collected_nits_project_idx",
           "columns": [
             "project_id"
+          ],
+          "isUnique": false
+        },
+        "collected_nits_task_idx": {
+          "name": "collected_nits_task_idx",
+          "columns": [
+            "task_id"
           ],
           "isUnique": false
         }
