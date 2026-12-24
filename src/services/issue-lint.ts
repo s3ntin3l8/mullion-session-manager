@@ -141,7 +141,9 @@ function lintVisualExpect(body: string, sceneNames: readonly string[]): IssueLin
   ];
 }
 
-const HEADING_RE = /^(#{1,6})[ \t]+(.*)$/;
+// Exactly one separator: `[ \t]+` would overlap the text group and backtrack. No
+// `$` either, so a CRLF line still matches.
+const HEADING_RE = /^(#{1,6})[ \t](.*)/;
 const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])[ \t]+\S/;
 
 /** Whether a `## Scope` section exists and holds at least one list item. */
@@ -151,7 +153,7 @@ function hasScopeItem(lines: readonly string[]): boolean {
     const heading = HEADING_RE.exec(line);
     if (heading !== null) {
       if (level !== 0 && heading[1].length <= level) level = 0;
-      if (/^scope\b/i.test(heading[2])) level = heading[1].length;
+      if (/^scope\b/i.test(heading[2].trimStart())) level = heading[1].length;
     } else if (level !== 0 && LIST_ITEM_RE.test(line.trim())) {
       return true;
     }

@@ -93,6 +93,11 @@ describe("lintIssue (issue #4169)", () => {
     expect(rules({ body: "Decide the direction.\n\nManual: true" })).toEqual([]);
   });
 
+  it("reads headings in a CRLF body, however they are spaced", () => {
+    expect(rules({ body: WORKED_EXAMPLE.replace(/\n/g, "\r\n") })).toEqual([]);
+    expect(rules({ body: WORKED_EXAMPLE.replace("## Scope", "## \t Scope") })).toEqual([]);
+  });
+
   it("warns when a bare #N is a paragraph's only reference", () => {
     expect(withLine("\nAs discussed in #870.")).toEqual(["warning:bare-reference"]);
     expect(withLine("\nThe guard in `src/a.ts` came with #870.")).toEqual([]);
