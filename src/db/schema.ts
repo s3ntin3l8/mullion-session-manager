@@ -94,6 +94,10 @@ export const hosts = sqliteTable("hosts", {
   // the only valid non-null values are >= 1. Producer: PATCH /api/hosts/:id.
   // Consumer: the dispatch reservation (task-worker-slots.ts) and placement.
   maxConcurrentTasks: integer("max_concurrent_tasks"),
+  // Issue #4205 — the share of this host's cores and memory that all its
+  // background sessions get together, 10-100. Null = the default (70).
+  backgroundCpuPercent: integer("background_cpu_percent"),
+  backgroundMemoryPercent: integer("background_memory_percent"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}
@@ -488,6 +492,12 @@ export const projects = sqliteTable("projects", {
   // sensible default that works for every project, so a global fallback is
   // useful here where it wasn't for those two.
   maxAutoReturnRounds: integer("max_auto_return_rounds"),
+  // Issue #4215 — whether the auto-claim sweep picks up this project's ready
+  // tasks. Null means on. Claiming by hand is never affected.
+  autoClaim: integer("auto_claim", { mode: "boolean" }),
+  // Issue #4215 — the most `in_progress` tasks of this project at once, on top
+  // of the global and per-host limits. Null means no project limit.
+  maxConcurrentTasks: integer("max_concurrent_tasks"),
   // #761 — opt-in per project, same no-install-wide-tier posture as
   // mergeOnApprove/autoApprove above: whether this repo's own commit
   // history follows Conventional Commits is a property of that repo's own
@@ -1764,6 +1774,12 @@ export const tasks = sqliteTable(
     // (`enqueueRetry`), "Start fresh" and a fresh claim (no kept branch).
     // Null on rows from before the column.
     resumeSeedPrompt: text("resume_seed_prompt"),
+    // #4165 — the auto-return reason `resumeSeedPrompt` belongs to, so a park
+    // resume picks that round's model. Null for a Reject's seed. Only read
+    // beside a non-null seed, so clearing the seed need not clear this.
+    resumeRoundReason: text("resume_round_reason", {
+      enum: ["review", "ci", "pr-comment", "suggestions", "conflict"],
+    }),
     // #744 — durable intent to cut a release covering this task, armed by
     // task-reconciler.ts's attemptMerge the moment this task's OWN PR
     // actually merges (case "clean" only — never on "already-done", which

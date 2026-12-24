@@ -25,6 +25,12 @@ weight and a CPU quota (45% of its host's cores, at least two; less if the host
 sets a lower manual quota). Expect a child's builds and test suites to run slower,
 and allow for that in your timeouts.
 
+A spawn reply may carry `quotaWarning`: you now have two or more live children
+on one agent and its provider quota is nearly used (`windows` gives each
+window's `pctUsed` and `resetAt`). The child was still created. Treat it as a
+reason to spawn fewer children, or to stagger them until the window resets. No
+field does not mean there is quota to spare: it needs Runway to be configured.
+
 To retry a spawn safely, set `requestId` (CLI `--request-id`; 1-128 characters)
 and reuse it on the retry: within 10 minutes you get the first child back with
 `reused: true` instead of a second child, and an outcome-unknown 503 replays with its

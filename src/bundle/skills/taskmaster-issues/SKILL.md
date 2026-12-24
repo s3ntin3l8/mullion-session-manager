@@ -127,9 +127,9 @@ When splitting work into an ordered roadmap, sequence it with GitHub's own
 **`blocked_by` dependency** — that's what actually gates auto-claim (a
 dependent issue stays `ready` but isn't claimed until its blocker closes).
 Parent/sub-issue nesting does **not** gate anything; it's board display
-only. One caveat: a **human clicking Claim bypasses the dependency gate
-entirely**, so `blocked_by` protects automation, not a person who ignores
-it on purpose.
+only. A **human clicking Claim does not bypass the gate** either: the claimed
+task is held in the queue until its blockers close (the dialog can queue the
+prerequisites along with it).
 
 Set it with the REST API — both ids are REST `id`s, not issue numbers:
 
@@ -304,12 +304,13 @@ Matching rules, all ten:
 - **`Platform:` / `Host:` are hard requirements, unlike every other
   directive.** A task that needs Xcode or the iOS Simulator should say
   `Platform: darwin`: it then runs only on an online, un-parked host of that
-  platform that has the project (the project's "Also lives on" path), and works
+  platform that has the project (its "Also lives on" path, or a Git project
+  Mullion can clone there), and works
   for a `pinned` project too. It never falls back to a host where it would just
   break. If a matching host exists but is offline or parked right now, the task
   **waits** in the queue (the reason shows on its card) and starts when the host
   is back — or is failed after 6 hours. If no host could ever match (none of that
-  platform, or none with the project's path) the task is **failed at once with
+  platform, or none with the project's path or able to clone it) the task is **failed at once with
   the reason on it**; fix the host (or the path), then move it back to `ready`. The
   platform is matched case-insensitively; a value no host reports (`mac`
   instead of `darwin`) matches nothing and is refused naming it. Leave both

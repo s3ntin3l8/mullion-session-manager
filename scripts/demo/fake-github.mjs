@@ -404,6 +404,10 @@ function prDetailNode(pr, repoName) {
   };
 }
 
+// The one blocked task seed.mjs plants. Issue 8 itself is not listed below, so
+// the issue sync leaves that row alone.
+const BLOCKED_BY = { "orbit-api#8": [3] };
+
 function issueJson(i, repoName, withHtml, apiBase) {
   const url = `https://github.com/${DEMO_GITHUB_OWNER}/${repoName}/issues/${i.number}`;
   return {
@@ -578,8 +582,17 @@ export async function startFakeGithub({
       return json(res, page === 1 ? items.slice(0, perPage) : []);
     }
 
-    // Task Master asks for each tracked issue's blockers; none here.
-    if (/^\/issues\/\d+\/dependencies\/blocked_by$/.test(sub)) return json(res, []);
+    // Task Master asks for each tracked issue's blockers.
+    const depMatch = sub.match(/^\/issues\/(\d+)\/dependencies\/blocked_by$/);
+    if (depMatch) {
+      const numbers = BLOCKED_BY[`${repoName}#${depMatch[1]}`] ?? [];
+      return json(
+        res,
+        repo.issues
+          .filter((i) => numbers.includes(i.number))
+          .map((i) => issueJson(i, repoName, false, apiBase)),
+      );
+    }
 
     const issueMatch = sub.match(/^\/issues\/(\d+)(\/comments|\/sub_issues)?$/);
     if (issueMatch) {

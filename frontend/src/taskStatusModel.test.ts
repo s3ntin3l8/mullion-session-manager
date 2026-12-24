@@ -321,3 +321,45 @@ describe("#3234 quota exhausted", () => {
     expect(quotaExhaustedText({ ...failed, rateLimitUntil: null })).toBe("Quota exhausted");
   });
 });
+
+describe("taskNextStep with a project's auto-claim off (#4215)", () => {
+  const off = { projectAutoClaimOff: true };
+  const text = "Auto-claim is off for this project. Start it yourself.";
+  const blocker = { owner: "o", repo: "r", number: 7, title: "b", htmlUrl: null };
+
+  it("tells the reader to start a ready task, without promising a start", () => {
+    expect(taskNextStep(task(), off).lead).toBe(text);
+    const blocked = taskNextStep(task({ blockedState: "blocked", blockers: [blocker] }), off);
+    expect(blocked.lead).toBe("Blocked until");
+    expect(blocked.tail).toBe(`is done. ${text}`);
+  });
+
+  it("does not promise a rate-limit resume, paused or not", () => {
+    const parked = task({
+      failureReason: RATE_LIMIT_PARK_REASON,
+      rateLimitUntil: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    for (const opts of [off, { ...off, autoClaimPaused: true }]) {
+      const lead = taskNextStep(parked, opts).lead;
+      expect(lead).toBe(`Hit the provider's usage limit. ${text}`);
+    }
+  });
+
+  it("keeps the paused text while auto-claim is paused globally", () => {
+    expect(taskNextStep(task(), { ...off, autoClaimPaused: true }).lead).toBe(
+      "Queued. Auto-claim is paused, so it will not start by itself.",
+    );
+  });
+});
+
+describe("rateLimitParkStripText with a project's auto-claim off (#4215)", () => {
+  it("does not say the task resumes", () => {
+    const parked = task({
+      failureReason: RATE_LIMIT_PARK_REASON,
+      rateLimitUntil: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(rateLimitParkStripText(parked, Date.now(), true)).toBe(
+      "Rate limited · auto-claim is off for this project",
+    );
+  });
+});

@@ -140,6 +140,29 @@ describe("device route (/ws/device/:deviceId)", () => {
     it("shares the secure-focus poll, reports changes, and stops on last close or device exit", async () => {
       const app = await buildTestAppOnPlatform("linux");
       vi.useFakeTimers();
+      // Count only what device-attach.ts schedules: a device boot that another
+      // test left polling adb can add a fake timer of its own at any moment.
+      const attachTimers = new Set<unknown>();
+      const fakeSetTimeout = globalThis.setTimeout;
+      const fakeClearTimeout = globalThis.clearTimeout;
+      const setSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+        fn: () => void,
+        ms?: number,
+      ) => {
+        if (!new Error().stack?.includes("/src/services/device-attach.")) {
+          return fakeSetTimeout(fn, ms);
+        }
+        const timer: ReturnType<typeof setTimeout> = fakeSetTimeout(() => {
+          attachTimers.delete(timer);
+          fn();
+        }, ms);
+        attachTimers.add(timer);
+        return timer;
+      }) as typeof setTimeout);
+      const clearSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation((timer) => {
+        attachTimers.delete(timer);
+        fakeClearTimeout(timer);
+      });
       try {
         const secure = [
           "mCurrentFocus=Window{abc u0 app/.Main}",
@@ -176,6 +199,7 @@ describe("device route (/ws/device/:deviceId)", () => {
         expect(dump).toHaveBeenCalledTimes(1);
         expect(messages(first)).toEqual([{ type: "secure", secure: true }]);
         expect(messages(second)).toEqual(messages(first));
+        expect(attachTimers.size).toBeGreaterThan(0);
 
         await vi.advanceTimersByTimeAsync(2000);
         expect(dump).toHaveBeenCalledTimes(2);
@@ -197,8 +221,11 @@ describe("device route (/ws/device/:deviceId)", () => {
         await vi.advanceTimersByTimeAsync(4000);
         expect(messages(third)).toEqual([{ type: "exited" }]);
         expect(dump).toHaveBeenCalledTimes(4);
-        expect(vi.getTimerCount()).toBe(0);
+        expect(attachTimers.size).toBe(0);
       } finally {
+        // Before useRealTimers(): restoring later would put the fakes back.
+        setSpy.mockRestore();
+        clearSpy.mockRestore();
         vi.useRealTimers();
         await app.close();
       }

@@ -6,6 +6,7 @@ import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { CreateHostModal } from "../../CreateHostModal.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
+import { HostBackgroundShare } from "./HostBackgroundShare.js";
 import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
@@ -620,6 +621,14 @@ export function HostsSection() {
               "local"
             )
           }
+          footer={
+            localHost && (
+              <HostBackgroundShare
+                host={localHost}
+                onSave={(patch) => updateHost(localHost.id, patch)}
+              />
+            )
+          }
           trailing={
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>always online</span>
@@ -863,6 +872,9 @@ export function HostsSection() {
                       </>
                     )}
                   </>
+                }
+                footer={
+                  <HostBackgroundShare host={host} onSave={(patch) => updateHost(host.id, patch)} />
                 }
                 trailing={
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

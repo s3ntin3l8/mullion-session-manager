@@ -23,7 +23,11 @@ import { describeTaskHost } from "../lib/hostBadge.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
 import { isPlainClick, openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { parseWorkflowChange, visibleTaskSyncError } from "../workflowChange.js";
-import { formatLocalOnlyCommit, parseHeadDivergence } from "../headDivergence.js";
+import {
+  formatBaseCommits,
+  formatLocalOnlyCommit,
+  parseHeadDivergence,
+} from "../headDivergence.js";
 import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
@@ -69,6 +73,7 @@ export function TaskCard({
   selected = false,
   inStack = false,
   queuePosition,
+  unblocksCount,
   refusesDrop = false,
 }: {
   task: Task;
@@ -79,6 +84,7 @@ export function TaskCard({
         hostId?: string;
         placement?: PlacementMode;
         mergeOnApprove?: boolean | null;
+        autoClaim?: boolean | null;
       }
     | undefined;
   // null = task.sessionId/reviewSessionId is null (no session was ever
@@ -102,6 +108,9 @@ export function TaskCard({
   // Place in the run queue (tasksBoard.ts queuePositions); unset for a task
   // that is not waiting to run.
   queuePosition?: number;
+  // How many unfinished tasks this one is an open blocker of (taskFilters.ts
+  // unblockCounts); unset for none.
+  unblocksCount?: number;
   // A running card is not a queue position: it takes no drop.
   refusesDrop?: boolean;
 }) {
@@ -127,7 +136,7 @@ export function TaskCard({
   // branches is named — not just the newest.
   const abandonedBranches = describeAbandonedBranches(task.abandonedBranches);
   // #3810 — still a park after the reset, until a claim clears the park reason.
-  const rateLimitStrip = rateLimitParkStripText(task);
+  const rateLimitStrip = rateLimitParkStripText(task, undefined, project?.autoClaim === false);
 
   // Matched client-side against the project's unfiltered PR list, same
   // posture as Sidebar.tsx's own matchedPr (its doc comment explains why:
@@ -457,6 +466,14 @@ export function TaskCard({
             {queuePosition === 1 ? "Next up" : `Queue #${queuePosition}`}
           </span>
         )}
+        {unblocksCount !== undefined && (
+          <span
+            className="task-card-unblocks"
+            title={`Open blocker of ${unblocksCount} unfinished ${unblocksCount === 1 ? "task" : "tasks"}`}
+          >
+            Unblocks {unblocksCount}
+          </span>
+        )}
         {isAwaitingMerge(task) && (
           <span
             className="task-card-awaiting-merge"
@@ -651,6 +668,11 @@ export function TaskCard({
                 Local-only: {headDivergence.localOnlyCommits.map(formatLocalOnlyCommit).join(", ")}
               </div>
             )}
+          {headDivergence && !headDivergence.canAdopt && headDivergence.baseCommits && (
+            <div className="task-card-review-round-detail">
+              Also local: {formatBaseCommits(headDivergence.baseCommits)}
+            </div>
+          )}
         </div>
       )}
       {/* D5 — "sent back to the worker" is the single most useful fact

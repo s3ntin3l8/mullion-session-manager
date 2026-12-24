@@ -227,6 +227,29 @@ running; prompt it to continue.` The reset time is there when the provider
 No message follows a result the parent already has: a `sessions.wait` of its own
 that returned done, gone or the turn's API error, or a kill it made itself.
 
+## Fan-out quota warning
+
+Children on one agent spend one provider quota. When a parent spawns a child and
+the quota is already nearly used, the `sessions.spawn_child` reply
+(`spawn_child_session`) carries a `quotaWarning`. The child is created either
+way: nothing is blocked or queued. A parent should treat the warning as a reason
+to spawn fewer children, or to stagger them.
+
+The field is added when all of these hold:
+
+- [Runway](tasks.md#runway-quota-headroom) is configured, and `runway.providerMap` maps one of its
+  providers to the child's agent.
+- At least one of that provider's cards, neither stale nor unlimited and whose
+  reset time has not passed, has used
+  `sessions.fanOutQuotaWarnPercent` or more of its window (default 70; `0` turns
+  the warning off; Settings → Sessions).
+- The parent now has two or more live children on that agent.
+
+`windows` lists only the windows at or over the threshold. The spawn reads the
+quota Mullion already has cached and never waits for Runway, so an install where
+nothing else polls it (Task Master off, no quota view open) can give its first
+spawn after a restart no warning.
+
 ## Killing a session that has children
 
 A session that spawned child sessions (`parentSessionId`) can be killed two ways,
@@ -268,9 +291,11 @@ host (Task Master workers and child sessions) also share one limit, so that
 several of them cannot take the whole machine between them. On a systemd host
 they run in the slice `app-mullionbg<instanceId>.slice`, set to:
 
-- `CPUQuota`: 70% of the host's cores, rounded down to whole cores (at least
-  one). That is 19 of 28 cores, or 11 of 16.
-- `MemoryHigh`: 70% of the host's memory, given to systemd in bytes. A
+- `CPUQuota`: "Background CPU" percent (default 70) of the host's cores,
+  rounded down to whole cores (at least one). At 70% that is 19 of 28 cores, or
+  11 of 16.
+- `MemoryHigh`: "Background memory" percent (default 70) of the host's memory,
+  given to systemd in bytes. A
   percentage would be resolved against the physical host, even in a container.
 - `CPUWeight=50` and `IOWeight=50`, compared with the server and with manual and
   dock sessions, which stay outside the slice.
@@ -278,8 +303,17 @@ they run in the slice `app-mullionbg<instanceId>.slice`, set to:
 The server applies these at every boot, on the primary and on each agent host,
 with `systemctl --user set-property --runtime`; running sessions are not
 restarted. If that fails, it logs a warning and launches sessions without the
-slice. The percentages are not configurable. macOS and Windows have no such
-limit.
+slice.
+
+Both percentages are per-host settings (Settings → Hosts; `backgroundCpuPercent`
+and `backgroundMemoryPercent` on `PATCH /api/hosts/:id`, a whole number from 10
+to 100, or null for 70). A change applies at once, to running background
+sessions too. For a remote host the primary sends the two percentages to
+`PUT /internal/background-pool` and the agent computes the limits from its own
+cores and memory. The primary sends them again when it boots and whenever the
+host's channel connects, so an offline or restarted host catches up; until then
+a restarted agent uses 70%. An agent build without the route keeps 70% until it
+is updated. macOS and Windows have no such limit.
 
 ## Reading a subagent's conversation
 

@@ -25,12 +25,19 @@ export function FilterPopover({
   /** Something inside is narrowing the board: the button reads as "on". */
   active?: boolean;
   className?: string;
-  children: ReactNode;
+  /** A function gets `close`, for a panel whose own action closes it: like Escape,
+   * it returns focus to the button. */
+  children: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -49,8 +56,7 @@ export function FilterPopover({
         if (e.key === "Escape" && open) {
           // Close this popover only: a drawer or modal's own Escape must not also fire.
           e.stopPropagation();
-          setOpen(false);
-          buttonRef.current?.focus();
+          close();
         }
       }}
     >
@@ -68,9 +74,25 @@ export function FilterPopover({
       </button>
       {open && (
         <div className="task-pop-panel" id={panelId} role="group" aria-label={ariaLabel}>
-          {children}
+          {typeof children === "function" ? (
+            <ClosablePanel render={children} close={close} />
+          ) : (
+            children
+          )}
         </div>
       )}
     </div>
   );
+}
+
+// A component of its own so `close`, which reads the button's ref, is handed over
+// as a prop rather than called with during the popover's render.
+function ClosablePanel({
+  render,
+  close,
+}: {
+  render: (close: () => void) => ReactNode;
+  close: () => void;
+}) {
+  return render(close);
 }

@@ -406,6 +406,7 @@ export type * from "./api-types/projects.js";
 export type * from "./api-types/sessions.js";
 export type * from "./api-types/settings.js";
 export type * from "./api-types/storage.js";
+export type * from "./api-types/tasks.js";
 
 // GET /api/tasks/:id/placement-preview — where a task's worker would run if it
 // were claimed right now (src/services/task-placement-preview.ts).
@@ -460,4 +461,39 @@ export interface HtmlItemsSummary {
   latestId: number;
   latestTitle: string;
   latestAt: number;
+}
+
+// Why a queued (`ready` or `claimed`) task has not started, computed by the server
+// (services/task-wait-kind.ts) and filtered on by the Tasks board (#4224).
+export type TaskWaitKind = "blocker" | "blocker-check" | "slot" | "limit" | "other";
+
+// #4218 — a task's open prerequisites (GET /api/tasks/:id/prerequisites).
+export type TaskPrerequisiteState =
+  "underway" | "automatic" | "queueable" | "backlog" | "unavailable";
+
+export interface TaskPrerequisite {
+  /** `owner/repo#number`, lower-cased: what `waitsFor` points at. */
+  key: string;
+  /** 0 for the "blockers not visible to this token" entry. */
+  issueNumber: number;
+  title: string;
+  htmlUrl: string | null;
+  projectId: number | null;
+  projectName: string | null;
+  taskId: number | null;
+  waitsFor: { key: string; issueNumber: number }[];
+  state: TaskPrerequisiteState;
+  /** Why it is `unavailable`, else null. */
+  reason: string | null;
+  /** This task's own blockers could not be read, so the list may be short. */
+  blockersUnknown: boolean;
+}
+
+export interface TaskPrerequisiteList {
+  /** In run order: a prerequisite comes before what waits for it. */
+  prerequisites: TaskPrerequisite[];
+  /** The walk stopped at its limit. */
+  truncated: boolean;
+  /** The task's own blockers could not be read. */
+  blockersUnknown: boolean;
 }

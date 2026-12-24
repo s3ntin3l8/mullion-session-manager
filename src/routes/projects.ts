@@ -272,6 +272,9 @@ interface UpdateProjectBody {
   // an install-wide default that works for every project, so a global
   // fallback tier is useful here where it wasn't for those two.
   maxAutoReturnRounds?: number | null;
+  // Issue #4215 — null clears either: auto-claim on, no project task limit.
+  autoClaim?: boolean | null;
+  maxConcurrentTasks?: number | null;
   // #761 — per-project only, no install-wide tier — same posture as
   // mergeOnApprove/autoApprove above: whether this repo's commit history
   // follows Conventional Commits is a property of that repo, not a
@@ -468,6 +471,9 @@ const updateProjectSchema = {
       acceptsMessagesFrom: { type: ["string", "null"], enum: [...ACCEPTS_CHILDREN_FROM, null] },
       acceptsMessagesFromList: PROJECT_ID_LIST_SCHEMA,
       maxAutoReturnRounds: { type: ["integer", "null"], minimum: 0 },
+      autoClaim: { type: ["boolean", "null"] },
+      // Checked in the handler: ajv's `coerceTypes` would turn `true` into 1.
+      maxConcurrentTasks: {},
       conventionalCommitTitles: { type: ["boolean", "null"] },
       autoTagRelease: { type: ["boolean", "null"] },
       injectAgentGuide: { type: ["boolean", "null"] },
@@ -1053,6 +1059,8 @@ export async function projectsRoute(app: FastifyInstance) {
         acceptsMessagesFrom,
         acceptsMessagesFromList,
         maxAutoReturnRounds,
+        autoClaim,
+        maxConcurrentTasks,
         conventionalCommitTitles,
         autoTagRelease,
         injectAgentGuide,
@@ -1067,6 +1075,14 @@ export async function projectsRoute(app: FastifyInstance) {
         gitIdentity,
         allowDuplicate,
       } = request.body;
+      const limit: unknown = maxConcurrentTasks;
+      if (
+        limit !== undefined &&
+        limit !== null &&
+        !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1)
+      ) {
+        return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
+      }
       // #2369 — naming Hermes as the default reviewer needs it set up first; the
       // resolver re-checks whenever a review agent is picked, since the setting
       // can change afterwards.
@@ -1191,6 +1207,8 @@ export async function projectsRoute(app: FastifyInstance) {
         acceptsMessagesFrom === undefined &&
         acceptsMessagesFromList === undefined &&
         maxAutoReturnRounds === undefined &&
+        autoClaim === undefined &&
+        maxConcurrentTasks === undefined &&
         conventionalCommitTitles === undefined &&
         autoTagRelease === undefined &&
         injectAgentGuide === undefined &&
@@ -1199,7 +1217,7 @@ export async function projectsRoute(app: FastifyInstance) {
         suppressConventionsInjectionAfterScaffold === undefined
       ) {
         return reply.badRequest(
-          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
+          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, autoClaim, maxConcurrentTasks, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
         );
       }
 
@@ -1321,6 +1339,8 @@ export async function projectsRoute(app: FastifyInstance) {
           ? { acceptsMessagesFromList: serializeProjectIdList(acceptsMessagesFromList) }
           : {}),
         ...(maxAutoReturnRounds !== undefined ? { maxAutoReturnRounds } : {}),
+        ...(autoClaim !== undefined ? { autoClaim } : {}),
+        ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
         // A human PATCHing this field — on, or explicitly back off — is a
         // deliberate decision that must permanently outrank the
         // release-please auto-enable sweep (project-release-please.ts),

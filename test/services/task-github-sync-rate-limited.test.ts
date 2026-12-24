@@ -28,6 +28,7 @@ vi.mock("../../src/services/github-write.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
+const { projects } = await import("../../src/db/schema.js");
 const { syncTaskTransition, LABEL_CLAIMED } =
   await import("../../src/services/task-github-sync.js");
 
@@ -97,6 +98,20 @@ describe("task-github-sync rate_limited (#2940)", () => {
       5,
       "Task returned to Ready.",
     );
+  });
+
+  it("does not promise a resume while the project's auto-claim is off (#4215)", async () => {
+    const [off] = app.db
+      .insert(projects)
+      .values({ id: 99, name: "off", cwd: "/tmp/off", autoClaim: false })
+      .returning()
+      .all();
+    await syncTaskTransition(app, { ...task, projectId: off.id }, project, "rate_limited", {
+      resumeAt: new Date("2026-11-16T23:38:00.000Z"),
+    });
+    const body = mockCreateComment.mock.calls[0]![4] as string;
+    expect(body).toContain("will not resume by itself");
+    expect(body).not.toContain("resumes automatically");
   });
 
   it("still posts a pause notice when no reset time is known", async () => {

@@ -280,12 +280,20 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
         // GitHub will not see, and the next pass can park the task as
         // no-progress. Release the claim so the next tick can retry.
         const headSha = ci !== undefined && "headSha" in ci ? ci.headSha : null;
+        const baseRef = ci !== undefined && "headSha" in ci ? ci.baseRef : undefined;
         if (
           headSha !== null &&
-          (await holdForUnpushedHead(app, task, headSha, now, {
-            backoff: draftPrRetryBackoff,
-            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
-          }))
+          (await holdForUnpushedHead(
+            app,
+            task,
+            headSha,
+            now,
+            {
+              backoff: draftPrRetryBackoff,
+              push: (compared) => maybeOpenDraftPR(app, task, project, compared),
+            },
+            baseRef,
+          ))
         ) {
           app.db
             .update(tasks)

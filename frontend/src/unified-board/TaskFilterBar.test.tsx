@@ -879,9 +879,14 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
-    const a = screen.getByRole("checkbox", { name: "#10 Parent A 1/4" });
+    const a = screen.getByRole("checkbox", { name: "#10 Parent A 1" });
+    // The number is the matching task count; the progress is the description.
+    expect(a).toHaveAccessibleDescription("1/4 sub-issues done");
+    expect(a.closest("label")).toHaveAttribute("title", "1/4 sub-issues done");
     // Not fetched yet: done tasks / tasks (0/1), never 0/0.
-    expect(screen.getByRole("checkbox", { name: "#20 Parent B 0/1" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "#20 Parent B 1" })).toHaveAccessibleDescription(
+      "0/1 sub-issues done",
+    );
 
     await user.click(a);
     expect(screen.getByText("in A")).toBeInTheDocument();
@@ -895,7 +900,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     await user.click(screen.getByRole("checkbox", { name: "No epic 1" }));
     expect(screen.getByText("in A")).toBeInTheDocument();
     expect(screen.getByText("no epic")).toBeInTheDocument();
@@ -907,7 +912,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     const first = renderBoard();
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     expect(JSON.parse(localStorage.getItem("crs.taskEpicFilter")!)).toEqual(["acme/widgets#10"]);
     first.unmount();
 
@@ -952,7 +957,6 @@ describe("Filter menu", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    await openMenu(user, "Filter");
     const box = screen.getByRole("searchbox", { name: "Search tasks" });
 
     await user.type(box, "alp");
@@ -988,10 +992,13 @@ describe("Filter menu", () => {
     tasks = epicTasks();
     const user = userEvent.setup();
     renderBoard();
+    const box = screen.getByRole("searchbox", { name: "Search tasks" });
+    await user.type(box, "in");
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1" }));
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(screen.getByText("in B")).toBeInTheDocument();
+    expect(box).toHaveValue("");
     expect(screen.queryByRole("group", { name: "Active filters" })).toBeNull();
   });
 
@@ -1002,9 +1009,9 @@ describe("Filter menu", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    await pickProject(user, "demo");
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
+    await pickProject(user, "demo");
     expect(
       screen.getByText("No tasks match the selected epic in the selected projects."),
     ).toBeInTheDocument();
@@ -1020,10 +1027,10 @@ describe("Filter menu", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    await pickProject(user, "demo");
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
-    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 0/1" }));
+    await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
+    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 1" }));
+    await pickProject(user, "demo");
     expect(
       screen.getByText("No tasks match the selected epics in the selected projects."),
     ).toBeInTheDocument();
@@ -1043,7 +1050,7 @@ describe("Filter menu", () => {
     const user = userEvent.setup();
     renderBoard();
     await openMenu(user, "Filter");
-    await user.click(screen.getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(screen.getByRole("checkbox", { name: /^#10 Parent A/ }));
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
     dragFirstOntoSecond();
@@ -1122,6 +1129,35 @@ describe("Display menu", () => {
   });
 });
 
+describe("narrowed filter options (#4288)", () => {
+  it("choosing a project shortens the Epic and Area lists and keeps another project's epic", async () => {
+    tasks = [
+      makeTask({ id: 1, projectId: 1, status: "ready", title: "feat(api): a", ...epicA }),
+      makeTask({ id: 2, projectId: 2, status: "ready", title: "feat(web): b", ...epicB }),
+    ];
+    const user = userEvent.setup();
+    renderBoard();
+    await openMenu(user, "Filter");
+    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "web 1" })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 1" }));
+
+    await pickProject(user, "demo");
+    await openMenu(user, "Filter");
+    // The selected epic of project "other" leaves no task of "demo" to narrow Area to.
+    expect(screen.queryByRole("checkbox", { name: /^api\b/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^web\b/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "#20 Parent B 0" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^#10 Parent A/ })).toBeInTheDocument();
+    expect(screen.getByText(/Epic: #20 Parent B/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "#20 Parent B 0" }));
+    expect(screen.queryByRole("checkbox", { name: /Parent B/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "api 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /^web\b/ })).toBeNull();
+  });
+});
+
 describe("facets panel", () => {
   it("is off by default, toggles from the bar, and persists the setting", async () => {
     tasks = [makeTask({ id: 1, status: "ready", ...epicA })];
@@ -1133,7 +1169,7 @@ describe("facets panel", () => {
     const panel = screen.getByRole("complementary", { name: "Task facets" });
     expect(panel).toBeInTheDocument();
     expect(localStorage.getItem("crs.taskFacets")).toBe("on");
-    expect(within(panel).getByRole("checkbox", { name: "#10 Parent A 1/4" })).toBeInTheDocument();
+    expect(within(panel).getByRole("checkbox", { name: /^#10 Parent A/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Facets panel" }));
     expect(screen.queryByRole("complementary", { name: "Task facets" })).toBeNull();
@@ -1150,7 +1186,7 @@ describe("facets panel", () => {
     renderBoard();
     const panel = screen.getByRole("complementary", { name: "Task facets" });
 
-    await user.click(within(panel).getByRole("checkbox", { name: "#10 Parent A 1/4" }));
+    await user.click(within(panel).getByRole("checkbox", { name: /^#10 Parent A/ }));
     expect(screen.queryByText("no epic")).toBeNull();
     // The bar shows it as a token: one state, two views of it.
     expect(screen.getByText(/Epic: #10 Parent A/)).toBeInTheDocument();
@@ -1291,5 +1327,61 @@ describe("follow the active project on phone (#2864)", () => {
     renderPhone();
     await user.click(screen.getByRole("button", { name: /^Filter/ }));
     expect(screen.queryByRole("checkbox", { name: /Follow the/ })).toBeNull();
+  });
+});
+
+describe("toolbar search box", () => {
+  const twoTasks = () => [
+    makeTask({ id: 1, status: "ready", title: "filter the board by startable" }),
+    makeTask({ id: 2, status: "ready", title: "something else" }),
+  ];
+  const box = () => screen.getByRole("searchbox", { name: "Search tasks" });
+
+  it("narrows the board without opening a menu, with no token and no Filter count", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    renderBoard();
+    await user.type(box(), "filter board");
+    expect(screen.getByText("filter the board by startable")).toBeInTheDocument();
+    expect(screen.queryByText("something else")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Active filters" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
+    await openMenu(user, "Filter");
+    expect(screen.getAllByRole("searchbox", { name: "Search tasks" })).toHaveLength(1);
+  });
+
+  it("clears on Escape, and lets Escape through only once empty", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    const outer = vi.fn();
+    window.addEventListener("keydown", outer);
+    renderBoard();
+    await user.type(box(), "filter");
+    outer.mockClear();
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getByText("something else")).toBeInTheDocument();
+    expect(outer).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(outer).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", outer);
+  });
+
+  it("is the first item of the phone filter sheet, and the badge counts the text", async () => {
+    tasks = twoTasks();
+    const user = userEvent.setup();
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} phone />);
+    expect(screen.queryByRole("searchbox", { name: "Search tasks" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    const sheet = screen.getByRole("dialog", { name: "Task filters" });
+    expect(within(sheet).getAllByRole("searchbox", { name: "Search tasks" })).toHaveLength(1);
+    expect(sheet.querySelector(".tasks-phone-filter-body")?.firstElementChild).toBe(box());
+    await user.type(box(), "filter");
+    expect(screen.getByRole("button", { name: "Filter, 1 active" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(box()).toHaveValue("");
+    expect(screen.getByRole("dialog", { name: "Task filters" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Task filters" })).toBeNull();
   });
 });

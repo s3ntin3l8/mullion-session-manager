@@ -42,14 +42,21 @@ import {
 import { clearOrphanedCheckout } from "./checkout-removal.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
 import { getHostRow } from "./host-registry.js";
-import { resolveHostBaseRef, resolveRepoRef } from "./host-git.js";
-import { resolveGitHubToken } from "./github-integration.js";
+import { resolveHostBaseRef, resolveRepoRefResult } from "./host-git.js";
+import {
+  getConfiguredAppId,
+  getToken,
+  hasTransientMintFailure,
+  resolveGitHubToken,
+} from "./github-integration.js";
 import { dependencyGate, parseBlockedBy, refreshTaskBlockers } from "./task-dependencies.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
 import { CONCURRENCY_CAPPED_STATUSES, recordTaskTransition } from "./task-state.js";
+import { projectSlotRefusal } from "./task-project-slots.js";
+import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import {
   resolveAgentCommand,
   resolveReviewAgentCommand,
@@ -67,14 +74,8 @@ import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
-import {
-  holdForWorkerSlot,
-  hostSlotRefusal,
-  WORKER_SLOT_WAIT_PREFIX,
-  workerSlotWaitDetail,
-} from "./task-worker-slots.js";
+import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
-import { REVIEW_CAP_WAIT_PREFIX } from "../shared/constants.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -84,18 +85,90 @@ const BLOCKED_HOLD_PREFIX = "Waiting for ";
 // the watcher's display pass keep the stored blockers current in between.
 const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
 
+// #4218 — a task whose blockers could not be read waits too, and is re-checked
+// at most this often. Keyed per app, so a test's app never sees another's.
+const UNKNOWN_BLOCKERS_RETRY_MS = 60 * 1000;
+export const UNKNOWN_BLOCKERS_DETAIL = "Waiting to check this task's blockers on GitHub";
+const unknownCheckedAt = new WeakMap<FastifyInstance, Map<number, number>>();
+
 function blockedHoldDetail(blockedBy: string | null): string {
   const blockers = parseBlockedBy(blockedBy) ?? [];
   const names = blockers.map((b) => (b.number > 0 ? `#${b.number}` : b.title));
   return `${BLOCKED_HOLD_PREFIX}${names.join(", ")} to close`;
 }
 
+/** Is `reason` this gate's own hold text? Capacity and quota waits share the
+ * "Waiting for " prefix and are not it. */
+export function isBlockedHoldDetail(reason: string): boolean {
+  return (
+    reason === UNKNOWN_BLOCKERS_DETAIL ||
+    (reason.startsWith(BLOCKED_HOLD_PREFIX) &&
+      !isSlotWaitDetail(reason) &&
+      !isQuotaHoldDetail(reason))
+  );
+}
+
+/** Writes a blocker hold's text on a claimed task; no give-up clock, no slot. */
+function holdForBlockers(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  projectId: number,
+  detail: string,
+): DispatchTaskOutcome {
+  if (task.failureReason !== detail) {
+    const written = app.db
+      .update(tasks)
+      .set({ failureReason: detail })
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .run();
+    if (written.changes > 0) {
+      app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
+      broadcastTaskEvent({ taskId: task.id, projectId, kind: "dispatch", ts: Date.now() });
+    }
+  }
+  return { ok: false, reason: "blocked-held", detail };
+}
+
+/**
+ * Reads a task's blockers from GitHub. "impossible" means the project has no
+ * repository or no token, so no later attempt can succeed either; "failed"
+ * covers everything that may work next time.
+ */
+async function readBlockers(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect & { issueNumber: number },
+  project: typeof projects.$inferSelect,
+): Promise<"done" | "failed" | "impossible"> {
+  try {
+    // With no GitHub connection at all, nothing needs to be asked of the host.
+    if (getConfiguredAppId(app) === null && getToken(app) === null) return "impossible";
+    const repo = await resolveRepoRefResult(app, project);
+    if (!repo.ok) return "failed";
+    if (!repo.value) return "impossible";
+    const token = await resolveGitHubToken(app, repo.value);
+    if (!token) return hasTransientMintFailure(repo.value) ? "failed" : "impossible";
+    await refreshTaskBlockers(app, {
+      taskId: task.id,
+      projectId: project.id,
+      owner: repo.value.owner,
+      repo: repo.value.repo,
+      issueNumber: task.issueNumber,
+      dependencyCount: task.dependencyCount,
+      token,
+    });
+    return "done";
+  } catch (err) {
+    app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
+    return "failed";
+  }
+}
+
 /**
  * Issue #2364 — the dependency gate for a task that is already `claimed`.
  * Returns a "blocked-held" outcome while the issue has an open blocker, else
- * null (dispatch proceeds). Never-observed blockers are refreshed once; if
- * that cannot be done the task is dispatched anyway (fail-open, logged) so a
- * GitHub outage cannot strand a claimed task.
+ * null (dispatch proceeds). Blockers that were never observed are read first;
+ * while that fails the task is held too (#4218), retried once a minute, unless
+ * it can never succeed (no repository or token), which dispatches with a warning.
  */
 async function blockedHold(
   app: FastifyInstance,
@@ -108,63 +181,41 @@ async function blockedHold(
     current.blockedByCheckedAt === null ||
     Date.now() - current.blockedByCheckedAt.getTime() >= BLOCKED_HOLD_RECHECK_MS;
   if (gate !== "clear" && (gate === "unresolved" || stale) && current.issueNumber !== null) {
-    try {
-      const repoRef = await resolveRepoRef(app, project);
-      const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;
-      if (repoRef && token) {
-        await refreshTaskBlockers(app, {
-          taskId: current.id,
-          projectId: project.id,
-          owner: repoRef.owner,
-          repo: repoRef.repo,
-          issueNumber: current.issueNumber,
-          dependencyCount: current.dependencyCount,
-          token,
-        });
-        const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-        if (row) current = row;
-        gate = dependencyGate(current);
-      }
-    } catch (err) {
-      app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
+    let attempts = unknownCheckedAt.get(app);
+    if (!attempts) unknownCheckedAt.set(app, (attempts = new Map()));
+    const lastFailed = attempts.get(task.id);
+    if (
+      gate === "unresolved" &&
+      lastFailed !== undefined &&
+      Date.now() - lastFailed < UNKNOWN_BLOCKERS_RETRY_MS
+    ) {
+      return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
     }
+    const read = await readBlockers(app, { ...current, issueNumber: current.issueNumber }, project);
+    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    if (row) current = row;
+    gate = dependencyGate(current);
     if (gate === "unresolved") {
+      if (read !== "impossible") {
+        attempts.set(task.id, Date.now());
+        return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
+      }
       app.log.warn(
         { taskId: task.id },
-        "task dispatch: blockers could not be resolved — dispatching anyway",
+        "task dispatch: blockers cannot be checked (no repository or token) — dispatching anyway",
       );
-      return null;
+    } else {
+      attempts.delete(task.id);
     }
   }
   if (gate === "blocked") {
-    const detail = blockedHoldDetail(current.blockedBy);
-    if (task.failureReason !== detail) {
-      const written = app.db
-        .update(tasks)
-        .set({ failureReason: detail })
-        .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
-        .run();
-      if (written.changes > 0) {
-        app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
-        broadcastTaskEvent({
-          taskId: task.id,
-          projectId: project.id,
-          kind: "dispatch",
-          ts: Date.now(),
-        });
-      }
-    }
-    return { ok: false, reason: "blocked-held", detail };
+    return holdForBlockers(app, task, project.id, blockedHoldDetail(current.blockedBy));
   }
-  // Gate is clear: drop a hold text left by an earlier sweep.
-  // (Worker-slot, review-limit and quota waits also start "Waiting for ", but
-  // they are not this gate's to drop — task-worker-slots.ts,
+  // Gate is clear (or can never be checked): drop a hold text left by an earlier
+  // sweep. (Capacity and quota waits also start "Waiting for ", but they are not
+  // this gate's to drop — task-worker-slots.ts, task-project-slots.ts,
   // task-review-cap.ts and task-runway-hold.ts own them.)
-  if (
-    task.failureReason?.startsWith(BLOCKED_HOLD_PREFIX) &&
-    !isCapacityWait(task.failureReason) &&
-    !isQuotaHoldDetail(task.failureReason)
-  ) {
+  if (task.failureReason && isBlockedHoldDetail(task.failureReason)) {
     app.db
       .update(tasks)
       .set({ failureReason: null })
@@ -178,15 +229,6 @@ async function blockedHold(
     });
   }
   return null;
-}
-
-/** A wait the reservation itself resolves or re-writes: a full host, or the
- * review limit. */
-function isCapacityWait(reason: string | null | undefined): boolean {
-  return (
-    !!reason &&
-    (reason.startsWith(WORKER_SLOT_WAIT_PREFIX) || reason.startsWith(REVIEW_CAP_WAIT_PREFIX))
-  );
 }
 
 /** A host's display name for a card, its id when none is known. */
@@ -406,8 +448,9 @@ export async function dispatchClaimedTask(
       return refuseClaim(
         `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
           "but no eligible host matches: a host " +
-          "has to be online, not parked, report its capacity, and have a path for this project " +
-          `(Edit project → Also lives on), and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
+          "has to be online, not parked, report its capacity, have a path for this project " +
+          "(Edit project → Also lives on) or a projects root it can clone a Git project into, " +
+          `and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
           "Fix that, then move the task back to ready.",
         null,
         // The failure came before any worktree was cut, so the branch and
@@ -439,7 +482,7 @@ export async function dispatchClaimedTask(
         );
       }
       return refuseClaim(
-        `${auto.refusal.detail}. Change the flags (Edit project → Placement), or add a matching host with a path for this project, then move the task back to ready.`,
+        `${auto.refusal.detail}. Change the flags (Edit project → Placement), or add a matching host with a path for this project (or, for a Git project, a projects root to clone it into), then move the task back to ready.`,
         null,
         { placementRequirement: requirementJson, worktreePath: null, branchName: null },
       );
@@ -480,7 +523,7 @@ export async function dispatchClaimedTask(
   if (task.failureReason === CODEX_TRUST_HOLD_DETAIL || isQuotaHoldDetail(task.failureReason)) {
     // codexTrustHold / runwayQuotaHold already cleared the hold columns and broadcast the event.
     failingSince = null;
-  } else if (task.dispatchHeld && !isCapacityWait(task.failureReason)) {
+  } else if (task.dispatchHeld && !isSlotWaitDetail(task.failureReason)) {
     // (A capacity wait is left for the reservation below: it either
     // resolves it or re-holds it with the same text, writing nothing.)
     const cleared = app.db
@@ -531,8 +574,12 @@ export async function dispatchClaimedTask(
     if (inFlight.length >= maxConcurrent) {
       return { reserved: false as const, capped: true as const };
     }
-    // Issue #4239 — the review limit, between the global and the host one.
-    // Fresh starts only: dispatchQueuedRetry does not ask.
+    // Issue #4215 — the project limit, then the review limit, between the global
+    // and the host one. Project first: a full project's task then keeps the
+    // project wait, which never counts as an occupied global slot.
+    const projectFull = projectSlotRefusal(tx, current.projectId);
+    if (projectFull !== null) return { reserved: false as const, projectFull };
+    // Issue #4239 — fresh starts only: dispatchQueuedRetry does not ask.
     const reviewFull = reviewCapReached(app);
     if (reviewFull !== null) return { reserved: false as const, reviewFull };
     // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
@@ -547,7 +594,7 @@ export async function dispatchClaimedTask(
         startedAt: new Date(),
         workerHostId: placement.hostId,
         // A capacity wait ends with the reservation that resolves it.
-        ...(isCapacityWait(current.failureReason)
+        ...(isSlotWaitDetail(current.failureReason)
           ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
           : {}),
       })
@@ -559,6 +606,11 @@ export async function dispatchClaimedTask(
   if (!reservation.reserved) {
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
+    }
+    if ("projectFull" in reservation && reservation.projectFull) {
+      const { limit } = reservation.projectFull;
+      holdSlotWait(PROJECT_SLOT_WAIT_DETAIL);
+      return { ok: false, reason: "project-cap", limit, detail: PROJECT_SLOT_WAIT_DETAIL };
     }
     if ("reviewFull" in reservation && reservation.reviewFull) {
       const { inReview, limit } = reservation.reviewFull;

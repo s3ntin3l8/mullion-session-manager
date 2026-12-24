@@ -2,20 +2,50 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
+import { SearchInput } from "../ui/primitives.js";
 import { CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.js";
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
+import { TaskSlotsControl } from "./TaskSlotsControl.js";
 import { DisplayMenuPanel, FilterMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
-import { NO_EPIC, QUICK_VIEWS, activeFilterCount, followOption } from "./taskFilters.js";
+import {
+  NO_EPIC,
+  QUICK_VIEWS,
+  activeFilterCount,
+  clearSearchOnEscape,
+  followOption,
+  titleValueLabel,
+  waitKindLabel,
+} from "./taskFilters.js";
 import type { TaskFilterApi } from "./useTaskFilters.js";
 
+function FilterToken({
+  text,
+  removeLabel,
+  onRemove,
+}: {
+  text: string;
+  removeLabel: string;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="task-token">
+      {text}
+      <button type="button" aria-label={removeLabel} onClick={onRemove}>
+        <CloseIcon size={10} aria-hidden="true" />
+      </button>
+    </span>
+  );
+}
+
 // The Task Master board's single filter row (epic #2847, #2840; mockup view
-// "1 · Filter bar"): facets toggle, project picker, quick-view tabs, Filter menu,
-// Display menu and New task. Active epic/agent/text filters show as removable tokens
-// under it. On phone the row collapses to [Needs you] [Filter] and everything moves
-// into a filter sheet, rendering the same panels inline; New task is the phone
-// tab bar's New entry there (#3288), which opens the same form.
+// "1 · Filter bar"): facets toggle, project picker, quick-view tabs, search box,
+// Filter menu, Display menu, the worker slots button and New task. Active filters other
+// than the text, which the box shows, appear as removable tokens under it. On phone the
+// row collapses to [Needs you] [slots] [Filter] and the filters move into a sheet,
+// rendering the same panels inline; New task is the phone tab bar's New entry there
+// (#3288), which opens the same form.
 export function TaskFilterBar({
   api,
   projects,
@@ -90,8 +120,17 @@ export function TaskFilterBar({
       hostOpts={api.hostOpts}
       selectedHosts={filters.hosts}
       onToggleHost={api.showHostFacet ? api.toggleHost : undefined}
-      text={filters.text}
-      onText={api.setText}
+      waitOpts={api.waitOpts}
+      selectedWaitKinds={filters.waitKinds}
+      onToggleWaitKind={api.toggleWaitKind}
+      typeOpts={api.typeOpts}
+      selectedTypes={filters.types}
+      onToggleType={api.toggleType}
+      areaOpts={api.areaOpts}
+      selectedAreas={filters.areas}
+      onToggleArea={api.toggleArea}
+      unblocking={filters.unblocking}
+      onUnblocking={api.setUnblocking}
     />
   );
   const displayPanel = (
@@ -112,6 +151,25 @@ export function TaskFilterBar({
           clearDoneTasks={clearDoneTasks}
         />
       }
+    />
+  );
+  // A local-only install has no host filter to set, so its host rows are not buttons.
+  const slotsControl = (
+    <TaskSlotsControl
+      phone={phone}
+      onPickHost={api.showHostFacet ? (hostId) => api.setHosts([hostId]) : undefined}
+    />
+  );
+  // One box per layout: in the toolbar row, or first in the phone's filter sheet.
+  const searchBox = (
+    <SearchInput
+      small
+      className={phone ? "task-pop-search" : "task-filter-search"}
+      placeholder="Search title, issue # or PR #"
+      aria-label="Search tasks"
+      value={filters.text}
+      onChange={(e) => api.setText(e.target.value)}
+      onKeyDown={(e) => clearSearchOnEscape(e, filters.text, () => api.setText(""))}
     />
   );
   const quickViews = (
@@ -146,6 +204,7 @@ export function TaskFilterBar({
         >
           Needs you <span className="task-view-n">{api.counts["needs-me"]}</span>
         </button>
+        {slotsControl}
         {/* No New task here (#3288): the phone's tab bar has New, which
             opens the same form. The filter button is icon-only, its count
             a badge. */}
@@ -176,6 +235,7 @@ export function TaskFilterBar({
           portal={false}
         >
           <div className="tasks-phone-filter-body">
+            {searchBox}
             {quickViews}
             {showProjects && projectsPanel}
             {filterPanel}
@@ -201,7 +261,10 @@ export function TaskFilterBar({
     (filters.epicKeys.length > 0 ? 1 : 0) +
     (filters.agents.length > 0 ? 1 : 0) +
     (filters.hosts.length > 0 ? 1 : 0) +
-    (filters.text.trim() !== "" ? 1 : 0);
+    (filters.waitKinds.length > 0 ? 1 : 0) +
+    (filters.types.length > 0 ? 1 : 0) +
+    (filters.areas.length > 0 ? 1 : 0) +
+    (filters.unblocking ? 1 : 0);
   const epicLabel = (key: string) =>
     key === NO_EPIC ? "No epic" : (api.epicOpts.find((o) => o.key === key)?.label ?? key);
 
@@ -232,6 +295,7 @@ export function TaskFilterBar({
             </FilterPopover>
           )}
           {quickViews}
+          {searchBox}
           <FilterPopover
             ariaLabel="Filter"
             buttonLabel={filterDims > 0 ? `Filter ${filterDims} active` : "Filter"}
@@ -254,6 +318,7 @@ export function TaskFilterBar({
           <FilterPopover ariaLabel="Display" label="Display">
             {displayPanel}
           </FilterPopover>
+          {slotsControl}
         </div>
         {newBtn}
       </div>
@@ -298,14 +363,37 @@ export function TaskFilterBar({
               </span>
             );
           })}
-          {filters.text.trim() !== "" && (
-            <span className="task-token">
-              Text: “{filters.text.trim()}”
-              <button type="button" aria-label="Remove text filter" onClick={() => api.setText("")}>
-                <CloseIcon size={10} aria-hidden="true" />
-              </button>
-            </span>
+          {filters.unblocking && (
+            <FilterToken
+              text="Unblocks others"
+              removeLabel="Remove unblocks others filter"
+              onRemove={() => api.setUnblocking(false)}
+            />
           )}
+          {filters.waitKinds.map((kind) => (
+            <FilterToken
+              key={kind}
+              text={`Waiting for: ${waitKindLabel(kind)}`}
+              removeLabel={`Remove waiting filter ${waitKindLabel(kind)}`}
+              onRemove={() => api.toggleWaitKind(kind)}
+            />
+          ))}
+          {filters.types.map((type) => (
+            <FilterToken
+              key={type}
+              text={`Type: ${titleValueLabel(type)}`}
+              removeLabel={`Remove type filter ${titleValueLabel(type)}`}
+              onRemove={() => api.toggleType(type)}
+            />
+          ))}
+          {filters.areas.map((area) => (
+            <FilterToken
+              key={area}
+              text={`Area: ${titleValueLabel(area)}`}
+              removeLabel={`Remove area filter ${titleValueLabel(area)}`}
+              onRemove={() => api.toggleArea(area)}
+            />
+          ))}
           <button type="button" className="tasks-panel-filter-clear" onClick={api.clearFilters}>
             Clear all
           </button>

@@ -46,6 +46,7 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "../shared/constants.js";
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
+import { sanitizeRoundModels, withWholeRoundModels } from "../shared/round-models.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
@@ -109,6 +110,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   github: {
     pollActiveSeconds: -1,
     pollQuietSeconds: -1,
+    pollQuietWebhookSeconds: -1,
     pollStaleThresholdSeconds: -1,
   },
   hosts: {
@@ -312,6 +314,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ),
     workflowConventionsAppliedText: "",
     maxChildSessionsPerParent: 5,
+    fanOutQuotaWarnPercent: 70,
     autoOpenChildPanels: false,
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,
@@ -342,6 +345,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxInReview: 0,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
+    roundModels: {},
   },
 };
 
@@ -665,6 +669,12 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 50,
         fallback: DEFAULT_SETTINGS.sessions.maxChildSessionsPerParent,
       }),
+      // 0 turns the fan-out quota warning off.
+      fanOutQuotaWarnPercent: safeNumber(settings.sessions.fanOutQuotaWarnPercent, {
+        min: 0,
+        max: 100,
+        fallback: DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent,
+      }),
     },
     // -1 = inherit from the env var. The floors keep a stray small value
     // from hammering the GitHub API; a value below the floor clamps up.
@@ -675,6 +685,11 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 3600,
       }),
       pollQuietSeconds: safeSentinelNumber(settings.github.pollQuietSeconds, {
+        sentinel: -1,
+        min: 5,
+        max: 3600,
+      }),
+      pollQuietWebhookSeconds: safeSentinelNumber(settings.github.pollQuietWebhookSeconds, {
         sentinel: -1,
         min: 5,
         max: 3600,
@@ -744,6 +759,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       ...settings.taskMaster,
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
+      roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||
         settings.taskMaster.enabled === "on" ||
@@ -1033,7 +1049,10 @@ function withRawMcpServers(merged: AppSettings, raw: unknown): AppSettings {
 /** Deep-merges a possibly-partial/older stored blob over the current defaults. */
 export function mergeSettings(stored: unknown): AppSettings {
   const merged = sanitizeSettings(
-    withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored), stored),
+    withWholeRoundModels(
+      withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored), stored),
+      stored,
+    ),
   );
   // Relay settings saved before `provider` existed were Hermes-only: keep
   // them working instead of silently switching the reviewer off.
@@ -1122,8 +1141,11 @@ export function applySettingsPatch(
   const patch = withoutAppliedSnapshot(rawPatch);
   const previous = getStoredSettings(app.db);
   const next: AppSettings = sanitizeSettings(
-    withRawMcpServers(
-      withRawProviderMap(deepMerge(previous, patch, DEFAULT_SETTINGS), patch),
+    withWholeRoundModels(
+      withRawMcpServers(
+        withRawProviderMap(deepMerge(previous, patch, DEFAULT_SETTINGS), patch),
+        patch,
+      ),
       patch,
     ),
   );
@@ -1174,6 +1196,7 @@ export function applySettingsPatch(
   if (
     next.github.pollActiveSeconds !== previous.github.pollActiveSeconds ||
     next.github.pollQuietSeconds !== previous.github.pollQuietSeconds ||
+    next.github.pollQuietWebhookSeconds !== previous.github.pollQuietWebhookSeconds ||
     next.github.pollStaleThresholdSeconds !== previous.github.pollStaleThresholdSeconds
   ) {
     app.githubActivityTracker?.setIntervals(toActivityIntervals(resolveGitHubPoll(next, app)));

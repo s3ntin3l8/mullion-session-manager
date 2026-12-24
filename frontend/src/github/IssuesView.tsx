@@ -554,7 +554,8 @@ export function IssueDetailView({
     setNotice(null);
     setPostedUrl(null);
     try {
-      await claimTask(action.taskId);
+      // Null: the prerequisites dialog was cancelled.
+      if (!(await claimTask(action.taskId))) return;
       setNotice(`Task #${action.taskId} claimed`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not claim the task");

@@ -392,6 +392,8 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         return row;
       };
       const done = async () => {
+        // The setting is in the database, which the later tests share.
+        applySettingsPatch(app, { taskMaster: { maxInReview: 0 } });
         await app.close();
         fs.rmSync(cwd, { recursive: true, force: true });
         delete process.env.MULLION_TASK_MAX_CONCURRENT;
@@ -509,6 +511,33 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       await done();
     });
 
+    it("starts only one of two concurrent reservations at one below the limit", async () => {
+      const { app, queue, done } = await setup(8, 7);
+      const a = queue(1);
+      const b = queue(2, 1);
+      const outcomes = await Promise.all([
+        dispatchClaimedTask(app, a.id),
+        dispatchClaimedTask(app, b.id),
+      ]);
+      expect(outcomes.map((o) => (o.ok ? "ok" : o.reason)).sort()).toEqual(["ok", "review-cap"]);
+      const held = [a, b].map((t) => getTask(app, t.id)).find((t) => t.status === "claimed");
+      expect(held?.failureReason).toBe("Waiting for reviews to finish (8 of 8)");
+      await done();
+    });
+
+    it("does not count a running fix round", async () => {
+      const { app, reviewing, queue, done } = await setup(2, 2);
+      app.db
+        .update(tasks)
+        .set({ status: "in_progress", autoReturnRounds: 1 })
+        .where(eq(tasks.id, reviewing[0].id))
+        .run();
+      const task = queue(1);
+      await dispatchQueuedTasks(app);
+      expect(getTask(app, task.id).status).toBe("in_progress");
+      await done();
+    });
+
     it("starts as before with no limit", async () => {
       const { app, queue, done } = await setup(0, 3);
       const task = queue(1);
@@ -600,7 +629,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       delete process.env.MULLION_TASK_MAX_CONCURRENT;
     });
 
-    it("dispatches anyway when the blockers were never observed and cannot be refreshed", async () => {
+    it("dispatches anyway when the blockers can never be checked (no repository)", async () => {
       process.env.MULLION_TASK_MAX_CONCURRENT = "5";
       const app = await buildApp();
       const cwd = createGitRepo();

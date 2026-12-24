@@ -814,7 +814,7 @@ async function ingestReviewOutcome(
       worktreePath: task.worktreePath!,
       budgetMinutes: resolvedTaskMaster.budgetMinutes,
       agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       suggestions: renderReviewFindingsMarkdown(parsed!, "worker-prompt"),
       rereviewRequestPath: taskRereviewRequestPath(
@@ -852,7 +852,7 @@ async function ingestReviewOutcome(
     worktreePath: task.worktreePath!,
     budgetMinutes: resolvedTaskMaster.budgetMinutes,
     agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "review"),
     issueLabel: app.config.MULLION_TASK_LABEL,
     // Rendered, not the raw findings-file content — `shouldAutoReturn`
     // guarantees `parsed !== null` here, but `parsed` may be JSON; the

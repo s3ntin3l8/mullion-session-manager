@@ -311,9 +311,12 @@ write`, a permission none of the other sets grants, so it is its own set
 
 - **checks-read** (#1672) — the **read** set plus Checks: read and Commit
   statuses: read — used for the PR reads that select the head commit's
-  `statusCheckRollup`: the PR poller's review-state enrichment (the PR list's
-  CI dot) and the PR drill-in. With only the **read** set, that rollup sees
-  just the Actions check runs; a third-party CI's check runs need Checks:
+  `statusCheckRollup` (the PR poller's review-state enrichment, which feeds the
+  PR list's CI dot, and the PR drill-in) and for Task Master's check-run reads.
+  **Auto-approve on a private repository needs Checks: read:** the **read** set
+  cannot list its check runs (403), so an approved task is held until the
+  grant is approved. Public repositories are readable without it. With only the
+  **read** set, that rollup sees just the Actions check runs; a third-party CI's check runs need Checks:
   read, and a commit status (posted through the statuses API, the way many
   external CI services report) needs Commit statuses: read. It is a separate
   set, not two more keys on **read**, so an installation that hasn't
@@ -671,13 +674,39 @@ tick. Both are fire-and-forget, same posture as the rest of this section;
 a failure just leaves the affected task's dependency state as it was until
 its next check.
 
-The adaptive poller continues as a safety net:
+The adaptive poller continues as a safety net.
 
-| Mode    | Interval | Trigger                                               |
-| ------- | -------- | ----------------------------------------------------- |
-| active  | 15s      | Any repo has open PRs or running CI                   |
-| quiet   | 60s      | No repo has open PRs or running CI                    |
-| stalled | 30s      | No webhook received for `GITHUB_POLL_STALE_THRESHOLD` |
+#### Polling
+
+Each repository has its own due time, and one sweep refreshes only the
+repositories that are due (once each, however many projects share one). Sweeps
+never overlap.
+
+| Repository                                                      | Interval (default)     |
+| --------------------------------------------------------------- | ---------------------- |
+| active: an open PR, or activity in the last 2 minutes           | 15s                    |
+| active, but no webhook for `GITHUB_POLL_STALE_THRESHOLD`        | twice the active (30s) |
+| quiet, and a webhook has been received since the server started | 5 minutes              |
+| quiet, no webhook seen                                          | 60s                    |
+
+Silence alone never makes a quiet repository faster. A repository is refreshed
+about 2 seconds after (a debounce, and only that repository):
+
+- a webhook that can change its PR list, CI or reviews, or
+- Mullion's own write to one of its pull requests or workflow runs (open, merge,
+  close, update branch, review, re-run).
+
+The project list is re-read at least every quiet interval, so an added, removed
+or re-pointed project is picked up without a restart. At startup, repositories
+start 2 seconds apart. A failed refresh is rescheduled like a successful one. A
+cached PR status is marked `stale` once it is older than its own repository's
+interval.
+
+The open PR list, the runs of each head commit and the runs of the default
+branch are conditional requests (`If-None-Match`): an unchanged answer is a 304,
+which does not count against the rate limit. Stored answers are keyed by
+endpoint and token identity (not token text, so a renewed installation token
+keeps using them). The default branch's name is cached for an hour.
 
 ### Delivery options
 
@@ -761,6 +790,18 @@ needed.
   answers again.
 
 The device-flow login calls to github.com do not use this pool.
+
+### Dashboard warning
+
+Once GitHub API calls have been failing without any response for 2 minutes, the dashboard shows
+one warning above the workspace: "GitHub unreachable since HH:MM. Pull
+requests, reviews and issue sync are delayed and will be retried." Clicking it
+opens the GitHub settings. It cannot be dismissed, and it goes away when GitHub
+answers again. An HTTP error or a rate limit does not raise it, because GitHub
+was reached.
+
+The dashboard reads `github.unreachableSince` from `GET /api/system-stats` once
+a minute, so the warning can appear or clear up to a minute late.
 
 ## Finding what used the request budget (#4253)
 
@@ -873,15 +914,16 @@ failure does. Same posture as `POST /api/projects/:id/git-pull` (see
 
 See [`configuration.md`](configuration.md)'s "GitHub integration" section
 for `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_POLL_INTERVAL_ACTIVE`,
-`GITHUB_POLL_INTERVAL_QUIET`, `GITHUB_POLL_STALE_THRESHOLD`,
+`GITHUB_POLL_INTERVAL_QUIET`, `GITHUB_POLL_INTERVAL_QUIET_WEBHOOK`,
+`GITHUB_POLL_STALE_THRESHOLD`,
 `MULLION_WEBHOOK_BASE_URL`, and `MULLION_WEBHOOK_SECRET` — that's the single
 copy of this table now, so it doesn't drift from `.env.example` the way it
 once did.
 
-The three poll intervals above are also UI-configurable at runtime:
+The poll intervals above are also UI-configurable at runtime:
 Settings → GitHub → **Update checks** shows "Active
-repositories," "Quiet repositories," and "Webhook silence limit" (each a
-live override of its env default, no restart needed).
+repositories," "Quiet repositories," "Quiet, with webhooks," and "Webhook
+silence limit" (each a live override of its env default, no restart needed).
 
 ## Security
 

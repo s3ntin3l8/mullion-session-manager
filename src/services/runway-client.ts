@@ -83,6 +83,26 @@ export interface RunwayLimits {
  */
 let cached: { snapshot: RunwayLimits; expiresAt: number; apiUrl: string } | null = null;
 
+/**
+ * How old a snapshot `peekRunwayLimits` still hands out. Twice the poll
+ * interval when that is longer.
+ */
+const MAX_PEEK_AGE_MS = 30 * 60_000;
+
+/**
+ * The cached snapshot, without ever reaching Runway — for a caller that must
+ * not wait. Past its TTL it is still returned, up to the age ceiling above.
+ */
+export function peekRunwayLimits(app: FastifyInstance): RunwayLimits | null {
+  const runway = getStoredSettings(app.db).runway;
+  if (cached === null || cached.apiUrl !== (runway?.apiUrl ?? "").trim()) return null;
+  const ceiling = Math.max(
+    MAX_PEEK_AGE_MS,
+    (runway?.pollSeconds ?? DEFAULT_POLL_SECONDS) * 2 * 1000,
+  );
+  return Date.now() - cached.snapshot.fetchedAt.getTime() < ceiling ? cached.snapshot : null;
+}
+
 /** Test hook — drops the cached snapshot. */
 export function resetRunwayCache(): void {
   cached = null;

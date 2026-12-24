@@ -75,10 +75,13 @@ export interface StackSection {
 }
 
 /** The stacked board's sections for the board's (already filtered) tasks. */
-export function stackSections(tasks: Task[]): StackSection[] {
+export function stackSections(
+  tasks: Task[],
+  unblocks?: ReadonlyMap<number, number>,
+): StackSection[] {
   const sections: StackSection[] = [];
   for (const id of STACK_ORDER) {
-    const sectionTasks = boardColumnTasks(tasks, id);
+    const sectionTasks = boardColumnTasks(tasks, id, unblocks);
     if ((id === "failed" || id === "cancelled") && sectionTasks.length === 0) continue;
     const needsYouCount = sectionTasks.filter((t) => needsYouReason(t) !== null).length;
     sections.push({

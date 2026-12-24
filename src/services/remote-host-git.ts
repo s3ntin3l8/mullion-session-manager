@@ -113,12 +113,13 @@ const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
 const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 13 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
-// inspectHeadDivergence runs up to 12 sequential 10s git calls (two
+// inspectHeadDivergence runs up to 14 sequential 10s git calls (two
 // resolveCommitSha, symbolic-ref, operationInProgress's rebase + three
-// rev-parse probes, status, two rev-lists, cherry and log), plus headroom.
-const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 12 * 10_000 + 15_000;
+// rev-parse probes, status, two rev-lists, cherry and log, plus the base's
+// resolveCommitSha and rev-list), plus headroom.
+const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 14 * 10_000 + 15_000;
 // inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
-const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 13 * 10_000 + 15_000;
+const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 
 // Issue #345 — a dock-preview worktree's checkout/force-remove/sync
 // (`git worktree add`/`remove --force`/`reset --hard`) can take longer than
@@ -716,18 +717,30 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       );
     },
 
-    inspectHeadDivergence(cwd: string, branch: string, sha: string): Promise<HeadDivergenceInfo> {
+    /** An agent that predates `baseRef` ignores it and lists every commit. */
+    inspectHeadDivergence(
+      cwd: string,
+      branch: string,
+      sha: string,
+      baseRef?: string,
+    ): Promise<HeadDivergenceInfo> {
+      const base = baseRef ? `&baseRef=${encodeURIComponent(baseRef)}` : "";
       return request(
-        `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}`,
+        `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}${base}`,
         undefined,
         GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS,
       );
     },
 
-    adoptRemoteHead(cwd: string, branch: string, sha: string): Promise<AdoptRemoteHeadResult> {
+    adoptRemoteHead(
+      cwd: string,
+      branch: string,
+      sha: string,
+      baseRef?: string,
+    ): Promise<AdoptRemoteHeadResult> {
       return request(
         "/internal/git-adopt-remote",
-        jsonPost({ cwd, branch, sha }),
+        jsonPost({ cwd, branch, sha, baseRef }),
         GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
       );
     },

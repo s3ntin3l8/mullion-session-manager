@@ -18,6 +18,7 @@ import {
   foldClaimedCounts,
   openingPhoneSegment,
   queuePositions,
+  orderTasksForColumn,
   phoneSegmentsNeedingYou,
   phoneSegmentCount,
 } from "./tasksBoard.js";
@@ -106,7 +107,15 @@ function useViewportWidth(): number {
 // What the empty-board note says when filters hide every task.
 function emptyBoardMessage(f: TaskFilters): string {
   const where = f.projectIds.length > 0 ? " in the selected projects" : "";
-  if (f.agents.length > 0 || f.hosts.length > 0 || f.text.trim() !== "")
+  if (
+    f.agents.length > 0 ||
+    f.hosts.length > 0 ||
+    f.waitKinds.length > 0 ||
+    f.types.length > 0 ||
+    f.areas.length > 0 ||
+    f.unblocking ||
+    f.text.trim() !== ""
+  )
     return "No tasks match the current filters.";
   if (f.epicKeys.length > 0) {
     return `No tasks match the selected epic${f.epicKeys.length > 1 ? "s" : ""}${where}.`;
@@ -114,6 +123,8 @@ function emptyBoardMessage(f: TaskFilters): string {
   switch (f.view) {
     case "needs-me":
       return `No tasks need you${where}.`;
+    case "startable":
+      return `No tasks can start now${where}.`;
     case "running":
       return `No running tasks${where}.`;
     case "blocked":
@@ -248,7 +259,12 @@ export function UnifiedBoard({
   // The statuses with their counts under the current filters: the stacked
   // sections, and what the left rail lists in Tasks mode (#3026), so the two
   // cannot drift. Published to the store for the rail.
-  const statusSections = useMemo(() => stackSections(visibleTasks), [visibleTasks]);
+  // "Unblocks others" shows the columns by dependent count instead of queue order.
+  const unblockSort = filters.unblocking ? filterApi.unblocks : undefined;
+  const statusSections = useMemo(
+    () => stackSections(visibleTasks, unblockSort),
+    [visibleTasks, unblockSort],
+  );
   const stackedSections = stacked ? statusSections : EMPTY_SECTIONS;
   useEffect(() => {
     // The rail is not rendered on the phone: publish nothing there, and retract
@@ -357,7 +373,10 @@ export function UnifiedBoard({
   // TasksPanel.tsx — surfaced here verbatim rather than reimplemented.
   const [dragError, setDragError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
-  const queue = useMemo(() => queuePositions(tasks), [tasks]);
+  const queue = useMemo(() => {
+    const autoClaimOff = new Set(projects.filter((p) => p.autoClaim === false).map((p) => p.id));
+    return queuePositions(tasks, undefined, autoClaimOff);
+  }, [tasks, projects]);
   const draggingTask =
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 
@@ -393,9 +412,17 @@ export function UnifiedBoard({
     // A claim has its own endpoint, which also takes the place in the queue.
     // No optimistic move: a refused claim leaves the card in Ready.
     if (action === "claim") {
+      // In "Unblocks others" order the queued cards name no place: only a drop on
+      // or above the running ones (FRONT_OF_QUEUE included) keeps the front.
+      const running = scope.filter((t) => t.status === "in_progress").length;
       useDashboardStore
         .getState()
-        .claimTask(draggedId, { beforeTaskId: claimBeforeId(tasks, scope, visibleIndex) })
+        .claimTask(draggedId, {
+          beforeTaskId:
+            unblockSort && visibleIndex >= running
+              ? null
+              : claimBeforeId(tasks, scope, visibleIndex),
+        })
         .catch(fail("Failed to claim task"));
       return;
     }
@@ -406,7 +433,15 @@ export function UnifiedBoard({
       targetStatus = "claimed";
       columnIndex = Math.max(0, visibleIndex - running);
     }
-    const targetIndex = absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
+    // With "Unblocks others" on, the shown order is not the queue order: a drop
+    // cannot reorder, and a move to another column goes to the end of it.
+    if (unblockSort && action === "reorder") {
+      setDragError('Reordering is off while "Unblocks others" is on.');
+      return;
+    }
+    const targetIndex = unblockSort
+      ? orderTasksForColumn(tasks, targetStatus).length
+      : absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
     const saveFailed = fail("Failed to save the reordered task");
     if (action === "unclaim") {
@@ -556,7 +591,13 @@ export function UnifiedBoard({
             Clear the epic filter
           </button>
         )}
-        {(filters.agents.length > 0 || filters.hosts.length > 0 || filters.text.trim() !== "") && (
+        {(filters.agents.length > 0 ||
+          filters.hosts.length > 0 ||
+          filters.waitKinds.length > 0 ||
+          filters.types.length > 0 ||
+          filters.areas.length > 0 ||
+          filters.unblocking ||
+          filters.text.trim() !== "") && (
           <button
             type="button"
             className="tasks-panel-empty-hint-clear"
@@ -690,6 +731,8 @@ export function UnifiedBoard({
                       onOpenSession={onOpenSession}
                       onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
                       queuePositions={queue}
+                      unblocks={filterApi.unblocks}
+                      sortedByUnblocks={filters.unblocking}
                       onDragBegin={setDraggingId}
                       onDragFinish={() => setDraggingId(null)}
                       loading={!tasksLoaded}
@@ -731,7 +774,7 @@ export function UnifiedBoard({
                           ? BOARD_COLUMNS.filter((c) => visibleColumnIds.includes(c.id))
                           : BOARD_COLUMNS
                         ).map((column) => {
-                          const columnTasks = boardColumnTasks(lane.tasks, column.id);
+                          const columnTasks = boardColumnTasks(lane.tasks, column.id, unblockSort);
                           // Cancelled is rare: no empty column until something is withdrawn.
                           if (column.id === "cancelled" && columnTasks.length === 0) return null;
                           // A card can only be dropped in its own lane: a lane is an epic or
@@ -768,6 +811,8 @@ export function UnifiedBoard({
                               }
                               onDragBegin={setDraggingId}
                               queuePositions={queue}
+                              unblocks={filterApi.unblocks}
+                              sortedByUnblocks={filters.unblocking}
                               onDragFinish={() => setDraggingId(null)}
                               collapsed={
                                 hideDone &&

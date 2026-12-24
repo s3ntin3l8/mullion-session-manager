@@ -524,16 +524,11 @@
    unresolved check) was only a small chip in a crowded meta row — the same
    accent-border + tinted-background treatment .task-card.status-attention
    above already uses for a worker needing attention, reused here for the
-   same "visible at column-scan distance" reason. Title/meta opacity is
-   reduced rather than the whole card, so the strip below (which carries the
-   actual "why") stays at full contrast. */
+   same "visible at column-scan distance" reason. The text is not dimmed:
+   at reduced opacity it fell under the 4.5:1 contrast floor. */
 .task-card-is-blocked {
   box-shadow: inset 2px 0 0 var(--y);
   background: color-mix(in srgb, var(--y) 8%, var(--sidebar));
-}
-.task-card-is-blocked .task-card-title,
-.task-card-is-blocked .task-card-meta {
-  opacity: 0.75;
 }
 .task-card-blocked-strip {
   display: flex;
@@ -3303,8 +3298,9 @@ button.github-panel-row.gh-issue-row {
   color: var(--warning, #d9a400);
 }
 
-/* A queued task's place in line (#4148). */
-.task-card-queue {
+/* A queued task's place in line (#4148), and how many tasks it blocks (#4224). */
+.task-card-queue,
+.task-card-unblocks {
   font-size: 0.625rem;
   padding: 1px 6px;
   border-radius: 8px;

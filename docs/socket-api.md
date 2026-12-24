@@ -717,6 +717,11 @@ would let an already-compromised or merely misbehaving subprocess grant
 itself a less visible or differently-configured session than its own. Full
 scope keeps both, matching `sessions.create`'s own behavior for that scope.
 
+**`quotaWarning` (issue #4202).** A successful spawn's `result` may carry
+`{agent, liveChildrenOnAgent, windows: [{windowType, pctUsed, resetAt}], message}`; see
+[`docs/sessions.md`](sessions.md#fan-out-quota-warning). A `requestId` replay returns the first
+answer's field, or none; it is not recomputed.
+
 **`requestId` makes a spawn safe to retry (issue #3976).** `sessions.spawn_child` takes an
 optional `body.requestId` (a string of 1-128 characters, else `400`; it is never forwarded to
 `POST /api/sessions`). The same (parent, `requestId`) within 10 minutes returns the first

@@ -4,6 +4,7 @@ import { setGlobalRateLimitMax } from "../../api/client.js";
 import { connectTasksStream } from "../../tasksClient.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
+import { askAboutPrerequisites } from "../../claimPrerequisites.js";
 import type { DashboardState, TasksSlice } from "../types.js";
 
 // Dedups overlapping refreshTasks() calls (same shape as
@@ -170,8 +171,25 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       return result;
     },
 
+    claimPrompt: null,
+
     claimTask: async (id, opts) => {
-      const task = await api.claimTask(id, opts);
+      // #4218 — a blocked task asks about its prerequisites first. Every claim
+      // comes through here, so no entry point can skip the question.
+      let prerequisiteTaskIds: number[] = [];
+      const ready = get().tasks.find((t) => t.id === id && t.status === "ready");
+      if (ready?.blockedState === "blocked" || ready?.blockedState === "unresolved") {
+        const answer = await askAboutPrerequisites({ get, set }, ready);
+        if (answer === null) return null;
+        prerequisiteTaskIds = answer;
+      }
+      const task = await api
+        .claimTask(id, prerequisiteTaskIds.length ? { ...opts, prerequisiteTaskIds } : opts)
+        .catch((err: unknown) => {
+          // Some prerequisites may be queued already.
+          if (prerequisiteTaskIds.length) void get().refreshTasks();
+          throw err;
+        });
       // Task-claim queueing (rate-limit-storm fix) — claim now only queues;
       // no session exists yet to open, so refreshSessions() here is a no-op
       // in the common case (kept anyway — harmless, and covers the rare
@@ -187,8 +205,9 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       const task = await api.unclaimTask(id);
       void get().refreshTasks();
       // Said here so the drag and both buttons all say it.
-      const { taskMasterEnabled, settings, pushToast } = get();
-      if (taskMasterEnabled && settings.taskMaster?.autoClaimPaused !== true) {
+      const { taskMasterEnabled, settings, projects, pushToast } = get();
+      const projectOff = projects.find((p) => p.id === task.projectId)?.autoClaim === false;
+      if (taskMasterEnabled && settings.taskMaster?.autoClaimPaused !== true && !projectOff) {
         pushToast({
           kind: "info",
           message: "Auto-claim can queue this again. Move it to Backlog to keep it out.",

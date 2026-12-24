@@ -63,7 +63,10 @@ import {
   writeDockConfigBodySchema,
   agentRuleWriteBodySchema,
   toggleSkillBodySchema,
+  backgroundPoolBodySchema,
 } from "./internal-schemas.js";
+import { isBackgroundPercent } from "../shared/background-pool.js";
+import { applyBackgroundShare } from "../services/background-pool.js";
 import { INTERNAL_RATE_LIMIT, PROJECTS_ROOTS_RATE_LIMIT } from "./internal-rate-limits.js";
 import { requireWithinRoots } from "./internal-roots.js";
 
@@ -380,6 +383,23 @@ export function registerConfigRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { foreground, background, cursor } = request.body;
       setTerminalPalette({ foreground, background, cursor });
+      return reply.code(204).send();
+    },
+  );
+
+  // Issue #4205 — the primary sends this host's background share; the limits
+  // are computed here, from this machine's own cores and memory.
+  app.put<{ Body: { cpuPercent: unknown; memoryPercent: unknown } }>(
+    "/internal/background-pool",
+    { ...INTERNAL_RATE_LIMIT, schema: backgroundPoolBodySchema },
+    async (request, reply) => {
+      const { cpuPercent, memoryPercent } = request.body;
+      if (!isBackgroundPercent(cpuPercent) || !isBackgroundPercent(memoryPercent)) {
+        return reply.badRequest(
+          "cpuPercent and memoryPercent must be whole numbers from 10 to 100",
+        );
+      }
+      await applyBackgroundShare(app, { cpuPercent, memoryPercent });
       return reply.code(204).send();
     },
   );

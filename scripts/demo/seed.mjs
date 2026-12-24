@@ -806,6 +806,27 @@ export async function seedDemo({
             files: [".github/workflows/ci-cd.yml"],
           }),
         },
+        {
+          // Blocked by the task above: its card reads "Unblocks 1" and the
+          // Filter menu counts one task waiting for a blocker. fake-github serves
+          // this blocker (BLOCKED_BY) but lists no issue 8, so the issue sync
+          // leaves this row alone.
+          title: "Paginate the orders export",
+          status: "ready",
+          issueNumber: 8,
+          htmlUrl: issueUrl("orbit-api", 8),
+          dependencyCount: 1,
+          blockedBy: JSON.stringify([
+            {
+              owner: DEMO_GITHUB_OWNER,
+              repo: "orbit-api",
+              number: 3,
+              title: "Orders list is slow with >10k rows",
+              htmlUrl: issueUrl("orbit-api", 3),
+            },
+          ]),
+          blockedByCheckedAt: ago(0),
+        },
       ],
     }),
   });

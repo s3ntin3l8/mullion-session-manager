@@ -13,20 +13,26 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockResolveGitHubToken, mockFetchCheckRunsForHead } = vi.hoisted(() => ({
-  mockResolveGitHubToken: vi.fn(),
-  mockFetchCheckRunsForHead: vi.fn(),
-}));
+const { mockResolveGitHubToken, mockGetConfiguredAppId, mockFetchCheckRunsForHead } = vi.hoisted(
+  () => ({
+    mockResolveGitHubToken: vi.fn(),
+    mockGetConfiguredAppId: vi.fn(),
+    mockFetchCheckRunsForHead: vi.fn(),
+  }),
+);
 
 vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveGitHubToken: mockResolveGitHubToken,
+  resolveChecksReadToken: async () => null,
+  getConfiguredAppId: mockGetConfiguredAppId,
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   fetchCheckRunsForHead: mockFetchCheckRunsForHead,
 }));
 
+const { GitHubApiError, GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const { ciAllowsAutoApproval, resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
 const { resetPrCheckRunsWarningsForTests } = await import("../../src/services/pr-check-runs.js");
@@ -58,6 +64,7 @@ describe("ciAllowsAutoApproval", () => {
   beforeEach(() => {
     mockResolveGitHubToken.mockReset().mockResolvedValue("tok");
     mockFetchCheckRunsForHead.mockReset().mockResolvedValue([]);
+    mockGetConfiguredAppId.mockReset().mockReturnValue(null);
     resetCiApprovalGateLogsForTests();
     resetPrCheckRunsWarningsForTests();
   });
@@ -286,6 +293,27 @@ describe("ciAllowsAutoApproval", () => {
     mockFetchCheckRunsForHead.mockRejectedValue(new Error("HTTP 502"));
     await expect(ciAllowsAutoApproval(app, task, current("failure", deadRun))).resolves.toBe(false);
     expect(holdReason(log)).toBe("check-runs-unreadable");
+  });
+
+  it.each([
+    ["names the missing grant on a 403 with an App", "1", new GitHubApiError("x", 403), true],
+    ["says nothing about a grant without an App", null, new GitHubApiError("x", 403), false],
+    ["says nothing about a grant on another error", "1", new GitHubApiError("x", 502), false],
+    [
+      "says nothing about a grant on a rate limit",
+      "1",
+      new GitHubRateLimitError("x", 403, 0),
+      false,
+    ],
+  ])("%s", async (_title, appId, err, hinted) => {
+    const { app, log } = appWithLog();
+    mockGetConfiguredAppId.mockReturnValue(appId);
+    mockFetchCheckRunsForHead.mockRejectedValue(err);
+
+    await ciAllowsAutoApproval(app, task, current("success"));
+
+    const message = String(log.warn.mock.calls[0]?.[1]);
+    expect(message.includes("`checks: read` granted and approved")).toBe(hinted);
   });
 
   it("holds when there is no token to read check runs with", async () => {

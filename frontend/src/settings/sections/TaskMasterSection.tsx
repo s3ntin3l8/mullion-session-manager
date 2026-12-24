@@ -17,6 +17,8 @@ import {
   reviewAgentOptions,
   withCurrentReviewAgent,
 } from "../agentOptions.js";
+import { TaskMasterProjects } from "./TaskMasterProjects.js";
+import { RoundModelRows } from "./RoundModelRows.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
 // is surfaced at all (it previously only had a backend/API surface). Every
@@ -62,8 +64,8 @@ export function TaskMasterSection() {
         label="Pause auto-claim"
         desc={
           "Stop claiming new ready tasks. Tasks already running are unaffected, tasks parked" +
-          " on a provider rate limit still resume after their reset, and you can still claim a" +
-          " task manually from the Tasks panel." +
+          " on a provider rate limit still resume after their reset (unless their project has" +
+          " auto-claim off), and you can still claim a task manually from the Tasks panel." +
           (resolved.enabled ? "" : " Has no effect while Task Master is off.")
         }
       >
@@ -127,7 +129,7 @@ export function TaskMasterSection() {
       </Row>
       <Row
         label="Max tasks in review"
-        desc="Queued tasks wait while this many are in review. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
+        desc="Queued tasks wait while this many are in review, counting running tasks in their first round. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
       >
         <NumberField
           value={inReviewDraft ?? resolved.maxInReview}
@@ -366,6 +368,7 @@ export function TaskMasterSection() {
           )}
         />
       </Row>
+      <RoundModelRows />
       <Row
         label="Reset to server defaults"
         desc="Return Enable, Max concurrent claims, Per-task budget, Progress-comment throttle, Rate-limit grace period, and Skip permissions to the server's defaults. Pause auto-claim, Review while CI runs and Review-agent CI wait are left as they are."
@@ -393,6 +396,8 @@ export function TaskMasterSection() {
           Reset
         </SecondaryButton>
       </Row>
+
+      <TaskMasterProjects />
 
       <Eyebrow
         title="Server settings"

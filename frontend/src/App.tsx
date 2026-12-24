@@ -36,6 +36,7 @@ import { SettingsLoadingFallback } from "./SettingsLoadingFallback.js";
 import { Dock } from "./Dock.js";
 import { GridIcon, RefreshIcon, ServerRackIcon, WarningTriangleIcon } from "./ui/icons.js";
 import { ToastHost } from "./ui/ToastHost.js";
+import { ClaimPrerequisitesDialog } from "./ClaimPrerequisitesDialog.js";
 import { HtmlItemsHost } from "./HtmlItemsHost.js";
 import {
   useDashboardStore,
@@ -1368,6 +1369,7 @@ export function App() {
       <ResourceAlertBanner
         onOpenStorage={() => openSettings("storage")}
         onOpenServerInfo={() => openSettings("server")}
+        onOpenGitHub={() => openSettings("github")}
       />
       {updateCheck?.updateAvailable && updateCheck.latestVersion !== dismissedUpdateVersion && (
         <ActionBanner
@@ -1433,6 +1435,7 @@ export function App() {
           rendered inside a modal or a panel further down. */}
       <HtmlItemsHost dockviewApi={dockviewApi} layout={layout} />
       <ToastHost />
+      <ClaimPrerequisitesDialog />
       {/* The top bar is the phone's only (#3009). From 700px its controls
           live on the left rail below: the board toggle is the mode switch,
           the command box, bell and settings are the rail's bottom cluster,

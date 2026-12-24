@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError } from "./api/index.js";
 import type { Task } from "./api/types.js";
-import { formatLocalOnlyCommit, parseHeadDivergence } from "./headDivergence.js";
+import { formatBaseCommits, formatLocalOnlyCommit, parseHeadDivergence } from "./headDivergence.js";
 import { useDashboardStore } from "./store/index.js";
 
 /** Controls and diagnostics shown inside TaskDetailView when a task is held on `head-diverged`. */
@@ -67,6 +67,12 @@ export function HeadDivergenceAction({ task }: { task: Task }) {
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+          {info.baseCommits && (
+            <div>
+              The local branch also has {formatBaseCommits(info.baseCommits)} that the remote PR
+              head does not.
             </div>
           )}
           {!info.dirty && !info.detachedOrBusy && info.localOnlyCommits.length === 0 && (

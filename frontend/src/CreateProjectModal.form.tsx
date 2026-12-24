@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { withCurrentReviewAgent } from "./settings/agentOptions.js";
 import { api, ApiError, LOCAL_HOST_ID, MAX_HOST_CWDS, normalizeAgentId } from "./api/index.js";
 import type {
@@ -86,6 +87,10 @@ export interface CreateProjectModalProps {
     // means "use the install default" — the modal sends `null` when the
     // field is left blank, never `0` (the API rejects a cap below 1).
     maxAutoReturnRounds?: number | null;
+    // #4215 — edit-mode only, sent only when changed (Settings → Task Master
+    // edits the same two fields).
+    autoClaim?: boolean | null;
+    maxConcurrentTasks?: number | null;
     // #761 — per-project only, no install-wide tier, same edit-mode-only
     // framing as mergeOnApprove/autoApprove above.
     conventionalCommitTitles?: boolean | null;
@@ -153,6 +158,8 @@ export interface CreateProjectModalProps {
   initialAcceptsMessagesFrom?: "any" | "listed" | "none" | null;
   initialAcceptsMessagesFromList?: number[] | null;
   initialMaxAutoReturnRounds?: number | null;
+  initialAutoClaim?: boolean | null;
+  initialMaxConcurrentTasks?: number | null;
   initialConventionalCommitTitles?: boolean | null;
   initialAutoTagRelease?: boolean | null;
   // Issue #1726 / roadmap 8.12 — the project's placement mode. Defaults to
@@ -203,6 +210,8 @@ export function useCreateProjectModalForm({
   initialAcceptsMessagesFrom = null,
   initialAcceptsMessagesFromList = null,
   initialMaxAutoReturnRounds = null,
+  initialAutoClaim = null,
+  initialMaxConcurrentTasks = null,
   initialConventionalCommitTitles = null,
   initialAutoTagRelease = null,
   initialPlacement = "pinned",
@@ -296,6 +305,11 @@ export function useCreateProjectModalForm({
   // 0 means unlimited, which an empty field cannot say (empty = inherit), so
   // unlimited is its own checkbox rather than a magic number to type.
   const [unlimitedRounds, setUnlimitedRounds] = useState(initialMaxAutoReturnRounds === 0);
+  const [autoClaim, setAutoClaim] = useState(initialAutoClaim !== false);
+  // A string for the same reason as maxAutoReturnRounds: empty means no limit.
+  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
+    initialMaxConcurrentTasks === null ? "" : String(initialMaxConcurrentTasks),
+  );
   const [conventionalCommitTitles, setConventionalCommitTitles] = useState(
     initialConventionalCommitTitles ?? false,
   );
@@ -689,6 +703,17 @@ export function useCreateProjectModalForm({
               ? null
               : Number(maxAutoReturnRounds)
           : undefined,
+        autoClaim: isEdit && autoClaim !== (initialAutoClaim !== false) ? autoClaim : undefined,
+        // The server rejects anything but a whole number of 1 or more.
+        maxConcurrentTasks:
+          isEdit &&
+          maxConcurrentTasks !==
+            (initialMaxConcurrentTasks === null ? "" : String(initialMaxConcurrentTasks))
+            ? // 0 stands in for an unreadable entry, so the save fails loudly.
+              parseMaxTaskWorkers(maxConcurrentTasks) === undefined
+              ? 0
+              : parseMaxTaskWorkers(maxConcurrentTasks)
+            : undefined,
         conventionalCommitTitles: isEdit ? conventionalCommitTitles : undefined,
         autoTagRelease: isEdit ? autoTagRelease : undefined,
         // Issue #1726 / roadmap 8.12 — the placement mode rides along in
@@ -842,6 +867,10 @@ export function useCreateProjectModalForm({
     isEdit,
     launchersLoadError,
     maxAutoReturnRounds,
+    autoClaim,
+    setAutoClaim,
+    maxConcurrentTasks,
+    setMaxConcurrentTasks,
     mergeOnApprove,
     name,
     nameMade,

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { TextInput } from "./ui/primitives.js";
 
 function ProjectTaskCheckbox({
   title,
@@ -36,6 +37,10 @@ export function ProjectTaskSettingsFields({
   onAutoApproveChange,
   pushTaskBranchOnFailure,
   onPushTaskBranchOnFailureChange,
+  autoClaim,
+  onAutoClaimChange,
+  maxConcurrentTasks,
+  onMaxConcurrentTasksChange,
 }: {
   mergeOnApprove: boolean;
   onMergeOnApproveChange: (value: boolean) => void;
@@ -43,9 +48,38 @@ export function ProjectTaskSettingsFields({
   onAutoApproveChange: (value: boolean) => void;
   pushTaskBranchOnFailure: boolean;
   onPushTaskBranchOnFailureChange: (value: boolean) => void;
+  autoClaim: boolean;
+  onAutoClaimChange: (value: boolean) => void;
+  maxConcurrentTasks: string;
+  onMaxConcurrentTasksChange: (value: string) => void;
 }) {
   return (
     <>
+      <ProjectTaskCheckbox
+        title="Auto-claim"
+        label="Start this project's ready tasks automatically"
+        checked={autoClaim}
+        onChange={onAutoClaimChange}
+      >
+        Off: ready tasks wait until you start them. Tasks already claimed or running, reviews and
+        fix rounds are unchanged.
+      </ProjectTaskCheckbox>
+      <label className="create-modal-field">
+        <span className="create-modal-field-label">Max tasks at once</span>
+        <TextInput
+          // Text, not number: a number input reports unparseable text as "".
+          type="text"
+          inputMode="numeric"
+          placeholder="no limit"
+          aria-label="Max tasks at once"
+          value={maxConcurrentTasks}
+          onChange={(event) => onMaxConcurrentTasksChange(event.target.value)}
+        />
+        <span className="create-modal-field-hint">
+          The most tasks of this project that run at the same time. The global and host limits still
+          apply.
+        </span>
+      </label>
       <ProjectTaskCheckbox
         title="Merge on approve"
         label="Merge a task's PR automatically once it's approved"

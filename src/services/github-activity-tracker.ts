@@ -2,49 +2,60 @@ type RepoState = "active" | "quiet" | "stalled";
 
 interface RepoActivity {
   state: RepoState;
-  lastWebhookAt: number;
-  lastActiveAt: number;
+  // null = no webhook since this process started.
+  lastWebhookAt: number | null;
+  lastActiveAt: number | null;
+  firstSeenAt: number;
+  hasOpenPrs: boolean;
 }
 
-// Tracks per-repo activity state for the adaptive poller. A repo is "active"
-// when it has open PRs or running CI; "quiet" when it doesn't; "stalled"
-// when no webhook has been received for >staleThresholdMs (safety-net
-// re-sync trigger).
+// Tracks per-repo activity for the adaptive poller, which asks it how long to
+// wait before refreshing each repo. A repo is "active" while it has open PRs or
+// saw activity within activeTimeoutMs, "quiet" otherwise, and "stalled" when it
+// is active but no webhook has arrived for staleThresholdMs. Silence alone never
+// makes a quiet repo faster. Repo keys are case-insensitive, as on GitHub.
 export class ActivityTracker {
   private repos = new Map<string, RepoActivity>();
   private activeIntervalMs: number;
   private quietIntervalMs: number;
+  private quietWebhookIntervalMs: number;
   private readonly activeTimeoutMs: number;
   private staleThresholdMs: number;
-  // Repos whose cached PR status a webhook has made out of date, and the
-  // poller's hook to pull its next poll forward (see markDirty).
+  // Repos whose cached PR status a webhook (or Mullion's own write) has made
+  // out of date, and the poller's hook to refresh them soon (see markDirty).
   private dirty = new Set<string>();
-  private pullForward: (() => void) | null = null;
+  private pullForward: ((repoKey: string) => void) | null = null;
+  private retuned: (() => void) | null = null;
 
   constructor(
     opts: {
       activeIntervalMs?: number;
       quietIntervalMs?: number;
+      quietWebhookIntervalMs?: number;
       activeTimeoutMs?: number;
       staleThresholdMs?: number;
     } = {},
   ) {
     this.activeIntervalMs = opts.activeIntervalMs ?? 15_000;
     this.quietIntervalMs = opts.quietIntervalMs ?? 60_000;
+    this.quietWebhookIntervalMs = opts.quietWebhookIntervalMs ?? 300_000;
     this.activeTimeoutMs = opts.activeTimeoutMs ?? 120_000;
     this.staleThresholdMs = opts.staleThresholdMs ?? 300_000;
   }
 
-  // Live retune from Settings → Integrations. Takes effect from the next
-  // poll the poller schedules; the one already scheduled keeps its delay.
+  // Live retune from Settings → Integrations; the poller re-times what it has
+  // already scheduled (onRetune).
   setIntervals(opts: {
     activeIntervalMs: number;
     quietIntervalMs: number;
+    quietWebhookIntervalMs?: number;
     staleThresholdMs: number;
   }): void {
     this.activeIntervalMs = opts.activeIntervalMs;
     this.quietIntervalMs = opts.quietIntervalMs;
+    this.quietWebhookIntervalMs = opts.quietWebhookIntervalMs ?? this.quietWebhookIntervalMs;
     this.staleThresholdMs = opts.staleThresholdMs;
+    this.retuned?.();
   }
 
   get quietInterval(): number {
@@ -52,49 +63,79 @@ export class ActivityTracker {
   }
 
   getIntervalFor(repoKey: string): number {
-    const activity = this.repos.get(repoKey);
+    const activity = this.repos.get(repoKey.toLowerCase());
     if (!activity) return this.quietIntervalMs;
 
     const now = Date.now();
+    const active =
+      activity.hasOpenPrs ||
+      (activity.lastActiveAt !== null && now - activity.lastActiveAt <= this.activeTimeoutMs);
 
-    // Stalled: no webhook too long, go aggressive.
-    if (now - activity.lastWebhookAt > this.staleThresholdMs) {
-      activity.state = "stalled";
-      return Math.floor(this.activeIntervalMs * 2); // 30s with default 15s active
-    }
-
-    // Quiet for too long → go slow.
-    if (activity.state !== "active" || now - activity.lastActiveAt > this.activeTimeoutMs) {
+    if (!active) {
       activity.state = "quiet";
-      return this.quietIntervalMs;
+      return activity.lastWebhookAt === null ? this.quietIntervalMs : this.quietWebhookIntervalMs;
     }
-
+    if (now - (activity.lastWebhookAt ?? activity.firstSeenAt) > this.staleThresholdMs) {
+      activity.state = "stalled";
+      return this.activeIntervalMs * 2;
+    }
+    activity.state = "active";
     return this.activeIntervalMs;
   }
 
-  recordWebhook(repoKey: string): void {
-    const now = Date.now();
-    const existing = this.repos.get(repoKey);
-    this.repos.set(repoKey, {
-      state: existing?.state === "stalled" ? "active" : (existing?.state ?? "active"),
-      lastWebhookAt: now,
-      lastActiveAt: now,
-    });
+  private entry(repoKey: string): RepoActivity {
+    const key = repoKey.toLowerCase();
+    let activity = this.repos.get(key);
+    if (!activity) {
+      activity = {
+        state: "quiet",
+        lastWebhookAt: null,
+        lastActiveAt: null,
+        firstSeenAt: Date.now(),
+        hasOpenPrs: false,
+      };
+      this.repos.set(key, activity);
+    }
+    return activity;
   }
 
-  /** The poller registers how to bring its next poll forward. */
-  onPullForward(fn: (() => void) | null): void {
+  recordWebhook(repoKey: string): void {
+    const activity = this.entry(repoKey);
+    activity.lastWebhookAt = Date.now();
+    activity.lastActiveAt = activity.lastWebhookAt;
+    this.getIntervalFor(repoKey);
+  }
+
+  recordPollResult(repoKey: string, hasOpenPrs: boolean): void {
+    const activity = this.entry(repoKey);
+    activity.hasOpenPrs = hasOpenPrs;
+    if (hasOpenPrs) activity.lastActiveAt = Date.now();
+    this.getIntervalFor(repoKey);
+  }
+
+  /** The poller registers how to bring one repo's refresh forward. */
+  onPullForward(fn: ((repoKey: string) => void) | null): void {
     this.pullForward = fn;
   }
 
+  /** The poller registers how to re-time its schedule after a settings change. */
+  onRetune(fn: (() => void) | null): void {
+    this.retuned = fn;
+  }
+
   /**
-   * A webhook says this repo's PR/CI state changed: remember it and ask the
-   * poller to refresh soon. The cache is NOT cleared — readers keep serving
-   * the last answer (stale) until the pulled-forward poll replaces it.
+   * This repo's PR/CI state changed: remember it and ask the poller to refresh
+   * it soon. The cache is NOT cleared — readers keep serving the last answer
+   * (stale) until that refresh replaces it.
    */
   markDirty(repoKey: string): void {
-    this.dirty.add(repoKey);
-    this.pullForward?.();
+    const key = repoKey.toLowerCase();
+    this.dirty.add(key);
+    this.pullForward?.(key);
+  }
+
+  isDirty(repoKey: string): boolean {
+    return this.dirty.has(repoKey.toLowerCase());
   }
 
   hasDirty(): boolean {
@@ -102,39 +143,17 @@ export class ActivityTracker {
   }
 
   /**
-   * A poll cycle is starting and will refresh every repo it can resolve:
-   * whatever dirtied them is covered. A key it can't resolve (an orphaned
-   * hook, an offline host) is dropped too, so it can't hold the poller at the
-   * pulled-forward cadence forever. A webhook landing mid-cycle re-dirties.
+   * A refresh of this repo is starting (or nothing can refresh it). A webhook
+   * landing mid-refresh re-dirties it. No argument clears everything.
    */
-  clearDirty(): void {
-    this.dirty.clear();
-  }
-
-  recordPollResult(repoKey: string, hasActivity: boolean): void {
-    const now = Date.now();
-    const existing = this.repos.get(repoKey);
-
-    if (hasActivity) {
-      this.repos.set(repoKey, {
-        state: "active",
-        lastWebhookAt: existing?.lastWebhookAt ?? now,
-        lastActiveAt: now,
-      });
-    } else if (!existing) {
-      this.repos.set(repoKey, {
-        state: "quiet",
-        lastWebhookAt: now,
-        lastActiveAt: now,
-      });
-    } else {
-      // keep last known active time (unchanged)
-    }
+  clearDirty(repoKey?: string): void {
+    if (repoKey === undefined) this.dirty.clear();
+    else this.dirty.delete(repoKey.toLowerCase());
   }
 
   /** Test-only introspection. */
   getStateForTests(repoKey: string): RepoState | undefined {
-    return this.repos.get(repoKey)?.state;
+    return this.repos.get(repoKey.toLowerCase())?.state;
   }
 
   clearForTests(): void {

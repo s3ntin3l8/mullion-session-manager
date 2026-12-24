@@ -38,7 +38,7 @@ setChildNotifierTimingForTests({
   reconcileMs: 50,
   gatePollMs: 50,
 });
-const { sessions, sessionMessages } = await import("../../src/db/schema.js");
+const { sessions, sessionMessages, settings } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { messageState } = await import("../../src/plugins/control-socket-support.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
@@ -56,6 +56,9 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     enableControlSocketAuthEnv();
   });
   afterEach(async () => {
+    // Every test's app shares the file's one database, so a settings PATCH (the
+    // child cap, notifyParentOnChildFinish) would otherwise reach the next test.
+    app?.db.delete(settings).run();
     if (app) await app.close();
     app = null;
     ptyMock.spawnedPtys.length = 0;
@@ -235,15 +238,24 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       expect(listed?.sessionStatus).toBe("rate_limited");
     });
 
-    it("keeps the label and reset when a gate outranks the error status", async () => {
-      const f = await family();
-      f.busy();
-      const child = await f.spawnChild();
-      child.session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "ok?" });
-      failTurn(child, "You've hit your limit. Resets in 1h");
-      const errorWake = () => f.queued().find((m) => m.text.includes("API error"));
-      await waitUntil(() => errorWake() !== undefined, DEBOUNCED_WAIT_MS);
-      expect(errorWake()!.text).toMatch(/API error \(rate_limit\), resets \d\d:\d\d UTC/);
+    it.each([
+      ["2026-12-24T12:00:00Z", "13:00"],
+      // A reset on the next UTC day is rendered with its date.
+      ["2026-12-24T23:30:00Z", "2026-12-25 00:30"],
+    ])("keeps the label and reset when a gate outranks the error status at %s", async (now, at) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(now) });
+      try {
+        const f = await family();
+        f.busy();
+        const child = await f.spawnChild();
+        child.session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt: "ok?" });
+        failTurn(child, "You've hit your limit. Resets in 1h");
+        const errorWake = () => f.queued().find((m) => m.text.includes("API error"));
+        await waitUntil(() => errorWake() !== undefined, DEBOUNCED_WAIT_MS);
+        expect(errorWake()!.text).toContain(`API error (rate_limit), resets ${at} UTC`);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("wakes again for a second failure right after a wait returned the first", async () => {

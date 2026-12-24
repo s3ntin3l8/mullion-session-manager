@@ -8,7 +8,7 @@ import { TaskActions } from "./TaskActions.js";
 import { TaskRowActions } from "./github/TaskRowActions.js";
 import { useDashboardStore } from "./store/index.js";
 import { ApiError, api, DEFAULT_SETTINGS } from "./api/index.js";
-import { makeTask } from "./test/fixtures.js";
+import { makeProject, makeTask } from "./test/fixtures.js";
 
 const NOTE = "Auto-claim can queue this again. Move it to Backlog to keep it out.";
 const queued = makeTask({ id: 1, status: "claimed" });
@@ -51,13 +51,15 @@ describe("store.unclaimTask", () => {
   const pushToast = vi.fn(() => 1);
 
   it.each([
-    ["auto-claim is on", true, false, true],
-    ["auto-claim is paused", true, true, false],
-    ["Task Master is off", false, false, false],
-  ])("notes that the task can be queued again only when %s", async (_c, enabled, paused, said) => {
+    ["auto-claim is on", true, false, null, true],
+    ["auto-claim is paused", true, true, null, false],
+    ["Task Master is off", false, false, null, false],
+    ["the project's auto-claim is off", true, false, false, false],
+  ])("toasts the re-queue note correctly when %s", async (_c, enabled, paused, own, said) => {
     vi.spyOn(api, "unclaimTask").mockResolvedValue(makeTask({ id: 1, status: "ready" }));
     useDashboardStore.setState({
       taskMasterEnabled: enabled,
+      projects: [{ ...makeProject(), id: makeTask().projectId, autoClaim: own }],
       settings: {
         ...DEFAULT_SETTINGS,
         taskMaster: { ...DEFAULT_SETTINGS.taskMaster, autoClaimPaused: paused },

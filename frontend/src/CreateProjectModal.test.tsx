@@ -243,8 +243,8 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
 // field's own pre-fill/edit/clear behavior predates this and isn't
 // re-tested here.
 // Issue #1951 follow-up — the per-host paths (`hostCwds`): where this
-// project's checkout lives on the OTHER hosts. A host with no path is never a
-// placement candidate, so this is what makes "spawn a child on the Mac" work.
+// project's checkout lives on the OTHER hosts. An empty path does not keep a
+// Git project off a host (it is cloned on first use).
 describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
   const hosts = [
     makeHost({ id: "local", name: "Local", isLocal: true }),
@@ -271,6 +271,22 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     );
     return onCreate;
   }
+
+  it("says what an empty path means for a host", () => {
+    renderEdit();
+
+    expect(screen.getByRole("group", { name: "Paths on other hosts" })).toHaveTextContent(
+      "Absolute path of this project's checkout on each host. If a path is empty, Mullion clones " +
+        "a Git project there the first time it is needed, when the host has projects roots. " +
+        "A project that is not a Git repository only runs on hosts with a path. Continuing a " +
+        "session on another host (Continue in…) needs a path there already. To keep a project off " +
+        "a host, use Placement flags.",
+    );
+    expect(screen.getByRole("textbox", { name: "Path on macbook" })).toHaveAttribute(
+      "placeholder",
+      "no path set",
+    );
+  });
 
   // Issue #2090 — "Detected: <path> · Use" for a host the project has no path
   // on yet, and the "auto-detected" badge for a path Mullion filled in itself.
@@ -1135,5 +1151,76 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
       placement: "pinned",
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+});
+
+describe("CreateProjectModal — auto-claim and task limit (#4215)", () => {
+  function renderEdit(over: Partial<React.ComponentProps<typeof CreateProjectModal>> = {}) {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    render(
+      <CreateProjectModal
+        mode="edit"
+        initialName="mullion"
+        initialPath="/home/x/mullion"
+        projectId={1}
+        onClose={vi.fn()}
+        onCreate={onCreate}
+        {...over}
+      />,
+    );
+    return onCreate;
+  }
+  const autoClaim = () =>
+    screen.getByRole("checkbox", { name: "Start this project's ready tasks automatically" });
+  const limit = () => screen.getByRole("textbox", { name: "Max tasks at once" });
+  const save = () => screen.getByRole("button", { name: /save/i });
+
+  it("shows the defaults and sends neither field when they are unchanged", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit();
+    expect(autoClaim()).toBeChecked();
+    expect(limit()).toHaveValue("");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].autoClaim).toBeUndefined();
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBeUndefined();
+  });
+
+  it("sends a changed switch and limit", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit();
+    await user.click(autoClaim());
+    await user.type(limit(), "3");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0]).toMatchObject({ autoClaim: false, maxConcurrentTasks: 3 });
+  });
+
+  it("sends an unreadable limit as 0 for the server to refuse, not as no limit", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({ initialMaxConcurrentTasks: 2 });
+    await user.clear(limit());
+    await user.type(limit(), "1e");
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBe(0);
+  });
+
+  it("clears a stored limit with an empty field", async () => {
+    const user = userEvent.setup();
+    const onCreate = renderEdit({ initialAutoClaim: false, initialMaxConcurrentTasks: 2 });
+    expect(autoClaim()).not.toBeChecked();
+    await user.clear(limit());
+
+    await user.click(save());
+
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    expect(onCreate.mock.calls[0][0].maxConcurrentTasks).toBeNull();
   });
 });

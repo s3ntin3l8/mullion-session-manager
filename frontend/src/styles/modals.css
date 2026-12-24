@@ -840,6 +840,19 @@
   border: 1px solid var(--border-soft);
   border-radius: 10px;
 }
+.settings-list-row:has(> .settings-list-row-footer:not(:empty)) {
+  flex-wrap: wrap;
+}
+.settings-list-row-footer {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 14px;
+}
+.settings-list-row-footer:empty {
+  display: none;
+}
 .settings-list-row.unavailable {
   opacity: 0.55;
 }
@@ -2361,4 +2374,52 @@ summary.space-row {
     width: 36px;
     height: 36px;
   }
+}
+
+/* #4218 — the claim dialog's list of prerequisites. */
+.claim-prereq-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.claim-prereq-row + .claim-prereq-row {
+  border-top: 1px solid var(--border);
+}
+
+.claim-prereq-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.claim-prereq-pick input,
+.claim-prereq-nobox {
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+}
+
+.claim-prereq-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.claim-prereq-title {
+  overflow-wrap: anywhere;
+}
+
+.claim-prereq-meta {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.claim-prereq-error {
+  color: var(--r);
 }

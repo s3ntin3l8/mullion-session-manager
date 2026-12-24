@@ -10,6 +10,8 @@
 // from here for their function signatures; api/index.ts re-exports every
 // name below unchanged so no call site anywhere in the frontend needs to
 // change its import.
+import type { TaskWaitKind } from "../../../src/shared/types.js";
+export type { TaskPrerequisite, TaskPrerequisiteList } from "../../../src/shared/types.js";
 import type {
   GitHubCiStatus,
   SessionStatus,
@@ -64,6 +66,7 @@ import type {
   IssueComment,
   GitHubAppStatus,
   AppSettings,
+  TaskWorkerSlot,
 } from "../../../src/shared/types.js";
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
@@ -127,6 +130,8 @@ export interface SystemStats {
     severity?: ResourceSeverity;
     error?: string;
   }>;
+  /** Absent from a backend that predates it, which reads as reachable. */
+  github?: { unreachableSince: number | null };
 }
 
 export interface SpaceReportStatus {
@@ -257,6 +262,10 @@ export interface Project {
   // "use the install-wide taskMaster.maxAutoReturnRounds" (default 10); 0
   // means unlimited. Mirrors projects.maxAutoReturnRounds.
   maxAutoReturnRounds: number | null;
+  // Issue #4215 — null means auto-claim on.
+  autoClaim: boolean | null;
+  // Issue #4215 — the project's task limit; null means none.
+  maxConcurrentTasks: number | null;
   // #761 — off by default: the PR title is the raw task title. On, the
   // worker is asked to write a Conventional Commits title alongside its
   // usual completion signal. Mirrors projects.conventionalCommitTitles.
@@ -1428,6 +1437,7 @@ export interface ServerInfo {
   runtimeEnv: {
     githubPollActiveSeconds: number;
     githubPollQuietSeconds: number;
+    githubPollQuietWebhookSeconds: number;
     githubPollStaleThresholdSeconds: number;
     hostHeartbeatSeconds: number;
     browserFramerate: number;
@@ -1484,7 +1494,7 @@ export interface ClearDoneResult {
 // Mirrors src/routes/tasks.ts's TASK_ROW_COLUMNS (GET /api/tasks and GET
 // /api/tasks/:id) 1:1 — issue #214/#219, extended through Phase 6 (#233,
 // #215, #217, #220, #283).
-export interface Task {
+export interface Task extends TaskWorkerSlot {
   id: number;
   projectId: number;
   projectName: string;
@@ -1771,6 +1781,9 @@ export interface Task {
   // currently-open blockers (empty for "clear", irrelevant for
   // "unresolved" — the UI shows "checking…" instead of the list then).
   dependencyCount: number | null;
+  // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
+  // null when it is not waiting. Optional: an older backend does not send it.
+  waitKind?: TaskWaitKind | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,

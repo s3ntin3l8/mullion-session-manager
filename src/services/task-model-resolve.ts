@@ -9,6 +9,7 @@ import {
   validateOpenCodeModel,
 } from "./hook-adapters/shared.js";
 import { stripFencedCode } from "./issue-body-directives.js";
+import type { RoundModelReason } from "../shared/round-models.js";
 
 export type OpenCodeModelRole = "implementer" | "reviewer";
 
@@ -79,13 +80,19 @@ function parseSmallModelDirective(body: string | null): string | null {
  *   2. Issue-body directive — `Model:` for implementers, `Reviewer-Model:`
  *      for reviewers (falls back to `Model:` when no role-specific directive
  *      is present)
- *   3. Install-wide default — `settings.opencode.implementerModel` or
+ *   3. `roundModel` — this round's `taskMaster.roundModels` entry, if any
+ *   4. Install-wide default — `settings.opencode.implementerModel` or
  *      `settings.opencode.reviewerModel` depending on role
- *   4. `null` — no override; let opencode pick via its own priority chain
+ *   5. `null` — no override; let opencode pick via its own priority chain
  */
 export function resolveOpenCodeModel(
   app: FastifyInstance,
-  opts: { taskModel?: string | null; issueBody: string | null; role?: OpenCodeModelRole },
+  opts: {
+    taskModel?: string | null;
+    issueBody: string | null;
+    role?: OpenCodeModelRole;
+    roundModel?: string | null;
+  },
 ): string | null {
   const role = opts.role ?? "implementer";
 
@@ -107,6 +114,14 @@ export function resolveOpenCodeModel(
     app.log.warn(
       { model: fromIssue },
       "[task-model-resolve] issue body's Model: line is malformed (expected provider/model), falling through",
+    );
+  }
+
+  if (opts.roundModel) {
+    if (validateModel(opts.roundModel)) return opts.roundModel;
+    app.log.warn(
+      { model: opts.roundModel },
+      "[task-model-resolve] taskMaster.roundModels entry is malformed (expected provider/model), falling through",
     );
   }
 
@@ -178,7 +193,8 @@ const SETTINGS_KEY = {
 /**
  * Resolve the `--model` value for a Claude Code, Codex, or agy session. Same
  * precedence chain as resolveOpenCodeModel: task DB row > issue-body
- * directive (`Model:`; reviewers try `Reviewer-Model:` first) > install-wide
+ * directive (`Model:`; reviewers try `Reviewer-Model:` first) > the round's
+ * `taskMaster.roundModels` entry (`roundModel`) > install-wide
  * default (`settings.<cli>.defaultModel`; reviewers try `reviewerModel`
  * first) > `null` (no flag; the CLI picks). An invalid value at any tier is
  * logged and falls through rather than reaching the command line.
@@ -186,7 +202,12 @@ const SETTINGS_KEY = {
 export function resolveCliModel(
   app: FastifyInstance,
   agent: CliModelAgent,
-  opts: { taskModel?: string | null; issueBody: string | null; role?: OpenCodeModelRole },
+  opts: {
+    taskModel?: string | null;
+    issueBody: string | null;
+    role?: OpenCodeModelRole;
+    roundModel?: string | null;
+  },
 ): string | null {
   const reviewer = opts.role === "reviewer";
   const stored = getStoredSettings(app.db)[SETTINGS_KEY[agent]];
@@ -198,6 +219,7 @@ export function resolveCliModel(
     ]);
   }
   candidates.push(["issue body's Model: line", parseModelDirective(opts.issueBody)]);
+  candidates.push(["taskMaster.roundModels entry", opts.roundModel]);
   if (reviewer) candidates.push(["install-wide reviewer model", stored.reviewerModel]);
   candidates.push(["install-wide default model", stored.defaultModel]);
   for (const [source, value] of candidates) {
@@ -299,28 +321,56 @@ export function explicitModelError(
 }
 
 /**
+ * Why a worker is being spawned for a follow-up round: an auto-return reason,
+ * or "rebase" for the auto-rebase worker. Absent for a claim, a human Retry
+ * or a Reject.
+ */
+export type WorkerRoundReason = RoundModelReason | "review";
+
+/** The configured `taskMaster.roundModels` entry for this round and command. */
+export function resolveRoundModel(
+  app: FastifyInstance,
+  command: string,
+  reason: WorkerRoundReason | null | undefined,
+): string | null {
+  if (!reason || reason === "review") return null;
+  const cli = commandModelCli(command);
+  const agent = commandIsOpencode(command) ? "opencode" : cli === "claude-code" ? "claude" : cli;
+  if (agent === null) return null;
+  return getStoredSettings(app.db).taskMaster.roundModels[reason]?.[agent] ?? null;
+}
+
+/**
  * The `model` / `smallModel` a Task Master worker spawn must carry, resolved
  * the way the claim and retry spawns resolve them: task row > issue body >
- * install-wide default. `createSessionRecord` does NOT apply the settings
- * default itself (only `POST /api/sessions` does), so every worker spawn site
- * has to pass these or the CLI silently falls back to its own default — agy
- * picked "Gemini 4 Argon" for a task configured for hydrogen once a review
+ * the round's `roundModels` entry (`reason`; model only) > install-wide
+ * default. `createSessionRecord` does NOT apply the settings default itself
+ * (only `POST /api/sessions` does), so every worker spawn site has to pass
+ * these or the CLI silently falls back to its own default — agy picked
+ * "Gemini 4 Argon" for a task configured for hydrogen once a review
  * round re-seeded the worker (the re-seed and rebase spawns passed no model).
  */
 export function resolveWorkerSpawnModels(
   app: FastifyInstance,
   command: string,
   task: Pick<typeof tasks.$inferSelect, "modelOverride" | "smallModelOverride" | "body">,
+  reason?: WorkerRoundReason | null,
 ): { model: string | undefined; smallModel: string | undefined } {
   const cli = commandModelCli(command);
+  const roundModel = resolveRoundModel(app, command, reason);
   const model = commandIsOpencode(command)
     ? resolveOpenCodeModel(app, {
         taskModel: task.modelOverride ?? null,
         issueBody: task.body,
         role: "implementer",
+        roundModel,
       })
     : cli !== null
-      ? resolveCliModel(app, cli, { taskModel: task.modelOverride, issueBody: task.body })
+      ? resolveCliModel(app, cli, {
+          taskModel: task.modelOverride,
+          issueBody: task.body,
+          roundModel,
+        })
       : null;
   const smallModel = commandIsOpencode(command)
     ? resolveOpenCodeSmallModel(app, {

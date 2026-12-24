@@ -26,6 +26,8 @@ import {
   listProjectSessions,
   deleteProjectRows,
 } from "../services/host-registry.js";
+import { isBackgroundPercent } from "../shared/background-pool.js";
+import { syncBackgroundPool } from "../services/background-pool.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { resolveBackend } from "../services/session-backend.js";
 import { listActiveTasksOnHost } from "../services/session-live-info.js";
@@ -66,6 +68,9 @@ interface UpdateHostBody {
   role?: HostEditableRole;
   // Issue #4016 — cap on Task Master workers on this host; null = no limit.
   maxConcurrentTasks?: number | null;
+  // Issue #4205 — the host's background share, 10-100; null = the default.
+  backgroundCpuPercent?: number | null;
+  backgroundMemoryPercent?: number | null;
 }
 
 // Issue #3619 — the answer to a PATCH whose only field is the removed address.
@@ -76,7 +81,8 @@ export const HOST_ADDRESS_REMOVED =
 // The answer to a PATCH left with nothing to set: an unknown field (a typo for
 // `drained`, say) is stripped by the schema before the handler sees it.
 export const HOST_NOTHING_TO_UPDATE =
-  "nothing to update: send name, drained, role or maxConcurrentTasks";
+  "nothing to update: send name, drained, role, maxConcurrentTasks, " +
+  "backgroundCpuPercent or backgroundMemoryPercent";
 
 // Issue #3617 — the answer to a PATCH that still sends a per-host token.
 export const PER_HOST_TOKEN_REMOVED =
@@ -107,6 +113,9 @@ const updateHostSchema = {
       // for "no limit". Declared untyped on purpose: Fastify's ajv coerces
       // typed scalars ("2" -> 2, true -> 1), so the handler checks the raw value.
       maxConcurrentTasks: {},
+      // Issue #4205 — untyped for the same reason.
+      backgroundCpuPercent: {},
+      backgroundMemoryPercent: {},
     },
   },
 };
@@ -317,6 +326,13 @@ export async function hostsRoute(app: FastifyInstance) {
       ) {
         return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
       }
+      const shareKeys = ["backgroundCpuPercent", "backgroundMemoryPercent"] as const;
+      for (const key of shareKeys) {
+        const percent: unknown = request.body[key];
+        if (percent !== undefined && percent !== null && !isBackgroundPercent(percent)) {
+          return reply.badRequest(`${key} must be a whole number from 10 to 100, or null`);
+        }
+      }
       // Issue #3619 — drop the removed address; with nothing left to set the
       // update would otherwise fail inside drizzle (`No values to set`, a 500).
       // Name the address only when the body really carried one.
@@ -335,13 +351,16 @@ export async function hostsRoute(app: FastifyInstance) {
       // renaming the primary is exactly the edit this host refuses.
       if (id === LOCAL_HOST_ID) {
         const keys = Object.keys(body);
-        // Issue #4016 — the primary can also be capped like any other host.
-        if (keys.some((key) => key !== "drained" && key !== "maxConcurrentTasks")) {
+        // Issue #4016 / #4205 — the primary has the same limits as any host.
+        const editable = new Set<string>(["drained", "maxConcurrentTasks", ...shareKeys]);
+        if (keys.some((key) => !editable.has(key))) {
           return reply.badRequest("the local host cannot be edited");
         }
       }
       const updated = updateHost(app, id, body);
       if (!updated) return reply.notFound();
+      // Issue #4205 — not awaited: a slow or offline host must not hold up the save.
+      if (shareKeys.some((key) => body[key] !== undefined)) void syncBackgroundPool(app, id);
       return updated;
     },
   );
@@ -359,6 +378,8 @@ export async function hostsRoute(app: FastifyInstance) {
     app.reconfigureRemoteEventSubscriptions({ forceReconnect: [id] });
     app.reconfigureSshAgentFanout();
     app.reconfigureControlRelayFanout();
+    // Issue #4205 — nothing is sent to a host before it is approved.
+    void syncBackgroundPool(app, id);
     return { ok: true };
   });
 

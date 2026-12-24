@@ -9,7 +9,7 @@ import {
   type QuarantinedTargetInfo,
 } from "./runway-quarantine.js";
 import { broadcastTaskEvent } from "./task-events.js";
-import { resolveOpenCodeModel } from "./task-model-resolve.js";
+import { resolveOpenCodeModel, resolveRoundModel } from "./task-model-resolve.js";
 
 // Issue #4020 — a quota hold's reason starts with the same "Waiting for "
 // prefix as blockedHold and workerSlotWaitDetail, so blockedHold must not
@@ -39,12 +39,18 @@ export function quotaHoldDetail(info: QuarantinedTargetInfo): string {
  * Shared by `enqueueTask` and dispatch (`dispatchClaimedTask` /
  * `dispatchQueuedRetry`) so claim and dispatch always evaluate identical
  * targets.
+ *
+ * A queued resume of a parked round is checked against that round's
+ * `roundModels` entry, the model it will spawn on. A re-placement that then
+ * drops a host-bound seed is only decided later, so it is gated as the round.
  */
 export function resolveQuarantinedTaskTarget(
   app: FastifyInstance,
   command: string,
-  task: { modelOverride?: string | null; body: string | null },
+  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
+    Partial<Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason">>,
 ): QuarantinedTargetInfo | null {
+  const roundReason = task.resumeSeedPrompt ? task.resumeRoundReason : null;
   return quarantinedTarget(
     app,
     claimTargets(
@@ -55,6 +61,7 @@ export function resolveQuarantinedTaskTarget(
             taskModel: task.modelOverride ?? null,
             issueBody: task.body,
             role: "implementer",
+            roundModel: resolveRoundModel(app, command, roundReason),
           })
         : null,
     ),

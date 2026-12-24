@@ -85,6 +85,27 @@ describe("matchesQuickView", () => {
 });
 
 describe("matchesText", () => {
+  const startable = makeTask({
+    title: "feat(tasks): filter the board by startable tasks",
+    issueNumber: 123,
+    prNumber: null,
+  });
+
+  it("requires every word, in any order, ignoring case and extra spaces", () => {
+    expect(matchesText(startable, "filter board")).toBe(true);
+    expect(matchesText(startable, "board filter")).toBe(true);
+    expect(matchesText(startable, "  BOARD    Filter  ")).toBe(true);
+    expect(matchesText(startable, "filter board sidebar")).toBe(false);
+  });
+
+  it("combines a title word with an issue number", () => {
+    expect(matchesText(startable, "#123")).toBe(true);
+    expect(matchesText(startable, "123")).toBe(true);
+    expect(matchesText(startable, "board #123")).toBe(true);
+    expect(matchesText(startable, "123 filter")).toBe(true);
+    expect(matchesText(startable, "board #124")).toBe(false);
+  });
+
   it("matches everything for an empty or blank query", () => {
     expect(matchesText(makeTask({}), "")).toBe(true);
     expect(matchesText(makeTask({}), "   ")).toBe(true);
@@ -288,6 +309,10 @@ describe("activeFilterCount", () => {
           epicKeys: ["a", "b"],
           agents: ["claude"],
           hosts: ["local"],
+          waitKinds: [],
+          types: [],
+          areas: [],
+          unblocking: false,
           text: " x ",
           showArchived: true,
         },

@@ -247,6 +247,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // (#2412).
     workflowConventionsAppliedText: "",
     maxChildSessionsPerParent: 5,
+    fanOutQuotaWarnPercent: 70,
     autoOpenChildPanels: false,
     autoResumeAfterRateLimit: false,
     notifyParentOnChildFinish: true,
@@ -257,6 +258,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   github: {
     pollActiveSeconds: -1,
     pollQuietSeconds: -1,
+    pollQuietWebhookSeconds: -1,
     pollStaleThresholdSeconds: -1,
   },
   hosts: {
@@ -337,6 +339,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxInReview: 0,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
+    roundModels: {},
   },
 };
 

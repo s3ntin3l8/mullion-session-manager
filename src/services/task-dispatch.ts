@@ -232,7 +232,8 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       // not this task's fault, and no room left either way.
       return;
     }
-    if (outcome.reason === "host-cap") {
+    if (outcome.reason === "host-cap" || outcome.reason === "project-cap") {
+      // Issue #4215 — a full project is skipped the same way as a full host.
       // Issue #4016 — the task's host is at its per-host worker limit. Unlike
       // the global cap this does NOT end the sweep: `continue`, so one full
       // host never blocks a later task that fits another host. It is a
@@ -241,9 +242,9 @@ async function runOneSweep(app: FastifyInstance): Promise<void> {
       continue;
     }
     if (outcome.reason === "review-cap") {
-      // Issue #4239 — enough tasks are in review. `continue`, never `return`:
-      // a queued retry further down finishes existing work and must still
-      // start. A capacity wait: no backoff, no give-up clock.
+      // Issue #4239 — enough tasks are in review or in their first worker
+      // round. `continue`, never `return`: a queued retry further down
+      // finishes existing work and must still start. A capacity wait: no backoff, no give-up clock.
       continue;
     }
     if (outcome.reason === "codex-trust-held") {

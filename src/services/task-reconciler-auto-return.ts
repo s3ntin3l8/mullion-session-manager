@@ -252,6 +252,7 @@ export async function autoReturnTask(
       // (dispatchQueuedRetry) replays this round instead of a retry prompt.
       // Cleared when the round ends (handoffInProgressWorker).
       resumeSeedPrompt: opts.seedPrompt,
+      resumeRoundReason: opts.reason,
       // A suggestions round starts its rapid-exit ledger over, for every
       // caller that seeds one (nits and approved comment batches alike), and
       // keeps its prompt so a rapid exit can re-seed the same text. The
@@ -296,7 +297,11 @@ export async function autoReturnTask(
     project,
     opts.seedPrompt,
     `task auto-return (${opts.reason})`,
-    { force: true, endReviewSessionId: reviewInFlight ? current.reviewSessionId : null },
+    {
+      force: true,
+      endReviewSessionId: reviewInFlight ? current.reviewSessionId : null,
+      roundReason: opts.reason,
+    },
   );
   // An external run holds no worktree, so it is stopped only once the round
   // has really started: a rolled-back return keeps waiting on it.
@@ -333,6 +338,7 @@ export async function autoReturnTask(
         claimedAt: task.claimedAt,
         roundStartHeadSha: task.roundStartHeadSha,
         resumeSeedPrompt: task.resumeSeedPrompt,
+        resumeRoundReason: task.resumeRoundReason,
         // The suggestions rapid-exit ledger rolls back with the round: a
         // round that never started leaves no ledger behind.
         ...(opts.reason === "suggestions"

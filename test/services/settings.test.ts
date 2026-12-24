@@ -669,6 +669,21 @@ describe("DEFAULT_SETTINGS.sessions.maxChildSessionsPerParent", () => {
   });
 });
 
+// Issue #4202 — the spawn_child quota warning's threshold.
+describe("DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent", () => {
+  const merged = (value: number) =>
+    mergeSettings({ sessions: { fanOutQuotaWarnPercent: value } }).sessions.fanOutQuotaWarnPercent;
+
+  it("defaults to 70 and accepts 0 (off) through 100", () => {
+    expect(DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent).toBe(70);
+    expect([0, 55, 100].map(merged)).toEqual([0, 55, 100]);
+  });
+
+  it("falls back to the default outside 0-100", () => {
+    expect([-1, 101, Number.NaN].map(merged)).toEqual([70, 70, 70]);
+  });
+});
+
 // Phase 5 (Track B, issue #194 5.4) — gates ONLY whether a spawned child's
 // dockview panel auto-opens (App.tsx); the child itself always shows in the
 // sidebar regardless. Default false since this is the codebase's first
@@ -870,6 +885,7 @@ describe("sanitizeSettings: runtime env overrides", () => {
     expect(s.github).toEqual({
       pollActiveSeconds: -1,
       pollQuietSeconds: -1,
+      pollQuietWebhookSeconds: -1,
       pollStaleThresholdSeconds: -1,
     });
     expect(s.hosts.heartbeatSeconds).toBe(-1);
@@ -879,10 +895,16 @@ describe("sanitizeSettings: runtime env overrides", () => {
 
   it("clamps poll intervals into range and keeps the sentinel", () => {
     const s = mergeSettings({
-      github: { pollActiveSeconds: 1, pollQuietSeconds: 99999, pollStaleThresholdSeconds: -1 },
+      github: {
+        pollActiveSeconds: 1,
+        pollQuietSeconds: 99999,
+        pollQuietWebhookSeconds: 1,
+        pollStaleThresholdSeconds: -1,
+      },
     });
     expect(s.github.pollActiveSeconds).toBe(5);
     expect(s.github.pollQuietSeconds).toBe(3600);
+    expect(s.github.pollQuietWebhookSeconds).toBe(5);
     expect(s.github.pollStaleThresholdSeconds).toBe(-1);
   });
 
@@ -964,5 +986,26 @@ describe("sanitizeSettings runway.headroomPercent", () => {
     expect(withHeadroom(12.5)).toBe(12.5);
     expect(withHeadroom("10")).toBe(0);
     expect(withHeadroom(Number.NaN)).toBe(0);
+  });
+});
+
+describe("taskMaster.roundModels (#4165)", () => {
+  it("is empty by default", () => {
+    expect(mergeSettings({}).taskMaster.roundModels).toEqual({});
+  });
+
+  it("keeps a stored map and drops unknown reasons, agents and blank values", () => {
+    const loaded = mergeSettings({
+      taskMaster: {
+        roundModels: {
+          suggestions: { claude: " sonnet ", codex: "", other: "x" },
+          review: { claude: "opus" },
+          ci: { claude: 5 },
+          rebase: "nope",
+        },
+      },
+    });
+    expect(loaded.taskMaster.roundModels).toEqual({ suggestions: { claude: "sonnet" } });
+    expect(loaded.taskMaster.defaultAgent).toBe("claude");
   });
 });

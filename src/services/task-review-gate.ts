@@ -166,7 +166,7 @@ export async function resolveReviewCi(
   try {
     const current = await fetchCurrentCiStatus(app, task, project);
     if (!current) return undefined;
-    const { headSha, status, runs: runSummaries, runsAnswered } = current;
+    const { headSha, baseRef, status, runs: runSummaries, runsAnswered } = current;
 
     // A PR that conflicts with its base never gets a `pull_request` workflow
     // run, so there is no CI to wait for and a review of its stale head is
@@ -183,7 +183,7 @@ export async function resolveReviewCi(
     }
 
     if (status !== "in_progress" && status !== null) {
-      return { headSha, status, runs: runSummaries };
+      return { headSha, baseRef, status, runs: runSummaries };
     }
 
     if (reviewDuringCi) {
@@ -193,7 +193,7 @@ export async function resolveReviewCi(
           : runsAnswered
             ? "no CI checks had started when the review started"
             : "CI status could not be read (the Actions lookup failed)";
-      return { headSha, status, runs: runSummaries, note };
+      return { headSha, baseRef, status, runs: runSummaries, note };
     }
 
     // `waitMinutes === 0` disables waiting entirely — `now - reviewingAt`
@@ -207,6 +207,7 @@ export async function resolveReviewCi(
     if (!pastDeadline) return "wait";
     return {
       headSha,
+      baseRef,
       status,
       runs: runSummaries,
       // `status: null` is "no runs" only when GitHub actually answered; a failed
@@ -374,7 +375,7 @@ async function returnConflictingPrToWorker(
         ? taskCommitTitlePath(sessionsDir, task.id)
         : undefined,
       agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task),
+      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       baseRef,
       reason,

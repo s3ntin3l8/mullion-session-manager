@@ -140,6 +140,10 @@ export interface Host {
   role: HostRole;
   // Issue #4016 — cap on Task Master workers on this host; null/absent = no limit.
   maxConcurrentTasks?: number | null;
+  // Issue #4205 — share of the host's cores/memory for all background
+  // sessions; null/absent = the default.
+  backgroundCpuPercent?: number | null;
+  backgroundMemoryPercent?: number | null;
 }
 
 // Issue #1726 / roadmap 8.12 — the placement PREVIEW: "where would a new

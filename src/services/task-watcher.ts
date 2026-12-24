@@ -1,17 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import {
-  and,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  notInArray,
-  or,
-  sql,
-  like,
-} from "drizzle-orm";
+import { occupiesSlot, projectClaimBudgets } from "./task-project-slots.js";
+import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { resolveGitHubToken, resolveOwnBotLogin } from "./github-integration.js";
 import { pickRepoOwners, repoKey, resolveRepoKeys, type ResolvedRepo } from "./repo-key.js";
@@ -51,7 +40,6 @@ import {
 import { nextBoardOrder } from "./task-store.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
 import { reviewCapReached } from "./task-review-cap.js";
-import { REVIEW_CAP_WAIT_PREFIX } from "../shared/constants.js";
 
 // Read-back (6.4/#217) — how many previously-tracked-but-now-missing
 // issues get an individual GET check per project per sweep. Bounded so a
@@ -742,24 +730,7 @@ const STARTUP_STAGGER_MS = 2_000;
  * sleeping Mac would stall every unrelated ready task.
  */
 export function countOccupiedSlots(app: FastifyInstance): number {
-  return app.db
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(
-      or(
-        eq(tasks.status, "in_progress"),
-        and(
-          eq(tasks.status, "claimed"),
-          // #4239 — a review-limit hold is global, not one host being away, so
-          // it does use up the pacing budget.
-          or(
-            eq(tasks.dispatchHeld, false),
-            like(tasks.failureReason, `${REVIEW_CAP_WAIT_PREFIX}%`),
-          ),
-        ),
-      ),
-    )
-    .all().length;
+  return app.db.select({ id: tasks.id }).from(tasks).where(occupiesSlot()).all().length;
 }
 
 /**
@@ -1152,6 +1123,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     // #4239 — at the review limit nothing new is claimed; a park's resume
     // (`resumeQueued`) finishes existing work and still goes through.
     const reviewFull = reviewCapReached(app) !== null;
+    // #4215 — per-project auto-claim switch and task limit.
+    const budgets = projectClaimBudgets(app);
 
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
@@ -1167,6 +1140,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         row.failureReason === RATE_LIMIT_PARK_REASON && row.rateLimitUntil != null;
       if (paused && !resumesPark) continue;
       if (reviewFull && !row.resumeQueued) continue;
+      // #4215 — auto-claim off, or no free slot under the project's limit.
+      // Before the dependency gate (no GitHub call for a skipped task), and it
+      // uses up none of the sweep's global slots.
+      if (!budgets.hasRoom(row.projectId)) continue;
 
       let gateRow: DependencyGateRow = row;
       let gate = dependencyGate(gateRow);
@@ -1226,6 +1203,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         const outcome = await enqueueTask(app, row.id, { auto: true });
         if (outcome.ok) {
           remaining--;
+          budgets.take(row.projectId);
         } else {
           app.log.warn(
             { taskId: row.id, reason: outcome.reason },
@@ -1251,11 +1229,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // own comment for why) — resolves blockers for the sake of the board's
   // badge, independent of autoClaimReadyTasks' own claim-gate check. Any
   // status a task can sit in pre-`done`/`failed` is a candidate, not just
-  // `ready`: a manually-claimed task never goes through dependencyGate at
-  // all (claiming bypasses the gate — see docs/tasks-internals.md's
-  // "Dependency-aware claiming" section), so it can be
-  // sitting in `claimed`/`in_progress`/`reviewing` with a never-resolved
-  // dependency state and the board has no other path to ever check it.
+  // `ready`: a task sitting in `claimed`/`in_progress`/`reviewing` is past the
+  // claim-gate check above (see docs/tasks-internals.md's "Dependency-aware
+  // claiming" section), so it can have a never-resolved dependency state and
+  // the board has no other path to ever check it.
   async function resolveStaleTaskBlockers(
     githubContext: Map<number, { owner: string; repo: string; token: string }>,
     // Ids autoClaimReadyTasks already called refreshTaskBlockers on this

@@ -132,6 +132,35 @@ describe("demo fixture routes", () => {
     await app.close();
   });
 
+  it("insert an open blocker, so a demo card can show what it unblocks", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+    const blocker = { owner: "acme", repo: "orbit-api", number: 3, title: "x", htmlUrl: null };
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/tasks",
+      payload: {
+        projectId,
+        tasks: [
+          {
+            title: "Blocked",
+            status: "ready",
+            issueNumber: 8,
+            dependencyCount: 1,
+            blockedBy: JSON.stringify([blocker]),
+            blockedByCheckedAt: "2026-01-02T03:04:05.000Z",
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const list = await app.inject({ method: "GET", url: "/api/tasks" });
+    const row = (list.json() as Array<{ title: string }>).find((t) => t.title === "Blocked");
+    expect(row).toMatchObject({ blockedState: "blocked", blockers: [blocker] });
+    await app.close();
+  });
+
   it("is all or nothing: a duplicate issue number rolls the whole batch back", async () => {
     process.env.MULLION_DEMO = "true";
     const app = await buildApp();

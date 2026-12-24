@@ -81,13 +81,15 @@ export function isUnpushedHoldSyncError(error: string | null | undefined): boole
 }
 
 /** Hold dispatch while unpublished commits remain. Retry a fast-forward or
- * an exact tree match, leasing the latter against the PR head we compared. */
+ * an exact tree match, leasing the latter against the PR head we compared.
+ * `baseRef`, the PR's base branch, only shortens the divergence report. */
 export async function holdForUnpushedHead(
   app: FastifyInstance,
   task: TaskRow,
   prHeadSha: string,
   now: number,
   deps: UnpushedHoldDeps,
+  baseRef?: string,
 ): Promise<boolean> {
   let comparison = await worktreeAheadOfPr(app, task, prHeadSha);
   let fetchedBranchOk: boolean | null = null;
@@ -185,6 +187,7 @@ export async function holdForUnpushedHead(
         task.worktreePath,
         task.branchName,
         prHeadSha,
+        baseRef,
       );
       if (inspected.ok) {
         let info = inspected.value;
@@ -197,6 +200,7 @@ export async function holdForUnpushedHead(
             task.worktreePath,
             task.branchName,
             prHeadSha,
+            baseRef,
           );
           if (
             adopted.ok &&

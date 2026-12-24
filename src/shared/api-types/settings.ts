@@ -9,6 +9,7 @@
 
 import type { CacheDirId } from "./storage.js";
 import type { LogLevel, OptInId } from "../constants.js";
+import type { RoundModels } from "../round-models.js";
 
 // ---------------------------------------------------------------------------
 // settings.ts — AppSettings's leaf unions
@@ -63,7 +64,8 @@ export interface ResolvedTaskMasterConfig {
   reviewProviderAutoRetry: boolean;
   /** Install-wide round cap; 0 = unlimited. See settings.ts. */
   maxAutoReturnRounds: number;
-  // #4239 — fresh tasks wait while this many are in review. 0 = no limit.
+  // #4239 — fresh tasks wait while this many are in review or running their
+  // first worker round. 0 = no limit.
   maxInReview: number;
 }
 
@@ -85,7 +87,15 @@ export interface HeadDivergenceInfo {
   localTip: string;
   dirty: boolean;
   detachedOrBusy: boolean;
+  /** Without the ones counted in `baseCommits`. */
   localOnlyCommits: LocalOnlyCommit[];
+  /**
+   * Local commits with no patch-equivalent on the PR head that are already on
+   * the PR's base branch (#4261), typically after a rebase onto a newer base.
+   * They still block adoption. Absent when there are none, or when the base
+   * could not be resolved.
+   */
+  baseCommits?: { branch: string; count: number };
   matchedCount: number;
   unknown: boolean;
   canAdopt: boolean;
@@ -472,6 +482,10 @@ export interface AppSettings {
     // on how many sessions a compromised or looping agent's inherited
     // token could spawn. This is that backstop.
     maxChildSessionsPerParent: number;
+    // Issue #4202 — sessions.spawn_child adds a `quotaWarning` once the
+    // child's provider has used this share of a quota window (needs Runway).
+    // 0 turns it off.
+    fanOutQuotaWarnPercent: number;
     // Phase 5 (Track B, issue #194 5.4) — whether a spawned child session's
     // dockview panel opens automatically, positioned next to its parent's
     // (frontend/src/App.tsx, frontend/src/panelUtils.ts's
@@ -555,9 +569,11 @@ export interface AppSettings {
   // shape as taskMaster below: -1 / "inherit" means "use the env default"
   // (resolved in services/runtime-config.ts), anything else wins over it.
   github: {
-    // GITHUB_POLL_INTERVAL_ACTIVE / _QUIET / GITHUB_POLL_STALE_THRESHOLD.
+    // GITHUB_POLL_INTERVAL_ACTIVE / _QUIET / _QUIET_WEBHOOK /
+    // GITHUB_POLL_STALE_THRESHOLD.
     pollActiveSeconds: number;
     pollQuietSeconds: number;
+    pollQuietWebhookSeconds: number;
     pollStaleThresholdSeconds: number;
   };
   hosts: {
@@ -784,6 +800,9 @@ export interface AppSettings {
     // Launch a task session (worker or reviewer) with only Mullion's MCP
     // server and the extra servers configured here (Claude Code only).
     leanLaunch: boolean;
+    // Model per follow-up round and agent; empty = no override. The whole map
+    // is replaced by a PATCH that carries it.
+    roundModels: RoundModels;
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
     // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
     // not sentinel-overridden.
@@ -850,7 +869,8 @@ export interface AppSettings {
     // unset project inherits this. Plain number, no "inherit" sentinel and no
     // env counterpart, for the same reason as reviewCiWaitMinutes above.
     maxAutoReturnRounds: number;
-    // #4239 — fresh tasks wait while this many are in review. 0 = no limit.
+    // #4239 — fresh tasks wait while this many are in review or running their
+    // first worker round. 0 = no limit.
     maxInReview: number;
   };
 }

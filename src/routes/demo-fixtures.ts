@@ -35,6 +35,8 @@ const TIMESTAMP_COLUMNS = [
   "lastNudgedAt",
   // Set when the machine has stopped (needs-human banner and CI-hold card).
   "autoReturnCapAnnouncedAt",
+  // Fresh, so the watcher does not re-read a seeded `blockedBy` from the fake GitHub.
+  "blockedByCheckedAt",
 ] as const;
 
 const TEXT_COLUMNS = [
@@ -71,6 +73,8 @@ const TEXT_COLUMNS = [
   // read as awaiting approval (task-approval-state.ts) without a session.
   "reviewRunId",
   "reviewRunIngestedId",
+  // JSON array of open blockers, as task-dependencies.ts writes it.
+  "blockedBy",
 ] as const;
 
 const INTEGER_COLUMNS = [
@@ -81,6 +85,8 @@ const INTEGER_COLUMNS = [
   "autoReturnRounds",
   "boardOrder",
   "nudgeCount",
+  // Above zero for `blockedBy` to count (dependencyGate).
+  "dependencyCount",
 ] as const;
 
 const taskFixtureProps = {

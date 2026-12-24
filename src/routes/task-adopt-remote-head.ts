@@ -7,6 +7,18 @@ import { adoptHostRemoteHead, fetchHostBranch, resolveRepoRef } from "../service
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { clearUnpushedHoldState, isUnpushedHoldSyncError } from "../services/task-unpushed-hold.js";
 import { hasReviewHandle } from "../services/task-review-handle.js";
+import type { HeadDivergenceInfo } from "../shared/types.js";
+
+function localOnlyRefusal(info: HeadDivergenceInfo): string {
+  const listed = info.localOnlyCommits.length;
+  const base = info.baseCommits;
+  const fromBase = base ? `${base.count} commit(s) from ${base.branch}` : null;
+  const what =
+    listed === 0 && fromBase
+      ? fromBase
+      : `${listed} local commit(s)${fromBase ? ` and ${fromBase}` : ""}`;
+  return `Refused to adopt: ${what} have no patch-equivalent on the remote head`;
+}
 
 // "Adopt remote head": resets a diverged task worktree to the PR's current head
 // ONLY after re-verifying on the owning host that the worktree is clean, HEAD
@@ -48,10 +60,14 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
         return reply.badGateway("No GitHub access to read the pull request head");
       }
       let prHeadSha: string;
+      let baseRef: string;
       try {
-        prHeadSha = (
-          await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, existing.prNumber)
-        ).headSha;
+        ({ headSha: prHeadSha, baseRef } = await getPullRequestByNumber(
+          token,
+          repoRef.owner,
+          repoRef.repo,
+          existing.prNumber,
+        ));
       } catch (err) {
         app.log.warn(
           { err, taskId, prNumber: existing.prNumber },
@@ -93,6 +109,7 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
         existing.worktreePath,
         existing.branchName,
         prHeadSha,
+        baseRef,
       );
       if (!result.ok) {
         return reply.badGateway(
@@ -114,7 +131,7 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
             : reason === "detached-or-busy"
               ? "Worktree HEAD is detached, on another branch, or a git operation is in progress"
               : reason === "local-only-commits"
-                ? `Refused to adopt: ${info.localOnlyCommits.length} local commit(s) have no patch-equivalent on the remote head`
+                ? localOnlyRefusal(info)
                 : "Could not verify that every local commit is present on the remote head";
         return reply.code(409).send({
           statusCode: 409,

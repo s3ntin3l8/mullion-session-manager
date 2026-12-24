@@ -63,6 +63,44 @@ repo is live on the next run:
 
 ## `ci-cd.yml` structure
 
+### Which test suites a pull request runs
+
+The `changes` job runs `scripts/ci-changed-workspaces.mjs` over the files the
+pull request changed against its merge base (renames count at both ends). A
+path takes the first rule that matches:
+
+| Changed path                                                                 | Suites   |
+| ---------------------------------------------------------------------------- | -------- |
+| `.github/`, `.claude/`, `.agents/`                                           | both     |
+| `frontend/`                                                                  | frontend |
+| `src/shared/`, `src/services/hook-adapters/shared.ts`                        | both     |
+| `test/fixtures/loopback-hosts.json`                                          | both     |
+| `docs/agent-guide.md`                                                        | backend  |
+| other files under `src/`, `test/`, `drizzle/`, `deploy/`, `scripts/`         | backend  |
+| other files under `docs/`, other `*.md`                                      | neither  |
+| everything else (root config, lock files, `vitest.shared.ts`, unknown paths) | both     |
+
+A push to `main` runs both, and so does a pull request whose file list is empty
+or cannot be read. `test-node` and `test-frontend` always run: the result is
+passed as the shared workflow's `run-tests` input, which skips only the test and
+coverage jobs, so lint, typecheck and format still run and the required
+`test-merge` checks still report (as skipped). `test-e2e`, `test-windows` and
+`scaffold-bwrap-latest` run only when the backend does. `patch-coverage` runs
+when at least one suite ran and both calling jobs succeeded.
+
+`changes` is not a required check, so the other jobs run under `!cancelled()`
+and treat any output but `false` as true: if it fails, both suites run.
+
+**Tests that cross the boundary.** Some backend tests read files under
+`frontend/`. `npm run lint` runs them (`check:frontend-readers`), and lint is
+never skipped. Add a new backend test that reads the real `frontend/` tree to
+that list, unless a `check:*` lint script already covers the same assertion.
+When the frontend starts to import or read a new file outside `frontend/`, add
+it to the shared files in the script.
+`test/scripts/ci-changed-workspaces-boundary.test.ts`, itself in that list,
+fails when either is forgotten. It matches the path shapes the tree uses today,
+so a path assembled another way can still slip past it.
+
 `scaffold-bwrap-latest`, `test-e2e`, `test-windows` and `patch-coverage` are
 skipped on a release-please pull request (#4254): it changes only versions, the
 changelog and lockfiles, and the push to `main` already tested the code. The
@@ -439,6 +477,7 @@ it is:
 | Each test builds the same git repositories with a dozen git processes                                                                                    | Build a template in `beforeAll` and `fs.cpSync` it per test (see `git-fetch-orphans.test.ts`)                                            |
 | Each test needs a fresh database, and every app build runs all the migrations                                                                            | `seedMigratedDb(path)` from `test/helpers/migrated-db.ts` before the build                                                               |
 | Tests need an app but only a few database rows reset between them                                                                                        | Share one app per file (`suiteApp()` in `test/helpers/github-integration-suite.ts`); a test that depends on env at build builds its own  |
+| Each app compiles every route's validation schema again                                                                                                  | Nothing to do: the `test/helpers/shared-validators.ts` setup file shares the compiled validators between the apps of one file            |
 
 A production delay keeps its value: a test seam defaults to the same constant.
 Never assert an upper limit on real elapsed time.

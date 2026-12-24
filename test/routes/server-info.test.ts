@@ -55,6 +55,7 @@ describe("server-info route", () => {
       runtimeEnv: {
         githubPollActiveSeconds: expect.any(Number),
         githubPollQuietSeconds: expect.any(Number),
+        githubPollQuietWebhookSeconds: expect.any(Number),
         githubPollStaleThresholdSeconds: expect.any(Number),
         hostHeartbeatSeconds: expect.any(Number),
         browserFramerate: expect.any(Number),

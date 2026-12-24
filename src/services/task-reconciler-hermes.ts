@@ -238,14 +238,12 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
       try {
         const repoRef = await resolveRepoRef(app, project);
         if (!repoRef) throw new Error("the project's GitHub repository could not be resolved");
-        const headSha =
-          ci?.headSha ??
+        const { headSha, baseRef } =
+          ci ??
           (await (async () => {
             const token = await resolveGitHubToken(app, repoRef, "read");
             if (!token) throw new Error("no GitHub token to read the pull request head");
-            return (
-              await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber!)
-            ).headSha;
+            return await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber!);
           })());
         // The run reviews a clone of the PR's head, so a head the worktree
         // does not match (a failed push, a dirty tree, a tip that is not
@@ -253,10 +251,17 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         // reported as "no progress" (#3639). Hold, retrying the push when
         // the branch is ahead or its tree matches, until the two heads match.
         if (
-          await holdForUnpushedHead(app, task, headSha, now, {
-            backoff: draftPrRetryBackoff,
-            push: (compared) => maybeOpenDraftPR(app, task, project, compared),
-          })
+          await holdForUnpushedHead(
+            app,
+            task,
+            headSha,
+            now,
+            {
+              backoff: draftPrRetryBackoff,
+              push: (compared) => maybeOpenDraftPR(app, task, project, compared),
+            },
+            baseRef,
+          )
         ) {
           releaseClaim();
           return;

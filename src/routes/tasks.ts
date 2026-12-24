@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { registerTaskReviewRoutes } from "./tasks-review-routes.js";
+import { registerTaskPrerequisiteRoutes } from "./task-prerequisites-routes.js";
+import { queuePrerequisites } from "../services/task-prerequisites-queue.js";
 import {
   deleteTaskWhenStatus,
   getProjectById,
@@ -24,6 +26,7 @@ import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { withTaskDerived } from "../services/task-row-derive.js";
+import { withWaitKind } from "../services/task-wait-kind.js";
 import { recordTaskTransition, type TaskStatus } from "../services/task-state.js";
 import { isIssueStillTrackable } from "../services/task-github-sync.js";
 import { dependencyGate, parseBlockedBy } from "../services/task-dependencies.js";
@@ -103,6 +106,12 @@ interface UpdateTaskBody extends TaskModelPatchBody {
 interface ClaimTaskBody {
   agent?: string | null;
   reviewAgent?: string | null;
+}
+
+// #4218 — only the claim takes a queue position and prerequisites to queue first.
+interface ClaimAtBody extends ClaimTaskBody {
+  beforeTaskId?: number | null;
+  prerequisiteTaskIds?: number[];
 }
 
 interface RetryTaskBody {
@@ -194,6 +203,7 @@ const claimAtSchema = {
     properties: {
       ...claimTaskSchema.body.properties,
       beforeTaskId: { type: ["integer", "null"] },
+      prerequisiteTaskIds: { type: "array", maxItems: 50, items: { type: "integer" } },
     },
   },
 };
@@ -359,11 +369,13 @@ export async function tasksRoute(app: FastifyInstance) {
       const taskMaster = resolveTaskMasterConfig(app);
       const taskMasterEnabled = taskMaster.enabled;
       return rows.map((row) =>
-        withBlockedState(
-          withApprovalState(
-            app,
-            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-            taskMasterEnabled,
+        withWaitKind(
+          withBlockedState(
+            withApprovalState(
+              app,
+              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+              taskMasterEnabled,
+            ),
           ),
         ),
       );
@@ -379,11 +391,13 @@ export async function tasksRoute(app: FastifyInstance) {
     const row = getTaskRowById(app, taskId);
     const taskMaster = resolveTaskMasterConfig(app);
     return row
-      ? withBlockedState(
-          withApprovalState(
-            app,
-            withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-            taskMaster.enabled,
+      ? withWaitKind(
+          withBlockedState(
+            withApprovalState(
+              app,
+              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+              taskMaster.enabled,
+            ),
           ),
         )
       : null;
@@ -1238,7 +1252,7 @@ export async function tasksRoute(app: FastifyInstance) {
   // Before this check, a task created via the (deliberately un-gated) local
   // board with `status: "ready"` could reach claim with Task Master off —
   // the exact bypass the gate exists to prevent.
-  app.post<{ Params: { id: string }; Body: ClaimTaskBody & { beforeTaskId?: number | null } }>(
+  app.post<{ Params: { id: string }; Body: ClaimAtBody }>(
     "/api/tasks/:id/claim",
     { schema: claimAtSchema },
     async (request, reply) => {
@@ -1253,6 +1267,19 @@ export async function tasksRoute(app: FastifyInstance) {
       const body = request.body ?? {};
       const hermesRefusal = hermesReviewAgentRefusal(app, body.reviewAgent);
       if (hermesRefusal) return reply.badRequest(hermesRefusal);
+      // #4218 — the chosen prerequisites go into the queue first.
+      let queuedFirst = 0;
+      if (body.prerequisiteTaskIds?.length) {
+        const queued = await queuePrerequisites(app, taskId, body.prerequisiteTaskIds, {
+          beforeTaskId: body.beforeTaskId,
+        });
+        if (!queued.ok) {
+          if (queued.reason === "not-found") return reply.notFound();
+          if (queued.reason === "not-a-prerequisite") return reply.badRequest(queued.detail);
+          return reply.conflict(queued.detail);
+        }
+        queuedFirst = queued.queued;
+      }
       const outcome = await enqueueTask(app, taskId, {
         auto: false,
         agent: body.agent,
@@ -1260,6 +1287,11 @@ export async function tasksRoute(app: FastifyInstance) {
         beforeTaskId: body.beforeTaskId,
       });
       if (!outcome.ok) {
+        if (queuedFirst > 0) {
+          return reply.conflict(
+            `This task was not claimed: ${outcome.detail ?? outcome.reason} (${queuedFirst} prerequisite(s) were queued and stay queued)`,
+          );
+        }
         switch (outcome.reason) {
           case "not-found":
             return reply.notFound();
@@ -1348,4 +1380,5 @@ export async function tasksRoute(app: FastifyInstance) {
   });
 
   registerTaskReviewRoutes(app, { getProjectOr404, getLocalTaskOr404 });
+  registerTaskPrerequisiteRoutes(app);
 }
