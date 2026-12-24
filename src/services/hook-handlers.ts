@@ -945,6 +945,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         cwdMsg.transcriptPath !== ctx.agentTranscriptPath
       ) {
         ctx.agentTranscriptPath = cwdMsg.transcriptPath;
+        // #3946 — no event need follow, and a restart must still find it.
+        ctx.markStateDirty();
       }
       // Not an id that starts with `-`: it would reach a CLI's argv as an option.
       if (

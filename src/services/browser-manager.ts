@@ -23,6 +23,10 @@ import { createHash, randomBytes } from "node:crypto";
 // project cookie profile (`loadCookies`), which is project-scoped state and is
 // applied to EVERY target of the project.
 
+/** How long one Chromium launch may take: Playwright's default, passed to it so
+ * the primary's request limit (remote-host-browser.ts) is derived from it. */
+export const BROWSER_LAUNCH_TIMEOUT_MS = 180_000;
+
 /** Matches Playwright's own BrowserContext.addCookies() param shape exactly
  * (see src/services/browser-cookie-import.ts's ImportedCookie, which this
  * mirrors) — kept as a local structural type here so this file doesn't need
@@ -375,6 +379,7 @@ export class BrowserManager {
       this.processLaunch = chromium
         .launch({
           headless: true,
+          timeout: BROWSER_LAUNCH_TIMEOUT_MS,
           // Unprivileged LXC/container hosts commonly block the user namespaces
           // Chromium's sandbox needs — see deploy/README.md's Playwright
           // prerequisites. This process already runs behind Mullion's own auth

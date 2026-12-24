@@ -67,6 +67,9 @@ export type StoredStateFields = Pick<
   | "currentTodo"
   | "backgroundTasks"
 > & {
+  // The agent's terminal title, which titles an unnamed session. Restored for
+  // display only (see Session.lastTitleRestored). Optional: older files lack it.
+  lastTitle?: string | null;
   // Issue #3996 — the registry entries WITH their server-side transcript path
   // (`SessionInfo.subagents` carries only `hasTranscript`).
   subagents: TrackedSubagent[];
@@ -84,6 +87,10 @@ export type StoredStateFields = Pick<
   // this the rollout path — and with it the only visible rate-limit signal —
   // would be lost for the rest of that session's life.
   codexTranscriptPath?: string | null;
+  // Issue #3946 — Claude Code's transcript file (`transcript_path`), internal
+  // plumbing like the codex path above. Restored so a reattached session can
+  // read a turn end its restart dropped. Optional: older files lack it.
+  agentTranscriptPath?: string | null;
   // Issue #1734 — the codex home resolved ALONGSIDE that path. The path
   // alone is not enough: the session's own `CODEX_HOME` (which may differ
   // from the backend's) is not otherwise persisted, so a restored session
@@ -180,10 +187,14 @@ export interface StoredStateHost {
    * session's next `progress: done` is judged against the right source.
    */
   setTurnPromptSource?(source: string | null): void;
+  /** Issue #3946 — restore Claude Code's transcript path. */
+  setAgentTranscriptPath?(path: string): void;
   /** Restore the agent CLI's own conversation id (StoredStateFields.agentSessionId). */
   setAgentSessionId?(id: string): void;
   /** Issue #3985 — restore when the human last typed genuine input. */
   setLastGenuineUserInputAt?(at: number): void;
+  /** Restore the terminal title, for display only. */
+  setRestoredTitle?(title: string): void;
 }
 
 export interface ApplyStoredStateOptions {
@@ -289,6 +300,11 @@ export function applyStoredState(
   if (typeof s.codexTranscriptPath === "string" && s.codexTranscriptPath.length > 0) {
     host.setCodexTranscriptPath?.(s.codexTranscriptPath);
   }
+  // Issue #3946 — on both restore paths too; a spawn() that finds no live
+  // process clears it again.
+  if (typeof s.agentTranscriptPath === "string" && s.agentTranscriptPath.length > 0) {
+    host.setAgentTranscriptPath?.(s.agentTranscriptPath);
+  }
   // The home is restored AFTER the path, so the path setter — which
   // resolves a home of its own — does not overwrite the persisted one.
   if (typeof s.codexTranscriptHome === "string" && s.codexTranscriptHome.length > 0) {
@@ -306,6 +322,9 @@ export function applyStoredState(
   // typed without Enter before a restart still cancels a pending auto-resume.
   if (typeof s.lastGenuineUserInputAt === "number" && Number.isFinite(s.lastGenuineUserInputAt)) {
     host.setLastGenuineUserInputAt?.(s.lastGenuineUserInputAt);
+  }
+  if (typeof s.lastTitle === "string") {
+    host.setRestoredTitle?.(s.lastTitle);
   }
   // The agent's own conversation id, restored from the state file only (a fresh
   // Session object after a Mullion restart, reattaching to the SAME live

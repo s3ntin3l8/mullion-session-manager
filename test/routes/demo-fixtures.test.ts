@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { tasks } from "../../src/db/schema.js";
 
 // MULLION_DEMO registers the demo-only fixture routes; without it they must
 // not exist at all (src/routes/demo-fixtures.ts).
@@ -112,6 +113,36 @@ describe("demo fixture routes", () => {
     });
     expect(new Date(byTitle["CI timeout"].autoReturnCapAnnouncedAt).toISOString()).toBe(startedAt);
     expect(byTitle["CI timeout rerun requested"].ciRerun).toBe("requested");
+    await app.close();
+  });
+
+  it("stores a boolean column and the auto-approve hold reason", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/tasks",
+      payload: {
+        projectId,
+        tasks: [
+          {
+            title: "Unfinished review",
+            status: "reviewing",
+            lastReviewUnfinished: true,
+            autoApproveHold: "ci-missing",
+          },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const id = res.json().tasks[0].id;
+    const row = app.db
+      .select()
+      .from(tasks)
+      .all()
+      .find((t) => t.id === id);
+    expect(row).toMatchObject({ lastReviewUnfinished: true, autoApproveHold: "ci-missing" });
     await app.close();
   });
 

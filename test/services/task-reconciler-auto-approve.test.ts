@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import * as h from "../helpers/task-reconciler-harness.js";
+import { runTaskWork } from "../../src/services/task-slow-work.js";
 import {
   reconcilerMocks,
   setupReconcilerTestLifecycle,
@@ -38,7 +39,8 @@ const { eq } = await import("drizzle-orm");
 const reviewEnd = await import("../../src/services/task-review-end.js");
 const { resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
-const { GitHubApiError } = await import("../../src/services/github.js");
+const { GitHubApiError, setRepoPRsStatus, invalidatePRsCache } =
+  await import("../../src/services/github.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
   await import("../../src/services/github-fetch.js");
 
@@ -374,6 +376,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
           force: true,
           endReviewSessionId: reviewSessionId,
           roundReason: "ci",
+          onFailure: expect.any(Function),
         });
       },
     );
@@ -985,6 +988,137 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
       await reconcileTasks(app);
 
       expect(mockFetchRunsForHead).not.toHaveBeenCalled();
+    } finally {
+      resetGitHubRateLimitForTests();
+    }
+  });
+});
+
+describe("auto-approve hold reason on the task", () => {
+  /** What the board reads for the task. */
+  const apiTask = async (app: TestApp, taskId: number) =>
+    (await app.inject({ method: "GET", url: `/api/tasks/${taskId}` })).json();
+
+  it("reports unreadable check runs, and clears once the task leaves reviewing", async () => {
+    const { app, taskId } = await candidate();
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 403)"));
+
+    await expectHeld(app, taskId);
+    expect(await apiTask(app, taskId)).toMatchObject({
+      approvalState: "auto-pending",
+      autoApproveHold: "check-runs-unreadable",
+    });
+
+    await setTask(app, taskId, { status: "in_progress" });
+    expect((await getTask(app, taskId)).autoApproveHold).toBeNull();
+  });
+
+  it.each([
+    ["mergeability-pending", { mergeable: null }, ciRun("success")],
+    ["merge-conflict", { mergeable: false }, ciRun("success")],
+    ["ci-pending", {}, inProgressRun()],
+    ["pr-closed", { state: "closed" }, ciRun("success")],
+  ])("records %s, and a new verdict clears it", async (reason, pr, runs) => {
+    const { app, taskId } = await candidate({}, pr, runs);
+
+    expect((await expectHeld(app, taskId)).autoApproveHold).toBe(reason);
+
+    await setTask(app, taskId, { lastReviewVerdict: "changes-requested" });
+    expect((await getTask(app, taskId)).autoApproveHold).toBeNull();
+  });
+
+  it("says CI is pending for a running check run with no workflow runs", async () => {
+    const { app, taskId } = await candidate({}, {}, []);
+    mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: null }]);
+
+    expect((await expectHeld(app, taskId)).autoApproveHold).toBe("ci-pending");
+  });
+
+  /** An app holding on unreadable check runs, with a PR poller cache to set. */
+  async function heldWithPoller(pollerHead: string | null) {
+    const { app, taskId } = await candidate({}, { headSha: "sha-b" });
+    mockFetchCheckRunsForHead.mockRejectedValue(new Error("GitHub API error (HTTP 403)"));
+    const prNumber = (await getTask(app, taskId)).prNumber!;
+    const pollerSees = (headSha: string) =>
+      setRepoPRsStatus("o", "r", {
+        prs: [{ number: prNumber, headSha }],
+      } as unknown as Parameters<typeof setRepoPRsStatus>[2]);
+    if (pollerHead) pollerSees(pollerHead);
+    await expectHeld(app, taskId);
+    // No backoff reset from here on: the next visit is not due yet.
+    const nextHold = async () => (await tick(app, taskId)).autoApproveHold;
+    return { app, taskId, pollerSees, nextHold };
+  }
+
+  afterEach(() => invalidatePRsCache("o", "r"));
+
+  it.each([
+    ["after a tick on the same head", 1],
+    ["before the next tick", 0],
+  ])("clears the hold on a new head pushed %s, ahead of the backoff", async (_, sameHead) => {
+    const { pollerSees, nextHold } = await heldWithPoller("sha-b");
+    for (let i = 0; i < sameHead; i++) expect(await nextHold()).toBe("check-runs-unreadable");
+
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: "sha-c" }));
+    pollerSees("sha-c");
+    expect(await nextHold()).toBeNull();
+  });
+
+  it("keeps the hold while the poller cache lags the head the visit read", async () => {
+    const { pollerSees, nextHold } = await heldWithPoller("sha-a");
+    expect(await nextHold()).toBe("check-runs-unreadable");
+    pollerSees("sha-b");
+    expect(await nextHold()).toBe("check-runs-unreadable");
+  });
+
+  it("clears the hold on a new head when the poller had nothing cached at record time", async () => {
+    const { pollerSees, nextHold } = await heldWithPoller(null);
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: "sha-c" }));
+    pollerSees("sha-c");
+    expect(await nextHold()).toBeNull();
+  });
+
+  it("keeps the hold when the suspected new head cannot be confirmed", async () => {
+    const { pollerSees, nextHold } = await heldWithPoller("sha-b");
+    mockGetPullRequestByNumber.mockRejectedValue(new Error("GitHub API error (HTTP 502)"));
+    pollerSees("sha-c");
+    expect(await nextHold()).toBe("check-runs-unreadable");
+  });
+
+  it("leaves the hold of a task busy with slow work alone", async () => {
+    const { app, taskId, pollerSees, nextHold } = await heldWithPoller("sha-b");
+    let finish = () => {};
+    const work = runTaskWork(app, taskId, () => new Promise<void>((done) => (finish = done)));
+    mockGetPullRequestByNumber.mockClear().mockResolvedValue(mockPr({ headSha: "sha-c" }));
+    pollerSees("sha-c");
+
+    expect(await nextHold()).toBe("check-runs-unreadable");
+    expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
+
+    finish();
+    await work;
+    expect(await nextHold()).toBeNull();
+  });
+
+  it("keeps a hold recorded for the new head while the head was being confirmed", async () => {
+    const { app, taskId, pollerSees, nextHold } = await heldWithPoller("sha-b");
+    mockGetPullRequestByNumber.mockImplementation(async () => {
+      await setTask(app, taskId, { autoApproveHoldHeadSha: "sha-c" });
+      return mockPr({ headSha: "sha-c" });
+    });
+    pollerSees("sha-c");
+
+    expect(await nextHold()).toBe("check-runs-unreadable");
+  });
+
+  it("records a sweep skipped for a GitHub rate limit", async () => {
+    // The sweep skips a repository by its own credential, so it needs one.
+    reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("t");
+    const { app, taskId } = await candidate();
+    recordGitHubRateLimit("Bearer t", Date.now() + 60_000);
+    try {
+      expect((await expectHeld(app, taskId)).autoApproveHold).toBe("github-rate-limited");
     } finally {
       resetGitHubRateLimitForTests();
     }

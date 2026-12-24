@@ -29,6 +29,7 @@ import {
 } from "../services/session-browser-targets.js";
 import type { SessionInfo } from "../services/pty-manager.js";
 import { ReattachOnlyDeadError } from "../services/unix-socket.js";
+import { replayClaudeStopSince } from "../services/claude-stop-replay.js";
 import { replayCodexStopSince } from "../services/codex-stop-replay.js";
 import { adapterHasInitialPromptArgs } from "../services/hook-adapters/index.js";
 import { explicitModelError } from "../services/task-model-resolve.js";
@@ -287,6 +288,9 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       if (reattachOnly === true && replayStopSince !== undefined) {
         await replayCodexStopSince(app, id, replayStopSince).catch((err) => {
           app.log.warn({ err, sessionId: id }, "codex stop replay after reattach failed");
+        });
+        await replayClaudeStopSince(app, id, replayStopSince).catch((err) => {
+          app.log.warn({ err, sessionId: id }, "claude stop replay after reattach failed");
         });
       }
       reply.code(201);

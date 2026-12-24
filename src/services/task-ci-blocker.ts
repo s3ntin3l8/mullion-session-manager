@@ -1,3 +1,4 @@
+import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
@@ -135,30 +136,32 @@ export async function resumeCiBlockedTasks(
       .all();
     const closures = new Map<string, IssueClosure | null>();
     for (const { task, project } of rows) {
-      const repoRef = await resolveRepoRef(app, project);
-      if (!repoRef || task.ciBlockerIssue === null) continue;
-      const key = `${repoRef.owner}/${repoRef.repo}#${task.ciBlockerIssue}`;
-      const closed = opts.closed;
-      if (
-        closed &&
-        (closed.owner !== repoRef.owner ||
-          closed.repo !== repoRef.repo ||
-          closed.number !== task.ciBlockerIssue)
-      ) {
-        continue;
-      }
-      if (!closures.has(key)) {
-        const last = lastPolledAt.get(key);
-        if (!closed && last !== undefined && Date.now() - last < POLL_INTERVAL_MS) {
-          closures.set(key, null);
-        } else {
-          lastPolledAt.set(key, Date.now());
-          closures.set(key, await readClosure(app, repoRef, task.ciBlockerIssue));
+      await runTaskStep(app, task.id, async () => {
+        const repoRef = await resolveRepoRef(app, project);
+        if (!repoRef || task.ciBlockerIssue === null) return;
+        const key = `${repoRef.owner}/${repoRef.repo}#${task.ciBlockerIssue}`;
+        const closed = opts.closed;
+        if (
+          closed &&
+          (closed.owner !== repoRef.owner ||
+            closed.repo !== repoRef.repo ||
+            closed.number !== task.ciBlockerIssue)
+        ) {
+          return;
         }
-      }
-      const issue = closures.get(key);
-      if (!issue || issue.state !== "closed" || issue.stateReason !== "completed") continue;
-      await resumeOne(app, task, project, repoRef);
+        if (!closures.has(key)) {
+          const last = lastPolledAt.get(key);
+          if (!closed && last !== undefined && Date.now() - last < POLL_INTERVAL_MS) {
+            closures.set(key, null);
+          } else {
+            lastPolledAt.set(key, Date.now());
+            closures.set(key, await readClosure(app, repoRef, task.ciBlockerIssue));
+          }
+        }
+        const issue = closures.get(key);
+        if (!issue || issue.state !== "closed" || issue.stateReason !== "completed") return;
+        await runTaskWork(app, task.id, () => resumeOne(app, task, project, repoRef));
+      });
     }
   } catch (err) {
     app.log.warn({ err }, "task reconcile: the ci-unfixable blocker sweep failed");

@@ -74,7 +74,12 @@ import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 
-import { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
+import {
+  capDetail,
+  TASK_LAUNCH_NEEDS,
+  type DispatchHooks,
+  type DispatchTaskOutcome,
+} from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 
@@ -275,6 +280,7 @@ function hostLabel(app: FastifyInstance, hostId: string): string {
 export async function dispatchClaimedTask(
   app: FastifyInstance,
   taskId: number,
+  hooks: DispatchHooks = {},
 ): Promise<DispatchTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   // A queued retry (resumeQueued) belongs to dispatchQueuedRetry.
@@ -590,6 +596,11 @@ export async function dispatchClaimedTask(
     // slot (`workerHostId`), so two dispatches cannot both see the host free.
     const hostFull = hostSlotRefusal(tx, placement.hostId);
     if (hostFull !== null) return { reserved: false as const, hostFull };
+    // Issue #4332 — one worktree create per host at a time. After the limits,
+    // so a full host still records its capacity wait.
+    if (hooks.isHostBusy?.(placement.hostId)) {
+      return { reserved: false as const, hostBusy: true as const };
+    }
     tx.update(tasks)
       .set({
         status: "in_progress",
@@ -627,12 +638,14 @@ export async function dispatchClaimedTask(
       holdSlotWait(detail);
       return { ok: false, reason: "host-cap", hostId, limit, detail };
     }
+    if ("hostBusy" in reservation) return { ok: false, reason: "host-busy" };
     // Lost a race with another dispatch attempt for this same task (or it
     // was deleted/edited out from under us) — not an error, just nothing
     // to do; the caller (task-dispatch.ts) moves on to the next candidate.
     return { ok: false, reason: "not-queued" };
   }
 
+  hooks.onReserved?.(placement.hostId);
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,

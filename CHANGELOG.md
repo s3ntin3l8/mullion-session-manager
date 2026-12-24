@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.87](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.86...v0.3.87) (2026-12-24)
+
+
+### Bug Fixes
+
+* **git:** give the branch rebase's worktree add the slow-host limit ([b6ee661](https://github.com/s3ntin3l8/mullion-session-manager/commit/b6ee661097116129fe064a68cc6467352ef84b01))
+* **hosts:** give slow remote operations enough time and stop calling a slow host unreachable ([a99bfc5](https://github.com/s3ntin3l8/mullion-session-manager/commit/a99bfc53ae75902ed4e2d5e4baf50c27aae88b09))
+* **hosts:** remove the duplicate clear-orphan limit that stops main compiling ([#4377](https://github.com/s3ntin3l8/mullion-session-manager/issues/4377)) ([2d7aea6](https://github.com/s3ntin3l8/mullion-session-manager/commit/2d7aea68cc16c87872e9a5e5b7891437cd91e5bf))
+* **sessions:** session titles revert to the launch name after a restart or promote ([2d05adc](https://github.com/s3ntin3l8/mullion-session-manager/commit/2d05adcc3882083ae9f817be8bfc0d156a997163))
+* **tasks:** a slow worktree create holds up the dispatch of every other queued task ([af44990](https://github.com/s3ntin3l8/mullion-session-manager/commit/af44990225451843c1a4837e28c9d87a86b9e726))
+* **tasks:** a superseded task still shows "PR open — needs merge" ([9b7a6d6](https://github.com/s3ntin3l8/mullion-session-manager/commit/9b7a6d61669b9340db5a6f2a4c6a8cd7b85589d6)), refs [#4337](https://github.com/s3ntin3l8/mullion-session-manager/issues/4337)
+* **tasks:** close the issue of a task that ends as superseded ([4a6701c](https://github.com/s3ntin3l8/mullion-session-manager/commit/4a6701c1c8f85e0db8da6f6840e2fcca97717b14))
+* **tasks:** keep a slow host's terminate from delaying other hosts' reconcile work ([5fb9035](https://github.com/s3ntin3l8/mullion-session-manager/commit/5fb9035b620d96cc9b931fec39eb648c8cd2f8d4))
+* **tasks:** send review findings to the worker again when its restart failed ([87b957a](https://github.com/s3ntin3l8/mullion-session-manager/commit/87b957ae0cfc7561031aa1f1c9e5a7c09b9335d6))
+* **worktrees:** allow a slow host enough time to create a worktree and report a timeout as one ([5ef3f84](https://github.com/s3ntin3l8/mullion-session-manager/commit/5ef3f84258e4a6d6413ed81b326d3511b511a9f0))
+* **worktrees:** give a remote orphan-worktree clear more than the default 5 s ([15055b1](https://github.com/s3ntin3l8/mullion-session-manager/commit/15055b1f0d2995e19437d2c8b38bb12ee887b670))
+
 ## [0.3.86](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.85...v0.3.86) (2026-12-24)
 
 

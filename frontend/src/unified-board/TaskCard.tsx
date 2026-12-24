@@ -10,13 +10,16 @@ import { sessionPrDotClass } from "../lib/sidebarStatus.js";
 import { rowClassNameForSeverity } from "../sessionStatus.js";
 import { BlockedIcon, BotIcon, ClockIcon, GitHubIcon, WarningTriangleIcon } from "../ui/icons.js";
 import { formatRelativeAge } from "../relativeTime.js";
+import { hostDisplayName } from "../lib/hostBadge.js";
 import {
   approvalStateText,
+  holdNeedsPerson,
   inconclusiveRetryText,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
   reviewPhaseText,
+  reviewReturnText,
 } from "../needsHuman.js";
 import { MergeBlockedThreadsDetail } from "../MergeBlockedThreadsDetail.js";
 import { describeTaskHost } from "../lib/hostBadge.js";
@@ -28,7 +31,7 @@ import {
   formatLocalOnlyCommit,
   parseHeadDivergence,
 } from "../headDivergence.js";
-import { awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
+import { SUPERSEDED_TEXT, awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
@@ -268,14 +271,19 @@ export function TaskCard({
     onReorder(draggedId);
   };
 
+  // #4327 — findings still to be sent, or given up on.
+  const returnText = reviewReturnText(task, (id) => hostDisplayName(id, hosts));
+
   // A blocked/failed/waiting worker should be visible at column-scan
   // distance, not just inside its own nested strip — the mitigation for
   // losing the standalone "Needs Attention" session column (see the plan's
   // feature ledger). Only the worker session drives this, not the review
   // session (advisory, secondary).
-  const severityClass = workerSession
+  const workerClass = workerSession
     ? rowClassNameForSeverity(workerSession.sessionStatusSeverity)
     : "";
+  // #4327 — the worker has exited, but the task is not finished with: no fade.
+  const severityClass = returnText && workerClass === "status-exited" ? "" : workerClass;
 
   // D3 — time in the task's current status, at scan distance rather than
   // only in the task detail's own "Created ... Claimed ... Completed" footer
@@ -536,6 +544,20 @@ export function TaskCard({
             PR open — needs merge
           </span>
         )}
+        {task.endedSupersededAt &&
+          (task.prNumber !== null && task.prUrl ? (
+            <a
+              className="task-card-superseded"
+              href={task.prUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={openPrLink(task.prNumber)}
+            >
+              {SUPERSEDED_TEXT}
+            </a>
+          ) : (
+            <span className="task-card-superseded">{SUPERSEDED_TEXT}</span>
+          ))}
         {task.archivedAt !== null && (
           <span className="task-card-archived" title="Archived">
             Archived
@@ -635,13 +657,15 @@ export function TaskCard({
       {task.approvalState && (
         <div
           className={
-            task.approvalState === "awaiting-human"
+            task.approvalState === "awaiting-human" || holdNeedsPerson(task.autoApproveHold)
               ? "task-card-approval-strip"
               : "task-card-approval-strip task-card-approval-strip-auto"
           }
           role="status"
         >
-          <span>{approvalStateText(task.approvalState, task.autoReturnRounds)}</span>
+          <span>
+            {approvalStateText(task.approvalState, task.autoReturnRounds, task.autoApproveHold)}
+          </span>
         </div>
       )}
       {/* D5 — a Failed column of several identical-looking cards conveys
@@ -818,6 +842,7 @@ export function TaskCard({
       {task.status === "reviewing" &&
         task.autoReturnRounds > 0 &&
         !task.approvalState &&
+        !returnText &&
         task.needsHumanReason !== "review-inconclusive" &&
         !isCiHoldReason(task.needsHumanReason) && (
           <div
@@ -834,6 +859,15 @@ export function TaskCard({
                 : `Round ${task.autoReturnRounds} · returned to worker`}
           </div>
         )}
+      {returnText && (
+        <div
+          className={`task-card-review-round${task.needsHumanReason === "review-return-failed" ? " task-card-review-round-capped" : ""}`}
+          role="status"
+          data-testid="review-return"
+        >
+          {returnText}
+        </div>
+      )}
       {(task.needsHumanReason === "review-post-failed" || task.reviewPostFailed) &&
         task.mergedAt === null && (
           <div className="task-card-review-round task-card-review-round-capped" role="status">

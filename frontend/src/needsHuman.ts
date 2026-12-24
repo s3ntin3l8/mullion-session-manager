@@ -1,5 +1,5 @@
 import { formatClockTime, formatRelativeUntil } from "./relativeTime.js";
-import type { ApprovalState, ReviewPhase } from "../../src/shared/types.js";
+import type { AutoApproveHoldReason, ApprovalState, ReviewPhase } from "../../src/shared/types.js";
 export type { ApprovalState } from "../../src/shared/types.js";
 
 // Why Task Master's automatic review loop stopped and is waiting on a human —
@@ -23,7 +23,8 @@ export type NeedsHumanReason =
   | "rate-limited"
   | "worker-not-started"
   | "dirty-worktree"
-  | "head-diverged";
+  | "head-diverged"
+  | "review-return-failed";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
  * `ci-cancelled`) cancelled and not re-run, or a code-scanning check with alerts
@@ -182,6 +183,8 @@ export function needsHumanText(
     // was stopped rather than held for days; the card adds the reset time.
     case "rate-limited":
       return "provider quota exhausted";
+    case "review-return-failed":
+      return "could not restart the worker";
     case "head-diverged":
       return "the worktree and pull request heads have diverged";
     case "dirty-worktree":
@@ -191,15 +194,56 @@ export function needsHumanText(
   }
 }
 
+const BY_HAND = "you can approve by hand";
+
+const AUTO_APPROVE_HOLD_TEXT: Record<AutoApproveHoldReason, string> = {
+  "github-rate-limited": "auto-approve is waiting out a GitHub rate limit",
+  "github-unavailable": "auto-approve can't reach GitHub, retrying",
+  "ci-pending": "auto-approving once CI is green",
+  "ci-failing": "held by a failing CI check",
+  "ci-cancelled": "held by a cancelled CI check",
+  "ci-missing": "held: no CI results on the latest commit",
+  "ci-runs-unreadable": "can't read the CI runs, retrying",
+  "check-runs-unreadable": `can't read the PR's checks; ${BY_HAND}`,
+  "mergeability-pending": "waiting for GitHub to check mergeability",
+  "merge-conflict": "held by a merge conflict",
+  "pr-closed": "held: the pull request is closed",
+  "pr-comments": "held by new PR review comments",
+  "review-post-pending": "waiting for the review to post to GitHub",
+  "review-unfinished": "held: the review did not finish",
+  "review-comments-unreadable": `can't read the PR's review comments; ${BY_HAND}`,
+  "review-comments-incomplete": `too many review comments to read; ${BY_HAND}`,
+  "dirty-tree": "held by uncommitted changes in the worktree",
+  "workflow-approval-required": "held until the workflow change is approved",
+  "rebase-needed": "held until the branch is rebased",
+  "push-forbidden": "held: GitHub refused the push (403)",
+  "push-failed": "pushing the branch failed, retrying",
+  "host-unsupported": "auto-approve isn't supported on this task's host",
+  "no-worktree": "held: the task has no worktree",
+};
+
+/** A hold that waiting will not clear: the task belongs on the needs-you list. */
+export function holdNeedsPerson(hold: AutoApproveHoldReason | null | undefined): boolean {
+  return (
+    hold === "check-runs-unreadable" ||
+    hold === "review-comments-unreadable" ||
+    hold === "review-comments-incomplete"
+  );
+}
+
 /** The round-badge / strip text. `rounds` is `task.autoReturnRounds` (rounds
  * spent). The approving review is written as `## Round ${rounds + 1}` (an
  * approval spends no round), so that is the number shown — it matches the
  * drawer's "Latest: round N" line. With no round spent there is no prefix. */
-export function approvalStateText(state: ApprovalState, rounds: number): string {
+export function approvalStateText(
+  state: ApprovalState,
+  rounds: number,
+  hold?: AutoApproveHoldReason | null,
+): string {
   const what =
     state === "awaiting-human"
       ? "approved, needs your approval"
-      : "approved, auto-approving once CI is green";
+      : `approved, ${hold ? AUTO_APPROVE_HOLD_TEXT[hold] : "waiting for auto-approve"}`;
   if (rounds > 0) return `Round ${rounds + 1} · ${what}`;
   return what.charAt(0).toUpperCase() + what.slice(1);
 }
@@ -234,6 +278,27 @@ export function reviewPhaseText(
     return "No review agent is configured for this task — nothing will start a review, so a human reviews it";
   }
   return null;
+}
+
+/** #4327 — the card and task-detail line for a changes-requested review whose
+ * findings have not reached the worker; null when the task has none. */
+export function reviewReturnText(
+  task: {
+    status: string;
+    needsHumanReason: NeedsHumanReason | null;
+    pendingReviewReturn?: { hostId: string; hostUnreachable: boolean } | null;
+  },
+  hostName: (hostId: string) => string,
+): string | null {
+  if (task.status !== "reviewing") return null;
+  if (task.needsHumanReason === "review-return-failed") {
+    return `Changes requested, ${needsHumanText(task.needsHumanReason)}, needs a human`;
+  }
+  const pending = task.pendingReviewReturn;
+  if (!pending) return null;
+  return pending.hostUnreachable
+    ? `Changes requested, waiting for ${hostName(pending.hostId)} to send them to the worker`
+    : "Changes requested, retrying the worker";
 }
 
 // The foreign review threads blocking a `blocked-threads` merge, as recorded

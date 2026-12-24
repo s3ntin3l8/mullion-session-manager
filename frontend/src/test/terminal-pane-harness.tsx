@@ -224,33 +224,21 @@ export function decodedOscSends(): string[] {
 }
 
 // Put the mocked Terminal into the state a TUI's own screen puts it in:
-// `buffer.active.type` reports "alternate" while `buffer.normal` keeps an
-// inline transcript — the exact divergence scrollbackToText exists for
-// (lib/terminalBufferText.ts). `lines` is the transcript the scrollback
-// viewer should then show, one array entry per buffer row. Mirrors real
-// xterm, where the two buffers are one and the same object until the
-// program switches screens.
-export function stubAlternateScreen(term: unknown, lines: string[]): void {
-  const t = term as {
-    buffer: {
-      active: { type: string };
-      normal: { length: number; getLine: (i: number) => unknown };
-    };
-  };
-  Object.defineProperty(t.buffer.active, "type", {
-    configurable: true,
-    get: () => "alternate",
+// `buffer.active.type` reports "alternate", `buffer.active` holds the screen
+// and `buffer.normal` whatever inline transcript was there before (nothing,
+// for a program that runs fullscreen all along). One array entry per buffer
+// row. Mirrors real xterm, where the two buffers are one and the same object
+// until the program switches screens.
+export function stubAlternateScreen(term: unknown, history: string[], screen: string[] = []): void {
+  const t = term as { buffer: { active: unknown; normal: unknown } };
+  const fakeBuffer = (type: "normal" | "alternate", lines: string[]) => ({
+    type,
+    length: lines.length,
+    getLine: (i: number) =>
+      lines[i] === undefined ? undefined : { isWrapped: false, translateToString: () => lines[i] },
   });
-  Object.defineProperty(t.buffer, "normal", {
-    configurable: true,
-    get: () => ({
-      length: lines.length,
-      getLine: (i: number) =>
-        lines[i] === undefined
-          ? undefined
-          : { isWrapped: false, translateToString: () => lines[i] },
-    }),
-  });
+  t.buffer.active = fakeBuffer("alternate", screen);
+  t.buffer.normal = fakeBuffer("normal", history);
 }
 
 // U7 — `active` (and any other prop a specific test wants set from the

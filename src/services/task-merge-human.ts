@@ -25,7 +25,7 @@ export const clearMergeNeedsHumanReason = sql<
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'review-post-failed', 'pr-closed') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'review-post-failed', 'pr-closed', 'review-return-failed') THEN NULL ELSE needs_human_reason END`;
 
 /**
  * `tasks.reviewPostPending` value once an approving review's post failed for
@@ -54,7 +54,8 @@ export const clearReviewPostFailedMarker = sql<
 /**
  * The one `.set()` value for every site that records a merge (`mergedAt`): it
  * pairs the date with the reason clear (`clearNeedsHumanOnMerge`) and the
- * review-post marker clear, because a merged PR has nothing left to hold.
+ * review-post marker clear (and `endedSupersededAt`), because a merged PR has
+ * nothing left to hold.
  * `extra` carries the site's own columns (`archivedAt`, `status`, ...).
  * `test/services/task-merge-set-sites.test.ts` fails a site that assigns
  * `mergedAt` without it.
@@ -63,12 +64,16 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
   return {
     ...extra,
     mergedAt,
+    endedSupersededAt: null,
     needsHumanReason: clearNeedsHumanOnMerge,
     reviewPostPending: clearReviewPostFailedMarker,
+    pendingReviewReturn: null,
   } as T & {
     mergedAt: Date;
+    endedSupersededAt: null;
     needsHumanReason: typeof clearNeedsHumanOnMerge;
     reviewPostPending: typeof clearReviewPostFailedMarker;
+    pendingReviewReturn: null;
   };
 }
 

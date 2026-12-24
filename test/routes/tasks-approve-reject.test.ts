@@ -824,6 +824,16 @@ describe("POST /api/tasks/:id/merge", () => {
     expect((await merge(app, task.id)).statusCode).toBe(409);
   });
 
+  it("409s with a reason for a task that ended as superseded", async () => {
+    const app = await buildTestApp();
+    const task = await createDoneTaskWithPR(app);
+    app.db.update(tasks).set({ endedSupersededAt: new Date() }).where(eq(tasks.id, task.id)).run();
+
+    const res = await merge(app, task.id);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toContain("superseded");
+  });
+
   it("404s for a task that doesn't exist", async () => {
     const app = await buildTestApp();
     expect((await merge(app, 999999)).statusCode).toBe(404);

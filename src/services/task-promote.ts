@@ -95,6 +95,7 @@ import {
   type WorkflowChange,
   type WorkflowGate,
 } from "./task-workflow-gate.js";
+import { runTaskWork } from "./task-slow-work.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -225,10 +226,12 @@ async function rebaseBehindWorkflows(
     // worker's own in_progress push keeps the plain rebase-needed detail.
     if (project.autoApprove && (task.status === "done" || task.status === "reviewing")) {
       try {
-        await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""), {
-          conflicts: result.conflicts?.length
-            ? { paths: result.conflicts, generated: result.generated }
-            : undefined,
+        await runTaskWork(app, task.id, async () => {
+          await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""), {
+            conflicts: result.conflicts?.length
+              ? { paths: result.conflicts, generated: result.generated }
+              : undefined,
+          });
         });
       } catch (err) {
         app.log.warn({ err, taskId: task.id }, "task promote: auto-rebase hand-off failed");

@@ -8,6 +8,10 @@ import type { DetectedAgent } from "./agent-detect.js";
 import type { UpdateStatus, ApplyUpdateBody } from "./update-apply.js";
 import type { AgentConfig } from "./remote-host-client-types.js";
 import { HostRequestError } from "./remote-host-errors.js";
+import {
+  AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
+  AGENT_QUICK_WRITE_TIMEOUT_MS,
+} from "./remote-host-budgets.js";
 import type { ComposeService } from "./docker-service-detect.js";
 
 // RemoteHostClient config facet (issue #3289 / #3624; convention in
@@ -44,6 +48,10 @@ interface DockPortCheckAnswer {
 
 /** A loopback bind probe plus a scan of live sessions: well under a second. */
 const DOCK_PORT_CHECK_TIMEOUT_MS = 10_000;
+
+// spawnSelfUpdate only launches the updater: on macOS launchctl shares a 10 s
+// budget (update-apply.ts's LAUNCHCTL_TIMEOUT_MS), after a few local checks.
+const UPDATE_APPLY_REQUEST_TIMEOUT_MS = 30_000;
 
 interface RemoteDockerServices {
   /** `docker compose` availability on the agent host (it picks the logs command). */
@@ -151,7 +159,11 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
     },
 
     applyUpdate(body: ApplyUpdateBody): Promise<{ phase: string; version: string }> {
-      return request("/internal/updates/apply", jsonBody("POST", body));
+      return request(
+        "/internal/updates/apply",
+        jsonBody("POST", body),
+        UPDATE_APPLY_REQUEST_TIMEOUT_MS,
+      );
     },
 
     actions(cwd: string): Promise<Launcher[]> {
@@ -174,11 +186,15 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
     },
 
     writeDockConfig(cwd: string, controls: DockControl[]): Promise<DockConfigReadResult> {
-      return request(`/internal/dock-config${q(cwd)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ controls }),
-      });
+      return request(
+        `/internal/dock-config${q(cwd)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ controls }),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /** Issue #3426 — mirrors POST /internal/dock-port-check (read-only). */
@@ -260,17 +276,25 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
     },
 
     writeAgentRule(cwd: string, target: string, content: string): Promise<AgentRuleTarget> {
-      return request(`/internal/agent-rules/${encodeURIComponent(target)}${q(cwd)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
+      return request(
+        `/internal/agent-rules/${encodeURIComponent(target)}${q(cwd)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content }),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     deleteAgentRule(cwd: string, target: string): Promise<void> {
-      return request(`/internal/agent-rules/${encodeURIComponent(target)}${q(cwd)}`, {
-        method: "DELETE",
-      });
+      return request(
+        `/internal/agent-rules/${encodeURIComponent(target)}${q(cwd)}`,
+        {
+          method: "DELETE",
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     agents(): Promise<DetectedAgent[]> {
@@ -293,21 +317,30 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
       name: string,
       enabled: boolean,
     ): Promise<SkillInfo> {
-      return request(`/internal/skills${q(cwd)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent, name, enabled }),
-      });
+      return request(
+        `/internal/skills${q(cwd)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ agent, name, enabled }),
+        },
+        // Two skill-tree scans around the write, 2 s per read and no overall limit.
+        AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
+      );
     },
 
     // Forwards the dashboard's resolved terminal palette so this agent can answer
     // its sessions' startup color queries (see terminal-query-reply.ts).
     async setTerminalPalette(palette: TerminalPalette): Promise<void> {
-      await request<void>("/internal/terminal/palette", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(palette),
-      });
+      await request<void>(
+        "/internal/terminal/palette",
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(palette),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /** Reads this agent's own persisted "bundle disabled" flag (#1089) —
@@ -331,15 +364,16 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
      * construction. `disabled: false` (issue #1128) now also runs a full
      * `runBundleSyncExclusive(true)` reinstall across all four CLI roots
      * plus content hashing — real work, not the trivial write the old
-     * comment implied. Still synchronous, local-disk-only (no network, no
-     * subprocess), so it comfortably clears the default timeout in the
-     * ordinary case; a host with an unusually large bundle or a genuinely
-     * slow disk could in principle push closer to it, at which point this
-     * client sees a spurious "unreachable" even though the agent completes
-     * the install anyway (see plugins/bundle-sync.ts's reenableAgentBundles
-     * for how that log-only symptom is handled). */
+     * comment implied. Local-disk-only with no limit of its own, hence the
+     * filesystem budget; past it the agent still completes the install (see
+     * plugins/bundle-sync.ts's reenableAgentBundles for how that log-only
+     * symptom is handled). */
     async removeAgentBundle(disabled = true): Promise<{ removed: number; legacySwept: number }> {
-      return request("/internal/bundle-sync/remove", jsonBody("POST", { disabled }));
+      return request(
+        "/internal/bundle-sync/remove",
+        jsonBody("POST", { disabled }),
+        AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
+      );
     },
   };
 }

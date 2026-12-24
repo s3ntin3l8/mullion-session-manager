@@ -29,6 +29,7 @@ import {
   type HeadDivergenceInfo,
 } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
+import { readCommitContainment, type CommitContainment } from "./git-containment.js";
 import { parseGitRemote, parseRemoteUrl, type GitHubRepoRef } from "./git-remote.js";
 import { cloneCheckout, type CloneResult } from "./git-clone.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -321,6 +322,22 @@ export function resolveHostWorktreeTipState(
   branch: string,
 ): Promise<HostGitResult<WorktreeTipState>> {
   return viaGit(app, hostId, (client) => client.git.worktreeTipState(cwd, branch));
+}
+
+/**
+ * Whether `sha` is already on the default branch of the clone at `cwd`, after a
+ * fetch — `readCommitContainment` locally, `/internal/git-contained` remotely.
+ */
+export async function resolveHostCommitContainment(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  sha: string,
+): Promise<HostGitResult<CommitContainment>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await readCommitContainment(cwd, sha) };
+  }
+  return viaGit(app, hostId, (client) => client.git.commitContainment(cwd, sha));
 }
 
 /**

@@ -3,6 +3,8 @@ import { sanitizeOptInIds } from "./cleanup-opt-ins.js";
 import { clampGitIdentityField } from "./git-identity.js";
 import { DEVICE_EMULATOR_GPU_PATTERN } from "./device-defaults.js";
 import { eq } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import { broadcastTaskEvent } from "./task-events.js";
 import type { FastifyInstance } from "fastify";
 import { settings as settingsTable } from "../db/schema.js";
 import type { getDb } from "../db/client.js";
@@ -49,6 +51,7 @@ import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeRoundModels, withWholeRoundModels } from "../shared/round-models.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
+import { parseSavedViews } from "../shared/saved-task-views.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -323,14 +326,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
     gitIdentity: { name: "", email: "" },
   },
   mcpServers: {},
+  taskBoard: { savedViews: [] },
   taskMaster: {
     autoClaimPaused: false,
+    pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
     collectNits: true,
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
     avoidFileOverlap: true,
+    fileOverlapIgnore: ["**/*.md", "visual/scenes.json", "visual/covers.json"],
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -541,12 +547,29 @@ export function sanitizeExternalReadRoots(roots: unknown): string[] {
   return out;
 }
 
+/** Trimmed, repo-relative patterns; an over-long entry is dropped, not cut. */
+function sanitizeFileOverlapIgnore(value: unknown, defaults: string[]): string[] {
+  if (!Array.isArray(value)) return [...defaults];
+  const patterns = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(
+      (entry) =>
+        entry !== "" &&
+        entry.length <= 200 &&
+        !entry.includes("..") &&
+        !/^(?:[/\\]|[A-Za-z]:)/.test(entry),
+    );
+  return [...new Set(patterns)].slice(0, 50);
+}
+
 export function sanitizeSettings(settings: AppSettings): AppSettings {
   return {
     ...settings,
     // Entries that fail validation are dropped (the PATCH route refuses them
     // up front, so this only cleans a hand-edited or older stored blob).
     mcpServers: parseMcpServers(settings.mcpServers).servers,
+    taskBoard: { savedViews: parseSavedViews(settings.taskBoard.savedViews).views },
     // Same explicit-membership-check shape as taskMaster.enabled/
     // skipPermissions below — deepMerge only proves these are *a* string/
     // number, not a value the frontend's layout-tier switch actually
@@ -773,6 +796,23 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     },
     taskMaster: {
       ...settings.taskMaster,
+      pacing: {
+        maxLoadPerCore: safeNumber(settings.taskMaster.pacing?.maxLoadPerCore, {
+          min: 0.1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.maxLoadPerCore,
+        }),
+        quotaSlowdownPercent: safeNumber(settings.taskMaster.pacing?.quotaSlowdownPercent, {
+          min: 1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.quotaSlowdownPercent,
+        }),
+        rateLimitParkThreshold: safeNumber(settings.taskMaster.pacing?.rateLimitParkThreshold, {
+          min: 1,
+          max: 100,
+          fallback: DEFAULT_SETTINGS.taskMaster.pacing.rateLimitParkThreshold,
+        }),
+      },
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
       collectNits: settings.taskMaster.collectNits !== false,
@@ -782,6 +822,10 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       ),
       autoApproveFollowUps: settings.taskMaster.autoApproveFollowUps === true,
       avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
+      fileOverlapIgnore: sanitizeFileOverlapIgnore(
+        settings.taskMaster.fileOverlapIgnore,
+        DEFAULT_SETTINGS.taskMaster.fileOverlapIgnore,
+      ),
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||
@@ -1189,6 +1233,11 @@ export function applySettingsPatch(
     .values({ id: SETTINGS_ROW_ID, data })
     .onConflictDoUpdate({ target: settingsTable.id, set: { data, updatedAt: new Date() } })
     .run();
+
+  // #4376 — tell open dashboards to refetch, only for a real change.
+  if (!isDeepStrictEqual(JSON.parse(data), JSON.parse(JSON.stringify(previous)))) {
+    broadcastTaskEvent({ taskId: 0, projectId: 0, kind: "settings", ts: Date.now() });
+  }
 
   // Live-reconfigure the reconciler timer (see plugins/pty.ts) rather than
   // only picking up the new interval on next process restart.

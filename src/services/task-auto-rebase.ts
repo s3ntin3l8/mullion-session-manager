@@ -1,3 +1,4 @@
+import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
@@ -20,6 +21,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 // needs it too.
 import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
+import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
 import {
   defaultDeriveStatusInfo,
@@ -432,7 +434,10 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
   await Promise.all(
     rows.map(async ({ task, project, session }) => {
       try {
-        await holdRateLimitedRebase(app, task, project, session, null);
+        // The hold may stop the worker: a slow kill lets the caller go on.
+        await runTaskStep(app, task.id, async () => {
+          await holdRateLimitedRebase(app, task, project, session, null);
+        });
       } catch (err) {
         app.log.warn(
           { err, taskId: task.id },
@@ -816,6 +821,7 @@ export async function attemptAutoRebase(
       rebaseSpawnHeadSha: spawnHeadSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
+      ...CLEARED_BASE_CONFLICT_REPEATS,
       rapidExitRetryAfter: null,
       rateLimitMessage: null,
       mergeError: "Conflicts with main — an auto-rebase attempt is in progress",

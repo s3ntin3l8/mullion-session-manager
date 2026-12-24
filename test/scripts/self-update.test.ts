@@ -21,7 +21,16 @@ import { fileURLToPath } from "node:url";
 import { buildFakeRelease } from "../helpers/fake-release.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 import { placeNodeBinary } from "../helpers/node-binary.js";
-import { sha256File as sha256, writeCodesignShim } from "../helpers/macos-app-wrapper-shims.js";
+import {
+  OLD_WRAPPER_EXE,
+  WRAPPER_DIR,
+  WRAPPER_EXE,
+  sealBundle,
+  sha256File as sha256,
+  writeCodesignShim,
+  writeDittoShim,
+  writeShippedLauncher,
+} from "../helpers/macos-app-wrapper-shims.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -278,6 +287,8 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       expect(readStatus().error).toContain(
         "the Mullion Server wrapper is missing or its signature does not verify",
       );
+      expect(readStatus().error).toContain(`deploy/install.sh --role primary ${mullionHome}`);
+      expect(readStatus().error).not.toContain("macos-app-wrapper.sh build");
       expect(fs.existsSync(path.join(binDir, "npm.log"))).toBe(false);
     });
 
@@ -345,6 +356,131 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
       expect(readStatus().error ?? "").not.toContain("Mullion Server wrapper");
       expect(readStatus().error ?? "").not.toContain("node changed");
       expect(fs.readFileSync(path.join(binDir, "npm.log"), "utf8")).toContain("ci");
+    });
+  });
+
+  // Issue #4355 — an old-layout bundle (the job runs a copy of node inside it)
+  // is moved to the launcher by the NEW release's `migrate`, and the job
+  // reloaded so launchd reads the rewritten plist.
+  describe("macOS old-layout app wrapper", () => {
+    const uid = process.getuid?.() ?? 501;
+    const target = `gui/${uid}/com.mullion.agent`;
+    let fakeHome: string;
+    let shipped: string;
+    let plist: string;
+    let oldExe: string;
+
+    beforeEach(() => {
+      fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "self-update-test-user-"));
+      shipped = fs.mkdtempSync(path.join(os.tmpdir(), "self-update-test-launcher-"));
+      writeShippedLauncher(shipped);
+      writeShim(
+        binDir,
+        "uname",
+        '#!/usr/bin/env bash\nif [ "$1" = "-s" ]; then echo Darwin; elif [ "$1" = "-m" ]; then echo x86_64; else echo Linux; fi\n',
+      );
+      writeCodesignShim(binDir);
+      writeDittoShim(binDir);
+      // `print` answers "registered" once after a bootout, then "gone". Booting
+      // out the update job's own label kills the script, as on a real Mac.
+      writeShim(
+        binDir,
+        "launchctl",
+        `#!/usr/bin/env bash
+DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+echo "$*" >> "$DIR/launchctl.log"
+case "$1" in
+  print)
+    [ -f "$DIR/print.asked" ] && exit 113
+    touch "$DIR/print.asked"
+    ;;
+  bootout) case "$2" in */com.mullion.update-*) kill -TERM $PPID ;; esac ;;
+esac
+exit 0
+`,
+      );
+
+      oldExe = path.join(mullionHome, OLD_WRAPPER_EXE);
+      fs.mkdirSync(path.dirname(oldExe), { recursive: true });
+      // The "copy of node" the updater is handed.
+      fs.writeFileSync(oldExe, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(mullionHome, WRAPPER_DIR, "Contents", "Info.plist"), "<plist/>\n");
+      sealBundle(path.join(mullionHome, WRAPPER_DIR));
+      fs.writeFileSync(
+        path.join(mullionHome, "install.json"),
+        JSON.stringify(
+          {
+            role: "agent",
+            node: process.execPath,
+            macosAppWrapper: { state: "active" },
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      plist = path.join(fakeHome, "Library", "LaunchAgents", "com.mullion.agent.plist");
+      fs.mkdirSync(path.dirname(plist), { recursive: true });
+      fs.writeFileSync(
+        plist,
+        `<plist>\n<dict>\n  <key>MULLION_NODE_BIN</key>\n  <string>${oldExe}</string>\n</dict>\n</plist>\n`,
+      );
+    });
+
+    afterEach(() => {
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+      fs.rmSync(shipped, { recursive: true, force: true });
+    });
+
+    async function update(): Promise<void> {
+      const scripts = fileURLToPath(new URL("../../scripts/", import.meta.url));
+      const extraFiles = Object.fromEntries(
+        ["macos-app-wrapper.sh", "portable.sh"].map((name) => [
+          `scripts/${name}`,
+          fs.readFileSync(path.join(scripts, name), "utf8"),
+        ]),
+      );
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9", { extraFiles });
+      await runScript({
+        version: "9.9.9",
+        assetUrl: `file://${tarballPath}`,
+        checksumUrl: `file://${checksumPath}`,
+        unitName: "com.mullion.agent",
+        nodeExecPath: oldExe,
+        env: { HOME: fakeHome, MULLION_LAUNCHER_DIR: shipped },
+      }).catch(() => undefined);
+    }
+
+    it("migrates the bundle and plist, then reloads the job with bootout and bootstrap", async () => {
+      await update();
+
+      expect(readStatus()).toMatchObject({ phase: "done" });
+      const text = fs.readFileSync(plist, "utf8");
+      expect(text).toContain(`<string>${path.join(mullionHome, WRAPPER_EXE)}</string>`);
+      expect(text).toMatch(
+        new RegExp(`<key>MULLION_REAL_NODE</key>\\s*<string>${process.execPath}</string>`),
+      );
+      expect(fs.existsSync(oldExe)).toBe(false);
+      const log = readLaunchctlLog();
+      expect(log.filter((line) => line.includes("com.mullion.agent"))).toEqual([
+        `bootout ${target}`,
+        `print ${target}`,
+        `print ${target}`,
+        `bootstrap gui/${uid} ${plist}`,
+      ]);
+      expect(log.some((line) => line.startsWith("kickstart"))).toBe(false);
+    });
+
+    it("keeps bundle and plist and kickstarts the old job when migrate fails", async () => {
+      writeShippedLauncher(shipped, "exit 134");
+      const before = [fs.readFileSync(plist, "utf8"), sha256(oldExe)];
+
+      await update();
+
+      expect(readStatus()).toMatchObject({ phase: "done" });
+      expect([fs.readFileSync(plist, "utf8"), sha256(oldExe)]).toEqual(before);
+      const log = readLaunchctlLog();
+      expect(log).toContain(`kickstart -k ${target}`);
+      expect(log.some((line) => line.startsWith("bootstrap"))).toBe(false);
     });
   });
 

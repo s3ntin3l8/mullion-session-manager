@@ -29,6 +29,7 @@ import {
   AgentRulesTimeoutError,
   isTransientReadError,
 } from "../services/agent-rules.js";
+import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 const RULES_RATE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
 
@@ -92,7 +93,7 @@ export async function agentRulesRoute(app: FastifyInstance) {
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, agent rules unavailable");
-        return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
       }
     },
   );

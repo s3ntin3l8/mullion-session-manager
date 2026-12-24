@@ -139,6 +139,26 @@ function pullsFor(repo) {
   ];
 }
 
+// PRs that answer by number but are on no list, so the GitHub tab is unchanged.
+// `checksForbidden`: the check-runs lookup is refused with a plain 403.
+function unlistedPullsFor(repo) {
+  if (repo !== "aurora-web") return [];
+  return [
+    {
+      number: 26,
+      title: "Show the last sign-in time",
+      author: "jonas",
+      branch: "feat/last-sign-in",
+      ci: "success",
+      review: "APPROVED",
+      age: 240,
+      body: "Adds the last sign-in time to the account page.",
+      files: [["src/ui/Account.tsx", "modified", 14, 2]],
+      checksForbidden: true,
+    },
+  ];
+}
+
 // `task` marks issues that carry the Task Master label.
 function issuesFor(repo) {
   if (repo === "aurora-web")
@@ -245,14 +265,16 @@ const LABEL_COLORS = {
 function buildState(now) {
   const state = {};
   for (const repo of ["aurora-web", "orbit-api"]) {
-    const pulls = pullsFor(repo).map((p) => ({
+    const fill = (p) => ({
       ...p,
       sha: sha(p.number * 4099 + repo.length),
       created: iso(p.age, now),
       updated: iso(p.touched ?? Math.min(p.age, 30), now),
       reviews: p.reviews ?? [],
       threads: p.threads ?? [],
-    }));
+    });
+    const pulls = pullsFor(repo).map(fill);
+    const unlisted = unlistedPullsFor(repo).map(fill);
     const issues = issuesFor(repo).map((i) => ({
       ...i,
       created: iso(i.age, now),
@@ -269,7 +291,7 @@ function buildState(now) {
         epic.completed = issues.filter(
           (c) => epic.children.includes(c.number) && c.state === "closed",
         ).length;
-    state[repo] = { pulls, issues };
+    state[repo] = { pulls, unlisted, issues };
   }
   return state;
 }
@@ -619,7 +641,7 @@ export async function startFakeGithub({
 
     const prMatch = sub.match(/^\/pulls\/(\d+)(\/files|\/reviews)?$/);
     if (prMatch) {
-      const pr = repo.pulls.find((p) => p.number === Number(prMatch[1]));
+      const pr = [...repo.pulls, ...repo.unlisted].find((p) => p.number === Number(prMatch[1]));
       if (!pr) return json(res, { message: "Not Found" }, 404);
       if (prMatch[2] === "/reviews") return json(res, []);
       if (prMatch[2] === "/files")
@@ -652,7 +674,7 @@ export async function startFakeGithub({
 
     if (sub === "/actions/runs") {
       const head = q.get("head_sha");
-      const pr = head ? repo.pulls.find((p) => p.sha === head) : null;
+      const pr = head ? [...repo.pulls, ...repo.unlisted].find((p) => p.sha === head) : null;
       // The default branch's run is always green; a PR head gets its own.
       const run = pr
         ? ciRun(pr, repoName)
@@ -669,7 +691,13 @@ export async function startFakeGithub({
     if (sub.startsWith("/compare/")) return json(res, { behind_by: 0 });
     if (sub === "/contents") return json(res, []);
     if (sub === "/actions/workflows") return json(res, { workflows: [] });
-    if (/^\/commits\/[^/]+\/check-runs$/.test(sub)) return json(res, { check_runs: [] });
+    const checks = sub.match(/^\/commits\/([^/]+)\/check-runs$/);
+    if (checks) {
+      // No rate-limit headers, so only this lookup fails (see the file header).
+      if (repo.unlisted.some((p) => p.checksForbidden && p.sha === checks[1]))
+        return json(res, { message: "Resource not accessible by integration" }, 403);
+      return json(res, { check_runs: [] });
+    }
     return json(res, { message: "Not Found" }, 404);
   }
 

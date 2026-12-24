@@ -1,3 +1,8 @@
+import {
+  WORKTREE_CREATE_WORST_CASE_MS,
+  WORKTREE_GIT_TIMEOUT_MS,
+  WORKTREE_RESUME_WORST_CASE_MS,
+} from "./git-worktree-timeouts.js";
 import { renderScrollback } from "./scrollback-render.js";
 import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
@@ -9,6 +14,12 @@ import type { PromoteDecision } from "../shared/promote-decision.js";
 import type { WorktreeResult } from "./git-worktree.js";
 import { DEFAULT_SETUP_TIMEOUT_MS, type SetupRunResult } from "./setup-recipe-shared.js";
 import { HostUnreachableError } from "./remote-host-errors.js";
+import { AGENT_QUICK_WRITE_TIMEOUT_MS } from "./remote-host-budgets.js";
+import {
+  PROCESS_TABLE_TIMEOUT_MS,
+  TASKKILL_TIMEOUT_MS,
+  TERMINATE_SPAWN_WAIT_MS,
+} from "./terminate-budget.js";
 import type {
   RemoteWaitOutputResult,
   SpawnResult,
@@ -22,6 +33,11 @@ import type {
 // wait, scrollback, transcript, uploads, gates), and the Task Master calls
 // that run on the agent's own filesystem (task worktrees, task files,
 // generation turns, setup recipes).
+
+// PtyManager.terminate waits for a spawn in flight, then the scope backend stops
+// the scope: on Windows (the slowest) a process-table read, then taskkill.
+const TERMINATE_REQUEST_TIMEOUT_MS =
+  TERMINATE_SPAWN_WAIT_MS + PROCESS_TABLE_TIMEOUT_MS + TASKKILL_TIMEOUT_MS + 15_000;
 
 // #3557 — the spawn call's own budget. The agent answers once the launch has
 // run (or failed: a missing cwd, dtach absent), and that launch is bounded by
@@ -55,10 +71,9 @@ const LIVE_STATUS_DOWN_COOLDOWN_MS = 10_000;
 // enough for. 25 MiB needs ~3.5 Mbit/s to finish inside this window.
 const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 
-/** git-worktree.ts's GIT_TIMEOUT_MS is 15s (one `git worktree add`); the
- * agent-side budget plus headroom, so this proxy never preempts a resume the
- * agent is still running (#484). */
-const GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS = 20_000;
+/** The agent's worst case for a resume plus headroom, so this proxy never
+ * preempts a resume the agent is still running (#484, #4329). */
+const GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS = WORKTREE_RESUME_WORST_CASE_MS + 30_000;
 /** A bounded batch may resolve hundreds of paths on a slow agent filesystem. */
 const WORKTREE_PATH_COMPARE_TIMEOUT_MS = 30_000;
 
@@ -84,18 +99,18 @@ const WAIT_OUTPUT_REQUEST_SLACK_MS = 10_000;
 // itself — and /internal/run-generation-turn's own handler ALSO runs a
 // worktree create (`git worktree add`) and a worktree remove + branch
 // delete (`git worktree remove` + `git worktree prune` + a branch delete)
-// around that turn, each its own `runGit` call at GIT_TIMEOUT_MS (15s,
-// git-worktree.ts) — up to ~60s of additional, real, non-error time before
-// and after the 5-minute turn itself.
+// around that turn — additional, real, non-error time before and after the
+// 5-minute turn itself.
 //
 // Derived from DEFAULT_GENERATION_TIMEOUT_MS (not a bare literal) so a
 // future change to that constant can't silently shrink the margin below —
 // a mullion-reviewer pass on PR #1134 found the original literal 420_000
 // would have kept this margin fixed even if the turn budget it's meant to
-// cover changed. Sized as the turn budget + 60s worktree lifecycle + 60s
-// network/HTTP round-trip margin, the same "agent-side budget plus
-// headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
-const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS = 60_000;
+// cover changed. Sized as the turn budget + the worktree lifecycle (the create's
+// worst case and most of a slow teardown) + 60s network/HTTP round-trip margin,
+// the same "agent-side budget plus headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
+const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS =
+  WORKTREE_CREATE_WORST_CASE_MS + 3 * WORKTREE_GIT_TIMEOUT_MS;
 const GENERATION_TURN_NETWORK_MARGIN_MS = 60_000;
 // Issue #2245 — the setup-recipe request outlives the run it carries by a
 // network margin, the same "agent-side budget plus headroom" shape.
@@ -275,11 +290,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * 404s for a session the host no longer tracks, which is reported like any
      * other failed request. */
     async sendGithubAuth(sessionId: string, auth: SessionGithubAuth): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(sessionId)}/github-auth`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(auth),
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(sessionId)}/github-auth`,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(auth),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     async spawn(opts: SpawnSessionOptions): Promise<SpawnResult> {
@@ -391,9 +410,11 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     async terminate(id: string): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(id)}/terminate`, {
-        method: "POST",
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(id)}/terminate`,
+        { method: "POST" },
+        TERMINATE_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /**
@@ -417,6 +438,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ decision, reason, gateId }),
         },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -438,6 +460,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
       const result = await request<{ ok: boolean }>(
         `/internal/sessions/${encodeURIComponent(id)}/attention/ack`,
         { method: "POST" },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -630,11 +653,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     /** Stashes a seed prompt (issue #271) on this agent's own PtyManager, for
      * a NEW session's SessionStart hook to pick up once it fires. */
     async stashSeed(id: string, seed: string): Promise<void> {
-      await request(`/internal/sessions/${encodeURIComponent(id)}/stash-seed`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ seed }),
-      });
+      await request(
+        `/internal/sessions/${encodeURIComponent(id)}/stash-seed`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ seed }),
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /** Delivers a promote decision (issue #271) to whichever host actually
@@ -648,6 +675,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
           headers: { "content-type": "application/json" },
           body: JSON.stringify(decision),
         },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -680,9 +708,13 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * Mirrors readTaskReviewFindings's own route.
      */
     async deleteTaskReviewFindings(taskId: number, round: number): Promise<void> {
-      await request(`/internal/task-review-findings?taskId=${taskId}&round=${round}`, {
-        method: "DELETE",
-      });
+      await request(
+        `/internal/task-review-findings?taskId=${taskId}&round=${round}`,
+        {
+          method: "DELETE",
+        },
+        AGENT_QUICK_WRITE_TIMEOUT_MS,
+      );
     },
 
     /**

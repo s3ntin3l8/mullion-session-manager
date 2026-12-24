@@ -18,6 +18,7 @@ import {
   areaKeyOf,
   epicOptions,
   facetTasks,
+  NO_HOST,
   hostFilterLabel,
   isFacetsSetting,
   isQuickView,
@@ -31,12 +32,16 @@ import {
 import type { FacetsSetting, QuickView, TaskFilters } from "./taskFilters.js";
 import type { TaskWaitKind } from "../../../src/shared/types.js";
 import { isCardDensity, isGroupBy } from "./taskLanes.js";
+import { readChosenView, readViewFilters, writeChosenView } from "./savedViews.js";
+import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
+import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import type { CardDensity, GroupBy } from "./taskLanes.js";
 
 const NO_SESSIONS: Array<{ id: number; resolvedHostId: string }> = [];
 const NO_HOSTS: Host[] = [];
 const NO_STRINGS: string[] = [];
 const MAX_RECENT_PROJECTS = 5;
+const ALL_LOADED = { projects: true, epics: true, hosts: true };
 
 function stringArray(raw: unknown): string[] | null {
   return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : null;
@@ -89,6 +94,8 @@ export function useTaskFilters(
   // For the host facet: the worker session of a task names its host.
   sessions: Array<{ id: number; resolvedHostId: string }> = NO_SESSIONS,
   hosts: Host[] = NO_HOSTS,
+  // Until a list has loaded, an id it lacks is not yet a deleted one.
+  loaded = ALL_LOADED,
 ) {
   // Read once; the migration's writes happen in the effect below, not in render.
   const [initial] = useState(readInitial);
@@ -125,7 +132,10 @@ export function useTaskFilters(
   const [unblocking, setUnblockingState] = useState(() =>
     readBool(STORAGE_KEYS.taskUnblocking, false),
   );
-  const [text, setText] = useState("");
+  // #4226 — the saved view chosen on this browser.
+  const [chosen, setChosen] = useState(readChosenView);
+  const [text, setText] = useState(() => chosen?.text ?? "");
+  const pinned = chosen?.filters;
   const [hideDone, setHideDone] = useState(() => readBool(STORAGE_KEYS.taskHideDone, false));
   const [showArchived, setShowArchived] = useState(() =>
     readBool(STORAGE_KEYS.taskShowArchived, false),
@@ -161,6 +171,9 @@ export function useTaskFilters(
   useEffect(() => {
     writeBool(STORAGE_KEYS.taskShowArchived, showArchived);
   }, [showArchived]);
+  useEffect(() => {
+    writeChosenView(chosen && { ...chosen, text });
+  }, [chosen, text]);
 
   // Ids and keys of things that have since vanished (a deleted project, an epic whose
   // last child was re-parented) are dropped here rather than left to blank the board
@@ -177,34 +190,43 @@ export function useTaskFilters(
     () =>
       followActive && followedId !== null
         ? [followedId]
-        : selectedProjectIds.filter((id) => knownProjectIds.has(id)),
-    [followActive, followedId, selectedProjectIds, knownProjectIds],
+        : selectedProjectIds.filter(
+            (id) => knownProjectIds.has(id) || pinned?.projectIds.includes(id),
+          ),
+    [followActive, followedId, selectedProjectIds, knownProjectIds, pinned],
   );
   const allEpicOpts = useMemo(() => epicOptions(tasks), [tasks]);
   const allNoEpic = useMemo(() => noEpicCount(tasks), [tasks]);
   const activeEpicKeys = useMemo(
     () =>
       selectedEpicKeys.filter(
-        (k) => (k === NO_EPIC && allNoEpic > 0) || allEpicOpts.some((o) => o.key === k),
+        (k) =>
+          (k === NO_EPIC && allNoEpic > 0) ||
+          allEpicOpts.some((o) => o.key === k) ||
+          pinned?.epicKeys.includes(k),
       ),
-    [selectedEpicKeys, allEpicOpts, allNoEpic],
+    [selectedEpicKeys, allEpicOpts, allNoEpic, pinned],
   );
   // The `all*` lists are every value on any task: what a saved selection is checked
   // against. The options the menus show are narrowed by `facetTasks` below.
   const allAgentOpts = useMemo(() => agentOptions(tasks), [tasks]);
   const activeAgents = useMemo(
-    () => selectedAgents.filter((a) => allAgentOpts.some((o) => o.value === a)),
-    [selectedAgents, allAgentOpts],
+    () =>
+      selectedAgents.filter(
+        (a) => allAgentOpts.some((o) => o.value === a) || pinned?.agents.includes(a),
+      ),
+    [selectedAgents, allAgentOpts, pinned],
   );
 
   // Unlike the other facets, a saved host that no longer exists is NOT dropped: it
   // matches nothing and stays removable until the user resets filters. With no remote
   // host registered the facet is hidden, so the saved selection is ignored too.
   const remoteHosts = hasRemoteHosts(hosts);
-  const activeHosts = useMemo(
-    () => (remoteHosts ? selectedHosts : NO_STRINGS),
-    [remoteHosts, selectedHosts],
-  );
+  const activeHosts = useMemo(() => {
+    if (remoteHosts) return selectedHosts;
+    const kept = selectedHosts.filter((h) => pinned?.hosts.includes(h));
+    return kept.length > 0 ? kept : NO_STRINGS;
+  }, [remoteHosts, selectedHosts, pinned]);
 
   // A token's text: the host's name, or the bare id once the host is gone.
   const hostLabel = useCallback((id: string) => hostFilterLabel(id, hosts), [hosts]);
@@ -212,12 +234,18 @@ export function useTaskFilters(
   const allTypeOpts = useMemo(() => titleOptions(tasks, typeKeyOf), [tasks]);
   const allAreaOpts = useMemo(() => titleOptions(tasks, areaKeyOf), [tasks]);
   const activeTypes = useMemo(
-    () => selectedTypes.filter((v) => allTypeOpts.some((o) => o.value === v)),
-    [selectedTypes, allTypeOpts],
+    () =>
+      selectedTypes.filter(
+        (v) => allTypeOpts.some((o) => o.value === v) || pinned?.types.includes(v),
+      ),
+    [selectedTypes, allTypeOpts, pinned],
   );
   const activeAreas = useMemo(
-    () => selectedAreas.filter((v) => allAreaOpts.some((o) => o.value === v)),
-    [selectedAreas, allAreaOpts],
+    () =>
+      selectedAreas.filter(
+        (v) => allAreaOpts.some((o) => o.value === v) || pinned?.areas.includes(v),
+      ),
+    [selectedAreas, allAreaOpts, pinned],
   );
   const unblocks = useMemo(() => unblockCounts(tasks), [tasks]);
 
@@ -318,15 +346,30 @@ export function useTaskFilters(
     },
     [activeEpicKeys, setEpicKeys],
   );
+  const setAgents = useCallback((next: string[]) => {
+    setSelectedAgents(next);
+    writeJSON(STORAGE_KEYS.taskAgentFilter, next);
+  }, []);
+  const setWaitKinds = useCallback((next: TaskWaitKind[]) => {
+    setSelectedWaitKinds(next);
+    writeJSON(STORAGE_KEYS.taskWaitFilter, next);
+  }, []);
+  const setTypes = useCallback((next: string[]) => {
+    setSelectedTypes(next);
+    writeJSON(STORAGE_KEYS.taskTypeFilter, next);
+  }, []);
+  const setAreas = useCallback((next: string[]) => {
+    setSelectedAreas(next);
+    writeJSON(STORAGE_KEYS.taskAreaFilter, next);
+  }, []);
   const toggleAgent = useCallback(
     (value: string) => {
       const next = activeAgents.includes(value)
         ? activeAgents.filter((a) => a !== value)
         : [...activeAgents, value];
-      setSelectedAgents(next);
-      writeJSON(STORAGE_KEYS.taskAgentFilter, next);
+      setAgents(next);
     },
-    [activeAgents],
+    [activeAgents, setAgents],
   );
   const setHosts = useCallback((next: string[]) => {
     setSelectedHosts(next);
@@ -346,30 +389,27 @@ export function useTaskFilters(
       const next = selectedWaitKinds.includes(value)
         ? selectedWaitKinds.filter((k) => k !== value)
         : [...selectedWaitKinds, value];
-      setSelectedWaitKinds(next);
-      writeJSON(STORAGE_KEYS.taskWaitFilter, next);
+      setWaitKinds(next);
     },
-    [selectedWaitKinds],
+    [selectedWaitKinds, setWaitKinds],
   );
   const toggleType = useCallback(
     (value: string) => {
       const next = activeTypes.includes(value)
         ? activeTypes.filter((v) => v !== value)
         : [...activeTypes, value];
-      setSelectedTypes(next);
-      writeJSON(STORAGE_KEYS.taskTypeFilter, next);
+      setTypes(next);
     },
-    [activeTypes],
+    [activeTypes, setTypes],
   );
   const toggleArea = useCallback(
     (value: string) => {
       const next = activeAreas.includes(value)
         ? activeAreas.filter((v) => v !== value)
         : [...activeAreas, value];
-      setSelectedAreas(next);
-      writeJSON(STORAGE_KEYS.taskAreaFilter, next);
+      setAreas(next);
     },
-    [activeAreas],
+    [activeAreas, setAreas],
   );
   const setUnblocking = useCallback((next: boolean) => {
     setUnblockingState(next);
@@ -394,22 +434,95 @@ export function useTaskFilters(
     setViewState("all");
     writeString(STORAGE_KEYS.taskQuickView, "all");
     setEpicKeys([]);
-    setSelectedAgents([]);
-    writeJSON(STORAGE_KEYS.taskAgentFilter, []);
+    setAgents([]);
     setHosts([]);
-    setSelectedWaitKinds([]);
-    writeJSON(STORAGE_KEYS.taskWaitFilter, []);
-    setSelectedTypes([]);
-    writeJSON(STORAGE_KEYS.taskTypeFilter, []);
-    setSelectedAreas([]);
-    writeJSON(STORAGE_KEYS.taskAreaFilter, []);
+    setWaitKinds([]);
+    setTypes([]);
+    setAreas([]);
     setUnblocking(false);
     setText("");
-  }, [setProjectIds, setEpicKeys, setHosts, setUnblocking]);
+  }, [
+    setProjectIds,
+    setEpicKeys,
+    setAgents,
+    setHosts,
+    setWaitKinds,
+    setTypes,
+    setAreas,
+    setUnblocking,
+  ]);
+
+  // Replaces the whole filter state, the grouping and Hide Done with the view's.
+  const applyView = useCallback(
+    (saved: SavedTaskView) => {
+      const next = readViewFilters(saved.filters);
+      setProjectIds(next.projectIds);
+      setView(next.view);
+      setEpicKeys(next.epicKeys);
+      setAgents(next.agents);
+      setHosts(next.hosts);
+      setWaitKinds(next.waitKinds);
+      setTypes(next.types);
+      setAreas(next.areas);
+      setUnblocking(next.unblocking);
+      setText(next.text);
+      setShowArchived(next.showArchived);
+      setHideDone(saved.hideDone);
+      setGroupBy(saved.groupBy);
+      setChosen({ id: saved.id, filters: next, text: next.text });
+    },
+    [
+      setProjectIds,
+      setView,
+      setEpicKeys,
+      setAgents,
+      setHosts,
+      setWaitKinds,
+      setTypes,
+      setAreas,
+      setUnblocking,
+      setGroupBy,
+    ],
+  );
+
+  // The current filters are now what view `id` holds.
+  const chooseView = useCallback((id: string, next: TaskFilters) => {
+    setChosen({ id, filters: next, text: next.text });
+  }, []);
+
+  // Selected values that name something which is gone; only a saved view keeps one.
+  const missing = useMemo(
+    () => ({
+      projectIds: loaded.projects ? activeProjectIds.filter((id) => !knownProjectIds.has(id)) : [],
+      epicKeys: loaded.epics
+        ? activeEpicKeys.filter((k) => k !== NO_EPIC && !allEpicOpts.some((o) => o.key === k))
+        : [],
+      hosts: loaded.hosts
+        ? activeHosts.filter(
+            (id) => id !== NO_HOST && id !== LOCAL_HOST_ID && !hosts.some((h) => h.id === id),
+          )
+        : [],
+    }),
+    [
+      loaded.projects,
+      loaded.epics,
+      loaded.hosts,
+      activeProjectIds,
+      knownProjectIds,
+      activeEpicKeys,
+      allEpicOpts,
+      activeHosts,
+      hosts,
+    ],
+  );
 
   return {
     filters,
     visibleTasks,
+    applyView,
+    chooseView,
+    chosenViewId: chosen?.id ?? null,
+    missing,
     scoped,
     counts,
     /** Each filter's options and counts (and `projectCounts`): see `facetTasks`. */
@@ -444,6 +557,10 @@ export function useTaskFilters(
     toggleAgent,
     toggleHost,
     setHosts,
+    setAgents,
+    setWaitKinds,
+    setTypes,
+    setAreas,
     setText,
     toggleHideDone: () => setHideDone((v) => !v),
     toggleShowArchived: () => setShowArchived((v) => !v),

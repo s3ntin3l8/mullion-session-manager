@@ -45,6 +45,7 @@ import {
   reseedTaskIfSessionExited,
   type LiveWorkerState,
 } from "./task-reseed.js";
+import { withReviewReturnHeld } from "./task-review-return-record.js";
 
 type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
 
@@ -87,7 +88,12 @@ async function resolveRejectSeed(
   });
 }
 
-export async function beginRejectSpell(
+export async function beginRejectSpell(...args: Parameters<typeof writeRejectSpell>) {
+  const [app, task] = args;
+  return withReviewReturnHeld(app, task.id, () => writeRejectSpell(...args));
+}
+
+async function writeRejectSpell(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect | null,
@@ -149,6 +155,7 @@ export async function beginRejectSpell(
       // "needs a human" the instant a human has, in fact, acted.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
+      pendingReviewReturn: null,
       // A human sent it back to a worker that may well rebase this time:
       // a spent auto-rebase budget must not outlive that, or the next
       // conflict could never be auto-rebased again.
@@ -292,6 +299,7 @@ export async function reopenApprovedTaskForReject(
       status: "reviewing",
       reviewingAt: new Date(),
       completedAt: null,
+      endedSupersededAt: null,
       mergeRequestedAt: null,
       mergeError: null,
       mergeOverrideHeadSha: null,

@@ -1,6 +1,8 @@
 // Issue #4341 — the Windows scope backend against real processes: a real
 // pty-host master on a real named pipe, found through the real CIM listing and
-// stopped with the real taskkill. Windows only (the test-windows CI job).
+// stopped with the real taskkill. Windows only (the test-windows CI job). The
+// session's job object is hidden from the backend, so this is the path that
+// depends on the listing; test/pty-host/job.test.ts covers the job path.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -10,6 +12,8 @@ import path from "node:path";
 import { WindowsScopeBackend } from "../../src/services/scope/windows.js";
 import { sessionSocketPath } from "../../src/services/scope/dtach.js";
 import { probeSocket } from "../../src/services/unix-socket.js";
+
+vi.mock("../../src/pty-host/job.mjs", () => ({ openSessionJob: () => null }));
 
 // Non-ASCII, a surrogate pair, an unpaired surrogate and a control character.
 const ODD_ARGUMENT = "a→b é 😀 \ud800 \u001a end";

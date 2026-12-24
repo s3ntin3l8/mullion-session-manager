@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -213,24 +214,26 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
-        if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) continue;
-        // #759 — per task, so a limit that lands mid-pass counts, and before
-        // the attempt is recorded: a paused repository costs no backoff or slot.
-        if (await isProjectGitHubPaused(app, project)) continue;
-        // Re-checked after the await above, for the other hosts' loops.
-        if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
+        await runTaskStep(app, task.id, async () => {
+          if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) return;
+          // #759 — per task, so a limit that lands mid-pass counts, and before
+          // the attempt is recorded: a paused repository costs no backoff or slot.
+          if (await isProjectGitHubPaused(app, project)) return;
+          // Re-checked after the await above, for the other hosts' loops.
+          if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
 
-        attempted++;
-        draftPrRetryBackoff.record(task.id, now);
+          attempted++;
+          draftPrRetryBackoff.record(task.id, now);
 
-        // maybeOpenDraftPR already re-reads the task's current git status
-        // and is idempotent/best-effort (it's the exact same call the
-        // "-> reviewing" transition makes) — nothing here duplicates that
-        // logic. A successful open sets tasks.prNumber, which drops the
-        // task out of this sweep's own WHERE clause on the next tick, so
-        // there's no need to reset `attempts` back to 0 here on success —
-        // it simply never gets read again.
-        await maybeOpenDraftPR(app, task, project);
+          // maybeOpenDraftPR already re-reads the task's current git status
+          // and is idempotent/best-effort (it's the exact same call the
+          // "-> reviewing" transition makes) — nothing here duplicates that
+          // logic. A successful open sets tasks.prNumber, which drops the
+          // task out of this sweep's own WHERE clause on the next tick, so
+          // there's no need to reset `attempts` back to 0 here on success —
+          // it simply never gets read again.
+          await maybeOpenDraftPR(app, task, project);
+        });
       }
     }),
   );

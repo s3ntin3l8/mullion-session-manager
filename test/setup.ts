@@ -20,6 +20,13 @@ vi.mock("../src/services/task-nudge.js", async (importOriginal) => ({
   nudgeInsteadOfFailing: async () => false,
 }));
 
+// Auto-claim pacing reads this machine's real load (#4159), which would leave
+// tasks unclaimed in any suite run on a busy host. No reading means no limit;
+// task-watcher-pacing.test.ts opts back in with vi.unmock.
+vi.mock("../src/services/task-claim-pacing-load.js", () => ({
+  primaryLoadPerCore: () => null,
+}));
+
 // Give every test file an isolated SQLite database so parallel workers never
 // contend on the default ./data/app.db file. Tests that need specific values
 // (e.g. the env defaults test) override or delete these before building the app.

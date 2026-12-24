@@ -10,7 +10,7 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 // Arguments that come from a request (sha, file path) are validated here,
 // not trusted from the route.
 
-const GIT_TIMEOUT_MS = 10_000;
+export const GIT_TIMEOUT_MS = 10_000;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_BYTES = 256 * 1024;
 export const MAX_LOG_PAGE = 200;

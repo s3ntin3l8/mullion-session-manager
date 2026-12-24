@@ -45,6 +45,7 @@ import {
   isOutcomeUnknown,
   unknownOutcomeDetail,
   unknownOutcomeText,
+  hostUnreachableText,
 } from "../services/remote-host-errors.js";
 import { isHostTransientError } from "../services/remote-host-errors.js";
 import { resolveBackend } from "../services/session-backend.js";
@@ -173,7 +174,7 @@ function hostFailMsg(app: FastifyInstance, hostId: string, err: unknown, what: s
       ? `Host ${hostId} rejected ${what}: ${err.message}`
       : isOutcomeUnknown(err)
         ? unknownOutcomeText(what, unknownOutcomeDetail(err))
-        : `Host ${hostId} is unreachable`;
+        : hostUnreachableText(hostId, err);
   app.log.warn({ hostId, err }, message);
   return message;
 }
@@ -839,7 +840,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         refs = await resolveProjectGitBranches(app, project, true, { freshPrs: confirm === true });
       } catch (err) {
         app.log.warn({ hostId: project.hostId, err }, "host unreachable, git branch prune failed");
-        return reply.serviceUnavailable(`Host ${project.hostId} is unreachable`);
+        return reply.serviceUnavailable(hostUnreachableText(project.hostId, err));
       }
       if (!refs) {
         reply.code(204);

@@ -6,6 +6,7 @@ import {
   type ApprovalState,
   type ApprovalStateRow,
 } from "./task-approval-state.js";
+import type { AutoApproveHoldReason } from "../shared/types.js";
 import { resolveReviewer } from "./task-agent-resolve.js";
 import { isUnsentRunId } from "./hermes-task-review.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-reconciler.js";
@@ -18,6 +19,7 @@ export function withApprovalState<
     rapidExitRetryAfter?: Date | null;
     rateLimitMessage?: string | null;
     worktreePath: string | null;
+    autoApproveHold: AutoApproveHoldReason | null;
     reviewAgent: string | null;
     body: string | null;
     projectDefaultReviewAgent: string | null;
@@ -45,9 +47,12 @@ export function withApprovalState<
     row.status === "reviewing" &&
     row.reviewSessionId === null &&
     typeof row.reviewRunId !== "string";
+  const approvalState = deriveApprovalState(row, taskMasterEnabled);
   return {
     ...rest,
-    approvalState: deriveApprovalState(row, taskMasterEnabled),
+    approvalState,
+    // Only an approval the sweep will take has a hold to explain.
+    autoApproveHold: approvalState === "auto-pending" ? row.autoApproveHold : null,
     reviewRunUnsent: typeof row.reviewRunId === "string" && isUnsentRunId(row.reviewRunId),
     ...deriveReviewPhase(row, REBASE_ATTEMPT_STALE_MS, {
       taskMasterEnabled,

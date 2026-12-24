@@ -37,7 +37,9 @@
 # model, not something this wrapper can narrow.
 #
 # Usage:
-#   macos-app-wrapper.sh build [--json] [--home DIR] [--node PATH]
+#   macos-app-wrapper.sh build [--json] [--home DIR] [--node PATH] [--plist FILE]
+#                        [--rewrites-plist]
+#   macos-app-wrapper.sh migrate [--json] [--home DIR] [--plist FILE]
 #   macos-app-wrapper.sh check [--json] [--home DIR] [--node PATH] [--plist FILE]
 #
 #   build  Installs the shipped bundle. When $MULLION_HOME/Mullion Server.app
@@ -59,6 +61,19 @@
 #          --json prints {"path","state","rebuilt","nodeSource"}; on exit 3
 #          {"path","state":"fallback","reason","rebuilt":false,"nodeSource"}.
 #          "rebuilt" means a bundle was put in place by this run.
+#          An old-layout bundle that the job's plist still points at is
+#          refused (exit 1): replacing it would leave the job naming a file
+#          that is gone. Use `migrate`, or pass --rewrites-plist when the
+#          caller writes the plist itself (deploy/install.sh).
+#   migrate  Moves an old-layout install (the job runs
+#          Contents/MacOS/mullion-node) to the launcher as a unit: backs up
+#          the bundle and the plist, runs `build`, then sets the plist's
+#          MULLION_NODE_BIN to the launcher and MULLION_REAL_NODE to
+#          install.json's `node`, changing nothing else. Any failure restores
+#          both and exits non-zero. A no-op for an install already on the
+#          launcher, opted out or in fallback. It restarts nothing: the caller
+#          must RELOAD the job (bootout, then bootstrap; a kickstart does not
+#          re-read a plist). --json prints {"migrated","plist"}.
 #   check  Reports the wrapper's state. --json prints exactly one object:
 #            exists                the bundle and its executable are there
 #            signatureValid        `codesign --verify --strict` passes
@@ -73,6 +88,9 @@
 #            stale                 the installed bundle's cdhash is not the one
 #                                  in deploy/macos/launcher.cdhash (the launcher
 #                                  is outdated)
+#            oldLayout             an intact, signed bundle from before the
+#                                  launcher (Contents/MacOS/mullion-node);
+#                                  `exists` is false for it
 #          This object is the contract `mullion-host status --json` and the
 #          tray consume (#2194, mullion-helper#105): change it only together
 #          with them.
@@ -114,7 +132,7 @@ die() {
 }
 
 usage() {
-  echo "usage: macos-app-wrapper.sh build|check [--json] [--home DIR] [--node PATH] [--plist FILE]" >&2
+  echo "usage: macos-app-wrapper.sh build|check|migrate [--json] [--home DIR] [--node PATH] [--plist FILE] [--rewrites-plist]" >&2
   exit 2
 }
 
@@ -125,9 +143,11 @@ JSON=false
 HOME_DIR="${MULLION_HOME:-}"
 NODE_ARG=""
 PLIST_ARG=""
+REWRITES_PLIST=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) JSON=true ;;
+    --rewrites-plist) REWRITES_PLIST=true ;;
     --home)
       [ $# -ge 2 ] || usage
       HOME_DIR="$2"
@@ -165,6 +185,7 @@ HOME_DIR="${HOME_DIR%/}"
 
 BUNDLE="$HOME_DIR/$BUNDLE_NAME"
 EXE="$BUNDLE/Contents/MacOS/$EXEC_NAME"
+OLD_EXE="$BUNDLE/Contents/MacOS/$OLD_EXEC_NAME"
 INFO="$BUNDLE/Contents/Info.plist"
 INSTALL_JSON="$HOME_DIR/install.json"
 
@@ -287,25 +308,43 @@ launcher_node() {
   done
 }
 
+# The LaunchAgent plist: --plist, else the one for the install's role.
+job_plist() {
+  local role
+  if [ -n "$PLIST_ARG" ]; then
+    printf '%s\n' "$PLIST_ARG"
+    return
+  fi
+  role="$(install_json_field role)"
+  if [ -z "$role" ] && [ -f "$HOME_DIR/.env" ]; then
+    role="$(grep -E '^MULLION_ROLE=' "$HOME_DIR/.env" | tail -1 | cut -d= -f2- | tr -d "\"'" || true)"
+  fi
+  [ "$role" = "agent" ] || role="primary"
+  printf '%s\n' "$HOME/Library/LaunchAgents/com.mullion.$role.plist"
+}
+
+# Whether the plist value $1 names the file $2 (which need not exist).
+names_file() {
+  [ -n "$1" ] && { [ "$1" = "$2" ] || [ "$1" -ef "$2" ]; }
+}
+
 cmd_check() {
-  local exists=false signature=false points=false stale=false
-  local src="" current="" state="" role plist plist_node want have
+  local exists=false signature=false points=false stale=false old=false
+  local src="" current="" state="" plist plist_node want have
 
   if [ -d "$BUNDLE" ] && [ -f "$EXE" ] && [ -f "$INFO" ]; then
     exists=true
     if command -v codesign >/dev/null 2>&1 && codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
       signature=true
     fi
+  elif [ -f "$OLD_EXE" ] && [ -f "$INFO" ] && command -v codesign >/dev/null 2>&1 &&
+    codesign --verify --strict "$BUNDLE" >/dev/null 2>&1; then
+    old=true
   fi
 
-  role="$(install_json_field role)"
-  if [ -z "$role" ] && [ -f "$HOME_DIR/.env" ]; then
-    role="$(grep -E '^MULLION_ROLE=' "$HOME_DIR/.env" | tail -1 | cut -d= -f2- | tr -d "\"'" || true)"
-  fi
-  [ "$role" = "agent" ] || role="primary"
-  plist="${PLIST_ARG:-$HOME/Library/LaunchAgents/com.mullion.$role.plist}"
+  plist="$(job_plist)"
   plist_node="$(plist_string "$plist" MULLION_NODE_BIN)"
-  if [ -n "$plist_node" ] && { [ "$plist_node" = "$EXE" ] || [ "$plist_node" -ef "$EXE" ]; }; then
+  if names_file "$plist_node" "$EXE"; then
     points=true
   fi
   src="$(launcher_node "$(plist_string "$plist" MULLION_REAL_NODE)")"
@@ -329,7 +368,7 @@ cmd_check() {
   case "$state" in
     active | opt-out | fallback) ;;
     *)
-      if [ "$points" = true ]; then
+      if [ "$points" = true ] || names_file "$plist_node" "$OLD_EXE"; then
         state="active"
       elif [ "$exists" = true ]; then
         state="fallback"
@@ -340,9 +379,9 @@ cmd_check() {
   esac
 
   if [ "$JSON" = true ]; then
-    printf '{"exists":%s,"signatureValid":%s,"plistPointsAtWrapper":%s,"state":%s,"nodeSource":%s,"currentNode":%s,"stale":%s}\n' \
+    printf '{"exists":%s,"signatureValid":%s,"plistPointsAtWrapper":%s,"state":%s,"nodeSource":%s,"currentNode":%s,"stale":%s,"oldLayout":%s}\n' \
       "$exists" "$signature" "$points" "$(json_string "$state")" "$(json_string "$src")" \
-      "$(json_string "$current")" "$stale"
+      "$(json_string "$current")" "$stale" "$old"
   else
     echo "wrapper:        $BUNDLE"
     echo "state:          $state"
@@ -352,6 +391,7 @@ cmd_check() {
     echo "nodeSource:     ${src:-unknown}"
     echo "currentNode:    ${current:-not found}"
     echo "stale:          $stale"
+    echo "oldLayout:      $old"
   fi
 }
 
@@ -446,7 +486,11 @@ cmd_build() {
 
   if [ -e "$BUNDLE" ]; then
     reason="different"
-    [ ! -e "$BUNDLE/Contents/MacOS/$OLD_EXEC_NAME" ] || reason="old-layout"
+    [ ! -e "$OLD_EXE" ] || reason="old-layout"
+    if [ "$reason" = old-layout ] && [ "$REWRITES_PLIST" = false ] &&
+      names_file "$(plist_string "$(job_plist)" MULLION_NODE_BIN)" "$OLD_EXE"; then
+      die "the job's plist still runs $OLD_EXE, which replacing $BUNDLE_NAME would remove — run \`macos-app-wrapper.sh migrate\` instead"
+    fi
     have="$(bundle_cdhash "$BUNDLE")"
     # Up to date: the shipped launcher, still sealed. Verifying is read-only;
     # it is re-SIGNING (or any write into the bundle) that would drop the grant.
@@ -489,7 +533,8 @@ cmd_build() {
       echo "Installed $BUNDLE_NAME. If sessions need protected folders, grant \"Mullion Server\" Full Disk Access (System Settings -> Privacy & Security -> Full Disk Access -> +, then $BUNDLE) and restart the job." >&2
       ;;
     old-layout)
-      echo "$BUNDLE_NAME was in the old layout (a copy of node) and has been replaced by the launcher, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access. This is the last time a node upgrade can cost it." >&2
+      # `migrate` says this itself, once the whole move has succeeded.
+      [ -n "${MULLION_WRAPPER_MIGRATING:-}" ] || echo "$BUNDLE_NAME was in the old layout (a copy of node) and has been replaced by the launcher, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access. This is the last time a node upgrade can cost it." >&2
       ;;
     damaged)
       echo "$BUNDLE_NAME failed codesign --verify and has been replaced, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
@@ -501,8 +546,132 @@ cmd_build() {
   print_build_result true "$node"
 }
 
+MIGRATE_BACKUP=""
+MIGRATE_PLIST=""
+# Set only once that copy has succeeded: a copy that failed partway leaves
+# something behind that must never be restored.
+MIGRATE_BUNDLE_SAVED=false
+MIGRATE_PLIST_SAVED=false
+# shellcheck disable=SC2329  # invoked via the EXIT trap
+restore_migration() {
+  [ -n "$MIGRATE_BACKUP" ] || return 0
+  local ok=true saved="$MIGRATE_BACKUP/$BUNDLE_NAME" aside="$MIGRATE_BACKUP/replaced.app"
+  # The bundle first: the old plist must not come back before the executable it
+  # names. Only a bundle that was actually changed is put back, and it is moved
+  # aside rather than removed, so there is one in place if the restore fails.
+  if [ "$MIGRATE_BUNDLE_SAVED" = true ] && ! diff -r "$saved" "$BUNDLE" >/dev/null 2>&1; then
+    if [ -e "$BUNDLE" ] && ! mv "$BUNDLE" "$aside"; then
+      ok=false
+    elif ! mv "$saved" "$BUNDLE"; then
+      ok=false
+      [ -e "$aside" ] && mv "$aside" "$BUNDLE"
+    fi
+  fi
+  if [ "$ok" = true ] && [ "$MIGRATE_PLIST_SAVED" = true ]; then
+    { cp -p "$MIGRATE_BACKUP/job.plist" "$MIGRATE_PLIST.tmp" &&
+      mv "$MIGRATE_PLIST.tmp" "$MIGRATE_PLIST"; } || ok=false
+  fi
+  if [ "$ok" = true ]; then
+    rm -rf "$MIGRATE_BACKUP"
+  else
+    rm -f "$MIGRATE_PLIST.tmp"
+    echo "macos-app-wrapper: WARNING: could not restore everything; the backups are in $MIGRATE_BACKUP" >&2
+  fi
+  MIGRATE_BACKUP=""
+}
+
+# Sets MULLION_NODE_BIN to $EXE and MULLION_REAL_NODE to $2 in the plist $1,
+# leaving every other byte alone. Written beside it and renamed over it.
+rewrite_plist() {
+  cp -p "$1" "$1.tmp" || return 1
+  MULLION_PLIST="$1" MULLION_EXE="$EXE" MULLION_REAL="$2" "$2" -e '
+    const fs = require("fs");
+    const e = process.env;
+    const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let text = fs.readFileSync(e.MULLION_PLIST, "utf8");
+    const entry = (key) => new RegExp(`(<key>${key}</key>\\s*<string>)[^<]*(</string>)`);
+    const set = (key, value) => {
+      text = text.replace(entry(key), (m, open, close) => open + xml(value) + close);
+    };
+    if (!entry("MULLION_NODE_BIN").test(text)) process.exit(1);
+    set("MULLION_NODE_BIN", e.MULLION_EXE);
+    if (entry("MULLION_REAL_NODE").test(text)) {
+      set("MULLION_REAL_NODE", e.MULLION_REAL);
+    } else {
+      text = text.replace(
+        /([ \t]*)<key>MULLION_NODE_BIN<\/key>\s*<string>[^<]*<\/string>/,
+        (m, indent) =>
+          `${m}\n${indent}<key>MULLION_REAL_NODE</key>\n${indent}<string>${xml(e.MULLION_REAL)}</string>`,
+      );
+    }
+    fs.writeFileSync(e.MULLION_PLIST + ".tmp", text);
+  ' || {
+    rm -f "$1.tmp"
+    return 1
+  }
+  mv "$1.tmp" "$1"
+}
+
+print_migrate_result() {
+  if [ "$JSON" = true ]; then
+    printf '{"migrated":%s,"plist":%s}\n' "$1" "$(json_string "$MIGRATE_PLIST")"
+  elif [ "$1" = true ]; then
+    echo "Migrated $BUNDLE to the launcher; reload the job (bootout, then bootstrap $MIGRATE_PLIST)"
+  else
+    echo "Nothing to migrate"
+  fi
+}
+
+cmd_migrate() {
+  local state plist_node node
+  MIGRATE_PLIST="$(job_plist)"
+  plist_node="$(plist_string "$MIGRATE_PLIST" MULLION_NODE_BIN)"
+  state="$(install_json_field state macosAppWrapper)"
+  # An old-layout install: the job runs the old executable (whether or not the
+  # bundle still has it), or it already names the launcher and the bundle does
+  # not have that yet.
+  if [ "$state" = opt-out ] || [ "$state" = fallback ] ||
+    ! { names_file "$plist_node" "$OLD_EXE" ||
+      { [ -e "$OLD_EXE" ] && names_file "$plist_node" "$EXE"; }; }; then
+    print_migrate_result false
+    return 0
+  fi
+
+  # The install's own node, never one inside an app bundle (the old copy of
+  # node goes away here, and the launcher would start itself).
+  node="$(install_json_field node)"
+  [ -n "$node" ] || die "$INSTALL_JSON names no node — re-run the installer"
+  case "$node" in
+    "$BUNDLE"/* | *.app/Contents/MacOS/*) die "$INSTALL_JSON names a node inside an app bundle ($node) — re-run the installer" ;;
+  esac
+  if [ "$node" -ef "$OLD_EXE" ] || [ "$node" -ef "$EXE" ]; then
+    die "$node is the node inside $BUNDLE_NAME — re-run the installer"
+  fi
+  [ -f "$node" ] && [ -x "$node" ] || die "$node is not an executable file — re-run the installer"
+
+  MIGRATE_BACKUP="$(mktemp -d "$HOME_DIR/.mullion-wrapper-migrate.XXXXXX")" || die "cannot create a temp dir in $HOME_DIR"
+  trap restore_migration EXIT
+  trap 'exit 1' HUP INT TERM
+  cp -p "$MIGRATE_PLIST" "$MIGRATE_BACKUP/job.plist" || die "cannot back up $MIGRATE_PLIST"
+  MIGRATE_PLIST_SAVED=true
+  if [ -d "$BUNDLE" ]; then
+    cp -Rp "$BUNDLE" "$MIGRATE_BACKUP/$BUNDLE_NAME" || die "cannot back up $BUNDLE"
+    MIGRATE_BUNDLE_SAVED=true
+  fi
+
+  MULLION_WRAPPER_MIGRATING=1 bash "${BASH_SOURCE[0]}" build --home "$HOME_DIR" --node "$node" \
+    --rewrites-plist >/dev/null || die "could not install $BUNDLE_NAME; the job's plist and bundle are unchanged"
+  rewrite_plist "$MIGRATE_PLIST" "$node" || die "could not rewrite $MIGRATE_PLIST"
+
+  rm -rf "$MIGRATE_BACKUP"
+  MIGRATE_BACKUP=""
+  echo "$BUNDLE_NAME now runs the launcher instead of a copy of node, so Full Disk Access (and any other privacy permission) for \"Mullion Server\" must be granted again: System Settings -> Privacy & Security -> Full Disk Access." >&2
+  print_migrate_result true
+}
+
 case "$CMD" in
   build) cmd_build ;;
+  migrate) cmd_migrate ;;
   check) cmd_check ;;
   *) usage ;;
 esac

@@ -10,6 +10,7 @@ import { OverflowIcon } from "./ui/icons.js";
 import {
   awaitingMergeReason,
   isAwaitingMerge,
+  SUPERSEDED_TEXT,
   isMergeUnconfirmed,
 } from "./unified-board/awaitingMerge.js";
 import { taskReReviewEligible } from "./github/prNextStep.js";
@@ -343,6 +344,24 @@ export function TaskActions({
         <span className="task-detail-hint">{startFreshHint(task.retryHostId ?? "its host")}</span>
         {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
         {error && <span className="task-detail-error">{error}</span>}
+      </div>
+    );
+  }
+
+  if (task.status === "done" && task.endedSupersededAt) {
+    return (
+      <div className="task-detail-actions">
+        <div className="task-detail-actions-status">
+          <span className="task-detail-hint">
+            <strong>{SUPERSEDED_TEXT}.</strong>{" "}
+            {task.prUrl && (
+              <a href={task.prUrl} target="_blank" rel="noreferrer">
+                PR #{task.prNumber}
+              </a>
+            )}
+          </span>
+        </div>
+        {archive}
       </div>
     );
   }

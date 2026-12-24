@@ -223,6 +223,44 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 
+  it("starts the next queued task while an earlier one's dispatch is still running", async () => {
+    process.env.MULLION_TASK_MAX_CONCURRENT = "5";
+    const app = await buildApp();
+    const projectId = await createProject(
+      app,
+      fs.mkdtempSync(path.join(os.tmpdir(), "task-dispatch-test-slow-")),
+    );
+    const slow = insertReadyTask(app, projectId, 15, 0);
+    const next = insertReadyTask(app, projectId, 16, 1);
+    app.db.update(tasks).set({ status: "claimed" }).run();
+
+    const started: number[] = [];
+    let finish!: () => void;
+    vi.spyOn(
+      await import("../../src/services/task-claim.js"),
+      "dispatchClaimedTask",
+    ).mockImplementation(async (_app, taskId) => {
+      started.push(taskId);
+      if (taskId === slow.id) await new Promise<void>((resolve) => (finish = resolve));
+      return { ok: false, reason: "not-queued" };
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const sweep = dispatchQueuedTasks(app);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await sweep;
+      expect(started).toEqual([slow.id, next.id]);
+      // A later sweep leaves the one still running alone.
+      await dispatchQueuedTasks(app);
+      expect(started).toEqual([slow.id, next.id, next.id]);
+      finish();
+    } finally {
+      vi.useRealTimers();
+    }
+    await app.close();
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+  });
+
   it("backs off a task whose dispatch failed instead of retrying it on every sweep", async () => {
     process.env.MULLION_TASK_MAX_CONCURRENT = "5";
     const app = await buildApp();

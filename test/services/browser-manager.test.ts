@@ -200,7 +200,11 @@ describe("BrowserManager", () => {
   it("launches headless Chromium with --no-sandbox", async () => {
     await manager.getOrLaunch(target(1));
     expect(vi.mocked(chromium.launch)).toHaveBeenCalledWith(
-      expect.objectContaining({ headless: true, args: expect.arrayContaining(["--no-sandbox"]) }),
+      expect.objectContaining({
+        headless: true,
+        timeout: 180_000,
+        args: expect.arrayContaining(["--no-sandbox"]),
+      }),
     );
   });
 

@@ -85,6 +85,8 @@ const TASK_ROW_COLUMNS = {
   // three-state distinction (see TaskCard.tsx/TaskDetail.tsx).
   autoReturnCapAnnouncedAt: tasks.autoReturnCapAnnouncedAt,
   needsHumanReason: tasks.needsHumanReason,
+  // #4327 — raw record; withTaskDerived replaces it with what the board shows.
+  pendingReviewReturn: tasks.pendingReviewReturn,
   // The check names (and the worker's reason) behind `ci-unfixable` /
   // `ci-still-red` / `ci-cancelled` / `code-scanning-alerts`; without this entry they are written but never reach the UI.
   ciHoldNote: tasks.ciHoldNote,
@@ -116,6 +118,9 @@ const TASK_ROW_COLUMNS = {
   // `undefined` and still reports `auto-pending` for a review the sweep will
   // not merge — the same TASK_ROW_COLUMNS silent-drop as lastReviewVerdict.
   lastReviewUnfinished: tasks.lastReviewUnfinished,
+  // Why the sweep is holding an approval; withApprovalState nulls it unless
+  // the task is `auto-pending`.
+  autoApproveHold: tasks.autoApproveHold,
   // Raw retry payload — not surfaced; withAutoReturnCapped turns it into the
   // `reviewPostPending` boolean the board shows ("review waiting to be posted").
   reviewPostPending: tasks.reviewPostPending,
@@ -261,6 +266,7 @@ const TASK_ROW_COLUMNS = {
   // above), typechecking clean while the API response quietly omitted it.
   mergedAt: tasks.mergedAt,
   archivedAt: tasks.archivedAt,
+  endedSupersededAt: tasks.endedSupersededAt,
   // Every column the shared task type names must be selected here.
 } satisfies Record<keyof TaskWorkerSlot, unknown> & Record<string, unknown>;
 

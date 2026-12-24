@@ -31,6 +31,11 @@ export async function taskMergeRoute(app: FastifyInstance) {
       if (existing.prNumber === null) {
         return reply.conflict("Task has no linked pull request to merge");
       }
+      if (existing.endedSupersededAt !== null) {
+        return reply.conflict(
+          "Task was superseded: its pull request was closed and there is nothing to merge",
+        );
+      }
 
       // "Merge anyway" (?overrideNonRequiredChecks=true): bind the override to the
       // head GitHub reports right now; the sweep merges only while it still matches.

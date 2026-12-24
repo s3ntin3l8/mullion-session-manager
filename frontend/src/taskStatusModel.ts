@@ -1,4 +1,5 @@
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+import { SUPERSEDED_TEXT } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
@@ -242,6 +243,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }
+      if (!paused && !projectOff && task.claimPacingReason) {
+        return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
+      }
       return {
         lead: paused
           ? "Queued. Auto-claim is paused, so it will not start by itself."
@@ -264,6 +268,12 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
         task.reviewFindings !== null,
       );
       if (phase) return { lead: `${phase}.` };
+      if (task.needsHumanReason === "review-return-failed") {
+        return { lead: "A human decides: re-review, approve or reject." };
+      }
+      if (task.pendingReviewReturn) {
+        return { lead: "The worker gets the review's findings once it can be restarted." };
+      }
       if (task.approvalState === "awaiting-human") {
         return { lead: "Reviewed. Approve to merge, or reject to send it back to the worker." };
       }
@@ -273,6 +283,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       return { lead: "The review is running. Approval is automatic when it passes." };
     }
     case "done":
+      if (task.endedSupersededAt) return { lead: `${SUPERSEDED_TEXT}.` };
       if (task.mergeError) {
         return {
           lead: `Approved, but the merge failed: ${task.mergeError}. Fix it on GitHub or merge by hand.`,

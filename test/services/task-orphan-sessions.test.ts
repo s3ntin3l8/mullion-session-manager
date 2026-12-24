@@ -36,6 +36,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sweepTaskSessions, TASK_ORPHAN_GRACE_MS } =
   await import("../../src/services/task-orphan-sessions.js");
+const { runTaskStep } = await import("../../src/services/task-slow-work.js");
 const { hosts, sessions, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -233,6 +234,37 @@ describe("sweepTaskSessions (#2804)", () => {
 
     expect(terminate).not.toHaveBeenCalled();
     expect(status(remote.id)).toBe("active");
+  });
+
+  it("moves past a held-open kill, and does not drop the next sweep (#4335)", async () => {
+    const { app, terminate, addSession, addTask, status } = await setup();
+    let answer = () => {};
+    terminate.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const heldTask = addTask();
+    const held = addSession({ taskId: heldTask.id });
+    const next = addSession({ taskId: addTask().id });
+
+    // Resolves although the first kill has not answered.
+    await sweepTaskSessions(app);
+    expect(terminate).toHaveBeenCalledWith(String(held.id));
+    expect(status(next.id)).toBe("killed");
+
+    const later = addSession({ taskId: addTask().id });
+    expect(await sweepTaskSessions(app)).toBe(1);
+    expect(status(later.id)).toBe("killed");
+
+    // Let the held step finish before the app closes: its task is free again.
+    answer();
+    await vi.waitFor(async () => {
+      const step = vi.fn(async () => {});
+      await runTaskStep(app, heldTask.id, step);
+      expect(step).toHaveBeenCalled();
+    });
   });
 
   it("drops an overlapping call and never throws", async () => {

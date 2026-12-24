@@ -176,11 +176,9 @@ export interface ScopeBackend {
 
   /**
    * Stop the scope owning `id`, terminating whatever it holds. Safe to call
-   * for an id this host doesn't own, or one that is already gone.
-   *
-   * Rejects when the scope could not be stopped, so it may still be running;
-   * the caller must then keep whatever is needed to reattach and to stop it
-   * again. Today only the Windows backend can establish that and reject.
+   * for an id this host doesn't own, or one that is already gone. The Windows
+   * backend rejects when it cannot confirm the session ended; do not rely on
+   * a rejection from the others (macOS returns even when processes survive).
    */
   stop(id: string): Promise<void>;
 

@@ -24,6 +24,7 @@ import { createSessionsSlice } from "./slices/sessions.js";
 import { createGitSlice } from "./slices/git.js";
 import { createGithubSlice } from "./slices/github.js";
 import { createTasksSlice, clearTaskMasterEnvCacheForTests } from "./slices/tasks.js";
+import { createTaskViewsSlice } from "./slices/taskViews.js";
 import { createEventsSlice } from "./slices/events.js";
 import { createWorkspacesSlice } from "./slices/workspaces.js";
 import { createHostsSlice } from "./slices/hosts.js";
@@ -40,6 +41,7 @@ export const useDashboardStore = create<DashboardState>()((...a) => ({
   ...createGitSlice(...a),
   ...createGithubSlice(...a),
   ...createTasksSlice(...a),
+  ...createTaskViewsSlice(...a),
   ...createEventsSlice(...a),
   ...createWorkspacesSlice(...a),
   ...createHostsSlice(...a),

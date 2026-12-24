@@ -314,16 +314,11 @@ async function reconcileRow(
   // #4176 — the last usage read, while the Session still knows its transcript.
   if (flipped.changes === 1) await refreshSessionUsage(app, row.session.id);
   if (flipped.changes === 1 && hostId === LOCAL_HOST_ID) {
-    try {
-      await app.pty.terminate(String(row.session.id));
-    } catch (err) {
-      // The liveness check already confirmed the process gone, so the rest of
-      // the teardown still has to run; the orphan sweep removes the files.
-      app.log.warn(
-        { sessionId: row.session.id, err },
-        "session reconcile: terminate failed for an exited session",
-      );
-    }
+    // A failed stop (#2076) must not skip the cleanup below: the row is
+    // already flipped, so no later pass comes back to it.
+    await app.pty.terminate(String(row.session.id)).catch((err) => {
+      app.log.warn({ err, sessionId: row.session.id }, "failed to stop an exited session's scope");
+    });
   }
 
   // Unconditional regardless of the CAS above — both are keyed to

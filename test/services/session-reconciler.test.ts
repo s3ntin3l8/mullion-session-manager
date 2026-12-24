@@ -210,23 +210,6 @@ describe("reconcileExitedSessions", () => {
     expect(await statusOf(app, sessionId)).toBe("active");
   });
 
-  // Issue #4341 — a backend's stop() can reject; the pass still finishes.
-  it("finishes the teardown of an exited session whose terminate fails", async () => {
-    const { app, sessionId } = await openWithSession();
-    mockMasterAlive(app, false);
-    const terminate = vi.spyOn(app.pty, "terminate").mockRejectedValue(new Error("stop failed"));
-    const warn = vi.spyOn(app.log, "warn");
-
-    await expect(reconcileExitedSessions(app)).resolves.toBeUndefined();
-
-    expect(terminate).toHaveBeenCalledWith(String(sessionId));
-    expect(await statusOf(app, sessionId)).toBe("exited");
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId }),
-      "session reconcile: terminate failed for an exited session",
-    );
-  });
-
   // Issue #1770 — the END-TO-END assertion, with the real liveness path
   // (no stubbed isMasterAliveStateBatch): a scope created BEFORE this
   // instance's sessions dir moved keeps its socket in one of the instance's
@@ -900,6 +883,19 @@ describe("reconcileExitedSessions", () => {
 
     expect(terminateSpy).toHaveBeenCalledWith(id);
     expect(fs.existsSync(tokenPath)).toBe(false);
+  });
+
+  // #2076 — stop() can reject; the row is already flipped, so what follows
+  // the terminate must still run.
+  it("still cleans up after a terminate that fails", async () => {
+    const { app } = await openWithSession();
+    vi.spyOn(app.pty, "terminate").mockRejectedValue(new Error("could not stop"));
+    const cleanup = vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockResolvedValue(true);
+    mockMasterAlive(app, false);
+
+    await reconcileExitedSessions(app);
+
+    expect(cleanup).toHaveBeenCalled();
   });
 
   it("does not terminate when it lost the CAS to another writer (H7)", async () => {

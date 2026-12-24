@@ -20,6 +20,12 @@ import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { openDraftPRForTask } from "../services/task-promote.js";
 import { recordRebasePushAncestry } from "../services/task-rebase-ancestry.js";
+import {
+  MAX_BASE_CONFLICT_REPEATS,
+  baseConflictGuidance,
+  checkTaskBranchMergesIntoBase,
+  spendBaseConflictRepeat,
+} from "../services/task-base-conflict.js";
 
 // Statuses a worker session can still be pushing in: a review-fix or CI-fix
 // round (back in `in_progress`), and the auto-rebase worker, which runs against
@@ -75,6 +81,27 @@ export async function taskPushRoute(app: FastifyInstance) {
       if (!project) return reply.notFound("Project not found");
 
       const hostId = resolveTaskWorkerHost(app, task, project);
+      // #4352 — an open rebase attempt (never a review/CI fix round) is not
+      // pushed while its tip conflicts with the freshly fetched base.
+      if (
+        task.rebaseSpawnHeadSha !== null &&
+        task.status !== "in_progress" &&
+        task.baseConflictRepeats < MAX_BASE_CONFLICT_REPEATS
+      ) {
+        const check = await checkTaskBranchMergesIntoBase(app, task, hostId);
+        if (check.state === "conflicts" && spendBaseConflictRepeat(app, task.id, check.paths)) {
+          const guidance = baseConflictGuidance(check, "then call this again.");
+          return reply.code(409).send({
+            statusCode: 409,
+            error: "Conflict",
+            message: guidance,
+            ok: false,
+            reason: "base-conflict",
+            paths: check.paths,
+            guidance,
+          });
+        }
+      }
       const outcome = await openDraftPRForTask(app, task, project, hostId);
       if (outcome.ok) {
         // A rebase attempt records whether this head contained the base tip

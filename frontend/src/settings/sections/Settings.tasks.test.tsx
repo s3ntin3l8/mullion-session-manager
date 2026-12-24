@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import { useDashboardStore } from "../../store/index.js";
@@ -204,6 +204,44 @@ describe("Settings -> Task Master", () => {
 
     expect(useDashboardStore.getState().settings.taskMaster.autoApproveFollowUps).toBe(true);
     __flushPendingSettingsPatchForTests();
+  });
+
+  it("edits the three claim-pacing settings, clamped on commit (#4159)", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    await screen.findByText("Slow claiming: host load");
+
+    for (const [label, typed] of [
+      ["Slow claiming: host load", "1.5"],
+      ["Slow claiming: provider quota", "200"],
+      ["Slow claiming: rate-limited tasks", "3"],
+    ]) {
+      const row = screen.getByText(label).closest(".settings-row") as HTMLElement;
+      const input = row.querySelector("input[type=number]") as HTMLInputElement;
+      await user.clear(input);
+      await user.type(input, typed);
+      await user.tab();
+    }
+
+    expect(useDashboardStore.getState().settings.taskMaster.pacing).toEqual({
+      maxLoadPerCore: 1.5,
+      quotaSlowdownPercent: 100,
+      rateLimitParkThreshold: 3,
+    });
+  });
+
+  it("leaves a half-typed load limit alone and commits nothing for an empty one", async () => {
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    const row = (await screen.findByText("Slow claiming: host load")).closest(".settings-row");
+    const input = row!.querySelector("input[type=number]") as HTMLInputElement;
+
+    // What a browser reports while the text is "1.".
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.blur(input);
+
+    expect(input.value).toBe("1");
+    expect(useDashboardStore.getState().settings.taskMaster.pacing.maxLoadPerCore).toBe(1);
   });
 
   it("edits the rate-limit grace period and shows its server default", async () => {
@@ -418,6 +456,50 @@ describe("Settings -> Task Master", () => {
         body: JSON.stringify({ taskMaster: { trustedLogins: ["octocat", "my-bot"] } }),
       }),
     );
+  });
+
+  it("sends the overlap ignore list on blur, one pattern per line", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    useDashboardStore.setState({
+      settings: makeAppSettings({ taskMaster: makeTaskMaster({ enabled: "on" }) }),
+    });
+
+    const input = await screen.findByLabelText("Files that may overlap");
+    await user.clear(input);
+    await user.type(input, " docs/** {Enter}{Enter}a.txt");
+    await user.tab();
+    __flushPendingSettingsPatchForTests();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ taskMaster: { fileOverlapIgnore: ["docs/**", "a.txt"] } }),
+      }),
+    );
+  });
+
+  it("disables the overlap ignore list while the overlap switch is off", async () => {
+    useDashboardStore.setState({
+      settings: makeAppSettings({
+        taskMaster: makeTaskMaster({ enabled: "on", avoidFileOverlap: false }),
+      }),
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
+  });
+
+  it("disables the overlap ignore list while Task Master is off", async () => {
+    useDashboardStore.setState({
+      settings: makeAppSettings({
+        taskMaster: makeTaskMaster({ enabled: "off", avoidFileOverlap: true }),
+      }),
+    });
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
   });
 
   it("Reset writes every sentinel back in one patch, from an install with every field overridden", async () => {

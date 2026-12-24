@@ -500,6 +500,10 @@
   resize: vertical;
   box-sizing: border-box;
 }
+.settings-mcp-textarea:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .settings-mcp-textarea:focus {
   outline: none;
   border-color: var(--accent-solid);

@@ -467,6 +467,14 @@ export interface HtmlItemsSummary {
 // (services/task-wait-kind.ts) and filtered on by the Tasks board (#4224).
 export type TaskWaitKind = "blocker" | "blocker-check" | "slot" | "limit" | "other";
 
+// A changes-requested review whose findings still wait to reach the worker,
+// because restarting it failed (#4327). Never carries the prompt.
+export interface PendingReviewReturnView {
+  since: string;
+  hostId: string;
+  hostUnreachable: boolean;
+}
+
 // The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).
 export type TaskMoveTarget = "top" | "bottom";
 
@@ -505,3 +513,31 @@ export interface TaskPrerequisiteList {
   /** The task's own blockers could not be read. */
   blockersUnknown: boolean;
 }
+
+/** Why the auto-approve sweep is holding an approved task (`tasks.autoApproveHold`). */
+export const AUTO_APPROVE_HOLD_REASONS = [
+  "github-rate-limited",
+  "github-unavailable",
+  "ci-pending",
+  "ci-failing",
+  "ci-cancelled",
+  "ci-missing",
+  "ci-runs-unreadable",
+  "check-runs-unreadable",
+  "mergeability-pending",
+  "merge-conflict",
+  "pr-closed",
+  "pr-comments",
+  "review-post-pending",
+  "review-unfinished",
+  "review-comments-unreadable",
+  "review-comments-incomplete",
+  "dirty-tree",
+  "workflow-approval-required",
+  "rebase-needed",
+  "push-forbidden",
+  "push-failed",
+  "host-unsupported",
+  "no-worktree",
+] as const;
+export type AutoApproveHoldReason = (typeof AUTO_APPROVE_HOLD_REASONS)[number];

@@ -1,14 +1,17 @@
 import type { Task } from "../api/types.js";
 import {
   approvalStateText,
+  holdNeedsPerson,
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
 } from "../needsHuman.js";
 
 // There is no "waiting" status: a task is waiting when it is `claimed` and
-// `failureReason` is set (dispatch held — host offline, parked).
+// `failureReason` is set (dispatch held — host offline, parked), or when a
+// review's findings wait to reach its worker (#4327).
 function isWaiting(t: Task): boolean {
+  if (t.status === "reviewing") return !!t.pendingReviewReturn;
   return t.status === "claimed" && !!t.failureReason;
 }
 
@@ -28,9 +31,9 @@ export function taskBucket(t: Task): TaskBucket | null {
   if (t.archivedAt) return null;
   if (t.status === "failed") return "failed";
   if (t.status === "ready") return "ready";
+  if (isWaiting(t)) return "waiting";
   if (t.status === "reviewing")
     return t.approvalState === "awaiting-human" ? "awaitingApproval" : "reviewing";
-  if (isWaiting(t)) return "waiting";
   if (t.status === "claimed" || t.status === "in_progress") return "running";
   return needsYouReason(t) ? "attention" : null;
 }
@@ -47,6 +50,9 @@ export type TaskNeedsYouKind = "failed" | "review" | "stopped";
 export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind } | null {
   if (t.archivedAt) return null;
   if (t.status === "in_progress" && t.needsHumanReason === "worker-not-started") {
+    return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
+  }
+  if (t.status === "reviewing" && t.needsHumanReason === "review-return-failed") {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }
   if (t.status === "failed") return { reason: t.failureReason ?? "failed", kind: "failed" };
@@ -70,6 +76,12 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   }
   if (isMergeNeedsHumanReason(t.needsHumanReason)) {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
+  }
+  if (t.approvalState === "auto-pending" && holdNeedsPerson(t.autoApproveHold)) {
+    return {
+      reason: approvalStateText(t.approvalState, t.autoReturnRounds, t.autoApproveHold),
+      kind: "review",
+    };
   }
   if (t.autoReturnCapped) {
     return {

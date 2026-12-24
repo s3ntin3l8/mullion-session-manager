@@ -7,7 +7,7 @@
 // the one place that decides which terminal state such a task gets, shared by
 // the reconciler's sweeps and the `pull_request` webhook.
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { clearMergeNeedsHumanReason, mergeRecordedSet } from "./task-merge-human.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
@@ -21,6 +21,7 @@ import {
   cleanupTaskWorktree,
 } from "./task-approve.js";
 import { syncTaskTransition } from "./task-github-sync.js";
+import { syncSupersededIssue } from "./task-superseded-close.js";
 import { recordTaskTransition } from "./task-state.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -218,7 +219,10 @@ export async function endReviewingTask(
   const common = {
     rebaseStartedAt: null,
     mergeError: null,
-    needsHumanReason: clearMergeNeedsHumanReason,
+    needsHumanReason: sql<
+      string | null
+    >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
+    pendingReviewReturn: null,
     completedAt: now,
   };
   const patch =
@@ -230,7 +234,7 @@ export async function endReviewingTask(
             status: "done" as const,
             ...mergeRecordedSet(mergedAt ?? now, { archivedAt: mergedAt ?? now }),
           }
-        : { ...common, status: "done" as const };
+        : { ...common, status: "done" as const, endedSupersededAt: now };
 
   const [updated] = app.db
     .update(tasks)
@@ -248,9 +252,13 @@ export async function endReviewingTask(
     via: `pr-${end}`,
     context: { prNumber: task.prNumber },
   });
-  await syncTaskTransition(app, updated, project, terminal, {
-    prUrl: updated.prUrl ?? undefined,
-  });
+  // Superseded has no merge coming to close the issue, so it settles it here.
+  if (end === "superseded") await syncSupersededIssue(app, updated, project);
+  else {
+    await syncTaskTransition(app, updated, project, terminal, {
+      prUrl: updated.prUrl ?? undefined,
+    });
+  }
   if (end === "merged") cleanupMergedTaskBranch(app, updated, project);
   else cleanupTaskWorktree(app, updated, project);
   cleanupTaskSessions(app, updated);

@@ -25,6 +25,7 @@ import type { FastifyInstance } from "fastify";
 import { KNOWN_AGENTS } from "./agent-detect.js";
 import { getStoredSettings } from "./settings.js";
 import {
+  cardPercentUsed,
   fetchRunwayLimits,
   isCardExhausted,
   isCardWindowReset,
@@ -63,6 +64,10 @@ interface AgentQuarantine {
  */
 const quarantined = new Map<string, AgentQuarantine>();
 
+/** Issue #4159 — each mapped target's used share per card, from the last
+ * snapshot, so auto-claim can slow down before the provider runs out. */
+const usage = new Map<string, { percent: number; resetAt: Date | null; confirmedAt: Date }[]>();
+
 /** When the last poll ran, so the operator's own interval is what paces the
  * refresh rather than the sweep tick. */
 let lastPolledAt: number | null = null;
@@ -87,6 +92,7 @@ const MAX_STALE_QUARANTINE_MS = 30 * 60_000;
 /** Test hook — forgets every quarantine. */
 export function resetRunwayQuarantine(): void {
   quarantined.clear();
+  usage.clear();
   lastPolledAt = null;
   staleCeiling = null;
 }
@@ -286,6 +292,33 @@ export function agentQuarantineInfo(
 }
 
 /**
+ * The most-used window Runway reports for a target, in percent, or null when
+ * it says nothing current. A reading older than the staleness ceiling, or
+ * whose window has since reset, says nothing.
+ */
+export function agentQuotaPercent(app: FastifyInstance, target: string): number | null {
+  const now = Date.now();
+  const current = (usage.get(target) ?? []).filter(
+    (u) =>
+      (u.resetAt === null || u.resetAt.getTime() > now) &&
+      now - u.confirmedAt.getTime() < staleCeilingMs(app),
+  );
+  return current.length === 0 ? null : Math.max(...current.map((u) => u.percent));
+}
+
+function recordUsage(app: FastifyInstance, limits: RunwayLimits): void {
+  usage.clear();
+  for (const card of limits.cards) {
+    const percent = cardPercentUsed(card);
+    if (percent === null) continue;
+    for (const target of targetsForProvider(app, card.providerId)) {
+      const entry = { percent, resetAt: card.resetAt, confirmedAt: limits.fetchedAt };
+      usage.set(target, [...(usage.get(target) ?? []), entry]);
+    }
+  }
+}
+
+/**
  * Applies a quota snapshot: quarantines the agents whose provider is out of
  * quota, and lifts the ones that are not.
  *
@@ -297,6 +330,7 @@ export function agentQuarantineInfo(
 export function applyRunwaySnapshot(app: FastifyInstance, limits: RunwayLimits): void {
   const settings = getStoredSettings(app.db);
   const now = new Date();
+  recordUsage(app, limits);
 
   // Runway can report SEVERAL cards for one provider (they are per model
   // and per window — `model_id` / `variant` / `window_type` all split them).
@@ -397,6 +431,7 @@ export async function pollRunwayQuota(
 
   if (!isRunwayConfigured(app)) {
     // Unconfigured: release everything.
+    usage.clear();
     if (quarantined.size > 0) {
       quarantined.clear();
       return { changed: true, quarantinedAgents: [] };

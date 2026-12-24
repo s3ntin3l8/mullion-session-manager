@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { claimPacingReason } from "../services/task-claim-pacing-sweep.js";
 import { registerTaskReviewRoutes } from "./tasks-review-routes.js";
 import { registerTaskPrerequisiteRoutes } from "./task-prerequisites-routes.js";
 import { registerTaskBatchRoutes } from "./task-batch-routes.js";
@@ -51,7 +52,12 @@ import {
 } from "../services/task-branch-delete.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { resolveCleanupTarget } from "../services/task-cleanup.js";
-import { isOutcomeUnknown, unknownOutcomeText } from "../services/remote-host-errors.js";
+import {
+  isOutcomeUnknown,
+  slowHostDetail,
+  slowHostSentenceIn,
+  unknownOutcomeText,
+} from "../services/remote-host-errors.js";
 import { resolveGitHubToken, getToken, getIntegration } from "../services/github-integration.js";
 import {
   computeCanDismiss,
@@ -339,6 +345,16 @@ function withAutoReturnCapped<
   };
 }
 
+/** #4159 — why auto-claim is passing this ready task over, for its status line. */
+function withClaimPacing<T extends { id: number; status: string }>(
+  app: FastifyInstance,
+  row: T,
+  taskMaster: { enabled: boolean; autoClaimPaused: boolean },
+): T & { claimPacingReason: string | null } {
+  const paced = row.status === "ready" && taskMaster.enabled && !taskMaster.autoClaimPaused;
+  return { ...row, claimPacingReason: paced ? claimPacingReason(app, row.id) : null };
+}
+
 interface ListTasksQuery {
   status?: string;
   projectId?: string;
@@ -371,14 +387,18 @@ export async function tasksRoute(app: FastifyInstance) {
       const taskMaster = resolveTaskMasterConfig(app);
       const taskMasterEnabled = taskMaster.enabled;
       return rows.map((row) =>
-        withWaitKind(
-          withBlockedState(
-            withApprovalState(
-              app,
-              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-              taskMasterEnabled,
+        withClaimPacing(
+          app,
+          withWaitKind(
+            withBlockedState(
+              withApprovalState(
+                app,
+                withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+                taskMasterEnabled,
+              ),
             ),
           ),
+          taskMaster,
         ),
       );
     },
@@ -393,14 +413,18 @@ export async function tasksRoute(app: FastifyInstance) {
     const row = getTaskRowById(app, taskId);
     const taskMaster = resolveTaskMasterConfig(app);
     return row
-      ? withWaitKind(
-          withBlockedState(
-            withApprovalState(
-              app,
-              withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
-              taskMaster.enabled,
+      ? withClaimPacing(
+          app,
+          withWaitKind(
+            withBlockedState(
+              withApprovalState(
+                app,
+                withAutoReturnCapped(withTaskDerived(app, row), taskMaster),
+                taskMaster.enabled,
+              ),
             ),
           ),
+          taskMaster,
         )
       : null;
   }
@@ -793,10 +817,17 @@ export async function tasksRoute(app: FastifyInstance) {
   async function teardownAbandonedTask(
     task: TaskRow,
     project: ProjectRow,
-  ): Promise<{ worktreeRemoved: boolean; branchDeleted: boolean; unknown: string[] }> {
+  ): Promise<{
+    worktreeRemoved: boolean;
+    branchDeleted: boolean;
+    unknown: string[];
+    slow?: string;
+  }> {
     // Steps whose connection dropped after the request was sent: the host may
     // have done them, so the caller says so instead of reporting nothing.
     const unknown: string[] = [];
+    // Set when one of them was only slow to answer, which changes the wording.
+    let slow: string | undefined;
     stopHermesRunQuietly(app, task.reviewRunId);
     for (const sessionId of new Set([task.sessionId, task.reviewSessionId])) {
       if (sessionId === null) continue;
@@ -827,7 +858,10 @@ export async function tasksRoute(app: FastifyInstance) {
           { err, worktreePath: task.worktreePath, taskId: task.id },
           "abandon: removeWorktree threw",
         );
-        if (isOutcomeUnknown(err)) unknown.push("the worktree removal");
+        if (isOutcomeUnknown(err)) {
+          unknown.push("the worktree removal");
+          slow = slowHostDetail(err);
+        }
       }
     }
 
@@ -853,12 +887,15 @@ export async function tasksRoute(app: FastifyInstance) {
             { taskId: task.id, branch: task.branchName, reason: result.reason },
             "abandon: deleteBranch did not delete",
           );
-          if (result.reason === "outcome-unknown") unknown.push("the branch delete");
+          if (result.reason === "outcome-unknown") {
+            unknown.push("the branch delete");
+            slow ??= slowHostSentenceIn(result.detail);
+          }
         }
       }
     }
 
-    return { worktreeRemoved, branchDeleted, unknown };
+    return { worktreeRemoved, branchDeleted, unknown, slow };
   }
 
   app.delete<{ Params: { id: string }; Querystring: { force?: string } }>(
@@ -948,7 +985,7 @@ export async function tasksRoute(app: FastifyInstance) {
           // cleanup may have run (or not) and is not safe to repeat blindly.
           return {
             outcomeUnknown: torndown.unknown,
-            message: unknownOutcomeText(torndown.unknown.join(" and ")),
+            message: unknownOutcomeText(torndown.unknown.join(" and "), torndown.slow),
           };
         }
       }

@@ -18,6 +18,7 @@
 // handle after a successful push makes the next dispatch review that tip;
 // auto-approve will not spend the old verdict on it. A session review reads
 // the worktree itself, so its handle stays.
+import { runTaskStep } from "./task-slow-work.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, or } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
@@ -92,51 +93,53 @@ export async function retryUnpushedExistingPrs(
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        if (task.prNumber === null) continue;
-        if (!deps.backoff.shouldAttempt(task.id, now)) continue;
-        if (!headReadBackoff.shouldAttempt(task.id, now)) continue;
-        if (await isProjectGitHubPaused(app, project, "read")) continue;
-        if (attempted >= MAX_PER_SWEEP) return;
-        // Synchronous with the cap check: two host loops only interleave at await.
-        attempted++;
-        headReadBackoff.record(task.id, now);
+        await runTaskStep(app, task.id, async () => {
+          if (task.prNumber === null) return;
+          if (!deps.backoff.shouldAttempt(task.id, now)) return;
+          if (!headReadBackoff.shouldAttempt(task.id, now)) return;
+          if (await isProjectGitHubPaused(app, project, "read")) return;
+          if (attempted >= MAX_PER_SWEEP) return;
+          // Synchronous with the cap check: two host loops only interleave at await.
+          attempted++;
+          headReadBackoff.record(task.id, now);
 
-        const headSha = await pullRequestHeadSha(app, task, project);
-        if (headSha === null) continue;
-        const { ahead } = await worktreeAheadOfPr(app, task, headSha);
-        if (!ahead) continue;
+          const headSha = await pullRequestHeadSha(app, task, project);
+          if (headSha === null) return;
+          const { ahead } = await worktreeAheadOfPr(app, task, headSha);
+          if (!ahead) return;
 
-        const recorded = deps.backoff.record(task.id, now);
-        const failure = await deps.push(task, project);
-        if (failure !== null) {
-          if (
-            failure !== "workflow-approval-required" &&
-            recorded.attempts >= UNPUSHED_HEAD_MAX_PUSHES
-          ) {
-            recordGithubSyncError(
-              app,
-              task.id,
-              `The branch's latest commits could not be pushed after ${recorded.attempts} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
-            );
+          const recorded = deps.backoff.record(task.id, now);
+          const failure = await deps.push(task, project);
+          if (failure !== null) {
+            if (
+              failure !== "workflow-approval-required" &&
+              recorded.attempts >= UNPUSHED_HEAD_MAX_PUSHES
+            ) {
+              recordGithubSyncError(
+                app,
+                task.id,
+                `The branch's latest commits could not be pushed after ${recorded.attempts} attempts. The review is held until the pull request carries that head. Clean the worktree or fix the push.`,
+              );
+            }
+            return;
           }
-          continue;
-        }
-        // The run reviewed the old pull request head. Drop the handle so the
-        // next dispatch reviews the tip this push added, and auto-approve
-        // cannot spend the old verdict on it.
-        if (task.reviewRunId !== null && task.reviewRunIngestedId === task.reviewRunId) {
-          app.db
-            .update(tasks)
-            .set({ ...CLEARED_REVIEW_RUN, reviewSpawnClaimedAt: null })
-            .where(
-              and(
-                eq(tasks.id, task.id),
-                eq(tasks.status, "reviewing"),
-                eq(tasks.reviewRunId, task.reviewRunId),
-              ),
-            )
-            .run();
-        }
+          // The run reviewed the old pull request head. Drop the handle so the
+          // next dispatch reviews the tip this push added, and auto-approve
+          // cannot spend the old verdict on it.
+          if (task.reviewRunId !== null && task.reviewRunIngestedId === task.reviewRunId) {
+            app.db
+              .update(tasks)
+              .set({ ...CLEARED_REVIEW_RUN, reviewSpawnClaimedAt: null })
+              .where(
+                and(
+                  eq(tasks.id, task.id),
+                  eq(tasks.status, "reviewing"),
+                  eq(tasks.reviewRunId, task.reviewRunId),
+                ),
+              )
+              .run();
+          }
+        });
       }
     }),
   );

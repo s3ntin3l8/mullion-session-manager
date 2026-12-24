@@ -1,3 +1,4 @@
+import { runTaskStep } from "./task-slow-work.js";
 import { and, asc, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -72,6 +73,8 @@ export async function repollUnmergedDoneTasks(
         isNotNull(tasks.prNumber),
         isNull(tasks.mergedAt),
         isNull(tasks.mergeRequestedAt),
+        // #4337 — superseded: the PR is closed with nothing to merge.
+        isNull(tasks.endedSupersededAt),
         // Archived (cleared) tasks are finished business; do not poll them forever.
         isNull(tasks.archivedAt),
         lte(tasks.completedAt, new Date(now - REPOLL_GRACE_MS)),
@@ -91,23 +94,28 @@ export async function repollUnmergedDoneTasks(
   let polled = 0;
   for (const { task, project } of rows) {
     if (polled >= MAX_REPOLLS_PER_SWEEP) return;
-    if (await isProjectGitHubPaused(app, project)) continue;
-    polled++;
-    recordPoll(task.id, now);
-    try {
-      const repoRef = await resolveRepoRef(app, project);
-      const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;
-      if (!repoRef || !token || task.prNumber === null) continue;
-      const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
-      if (pr.merged) {
-        onMerged(app, task, project, pr.mergedAt ? new Date(pr.mergedAt) : undefined);
-      } else if (pr.state === "closed") {
-        await flagClosedUnmergedDoneTask(app, task, project);
+    await runTaskStep(app, task.id, async () => {
+      if (await isProjectGitHubPaused(app, project)) return;
+      polled++;
+      recordPoll(task.id, now);
+      try {
+        const repoRef = await resolveRepoRef(app, project);
+        const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;
+        if (!repoRef || !token || task.prNumber === null) return;
+        const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
+        if (pr.merged) {
+          onMerged(app, task, project, pr.mergedAt ? new Date(pr.mergedAt) : undefined);
+        } else if (pr.state === "closed") {
+          await flagClosedUnmergedDoneTask(app, task, project);
+        }
+      } catch (err) {
+        // One PR's failure (deleted, 404, a flaky read) must not end the sweep;
+        // the task is retried after REPOLL_INTERVAL_MS.
+        app.log.debug(
+          { taskId: task.id, err },
+          "task reconcile: re-poll of an approved task failed",
+        );
       }
-    } catch (err) {
-      // One PR's failure (deleted, 404, a flaky read) must not end the sweep;
-      // the task is retried after REPOLL_INTERVAL_MS.
-      app.log.debug({ taskId: task.id, err }, "task reconcile: re-poll of an approved task failed");
-    }
+    });
   }
 }

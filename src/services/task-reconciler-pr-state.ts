@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -62,6 +63,28 @@ async function endReviewingFromPr(
   return ended;
 }
 
+/**
+ * #4327 — whether a kept review return must not restart the worker because the
+ * PR has ended: the sweeps below may not have read it yet (the all-projects one
+ * is throttled), and a missed webhook leaves `mergedAt` empty. Ends the task
+ * when it can; a PR inside the closed grace window just waits.
+ */
+async function prEndedBeforeReturn(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<boolean> {
+  if (await isProjectGitHubPaused(app, project, "read")) return false;
+  // An unreadable PR must not hold the retry back for as long as GitHub is down.
+  const current = await fetchPrLifecycle(app, task, project).catch((err: unknown) => {
+    app.log.warn({ err, taskId: task.id }, "task reconcile: could not read the PR before a retry");
+    return null;
+  });
+  if (!current || (current.prState === "open" && !current.merged)) return false;
+  await endReviewingFromPr(app, task, project, current);
+  return true;
+}
+
 // #2103 — how often the all-projects reviewing sweep re-reads one task's PR.
 // Projects with autoApprove already read it every tick; this is the slow
 // safety net for the rest, so a closed PR is noticed within minutes without a
@@ -116,27 +139,29 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
-    const last = reviewingPrStateCheckedAt.get(task.id);
-    if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) continue;
-    if (await isProjectGitHubPaused(app, project, "read")) continue;
-    checked++;
-    reviewingPrStateCheckedAt.set(task.id, now);
-    try {
-      const current = await fetchPrLifecycle(app, task, project);
-      if (current && (await endReviewingFromPr(app, task, project, current))) {
-        reviewingPrStateCheckedAt.delete(task.id);
-        continue;
+    await runTaskStep(app, task.id, async () => {
+      const last = reviewingPrStateCheckedAt.get(task.id);
+      if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) return;
+      if (await isProjectGitHubPaused(app, project, "read")) return;
+      checked++;
+      reviewingPrStateCheckedAt.set(task.id, now);
+      try {
+        const current = await fetchPrLifecycle(app, task, project);
+        if (current && (await endReviewingFromPr(app, task, project, current))) {
+          reviewingPrStateCheckedAt.delete(task.id);
+          return;
+        }
+        if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
+          reviewingPrStateCheckedAt.delete(task.id);
+        }
+      } catch (err) {
+        app.log.warn(
+          { err, taskId: task.id, prNumber: task.prNumber },
+          "task reconcile: reviewing PR-state check failed — retrying later",
+        );
       }
-      if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
-        reviewingPrStateCheckedAt.delete(task.id);
-      }
-    } catch (err) {
-      app.log.warn(
-        { err, taskId: task.id, prNumber: task.prNumber },
-        "task reconcile: reviewing PR-state check failed — retrying later",
-      );
-    }
+    });
   }
 }
 
-export { endReviewingFromPr, processReviewingPrState };
+export { endReviewingFromPr, prEndedBeforeReturn, processReviewingPrState };
