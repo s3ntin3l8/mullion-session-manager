@@ -1,6 +1,5 @@
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
-import { terminateForSweep } from "./task-bounded-terminate.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
@@ -15,6 +14,11 @@ import {
   taskWorkerSessionName,
 } from "./session-live-info.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+// closeSessionBrowserBindings — the same "confirmed-terminate" side effect
+// reseedTaskIfSessionExited's own force path applies (task-reseed.ts); see
+// attemptAutoRebase's stale-attempt-termination branch below for why this
+// needs it too.
+import { closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { getStoredSettings } from "./settings.js";
@@ -286,8 +290,9 @@ async function stopRebaseWorkerSession(
   if (session.status !== "active") return;
   await refreshSessionUsage(app, session.id);
   try {
-    const backend = resolveBackend(app, resolveSessionHostId(app, session));
-    await terminateForSweep(app, backend, session.id);
+    await resolveBackend(app, resolveSessionHostId(app, session)).terminate(String(session.id));
+    app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, session.id)).run();
+    closeSessionBrowserBindings(app, session.id);
   } catch (err) {
     app.log.warn(
       { err, taskId, sessionId: session.id },
@@ -441,9 +446,6 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
     }),
   );
 }
-
-const STILL_STOPPING =
-  "Conflicts with main — auto-rebase waiting: the previous session is still stopping";
 
 /**
  * What an `attemptAutoRebase` call did: `spawned` a worker, is `waiting` (an
@@ -609,10 +611,13 @@ export async function attemptAutoRebase(
     if (session?.status === "active") {
       await refreshSessionUsage(app, task.sessionId);
       try {
-        if ((await terminateForSweep(app, backend, task.sessionId)) === "pending") {
-          recordMergeError(app, task.id, STILL_STOPPING);
-          return "waiting";
-        }
+        await backend.terminate(String(task.sessionId));
+        app.db
+          .update(sessions)
+          .set({ status: "killed" })
+          .where(eq(sessions.id, task.sessionId))
+          .run();
+        closeSessionBrowserBindings(app, task.sessionId);
       } catch (err) {
         // Word the message by how this block was entered.
         const priorAttempt = task.rebaseStartedAt !== null;
@@ -660,10 +665,13 @@ export async function attemptAutoRebase(
     if (reviewSession?.status === "active") {
       await refreshSessionUsage(app, task.reviewSessionId);
       try {
-        if ((await terminateForSweep(app, backend, task.reviewSessionId)) === "pending") {
-          recordMergeError(app, task.id, STILL_STOPPING);
-          return "waiting";
-        }
+        await backend.terminate(String(task.reviewSessionId));
+        app.db
+          .update(sessions)
+          .set({ status: "killed" })
+          .where(eq(sessions.id, task.reviewSessionId))
+          .run();
+        closeSessionBrowserBindings(app, task.reviewSessionId);
       } catch (err) {
         app.log.warn(
           { err, taskId: task.id, reviewSessionId: task.reviewSessionId },

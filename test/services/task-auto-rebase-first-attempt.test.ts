@@ -63,6 +63,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const lifecycle = await import("../../src/services/session-lifecycle.js");
+const { isTaskBusy } = await import("../../src/services/task-slow-work.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -176,10 +177,15 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     await app.close();
   });
 
-  it("moves on from a terminate that is slow to answer, and spawns nothing yet", async () => {
+  it("moves on from a slow terminate, holds the task, and rebases once it is answered", async () => {
     const { app, task, worker } = await setup("p-first-rebase-slow");
-    const terminate = vi.spyOn(app.pty, "terminate").mockReturnValue(new Promise(() => {}));
-    const create = vi.spyOn(lifecycle, "createSessionRecord");
+    let answer!: () => void;
+    const terminate = vi
+      .spyOn(app.pty, "terminate")
+      .mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    const create = vi
+      .spyOn(lifecycle, "createSessionRecord")
+      .mockResolvedValue({ ok: false, reason: "host-unreachable" } as never);
     create.mockClear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -198,7 +204,11 @@ describe("a first auto-rebase attempt and the task's idle original worker", () =
     expect(create).not.toHaveBeenCalled();
     const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!;
     expect(row.sessionId).toBe(worker.id);
-    expect(row.mergeError).toContain("still stopping");
+    expect(isTaskBusy(task.id)).toBe(true);
+
+    answer();
+    await vi.waitFor(() => expect(isTaskBusy(task.id)).toBe(false));
+    expect(create).toHaveBeenCalledOnce();
     await app.close();
   });
 
