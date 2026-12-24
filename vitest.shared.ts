@@ -59,7 +59,8 @@ export const worktreeExcludes = [".wt/**", ".claude/worktrees/**", ".mullion-wor
 // over this default - including the value Mullion's shell integration exports
 // into agent sessions (sized from the load at session launch). This default
 // is what applies when that variable is unset. CI runners are dedicated and
-// small, so under `CI` it stays unset and Vitest keeps its own default.
+// small, so under `CI` it stays unset and Vitest keeps its own default, except
+// for the Linux backend shards: `vitest.config.ts` sets one worker per core.
 export const maxWorkers: number | undefined = process.env.CI
   ? undefined
   : Math.max(2, Math.floor(availableParallelism() / 3));

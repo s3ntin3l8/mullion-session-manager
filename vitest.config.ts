@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig, configDefaults } from "vitest/config";
 import { coverageConfig, maxWorkers, reporters, worktreeExcludes } from "./vitest.shared.js";
 
@@ -38,7 +39,13 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, "frontend/**", ...worktreeExcludes, "test/e2e/**"],
     coverage: coverageConfig,
     reporters,
-    maxWorkers,
+    // The Linux CI shards use every core. Vitest's default leaves one free, but
+    // these tests wait a lot (timers, child processes): on a 4-core runner, 4
+    // workers took 7.5-8.5% less time than 3 on each of the four shards, and 5
+    // were no faster than 4. Not on Windows: that job spawns real terminals,
+    // which fail under load. VITEST_MAX_WORKERS still overrides this.
+    maxWorkers:
+      process.env.CI && process.platform === "linux" ? availableParallelism() : maxWorkers,
     // Most tests here call buildApp(), which stands up a full Fastify
     // instance (db migrations, PtyManager, hooks.sock). Under
     // `test-shards: 2` on a CI runner (~90 files/shard, 51s of import alone
