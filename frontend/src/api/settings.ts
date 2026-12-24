@@ -327,6 +327,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
     avoidFileOverlap: true,
+    fileOverlapIgnore: ["**/*.md", "visual/scenes.json", "visual/covers.json"],
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,

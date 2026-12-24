@@ -813,6 +813,9 @@ export interface AppSettings {
     // Auto-claim holds a ready task whose issue names a file an in-flight task
     // names or has changed. A manual claim is never held.
     avoidFileOverlap: boolean;
+    // Repo-relative path patterns (`*`, `**`) that never cause that hold;
+    // empty = every file counts.
+    fileOverlapIgnore: string[];
     // Model per follow-up round and agent; empty = no override. The whole map
     // is replaced by a PATCH that carries it.
     roundModels: RoundModels;

@@ -331,6 +331,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
     avoidFileOverlap: true,
+    fileOverlapIgnore: ["**/*.md", "visual/scenes.json", "visual/covers.json"],
     enabled: "inherit",
     maxConcurrent: -1,
     budgetMinutes: -1,
@@ -539,6 +540,22 @@ export function sanitizeExternalReadRoots(roots: unknown): string[] {
     if (!out.includes(trimmed)) out.push(trimmed);
   }
   return out;
+}
+
+/** Trimmed, repo-relative patterns; an over-long entry is dropped, not cut. */
+function sanitizeFileOverlapIgnore(value: unknown, defaults: string[]): string[] {
+  if (!Array.isArray(value)) return [...defaults];
+  const patterns = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter(
+      (entry) =>
+        entry !== "" &&
+        entry.length <= 200 &&
+        !entry.includes("..") &&
+        !/^(?:[/\\]|[A-Za-z]:)/.test(entry),
+    );
+  return [...new Set(patterns)].slice(0, 50);
 }
 
 export function sanitizeSettings(settings: AppSettings): AppSettings {
@@ -782,6 +799,10 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       ),
       autoApproveFollowUps: settings.taskMaster.autoApproveFollowUps === true,
       avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
+      fileOverlapIgnore: sanitizeFileOverlapIgnore(
+        settings.taskMaster.fileOverlapIgnore,
+        DEFAULT_SETTINGS.taskMaster.fileOverlapIgnore,
+      ),
       roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||
