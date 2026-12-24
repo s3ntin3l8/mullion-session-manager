@@ -296,6 +296,14 @@ describe("opening on the phone", () => {
     expectClosed();
   });
 
+  it("treats a task opened over another view's list, with no way back, as the entry point", () => {
+    renderSidebar();
+    act(() => store().openRightSidebarView("github"));
+    openTask(HERE.id);
+    popBack();
+    expectClosed();
+  });
+
   it("leaves a following picker following after Tasks list → task → back", () => {
     renderSidebar();
     openList();
@@ -323,6 +331,34 @@ describe("back in a docked sidebar", () => {
     expectList();
     expect(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("focus");
     expect(chip()).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("returns to the list's own project after a PR of another project", () => {
+    renderSidebar("desktop");
+    openList();
+    openDetail("pr", THERE);
+    expect(store().sidebarProjectId).toBe(THERE.projectId);
+    headerBack();
+    expectList();
+    expect(store().sidebarProjectId).toBe(HERE.projectId);
+    expect(store().rightSidebarProjectRequest?.projectId).toBe(HERE.projectId);
+    expect(screen.getByText(/Fix focus/)).toBeInTheDocument();
+  });
+
+  it("forgets the chip and search saved for a PR once the user moves on to another view", () => {
+    renderSidebar("desktop");
+    openList();
+    act(
+      () =>
+        void fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), {
+          target: { value: "focus" },
+        }),
+    );
+    // Through the GitHub view, so the list has already saved them on its way out.
+    act(() => store().openRightSidebarView("github"));
+    act(() => store().openRightSidebarView("git"));
+    openList();
+    expect(screen.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("");
   });
 
   it("forgets the chip and search once the user leaves for another view", () => {
