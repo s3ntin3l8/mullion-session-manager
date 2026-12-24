@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.3.86](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.85...v0.3.86) (2026-12-24)
+
+
+### Features
+
+* **github:** reserve GitHub API requests for task work and report the limit ([94b85eb](https://github.com/s3ntin3l8/mullion-session-manager/commit/94b85eb1622b67677237446e2d78df74f0efa8fb))
+* **github:** show one dashboard warning while GitHub is unreachable ([8b22648](https://github.com/s3ntin3l8/mullion-session-manager/commit/8b22648d45877cbe24f922239fd65559f64dc606))
+* **hosts:** set each host's background CPU and memory share in Settings ([a599083](https://github.com/s3ntin3l8/mullion-session-manager/commit/a59908367138e036786c3e5986fa28670a8d80a3))
+* **tasks:** auto-approve a lint-clean follow-up issue a task worker filed ([b92b3a2](https://github.com/s3ntin3l8/mullion-session-manager/commit/b92b3a29af2c929fe159f67851df62a0e28d531f))
+* **tasks:** count running fresh workers toward the review limit ([67f0129](https://github.com/s3ntin3l8/mullion-session-manager/commit/67f0129700f17aba9c044c1250ced07288b2b2ff))
+* **tasks:** file collected review nits as one low-priority sweep issue per project ([15169a8](https://github.com/s3ntin3l8/mullion-session-manager/commit/15169a82db3be481696a4dd1d74e12737db0fdb2))
+* **tasks:** hold a ready task whose issue names files an in-flight task is changing ([7faf9cd](https://github.com/s3ntin3l8/mullion-session-manager/commit/7faf9cd96611d79fdf8fb803ab4f1ce7d965abcc))
+* **tasks:** lint an issue against the Task Master authoring rules ([c1b7018](https://github.com/s3ntin3l8/mullion-session-manager/commit/c1b70189e4b1b571a71a5d6a9f49b9781ad16118))
+* **tasks:** narrow each board filter's options to the tasks matching the other filters ([541edf9](https://github.com/s3ntin3l8/mullion-session-manager/commit/541edf9cf51da7cd883ad8994998f248377dd09d))
+* **tasks:** offer to queue a blocked task's prerequisites when claiming it ([f5e019b](https://github.com/s3ntin3l8/mullion-session-manager/commit/f5e019b27305e250fe1fd94d6569401730d96ee0))
+* **tasks:** read a remote-host worktree's changed files for the file-overlap hold ([6293000](https://github.com/s3ntin3l8/mullion-session-manager/commit/6293000cd1f031e040df42265b65b931cd5bd7ec))
+* **tasks:** record token usage per task session and round ([a07c8a2](https://github.com/s3ntin3l8/mullion-session-manager/commit/a07c8a2a2e40c00269cae54fe97cde34cca05409))
+* **tasks:** select several tasks on the board and act on them together ([7071339](https://github.com/s3ntin3l8/mullion-session-manager/commit/70713394c145227deaa7f12295562a4f3b2ce57c))
+* **tasks:** show task search on the board toolbar and in the Tasks sidebar ([bc304d6](https://github.com/s3ntin3l8/mullion-session-manager/commit/bc304d6e90d6a47692242fb8ad8b0bff2622528b))
+* **tasks:** skip the suggestions round when every suggestion is docs or a nit, and collect them ([217c2e0](https://github.com/s3ntin3l8/mullion-session-manager/commit/217c2e09b5eafc3358e14921ddfa9c8e02c4f2f3))
+
+
+### Bug Fixes
+
+* **github:** pause only the credential that hit its GitHub rate limit ([17ab498](https://github.com/s3ntin3l8/mullion-session-manager/commit/17ab498037c072fe854dbbe250528c945a764b0d))
+* **github:** raise the webhook rate limit so bursts of deliveries are not refused ([8fd58bf](https://github.com/s3ntin3l8/mullion-session-manager/commit/8fd58bfe8a78999dd8da4a25fe5ad0145cf90721))
+* **sessions:** child-finish wake test fails between 23:00 and 00:00 UTC ([ce2e0c8](https://github.com/s3ntin3l8/mullion-session-manager/commit/ce2e0c864f4de359f45302ca284dda916a2e5a26))
+* **sessions:** close a session's open subagents as interrupted when its turn ends on a stop_failure ([c247475](https://github.com/s3ntin3l8/mullion-session-manager/commit/c24747560a52b2ec2e28ebf5e8e35d6e8f2ffc1a))
+* **sessions:** report a child running a long tool call as working, not needs_input from silence ([9cfcd15](https://github.com/s3ntin3l8/mullion-session-manager/commit/9cfcd1515a7473417e719809528faeb1246a95fe))
+* **tasks:** auto-approve cannot read check runs on a private repository ([16f648d](https://github.com/s3ntin3l8/mullion-session-manager/commit/16f648d025f400d648e82cf327af67c78ae413af)), refs [#4281](https://github.com/s3ntin3l8/mullion-session-manager/issues/4281)
+* **tasks:** leave base-branch commits out of the head-diverged card's local-only list ([9cd0d21](https://github.com/s3ntin3l8/mullion-session-manager/commit/9cd0d21d0600c8071f5c1c456ec7e2334dfb48b7))
+* **tasks:** log why the merge sweep holds a pull request as blocked with no known cause ([4cd5ffa](https://github.com/s3ntin3l8/mullion-session-manager/commit/4cd5ffaa39cccf91f8c58ee12f3f46d7c630a082))
+* **tasks:** re-run a cancelled CI job instead of returning the worker ([26bd3d6](https://github.com/s3ntin3l8/mullion-session-manager/commit/26bd3d6193528f49de9d263715585246aac3b9f0))
+* **tasks:** waiting on CI must not lengthen the auto-approve retry delay ([49be30d](https://github.com/s3ntin3l8/mullion-session-manager/commit/49be30d674cc0a1927bb2f0e5304282d61032598))
+* **windows:** report real CPU load so placement does not treat a busy host as idle ([e94c60f](https://github.com/s3ntin3l8/mullion-session-manager/commit/e94c60fd95a7bcb79baef13cd56fb6d1d7175ede))
+* **worktrees:** a failed worktree add on Windows leaves a branch that blocks the task for good ([#4277](https://github.com/s3ntin3l8/mullion-session-manager/issues/4277)) ([68cb8d7](https://github.com/s3ntin3l8/mullion-session-manager/commit/68cb8d7bef04cba4f5c04d0930e9daefd8009a81))
+
 ## [0.3.85](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.84...v0.3.85) (2026-12-23)
 
 
