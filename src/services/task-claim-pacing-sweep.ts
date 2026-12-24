@@ -4,12 +4,12 @@
 import { and, eq, gt, isNull, notInArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { measureHostCapacity, type HostCapacity } from "./host-capacity.js";
 import { listHosts } from "./host-registry.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { agentQuotaPercent } from "./runway-quarantine.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveAgentCommand } from "./task-agent-resolve.js";
+import { primaryLoadPerCore } from "./task-claim-pacing-load.js";
 import { claimPacing, type HostPacingSignal } from "./task-claim-pacing.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { previewTaskPlacement } from "./task-placement-preview.js";
@@ -38,16 +38,18 @@ function publish(app: FastifyInstance, next: Reasons) {
 }
 
 function hostSignals(app: FastifyInstance, now: number): HostPacingSignal[] {
-  const signal = (hostId: string, name: string | null, capacity: HostCapacity) =>
-    capacity.logicalCores > 0
-      ? [{ hostId, name, loadPerCore: capacity.loadAverage1m / capacity.logicalCores }]
-      : [];
-  return listHosts(app).flatMap((host) => {
+  return listHosts(app).flatMap((host): HostPacingSignal[] => {
     // The primary is measured on demand, so its reading is always fresh.
-    if (host.id === LOCAL_HOST_ID) return signal(host.id, null, measureHostCapacity(app));
+    if (host.id === LOCAL_HOST_ID) {
+      const loadPerCore = primaryLoadPerCore(app);
+      return loadPerCore === null ? [] : [{ hostId: host.id, name: null, loadPerCore }];
+    }
     const entry = app.hostCapacityTracker?.get(host.id);
     if (!entry || Math.abs(now - entry.sampledAt) > MAX_CAPACITY_AGE_MS) return [];
-    return signal(host.id, host.name || host.id, entry.capacity);
+    const { loadAverage1m, logicalCores } = entry.capacity;
+    if (logicalCores <= 0) return [];
+    const name = host.name || host.id;
+    return [{ hostId: host.id, name, loadPerCore: loadAverage1m / logicalCores }];
   });
 }
 
@@ -66,7 +68,7 @@ function rateLimitsByAgent(app: FastifyInstance, now: number): Map<string, numbe
     .where(
       and(
         gt(tasks.rateLimitUntil, new Date(now)),
-        notInArray(tasks.status, ["done", "failed"]),
+        notInArray(tasks.status, ["done", "failed", "cancelled"]),
         isNull(tasks.archivedAt),
       ),
     )

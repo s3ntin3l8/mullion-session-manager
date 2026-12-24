@@ -1685,8 +1685,8 @@ sweep claims; it never raises `maxConcurrent` or a host's worker limit.
   above `maxLoadPerCore` (1-minute load average divided by cores). For an `auto`
   project that means every eligible host is that busy, since placement picks the
   least loaded one. A remote host whose last capacity report is more than 5
-  minutes old is not limited. A Windows host reports no load average, so it is
-  never limited.
+  minutes old is not limited. On Windows, which has no load average, the number
+  of busy cores over about the last minute stands in for it.
 - **Provider quota.** When Runway reports an agent's provider window at or above
   `quotaSlowdownPercent`, one sweep claims at most one new task for that agent.
   At exhaustion the [quota quarantine](#runway-quota-headroom) applies instead.

@@ -243,7 +243,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }
-      if (!paused && task.claimPacingReason) {
+      if (!paused && !projectOff && task.claimPacingReason) {
         return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
       }
       return {

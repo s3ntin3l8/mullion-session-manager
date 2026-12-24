@@ -12,6 +12,8 @@ import type * as HostCapacityModule from "../../src/services/host-capacity.js";
 import type * as RunwayQuarantineModule from "../../src/services/runway-quarantine.js";
 
 const load = vi.hoisted(() => ({ perCore: 0 }));
+// test/setup.ts pins this off for every other suite.
+vi.unmock("../../src/services/task-claim-pacing-load.js");
 // The poll would drop the seeded quota reading: no Runway is configured here.
 vi.mock("../../src/services/runway-quarantine.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RunwayQuarantineModule>();
@@ -220,6 +222,18 @@ describe("auto-claim pacing (#4159)", () => {
     expect(statuses(ready)).toEqual(["ready", "ready"]);
     expect(statuses([due, other])).toEqual(["claimed", "claimed"]);
     expect(claimPacingReason(app, ready[0])).toBe("2 claude tasks waiting on a rate limit");
+  });
+
+  it("does not count a cancelled task's leftover park", async () => {
+    const { projectId, ready } = setup(1);
+    for (let i = 0; i < 2; i++) {
+      insertTask(projectId, { status: "cancelled", rateLimitUntil: new Date(Date.now() + HOUR) });
+    }
+
+    await runOneSweep();
+
+    expect(statuses(ready)).toEqual(["claimed"]);
+    expect(claimPacingReason(app, ready[0])).toBeNull();
   });
 
   it("reports the reason on GET /api/tasks", async () => {
