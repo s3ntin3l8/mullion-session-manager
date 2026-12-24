@@ -108,16 +108,25 @@ export async function clearHoldOnNewHead(
   const headSha = await liveHeadSha(app, task, project);
   if (!headSha || headSha === task.autoApproveHoldHeadSha) return;
   const moved = task.autoApproveHoldHeadSha !== null;
-  app.db
+  const { changes } = app.db
     .update(tasks)
     .set(
       moved
         ? { autoApproveHold: null, autoApproveHoldHeadSha: null }
         : { autoApproveHoldHeadSha: headSha },
     )
-    .where(and(eq(tasks.id, task.id), eq(tasks.autoApproveHold, task.autoApproveHold)))
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.autoApproveHold, task.autoApproveHold),
+        // `task` may predate a hold recorded since, for the same reason.
+        task.autoApproveHoldHeadSha
+          ? eq(tasks.autoApproveHoldHeadSha, task.autoApproveHoldHeadSha)
+          : isNull(tasks.autoApproveHoldHeadSha),
+      ),
+    )
     .run();
-  if (moved) task.autoApproveHold = null;
+  if (moved && changes > 0) task.autoApproveHold = null;
 }
 
 /** The CI gate's refusal (task-ci-approval-gate.ts) as a hold reason. */

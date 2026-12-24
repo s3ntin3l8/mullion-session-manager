@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import * as h from "../helpers/task-reconciler-harness.js";
+import { runTaskWork } from "../../src/services/task-slow-work.js";
 import {
   reconcilerMocks,
   setupReconcilerTestLifecycle,
@@ -1046,7 +1047,7 @@ describe("auto-approve hold reason on the task", () => {
     await expectHeld(app, taskId);
     // No backoff reset from here on: the next visit is not due yet.
     const nextHold = async () => (await tick(app, taskId)).autoApproveHold;
-    return { pollerSees, nextHold };
+    return { app, taskId, pollerSees, nextHold };
   }
 
   afterEach(() => invalidatePRsCache("o", "r"));
@@ -1081,6 +1082,32 @@ describe("auto-approve hold reason on the task", () => {
     const { pollerSees, nextHold } = await heldWithPoller("sha-b");
     mockGetPullRequestByNumber.mockRejectedValue(new Error("GitHub API error (HTTP 502)"));
     pollerSees("sha-c");
+    expect(await nextHold()).toBe("check-runs-unreadable");
+  });
+
+  it("leaves the hold of a task busy with slow work alone", async () => {
+    const { app, taskId, pollerSees, nextHold } = await heldWithPoller("sha-b");
+    let finish = () => {};
+    const work = runTaskWork(app, taskId, () => new Promise<void>((done) => (finish = done)));
+    mockGetPullRequestByNumber.mockClear().mockResolvedValue(mockPr({ headSha: "sha-c" }));
+    pollerSees("sha-c");
+
+    expect(await nextHold()).toBe("check-runs-unreadable");
+    expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
+
+    finish();
+    await work;
+    expect(await nextHold()).toBeNull();
+  });
+
+  it("keeps a hold recorded for the new head while the head was being confirmed", async () => {
+    const { app, taskId, pollerSees, nextHold } = await heldWithPoller("sha-b");
+    mockGetPullRequestByNumber.mockImplementation(async () => {
+      await setTask(app, taskId, { autoApproveHoldHeadSha: "sha-c" });
+      return mockPr({ headSha: "sha-c" });
+    });
+    pollerSees("sha-c");
+
     expect(await nextHold()).toBe("check-runs-unreadable");
   });
 

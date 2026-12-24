@@ -1212,7 +1212,9 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     .all();
   if (rows.length === 0) return;
 
-  for (const { task, project } of rows) await clearHoldOnNewHead(app, task, project);
+  for (const { task, project } of rows) {
+    await runTaskStep(app, task.id, () => clearHoldOnNewHead(app, task, project));
+  }
 
   const now = Date.now();
   let attempted = 0;
