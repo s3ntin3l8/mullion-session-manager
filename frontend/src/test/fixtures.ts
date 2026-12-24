@@ -205,6 +205,8 @@ export const TASK_DERIVED_DEFAULTS = {
   nudgeCount: 0,
   nudgeLimit: 2,
   lastNudgedAt: null,
+  connectionRetryCount: 0,
+  connectionRetryLimit: 3,
   ciHoldNote: null,
   ciBlockerIssue: null,
   ciFailureKind: null,

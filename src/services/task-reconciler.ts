@@ -33,6 +33,7 @@ import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
 import { nudgeStalledWorker } from "./task-nudge.js";
+import { handleLostConnection } from "./task-connection-lost.js";
 import { retryPendingReviewPosts } from "./task-review-post.js";
 import { processPendingReviewReturns } from "./task-review-return.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
@@ -435,6 +436,13 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
             // write, so it just leaves an exited-session task alone.
             if (await repairExited(app, hostId, task.id, session, derived.status)) return;
 
+            // A worker that lost the model provider is continued before
+            // anything else reads its ended turn.
+            const connection = resolvedTaskMaster.enabled
+              ? await handleLostConnection(app, task, info, derived.status, now)
+              : "proceed";
+            if (connection === "hold") return;
+
             // Nudge, then fail early, a worker whose turn is in flight with no
             // output past WORKER_STALL_MS (and no outstanding background job or
             // rate-limit grace).
@@ -473,7 +481,8 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
             const shellTail = isShellTailHandoff(derived.status, info, task, now.getTime());
             if (
               task.status === "in_progress" &&
-              (derived.status === "finished" ||
+              (connection === "give-up" ||
+                derived.status === "finished" ||
                 shellTail ||
                 turnEndedOnApiError(derived.status) ||
                 // Hermes review (PR #1027, round 2) — the durable
@@ -503,11 +512,12 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
               // has no need for a stale-signal guard — the column is
               // only ever written by a fresh hook event and never
               // mutated by the session's in-memory sweep.
-              (derived.status === "finished"
-                ? turnFinishedSinceClaim(info, task)
-                : turnEndedOnApiError(derived.status)
-                  ? info.errorAt !== null
-                  : true)
+              (connection === "give-up" ||
+                (derived.status === "finished"
+                  ? turnFinishedSinceClaim(info, task)
+                  : turnEndedOnApiError(derived.status)
+                    ? info.errorAt !== null
+                    : true))
             ) {
               // Capture lastRateLimitAt before the grace check; a park
               // returns before the reviewing-gate handoff.

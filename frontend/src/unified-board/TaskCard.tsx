@@ -784,7 +784,12 @@ export function TaskCard({
       )}
       {/* #3179 — a nudged worker sits still for up to 10 min per nudge; say why.
           nudgeCount is this spell's only (the serializer applies that rule). */}
-      {task.status === "in_progress" && task.nudgeCount > 0 && (
+      {task.status === "in_progress" && task.connectionRetryCount > 0 && (
+        <div className="task-card-review-round" role="status">
+          {`Connection to the model lost, continuing (${task.connectionRetryCount}/${task.connectionRetryLimit})`}
+        </div>
+      )}
+      {task.status === "in_progress" && task.nudgeCount > 0 && task.connectionRetryCount === 0 && (
         <div
           className="task-card-review-round"
           role="status"

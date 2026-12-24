@@ -1840,6 +1840,8 @@ export interface Task extends TaskWorkerSlot {
   nudgeCount: number; // #3179 — this spell only
   nudgeLimit: number;
   lastNudgedAt: string | null;
+  connectionRetryCount: number; // this spell only
+  connectionRetryLimit: number;
   startedAt: string | null;
   reviewingAt: string | null;
   completedAt: string | null;

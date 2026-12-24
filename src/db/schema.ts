@@ -1688,6 +1688,17 @@ export const tasks = sqliteTable(
     // the `workFinishedAt` of the turn it answered (worker host clock, ms).
     baseConflictRepeatAt: integer("base_conflict_repeat_at", { mode: "timestamp" }),
     baseConflictRepeatTurnEnd: integer("base_conflict_repeat_turn_end"),
+    // A worker that lost its connection to the model provider
+    // (task-connection-lost.ts): attempts typed, when the last one was, the
+    // error being answered, and whether it still waits for an attempt. The
+    // count is only meaningful while `connectionRetryAt >= claimedAt`.
+    connectionRetryCount: integer("connection_retry_count").notNull().default(0),
+    connectionRetryAt: integer("connection_retry_at", { mode: "timestamp_ms" }),
+    connectionLostAt: integer("connection_lost_at", { mode: "timestamp_ms" }),
+    connectionLostDetail: text("connection_lost_detail"),
+    connectionRetryPending: integer("connection_retry_pending", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // #758 — set when an auto-rebase worker is spawned, read back on the
     // next merge-sweep tick to decide "is an attempt already in flight" —
     // NOT session-exited detection, because a Task Master worker is told to

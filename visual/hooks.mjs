@@ -395,6 +395,67 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
   );
 }
 
+// The tasks-connection-lost scene's two cards, in this scene's browser context
+// only, so no other board shot gains them. Both are created as failed (the only
+// status that can be deleted again at once) through the real fixture route, so
+// the backend computes their fields, then removed from the shared DB; the
+// running one gets its status back in the stubbed answer. The ids are pinned
+// for the reason TASKS_DETAIL_CI_TIMEOUT_ID is.
+async function stubConnectionLostTasks(context, demoUrl) {
+  const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
+  const aurora = projects.find((p) => p.name === "aurora-web");
+  if (!aurora) throw new Error("tasks-connection-lost: could not find aurora-web project");
+
+  const createdRes = await context.request.post(`${demoUrl}/api/demo/fixtures/tasks`, {
+    data: {
+      projectId: aurora.id,
+      tasks: [
+        {
+          title: "Retry the webhook delivery",
+          status: "failed",
+          agent: "claude",
+          claimedAt: "2026-10-01T08:40:00.000Z",
+          startedAt: "2026-10-01T08:42:00.000Z",
+          connectionRetryCount: 2,
+          connectionRetryAt: "2026-10-01T08:58:00.000Z",
+        },
+        {
+          title: "Validate the signup form",
+          status: "failed",
+          agent: "claude",
+          claimedAt: "2026-10-01T07:40:00.000Z",
+          startedAt: "2026-10-01T07:42:00.000Z",
+          completedAt: "2026-10-01T08:59:00.000Z",
+          failureReason:
+            "lost the connection to the model provider (server_error) after 3 attempts to continue" +
+            " — the work so far is saved on the branch, Retry continues it",
+        },
+      ],
+    },
+  });
+  if (!createdRes.ok()) {
+    throw new Error(`tasks-connection-lost: fixture POST failed: HTTP ${createdRes.status()}`);
+  }
+  const { tasks: created } = await createdRes.json();
+
+  const rows = await (
+    await context.request.get(`${demoUrl}/api/tasks?projectId=${aurora.id}`)
+  ).json();
+  const [running, failed] = created.map(({ id }, i) => {
+    const row = rows.find((t) => t.id === id);
+    if (!row) throw new Error(`tasks-connection-lost: fixture task ${id} not found`);
+    return { ...row, id: 901 + i };
+  });
+  running.status = "in_progress";
+  for (const { id } of created) {
+    const res = await context.request.delete(`${demoUrl}/api/tasks/${id}?force=true`);
+    if (!res.ok()) {
+      throw new Error(`tasks-connection-lost: could not delete task ${id}: HTTP ${res.status()}`);
+    }
+  }
+  await patchGet(context, "/api/tasks", (tasks) => [...tasks, running, failed]);
+}
+
 /** Edits the demo's own answer to one GET, in this scene's browser context only. */
 function patchGet(context, pathname, edit) {
   return context.route(
@@ -592,6 +653,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   const demoUrl = cfg.demo.url;
   if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
+  if (scene.name === "tasks-connection-lost") await stubConnectionLostTasks(context, demoUrl);
   // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is
   // fixed on every page, so the other scenes are told there is nothing new.
   if (scene.name !== "html-pane") {

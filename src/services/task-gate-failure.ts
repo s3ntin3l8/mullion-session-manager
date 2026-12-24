@@ -18,6 +18,7 @@ import type { SessionStatus } from "./session-status.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { nudgeInsteadOfFailing, nudgeShellTailWorker } from "./task-nudge.js";
 import { isShellTailNudgeDue } from "./task-turn-signals.js";
+import { connectionRetriesThisSpell, hasUnansweredLostConnection } from "./task-connection-lost.js";
 import { recordTaskTransition } from "./task-state.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import {
@@ -313,6 +314,10 @@ export async function failReviewingGate(
     }
   }
 
+  if (salvagedWip && hasUnansweredLostConnection(task)) {
+    failureReason = `${failureReason} — the work so far is saved on the branch, Retry continues it`;
+  }
+
   let failureDiagnostics: string | null = null;
   try {
     failureDiagnostics = formatFailureDiagnostics(
@@ -503,6 +508,11 @@ export function formatNoCommitsFailureReason(
         ? ghMatched
         : `${ghMatched.slice(0, ERROR_DETAIL_MAX_CHARS)}…`;
     return `${INFRASTRUCTURE_FAILURE_PREFIX} ${truncatedGh} (no commits on ${task.branchName})`;
+  }
+  // Still set only when a lost connection went unanswered (task-connection-lost.ts).
+  if (hasUnansweredLostConnection(task)) {
+    const attempts = connectionRetriesThisSpell(task);
+    return `lost the connection to the model provider (${task.connectionLostDetail?.slice(0, ERROR_DETAIL_MAX_CHARS)}) after ${attempts} attempts to continue`;
   }
   const truncatedDetail =
     rawDetail === null

@@ -636,6 +636,19 @@ export function mapClaudeCodePermissionRequest(payload) {
   return { kind: "review_gate", state: "waiting", prompt: summarizeToolCall(payload) };
 }
 
+const CLAUDE_STOP_FAILURE_ERRORS = new Set([
+  "rate_limit",
+  "overloaded",
+  "server_error",
+  "unknown",
+  "authentication_failed",
+  "oauth_org_not_allowed",
+  "billing_error",
+  "invalid_request",
+  "model_not_found",
+  "max_output_tokens",
+]);
+
 export function mapClaudeCodeStopFailure(payload) {
   const error = payload && typeof payload.error === "string" ? payload.error : "unknown";
   const result = { kind: "stop_failure", error };
@@ -644,8 +657,10 @@ export function mapClaudeCodeStopFailure(payload) {
   // label session-status.ts's deriveSessionStatus surfaces as `detail`.
   if (payload && typeof payload.error_type === "string") {
     result.errorType = payload.error_type;
-  } else if (error === "rate_limit") {
-    result.errorType = "rate_limit";
+  } else if (CLAUDE_STOP_FAILURE_ERRORS.has(error)) {
+    // Claude Code puts its error type in `error` itself. Without it as the
+    // label, a free-text `error_details` would hide what kind of failure it was.
+    result.errorType = error;
   }
   if (payload && typeof payload.error_details === "string") {
     result.errorDetails = payload.error_details;

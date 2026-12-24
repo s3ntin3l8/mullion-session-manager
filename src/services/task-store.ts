@@ -256,6 +256,8 @@ const TASK_ROW_COLUMNS = {
   // #3179 — raw nudge columns; withTaskDerived turns them into the card's fields.
   nudgeCount: tasks.nudgeCount,
   lastNudgedAt: tasks.lastNudgedAt,
+  connectionRetryCount: tasks.connectionRetryCount,
+  connectionRetryAt: tasks.connectionRetryAt,
   startedAt: tasks.startedAt,
   reviewingAt: tasks.reviewingAt,
   completedAt: tasks.completedAt,

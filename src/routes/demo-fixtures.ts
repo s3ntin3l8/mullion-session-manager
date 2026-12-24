@@ -35,6 +35,7 @@ const TIMESTAMP_COLUMNS = [
   "archivedAt",
   "lastReviewVerdictAt",
   "lastNudgedAt",
+  "connectionRetryAt",
   // Set when the machine has stopped (needs-human banner and CI-hold card).
   "autoReturnCapAnnouncedAt",
   // Fresh, so the watcher does not re-read a seeded `blockedBy` from the fake GitHub.
@@ -90,6 +91,7 @@ const INTEGER_COLUMNS = [
   "autoReturnRounds",
   "boardOrder",
   "nudgeCount",
+  "connectionRetryCount",
   // Above zero for `blockedBy` to count (dependencyGate).
   "dependencyCount",
 ] as const;

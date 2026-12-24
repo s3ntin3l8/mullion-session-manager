@@ -396,7 +396,16 @@ waiting for a free concurrency slot. It never holds a session; see the
   `host-git.ts` — both local and remote-hosted hosts, since `#1100`) so the
   branch isn't left truly empty and Retry (below) can actually resume the
   work; the worktree is then removed if (now) clean, same as every other
-  automatic failure. `reviewing → failed` is **not** automatic on session
+  automatic failure.
+  A worker whose turn ended because its CLI lost the model provider
+  (`server_error`, `overloaded`, `unknown` and the like) is not failed at once:
+  while its session is alive, Mullion types "continue where you stopped" 30
+  seconds, 2 minutes and 5 minutes after each such error, at most three times,
+  whether or not the branch already has commits
+  ([`tasks-internals.md`](tasks-internals.md#lost-model-connection)). Login,
+  billing and invalid-request errors fail as before, and usage limits keep
+  their own grace window.
+  `reviewing → failed` is **not** automatic on session
   exit — the worker's turn is already over and the work is committed on
   its branch, still promotable regardless of whether that session is still
   alive.
