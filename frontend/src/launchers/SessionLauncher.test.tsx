@@ -685,9 +685,9 @@ describe("SessionLauncher — touch sheet", () => {
     const panel = screen.getByRole("tabpanel");
     const mullion = within(panel).getByRole("region", { name: "mullion" });
     const runway = within(panel).getByRole("region", { name: "runway" });
-    const docsRow = within(mullion).getByRole("button", { name: /docs cleanup/ });
+    const docsRow = within(mullion).getByRole("button", { name: /^docs cleanup/ });
     expect(docsRow).toHaveTextContent("mullion");
-    expect(within(runway).getByRole("button", { name: /importer/ })).toHaveTextContent("runway");
+    expect(within(runway).getByRole("button", { name: /^importer/ })).toHaveTextContent("runway");
 
     await user.click(docsRow);
     expect(onOpenSession).toHaveBeenCalledWith(docs, { half: "left" });

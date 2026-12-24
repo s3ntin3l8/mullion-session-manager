@@ -18,6 +18,9 @@ import { focusPanelForTier, panelSessionId } from "./panelUtils.js";
 import { resolveAgentLogo } from "./cliLogos.js";
 import { describeError } from "./lib/describeError.js";
 import { requestClosePanel } from "./lib/fileDrafts.js";
+import { sessionDotColor } from "./lib/sessionDot.js";
+import { KebabMenu } from "./ui/KebabMenu.js";
+import { sessionKillItems } from "./sessionKillItems.js";
 
 // The phone's glue between App's dockview panels and MobileSessionSwitcher
 // (which App renders into the toolbar in place of the old `.mobile-tabs`
@@ -60,6 +63,7 @@ export function MobileSessionBar({
   const lastSeenSeq = useDashboardStore((s) => s.lastSeenSeq);
   const dismissedEventKeys = useDashboardStore((s) => s.dismissedEventKeys);
   const theme = useDashboardStore((s) => s.theme);
+  const confirmBeforeKill = useDashboardStore((s) => s.settings.sessions.confirmBeforeKill);
   // Issue #1882 — the workspaces whose saved layouts hold the sessions, so a
   // row can name the one its session lives in.
   const workspaces = useDashboardStore((s) => s.workspaces);
@@ -87,12 +91,6 @@ export function MobileSessionBar({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRenamingId((current) => (current !== null && current !== activePanelId ? null : current));
   }, [activePanelId]);
-
-  const dotColorFor = (session: Session | undefined) => {
-    if (session?.attention) return "var(--ring)";
-    if (session?.activity === "working") return "var(--g)";
-    return "var(--dim)";
-  };
 
   const titleContexts = useDashboardStore(selectSessionTitleContexts);
   const pickerSections = useMemo(
@@ -140,8 +138,9 @@ export function MobileSessionBar({
     rows: section.rows.map((row): MobileSessionRow => ({
       key: row.key,
       panelId: row.panelId,
+      sessionId: row.session?.id ?? null,
       title: row.title,
-      dotColor: dotColorFor(row.session ?? undefined),
+      dotColor: sessionDotColor(row.session ?? undefined),
       agentLogo: row.session ? resolveAgentLogo(row.session.command, theme) : null,
       unreadCount: row.unreadCount,
       needsYou: row.needsYou,
@@ -178,7 +177,7 @@ export function MobileSessionBar({
     return {
       id: panel.id,
       title: panel.title ?? "",
-      dotColor: dotColorFor(session),
+      dotColor: sessionDotColor(session),
       agentLogo: session ? resolveAgentLogo(session.command, theme) : null,
       unreadCount:
         sessionId === undefined
@@ -272,6 +271,31 @@ export function MobileSessionBar({
           />
         ) : null
       }
+      renderRowActions={(row, open, beforeKill) => {
+        const session = sessions.find((s) => s.id === row.sessionId);
+        if (!session) return null;
+        const kills = sessionKillItems(session, {
+          sessions,
+          confirmBeforeKill,
+          // Closes the session's pane if one is open, as App's onSessionEnded does.
+          onSessionEnded: (ended) => dockviewApi?.getPanel(`session-${ended.id}`)?.api.close(),
+        }).map((item) => ({
+          ...item,
+          onClick: () => {
+            beforeKill();
+            item.onClick();
+          },
+        }));
+        return (
+          <KebabMenu
+            items={[{ key: "open", label: "Open", opensOverlay: true, onClick: open }, ...kills]}
+            title={`Actions for ${row.title}`}
+            triggerClassName="mobile-tab-btn session-row-menu"
+            menuPlacement="auto"
+            sheet={{ title: row.title, closeLabel: "Close session actions" }}
+          />
+        );
+      }}
       renamingId={renamingId}
       renameDraft={draftName}
       renameInputRef={renameInputRef}

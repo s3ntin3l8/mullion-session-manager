@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDashboardStore } from "../store/index.js";
 import { themeClassName } from "../store/theme.js";
 import { buildRailPaneEntries, railPaneAccessibleName } from "../lib/railPanes.js";
 import type { RailPaneEntry, RailPaneInput } from "../lib/railPanes.js";
 import { selectSessionTitleContexts } from "../lib/sessionDisplay.js";
+import { useArmConfirm } from "../hooks/useArmConfirm.js";
 import { FileTextIcon, PlusIcon, TerminalPromptIcon } from "../ui/icons.js";
 
 export interface RailPaneListProps {
@@ -22,8 +23,15 @@ export interface RailPaneListProps {
 }
 
 export interface RailEntryMenuItem {
+  /** Identifies the item while armed; the label when absent. */
+  key?: string;
   label: string;
   onSelect: () => void;
+  danger?: boolean;
+  /** Needs a second tap; the menu stays open while the item is armed. */
+  confirm?: boolean;
+  /** Shown in place of `label` while armed. */
+  armLabel?: string;
 }
 
 const LONG_PRESS_MS = 500;
@@ -59,6 +67,9 @@ export function RailPaneList({
     const rect = el.getBoundingClientRect();
     setMenu({ entry, top: rect.top, left: rect.right + 6 });
   };
+  // A menu whose pane has left the list goes with it.
+  const menuEntry = menu && entries.find((e) => e.panelId === menu.entry.panelId);
+  if (menu && !menuEntry) setMenu(null);
   return (
     <div className="rail-pane-list" role="group" aria-label={label}>
       {entries.map((entry) => {
@@ -136,10 +147,11 @@ export function RailPaneList({
       >
         <PlusIcon size={16} strokeLinecap="round" strokeWidth={2} />
       </button>
-      {menu && (
+      {menu && menuEntry && (
         <RailEntryMenu
-          title={menu.entry.fullTitle}
-          items={menuItems?.(menu.entry) ?? []}
+          key={menuEntry.panelId}
+          title={menuEntry.fullTitle}
+          items={menuItems?.(menuEntry) ?? []}
           top={menu.top}
           left={menu.left}
           onClose={() => setMenu(null)}
@@ -165,8 +177,20 @@ function RailEntryMenu({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const theme = useDashboardStore((s) => s.theme);
+  const { armedKey, secondsLeft, arm, confirm } = useArmConfirm();
+  // Once per open: a re-render of the list must not pull focus off an armed item.
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, []);
+  // Kept on screen: the kill items make the menu taller and wider, and it
+  // changes width again when one is armed.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.top = `${Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8))}px`;
+    el.style.left = `${Math.max(8, Math.min(left, window.innerWidth - el.offsetWidth - 8))}px`;
+  });
+  useEffect(() => {
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) onClose();
     };
@@ -186,22 +210,33 @@ function RailEntryMenu({
       className={themeClassName(theme, "pane-tab-overflow-menu", "rail-entry-menu")}
       role="menu"
       aria-label={title}
-      style={{ position: "fixed", top, left: Math.min(left, window.innerWidth - 220) }}
+      style={{ position: "fixed" }}
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className="rail-entry-menu-item"
-          onClick={() => {
-            onClose();
-            item.onSelect();
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
+      {items.map((item) => {
+        const key = item.key ?? item.label;
+        const armed = armedKey === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="menuitem"
+            className={`rail-entry-menu-item${item.danger ? " danger" : ""}${
+              armed ? " armed" : ""
+            }`}
+            onClick={(e) => {
+              if (item.confirm && !armed) {
+                arm(key);
+                return;
+              }
+              if (item.confirm && !confirm(key, e)) return;
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {armed && item.armLabel ? `${item.armLabel} (${secondsLeft}s)` : item.label}
+          </button>
+        );
+      })}
     </div>,
     document.body,
   );

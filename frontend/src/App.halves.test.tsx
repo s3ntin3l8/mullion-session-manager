@@ -373,7 +373,11 @@ describe("App two halves", () => {
       NonNullable<NonNullable<typeof railHarness.props>["menuItems"]>
     >[0];
     const items = railHarness.props?.menuItems?.(entry) ?? [];
-    expect(items.map((i) => i.label)).toEqual(["Move to the right half", "Close pane"]);
+    expect(items.map((i) => i.label)).toEqual([
+      "Move to the right half",
+      "Close pane",
+      "Kill session",
+    ]);
     act(() => items[0]!.onSelect());
     expect(useDashboardStore.getState().foldHalves[1]?.right).toEqual(["session-11"]);
     act(() => items[1]!.onSelect());
@@ -442,6 +446,7 @@ describe("App two halves", () => {
     >[0];
     expect((railHarness.props?.menuItems?.(entry) ?? []).map((i) => i.label)).toEqual([
       "Close pane",
+      "Kill session",
     ]);
     expect(screen.queryByRole("button", { name: "Move to the right half" })).toBeNull();
     // A launch onto the right half is refused too: it would empty the left.

@@ -1685,6 +1685,21 @@
       }
     },
     {
+      "name": "fold-open-existing",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["fold"],
+      "steps": [
+        { "click": "role=button[name=\"New session\"] >> nth=0" },
+        { "click": "role=tab[name=\"Open existing\"]" },
+        { "click": "role=button[name=\"Actions for Add login rate limiting\"]" },
+        { "waitFor": "role=menuitem[name=\"Open\"]" },
+        { "wait": 800 }
+      ],
+      "settle": 500,
+      "emphasis": { "css": ".discover-block { display: none !important; }" }
+    },
+    {
       "name": "fold-two-halves",
       "serial": true,
       "path": "/",

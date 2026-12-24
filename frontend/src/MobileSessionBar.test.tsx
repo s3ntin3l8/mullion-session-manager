@@ -90,6 +90,7 @@ beforeEach(() => {
     lastSeenSeq: {},
     dismissedEventKeys: {},
     theme: "dark",
+    settings: { sessions: { confirmBeforeKill: true } },
     // Issue #1882 — the workspaces whose saved layouts hold the sessions.
     workspaces: [],
     activeWorkspaceId: null,

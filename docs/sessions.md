@@ -176,7 +176,10 @@ targets of at least 48px and no filter field (so opening it never raises the
 on-screen keyboard). It has a second tab, **Open existing**: the sessions by
 project, the project named under each title — the project groups of the
 phone's session switcher (without its "Needs you" and "Open panes" groups),
-because a touch layout has no sidebar to pick a session from. The desktop dialog has no such tab: there the sidebar lists sessions.
+because a touch layout has no sidebar to pick a session from. Each row shows
+the session's status dot and has a menu button with **Open** and the kill
+entries (see "Ending a session"). The desktop dialog has no such tab: there the
+sidebar lists sessions.
 
 ## A session opened on the fold or the phone
 
@@ -250,12 +253,34 @@ quota Mullion already has cached and never waits for Runway, so an install where
 nothing else polls it (Task Master off, no quota view open) can give its first
 spawn after a restart no warning.
 
+## Ending a session
+
+Killing a session ends its program and closes its pane. **Close pane** (and a
+pane's ×) is not that: it only detaches your view, and the session keeps
+running.
+
+Where a session can be killed:
+
+- **Desktop (the grid)** — the sidebar row's "End this session" button, and the
+  pane's `⋯` menu.
+- **Two halves (fold, tablet)** — the `⋯` menu in a half's header; the
+  long-press (or right-click) menu of the session's rail entry, left or right;
+  and, for a session that is not open, the row menu in the launcher's **Open
+  existing** tab.
+- **Phone** — the session picker: the active row's `⋯` menu, and the menu
+  button on every other session row under a project. **Open existing** has it
+  too.
+
+A kill takes a second tap. **Confirm before kill** (Settings → Session
+management) turns that off, except for a session with running children. An
+ended session has no kill entry. A kill from a list leaves the list open, so
+several sessions can be cleaned up one after another.
+
 ## Killing a session that has children
 
 A session that spawned child sessions (`parentSessionId`) can be killed two ways,
 matching `DELETE /api/sessions/:id?cascade=detach|kill`. While the session has
-**live** children, both kill controls — the pane's `⋯` menu and the sidebar row —
-offer both, each armed and confirmed on its own (arming one does not arm the
+**live** children, every kill control listed above offers both choices, each armed and confirmed on its own (arming one does not arm the
 other, and the "Confirm before kill" setting does not skip the confirm step):
 
 - **Kill this session only** (the API's default, `cascade=detach`): the children

@@ -29,6 +29,7 @@ function rowFor(item: MobileSessionItem, extra: Partial<MobileSessionRow> = {}):
   return {
     key: item.id,
     panelId: item.id,
+    sessionId: null,
     title: item.title,
     dotColor: item.dotColor,
     agentLogo: item.agentLogo,
