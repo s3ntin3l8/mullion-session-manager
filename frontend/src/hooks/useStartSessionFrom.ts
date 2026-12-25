@@ -9,14 +9,15 @@ import { useDashboardStore } from "../store/index.js";
 export type StartSessionWorktree = { branch: string } | { branchName: string };
 
 export interface StartSessionFromOpts {
-  worktree: StartSessionWorktree;
+  /** Omit to start the session in the project's own directory. */
+  worktree?: StartSessionWorktree;
   seedPrompt: string;
 }
 
 /**
- * Starts the user's default-agent session in a worktree seeded with a prompt
- * and opens it — the launcher behaviour behind "Start session" on an issue and
- * "Hand off" on a PR. Rejects with a readable error when the project has no
+ * Starts the user's default-agent session seeded with a prompt, in a worktree
+ * if one is asked for, and opens it — the launcher behaviour behind "Start
+ * session" on an issue, "Hand off" on a PR and "Plan" on the board. Rejects with a readable error when the project has no
  * launcher; callers surface `err.message`.
  */
 export function useStartSessionFrom(projectId: number) {
@@ -28,8 +29,10 @@ export function useStartSessionFrom(projectId: number) {
         launchers.find((l) => l.id === `agent:${state.settings.launchers.defaultAgent}`) ??
         launchers[0];
       if (!launcher) throw new Error("No launcher is configured for this project.");
-      let target: { baseRef: string; branchName?: string } | { branch: string };
-      if ("branch" in worktree) {
+      let target: { baseRef: string; branchName?: string } | { branch: string } | undefined;
+      if (worktree === undefined) {
+        target = undefined;
+      } else if ("branch" in worktree) {
         target = worktree;
       } else {
         const branches = state.gitBranchesByProject[projectId];
@@ -40,7 +43,7 @@ export function useStartSessionFrom(projectId: number) {
         };
       }
       const session = await state.createSession(projectId, launcher.command, {
-        worktree: target,
+        ...(target && { worktree: target }),
         seedPrompt,
         skipPermissions: resolveSkipPermissions(launcher, state.settings),
       });

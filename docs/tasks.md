@@ -696,6 +696,14 @@ original session board used (Needs Attention, Working, Finished, Idle,
 Exited). A session whose project was deleted is neither counted nor drawn.
 The strip is on every layout, phone included.
 
+- **New task** (`frontend/src/unified-board/NewTaskForm.tsx`) has two modes.
+  **Task** (the default) creates one task from a project and a title. **Plan**
+  takes a project and a free-text brief ("What do you want?") and starts a
+  session of the default agent in the project's own directory, seeded with that
+  brief. The agent investigates, proposes its issues in the chat with its open
+  questions, and files them only after your OK. Nothing is stored about the plan
+  on the server, and filed issues wait under "Proposed by Mullion" like any
+  other an agent files.
 - **Board filters** (`#2840`, `frontend/src/unified-board/TaskFilterBar.tsx`):
   one row above the columns. A **project picker** (searchable, with per-project
   counts and, once the list is long, a Recent group; hidden with a single

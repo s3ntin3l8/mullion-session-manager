@@ -95,6 +95,16 @@ describe("lintIssue (issue #4169)", () => {
     expect(rules({ body: quoted }, ["board"])).toEqual(["error:visual-expect"]);
   });
 
+  it("accepts a scene the Scope section adds in inline code", () => {
+    const body = `${WORKED_EXAMPLE}\n<!-- visual-expect: new-screen -->\n\n## Scope\n\n- [ ] Add the scene \`new-screen\`.`;
+    expect(rules({ body }, ["board"])).toEqual([]);
+  });
+
+  it("still rejects an unknown scene that Scope does not give in inline code", () => {
+    const body = `${WORKED_EXAMPLE}\n<!-- visual-expect: new-screen -->\n\nAdd \`new-screen\`.\n\n## Scope\n\n- [ ] Add new-screen.`;
+    expect(rules({ body }, ["board"])).toEqual(["error:visual-expect"]);
+  });
+
   it("warns about each missing section, unless the issue is manual", () => {
     expect(without("Scope")).toEqual(["warning:scope"]);
     expect(rules({ body: WORKED_EXAMPLE.replace(/- \[ \] .*\n/g, "") })).toEqual(["warning:scope"]);

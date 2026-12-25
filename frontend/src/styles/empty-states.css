@@ -285,6 +285,26 @@
 .tasks-panel-new-title {
   flex: 1;
 }
+.tasks-panel-new-form--plan {
+  flex-wrap: wrap;
+}
+.tasks-panel-new-brief {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-basis: 100%;
+  /* Room for the field's focus ring at the board's edges. */
+  padding-inline: 3px;
+  font-size: 0.71875rem;
+  color: var(--muted);
+}
+.tasks-panel-new-brief textarea {
+  width: 100%;
+  resize: vertical;
+}
+.tasks-panel-new-form--plan .tasks-panel-new-submit {
+  margin-left: auto;
+}
 .tasks-panel-new-submit {
   flex-shrink: 0;
   border: 1px solid color-mix(in srgb, var(--accent-solid) 45%, transparent);

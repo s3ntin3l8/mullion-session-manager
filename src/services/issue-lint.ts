@@ -119,6 +119,11 @@ function lintDirectives(body: string): IssueLintFinding[] {
   return findings;
 }
 
+// Exactly one separator: `[ \t]+` would overlap the text group and backtrack. No
+// `$` either, so a CRLF line still matches.
+const HEADING_RE = /^(#{1,6})[ \t](.*)/;
+const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])[ \t]+\S/;
+
 // The same marker the shared visual check reads: the first one anywhere in the
 // body, on one line, fenced code and inline code included.
 const VISUAL_EXPECT_RE = /<!--[ \t]*visual-expect:([^<>\r\n]*)-->/;
@@ -138,7 +143,11 @@ function lintVisualExpect(body: string, sceneNames: readonly string[]): IssueLin
       ),
     ];
   }
-  const unknown = names.filter((name) => name !== "none" && !sceneNames.includes(name));
+  // A scene the issue adds itself is not in the file yet; its Scope names it.
+  const added = scopeInlineCode(stripFencedCode(body).split("\n"));
+  const unknown = names.filter(
+    (name) => name !== "none" && !sceneNames.includes(name) && !added.has(name),
+  );
   if (unknown.length === 0) return [];
   return [
     finding(
@@ -147,24 +156,32 @@ function lintVisualExpect(body: string, sceneNames: readonly string[]): IssueLin
   ];
 }
 
-// Exactly one separator: `[ \t]+` would overlap the text group and backtrack. No
-// `$` either, so a CRLF line still matches.
-const HEADING_RE = /^(#{1,6})[ \t](.*)/;
-const LIST_ITEM_RE = /^(?:[-*+]|\d+[.)])[ \t]+\S/;
-
-/** Whether a `## Scope` section exists and holds at least one list item. */
-function hasScopeItem(lines: readonly string[]): boolean {
+/** The lines inside every `## Scope` section, its sub-headings left out. */
+function scopeLines(lines: readonly string[]): string[] {
+  const inScope: string[] = [];
   let level = 0;
   for (const line of lines) {
     const heading = HEADING_RE.exec(line);
     if (heading !== null) {
       if (level !== 0 && heading[1].length <= level) level = 0;
       if (/^scope\b/i.test(heading[2].trimStart())) level = heading[1].length;
-    } else if (level !== 0 && LIST_ITEM_RE.test(line.trim())) {
-      return true;
+    } else if (level !== 0) {
+      inScope.push(line);
     }
   }
-  return false;
+  return inScope;
+}
+
+/** Whether a `## Scope` section exists and holds at least one list item. */
+function hasScopeItem(lines: readonly string[]): boolean {
+  return scopeLines(lines).some((line) => LIST_ITEM_RE.test(line.trim()));
+}
+
+/** Every inline code span under `## Scope`. */
+function scopeInlineCode(lines: readonly string[]): Set<string> {
+  return new Set(
+    scopeLines(lines).flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())),
+  );
 }
 
 /** A line that starts a section or a paragraph called `name`. */
