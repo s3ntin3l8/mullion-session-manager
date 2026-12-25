@@ -113,6 +113,32 @@ describe("lintIssue (issue #4169)", () => {
     expect(rules({ body: "Decide the direction.\n\nManual: true" })).toEqual([]);
   });
 
+  describe("Scope size (#4525)", () => {
+    const items = (count: number) => "- [ ] Do it.\n".repeat(count);
+    const spec = (scope: string, acceptance = items(1)) =>
+      `## Scope\n\n${scope}\n## Acceptance criteria\n\n${acceptance}\n## Out of scope\n\n- None.`;
+    const sizeFindings = (body: string) =>
+      lintIssue({ ...GOOD, body }, OPTS).filter((f) => f.rule === "size");
+
+    it("warns once, with the count, above 10 items", () => {
+      expect(sizeFindings(spec(items(10)))).toEqual([]);
+      const findings = sizeFindings(spec(items(11)));
+      expect(findings).toHaveLength(1);
+      expect(findings[0].severity).toBe("warning");
+      expect(findings[0].message).toContain("11 items");
+      expect(findings[0].message).toContain("`blocked_by`");
+    });
+
+    it("counts neither acceptance criteria nor fenced items", () => {
+      const scope = `${items(10)}\n\`\`\`\n${items(5)}\`\`\`\n`;
+      expect(sizeFindings(spec(scope, items(20)))).toEqual([]);
+    });
+
+    it("skips a manual issue", () => {
+      expect(sizeFindings(`${spec(items(20))}\n\nManual: true`)).toEqual([]);
+    });
+  });
+
   it("reads headings in a CRLF body, however they are spaced", () => {
     expect(rules({ body: WORKED_EXAMPLE.replace(/\n/g, "\r\n") })).toEqual([]);
     expect(rules({ body: WORKED_EXAMPLE.replace("## Scope", "## \t Scope") })).toEqual([]);

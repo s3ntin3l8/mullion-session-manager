@@ -59,6 +59,15 @@ describe("POST /api/issues/lint and its consumers", () => {
     expect((await viaRoute({ title: "t" })).statusCode).toBe(400);
   });
 
+  it("warns about an oversized Scope", async () => {
+    const body = `## Scope\n\n${"- [ ] Do it.\n".repeat(11)}`;
+    const response = await viaRoute({ ...input, body });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().findings).toContainEqual(
+      expect.objectContaining({ rule: "size", severity: "warning" }),
+    );
+  });
+
   it("returns the same findings from the CLI and the MCP tool", async () => {
     const expected = (await viaRoute({ ...input, sceneNames: ["board"] })).json();
     expect(expected.findings.map((f: { rule: string }) => f.rule)).toContain("visual-expect");

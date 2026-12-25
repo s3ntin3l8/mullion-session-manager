@@ -130,7 +130,9 @@ PR or a wasted round trip.
 two unrelated subsystems, or needs a decision made partway through, that's
 two issues, not one with two phases. The worker has a wall-clock budget
 and a small, non-renewing number of automatic fix-up rounds with its
-reviewer — an oversized issue burns both fastest.
+reviewer — an oversized issue burns both fastest. Keep `## Scope` to at
+most 10 list items: beyond that the issue linter warns, and the issue should
+be split.
 
 When splitting work into an ordered roadmap, sequence it with GitHub's own
 **`blocked_by` dependency** — that's what actually gates auto-claim (a
