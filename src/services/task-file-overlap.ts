@@ -15,10 +15,10 @@ import { broadcastTaskEvent } from "./task-events.js";
 
 /**
  * #4158 — a task whose issue names a file that another task names or has
- * changed waits, so two workers do not edit the same file at once. Asked twice:
- * by `autoClaimReadyTasks` before it queues a ready task
- * (`createFileOverlapGate`), and by dispatch before it starts a queued fresh
- * claim, manual or automatic (`createStartedOverlapGate`, #4354).
+ * changed by more than a few lines waits, so two workers do not edit the same
+ * file at once. Asked twice: by `autoClaimReadyTasks` before it queues a ready
+ * task (`createFileOverlapGate`), and by dispatch before it starts a queued
+ * fresh claim, manual or automatic (`createStartedOverlapGate`, #4354).
  */
 
 // An extension starts with a letter, so `filelength@v0.3.0` is no file.
@@ -46,8 +46,29 @@ export function extractNamedPaths(body: string | null): string[] {
   return [...paths];
 }
 
+// A file the branch changed by at most this many lines holds nothing: such a
+// conflict is unlikely, and the automatic rebase handles it.
+const SMALL_CHANGE_MAX_LINES = 30;
+// Files that conflict however small the change: two branches that each add a
+// migration always collide there.
+const ALWAYS_COUNTED_PATTERNS = ["**/_journal.json", "**/migrations/**"];
+
+type Changed = Pick<BranchChanges, "changedLines"> & { files: string[] };
+
+/** The changed files large enough to hold another task. An unknown size counts. */
+function holdingFiles({ files, changedLines }: Changed): string[] {
+  return files.filter((file) => {
+    const lines = changedLines?.[file];
+    return (
+      typeof lines !== "number" ||
+      lines > SMALL_CHANGE_MAX_LINES ||
+      ALWAYS_COUNTED_PATTERNS.some((pattern) => matchesPathPattern(file, pattern))
+    );
+  });
+}
+
 // What each in-flight task's branch changed, for the head it was read at.
-type ChangedFilesCache = Map<number, { key: string; files: string[] }>;
+type ChangedFilesCache = Map<number, Changed & { key: string }>;
 const changedFilesCaches = new WeakMap<FastifyInstance, ChangedFilesCache>();
 
 function changedFilesCacheFor(app: FastifyInstance): ChangedFilesCache {
@@ -102,7 +123,7 @@ async function branchChangedFiles(
   app: FastifyInstance,
   task: ReturnType<typeof selectHolderRows>[number],
   baseSha: string,
-): Promise<string[] | null> {
+): Promise<Changed | null> {
   const cache = changedFilesCacheFor(app);
   const cached = cache.get(task.id);
   const projectHostId = task.hostId || LOCAL_HOST_ID;
@@ -112,7 +133,7 @@ async function branchChangedFiles(
     hostId,
     parseHostCwds(task.hostCwds),
   );
-  if (cwd === null) return [];
+  if (cwd === null) return { files: [] };
   const query = {
     cwd,
     worktreePath: task.worktreePath,
@@ -131,15 +152,16 @@ async function branchChangedFiles(
         { taskId: task.id, hostId, detail: result.detail },
         "[task-file-overlap] the host did not report changed files; using the named paths",
       );
-      return [];
+      return { files: [] };
     }
     changes = result.value.changes;
   }
   // A failed diff is not cached: the next sweep asks again.
   if (changes === null) return null;
-  if (changes.files === null) return cached?.files ?? [];
-  cache.set(task.id, { key: changes.key, files: changes.files });
-  return changes.files;
+  if (changes.files === null) return cached ?? { files: [] };
+  const read = { key: changes.key, files: changes.files, changedLines: changes.changedLines };
+  cache.set(task.id, read);
+  return read;
 }
 
 async function holderFor(
@@ -158,9 +180,9 @@ async function holderFor(
         { taskId: task.id },
         "[task-file-overlap] could not read the branch's changed files; holding tasks that name files",
       );
-      changed = changedFilesCacheFor(app).get(task.id)?.files ?? [];
+      changed = changedFilesCacheFor(app).get(task.id) ?? { files: [] };
     }
-    for (const file of changed) files.add(file);
+    for (const file of holdingFiles(changed)) files.add(file);
   }
   return {
     taskId: task.id,

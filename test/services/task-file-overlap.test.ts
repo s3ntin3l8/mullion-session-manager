@@ -46,6 +46,10 @@ const { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } =
   await import("../../src/shared/constants.js");
 const { eq } = await import("drizzle-orm");
 
+const lines = (count: number) => "line\n".repeat(count);
+/** More changed lines than a small change. */
+const LARGE = lines(31);
+
 describe("extractNamedPaths", () => {
   it("takes backticked repo paths that end in an extension", () => {
     expect(
@@ -326,7 +330,7 @@ describe("auto-claim file-overlap hold", () => {
         .trim();
     const commit = (file: string) => {
       fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
-      fs.writeFileSync(path.join(cwd, file), file);
+      fs.writeFileSync(path.join(cwd, file), LARGE);
       git("add", "-A");
       git("commit", "-q", "-m", file);
       return git("rev-parse", "HEAD");
@@ -359,7 +363,7 @@ describe("auto-claim file-overlap hold", () => {
   });
 
   /** A repo whose `kept` branch changed `src/x.ts`, checked out on `main`. */
-  function repoWithKeptBranch() {
+  function repoWithKeptBranch(content = LARGE) {
     const cwd = tmpDir();
     const git = (...args: string[]) =>
       execFileSync("git", ["-C", cwd, ...args], { env: gitEnv() })
@@ -370,7 +374,7 @@ describe("auto-claim file-overlap hold", () => {
     const baseSha = git("rev-parse", "HEAD");
     git("checkout", "-q", "-b", "kept");
     fs.mkdirSync(path.join(cwd, "src"));
-    fs.writeFileSync(path.join(cwd, "src/x.ts"), "x");
+    fs.writeFileSync(path.join(cwd, "src/x.ts"), content);
     git("add", "-A");
     git("commit", "-q", "-m", "x");
     git("checkout", "-q", "main");
@@ -428,19 +432,108 @@ describe("auto-claim file-overlap hold", () => {
     expect(gate.check({ ...candidate, body: "`docs/a.md`" })).toBe(false);
   });
 
+  /**
+   * A task in flight whose worktree changed the files `change` writes, on top
+   * of a base holding `src/gone.ts` and `src/bin.dat`.
+   */
+  function inFlightChange(change: Record<string, string | null>, body: string | null = null) {
+    const cwd = tmpDir();
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", cwd, ...args], { env: gitEnv() })
+        .toString()
+        .trim();
+    const commit = (files: Record<string, string | null>) => {
+      for (const [file, content] of Object.entries(files)) {
+        const target = path.join(cwd, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        if (content === null) fs.rmSync(target);
+        else fs.writeFileSync(target, content);
+      }
+      git("add", "-A");
+      git("commit", "-q", "-m", "c");
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q", "-b", "main");
+    const baseSha = commit({ "src/gone.ts": "gone\n", "src/bin.dat": "\0a" });
+    git("checkout", "-q", "-b", "work");
+    commit(change);
+
+    const projectId = insertProject(cwd);
+    const holder = insertTask(projectId, {
+      status: "in_progress",
+      worktreePath: cwd,
+      baseSha,
+      body,
+    });
+    const candidate = (...files: string[]) => ({
+      id: insertTask(projectId),
+      projectId,
+      issueNumber: null,
+      body: files.map((file) => `\`${file}\``).join(" "),
+    });
+    return { holder, candidate };
+  }
+
+  /** Two gates on one head: the second decides from the cached answer. */
+  async function decideTwice(candidate: Parameters<typeof createFileOverlapGate>[1][number]) {
+    const decisions = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const gate = await createFileOverlapGate(app, [candidate]);
+      decisions.push(gate.check(candidate));
+    }
+    return decisions;
+  }
+
+  it.each([
+    [30, false],
+    [31, true],
+  ])("decides a %i-line change the same on both sweeps", async (count, held) => {
+    const { candidate } = inFlightChange({ "src/a.ts": lines(count) });
+
+    expect(await decideTwice(candidate("src/a.ts"))).toEqual([held, held]);
+  });
+
+  it("holds a small change to a file the in-flight task's issue names", async () => {
+    const { candidate } = inFlightChange({ "src/a.ts": lines(30) }, "`src/a.ts`");
+
+    expect(await decideTwice(candidate("src/a.ts"))).toEqual([true, true]);
+  });
+
+  it.each([
+    ["a small journal change", "drizzle/meta/_journal.json", lines(2)],
+    ["a small migration", "src/db/migrations/1.sql", lines(2)],
+    ["a deleted file", "src/gone.ts", null],
+    ["a binary change", "src/bin.dat", "\0b"],
+  ])("holds %s", async (_what, file, content) => {
+    const { candidate } = inFlightChange({ [file]: content });
+
+    expect(await decideTwice(candidate(file))).toEqual([true, true]);
+  });
+
+  it("names and counts only the files that cause the hold", async () => {
+    const { holder, candidate } = inFlightChange({ "src/a.ts": "a\n", "src/b.ts": LARGE });
+    const both = candidate("src/a.ts", "src/b.ts");
+
+    expect(await decideTwice(both)).toEqual([true, true]);
+    expect(getTask(both.id).failureReason).toBe(
+      `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} is changing src/b.ts`,
+    );
+  });
+
   // #4317 — the holder's worker is on an agent; the primary asks it over the
   // host channel. The fake agent answers with the real reader.
   describe("a holder whose worker is on a remote host", () => {
     async function withRemoteHolder(
-      answer: "current" | "older" | "offline",
+      answer: "current" | "unsized" | "older" | "offline",
       run: (ctx: {
         holder: number;
         onlyBranch: number;
         named: number;
         asked: string[];
       }) => Promise<void>,
+      content?: string,
     ) {
-      const { cwd, baseSha } = repoWithKeptBranch();
+      const { cwd, baseSha } = repoWithKeptBranch(content);
       const asked: string[] = [];
       const agent = Fastify();
       if (answer !== "older") {
@@ -449,15 +542,16 @@ describe("auto-claim file-overlap hold", () => {
           async (req) => {
             asked.push(req.url);
             const { cwd: dir, base, branch, worktree, known } = req.query;
-            return {
-              changes: await readBranchChanges({
-                cwd: dir,
-                worktreePath: worktree,
-                branch,
-                baseSha: base,
-                knownKey: known,
-              }),
-            };
+            const changes = await readBranchChanges({
+              cwd: dir,
+              worktreePath: worktree,
+              branch,
+              baseSha: base,
+              knownKey: known,
+            });
+            // An agent from before the sizes answers with the files only.
+            if (answer === "unsized") delete changes?.changedLines;
+            return { changes };
           },
         );
       }
@@ -516,6 +610,28 @@ describe("auto-claim file-overlap hold", () => {
         expect(asked).toHaveLength(2);
         expect(asked[1]).toContain("&known=");
       });
+    });
+
+    it("counts every listed file when the host reports no sizes", async () => {
+      await withRemoteHolder(
+        "unsized",
+        async ({ onlyBranch }) => {
+          expect(await sweep([onlyBranch])).toEqual([true]);
+          expect(await sweep([onlyBranch])).toEqual([true]);
+        },
+        "x",
+      );
+    });
+
+    it("holds nothing for a small change the host reports", async () => {
+      await withRemoteHolder(
+        "current",
+        async ({ onlyBranch }) => {
+          expect(await sweep([onlyBranch])).toEqual([false]);
+          expect(await sweep([onlyBranch])).toEqual([false]);
+        },
+        "x",
+      );
     });
 
     it.each(["older", "offline"] as const)(
