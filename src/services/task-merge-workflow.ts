@@ -137,6 +137,8 @@ export async function settleWorkflowConflict(
     headSha: string;
     baseRef: string;
     title: string;
+    /** True when the base changed the PR's files since its checks ran. */
+    staleBase: () => Promise<boolean>;
   },
 ): Promise<"merged" | "held" | "not-applicable"> {
   const { repoRef, token, prNumber, headSha, baseRef, title } = args;
@@ -179,6 +181,7 @@ export async function settleWorkflowConflict(
   if (pr.merged || pr.state !== "open" || pr.mergeableState !== "clean" || pr.headSha !== headSha) {
     return "not-applicable";
   }
+  if (await args.staleBase()) return "held";
   await mergePullRequest(elevated.token, repoRef.owner, repoRef.repo, prNumber, {
     sha: headSha,
     commitTitle: title,

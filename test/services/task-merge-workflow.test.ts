@@ -125,11 +125,13 @@ function answer(method: string, path: string, token: string, body: string): Resp
       ? json(200, { merged: true, sha: "merged" })
       : json(repo.mergeStatus, { message: "Head branch was modified" });
   }
-  const compare = /^\/repos\/o\/r\/compare\/main\.\.\.([\w-]+)/.exec(path);
+  const compare = /^\/repos\/o\/r\/compare\/(?:main|base)\.\.\.([\w-]+)/.exec(path);
   if (compare) {
     return json(200, {
       base_commit: { sha: "tip" },
       merge_base_commit: { sha: repo.mergeBase[compare[1]!] },
+      // No file for the stale-base check (task-merge-stale-base.test.ts).
+      files: [],
     });
   }
   const tree = /^\/repos\/o\/r\/git\/trees\/([\w-]+)/.exec(path);

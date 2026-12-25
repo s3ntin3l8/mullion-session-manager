@@ -14,6 +14,10 @@ vi.mock("../../src/services/github-integration.js", (io) =>
 );
 vi.mock("../../src/services/github-write.js", (io) => rp.reviewPostMock("github-write", io));
 vi.mock("../../src/services/github.js", (io) => rp.reviewPostMock("github", io));
+// These PRs' base changed none of their files (task-merge-stale-base.test.ts).
+vi.mock("../../src/services/task-pr-base-changes.js", () => ({
+  readBaseChangesSinceChecks: async () => ({ state: "current" }),
+}));
 vi.mock("../../src/services/task-promote.js", (io) => rp.reviewPostMock("task-promote", io));
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));

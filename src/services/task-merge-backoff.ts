@@ -22,7 +22,8 @@ const MERGE_RETRY_TTL_MS = 60 * 1000;
 const MERGE_RETRY_MAX_TTL_MS = 30 * 60 * 1000;
 const MAX_MERGE_RETRY_ENTRIES = 500;
 
-// Keyed by task id, and the one site that carries a field of its own:
+// Keyed by task id, and the one site that carries fields of its own
+// (`staleBaseFailures` is task-merge-stale-base.ts's):
 // `lastReassertedSha` — the head SHA a re-assert APPROVE was last posted
 // for. Without it, a re-assert whose APPROVE succeeds at the GitHub API
 // level but doesn't actually satisfy the branch protection rule (the
@@ -34,7 +35,10 @@ const MAX_MERGE_RETRY_ENTRIES = 500;
 // same lifecycle as the rest of this entry — a human's explicit "Merge
 // now"/"Retry merge" click (which calls `resetMergeBackoff`) deliberately
 // gets a fresh re-assert attempt even on an unchanged head.
-export const mergeRetryBackoff = createRetryBackoff<number, { lastReassertedSha?: string }>({
+export const mergeRetryBackoff = createRetryBackoff<
+  number,
+  { lastReassertedSha?: string; staleBaseFailures?: number }
+>({
   ttlMs: MERGE_RETRY_TTL_MS,
   maxTtlMs: MERGE_RETRY_MAX_TTL_MS,
   maxEntries: MAX_MERGE_RETRY_ENTRIES,

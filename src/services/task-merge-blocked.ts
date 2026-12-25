@@ -29,7 +29,7 @@
 
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
-import { isRedCheckConclusion, type CheckRunResult } from "./github.js";
+import { isRedCheckConclusion, isPassingCheckConclusion, type CheckRunResult } from "./github.js";
 import {
   resolveMullionReviewLogins,
   resolveReviewerToken,
@@ -50,6 +50,7 @@ import {
   type MergeNeedsHumanReason,
 } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
+import { STALE_BASE_NOTE_SUFFIX } from "./task-merge-stale-base.js";
 import { settleWorkflowConflict } from "./task-merge-workflow.js";
 import { resolveMullionOwnThreadsIfClean } from "./task-own-threads.js";
 import { isApprovingVerdict } from "./task-prompt.js";
@@ -146,6 +147,7 @@ export async function holdBlockedPullRequest(
     mergeableState: string;
     mergeable: boolean | null;
     credentialSource: GitHubCredentialSource;
+    staleBase: () => Promise<boolean>;
   },
 ): Promise<"merged" | "held"> {
   const { repoRef, token, prNumber, headSha } = args;
@@ -436,6 +438,7 @@ export async function holdBlockedPullRequest(
       headSha,
       baseRef: args.baseRef,
       title: args.title,
+      staleBase: args.staleBase,
     });
     if (outcome !== "not-applicable") return outcome;
   }
@@ -463,6 +466,15 @@ export async function holdBlockedPullRequest(
     });
   }
 
-  recordMergeError(app, task.id, message, needsHumanReason, blockedDetail);
+  // Checks still running (or not yet registered) on a branch this sweep
+  // refreshed: keep saying why.
+  const refreshNote =
+    (message === waitingChecks || (runs.length === 0 && message === UNEXPLAINED_BLOCKED_MESSAGE)) &&
+    checkRuns?.ok &&
+    task.mergeError?.endsWith(STALE_BASE_NOTE_SUFFIX) &&
+    runs.every((run) => run.conclusion === null || isPassingCheckConclusion(run.conclusion))
+      ? task.mergeError
+      : null;
+  recordMergeError(app, task.id, refreshNote ?? message, needsHumanReason, blockedDetail);
   return "held";
 }

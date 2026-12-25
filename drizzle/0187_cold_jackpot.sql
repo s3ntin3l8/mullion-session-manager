@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `stale_base_refreshes` integer DEFAULT 0 NOT NULL;

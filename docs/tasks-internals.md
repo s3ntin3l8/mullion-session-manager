@@ -2553,13 +2553,34 @@ once GitHub allows it:
 
 | PR state (`mergeable_state`)     | Sweep action                                                                                                                      |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `clean`                          | Squash-merges (explicit commit title — see the caveat below) and deletes the remote branch                                        |
+| `clean`                          | Checks for a stale base (below), then squash-merges (explicit commit title — see the caveat below) and deletes the remote branch  |
 | `behind`                         | Updates the branch, waits for the next tick (checks must re-run first)                                                            |
 | `unstable`                       | Backs off and retries — does **not** merge (a non-required check, e.g. this repo's own `test-e2e`, is failing/pending; see below) |
 | `blocked`                        | Backs off and retries — see the review-decision breakdown and re-assert behavior below                                            |
 | `dirty`                          | Spawns a worker to auto-rebase (bounded, opt-in — see "Auto-rebase" below); backs off and retries otherwise                       |
 | `unknown` (`mergeable === null`) | Backs off and retries — GitHub is still computing mergeability                                                                    |
 | merged/closed (out of band)      | Clears the merge flag — idempotent no-op                                                                                          |
+
+**Stale base.** A `clean` PR can still break the base branch: with `strict` off,
+nothing tests it together with what merged since its checks ran. So before each
+merge the sweep makes by itself (the `clean` row, and the approved workflow
+change), `holdForStaleBase` (`task-merge-stale-base.ts`) asks GitHub
+(`task-pr-base-changes.ts`) whether the base has commits since the checks ran
+that change a file the PR also changes:
+
+- "Since the checks ran" is the `created_at` of the oldest workflow run behind a
+  required check of the head (a re-run keeps it, and tests the same old merge
+  commit). If it cannot be read, every base commit since the merge base counts.
+  Only GitHub's timestamps are compared.
+- Paths match exactly, both names of a renamed file count, Markdown does not.
+- Stale: the branch is refreshed as in the `behind` row, the task stays `done`
+  and approved, and the merge note says why. A conflict goes to the auto-rebase.
+  After two refreshes (`tasks.stale_base_refreshes`, cleared by a merge or a
+  return to the worker) the PR merges as it is, with a log line.
+- No answer (a failed request, or a file list cut at 300 with no match) or a
+  failed refresh waits with the usual backoff; the third in a row merges.
+- A human's "Merge anyway" on that head, and a merge from the GitHub panel, skip
+  the check.
 
 The sweep never gives up on a retryable state — `behind`/`unstable`/`blocked`/
 `unknown` all become resolvable on their own (a check goes green, GitHub

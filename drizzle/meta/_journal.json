@@ -1310,6 +1310,13 @@
       "when": 1798230687905,
       "tag": "0186_lame_rachel_grey",
       "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "6",
+      "when": 1798237339110,
+      "tag": "0187_cold_jackpot",
+      "breakpoints": true
     }
   ]
 }

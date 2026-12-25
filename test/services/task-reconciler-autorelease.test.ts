@@ -21,6 +21,10 @@ vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(i
 vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
 vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
+// These PRs' base changed none of their files (task-merge-stale-base.test.ts).
+vi.mock("../../src/services/task-pr-base-changes.js", () => ({
+  readBaseChangesSinceChecks: async () => ({ state: "current" }),
+}));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks } = await import("../../src/db/schema.js");

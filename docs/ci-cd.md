@@ -411,6 +411,14 @@ What the up-to-date rule was standing in for is covered later, in two layers:
   `src/services/release-merge.ts` refuses `behind` deliberately, because
   release-please owns that branch.)
 
+**Task Master checks for the one clash it can see** before its own merge: two
+PRs that pass alone but changed the same file. If `main` got a commit after the
+PR's checks ran that changes a non-Markdown file the PR changes, the sweep
+rebases the branch and waits for the checks on the new head (at most twice per
+task; see "Stale base" in
+[`tasks-internals.md`](tasks-internals.md#merge-on-approve)). Clashes between
+PRs that share no file, and merges made by hand, are not covered.
+
 The cost to know about: a broken `main` turns every open PR's CI red, so **if
 CI is red on something your diff doesn't touch, check `main`'s latest push
 run before "fixing" it.**
