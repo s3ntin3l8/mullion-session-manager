@@ -3,6 +3,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import { probeSocket, type SocketProbeResult } from "../unix-socket.js";
+import { DetachedCpuUsage } from "./detached-cpu.js";
 import { isDtachCreateFor, sessionSocketPath } from "./dtach.js";
 import { spawnScopeProcess } from "./spawn.js";
 import type { ScopeBackend, ScopeLaunchSpec, ScopeLiveness } from "./types.js";
@@ -243,6 +244,8 @@ export interface DetachedScopeBackendOptions {
 export class DetachedScopeBackend implements ScopeBackend {
   readonly kind = "detached";
 
+  private readonly cpuUsage = new DetachedCpuUsage();
+
   constructor(private readonly opts: DetachedScopeBackendOptions) {}
 
   /** The socket path that identifies this session's master. */
@@ -273,6 +276,24 @@ export class DetachedScopeBackend implements ScopeBackend {
           resolve(err ? null : parseProcessTable(String(stdout)));
         },
       );
+    });
+  }
+
+  /** One `ps` call for all sessions together. */
+  sampleCpu(ids: string[]): Promise<Map<string, number>> {
+    return this.cpuUsage.sample(ids, (table) => {
+      const sockets = ids.map((id) => [id, this.socketPathFor(id)] as const);
+      const masters = dtachMasters(
+        table,
+        sockets.map(([, socketPath]) => socketPath),
+      );
+      const trees = new Map<string, number[]>();
+      for (const [id, socketPath] of sockets) {
+        const master = masters.get(socketPath);
+        if (master === undefined) continue;
+        trees.set(id, [master, ...descendantsOf(table, master).map((entry) => entry.pid)]);
+      }
+      return trees;
     });
   }
 

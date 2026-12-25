@@ -788,6 +788,44 @@ export`/`import --standalone`, re-keying the imported session to the
   session model / opaque-blob / ESM / config / migration / worktree
   invariants).
 
+## Resource readings
+
+Each host, primary and agent alike, measures how much CPU its background
+sessions (Task Master workers and child sessions) and everything else use
+(`services/resource-usage.ts`, registered by `plugins/resource-usage.ts`).
+Nothing is limited or shown from these numbers yet.
+
+A reading covers one interval, 5 s long (10 s on macOS):
+
+- `hostBusyCores`: busy logical cores of the host, from `busyCores()`
+  (`services/host-load.ts`);
+- per running background session, `busyCores` and `memoryBytes`;
+- `otherBusyCores`: the host's minus the background sessions' sum, never below 0. Interactive sessions and the server are in here.
+
+`null` means unknown and is never counted as 0: a session's first interval,
+a counter that went backwards, and any session on Windows. One unknown
+session makes that interval's `otherBusyCores` null too. The last 60 s are
+kept in memory; `app.resourceUsage.average(spanMs)` averages the known values.
+
+The timer exists only while a background session runs. A finished background
+spawn starts it, the first tick that finds none ends it, and a sample still
+running when the next is due is skipped. A session knows it is in the
+background pool from its launch, or after a restart from its state file.
+
+Where the per-session counters come from:
+
+- **systemd:** `usage_usec` in the scope cgroup's `cpu.stat`, plus
+  `memory.current`. The cgroup path is resolved once
+  (`services/scope/systemd-cgroups.ts`), so a sample only reads files.
+- **macOS:** one `ps` for all sessions, over each dtach master's process tree
+  (`services/scope/detached-cpu.ts`). CPU used by a process between the last
+  sample and its exit is not seen. Memory is not read.
+- **Windows:** not read; a process listing is too slow to repeat.
+
+A session that survived a restart is measured once this process tracks it
+again (task sessions at boot, others on first attach). Until then it counts
+as "everything else".
+
 ## The frontend shell: two modes, two rails, five widths
 
 The design is `docs/design/tasks-mode/mockup.html` (epic #2976); this is what
