@@ -90,13 +90,16 @@ describe("orphaned session file sweep", () => {
   }
 
   it("keeps an active row's state through the boot sweep until the reconciler has read it", async () => {
-    const { app, ids, files, row } = await bootAfterReboot();
+    const { app, ids, files, sweep, row } = await bootAfterReboot();
     expect(fs.existsSync(files.active)).toBe(true);
 
     // The first reconcile tick runs the reconciler and the periodic sweep
     // together.
     app.reconfigureReconciler(1);
     await vi.waitFor(() => expect(row()?.status).toBe("exited"), { timeout: 10_000 });
+    // The outcome alone does not pin the tick's sweep, which usually loses the
+    // race to the reconciler: check what that first tick passed it.
+    expect(sweep.mock.calls[1]?.[1]).toContain(String(ids.active));
 
     expect(row()?.interruptedAt).toBeInstanceOf(Date);
     expect(row()?.restoreAgentSessionId).toBe(`conversation-${ids.active}`);
