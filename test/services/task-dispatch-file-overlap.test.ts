@@ -12,6 +12,7 @@ import {
   type TestApp,
 } from "../helpers/tasks-routes-harness.js";
 import { eq } from "drizzle-orm";
+import type * as GitBranchChanges from "../../src/services/git-branch-changes.js";
 import { tasks, settings } from "../../src/db/schema.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
@@ -19,6 +20,12 @@ import { buildTestApp } from "../helpers/app.js";
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
+const readBranchChanges = vi.hoisted(() => vi.fn());
+vi.mock("../../src/services/git-branch-changes.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitBranchChanges>();
+  readBranchChanges.mockImplementation(actual.readBranchChanges);
+  return { ...actual, readBranchChanges };
+});
 
 const { dispatchClaimedTask } = await import("../../src/services/task-claim.js");
 const { dispatchQueuedTasks, resetDispatchStateForTests } =
@@ -179,6 +186,33 @@ describe("file-overlap hold at dispatch (#4354)", () => {
     set(app, holder.id, { status: "failed" });
     await dispatchQueuedTasks(app);
     expect(row(app, held.id)).toMatchObject({ status: "claimed", failureReason: null });
+  });
+
+  it("reads a holder's changes once a sweep, and not at all without a named file", async () => {
+    const { app, add } = await setup();
+    readBranchChanges.mockClear().mockResolvedValue({ key: "k", files: [] });
+    await add({
+      status: "in_progress",
+      body: "Only `src/other.ts`.",
+      branchName: "holder",
+      baseSha: "base",
+    });
+    const unnamed = await add({ body: null });
+
+    await dispatchQueuedTasks(app);
+    expect(row(app, unnamed.id).status).toBe("in_progress");
+    expect(readBranchChanges).not.toHaveBeenCalled();
+
+    // The first starts in this sweep; the other two are then checked.
+    await add({ boardOrder: 0 });
+    await add({ boardOrder: 1 });
+    await add({ boardOrder: 2 });
+    await dispatchQueuedTasks(app);
+
+    const branches = readBranchChanges.mock.calls.map(([query]) => query.branch);
+    expect(branches.filter((branch) => branch === "holder")).toHaveLength(1);
+    // Nor is any task this sweep started read twice.
+    expect(new Set(branches).size).toBe(branches.length);
   });
 
   it("starts it with the setting off, clearing the reason", async () => {
