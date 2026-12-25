@@ -1,5 +1,6 @@
+import { PULL_LINES_LINGER_MS, resetProjectPulls } from "./git/useProjectPull.js";
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Virtualizer } from "@tanstack/react-virtual";
@@ -19,6 +20,7 @@ import {
   refreshGitStatuses,
   refreshGitRefs,
   pullProjectGit,
+  bumpGitRefreshTrigger,
   deleteProject,
   deleteSession,
   renameSession,
@@ -638,27 +640,120 @@ describe("Sidebar P9 — inline error on a failed delete", () => {
 // (only enabled when behind > 0), and a refused pull surfaces an inline
 // error rather than failing silently — same P9 posture deleteProject uses.
 describe("Sidebar git pull kebab entry", () => {
-  it("offers a named extra-host pull even when the primary checkout has no status", async () => {
-    store.projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
-    store.hosts = [makeHost({ id: "box", name: "Build box", health: "online" })];
+  afterEach(resetProjectPulls);
+
+  const checkouts = () => {
+    store.projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout", mac: "/mac" } })];
+    store.hosts = [
+      makeHost({ id: "box", name: "Build box", health: "online" }),
+      makeHost({ id: "mac", name: "macbook", health: "offline" }),
+    ];
     store.gitStatuses = { [PROJECT.id]: null };
+  };
+  const clickPull = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByTitle("More…"));
+    await user.click(await screen.findByRole("menuitem", { name: "Git pull" }));
+  };
+  const lines = () =>
+    [...document.querySelectorAll(".project-pull-text")].map((el) => el.textContent);
+
+  it("pulls every reachable checkout with one entry and shows a line per host", async () => {
+    checkouts();
+    pullProjectGit
+      .mockResolvedValueOnce({ pulled: true, branch: "main" })
+      .mockResolvedValueOnce({ pulled: false, reason: "dirty-tree", branch: "feat/x" });
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
-    await user.click(await screen.findByText("Git pull on Build box"));
-    expect(pullProjectGit).toHaveBeenCalledWith(PROJECT.id, undefined, "box");
-    expect(await screen.findByRole("status")).toHaveTextContent("Build box: Pulled successfully.");
+    expect(screen.queryByText(/Git pull on/)).toBeNull();
+    await user.click(await screen.findByRole("menuitem", { name: "Git pull" }));
+
+    expect(pullProjectGit.mock.calls).toEqual([
+      [PROJECT.id, undefined, undefined, true],
+      [PROJECT.id, undefined, "box", true],
+    ]);
+    await waitFor(() =>
+      expect(lines()).toEqual([
+        "This machine: Pulled successfully.",
+        "Build box (feat/x): Working tree has uncommitted changes or conflicts.",
+        "macbook: Host is offline",
+      ]),
+    );
+    expect(refreshGitStatuses).toHaveBeenCalledTimes(1);
+    expect(refreshGitRefs).toHaveBeenCalledTimes(1);
+    expect(bumpGitRefreshTrigger).toHaveBeenCalledTimes(1);
   });
 
-  it("explains why an extra-host menu entry cannot pull while drained", async () => {
+  it("shows other hosts' results while one never answers, and pulls no host twice", async () => {
+    checkouts();
+    pullProjectGit.mockImplementation((_id: number, _s?: number, hostId?: string) =>
+      hostId ? new Promise(() => {}) : Promise.reject(new Error("Host is unreachable")),
+    );
+    renderSidebar();
+    const user = userEvent.setup();
+    await clickPull(user);
+
+    await waitFor(() => expect(lines()[0]).toMatch(/unreachable/));
+    expect(lines()[1]).toBe("Build box: Pulling…");
+    await user.click(screen.getByTitle("More…"));
+    const item = await screen.findByRole("menuitem", { name: "Pulling…" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    await user.click(item);
+    expect(pullProjectGit).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries only the host of its line, and dismisses a line", async () => {
+    checkouts();
+    pullProjectGit
+      .mockResolvedValueOnce({ pulled: true, reason: "already-up-to-date" })
+      .mockResolvedValueOnce({ pulled: false, reason: "dirty-tree" });
+    renderSidebar();
+    const user = userEvent.setup();
+    await clickPull(user);
+    await user.click(await screen.findByRole("button", { name: "Retry pull on Build box" }));
+
+    expect(pullProjectGit).toHaveBeenCalledTimes(3);
+    expect(pullProjectGit).toHaveBeenLastCalledWith(PROJECT.id, undefined, "box", true);
+    await waitFor(() => expect(lines()[1]).toBe("Build box: Pulled successfully."));
+    expect(lines()[0]).toBe("This machine: Already up to date.");
+
+    await user.click(screen.getByRole("button", { name: "Retry pull on macbook" }));
+    expect(pullProjectGit).toHaveBeenCalledTimes(3);
+    await user.click(screen.getByRole("button", { name: "Dismiss macbook" }));
+    expect(lines()).toHaveLength(2);
+  });
+
+  it("removes the lines by themselves once every host succeeded", async () => {
     store.projects = [makeProject({ id: PROJECT.id, hostCwds: { box: "/checkout" } })];
+    store.hosts = [makeHost({ id: "box", name: "Build box", health: "online" })];
+    store.gitStatuses = { [PROJECT.id]: null };
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderSidebar();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await clickPull(user);
+      await waitFor(() => expect(lines()).toHaveLength(2));
+      await act(() => vi.advanceTimersByTimeAsync(PULL_LINES_LINGER_MS));
+      expect(lines()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is disabled with the reasons when no checkout can be reached", async () => {
+    store.projects = [
+      makeProject({ id: PROJECT.id, hostId: "gone", hostCwds: { box: "/checkout" } }),
+    ];
     store.hosts = [makeHost({ id: "box", name: "Build box", health: "online", drained: true })];
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
-    const item = await screen.findByText("Git pull on Build box");
-    expect(item.closest("button")).toHaveAttribute("aria-disabled", "true");
-    expect(item.closest("button")).toHaveAttribute("title", "Host is drained");
+    const item = await screen.findByRole("menuitem", { name: "Git pull" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAttribute(
+      "title",
+      "gone: Host information unavailable, Build box: Host is drained",
+    );
     await user.click(item);
     expect(pullProjectGit).not.toHaveBeenCalled();
   });

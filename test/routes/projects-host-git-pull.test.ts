@@ -83,6 +83,21 @@ describe("host-targeted project git pull", () => {
     expect(isCloneBusy(primary, primaryPath)).toBe(true);
   });
 
+  it("takes a whole fleet's pulls and retries from one IP, up to 120 a minute", async () => {
+    spyOnRemoteGit("pull").mockResolvedValue({ pulled: true });
+    const pullFromOneIp = () =>
+      app.inject({
+        method: "POST",
+        remoteAddress: "127.0.1.1",
+        url: `/api/projects/${projectId}/git-pull?hostId=${extra}`,
+      });
+    // Well past one maximal click (MAX_HOST_CWDS extra hosts and the primary).
+    for (let i = 0; i < 120; i++) {
+      expect((await pullFromOneIp()).statusCode).toBe(200);
+    }
+    expect((await pullFromOneIp()).statusCode).toBe(429);
+  });
+
   it("keeps the primary checkout as the default and when explicitly selected", async () => {
     const remote = spyOnRemoteGit("pull").mockImplementation(function (this: unknown) {
       expect((this as { hostId: string }).hostId).toBe(primary);
@@ -92,6 +107,16 @@ describe("host-targeted project git pull", () => {
       expect((await pull(query)).statusCode).toBe(200);
     }
     expect(remote.mock.calls).toEqual([[primaryPath], [primaryPath]]);
+  });
+
+  it.each([
+    ["with the branch", { pulled: true, branch: "feat/x" }],
+    ["without it, from an older agent", { pulled: true }],
+  ])("passes a remote host's answer through %s", async (_name, answer) => {
+    spyOnRemoteGit("pull").mockResolvedValue(answer);
+    const res = await pull(`?hostId=${extra}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(answer);
   });
 
   it.each(["unknown-host", "toString", "__proto__", ""])(

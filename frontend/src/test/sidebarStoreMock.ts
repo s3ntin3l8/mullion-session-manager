@@ -65,6 +65,7 @@ export const refreshDevices = vi.fn().mockResolvedValue(undefined);
 export const refreshTasks = vi.fn().mockResolvedValue(undefined);
 export const refreshGitStatuses = vi.fn().mockResolvedValue(undefined);
 export const refreshGitRefs = vi.fn().mockResolvedValue(undefined);
+export const bumpGitRefreshTrigger = vi.fn();
 export const pullProjectGit = vi.fn().mockResolvedValue({ pulled: true });
 export const createProject = vi.fn().mockResolvedValue(undefined);
 export const deleteProject = vi.fn().mockResolvedValue(undefined);
@@ -108,6 +109,7 @@ export function storeState() {
     refreshGitStatuses,
     refreshGitRefs,
     pullProjectGit,
+    bumpGitRefreshTrigger,
     createProject,
     deleteProject,
     updateProject,
@@ -198,6 +200,7 @@ export function resetSidebarStore(defaultProject: Project) {
   refreshGitStatuses.mockClear();
   refreshGitRefs.mockClear();
   pullProjectGit.mockClear();
+  bumpGitRefreshTrigger.mockClear();
   pullProjectGit.mockResolvedValue({ pulled: true });
   localStorage.clear();
 }

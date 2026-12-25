@@ -339,11 +339,18 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
   },
 
   // Issue #745 — Manual fast-forward git pull for a project.
-  pullProjectGit: async (projectId: number, sessionId?: number, hostId?: string) => {
+  // `deferRefresh`: a pull of several checkouts bumps the trigger itself, once,
+  // after its last answer (#4519).
+  pullProjectGit: async (
+    projectId: number,
+    sessionId?: number,
+    hostId?: string,
+    deferRefresh?: boolean,
+  ) => {
     const res = await (hostId === undefined
       ? api.postProjectGitPull(projectId, sessionId)
       : api.postProjectGitPull(projectId, sessionId, hostId));
-    get().bumpGitRefreshTrigger();
+    if (!deferRefresh) get().bumpGitRefreshTrigger();
     return res;
   },
 

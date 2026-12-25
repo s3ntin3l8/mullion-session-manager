@@ -98,6 +98,17 @@ function busyResult(stderr: string, now = Date.now()): GitPullResult {
  * - `pull-failed`: unexpected fetch or merge error
  */
 export async function runGitPull(cwd: string): Promise<GitPullResult> {
+  let branch: string | undefined;
+  const result = await pullCheckedOutBranch(cwd, (name) => {
+    branch = name;
+  });
+  return branch === undefined ? result : { ...result, branch };
+}
+
+async function pullCheckedOutBranch(
+  cwd: string,
+  onBranch: (name: string) => void,
+): Promise<GitPullResult> {
   if (!isGitRepo(cwd)) {
     return { pulled: false, reason: "not-a-repo" };
   }
@@ -129,6 +140,8 @@ export async function runGitPull(cwd: string): Promise<GitPullResult> {
       isUnborn = true;
     } else if (line.startsWith("# branch.head (detached)")) {
       isDetached = true;
+    } else if (line.startsWith("# branch.head ")) {
+      onBranch(line.slice("# branch.head ".length).trim());
     } else if (line.startsWith("# branch.upstream ")) {
       hasUpstream = true;
     } else if (line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("? ")) {

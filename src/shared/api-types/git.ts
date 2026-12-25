@@ -119,6 +119,10 @@ export interface GitPullResult {
   pulled: boolean;
   reason?: GitPullReason;
   detail?: string;
+  /** The branch that is checked out, which a pull updates. Absent at a
+   * detached HEAD, when git status could not be read, and from a host agent
+   * too old to send it. */
+  branch?: string;
 }
 
 // ---------------------------------------------------------------------------

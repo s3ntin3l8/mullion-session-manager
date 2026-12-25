@@ -368,6 +368,7 @@ export interface GitSlice {
     projectId: number,
     sessionId?: number,
     hostId?: string,
+    deferRefresh?: boolean,
   ) => Promise<GitPullResult>;
   // Issue #1851 — the read-only clone health check.
   checkProjectGitHealth: (projectId: number) => Promise<CloneHealth>;

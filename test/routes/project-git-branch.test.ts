@@ -235,7 +235,7 @@ describe("projects route", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        expect.objectContaining({ pulled: expect.any(Boolean) as boolean }),
+        expect.objectContaining({ pulled: expect.any(Boolean) as boolean, branch: "main" }),
       );
 
       fs.rmSync(projectCwd, { recursive: true, force: true });

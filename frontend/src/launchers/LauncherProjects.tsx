@@ -10,11 +10,8 @@ import {
 } from "../sidebar/DiscoverProjects.js";
 import { useDiscoveredProjects } from "../sidebar/useDiscoveredProjects.js";
 import type { DiscoveredProjects } from "../sidebar/useDiscoveredProjects.js";
-import {
-  deleteProjectAndEndSessions,
-  gitPullState,
-  pullProject,
-} from "../sidebar/projectActions.js";
+import { deleteProjectAndEndSessions } from "../sidebar/projectActions.js";
+import { useProjectPull } from "../git/useProjectPull.js";
 import { ProjectEditModal } from "../sidebar/ProjectEditModal.js";
 import { useDashboardStore } from "../store/index.js";
 import {
@@ -81,7 +78,8 @@ export function LauncherProjectPicker({
     ),
   );
   const actions = useContext(LauncherProjectActionsContext);
-  const [pulling, setPulling] = useState(false);
+  const hosts = useDashboardStore((s) => s.hosts);
+  const projectPull = useProjectPull(project ?? undefined, hosts, gitStatus);
   const [deleting, setDeleting] = useState(false);
   // The typeahead the guard below runs itself once it has taken a letter
   // from the browser: the letters typed so far and when the last one came.
@@ -97,7 +95,6 @@ export function LauncherProjectPicker({
 
   const items: KebabMenuItem[] = [];
   if (project) {
-    const pull = gitPullState(project, gitStatus);
     items.push(
       {
         key: "edit",
@@ -109,15 +106,12 @@ export function LauncherProjectPicker({
       },
       {
         key: "pull",
-        label: pulling ? "Pulling…" : "Git pull",
+        ...projectPull.entry,
         icon: <PullIcon size={14} aria-hidden="true" />,
-        disabled: pull.disabled || pulling,
-        title: pull.title,
         onClick: () => {
-          setPulling(true);
-          void pullProject(project.id).then((error) => {
-            setPulling(false);
-            if (error) toast(error, "error");
+          void projectPull.pull().then((outcome) => {
+            if (!outcome) return;
+            if (outcome.error) toast(outcome.error, "error");
             else toast(`Pulled ${project.name}.`, "success");
           });
         },

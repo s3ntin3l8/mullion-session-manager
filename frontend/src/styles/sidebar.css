@@ -669,6 +669,34 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* One line per host after a Git pull of several checkouts
+   (ProjectPullLines.tsx). Wraps rather than truncates: the line is the only
+   place a refusal's reason is shown. */
+.project-pull-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 0 8px 4px;
+  font-size: 0.6875rem;
+  color: var(--dim);
+}
+.project-pull-line.problem {
+  color: var(--r);
+}
+.project-pull-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-pull-dismiss {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
 .project-row-name {
   font-size: 0.78125rem;
   font-weight: 600;
