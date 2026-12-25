@@ -36,7 +36,7 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
 
 const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
 const { applySettingsPatch } = await import("../../src/services/settings.js");
-const { isBlockedHoldDetail } = await import("../../src/services/task-claim-dispatch.js");
+const { isBlockedHoldDetail } = await import("../../src/services/task-blocked-hold.js");
 
 type TaskValues = Partial<typeof tasks.$inferInsert>;
 

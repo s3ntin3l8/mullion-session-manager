@@ -7,7 +7,7 @@ import {
   RATE_LIMIT_PARK_REASON,
 } from "../shared/constants.js";
 import type { TaskWaitKind } from "../shared/types.js";
-import { isBlockedHoldDetail } from "./task-claim-dispatch.js";
+import { isBlockedHoldDetail } from "./task-blocked-hold.js";
 import type { DependencyGate } from "./task-dependencies.js";
 import { isQuotaHoldDetail } from "./task-runway-hold.js";
 

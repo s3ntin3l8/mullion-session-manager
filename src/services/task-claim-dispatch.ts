@@ -69,6 +69,11 @@ import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { codexTrustHold, CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 import { isQuotaHoldDetail, runwayQuotaHold } from "./task-runway-hold.js";
+import {
+  BLOCKED_HOLD_PREFIX,
+  isBlockedHoldDetail,
+  UNKNOWN_BLOCKERS_DETAIL,
+} from "./task-blocked-hold.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
@@ -86,10 +91,6 @@ import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
 
-// Issue #2364 — a hold's reason starts with this, so the card and the clear
-// below can tell it from a failed attempt's reason.
-const BLOCKED_HOLD_PREFIX = "Waiting for ";
-
 // A blocked hold re-reads GitHub at most this often; the webhook refresh and
 // the watcher's display pass keep the stored blockers current in between.
 const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
@@ -97,24 +98,12 @@ const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
 // #4218 — a task whose blockers could not be read waits too, and is re-checked
 // at most this often. Keyed per app, so a test's app never sees another's.
 const UNKNOWN_BLOCKERS_RETRY_MS = 60 * 1000;
-export const UNKNOWN_BLOCKERS_DETAIL = "Waiting to check this task's blockers on GitHub";
 const unknownCheckedAt = new WeakMap<FastifyInstance, Map<number, number>>();
 
 function blockedHoldDetail(blockedBy: string | null): string {
   const blockers = parseBlockedBy(blockedBy) ?? [];
   const names = blockers.map((b) => (b.number > 0 ? `#${b.number}` : b.title));
   return `${BLOCKED_HOLD_PREFIX}${names.join(", ")} to close`;
-}
-
-/** Is `reason` this gate's own hold text? Capacity and quota waits share the
- * "Waiting for " prefix and are not it. */
-export function isBlockedHoldDetail(reason: string): boolean {
-  return (
-    reason === UNKNOWN_BLOCKERS_DETAIL ||
-    (reason.startsWith(BLOCKED_HOLD_PREFIX) &&
-      !isSlotWaitDetail(reason) &&
-      !isQuotaHoldDetail(reason))
-  );
 }
 
 /** Writes a blocker hold's text on a claimed task; no give-up clock, no slot. */
