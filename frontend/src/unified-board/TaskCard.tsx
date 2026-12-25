@@ -32,7 +32,12 @@ import {
   formatLocalOnlyCommit,
   parseHeadDivergence,
 } from "../headDivergence.js";
-import { SUPERSEDED_TEXT, awaitingMergeReason, isAwaitingMerge } from "./awaitingMerge.js";
+import {
+  awaitingMergeReason,
+  isAwaitingMerge,
+  supersededLink,
+  supersededText,
+} from "./awaitingMerge.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
@@ -294,6 +299,7 @@ export function TaskCard({
   // pairing (reviewRunIngestedId === reviewRunId). An unsent run (dispatch
   // gave up) never ran, so it is never in flight.
   const runState = reviewRunState(task);
+  const superseded = supersededLink(task);
   const hasReviewRun = runState !== null;
   const providerLimited = task.status === "reviewing" && !!task.reviewProviderLimit;
   const reviewInFlight =
@@ -533,18 +539,18 @@ export function TaskCard({
             </span>
           )}
           {task.endedSupersededAt &&
-            (task.prNumber !== null && task.prUrl ? (
+            (superseded ? (
               <a
                 className="task-card-superseded"
-                href={task.prUrl}
+                href={superseded.url}
                 target="_blank"
                 rel="noreferrer"
-                onClick={openPrLink(task.prNumber)}
+                onClick={openPrLink(superseded.number)}
               >
-                {SUPERSEDED_TEXT}
+                {supersededText(task)}
               </a>
             ) : (
-              <span className="task-card-superseded">{SUPERSEDED_TEXT}</span>
+              <span className="task-card-superseded">{supersededText(task)}</span>
             ))}
           {task.archivedAt !== null && (
             <span className="task-card-archived" title="Archived">

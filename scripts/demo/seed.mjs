@@ -866,6 +866,24 @@ export async function seedDemo({
           completedAt: ago(200),
         },
         {
+          // Its issue was closed by a PR stacked on it, so its own PR was
+          // closed with nothing left (tasks-merge-pending scene).
+          title: "Show the session count on the project row",
+          status: "done",
+          issueNumber: 33,
+          htmlUrl: issueUrl("aurora-web", 33),
+          prNumber: 34,
+          prUrl: prUrl("aurora-web", 34),
+          branchName: "feat/session-count",
+          agent: "claude",
+          claimedAt: ago(500),
+          startedAt: ago(495),
+          completedAt: ago(60),
+          endedSupersededAt: ago(60),
+          supersededByPrNumber: 35,
+          supersededLeftoverFiles: 0,
+        },
+        {
           // Approved, PR open, merge requested and not yet landed: the task
           // sidebar's merge-pending actions (tasks-merge-pending scene).
           title: "Tighten the session cookie flags",

@@ -15,6 +15,30 @@ export function isAwaitingMerge(task: Task): boolean {
 
 export const SUPERSEDED_TEXT = "Superseded — PR closed, nothing to merge";
 
+type SupersededFields = Pick<
+  Task,
+  "prNumber" | "prUrl" | "supersededByPrNumber" | "supersededLeftoverFiles"
+>;
+
+/** What a superseded task says, naming the PR that landed its work when known. */
+export function supersededText(task: SupersededFields): string {
+  const { supersededByPrNumber: by, supersededLeftoverFiles: files, prNumber } = task;
+  const left =
+    files !== null && files > 0 && prNumber !== null
+      ? `#${prNumber} still has changes to ${files} ${files === 1 ? "file" : "files"}`
+      : null;
+  if (by) return left ? `Done through #${by} — ${left}` : `Done through #${by}`;
+  return left ?? SUPERSEDED_TEXT;
+}
+
+/** The PR `supersededText` is about: the one that landed the work, else its own. */
+export function supersededLink(task: SupersededFields): { number: number; url: string } | null {
+  if (task.prNumber === null || !task.prUrl) return null;
+  const by = task.supersededByPrNumber;
+  if (!by) return { number: task.prNumber, url: task.prUrl };
+  return { number: by, url: task.prUrl.replace(/\/pull\/\d+$/, `/pull/${by}`) };
+}
+
 // The reason, from existing fields only. `mergeOnApprove` is the project's
 // setting (null/undefined = off, the default).
 export function awaitingMergeReason(

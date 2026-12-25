@@ -329,7 +329,7 @@ async function attemptMerge(
         clearMergeState(app, task, project, won);
         // Closed WITHOUT merging: nothing landed, so flag it for a human
         // (after clearMergeState, which clears the merge error it sets).
-        if (!pr.merged) await flagClosedUnmergedDoneTask(app, task, project);
+        if (!pr.merged) await flagClosedUnmergedDoneTask(app, task, project, pr);
         return;
       }
       case "clean": {

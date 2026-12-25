@@ -208,6 +208,8 @@ export async function getPullRequestByNumber(
   mergedAt: string | null;
   mergeable: boolean | null;
   mergeableState: string;
+  // The test merge of head into base while open; may lag behind a moved base.
+  mergeCommitSha?: string | null;
 }> {
   const result = await githubRequest<{
     number: number;
@@ -222,6 +224,7 @@ export async function getPullRequestByNumber(
     merged_at: string | null;
     mergeable: boolean | null;
     mergeable_state: string;
+    merge_commit_sha?: string | null;
   }>(token, owner, repo, "GET", `/pulls/${number}`);
   return {
     number: result.number,
@@ -237,5 +240,6 @@ export async function getPullRequestByNumber(
     mergedAt: result.merged_at,
     mergeable: result.mergeable,
     mergeableState: result.mergeable_state,
+    mergeCommitSha: result.merge_commit_sha,
   };
 }

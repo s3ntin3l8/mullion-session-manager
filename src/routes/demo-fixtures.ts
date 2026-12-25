@@ -96,6 +96,8 @@ const INTEGER_COLUMNS = [
   "issueNumber",
   "parentIssueNumber",
   "prNumber",
+  "supersededByPrNumber",
+  "supersededLeftoverFiles",
   "autoReturnRounds",
   "boardOrder",
   "nudgeCount",

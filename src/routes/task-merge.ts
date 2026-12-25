@@ -33,7 +33,9 @@ export async function taskMergeRoute(app: FastifyInstance) {
       }
       if (existing.endedSupersededAt !== null) {
         return reply.conflict(
-          "Task was superseded: its pull request was closed and there is nothing to merge",
+          (existing.supersededLeftoverFiles ?? 0) > 0
+            ? "Task was done through another pull request: merge or close its own pull request on GitHub"
+            : "Task was superseded: its pull request was closed and there is nothing to merge",
         );
       }
 

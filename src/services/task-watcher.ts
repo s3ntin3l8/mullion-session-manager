@@ -23,11 +23,11 @@ import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
 import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
-  syncClosedIssueToLocal,
   syncUnlabeledIssueToLocal,
   FAILURE_REASON_LABEL_LOST,
   FAILURE_REASON_ISSUE_CLOSED,
 } from "./task-github-sync.js";
+import { syncClosedIssue } from "./task-landed-elsewhere.js";
 import {
   ACTIVE_TASK_STATUSES,
   canTransition,
@@ -998,7 +998,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       }
       const projectRef = { cwd, hostId };
       for (const task of disappearedForClose.slice(0, MAX_READBACK_CHECKS_PER_SWEEP)) {
-        await syncClosedIssueToLocal(app, task, projectRef);
+        await syncClosedIssue(app, task, projectRef);
       }
       // #490a — confirm before acting: "dropped out of the open+labeled
       // set" alone is ambiguous (closed, transferred, deleted, the label
