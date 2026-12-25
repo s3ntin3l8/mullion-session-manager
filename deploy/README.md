@@ -1429,7 +1429,11 @@ it and restarts the agent. On Windows:
 
 - the updater runs in **Git Bash**, started detached, so it outlives the task
   it restarts; its output is `logs/update-<version>.log`, and the phase is in
-  `.update-status.json`;
+  `.update-status.json`, with `startedAt` (Unix seconds, the start of the run).
+  While a phase runs, the update status the API answers also has
+  `elapsedSeconds`, worked out on this host, which Settings shows beside the
+  step ("Installing… 3 min"). `npm ci` may take 30 minutes and the Chromium
+  install 10;
 - the restart **re-registers the task** (`register-task.ps1 -Start`, the new
   release's copy), which stops the old run, replaces the definition and starts
   it on the new `current`. It only restarts a task that is registered: an
@@ -1857,7 +1861,7 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   **seconds**, as `self-update.sh` writes it, or null when the file has none)
   and `stale`. It is null when the file is missing, unreadable or has no
   `phase`. `stale` is true when an in-flight phase (`downloading`,
-  `installing`, `verifying`, `restarting`) has not been rewritten for 30
+  `installing`, `verifying`, `restarting`) has not been rewritten for 60
   minutes (`STALE_STATUS_SECONDS`, the same check the update routes use), or
   carries no usable `updatedAt` at all: the update died mid-phase (a reboot
   or a kill), and `mullion-host update` will start a new one. A finished or

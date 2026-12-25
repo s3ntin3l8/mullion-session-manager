@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { api, type ServerInfo, type SystemStats } from "../../api/index.js";
+import { api, type ServerInfo, type SystemStats, type UpdateStatus } from "../../api/index.js";
 import { ServerInfoSection } from "./ServerInfoSection.js";
+import { SLOW_INSTALL_HINT } from "../updatePhaseText.js";
 
 const GIB = 1024 ** 3;
 const info = {
@@ -176,5 +177,45 @@ describe("Settings -> Server", () => {
     render(<ServerInfoSection />);
     const key = await screen.findByText("Android devices");
     expect(key.nextElementSibling).toHaveTextContent(/^Off$/);
+  });
+});
+
+describe("Settings -> Server, an update under way", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each<[number | undefined, string, boolean]>([
+    [undefined, "installing…", false],
+    [59, "Installing…", false],
+    [119, "Installing… 1 min", false],
+    [180, "Installing… 3 min", true],
+  ])("after %s s reads %s", async (elapsedSeconds, text, hint) => {
+    setup();
+    vi.spyOn(api, "checkForUpdate").mockResolvedValue({
+      currentVersion: "1.2.3",
+      latestVersion: "1.3.0",
+      updateAvailable: true,
+      applyAvailable: true,
+      assetUrl: "https://github.com/x/y/a.tgz",
+      checksumUrl: "https://github.com/x/y/a.sha256",
+      releaseUrl: null,
+      checkedAt: Date.now(),
+    } as Awaited<ReturnType<typeof api.checkForUpdate>>);
+    const status: UpdateStatus = { phase: "installing", elapsedSeconds };
+    vi.spyOn(api, "applyUpdate").mockResolvedValue(status);
+    vi.spyOn(api, "getUpdateStatus").mockResolvedValue(status);
+    render(<ServerInfoSection />);
+    const button = await screen.findByRole("button", { name: "Update now" });
+    vi.useFakeTimers();
+
+    fireEvent.click(button);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(SLOW_INSTALL_HINT) !== null).toBe(hint);
   });
 });

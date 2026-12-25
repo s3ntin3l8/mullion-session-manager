@@ -13,6 +13,7 @@ import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { HostUpdateFailure } from "./HostUpdateFailure.js";
 import { currentUpdateFailure } from "./updateFailureText.js";
+import { showSlowInstallHint, SLOW_INSTALL_HINT, updatePhaseText } from "../updatePhaseText.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
 import { formatRelativeUntil } from "../../relativeTime.js";
@@ -868,6 +869,7 @@ export function HostsSection() {
                     {updateInfo[host.id]?.run && (
                       <HostUpdateRunStatus
                         run={updateInfo[host.id].run!}
+                        status={updateInfo[host.id].status}
                         errorShownAbove={
                           !!updateFailure &&
                           updateInfo[host.id].run!.error === updateInfo[host.id].status.error
@@ -876,6 +878,16 @@ export function HostsSection() {
                         onDismiss={() => dismissUpdateRun(host.id)}
                       />
                     )}
+                    {/* A run under way shows the hint itself. */}
+                    {updateInfo[host.id] &&
+                      updateInfo[host.id].run?.phase !== "updating" &&
+                      showSlowInstallHint(updateInfo[host.id].status) && (
+                        <div
+                          style={{ flexBasis: "100%", fontSize: "0.65625rem", color: "var(--dim)" }}
+                        >
+                          {SLOW_INSTALL_HINT}
+                        </div>
+                      )}
                   </>
                 }
                 trailing={
@@ -945,7 +957,9 @@ export function HostsSection() {
                             >
                               {applying
                                 ? // Until the agent answers, the status is still the last failure.
-                                  `${info.status.phase === "failed" ? "starting" : info.status.phase}…`
+                                  info.status.phase === "failed"
+                                  ? "starting…"
+                                  : updatePhaseText(info.status)
                                 : updateFailure
                                   ? "Try again"
                                   : "Update"}

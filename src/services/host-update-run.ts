@@ -12,7 +12,7 @@ import { holdHost, releaseHost, runningHostSteps, runThroughHostHold } from "./h
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { hostRequestReason, isOutcomeUnknown } from "./remote-host-errors.js";
 import { resolveBackend } from "./session-backend.js";
-import type { ApplyUpdateBody } from "./update-apply.js";
+import { IN_FLIGHT_PHASES, type ApplyUpdateBody, type UpdateStatus } from "./update-apply.js";
 
 /** Mutable so tests can shorten them. */
 export const hostUpdateTimings = {
@@ -54,6 +54,19 @@ export function getHostUpdateRun(app: FastifyInstance, hostId: string): HostUpda
 export function isHostUpdateRunning(app: FastifyInstance, hostId: string): boolean {
   const run = runsOf(app).get(hostId);
   return run !== undefined && !isFinished(run.state);
+}
+
+/** What the agent last said while a run's update was under way, by run state. */
+const agentStatuses = new WeakMap<HostUpdateRun, UpdateStatus>();
+
+/** Null until the agent has reported a running update. Kept while it restarts
+ * and cannot be asked, so the row does not lose its step. */
+export function getHostUpdateAgentStatus(
+  app: FastifyInstance,
+  hostId: string,
+): UpdateStatus | null {
+  const run = runsOf(app).get(hostId);
+  return (run && agentStatuses.get(run.state)) ?? null;
 }
 
 /** Forgets a finished run's result. False while one is still running. */
@@ -166,6 +179,10 @@ async function perform(
     const status = await client.config.updateStatus().catch(() => null);
     if (status?.phase === "failed" && status.updatedAt !== earlierStatusAt) {
       throw new Error(status.error ?? "The agent reported that its update failed");
+    }
+    // Not what an earlier run left in the file.
+    if (status && IN_FLIGHT_PHASES.has(status.phase) && status.updatedAt !== earlierStatusAt) {
+      agentStatuses.set(state, status);
     }
   }
   refreshHostProtocolSoon(app, hostId);

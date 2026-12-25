@@ -82,15 +82,17 @@ UNIT_NAME="${6:-mullion.service}"
 # used to omit two of these and left only a ~900s margin): curl's
 # --max-time 300 for the tarball download, plus --max-time 60 for the
 # checksum download, plus NPM_CI_TIMEOUT_SECONDS for `npm ci`, plus
-# NPM_CI_TIMEOUT_SECONDS again for the Playwright Chromium install below —
-# 300 + 60 + 600 + 600 = 1560s — plus whatever untimed time `tar`,
+# CHROMIUM_TIMEOUT_SECONDS for the Playwright Chromium install below —
+# 300 + 60 + 1800 + 600 = 2760s — plus whatever untimed time `tar`,
 # `sha256sum`, the two `node -e` smoke checks, `systemctl --user restart`,
 # and the release prune actually take. If a future change raises
-# NPM_CI_TIMEOUT_SECONDS (or adds a new slow step) without re-deriving this
+# one of these limits (or adds a new slow step) without re-deriving this
 # sum and raising STALE_LOCK_SECONDS to stay comfortably above it, this
 # guarantee breaks and two updaters could run concurrently.
-STALE_LOCK_SECONDS=2400
-NPM_CI_TIMEOUT_SECONDS=600
+STALE_LOCK_SECONDS=3600
+# `npm ci` alone has taken over 7 minutes on a busy host (issue #4392).
+NPM_CI_TIMEOUT_SECONDS=1800
+CHROMIUM_TIMEOUT_SECONDS=600
 
 # Declared and assigned separately (shellcheck SC2155) so a failure inside
 # the command substitution can't be masked by `export`'s own exit status.
@@ -106,14 +108,21 @@ CURRENT_LINK="$MULLION_HOME/current"
 STATUS_FILE="$MULLION_HOME/.update-status.json"
 LOCK_DIR="$MULLION_HOME/.update.lock"
 TMP_DIR="$(mktemp -d)"
+# When this run began, written into every status so the elapsed time can be
+# worked out on this host (src/services/update-apply.ts's readStatus).
+STARTED_AT="$(date +%s)"
 
 cleanup() {
   # Both removals are best-effort: the temp dir may already be gone, and a
   # rm that refuses the path (a trash-style wrapper) must not turn a
   # successful update into a failed one.
   rm -rf "$TMP_DIR" 2>/dev/null || true
-  rmdir "$LOCK_DIR" 2>/dev/null || true
+  # Only this run's own lock: an updater refused by it must leave it in place.
+  if [ "$LOCK_HELD" = true ]; then
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  fi
 }
+LOCK_HELD=false
 trap cleanup EXIT
 
 # Atomic, portable cross-process lock — `mkdir` either succeeds once or
@@ -143,6 +152,7 @@ if ! acquire_lock; then
   echo "update already in progress ($LOCK_DIR exists)" >&2
   exit 1
 fi
+LOCK_HELD=true
 
 write_status() {
   local phase="$1"
@@ -161,6 +171,7 @@ write_status() {
   "phase": "$phase",
   "version": "$VERSION",
   "updatedAt": $(date +%s),
+  "startedAt": $STARTED_AT,
   "error": "$escaped_error"
 }
 EOF
@@ -308,9 +319,9 @@ tar -xzf "$TARBALL" -C "$RELEASE_DIR" || {
 # host that already has it cached (unchanged version) makes this a fast
 # no-op rather than a re-download.
 (cd "$RELEASE_DIR" && PLAYWRIGHT_BROWSERS_PATH="$MULLION_HOME/browsers" \
-  run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npx playwright install chromium) || {
+  run_with_timeout "$CHROMIUM_TIMEOUT_SECONDS" npx playwright install chromium) || {
   rm -rf "$RELEASE_DIR"
-  fail "playwright install chromium failed or timed out after ${NPM_CI_TIMEOUT_SECONDS}s in $RELEASE_DIR"
+  fail "playwright install chromium failed or timed out after ${CHROMIUM_TIMEOUT_SECONDS}s in $RELEASE_DIR"
 }
 
 # --- verifying ---

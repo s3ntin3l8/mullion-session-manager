@@ -33,6 +33,7 @@ import { resolveBackend } from "../services/session-backend.js";
 import {
   abortHostUpdateRuns,
   dismissHostUpdateRun,
+  getHostUpdateAgentStatus,
   getHostUpdateRun,
   isHostUpdateRunning,
   startHostUpdateRun,
@@ -624,7 +625,8 @@ export async function hostsRoute(app: FastifyInstance) {
     const client = getRemoteHostClient(app, id);
 
     // Issue #4351 — while a run is under way the agent may be restarting, so
-    // the row is answered from the run alone.
+    // the row is answered from the run alone, with the agent's status as the run
+    // last read it.
     const run = getHostUpdateRun(app, id) ?? undefined;
     const fromRun = () => ({
       // Empty when the agent cannot be asked.
@@ -637,7 +639,7 @@ export async function hostsRoute(app: FastifyInstance) {
       unavailableRetryAt: null,
       assetUrl: null,
       checksumUrl: null,
-      status: { phase: "idle" as const },
+      status: getHostUpdateAgentStatus(app, id) ?? { phase: "idle" as const },
       run,
     });
     if (run && isHostUpdateRunning(app, id)) return fromRun();
