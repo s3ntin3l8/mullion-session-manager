@@ -180,6 +180,7 @@ async function preserveAndReset(
         cwd,
         "wip: suggestions round ran out of budget",
         identity,
+        !getStoredSettings(app.db).taskMaster.signCommits,
       );
       if (committed.error) return { ok: false, detail: committed.error };
       const still = await git(cwd, ["status", "--porcelain"]);

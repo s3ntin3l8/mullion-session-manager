@@ -273,14 +273,19 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     resumeTaskWorktree(
       cwd: string,
       branchName: string,
-      opts?: { fromOrigin?: boolean },
+      opts?: { fromOrigin?: boolean; unsigned?: boolean },
     ): Promise<WorktreeResult | null> {
       return request(
         "/internal/git-worktree/resume",
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cwd, branchName, fromOrigin: opts?.fromOrigin === true }),
+          body: JSON.stringify({
+            cwd,
+            branchName,
+            fromOrigin: opts?.fromOrigin === true,
+            unsigned: opts?.unsigned,
+          }),
         },
         GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS,
       );

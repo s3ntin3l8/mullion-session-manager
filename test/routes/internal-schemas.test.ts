@@ -104,6 +104,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           // CreateSessionOptions.claudeNoChrome (session-types.ts).
           claudeNoChrome: { type: "boolean" },
           leanLaunch: { type: "boolean" },
+          signCommits: { type: "boolean" },
           // CreateSessionOptions.mcpServers (session-types.ts).
           mcpServers: {
             type: "object",
@@ -416,6 +417,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           // fetch it from origin" flag. Optional, so an older primary that
           // never sends it still resumes the branch the ordinary way.
           fromOrigin: { type: "boolean" },
+          unsigned: { type: "boolean" },
         },
       },
     });
@@ -488,6 +490,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
         properties: {
           cwd: { type: "string", minLength: 1 },
           message: { type: "string" },
+          unsigned: { type: "boolean" },
           gitIdentity: {
             type: "object",
             additionalProperties: false,

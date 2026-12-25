@@ -147,6 +147,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         mcpConfirm,
         claudeNoChrome,
         leanLaunch,
+        signCommits,
         mcpServers,
         // Task Master marker — see CreateSessionOptions.taskId's own doc
         // comment (pty-manager.ts). Forwarded verbatim to getOrCreate
@@ -245,6 +246,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         mcpConfirm,
         claudeNoChrome,
         leanLaunch,
+        signCommits,
         mcpServers,
         taskId,
         background,

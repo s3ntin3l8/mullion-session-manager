@@ -98,6 +98,9 @@ export const AGENT_LAUNCH_OPTIONS = [
   // `taskMaster.leanLaunch`. Not required: an agent that strips it launches a
   // task session with every MCP server.
   "leanLaunch",
+  // `taskMaster.signCommits`. Not required: an agent that strips it launches a
+  // task session with the host's own signing config, as before.
+  "signCommits",
   // The user's extra MCP servers (`AppSettings.mcpServers`). Not required: an
   // agent that strips it launches the session without them.
   "mcpServers",

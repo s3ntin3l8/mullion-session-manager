@@ -397,6 +397,16 @@ export function TaskMasterSection() {
         />
       </Row>
       <Row
+        label="Sign task commits"
+        desc="Task sessions and the commits Mullion makes for a task sign as the host's git config says. Turn this on only for repositories that require signed commits: the signing key must work without anyone at the machine."
+      >
+        <Toggle
+          on={tm.signCommits}
+          disabled={!resolved.enabled}
+          onChange={(v) => updateSettings({ taskMaster: { signCommits: v } })}
+        />
+      </Row>
+      <Row
         label="Retry after a review rate limit"
         desc="When the review provider is rate-limited, request the review again once, shortly after the reset time its message names. A limit that is still active is retried at most once per reset window. Off: the task waits for a manual Retry review."
       >

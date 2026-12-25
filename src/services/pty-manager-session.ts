@@ -424,6 +424,8 @@ export class SessionRuntime {
   readonly claudeNoChrome: boolean;
   // CreateSessionOptions.leanLaunch at this session's creation.
   readonly leanLaunch: boolean;
+  // CreateSessionOptions.signCommits at this session's creation.
+  protected readonly signCommits: boolean;
   // CreateSessionOptions.mcpServers at this session's creation — the extra
   // MCP servers the adapters add at launch (HookAdapterContext.mcpServers).
   readonly mcpServers: Record<string, McpServerEntry> | undefined;
@@ -918,6 +920,7 @@ export class SessionRuntime {
     mcpConfirm?: boolean;
     claudeNoChrome?: boolean;
     leanLaunch?: boolean;
+    signCommits?: boolean;
     mcpServers?: Record<string, McpServerEntry>;
     skipPermissions?: boolean;
     initialPrompt?: string;
@@ -967,6 +970,7 @@ export class SessionRuntime {
     this.mcpConfirm = opts.mcpConfirm ?? false;
     this.claudeNoChrome = opts.claudeNoChrome ?? false;
     this.leanLaunch = opts.leanLaunch ?? false;
+    this.signCommits = opts.signCommits ?? false;
     this.mcpServers = opts.mcpServers;
     this.skipPermissions = opts.skipPermissions ?? false;
     this.initialPrompt = opts.initialPrompt;
@@ -1508,6 +1512,7 @@ export class SessionRuntime {
       mcpConfirm: this.mcpConfirm,
       claudeNoChrome: this.claudeNoChrome,
       leanLaunch: this.leanLaunch,
+      signCommits: this.signCommits,
       mcpServers: this.mcpServers,
       skipPermissions: this.skipPermissions,
       initialPrompt: this.initialPrompt,

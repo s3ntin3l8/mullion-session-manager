@@ -226,6 +226,9 @@ export interface LaunchPlanSession {
    * held separately, session-github-token.ts, and never enters this plan or
    * the session env). Undefined: none configured (an older primary). */
   readonly githubAuthMode?: SessionGithubMode;
+  /** `settings.taskMaster.signCommits`, resolved on the primary. Only a task
+   * session reads it: unless true, its commits are not signed (#4378). */
+  readonly signCommits?: boolean;
   readonly injectAgentGuide: boolean;
   readonly injectProjectBriefing: boolean;
   /** See HookAdapterContext.injectMullionBundle's own doc comment
@@ -383,6 +386,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     buildGitConfigEnv({
       taskPushBlock: session.taskId !== undefined,
       identity: session.gitIdentity,
+      disableSigning: session.taskId !== undefined && session.signCommits !== true,
       credentialHelper: session.githubAuthMode && {
         mode: session.githubAuthMode,
         command: githubCredentialHelperCommand(),

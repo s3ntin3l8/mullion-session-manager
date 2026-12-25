@@ -75,6 +75,9 @@ export interface SessionTarget {
   // For spawn() only — see CreateSessionOptions.leanLaunch. An older agent
   // strips it and a task session launches with every MCP server.
   leanLaunch?: boolean;
+  // For spawn() only — see CreateSessionOptions.signCommits. An older agent
+  // strips it and a task session commits with the host's own signing config.
+  signCommits?: boolean;
   // For spawn() only — see CreateSessionOptions.mcpServers. An older agent
   // strips it and launches without the extra servers.
   mcpServers?: Record<string, McpServerEntry>;

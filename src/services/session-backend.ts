@@ -223,6 +223,8 @@ export interface SpawnOpts {
   claudeNoChrome?: boolean;
   // See CreateSessionOptions.leanLaunch (session-types.ts).
   leanLaunch?: boolean;
+  // See CreateSessionOptions.signCommits (session-types.ts).
+  signCommits?: boolean;
   // See CreateSessionOptions.mcpServers (session-types.ts): primary-resolved,
   // forwarded verbatim.
   mcpServers?: Record<string, McpServerEntry>;
@@ -419,7 +421,7 @@ export interface SessionBackend {
   resumeTaskWorktree(
     cwd: string,
     branchName: string,
-    opts?: { fromOrigin?: boolean },
+    opts?: { fromOrigin?: boolean; unsigned?: boolean },
   ): Promise<WorktreeResult | null>;
   // #484 — lists this host's own on-disk task-worktree directories, for the
   // primary's boot-time orphan sweep (plugins/task-watcher.ts). See
@@ -799,7 +801,7 @@ class LocalBackend implements SessionBackend {
   resumeTaskWorktree(
     cwd: string,
     branchName: string,
-    opts?: { fromOrigin?: boolean },
+    opts?: { fromOrigin?: boolean; unsigned?: boolean },
   ): Promise<WorktreeResult | null> {
     // Issue #3194 — the options are forwarded ONLY when there are any. The
     // ordinary resume keeps its exact two-argument call shape into
@@ -1370,7 +1372,7 @@ export class RemoteBackend implements SessionBackend {
   resumeTaskWorktree(
     cwd: string,
     branchName: string,
-    opts?: { fromOrigin?: boolean },
+    opts?: { fromOrigin?: boolean; unsigned?: boolean },
   ): Promise<WorktreeResult | null> {
     return this.changedWorktrees(
       "worktree resume",

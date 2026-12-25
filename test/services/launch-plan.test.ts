@@ -83,7 +83,8 @@ const {
   computeSessionOomScoreAdj,
   readServerOomScoreAdj,
 } = await import("../../src/services/launch-plan.js");
-const { SERVER_ENV_KEYS } = await import("../../src/services/session-env.js");
+const { SERVER_ENV_KEYS, GIT_CONFIG_MAX_ENTRIES } =
+  await import("../../src/services/session-env.js");
 const { setSessionGithubAuth, clearSessionGithubAuthForTests } =
   await import("../../src/services/session-github-token.js");
 
@@ -759,7 +760,7 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
     it("a Task Master session's own git push is pointed at an unreachable sentinel", () => {
       const env = buildLaunchPlan(baseSession({ taskId: 123 })).env;
       // Index 0 stays the gc.auto override; index 1 is the pushurl block.
-      expect(env.GIT_CONFIG_COUNT).toBe("2");
+      expect(env.GIT_CONFIG_COUNT).toBe("3");
       expect(env.GIT_CONFIG_KEY_0).toBe("gc.auto");
       expect(env.GIT_CONFIG_KEY_1).toBe("remote.origin.pushurl");
       expect(env.GIT_CONFIG_VALUE_1).toBe("use-mullion-task-push://blocked");
@@ -778,8 +779,30 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
           env: { GIT_CONFIG_VALUE_1: "https://github.com/o/r.git", GIT_CONFIG_COUNT: "1" },
         }),
       ).env;
-      expect(env.GIT_CONFIG_COUNT).toBe("2");
+      expect(env.GIT_CONFIG_COUNT).toBe("3");
       expect(env.GIT_CONFIG_VALUE_1).toBe("use-mullion-task-push://blocked");
+    });
+  });
+
+  describe("commit signing (#4378)", () => {
+    const keys = (env: NodeJS.ProcessEnv) =>
+      Object.entries(env)
+        .filter(([k]) => k.startsWith("GIT_CONFIG_KEY_"))
+        .map(([, v]) => v);
+
+    it("is off for a task session unless signCommits is on", () => {
+      for (const signCommits of [undefined, false]) {
+        const env = buildLaunchPlan(baseSession({ taskId: 7, signCommits })).env;
+        expect(env.GIT_CONFIG_KEY_2).toBe("commit.gpgsign");
+        expect(env.GIT_CONFIG_VALUE_2).toBe("false");
+      }
+      const signing = buildLaunchPlan(baseSession({ taskId: 7, signCommits: true })).env;
+      expect(keys(signing)).not.toContain("commit.gpgsign");
+    });
+
+    it("never touches a session without a task", () => {
+      const env = buildLaunchPlan(baseSession({ taskId: undefined, signCommits: false })).env;
+      expect(keys(env)).not.toContain("commit.gpgsign");
     });
   });
 
@@ -799,7 +822,7 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
 
     it("a task session with an identity keeps the push block at index 1", () => {
       const env = buildLaunchPlan(baseSession({ taskId: 7, gitIdentity: identity })).env;
-      expect(env.GIT_CONFIG_COUNT).toBe("4");
+      expect(env.GIT_CONFIG_COUNT).toBe("5");
       expect(env.GIT_CONFIG_KEY_1).toBe("remote.origin.pushurl");
       expect(env.GIT_CONFIG_KEY_2).toBe("user.name");
       expect(env.GIT_CONFIG_VALUE_3).toBe(identity.email);
@@ -851,12 +874,13 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
         "remote.origin.pushurl",
         "user.name",
         "user.email",
+        "commit.gpgsign",
         "credential.helper",
         "credential.helper",
       ]);
-      expect(list[4][1]).toBe("");
-      expect(list[5][1]).toMatch(/git-credential-mullion\.mjs'$/);
-      expect(Number(env.GIT_CONFIG_COUNT)).toBeLessThanOrEqual(6);
+      expect(list[5][1]).toBe("");
+      expect(list[6][1]).toMatch(/git-credential-mullion\.mjs'$/);
+      expect(Number(env.GIT_CONFIG_COUNT)).toBeLessThanOrEqual(GIT_CONFIG_MAX_ENTRIES);
     });
 
     it("puts the gh wrapper dir first on PATH, only when a credential mode is set", () => {

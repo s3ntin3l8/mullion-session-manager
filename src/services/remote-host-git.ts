@@ -944,10 +944,11 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       cwd: string,
       message?: string,
       gitIdentity?: GitIdentity,
+      unsigned?: boolean,
     ): Promise<CommitWipChangesResult> {
       return request(
         "/internal/git-commit-wip",
-        jsonPost({ cwd, message, gitIdentity }),
+        jsonPost({ cwd, message, gitIdentity, unsigned }),
         GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS,
       );
     },

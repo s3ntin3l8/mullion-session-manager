@@ -585,9 +585,13 @@ export async function dispatchQueuedRetry(
       // the branch lives on the ORIGINAL host, so this host has never seen it.
       // The original host's own resume never fetches (its branch is local),
       // so that path keeps the plain two-argument call.
+      // A from-origin resume may rebase this host's commits (#4378: unsigned).
       worktree =
         decision.kind === "replace"
-          ? await backend.resumeTaskWorktree(workerCwd, branchName, { fromOrigin: true })
+          ? await backend.resumeTaskWorktree(workerCwd, branchName, {
+              fromOrigin: true,
+              unsigned: !getStoredSettings(app.db).taskMaster.signCommits,
+            })
           : await backend.resumeTaskWorktree(workerCwd, branchName);
     } catch (err) {
       if (err instanceof HostRequestError && err.statusCode === 404) {

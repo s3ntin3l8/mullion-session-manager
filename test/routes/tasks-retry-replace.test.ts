@@ -287,6 +287,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     // The replacement checks the branch out FROM ORIGIN.
     expect(linuxBackend.resumeTaskWorktree).toHaveBeenCalledWith(LINUX_CWD, BRANCH, {
       fromOrigin: true,
+      unsigned: true,
     });
     const row = getTask(app, task.id);
     // The task's worktree now lives on the new host.
