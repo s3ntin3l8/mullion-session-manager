@@ -101,6 +101,9 @@ export const hosts = sqliteTable("hosts", {
   // background sessions get together, 10-100. Null = the default (70).
   backgroundCpuPercent: integer("background_cpu_percent"),
   backgroundMemoryPercent: integer("background_memory_percent"),
+  // Issue #4345 — the most of this host's cores they may borrow while the rest
+  // is idle, 10-100. Null = the default (90).
+  backgroundCpuBorrowPercent: integer("background_cpu_borrow_percent"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}

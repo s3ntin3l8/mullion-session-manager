@@ -1,13 +1,12 @@
 import type { HostResources, HostSessionResources } from "../shared/types.js";
-import {
-  backgroundCpuCores,
-  DEFAULT_BACKGROUND_BORROW_PERCENT,
-} from "../shared/background-pool.js";
+import { backgroundCpuCores, borrowCeiling } from "../shared/background-pool.js";
 import type { ResourceSampler } from "./resource-usage.js";
 
 // Decides how many cores a host's background sessions may use together and what
-// each one's share is (#4344). It only calculates: nothing here changes a limit
-// or an environment variable. The rules are in docs/sessions.md.
+// each one's share is (#4344). It only calculates: background-pool.ts applies the
+// cores to the limit. The rules are in docs/sessions.md.
+
+export { borrowCeiling };
 
 export const RESOURCE_THRESHOLDS = {
   /** Never lent, so the server, its connections and terminals stay responsive. */
@@ -54,14 +53,6 @@ export interface DecisionInput {
   sessions: SessionInput[];
   /** Memory still available to background sessions; null when unknown. */
   memoryAvailableBytes: number | null;
-}
-
-export function borrowCeiling(
-  logicalCores: number,
-  guaranteed: number,
-  borrowPercent: number = DEFAULT_BACKGROUND_BORROW_PERCENT,
-): number {
-  return Math.max(guaranteed, Math.floor((logicalCores * borrowPercent) / 100));
 }
 
 /** The cores the current reading alone would allow. */
@@ -196,7 +187,7 @@ export interface ResourceManagerDependencies {
   logicalCores: () => number;
   sessionIds: () => string[];
   inTurn: (id: string) => boolean;
-  share: () => { cpuPercent: number; memoryPercent: number };
+  share: () => { cpuPercent: number; memoryPercent: number; borrowPercent?: number };
   totalMemoryBytes: () => number;
   /** Null where the OS does not report memory that is available. */
   freeMemoryBytes: () => number | null;
@@ -252,7 +243,7 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       publish(null);
       return;
     }
-    const { cpuPercent, memoryPercent } = deps.share();
+    const { cpuPercent, memoryPercent, borrowPercent } = deps.share();
     const usage = deps.sampler.average(RESOURCE_THRESHOLDS.sessionAverageMs).sessions;
     const otherBusyCores = deps.sampler.average(RESOURCE_THRESHOLDS.otherAverageMs).otherBusyCores;
     const latest = deps.sampler.latest();
@@ -261,6 +252,7 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
         nowMs: now(),
         logicalCores: deps.logicalCores(),
         cpuPercent,
+        borrowPercent,
         otherBusyCores,
         sessions: ids.map((id) => ({
           id,

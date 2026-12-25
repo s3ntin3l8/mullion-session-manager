@@ -1559,6 +1559,7 @@ export class SessionRuntime {
       label: "master bootstrap",
       constraints: plan.constraints,
       pool: plan.pool,
+      unpooledCpuQuotaPercent: plan.unpooledCpuQuotaPercent,
     });
   }
 

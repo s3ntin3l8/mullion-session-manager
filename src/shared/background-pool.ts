@@ -23,3 +23,12 @@ export function isBackgroundPercent(value: unknown): value is number {
 export function backgroundCpuCores(totalCores: number, percent: number): number {
   return Math.max(1, Math.floor((totalCores * percent) / 100));
 }
+
+/** The most cores background sessions may use while the rest is idle: never below `guaranteed`. */
+export function borrowCeiling(
+  logicalCores: number,
+  guaranteed: number,
+  borrowPercent: number = DEFAULT_BACKGROUND_BORROW_PERCENT,
+): number {
+  return Math.max(guaranteed, Math.floor((logicalCores * borrowPercent) / 100));
+}

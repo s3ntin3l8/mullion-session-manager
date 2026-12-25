@@ -3,7 +3,7 @@ import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { createResourceSampler, type ResourceSampler } from "../services/resource-usage.js";
 import { createResourceManager, type ResourceManager } from "../services/resource-manager.js";
-import { currentBackgroundShare } from "../services/background-pool.js";
+import { currentBackgroundShare, followResourceManager } from "../services/background-pool.js";
 import { getAvailableHostCores } from "../services/host-resources.js";
 
 declare module "fastify" {
@@ -34,12 +34,15 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     log: app.log,
   });
   app.decorate("resourceManager", manager);
+  // After the manager's own sample listener, so it reads this sample's decision.
+  const stopFollowing = followResourceManager(app, sampler);
   const unsubscribe = app.pty.onBackgroundSpawn(() => sampler.sync());
   // A session adopted before this plugin registered has already spawned.
   app.addHook("onReady", async () => sampler.sync());
-  app.addHook("onClose", () => {
+  app.addHook("onClose", async () => {
     unsubscribe();
     manager.stop();
     sampler.stop();
+    await stopFollowing();
   });
 });

@@ -648,6 +648,35 @@ describe("SystemdScopeBackend — the background pool", () => {
     expect(systemdRunCalls[1].join(" ")).not.toContain("--slice");
   });
 
+  it("applies a session's own quota only when it could not use the slice", async () => {
+    const pool = backend();
+    const launch = { pool: "background" as const, unpooledCpuQuotaPercent: 600 };
+    await pool.start(spec(launch));
+    expect(systemdRunCalls[0].join(" ")).not.toContain("CPUQuota=");
+
+    vi.mocked(spawnChildProcess).mockImplementationOnce((() => {
+      const child = createMockChild();
+      setImmediate(() => child.emit("exit", 1));
+      return child;
+    }) as never);
+    await expect(pool.applyBackgroundPool(limits)).rejects.toThrow();
+    await pool.start(spec({ ...launch, id: "2" }));
+    expect(systemdRunCalls[1]).toContain("CPUQuota=600%");
+  });
+
+  it("keeps using the slice when a later change fails", async () => {
+    const pool = backend();
+    await pool.applyBackgroundPool(limits);
+    vi.mocked(spawnChildProcess).mockImplementationOnce((() => {
+      const child = createMockChild();
+      setImmediate(() => child.emit("exit", 1));
+      return child;
+    }) as never);
+    await expect(pool.applyBackgroundPool(limits)).rejects.toThrow();
+    await pool.start(spec({ pool: "background" }));
+    expect(systemdRunCalls[0].join(" ")).toContain("--slice=");
+  });
+
   it("rejects, and launches without the slice, when set-property fails", async () => {
     const pool = backend();
     vi.mocked(spawnChildProcess).mockImplementationOnce((() => {

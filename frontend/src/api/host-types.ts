@@ -144,6 +144,8 @@ export interface Host {
   // sessions; null/absent = the default.
   backgroundCpuPercent?: number | null;
   backgroundMemoryPercent?: number | null;
+  // Issue #4345 — the most of the cores they may borrow; null/absent = the default.
+  backgroundCpuBorrowPercent?: number | null;
 }
 
 // Issue #1726 / roadmap 8.12 — the placement PREVIEW: "where would a new

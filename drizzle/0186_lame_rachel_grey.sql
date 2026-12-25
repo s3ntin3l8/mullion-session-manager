@@ -1,0 +1,1 @@
+ALTER TABLE `hosts` ADD `background_cpu_borrow_percent` integer;

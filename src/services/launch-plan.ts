@@ -324,6 +324,8 @@ export interface LaunchPlan {
   constraints?: ScopeConstraints;
   /** Set for a background session; see ScopeLaunchSpec.pool. */
   pool?: ScopeLaunchSpec["pool"];
+  /** See ScopeLaunchSpec.unpooledCpuQuotaPercent. */
+  unpooledCpuQuotaPercent?: ScopeLaunchSpec["unpooledCpuQuotaPercent"];
   /** Whether a hook adapter actually matched AND applied successfully — see
    * hook-adapters/index.ts's AppliedHooks.matched for the exact semantics.
    * Mirrors what bootstrapMaster used to assign directly to
@@ -689,11 +691,13 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // A child session (`background`) runs like a Task Master worker, except that
   // an operator's lower manual quota still applies to it.
   const isBackground = isTaskSession || session.background === true;
-  const quotaPercent = isTaskSession
-    ? taskQuotaPercent
-    : isBackground
-      ? Math.min(taskQuotaPercent, manualQuotaPercent ?? taskQuotaPercent)
-      : manualQuotaPercent;
+  const childQuotaPercent =
+    !isTaskSession && manualQuotaPercent !== undefined && manualQuotaPercent < taskQuotaPercent
+      ? manualQuotaPercent
+      : undefined;
+  // The shared slice limits a background session; its own worker quota is only
+  // for when there is no slice.
+  const quotaPercent = isBackground ? childQuotaPercent : manualQuotaPercent;
 
   const rawMemoryHigh = getHostMemoryHigh();
   const memoryHigh = rawMemoryHigh && isValidMemoryHigh(rawMemoryHigh) ? rawMemoryHigh : undefined;
@@ -720,7 +724,12 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     env: sessionEnv,
     argv: ["dtach", "-n", session.socketPath, ...masterArgv],
     constraints,
-    ...(isBackground ? { pool: "background" as const } : {}),
+    ...(isBackground
+      ? {
+          pool: "background" as const,
+          unpooledCpuQuotaPercent: childQuotaPercent ?? taskQuotaPercent,
+        }
+      : {}),
     hooksActive: matched,
     hookEmits: emits,
   };

@@ -110,6 +110,11 @@ export interface ScopeLaunchSpec {
    */
   pool?: "background";
   /**
+   * The CPU quota a `pool` scope gets instead of the one in `constraints` when
+   * the pool could not be set up, so nothing else limits it.
+   */
+  unpooledCpuQuotaPercent?: number;
+  /**
    * Issue #1854 — for a program that stays in the FOREGROUND of its supervisor
    * (an Android emulator under `systemd-run --scope`, or a bare detached
    * process): `start()` resolves once it is launched rather than when it

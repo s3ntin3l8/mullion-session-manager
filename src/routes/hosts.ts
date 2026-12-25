@@ -26,7 +26,7 @@ import {
   listProjectSessions,
   deleteProjectRows,
 } from "../services/host-registry.js";
-import { isBackgroundPercent } from "../shared/background-pool.js";
+import { isBackgroundPercent, DEFAULT_BACKGROUND_CPU_PERCENT } from "../shared/background-pool.js";
 import { syncBackgroundPool } from "../services/background-pool.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { resolveBackend } from "../services/session-backend.js";
@@ -79,6 +79,7 @@ interface UpdateHostBody {
   // Issue #4205 — the host's background share, 10-100; null = the default.
   backgroundCpuPercent?: number | null;
   backgroundMemoryPercent?: number | null;
+  backgroundCpuBorrowPercent?: number | null;
 }
 
 // Issue #3619 — the answer to a PATCH whose only field is the removed address.
@@ -90,7 +91,7 @@ export const HOST_ADDRESS_REMOVED =
 // `drained`, say) is stripped by the schema before the handler sees it.
 export const HOST_NOTHING_TO_UPDATE =
   "nothing to update: send name, drained, role, maxConcurrentTasks, " +
-  "backgroundCpuPercent or backgroundMemoryPercent";
+  "backgroundCpuPercent, backgroundMemoryPercent or backgroundCpuBorrowPercent";
 
 // Issue #3617 — the answer to a PATCH that still sends a per-host token.
 export const PER_HOST_TOKEN_REMOVED =
@@ -124,6 +125,7 @@ const updateHostSchema = {
       // Issue #4205 — untyped for the same reason.
       backgroundCpuPercent: {},
       backgroundMemoryPercent: {},
+      backgroundCpuBorrowPercent: {},
     },
   },
 };
@@ -336,11 +338,30 @@ export async function hostsRoute(app: FastifyInstance) {
       ) {
         return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
       }
-      const shareKeys = ["backgroundCpuPercent", "backgroundMemoryPercent"] as const;
+      const shareKeys = [
+        "backgroundCpuPercent",
+        "backgroundMemoryPercent",
+        "backgroundCpuBorrowPercent",
+      ] as const;
       for (const key of shareKeys) {
         const percent: unknown = request.body[key];
         if (percent !== undefined && percent !== null && !isBackgroundPercent(percent)) {
           return reply.badRequest(`${key} must be a whole number from 10 to 100, or null`);
+        }
+      }
+      // Only a borrowing value being set is checked: a guaranteed value raised
+      // above the stored one just means "no borrowing".
+      const borrow = request.body.backgroundCpuBorrowPercent;
+      if (borrow != null) {
+        const sent = request.body.backgroundCpuPercent;
+        const guaranteed =
+          (sent !== undefined ? sent : getHostRow(app, id)?.backgroundCpuPercent) ??
+          DEFAULT_BACKGROUND_CPU_PERCENT;
+        if (borrow < guaranteed) {
+          return reply.badRequest(
+            `backgroundCpuBorrowPercent (${borrow}) must not be below ` +
+              `the guaranteed backgroundCpuPercent (${guaranteed})`,
+          );
         }
       }
       // Issue #3619 — drop the removed address; with nothing left to set the

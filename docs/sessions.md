@@ -320,10 +320,13 @@ With no live children there is a single kill control and the request carries no
 ## Child sessions run at lower priority
 
 A child session (one with a `parentSessionId`) launches with the same limits as
-a Task Master worker: `CPUWeight=25`, `IOWeight=25` and a `CPUQuota` of 45% of
-the host's cores (at least two), so fanned-out work does not starve the sessions
-a human is typing in. If `MULLION_SESSION_CPU_QUOTA` is set, a child gets the
-lower of the two quotas. Sessions a human starts are unchanged.
+a Task Master worker: `CPUWeight=25`, `IOWeight=25` and a place in the
+[shared background limit](#the-shared-background-limit), so fanned-out work does
+not starve the sessions a human is typing in. Neither has a CPU quota of its
+own, except when that shared limit could not be set up: then each gets a
+`CPUQuota` of 45% of the host's cores (at least two). If
+`MULLION_SESSION_CPU_QUOTA` is set below that figure, a child gets it as its own
+quota either way. Sessions a human starts are unchanged.
 
 - It applies on whichever host runs the child, using that host's cores and
   setting. Only a systemd host has these limits; an agent host on a build that
@@ -338,14 +341,18 @@ lower of the two quotas. Sessions a human starts are unchanged.
 
 ### The shared background limit
 
-The limits above apply to each session by itself. All background sessions of a
+The weights above apply to each session by itself. All background sessions of a
 host (Task Master workers and child sessions) also share one limit, so that
 several of them cannot take the whole machine between them. On a systemd host
 they run in the slice `app-mullionbg<instanceId>.slice`, set to:
 
-- `CPUQuota`: "Background CPU" percent (default 70) of the host's cores,
-  rounded down to whole cores (at least one). At 70% that is 19 of 28 cores, or
-  11 of 16.
+- `CPUQuota`: the current
+  [cores for all background sessions](#cores-and-shares). That is at least
+  "Guaranteed for tasks" percent (default 70) of the host's cores, rounded down
+  to whole cores (at least one): 19 of 28 cores, or 11 of 16. While the rest of
+  the host is idle it rises up to "May borrow up to" percent (default 90): 25 of
+  28\. Equal weights divide it between the sessions, so one session alone can
+  use all of it.
 - `MemoryHigh`: "Background memory" percent (default 70) of the host's memory,
   given to systemd in bytes. A
   percentage would be resolved against the physical host, even in a container.
@@ -353,32 +360,48 @@ they run in the slice `app-mullionbg<instanceId>.slice`, set to:
   dock sessions, which stay outside the slice.
 
 The server applies these at every boot, on the primary and on each agent host,
-with `systemctl --user set-property --runtime`; running sessions are not
-restarted. If that fails, it logs a warning and launches sessions without the
-slice.
+with `systemctl --user set-property --runtime`, starting at the guaranteed
+value; running sessions are not restarted. If that fails, it logs a warning and
+launches sessions without the slice, each with its own quota.
 
-Both percentages are per-host settings (Settings → Hosts; `backgroundCpuPercent`
-and `backgroundMemoryPercent` on `PATCH /api/hosts/:id`, a whole number from 10
-to 100, or null for 70). A change applies at once, to running background
-sessions too. For a remote host the primary sends the two percentages to
-`PUT /internal/background-pool` and the agent computes the limits from its own
-cores and memory. The primary sends them again when it boots and whenever the
-host's channel connects, so an offline or restarted host catches up; until then
-a restarted agent uses 70%. An agent build without the route keeps 70% until it
-is updated. macOS and Windows have no such limit.
+Afterwards the limit follows the resource manager:
 
-### Each background session's share (calculated, not applied yet)
+- Only a changed value is written, one `systemctl` call at a time; a value that
+  arrives while one runs replaces the waiting one. A failed change is logged
+  once and tried again with the next resource reading.
+- The limit goes back to the guaranteed value when the manager has no reading,
+  when the last background session ends, when the server stops, and when no
+  reading has arrived for 15 s while cores are borrowed.
+- With both percentages at the same value it never changes.
 
-Each host also calculates how many cores its background sessions should get
-together and each one's share (`services/resource-manager.ts`, evaluated after
-each [resource reading](architecture.md#resource-readings)). **These values are
-not applied yet:** no limit and no environment variable follows from them. The
-host capacity report carries them as `resources`, absent while no background
-session runs.
+The three percentages are per-host settings (Settings → Hosts;
+`backgroundCpuPercent`, `backgroundMemoryPercent` and
+`backgroundCpuBorrowPercent` on `PATCH /api/hosts/:id`, a whole number from 10
+to 100, or null for the default of 70, 70 and 90). A borrowing value below the
+guaranteed one is refused; raising the guaranteed value above a stored
+borrowing value is allowed and means no borrowing. A change applies at once, to
+running background sessions too. For a remote host the primary sends the
+percentages to `PUT /internal/background-pool` and the agent computes the limits
+from its own cores and memory. The primary sends them again when it boots and
+whenever the host's channel connects, so an offline or restarted host catches
+up; until then a restarted agent uses the defaults. An agent build without the
+route keeps 70% until it is updated, and one that predates borrowing ignores the
+third value. macOS and Windows have no such limit: there the guaranteed value
+only sets the number of test workers. A session launched before this limit
+could borrow keeps its own 45% quota until it is relaunched.
 
-With N the logical cores, G the guaranteed cores (the "Background CPU" percent
-above), B the most that may be borrowed (90% of N rounded down, never below G;
-there is no setting for it yet) and F the busy cores of everything else:
+### Cores and shares
+
+Each host calculates how many cores its background sessions get together and
+each one's share (`services/resource-manager.ts`, evaluated after each
+[resource reading](architecture.md#resource-readings)). The cores for all are
+applied to the limit above. **The shares and worker numbers are not applied
+yet:** no limit and no environment variable follows from them. The host capacity
+report carries them as `resources`, absent while no background session runs.
+
+With N the logical cores, G the guaranteed cores (the "Guaranteed for tasks" percent
+above), B the most that may be borrowed ("May borrow up to" percent of N rounded
+down, never below G) and F the busy cores of everything else:
 
 **Cores for all background sessions.** The target is `floor(N - F - 0.1 * N)`,
 kept between G and B; with F unknown it is G. The value starts at G. It is

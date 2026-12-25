@@ -41,6 +41,8 @@ describe("PUT /internal/background-pool", () => {
       { cpuPercent: "50", memoryPercent: 50 },
       { cpuPercent: 50.5, memoryPercent: 50 },
       { cpuPercent: null, memoryPercent: 50 },
+      { cpuPercent: 50, memoryPercent: 50, borrowPercent: 9 },
+      { cpuPercent: 50, memoryPercent: 50, borrowPercent: "90" },
     ]) {
       expect((await put(bad)).statusCode, JSON.stringify(bad)).toBe(400);
     }

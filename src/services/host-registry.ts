@@ -71,6 +71,7 @@ export interface HostSummary {
   // Issue #4205 — null = the default share.
   backgroundCpuPercent: number | null;
   backgroundMemoryPercent: number | null;
+  backgroundCpuBorrowPercent: number | null;
   // Issue #2568 — whether the host has a live machine credential (a
   // persistent identity), and whether an operator revoked it. Never the
   // credential itself.
@@ -114,6 +115,7 @@ export interface UpdateHostInput {
   maxConcurrentTasks?: number | null;
   backgroundCpuPercent?: number | null;
   backgroundMemoryPercent?: number | null;
+  backgroundCpuBorrowPercent?: number | null;
 }
 
 export class UnknownHostError extends Error {
@@ -216,6 +218,7 @@ function toSummary(row: HostRow): HostSummary {
     maxConcurrentTasks: row.maxConcurrentTasks,
     backgroundCpuPercent: row.backgroundCpuPercent,
     backgroundMemoryPercent: row.backgroundMemoryPercent,
+    backgroundCpuBorrowPercent: row.backgroundCpuBorrowPercent,
     hasMachineIdentity: row.machineCredentialEnc !== null,
     hasLiveMachineIdentity: hasLiveMachineIdentity(row),
     machineIdentityRevoked: row.machineCredentialRevokedAt !== null,
@@ -417,6 +420,9 @@ export function updateHost(
         : {}),
       ...(input.backgroundMemoryPercent !== undefined
         ? { backgroundMemoryPercent: input.backgroundMemoryPercent }
+        : {}),
+      ...(input.backgroundCpuBorrowPercent !== undefined
+        ? { backgroundCpuBorrowPercent: input.backgroundCpuBorrowPercent }
         : {}),
     })
     .where(eq(hosts.id, id))
