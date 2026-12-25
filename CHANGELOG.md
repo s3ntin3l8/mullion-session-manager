@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.92](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.91...v0.3.92) (2026-12-25)
+
+
+### Features
+
+* **projects:** one Git pull that updates a project's checkouts on all hosts ([dfb0335](https://github.com/s3ntin3l8/mullion-session-manager/commit/dfb0335e3fe920e42035db301fca3d1d04ab0e8d))
+* **tasks:** group the cards inside Reviewing, Ready and Done by what they wait for ([a56ad8b](https://github.com/s3ntin3l8/mullion-session-manager/commit/a56ad8bc91da700dfbfb84e04c3d6bc05dc639d0))
+* **tasks:** warn in the issue linter when a spec has more than 10 scope items ([9285f2f](https://github.com/s3ntin3l8/mullion-session-manager/commit/9285f2f02e55d25ab5dce756f8d152902ee282e7))
+
+
+### Bug Fixes
+
+* **deploy:** investigate shutdown cutting off a response that is ended but not flushed ([c864793](https://github.com/s3ntin3l8/mullion-session-manager/commit/c8647936c5be97ce96c7a92a12bb173346809b11))
+* **github:** name the App permission that is really missing when GitHub refuses a token ([e904fbc](https://github.com/s3ntin3l8/mullion-session-manager/commit/e904fbcca5ea1da4559b94d0460968e201bbbd8f))
+* **git:** show how far a detached checkout is behind the default branch ([#4521](https://github.com/s3ntin3l8/mullion-session-manager/issues/4521)) ([4a2fa97](https://github.com/s3ntin3l8/mullion-session-manager/commit/4a2fa9724bfeff1ea56dc3df08adfe976a1b692d))
+* **tasks:** limit the retries when a worker cannot be restarted for new comments ([#4502](https://github.com/s3ntin3l8/mullion-session-manager/issues/4502)) ([eb07d3a](https://github.com/s3ntin3l8/mullion-session-manager/commit/eb07d3a81df1ac9e3e86c84569d6cd96118a6200))
+* **tasks:** settle a done task's own PR when another PR landed its work ([680194f](https://github.com/s3ntin3l8/mullion-session-manager/commit/680194fc173262290c6378c5672cb6d649c73654))
+
 ## [0.3.91](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.90...v0.3.91) (2026-12-25)
 
 
