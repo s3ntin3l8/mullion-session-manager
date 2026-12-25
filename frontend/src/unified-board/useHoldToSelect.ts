@@ -44,6 +44,7 @@ export function useHoldToSelect(onSelect: (() => void) | undefined) {
     press.current?.end(false);
     swallow.current = false;
     if (!onSelect || (e.pointerType !== "touch" && e.pointerType !== "pen")) return;
+    if (e.button !== 0) return;
     if (!e.isPrimary || (e.target as Element).closest(OWN_BEHAVIOUR)) return;
 
     const pointerId = e.pointerId;

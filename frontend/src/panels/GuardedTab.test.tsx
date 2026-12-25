@@ -86,6 +86,22 @@ describe("a file editor's tab", () => {
     expect(getDraft(1, undefined, ".env")).toBeUndefined();
   });
 
+  it("focuses the neighbouring tab after a keyboard Discard", async () => {
+    const user = userEvent.setup();
+    const api = await openEditor();
+    await user.type(screen.getByLabelText("editor:.env"), "B=2");
+    act(() => {
+      api.addPanel({ id: "other", component: "file-editor", title: "Other", inactive: true });
+    });
+
+    act(() => tab().focus());
+    await user.keyboard("{Delete}");
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(api.getPanel(PANEL)).toBeUndefined());
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Other/ })).toHaveFocus());
+  });
+
   it.each(Object.entries(routes))("closes a clean pane at once on %s", async (_, close) => {
     const user = userEvent.setup();
     const api = await openEditor();

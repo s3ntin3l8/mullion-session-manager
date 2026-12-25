@@ -2158,6 +2158,14 @@ The time is in the viewer's local time zone. A rate limit with no known end
 reads "GitHub limit, retrying soon". The row changes to the Update button by
 itself once a later poll returns `updatable: true`.
 
+When an update to the version on offer fails, a line under the host's row reads
+"Update failed: <reason>" (or "unknown error" when the agent gave none) and the
+button reads "Try again". A Mac still on the old Mullion Server app is the
+exception to showing the agent's own text: the row instead says to run
+`~/opt/mullion/current/deploy/install.sh --role agent ~/opt/mullion` in Terminal
+on that Mac (adjust the path if Mullion is installed elsewhere), then grant Full
+Disk Access again.
+
 The request path is the same authenticated outbound channel every other
 primary→agent call in this doc already uses:
 `POST /internal/updates/apply` and `GET /internal/updates/status` sit behind

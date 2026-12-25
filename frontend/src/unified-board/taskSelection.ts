@@ -45,7 +45,7 @@ export function shownColumnIds(
 ): number[] {
   return items.flatMap((item) => {
     if (item.kind === "card") return [item.task.id];
-    return openStacks.has(item.key) ? item.members.map((m) => m.task.id) : [];
+    return openStacks.has(item.key) ? item.members.map((m) => m.id) : [];
   });
 }
 

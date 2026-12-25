@@ -3,9 +3,8 @@ import { NO_EPIC, epicKeyOf } from "./taskFilters.js";
 
 // Pure helpers for the board's presentation of a column (epic #2847, #2841): how the
 // board is grouped into lanes, an epic's colour and progress, and which cards collapse
-// into a blocked stack. Nothing here writes `tasks` or reorders anything: every card
-// keeps the index it has in the list the column was handed, which is what keeps a drop
-// translating through `absoluteDropIndex` (tasksBoard.ts, #610).
+// into a blocked stack. Nothing here writes `tasks` or reorders anything: a drop names
+// the neighbouring task, which `dropIndex` (tasksBoard.ts, #610) turns into a place.
 
 export type GroupBy = "none" | "epic" | "project";
 
@@ -138,15 +137,8 @@ export function epicProgress(allTasks: Task[], epicKey: string): EpicProgress | 
 export const BLOCKED_STACK_MIN = 3;
 
 export type ColumnItem =
-  | { kind: "card"; task: Task; index: number }
-  | {
-      kind: "stack";
-      key: string;
-      blockers: TaskBlocker[];
-      members: Array<{ task: Task; index: number }>;
-      /** Where a drop on the collapsed summary lands: before the first member. */
-      firstIndex: number;
-    };
+  | { kind: "card"; task: Task }
+  | { kind: "stack"; key: string; blockers: TaskBlocker[]; members: Task[] };
 
 // Only real, linkable blockers form a stack; the synthetic "N blockers not visible to
 // this token" entry has no number to name.
@@ -163,37 +155,30 @@ function stackKey(task: Task): string | null {
  * The column's render list: three or more cards blocked by the same tasks become one
  * stack, placed where its first member was. Members that were not adjacent are therefore
  * hoisted together, so the rendered order can differ from boardOrder around a stack
- * (docs/tasks.md says so). Drops stay correct because `index` is always the card's
- * position in `tasks`, never in the grouped list, so a drop onto a card still names the
- * same slot `absoluteDropIndex` expects.
+ * (docs/tasks.md says so). Drops stay correct because they name a neighbouring task,
+ * never a position in the grouped list.
  */
 export function columnItems(tasks: Task[]): ColumnItem[] {
-  const groups = new Map<string, Array<{ task: Task; index: number }>>();
-  tasks.forEach((task, index) => {
+  const groups = new Map<string, Task[]>();
+  for (const task of tasks) {
     const key = stackKey(task);
-    if (key === null) return;
+    if (key === null) continue;
     const group = groups.get(key) ?? [];
-    group.push({ task, index });
+    group.push(task);
     groups.set(key, group);
-  });
+  }
   const items: ColumnItem[] = [];
   const emitted = new Set<string>();
-  tasks.forEach((task, index) => {
+  for (const task of tasks) {
     const key = stackKey(task);
     const group = key === null ? null : groups.get(key);
     if (key === null || !group || group.length < BLOCKED_STACK_MIN) {
-      items.push({ kind: "card", task, index });
-      return;
+      items.push({ kind: "card", task });
+      continue;
     }
-    if (emitted.has(key)) return;
+    if (emitted.has(key)) continue;
     emitted.add(key);
-    items.push({
-      kind: "stack",
-      key,
-      blockers: task.blockers,
-      members: group,
-      firstIndex: group[0].index,
-    });
-  });
+    items.push({ kind: "stack", key, blockers: task.blockers, members: group });
+  }
   return items;
 }

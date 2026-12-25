@@ -218,12 +218,12 @@ export function queueOrder(
   for (const task of sorted) if (!places.has(task.id)) place(task, null, null);
 
   // Named on every marked task, including one an earlier mark already covered.
-  const backlog = nearestBacklog(openTasks, blockersOf, waiters);
+  const backlog = marked.length > 0 ? nearestBacklog(openTasks, blockersOf, waiters) : null;
   for (const root of marked) {
     // The first of its blockers that is nearest to a Backlog task leads there.
     let best: BacklogDistance | undefined;
     for (const blocker of blockersOf.get(root.id) ?? []) {
-      const found = backlog.get(blocker.id);
+      const found = backlog!.get(blocker.id);
       if (found && (!best || found.distance < best.distance)) best = found;
     }
     // A cycle can lead back to a marked task that is in Backlog itself.

@@ -148,7 +148,7 @@ export function TaskColumn({
     const items: ColumnItem[] = !open
       ? []
       : sortedByUnblocks
-        ? members.map((task, index) => ({ kind: "card", task, index }))
+        ? members.map((task) => ({ kind: "card", task }))
         : columnItems(members);
     return { def, tasks: members, heading, locked, open, items };
   });
@@ -293,9 +293,9 @@ export function TaskColumn({
         className={`task-stack${lineClass(stackLineKey(item.key))}`}
         // Read by dropPlacement.ts.
         data-stack-key={item.key}
-        data-first-task-id={item.members[0].task.id}
-        data-proposed={item.members[0].task.proposalState === "proposed" ? "" : undefined}
-        data-running={item.members[0].task.status === "in_progress" ? "" : undefined}
+        data-first-task-id={item.members[0].id}
+        data-proposed={item.members[0].proposalState === "proposed" ? "" : undefined}
+        data-running={item.members[0].status === "in_progress" ? "" : undefined}
       >
         <div className="task-stack-head">
           <button
@@ -326,9 +326,7 @@ export function TaskColumn({
           )}
         </div>
         {open && (
-          <div className="task-stack-cards">
-            {item.members.map((m) => renderCard(m.task, true))}
-          </div>
+          <div className="task-stack-cards">{item.members.map((m) => renderCard(m, true))}</div>
         )}
       </div>
     );

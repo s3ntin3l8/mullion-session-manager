@@ -1027,6 +1027,9 @@
   .tasks-panel-new-form :is(input, select, .ui-dropdown-field, .settings-segmented-btn) {
     min-height: 44px;
   }
+  .tasks-panel-new-brief {
+    font-size: 0.75rem;
+  }
   .tasks-panel-new-submit {
     min-height: 44px;
     padding: 0 16px;

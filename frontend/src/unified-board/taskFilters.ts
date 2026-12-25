@@ -15,10 +15,11 @@ import type { TaskWaitKind } from "../../../src/shared/types.js";
 //
 // Reorder safety (#610): everything here is a render-time filter over the
 // store's full `tasks` list. UnifiedBoard still routes every drop through
-// `absoluteDropIndex` (tasksBoard.ts), which translates an index in the
-// filtered column back to the full one before `computeTaskReorder` runs. A new
-// filter dimension therefore needs no reorder handling of its own, as long as
-// it only ever narrows `visibleTasks` and never rewrites `tasks`.
+// `dropIndex` (tasksBoard.ts), which translates the neighbour a card was dropped
+// next to in the filtered column into a place in the full one before
+// `computeTaskReorder` runs. A new filter dimension therefore needs no reorder
+// handling of its own, as long as it only ever narrows `visibleTasks` and never
+// rewrites `tasks`.
 
 export type QuickView =
   "all" | "needs-me" | "startable" | "running" | "blocked" | "not-blocked" | "awaiting-merge";

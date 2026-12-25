@@ -19,7 +19,20 @@ export function GuardedTab(props: IDockviewPanelHeaderProps) {
       event.preventDefault();
       // Capture phase, so dockview's listener on the tab list never runs.
       event.stopPropagation();
-      requestClosePanel(api);
+      // The same neighbour dockview would focus, taken while the tab is still
+      // there: after a Discard it is what keeps focus on the tab list.
+      const tabs = [...(tab.parentElement?.querySelectorAll<HTMLElement>(".dv-tab") ?? [])];
+      const at = tabs.indexOf(tab);
+      const neighbour = tabs[at + 1] ?? tabs[at - 1];
+      requestClosePanel({
+        id: api.id,
+        close: () => {
+          api.close();
+          if (!neighbour?.isConnected) return;
+          neighbour.tabIndex = 0;
+          neighbour.focus();
+        },
+      });
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);

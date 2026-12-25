@@ -3,7 +3,7 @@
 // In progress, the compact card (linked issue / PR, project, epic tag, session pills),
 // blocked stacks, empty-column rails, and grouping into epic / project lanes. Mounts the
 // full `<UnifiedBoard>` because the invariants worth testing (a drop translating through
-// `absoluteDropIndex`, a lane refusing a foreign card) are properties of the board, its
+// `dropIndex`, a lane refusing a foreign card) are properties of the board, its
 // columns and its filters together (#610).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, act, within } from "@testing-library/react";
