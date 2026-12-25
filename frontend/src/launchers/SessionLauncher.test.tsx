@@ -694,6 +694,24 @@ describe("SessionLauncher — touch sheet", () => {
     expect(useDashboardStore.getState().launcherRequest).toBeNull();
   });
 
+  it("Open existing leaves out a replaced task session (#4402)", async () => {
+    stubFetch();
+    const named = (id: number, name: string, taskId?: number) =>
+      makeSession({ id, projectId: PROJECT.id, name, nameLocked: true, taskId });
+    useDashboardStore.setState({
+      sessions: [named(7, "by hand"), named(8, "replaced worker", 3)],
+      showTaskSessions: false,
+    });
+    const user = userEvent.setup();
+    renderHost();
+    openLauncher();
+
+    await user.click(await screen.findByRole("tab", { name: "Open existing" }));
+    const panel = screen.getByRole("tabpanel");
+    expect(within(panel).getByRole("button", { name: /^by hand/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /^replaced worker/ })).toBeNull();
+  });
+
   it("launches an agent from the sheet", async () => {
     const onCreateSession = vi.fn();
     stubFetch({ onCreateSession });

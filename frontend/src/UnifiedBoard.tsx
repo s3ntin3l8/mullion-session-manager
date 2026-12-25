@@ -26,7 +26,7 @@ import {
   phoneSegmentCount,
 } from "./tasksBoard.js";
 import type { PhoneSegmentId } from "./tasksBoard.js";
-import { taskLinkedSessionIds, adhocSessionsByColumn } from "./boardLanes.js";
+import { collectTaskSessionIds, adhocSessionsByColumn } from "./boardLanes.js";
 import type { Session, TaskStatus } from "./api/index.js";
 import { ApiError } from "./api/index.js";
 import { LayersIcon } from "./ui/icons.js";
@@ -400,10 +400,10 @@ export function UnifiedBoard({
     );
   }, [stacked, selectedTaskId, boardWidth]);
 
-  const linkedSessionIds = useMemo(() => taskLinkedSessionIds(tasks), [tasks]);
+  const taskSessionIds = useMemo(() => collectTaskSessionIds(tasks, sessions), [tasks, sessions]);
   const laneColumns = useMemo(
-    () => adhocSessionsByColumn(sessions, linkedSessionIds, hideEndedSessions),
-    [sessions, linkedSessionIds, hideEndedSessions],
+    () => adhocSessionsByColumn(sessions, taskSessionIds, hideEndedSessions),
+    [sessions, taskSessionIds, hideEndedSessions],
   );
 
   // Issue: this wrapper used to be the ONLY path in the whole frontend that

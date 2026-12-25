@@ -118,7 +118,7 @@ export function SessionsSection() {
       </Row>
       <Row
         label="Show task sessions"
-        desc="Show Task Master's worker and review sessions in the sidebar alongside your own."
+        desc="Show the sessions Task Master started, current and replaced, in the sidebar alongside your own."
       >
         <Toggle on={showTaskSessions} onChange={setShowTaskSessions} />
       </Row>

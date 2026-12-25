@@ -11,7 +11,7 @@ import type {
 } from "./MobileSessionSwitcher.js";
 import type { Session } from "./api/index.js";
 import { buildPickerSections } from "./lib/mobileSessionPicker.js";
-import { taskLinkedSessionIds } from "./boardLanes.js";
+import { collectTaskSessionIds } from "./boardLanes.js";
 import { sessionUnreadCount } from "./eventDescriptions.js";
 import type { TerminalPaneParams } from "./TerminalPane.js";
 import { focusPanelForTier, panelSessionId } from "./panelUtils.js";
@@ -68,7 +68,7 @@ export function MobileSessionBar({
   // row can name the one its session lives in.
   const workspaces = useDashboardStore((s) => s.workspaces);
   const activeWorkspaceId = useDashboardStore((s) => s.activeWorkspaceId);
-  const taskSessionIds = useMemo(() => taskLinkedSessionIds(tasks), [tasks]);
+  const taskSessionIds = useMemo(() => collectTaskSessionIds(tasks, sessions), [tasks, sessions]);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");

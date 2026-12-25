@@ -668,6 +668,12 @@ describe("UnifiedBoard ad-hoc strip summary", () => {
     expect(document.querySelector(".kanban-lane-body")).toBeNull();
   });
 
+  it("never lists a replaced task session (#4402)", () => {
+    sessions = [...sessions, makeSession({ id: 16, projectId: 1, name: "old", taskId: 7 })];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(document.querySelector(".kanban-lane-count")?.textContent).toBe("4");
+  });
+
   it("keeps the summary while expanded", async () => {
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     await userEvent.click(screen.getByRole("button", { name: /Ad-hoc sessions/ }));

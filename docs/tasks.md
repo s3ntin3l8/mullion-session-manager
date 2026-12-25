@@ -2158,12 +2158,16 @@ title update can still override it, but a task session's whole point is a
 name that reliably identifies which task it belongs to — which an OSC
 update would defeat. Once named, a task session is still hidden from the
 sidebar by default (a new `settings.sessions.showTaskSessions` setting, off
-by default, same persistence mechanism as `hideEndedSessions`) — reusing
-`taskLinkedSessionIds` (`frontend/src/boardLanes.ts`) as the membership
-check. This is a toggle, not a hard exclusion: a `"killed"` task session is
+by default, same persistence mechanism as `hideEndedSessions`). A session
+counts as a task session if a task started it (`Session.taskId`) or a task
+links to it, so a worker the task has since replaced stays hidden too
+(`collectTaskSessionIds`, `frontend/src/boardLanes.ts`). The phone's session
+picker and the launcher's "Open existing" apply the same setting; the board's
+ad-hoc lane never lists a task session. This is a toggle, not a hard
+exclusion: a `"killed"` task session is
 already filtered out of the sidebar unconditionally (the status check
 above runs first, before this setting is even consulted), so the toggle
-only ever governs whether a currently-live task session is visible — a
+only ever governs whether a task session that was not killed is visible — a
 human may still want to glance at or attach to one directly without
 navigating into the task view first.
 

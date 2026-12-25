@@ -22,7 +22,7 @@ import type { LauncherProjectActions } from "./launcherProjectActions.js";
 import { AUTO_VALUE, OWN_HOST_VALUE, describeAutoPreview } from "../command-palette/hostTarget.js";
 import { buildPickerSections } from "../lib/mobileSessionPicker.js";
 import type { PickerPanel } from "../lib/mobileSessionPicker.js";
-import { taskLinkedSessionIds } from "../boardLanes.js";
+import { collectTaskSessionIds } from "../boardLanes.js";
 import { selectSessionTitleContexts } from "../lib/sessionDisplay.js";
 import type { IDockviewPanel } from "dockview";
 import { canLaunchTerminal, panelSessionId } from "../panelUtils.js";
@@ -1035,7 +1035,10 @@ function OpenExistingList({
     })),
   );
   const { onSessionEnded } = useContext(LauncherProjectActionsContext);
-  const taskSessionIds = useMemo(() => taskLinkedSessionIds(input.tasks), [input.tasks]);
+  const taskSessionIds = useMemo(
+    () => collectTaskSessionIds(input.tasks, input.sessions),
+    [input.tasks, input.sessions],
+  );
   // Project sections only, deliberately. "Needs you" repeats rows that are
   // already under their project; "Open panes" is mostly panes that are not
   // sessions (git, browser, devices), which this tab is not for. The one

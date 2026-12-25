@@ -365,6 +365,24 @@ describe("Sidebar task session visibility (#9)", () => {
   });
 });
 
+describe("Sidebar replaced task sessions (#4402)", () => {
+  const replaced = () => [
+    makeSession({ id: 1, command: "replaced worker", status: "exited", taskId: 7 }),
+    makeSession({ id: 3, command: "started by hand", status: "exited" }),
+  ];
+
+  it.each([false, true])("with showTaskSessions %s", (show) => {
+    store.sessions = replaced();
+    store.tasks = [makeTask({ id: 7, sessionId: 2 })];
+    store.showTaskSessions = show;
+    store.hideEndedSessions = false;
+    renderSidebar();
+
+    expect(screen.queryByText("replaced worker") !== null).toBe(show);
+    expect(screen.getByText("started by hand")).toBeTruthy();
+  });
+});
+
 describe("Sidebar project collapse persistence (U3)", () => {
   it("persists collapse state across a remount, and writes it to localStorage", async () => {
     // A project id unique to this test — projectCollapsedState is a
