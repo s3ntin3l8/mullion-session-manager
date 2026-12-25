@@ -1,17 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { readScopeMemory } from "../cgroup-inventory.js";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   describeScope,
   invalidateOwnedScopesCache,
   isMasterAliveStateBatch,
-  listOwnedScopes,
   listSessionProcesses,
   scopeUnitName,
   stopScope,
 } from "../session-process.js";
 import { runSystemctl, SYSTEMCTL_TIMEOUT_MS } from "../systemctl-runner.js";
 import { spawnScopeProcess } from "./spawn.js";
+import { ScopeCgroups } from "./systemd-cgroups.js";
 import type {
   BackgroundPoolLimits,
   ScopeBackend,
@@ -108,6 +107,8 @@ export interface SystemdScopeBackendOptions {
   ownedDirs?: ReadonlySet<string>;
   /** Scope-name prefix; defaults to "crs-session". */
   prefix?: string;
+  /** Test-only; production reads the real cgroupfs. */
+  cgroupRoot?: string;
 }
 
 /**
@@ -154,11 +155,14 @@ export class SystemdScopeBackend implements ScopeBackend {
   /** False once applying the pool limits failed: scopes then launch without the slice. */
   private poolUsable: Promise<boolean> = Promise.resolve(true);
 
+  private readonly cgroups: ScopeCgroups;
+
   constructor(private readonly opts: SystemdScopeBackendOptions) {
     this.prefix = opts.prefix ?? DEFAULT_SCOPE_PREFIX;
     this.ownedDirs = new Set(
       opts.ownedDirs ? [...opts.ownedDirs, opts.sessionsDir] : [opts.sessionsDir],
     );
+    this.cgroups = new ScopeCgroups(this.ownedDirs, opts.instanceId, this.prefix, opts.cgroupRoot);
   }
 
   /**
@@ -182,6 +186,8 @@ export class SystemdScopeBackend implements ScopeBackend {
    * squatting on the name — see the collision diagnostic below).
    */
   async start(spec: ScopeLaunchSpec): Promise<void> {
+    // A new scope under this id must not be read through the old one's path.
+    this.cgroups.forget(spec.id);
     const unitName = this.unitNameFor(spec.id);
     const sliceArgs =
       spec.pool === "background" && (await this.poolUsable)
@@ -280,6 +286,7 @@ export class SystemdScopeBackend implements ScopeBackend {
   }
 
   stop(id: string): Promise<void> {
+    this.cgroups.forget(id);
     return stopScope(this.ownedDirs, this.opts.instanceId, id, this.prefix);
   }
 
@@ -287,24 +294,12 @@ export class SystemdScopeBackend implements ScopeBackend {
     return listSessionProcesses(this.ownedDirs, this.opts.instanceId, id, this.prefix);
   }
 
-  async sampleMemory(ids: string[]): Promise<Map<string, number>> {
-    if (ids.length === 0) return new Map();
-    const { owned } = await listOwnedScopes(this.ownedDirs, this.opts.instanceId, {
-      states: "active",
-      prefix: this.prefix,
-    });
-    const requested = new Set(ids);
-    const unitToId = new Map<string, string>();
-    for (const [id, unit] of owned) {
-      if (requested.has(id)) unitToId.set(unit, id);
-    }
-    const scopeMemory = await readScopeMemory([...unitToId.keys()]);
-    const sessionMemory = new Map<string, number>();
-    for (const [unit, bytes] of scopeMemory) {
-      const id = unitToId.get(unit);
-      if (id !== undefined) sessionMemory.set(id, bytes);
-    }
-    return sessionMemory;
+  sampleMemory(ids: string[]): Promise<Map<string, number>> {
+    return this.cgroups.memory(ids);
+  }
+
+  sampleCpu(ids: string[]): Promise<Map<string, number>> {
+    return this.cgroups.cpu(ids);
   }
 }
 

@@ -1,0 +1,27 @@
+import fp from "fastify-plugin";
+import type { FastifyInstance } from "fastify";
+import { createResourceSampler, type ResourceSampler } from "../services/resource-usage.js";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    resourceUsage: ResourceSampler;
+  }
+}
+
+// Registered for BOTH roles, after ptyPlugin: each host measures its own.
+export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
+  const sampler = createResourceSampler({
+    backgroundSessionIds: () => app.pty.backgroundSessionIds(),
+    sampleCpu: (ids) => app.pty.sampleSessionCpu(ids),
+    sampleMemory: (ids) => app.pty.sampleSessionMemory(ids),
+    onError: (err) => app.log.debug({ err }, "could not sample background sessions"),
+  });
+  app.decorate("resourceUsage", sampler);
+  const unsubscribe = app.pty.onBackgroundSpawn(() => sampler.sync());
+  // A session adopted before this plugin registered has already spawned.
+  app.addHook("onReady", async () => sampler.sync());
+  app.addHook("onClose", () => {
+    unsubscribe();
+    sampler.stop();
+  });
+});

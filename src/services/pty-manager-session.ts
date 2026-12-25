@@ -510,6 +510,12 @@ export class SessionRuntime {
   // toInfo()'s public surface, just as injectAgentGuide is not.
   readonly taskId: number | undefined;
   readonly background: boolean;
+  /**
+   * Whether this session's scope runs in the background pool, for resource
+   * sampling. Unlike `background`, it includes task sessions and is restored
+   * from the state file after a restart. Never affects a launch.
+   */
+  inBackgroundPool: boolean;
   // Issue #822 — see CreateSessionOptions.env's own doc comment. Unlike
   // initialPrompt/seedPrompt/resumeAgentSessionId above, this IS re-read on
   // every bootstrapMaster() call for this instance, including a later
@@ -986,6 +992,7 @@ export class SessionRuntime {
     this.githubAuthMode = opts.githubAuthMode;
     this.taskId = opts.taskId;
     this.background = opts.background ?? false;
+    this.inBackgroundPool = this.taskId !== undefined || this.background;
     this.env = opts.env ?? {};
     this.projectId = opts.projectId ?? null;
     // Built here (constructor body), not as a field initializer, so
@@ -1184,6 +1191,7 @@ export class SessionRuntime {
       restoreTermModes: true,
     });
 
+    if (parsed.state.backgroundPool === true) this.inBackgroundPool = true;
     this.stateRestored = true;
     this.restoredVersion = parsed.launchedAtVersion;
     // Compare stored launchedAtVersion with current APP_VERSION.
@@ -1230,6 +1238,7 @@ export class SessionRuntime {
       termModes: this.modes.snapshot(),
       // Issue #2271 — see StoredStateFields.ptySize.
       ptySize: { cols: this.cols, rows: this.rows },
+      backgroundPool: this.inBackgroundPool,
       // Issue #1734 — Codex's rollout path, so a codex session that survives
       // a Mullion restart keeps being watched for provider rate limits.
       codexTranscriptPath: this.codexTranscriptPath,
@@ -1532,6 +1541,9 @@ export class SessionRuntime {
     });
     this.hooksActive = plan.hooksActive;
     this.hookEmits = plan.hookEmits;
+    // This launch decides, not an earlier one's state file.
+    this.inBackgroundPool = plan.pool === "background";
+    if (this.inBackgroundPool) this.stateFile.schedule();
 
     return this.scope.start({
       id: this.id,

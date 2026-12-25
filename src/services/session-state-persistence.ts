@@ -118,6 +118,11 @@ export type StoredStateFields = Pick<
   // client's window size to the master and a guessed one would reflow the
   // program. Optional: a file written before this field existed lacks it.
   ptySize?: { cols: number; rows: number };
+  // Whether this session's scope runs in the background pool. NOT restored by
+  // applyStoredState: Session.readStateFile() takes it, because an attach
+  // after a restart does not know that a task's session is a background one.
+  // Optional: older files lack it.
+  backgroundPool?: boolean;
   // The agent CLI's own conversation id (`SessionInfo.agentSessionId`), kept so
   // a session that dies with its host can be resumed where it left off. Written
   // on every flush, restored through `setAgentSessionId` so a Mullion restart

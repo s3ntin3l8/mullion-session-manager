@@ -1,5 +1,4 @@
 import { readFileSync, readdirSync } from "node:fs";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { runSystemctl, SYSTEMCTL_TIMEOUT_MS } from "./systemctl-runner.js";
 
@@ -214,12 +213,15 @@ export async function listScopeProcesses(
   return readCgroupProcesses(cgroupPath, options);
 }
 
-/** Reads cgroup v2 memory charges for active scopes, including descendants. */
-export async function readScopeMemory(units: string[]): Promise<Map<string, number>> {
-  const memory = new Map<string, number>();
-  if (units.length === 0) return memory;
+/**
+ * Resolves several scope units to their cgroup paths with ONE bounded
+ * `systemctl --user show`, keeping process creation low on a pressured host.
+ * A unit that is gone, or whose path cannot be trusted, is left out.
+ */
+export async function resolveScopeCgroupPaths(units: string[]): Promise<Map<string, string>> {
+  const paths = new Map<string, string>();
+  if (units.length === 0) return paths;
 
-  // One bounded systemctl call keeps process creation low on a pressured host.
   const result = await runSystemctl(
     ["--user", "show", "-p", "Id", "-p", "ControlGroup", "--", ...units],
     SYSTEMCTL_TIMEOUT_MS,
@@ -227,22 +229,14 @@ export async function readScopeMemory(units: string[]): Promise<Map<string, numb
   );
   // A scope can disappear mid-query and cause a nonzero exit even when
   // systemctl provides usable property blocks for the surviving scopes.
-  if (result.errored || result.timedOut) return memory;
+  if (result.errored || result.timedOut) return paths;
 
   const requested = new Set(units);
   for (const block of result.stdout.split("\n\n")) {
     const unit = /^Id=(.+)$/m.exec(block)?.[1];
     const group = /^ControlGroup=(\/.+)$/m.exec(block)?.[1];
     if (!unit || !requested.has(unit) || !group || group.split("/").includes("..")) continue;
-    try {
-      const current = (
-        await fs.readFile(path.join("/sys/fs/cgroup", group, "memory.current"), "utf8")
-      ).trim();
-      const bytes = Number(current);
-      if (/^\d+$/.test(current) && Number.isSafeInteger(bytes)) memory.set(unit, bytes);
-    } catch {
-      // The scope may have exited, or its memory controller may be unavailable.
-    }
+    paths.set(unit, group);
   }
-  return memory;
+  return paths;
 }

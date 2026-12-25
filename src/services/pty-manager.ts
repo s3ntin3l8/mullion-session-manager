@@ -905,6 +905,7 @@ export class PtyManager {
   // agents, and only fail when a LOCAL scope is genuinely needed. See the
   // `scope` getter below.
   private scopeBackend: ScopeBackend | null = null;
+  private readonly backgroundSpawnListeners = new Set<() => void>();
   // A caller-supplied backend, bypassing platform selection. Tests use it to
   // inject a stub; production never sets it.
   private readonly scopeOverride: ScopeBackend | undefined;
@@ -1298,7 +1299,11 @@ export class PtyManager {
       // A caller that specifically needs the awaited outcome uses
       // session.spawnOutcome() after this returns, not this call's own
       // (intentionally discarded) return value.
-      void session.spawn({ reattachOnly: opts.reattachOnly });
+      const spawned = session.spawn({ reattachOnly: opts.reattachOnly });
+      if (session.inBackgroundPool) {
+        const notify = () => this.backgroundSpawnListeners.forEach((listener) => listener());
+        void spawned.then(notify, () => {});
+      }
     }
     return session;
   }
@@ -1318,6 +1323,19 @@ export class PtyManager {
 
   get(id: string): Session | undefined {
     return this.sessions.get(id);
+  }
+
+  /** Called after a background session's spawn settles. Returns the unsubscribe. */
+  onBackgroundSpawn(listener: () => void): () => void {
+    this.backgroundSpawnListeners.add(listener);
+    return () => this.backgroundSpawnListeners.delete(listener);
+  }
+
+  /** The running background sessions on this host. */
+  backgroundSessionIds(): string[] {
+    return [...this.sessions.values()]
+      .filter((s) => s.inBackgroundPool && s.isAlive)
+      .map((s) => s.id);
   }
 
   list(): SessionInfo[] {
@@ -1834,6 +1852,10 @@ export class PtyManager {
 
   async sampleSessionMemory(ids: string[]): Promise<Map<string, number>> {
     return (await this.scope.sampleMemory?.(ids)) ?? new Map();
+  }
+
+  async sampleSessionCpu(ids: string[]): Promise<Map<string, number>> {
+    return (await this.scope.sampleCpu?.(ids)) ?? new Map();
   }
 
   /** Set the limits all background sessions on this host share. */

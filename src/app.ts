@@ -18,6 +18,7 @@ import { controlRelayPlugin } from "./plugins/control-relay.js";
 import { controlRelayFanoutPlugin } from "./plugins/control-relay-fanout.js";
 import { suspendWatcherPlugin } from "./plugins/suspend-watcher.js";
 import { hostLoadPlugin } from "./plugins/host-load.js";
+import { resourceUsagePlugin } from "./plugins/resource-usage.js";
 import { controlSocketPlugin } from "./plugins/control-socket.js";
 import { githubPRPollerPlugin } from "./plugins/github-pr-poller.js";
 import { taskUsagePlugin } from "./plugins/task-usage.js";
@@ -474,6 +475,8 @@ export async function buildApp() {
     // browserPlugin first: ptyPlugin/hooksPlugin read app.browserEnabled.
     await app.register(browserPlugin);
     await app.register(ptyPlugin);
+    // How much CPU each background session and everything else use.
+    await app.register(resourceUsagePlugin);
     // No ordering dependency beyond ptyPlugin having already registered
     // (device.ts calls the same pure ensureSessionsDir() pty.ts exports —
     // see that function's own comment). Stays inert unless DEVICE_ENABLED.
@@ -524,6 +527,8 @@ export async function buildApp() {
   // resolved once at boot from the env default + the stored Settings override.
   await app.register(browserPlugin);
   await app.register(ptyPlugin);
+  // How much CPU each background session and everything else use.
+  await app.register(resourceUsagePlugin);
   // Must register after BOTH dbPlugin (needs app.db) and ptyPlugin (needs
   // app.pty.onEvent() to subscribe to) — same ordering logic as the
   // dbPlugin-before-ptyPlugin comment just above. See its own doc comment

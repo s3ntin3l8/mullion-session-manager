@@ -201,4 +201,11 @@ export interface ScopeBackend {
 
   /** Memory bytes for owned scopes among the requested ids, omitting unavailable readings. */
   sampleMemory?(ids: string[]): Promise<Map<string, number>>;
+
+  /**
+   * CPU time used so far, in microseconds, for owned scopes among the
+   * requested ids, omitting what could not be read. A cumulative counter:
+   * the caller takes differences between two calls.
+   */
+  sampleCpu?(ids: string[]): Promise<Map<string, number>>;
 }
