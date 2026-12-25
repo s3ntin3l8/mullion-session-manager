@@ -63,7 +63,9 @@
       "src/services/github-write.ts",
       "src/services/merge-readiness.ts",
       "src/services/task-cleanup.ts",
-      "src/services/task-review-end.ts"
+      "src/services/task-review-end.ts",
+      "src/services/task-merge-blocked.ts",
+      "src/services/task-merge-workflow.ts"
     ],
     "summary": "merge sweep and 405/409, per-task backoff ledgers, session cleanup via killSession, the workflow-file push gate"
   },

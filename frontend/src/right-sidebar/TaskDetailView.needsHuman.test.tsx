@@ -200,6 +200,7 @@ describe("TaskDetailView needs a human", () => {
     ["pr-closed", /Needs a human: the PR was closed without merging/],
     ["ci-status-stalled", /Needs a human: a CI status stayed pending after green CI/],
     ["review-comments-incomplete", /Needs a human: too many review comments/],
+    ["workflow-merge", /Needs a human: .*merge it on GitHub/],
   ] as const)("labels a merge hold of %s", (reason, expected) => {
     const t = task({ status: "done", needsHumanReason: reason });
     setTasks([t]);

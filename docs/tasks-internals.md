@@ -1590,7 +1590,10 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `COVERAGE_STATUS_STALL_MS` on a green head and the coverage re-uploads ran
   out of budget — see "A stuck non-Actions status gets its coverage re-uploaded"
   above. A fourth, `review-comments-incomplete`, is set when not all of the
-  PR's review comments could be read (`task-review-comments-gate.ts`). Unlike the
+  PR's review comments could be read (`task-review-comments-gate.ts`). A fifth,
+  `workflow-merge`, is set when the base changed a workflow file the PR changes
+  and Mullion may not merge it (`task-merge-workflow.ts`; see "Merging an approved
+  workflow change" below). Unlike the
   review-loop reasons they are set together with `mergeError`,
   on `reviewing` and `done` tasks alike, and do not touch
   `autoReturnCapAnnouncedAt`; never over an existing review-loop reason.

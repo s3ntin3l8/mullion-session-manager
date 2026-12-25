@@ -26,7 +26,7 @@ vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(i
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { resetMergeBackoff } = await import("../../src/services/task-merge-backoff.js");
-const { setGitHubApp } = await import("../../src/services/github-integration.js");
+const { setGitHubApp, clearGitHubApp } = await import("../../src/services/github-integration.js");
 const { resetGitHubRateLimitForTests } = await import("../../src/services/github-fetch.js");
 
 const { privateKey } = crypto.generateKeyPairSync("rsa", {
@@ -53,6 +53,10 @@ let repo: {
   state: { ordinary: string; elevated: string };
   treesFail: boolean;
   mergeStatus: number;
+  /** The head as the elevated token reads it. */
+  elevatedHead: string;
+  /** Review threads can only be read in full this many times. */
+  completeThreadReads: number;
 };
 let calls: { method: string; path: string; token: string; body: string }[];
 
@@ -60,6 +64,8 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function answer(method: string, path: string, token: string, body: string): Response {
+  // Connecting a PAT checks it here.
+  if (path === "/user") return json(200, { login: "octocat" });
   if (path.startsWith("/app/installations?"))
     return json(200, [{ id: 1, account: { login: "o" } }]);
   if (path.endsWith("/access_tokens")) {
@@ -87,7 +93,13 @@ function answer(method: string, path: string, token: string, body: string): Resp
       data: {
         viewer: { login: "mullion" },
         repository: {
-          pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes } },
+          pullRequest: {
+            reviewThreads: {
+              totalCount: repo.completeThreadReads-- > 0 ? nodes.length : nodes.length + 1,
+              pageInfo: { hasNextPage: false },
+              nodes,
+            },
+          },
         },
       },
     });
@@ -98,7 +110,7 @@ function answer(method: string, path: string, token: string, body: string): Resp
       html_url: "https://github.com/o/r/pull/9",
       node_id: "PR_9",
       draft: false,
-      head: { sha: "head", ref: "mullion/task-x" },
+      head: { sha: token === ELEVATED ? repo.elevatedHead : "head", ref: "mullion/task-x" },
       base: { ref: "main" },
       title: "ci: change the workflow",
       state: "open",
@@ -161,6 +173,8 @@ beforeEach(() => {
     state: { ordinary: "blocked", elevated: "clean" },
     treesFail: false,
     mergeStatus: 200,
+    elevatedHead: "head",
+    completeThreadReads: Infinity,
   };
   reconcilerMocks.mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -183,9 +197,19 @@ afterEach(() => {
 });
 
 /** One sweep tick over a done task whose merge is pending. */
-async function sweep(approvedSha: string | null) {
+async function sweep(approvedSha: string | null, credential: "app" | "pat" = "app") {
   const app = await openApp();
-  setGitHubApp(app, "555", privateKey);
+  if (credential === "app") {
+    setGitHubApp(app, "555", privateKey);
+  } else {
+    // The database is shared with the tests before this one.
+    clearGitHubApp(app);
+    await app.inject({
+      method: "PUT",
+      url: "/api/integrations/github/token",
+      payload: { token: "ghp_connected" },
+    });
+  }
   const { taskId } = await createDoneTaskWithPendingMerge(app);
   await setTask(app, taskId, { workflowApprovedSha: approvedSha });
   resetMergeBackoff(taskId);
@@ -270,6 +294,36 @@ describe("merge sweep: an approved workflow change the base changed too", () => 
     expect(merges()).toHaveLength(0);
     expect(row.mergeError).toBe(NEUTRAL);
     expect(row.needsHumanReason).toBeNull();
+  });
+
+  it("does not merge when the elevated read shows another head", async () => {
+    repo.elevatedHead = "pushed-since";
+
+    const row = await sweep("head");
+
+    expect(elevatedMints()).toHaveLength(1);
+    expect(merges()).toHaveLength(0);
+    expect(row.mergeError).toBe(NEUTRAL);
+  });
+
+  it("asks for no elevated token when the credential is a PAT", async () => {
+    const row = await sweep("head", "pat");
+
+    expect(elevatedMints()).toHaveLength(0);
+    expect(merges()).toHaveLength(0);
+    expect(row.mergeError).toBe(NEUTRAL);
+    expect(row.needsHumanReason).toBeNull();
+  });
+
+  it("asks for no elevated token when not all review comments can be read", async () => {
+    // The blocked arm's own read succeeds; the merge gate's is truncated.
+    repo.completeThreadReads = 1;
+
+    const row = await sweep("head");
+
+    expect(elevatedMints()).toHaveLength(0);
+    expect(merges()).toHaveLength(0);
+    expect(row.needsHumanReason).toBe("review-comments-incomplete");
   });
 
   it("records a head that moved before the merge as a failed attempt", async () => {
