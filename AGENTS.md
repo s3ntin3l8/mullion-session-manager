@@ -196,6 +196,11 @@ How this repo applies the conventions above — facts and commands, not rules.
   `process.env` directly.
 - **After editing `src/db/schema.ts`**, run `npm run db:generate` and commit
   the generated migration under `drizzle/`.
+- **After a rebase that touches `drizzle/`**, run `npm run db:rebase`
+  (base ref optional, default `origin/main`) instead of editing the journal by
+  hand. Resolve `src/db/schema.ts` first; the command renumbers this branch's
+  migrations past the base's and stages the result. `make lint` checks the
+  journal (`scripts/check-migration-journal.mjs`).
 - **Tests** live in `test/`, mirror `src/`, and use `app.inject()`.
 - **A module's test code may not outgrow the module**
   (`scripts/check-test-volume.mjs`, enforced in `make lint`; #3730). The guard
