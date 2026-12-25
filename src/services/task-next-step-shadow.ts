@@ -4,7 +4,6 @@
 
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
-import { resolveTaskMasterConfig } from "./task-config.js";
 import { decideNextStep } from "./task-next-step.js";
 import { lastDecisions, warned, warnOnce } from "./task-next-step-log.js";
 import { dropFirstBlocking, firstBlockingTaskIds, nextStepFacts } from "./task-next-step-facts.js";
@@ -36,11 +35,12 @@ export function shadowNextStep(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   current: NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>,
+  /** The install-wide `taskMaster.maxAutoReturnRounds`, resolved once per sweep. */
+  installRoundsCap: number,
 ): void {
   try {
     const now = Date.now();
-    const installCap = resolveTaskMasterConfig(app).maxAutoReturnRounds;
-    const facts = nextStepFacts(task, project, current, now, installCap);
+    const facts = nextStepFacts(task, project, current, now, installRoundsCap);
     const decision = decideNextStep(facts);
     const logged = JSON.stringify([current.headSha, decision]);
     const changed = lastDecisions.get(task.id)?.logged !== logged;

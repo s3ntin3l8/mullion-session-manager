@@ -42,6 +42,9 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { processAutoApprovals } = await import("../../src/services/task-reconciler-auto-approve.js");
 const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler.js");
 const { resetNextStepShadowForTests } = await import("../../src/services/task-next-step-shadow.js");
+const { lastDecisions } = await import("../../src/services/task-next-step-log.js");
+const { firstBlockingTaskIds } = await import("../../src/services/task-next-step-facts.js");
+const { isTaskBusy } = await import("../../src/services/task-slow-work.js");
 
 setupReconcilerTestLifecycle("task-next-step-shadow");
 
@@ -115,6 +118,19 @@ describe("next-step shadow", () => {
         shadowSources: [{ source: "ci", blocking: true }],
       }),
     ]);
+  });
+
+  it("drops the entries of a task that left reviewing", async () => {
+    const { app, taskId } = await redCandidate(running);
+    await processAutoApprovals(app);
+    expect(lastDecisions.has(taskId)).toBe(true);
+    expect(firstBlockingTaskIds()).toContain(taskId);
+
+    // A slow session kill leaves the task busy, and a busy task is kept.
+    await vi.waitFor(() => expect(isTaskBusy(taskId)).toBe(false), { timeout: 30_000 });
+    await processAutoApprovals(app);
+    expect(lastDecisions.has(taskId)).toBe(false);
+    expect(firstBlockingTaskIds()).not.toContain(taskId);
   });
 
   it("leaves the outcome unchanged when building the facts throws", async () => {

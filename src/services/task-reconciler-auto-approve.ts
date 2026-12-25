@@ -862,6 +862,7 @@ async function attemptAutoApprove(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
+  installRoundsCap: number,
 ): Promise<"pure-wait" | undefined> {
   // Fresh review, PR #784: `current` is left `null` (not returned-out-of)
   // on a thrown CI lookup — attemptReturnPrCommentsToWorker's own doc
@@ -886,7 +887,7 @@ async function attemptAutoApprove(
   }
 
   // #4511 — logged only, before any path below acts.
-  if (current) shadowNextStep(app, task, project, current);
+  if (current) shadowNextStep(app, task, project, current, installRoundsCap);
 
   // Every return below that does not approve records why, for the board.
   const held = async (reason: AutoApproveHoldReason): Promise<undefined> => {
@@ -1300,7 +1301,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
 
       // Recorded before the visit so one that throws still counts.
       await runTaskWork(app, task.id, async () => {
-        if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+        const cap = resolvedTaskMaster.maxAutoReturnRounds;
+        if ((await attemptAutoApprove(app, task, project, cap)) === "pure-wait") {
           recordAutoApprovePureWait(task.id, now);
         }
       });

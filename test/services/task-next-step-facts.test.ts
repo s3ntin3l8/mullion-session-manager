@@ -24,12 +24,12 @@ const current = {
   mergeableState: "clean",
 };
 
-function facts(taskPatch: object = {}, currentPatch: object = {}) {
+function facts(taskPatch: object = {}, currentPatch: object = {}, now = 1000) {
   return nextStepFacts(
     { ...task, ...taskPatch } as unknown as Args[0],
     { maxAutoReturnRounds: null } as Args[1],
     { ...current, ...currentPatch } as unknown as Args[2],
-    1000,
+    now,
     5,
   );
 }
@@ -66,5 +66,11 @@ describe("nextStepFacts", () => {
     ],
   ])("reads %s", (_name, taskPatch, currentPatch, expected) => {
     expect(facts(taskPatch, currentPatch)).toMatchObject(expected);
+  });
+
+  it("keeps when a blocking point was first seen, until the head moves", () => {
+    const at = (now: number, headSha: string) =>
+      facts({ id: 2 }, { ...runs("failure"), headSha }, now).firstBlockingAt;
+    expect([at(1000, "a"), at(61_000, "a"), at(62_000, "b")]).toEqual([1000, 1000, 62_000]);
   });
 });
