@@ -74,6 +74,7 @@ async function runLine(project: Project, line: PullLine): Promise<PullLine> {
   const { ok, message, branch } = await requestPull(
     project.id,
     line.hostId === project.hostId ? undefined : line.hostId,
+    true,
   );
   const answered: PullLine = { ...line, status: ok ? "ok" : "problem", message, branch };
   const current = usePullState.getState().lines[project.id];
@@ -89,6 +90,7 @@ async function runLine(project: Project, line: PullLine): Promise<PullLine> {
 
 async function refreshGit(projectId: number): Promise<void> {
   const store = useDashboardStore.getState();
+  store.bumpGitRefreshTrigger();
   await Promise.all([store.refreshGitStatuses(), store.refreshGitRefs([projectId])]);
 }
 

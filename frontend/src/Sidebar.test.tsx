@@ -20,6 +20,7 @@ import {
   refreshGitStatuses,
   refreshGitRefs,
   pullProjectGit,
+  bumpGitRefreshTrigger,
   deleteProject,
   deleteSession,
   renameSession,
@@ -667,7 +668,10 @@ describe("Sidebar git pull kebab entry", () => {
     expect(screen.queryByText(/Git pull on/)).toBeNull();
     await user.click(await screen.findByRole("menuitem", { name: "Git pull" }));
 
-    expect(pullProjectGit.mock.calls).toEqual([[PROJECT.id], [PROJECT.id, undefined, "box"]]);
+    expect(pullProjectGit.mock.calls).toEqual([
+      [PROJECT.id, undefined, undefined, true],
+      [PROJECT.id, undefined, "box", true],
+    ]);
     await waitFor(() =>
       expect(lines()).toEqual([
         "This machine: Pulled successfully.",
@@ -677,6 +681,7 @@ describe("Sidebar git pull kebab entry", () => {
     );
     expect(refreshGitStatuses).toHaveBeenCalledTimes(1);
     expect(refreshGitRefs).toHaveBeenCalledTimes(1);
+    expect(bumpGitRefreshTrigger).toHaveBeenCalledTimes(1);
   });
 
   it("shows other hosts' results while one never answers, and pulls no host twice", async () => {
@@ -708,7 +713,7 @@ describe("Sidebar git pull kebab entry", () => {
     await user.click(await screen.findByRole("button", { name: "Retry pull on Build box" }));
 
     expect(pullProjectGit).toHaveBeenCalledTimes(3);
-    expect(pullProjectGit).toHaveBeenLastCalledWith(PROJECT.id, undefined, "box");
+    expect(pullProjectGit).toHaveBeenLastCalledWith(PROJECT.id, undefined, "box", true);
     await waitFor(() => expect(lines()[1]).toBe("Build box: Pulled successfully."));
     expect(lines()[0]).toBe("This machine: Already up to date.");
 

@@ -13,15 +13,17 @@ export function hostPullBlocker(host: Host | undefined): string | null {
 }
 
 /** One pull request and its answer in words. Never rejects. `hostId` is left
- * out for the project's own checkout. */
+ * out for the project's own checkout. `deferRefresh` leaves the Git views'
+ * refresh to the caller. */
 export async function requestPull(
   projectId: number,
   hostId?: string,
+  deferRefresh?: boolean,
 ): Promise<{ ok: boolean; message: string; branch?: string }> {
   try {
     const { pullProjectGit } = useDashboardStore.getState();
-    const result = await (hostId === undefined
-      ? pullProjectGit(projectId)
+    const result = await (deferRefresh
+      ? pullProjectGit(projectId, undefined, hostId, true)
       : pullProjectGit(projectId, undefined, hostId));
     const upToDate = result.reason === "already-up-to-date";
     return {

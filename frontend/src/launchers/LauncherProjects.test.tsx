@@ -567,7 +567,10 @@ describe("LauncherProjectPicker: Git pull of several checkouts (#4519)", () => {
       .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
     await pull();
 
-    expect(pullProjectGit.mock.calls).toEqual([[7], [7, undefined, "box"]]);
+    expect(pullProjectGit.mock.calls).toEqual([
+      [7, undefined, undefined, true],
+      [7, undefined, "box", true],
+    ]);
     expect(toasts()).toEqual([]);
     await act(async () => answer({ pulled: true }));
     await waitFor(() =>

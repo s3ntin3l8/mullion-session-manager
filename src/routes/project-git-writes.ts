@@ -361,9 +361,12 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       properties: { id: { type: "string", pattern: "^[1-9][0-9]*$" } },
     },
   };
+  // One click sends one request per checkout (#4519), all into this one per-IP
+  // bucket, so the max has to hold a fleet's fan-out and its retries. Two pulls
+  // of the same checkout are still refused by the busy-clone claim below.
   app.post<{ Params: { id: string }; Querystring: { sessionId?: string; hostId?: string } }>(
     "/api/projects/:id/git-pull",
-    { schema: gitPullParamsSchema, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+    { schema: gitPullParamsSchema, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");

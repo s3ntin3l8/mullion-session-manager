@@ -83,6 +83,18 @@ describe("host-targeted project git pull", () => {
     expect(isCloneBusy(primary, primaryPath)).toBe(true);
   });
 
+  it("takes a whole fleet's pulls and retries from one IP without a 429", async () => {
+    spyOnRemoteGit("pull").mockResolvedValue({ pulled: true });
+    for (let i = 0; i < 30; i++) {
+      const res = await app.inject({
+        method: "POST",
+        remoteAddress: "127.0.1.1",
+        url: `/api/projects/${projectId}/git-pull?hostId=${extra}`,
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
   it("keeps the primary checkout as the default and when explicitly selected", async () => {
     const remote = spyOnRemoteGit("pull").mockImplementation(function (this: unknown) {
       expect((this as { hostId: string }).hostId).toBe(primary);
