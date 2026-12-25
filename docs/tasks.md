@@ -881,7 +881,7 @@ The strip is on every layout, phone included.
   the lanes scroll that lane into view. A request made before the board
   mounted is not replayed. The strip stays on the stacked board as well.
 - **Phone** (`#2845`): the board is one lane at a time, picked
-  from a strip under the top bar: four joined segments —
+  from a strip under the board's own row (see "Filters"): four joined segments —
   Backlog, Ready, **Active** (In progress, which holds the queued tasks, then
   Reviewing, stacked) and **Done** (Done, then Failed) — each with a count; it
   opens on the first segment holding a task that needs you (a dot marks each

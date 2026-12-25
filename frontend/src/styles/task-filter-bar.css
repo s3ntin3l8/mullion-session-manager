@@ -520,6 +520,9 @@ button.task-host-status {
   gap: 2px;
   font-size: 0.6875rem;
 }
+.task-host-dots[data-more]::after {
+  content: attr(data-more);
+}
 .task-host-dot {
   width: 7px;
   height: 7px;

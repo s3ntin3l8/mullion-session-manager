@@ -109,14 +109,15 @@ function SlotsStatusButton({
   });
   const full = used >= max;
   const reasons = hostReasons(dots);
+  // The visible words come first, in the order they are drawn (WCAG 2.5.3).
   const name = [
-    `${used}/${max} slots`,
-    // The visible text, unless a host's own entry already says it.
-    text && !reasons.includes(text) ? text : null,
+    `${used}/${max} ${text ?? "slots"}`,
+    text ? "slots" : null,
     full ? "every worker slot is in use" : null,
     // The warning colour's other cause, when an earlier text took its place.
     waitingForHost && text !== "Waiting for a host" ? "a task is waiting for a host slot" : null,
-    ...reasons,
+    // A host's entry the visible text already said is not said twice.
+    ...reasons.filter((r) => r !== text),
   ]
     .filter(Boolean)
     .join(", ");
@@ -129,9 +130,10 @@ function SlotsStatusButton({
       onClick={onOpen}
     >
       <HostDots dots={dots} />
+      {/* The spaces keep the words apart in the text; a flex row draws none. */}
       <span className="task-slots-count">
         {used}/{max}
-      </span>
+      </span>{" "}
       {text ? (
         <span className="task-host-status-text">{text}</span>
       ) : (
@@ -149,11 +151,15 @@ function SlotsStatusButton({
 function HostDots({ dots }: { dots: HostDot[] }) {
   const shown = shownHostDots(dots);
   return (
-    <span className="task-host-dots" aria-hidden="true">
+    // "+N" is drawn by CSS, so it is not visible text the accessible name has to carry.
+    <span
+      className="task-host-dots"
+      aria-hidden="true"
+      data-more={dots.length > shown.length ? `+${dots.length - shown.length}` : undefined}
+    >
       {shown.map((d) => (
         <i key={d.id} className={`task-host-dot task-host-dot--${d.tone}`} />
       ))}
-      {dots.length > shown.length && <span>+{dots.length - shown.length}</span>}
     </span>
   );
 }

@@ -224,6 +224,8 @@ describe("App tier wiring", () => {
       act(() => useDashboardStore.setState({ viewMode: mode }));
       expect(!!screen.queryByTestId("toolbar")).toBe(mode === "list");
       expect(!!screen.queryByTestId("session-bar")).toBe(mode === "list");
+      // Unmounted in Workspace mode, which is what ends its host refresh.
+      expect(!!screen.queryByTestId("kanban-overlay")).toBe(mode === "kanban");
       expect(useDashboardStore.getState().activePanelId).toBe("session-10");
     }
     // A sidebar view covers the board's row along with the grid it sits in.

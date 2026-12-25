@@ -6,6 +6,7 @@ import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Host } from "../api/index.js";
 import { makeAppSettings, makeHost, makeTaskMaster, makeTaskMasterEnv } from "../test/fixtures.js";
 import { resetStore } from "../test/resetStore.js";
+import { expectNameHasVisibleText } from "../test/a11y.js";
 
 const refreshHosts = vi.fn(async () => {});
 
@@ -54,7 +55,8 @@ describe("phone host status button", () => {
   it("shows only the dots and the slots while all is well", () => {
     const { container } = mount();
     const button = screen.getByRole("button", { name: "0/10 slots" });
-    expect(button.textContent).toBe("0/10slots");
+    expect(button.textContent).toBe("0/10 slots");
+    expectNameHasVisibleText(button);
     expect(button.querySelectorAll(".task-host-dot--green")).toHaveLength(1);
     expect(button.querySelector(".task-slots-bar")).toBeTruthy();
     expect(row(container).querySelector(".tasks-phone-toolbar-row")!.firstElementChild).toBe(
@@ -64,8 +66,9 @@ describe("phone host status button", () => {
 
   it("replaces the word and the bar with what is wrong, and names the host", () => {
     mount({ hosts: [local, laptop] });
-    const button = screen.getByRole("button", { name: "0/10 slots, macbook offline" });
-    expect(button.textContent).toBe("0/10macbook offline");
+    const button = screen.getByRole("button", { name: "0/10 macbook offline, slots" });
+    expect(button.textContent).toBe("0/10 macbook offline");
+    expectNameHasVisibleText(button);
     expect(button.querySelector(".task-slots-bar")).toBeNull();
     expect(button.querySelector(".task-host-dot--grey")).toBeTruthy();
   });
@@ -75,7 +78,8 @@ describe("phone host status button", () => {
     mount({ hosts });
     const button = screen.getByRole("button", { name: /slots/ });
     expect(button.querySelectorAll(".task-host-dot")).toHaveLength(5);
-    expect(button.textContent).toContain("+2");
+    expect(button.querySelector(".task-host-dots")!.getAttribute("data-more")).toBe("+2");
+    expectNameHasVisibleText(button);
   });
 
   it("is only the dots and 'Hosts', not a button, while Task Master is off", () => {
@@ -98,6 +102,15 @@ describe("phone host status button", () => {
     // 4 ticks of the sheet's, none of the button's.
     await advance(60_000);
     expect(refreshHosts).toHaveBeenCalledTimes(8);
+  });
+
+  it("stops refreshing when the board goes away, as on a switch to Workspace", async () => {
+    vi.useFakeTimers();
+    const view = mount();
+    refreshHosts.mockClear();
+    view.unmount();
+    await advance(180_000);
+    expect(refreshHosts).not.toHaveBeenCalled();
   });
 
   it("does not refresh in a hidden page", async () => {

@@ -68,7 +68,7 @@ function mount({
   render(<UnifiedBoard onOpenSession={() => {}} onSessionEnded={() => {}} phone={phone} />);
 }
 
-const button = () => screen.getByRole("button", { name: /^\d+\/\d+ slots/ });
+const button = () => screen.getByRole("button", { name: /^\d+\/\d+ .*slots/ });
 const panel = () => screen.getByRole("group", { name: "Worker slots" });
 const open = async () => {
   await act(async () => fireEvent.click(button()));
