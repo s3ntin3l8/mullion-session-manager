@@ -83,16 +83,19 @@ describe("host-targeted project git pull", () => {
     expect(isCloneBusy(primary, primaryPath)).toBe(true);
   });
 
-  it("takes a whole fleet's pulls and retries from one IP without a 429", async () => {
+  it("takes a whole fleet's pulls and retries from one IP, up to 120 a minute", async () => {
     spyOnRemoteGit("pull").mockResolvedValue({ pulled: true });
-    for (let i = 0; i < 30; i++) {
-      const res = await app.inject({
+    const pullFromOneIp = () =>
+      app.inject({
         method: "POST",
         remoteAddress: "127.0.1.1",
         url: `/api/projects/${projectId}/git-pull?hostId=${extra}`,
       });
-      expect(res.statusCode).toBe(200);
+    // Well past one maximal click (MAX_HOST_CWDS extra hosts and the primary).
+    for (let i = 0; i < 120; i++) {
+      expect((await pullFromOneIp()).statusCode).toBe(200);
     }
+    expect((await pullFromOneIp()).statusCode).toBe(429);
   });
 
   it("keeps the primary checkout as the default and when explicitly selected", async () => {
