@@ -10,6 +10,7 @@ import {
 } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
 import { MACHINE_FINGERPRINT_RE } from "../services/machine-fingerprint.js";
+import { followCredentialRenewal } from "./agent-channel.js";
 
 // Issue #245 / roadmap 7.1 — the primary-side half of agent-initiated
 // registration — plus, below, issue #248 / roadmap 7.3's graceful
@@ -166,6 +167,8 @@ export async function enrollmentRoute(app: FastifyInstance) {
         if (!hostId) return reply.badRequest("machineCredential requires hostId");
         const renewed = renewMachineCredential(app, hostId, machineCredential, input);
         if (!renewed) return reply.unauthorized("machine credential rejected");
+        // A renewal by identity always returns a credential.
+        followCredentialRenewal(app, hostId, machineCredential, renewed.machineCredential!);
         app.reconfigureRemoteEventSubscriptions({ forceReconnect: [renewed.hostId] });
         app.reconfigureSshAgentFanout();
         app.reconfigureControlRelayFanout();
