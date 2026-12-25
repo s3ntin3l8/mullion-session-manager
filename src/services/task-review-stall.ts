@@ -19,10 +19,10 @@ export type ReviewStallReason = "no-progress" | "finding-persisted";
  * - `finding-persisted` — an earlier finding this round marks still-open /
  *   re-broken was already still-open in the previous round's rendered review.
  * - `no-progress` — the worker's last return was a review fix-up, yet the PR
- *   head is the very commit that review covered AND the worktree head is
- *   that same commit (or could not be read): it pushed nothing. A worktree
- *   head that differs was progress the push did not land (#3639); that is
- *   not a stall.
+ *   head is the very commit that review covered AND the worktree head
+ *   carries nothing beyond it (or could not be read): it pushed nothing. A
+ *   worktree with commits the pull request lacks was progress the push did
+ *   not land (#3639); that is not a stall.
  *
  * A stall stops the automatic loop and asks a human, instead of spending the
  * rest of the cap on the same defect. Fails OPEN: any GitHub lookup problem
@@ -75,13 +75,14 @@ export async function detectReviewStall(
         if (pr.headSha === task.lastReviewedHeadSha) {
           // #3639 — the PR head can be the commit last reviewed while the
           // worktree has moved (a dirty tree refused the push). That is
-          // progress the reviewer has not seen. An unreadable tip still
-          // fails open to the stall.
+          // progress the reviewer has not seen. A tip that is only behind
+          // is not (#4468), and an unreadable one still fails open to the
+          // stall.
           const local = await worktreeAheadOfPr(app, task, pr.headSha);
-          if (local.tip !== null && local.tip !== pr.headSha) {
+          if (local.carriesCommits) {
             app.log.info(
               { taskId: task.id, tip: local.tip, prHeadSha: pr.headSha },
-              "task reconcile: not treating the round as no-progress — the worktree head differs from the pull request",
+              "task reconcile: not treating the round as no-progress — the worktree head has commits the pull request lacks",
             );
             return null;
           }
