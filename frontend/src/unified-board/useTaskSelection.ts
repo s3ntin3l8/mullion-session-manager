@@ -13,6 +13,11 @@ export interface TaskSelection {
   click: (id: number, shift: boolean, order: readonly number[]) => void;
   setMany: (ids: readonly number[], on: boolean) => void;
   replace: (ids: readonly number[]) => void;
+  /** Each column says which cards it has drawn (comma-separated ids); null takes
+   * the column back out. */
+  reportShown: (column: string, ids: string | null) => void;
+  /** Selected tasks with no card on screen: folded away, or in another lane. */
+  hidden: number;
 }
 
 const NONE: ReadonlySet<number> = new Set();
@@ -25,6 +30,16 @@ export function useTaskSelection(shown: ReadonlySet<number>): TaskSelection {
   const [ids, setIds] = useState<ReadonlySet<number>>(NONE);
   const [locked, setLocked] = useState(false);
   const anchor = useRef<number | null>(null);
+  const [shownBy, setShownBy] = useState<ReadonlyMap<string, string>>(new Map());
+  const reportShown = useCallback((column: string, list: string | null) => {
+    setShownBy((prev) => {
+      if ((prev.get(column) ?? null) === list) return prev;
+      const next = new Map(prev);
+      if (list === null) next.delete(column);
+      else next.set(column, list);
+      return next;
+    });
+  }, []);
 
   // Adjusted while rendering, so no action can ever see a hidden task in it.
   const pruned = pruneSelection(ids, shown);
@@ -65,7 +80,11 @@ export function useTaskSelection(shown: ReadonlySet<number>): TaskSelection {
     anchor.current = id;
   };
 
+  const drawn = new Set([...shownBy.values()].flatMap((list) => list.split(",").map(Number)));
+
   return {
+    reportShown,
+    hidden: [...pruned].filter((id) => !drawn.has(id)).length,
     selecting,
     ids: pruned,
     locked,

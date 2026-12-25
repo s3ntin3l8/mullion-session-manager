@@ -51,7 +51,11 @@ function cardRow(el: HTMLElement, stackKey: string | null = null): DropRow {
 export function readDropRows(body: Element): { rows: DropRow[]; dividerBottom: number | null } {
   const rows: DropRow[] = [];
   let dividerBottom: number | null = null;
-  for (const el of Array.from(body.children) as HTMLElement[]) {
+  // A column's groups are wrappers around their own rows.
+  const children = Array.from(body.children).flatMap((el) =>
+    el.classList.contains("task-group") ? Array.from(el.children) : [el],
+  );
+  for (const el of children as HTMLElement[]) {
     if (el.classList.contains("kanban-queue-divider")) {
       dividerBottom = el.getBoundingClientRect().bottom;
     } else if (el.classList.contains("task-card")) {
@@ -84,6 +88,14 @@ export function readDropRows(body: Element): { rows: DropRow[]; dividerBottom: n
     }
   }
   return { rows, dividerBottom };
+}
+
+/** The group of a column body the pointer is over: the last that starts above
+ * it, so the space under the column belongs to its last group. */
+export function groupAt(body: Element, clientY: number): Element | null {
+  const groups = Array.from(body.children).filter((el) => el.classList.contains("task-group"));
+  const below = [...groups].reverse().find((el) => el.getBoundingClientRect().top <= clientY);
+  return below ?? groups[0] ?? null;
 }
 
 /**

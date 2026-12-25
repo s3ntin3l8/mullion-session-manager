@@ -1,9 +1,9 @@
-import { Fragment, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { Project, Session, Task, TaskStatus } from "../api/index.js";
 import type { ResolvedTheme } from "../store/index.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
-import { DIVIDER_KEY, planDrop, readDropRows, stackLineKey } from "./dropPlacement.js";
+import { DIVIDER_KEY, groupAt, planDrop, readDropRows, stackLineKey } from "./dropPlacement.js";
 import type { DropLine } from "./dropPlacement.js";
 import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
@@ -13,6 +13,11 @@ import { SelectColumn } from "./SelectColumn.js";
 import { shownColumnIds } from "./taskSelection.js";
 import type { TaskSelection } from "./useTaskSelection.js";
 import { Skeleton } from "../ui/Skeleton.js";
+import { columnGroups, hasHeading } from "./taskGroups.js";
+import type { TaskGroup, TaskGroupId } from "./taskGroups.js";
+import { TaskGroupHeading } from "./TaskGroupHeading.js";
+import { KeepGroupFocus } from "./KeepGroupFocus.js";
+import { useGroupFolds } from "./useGroupFolds.js";
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
@@ -39,6 +44,8 @@ export function TaskColumn({
   loading = false,
   rail = false,
   selectedTaskId = null,
+  selectionSeq = 0,
+  forceOpenGroups = false,
   headless = false,
   status,
   queuePositions,
@@ -59,8 +66,9 @@ export function TaskColumn({
   onOpen: (task: Task) => void;
   onOpenSession: (session: Session) => void;
   // `before` is the task the card goes before: null for the end of the list,
-  // FRONT_OF_QUEUE for the front of the queue.
-  onDrop: (draggedId: number, before: number | null) => void;
+  // FRONT_OF_QUEUE for the front of the queue. `group` is set for a reorder
+  // inside one group: its tasks are then the list whose end null means.
+  onDrop: (draggedId: number, before: number | null, group?: Task[]) => void;
   onDragBegin: (id: number) => void;
   onDragFinish: () => void;
   // #746 — the hide-done board filter collapses this column to header-only
@@ -77,6 +85,10 @@ export function TaskColumn({
   rail?: boolean;
   // The task the detail view is showing; its card is ringed.
   selectedTaskId?: number | null;
+  // Counts the times a task was opened, so opening one again opens its group.
+  selectionSeq?: number;
+  // A search or quick view is active: every group shows, whatever was saved.
+  forceOpenGroups?: boolean;
   // The stacked board's sections draw their own header (title, count, the
   // needs-you dot, the fold), so the column renders its body only.
   headless?: boolean;
@@ -106,21 +118,50 @@ export function TaskColumn({
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
   // stack is a view of the list, not state anyone else reads.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(new Set());
-  const items = useMemo(
-    (): ColumnItem[] =>
-      sortedByUnblocks
-        ? tasks.map((task, index) => ({ kind: "card", task, index }))
-        : columnItems(tasks),
-    [tasks, sortedByUnblocks],
+  // Out of queue order the running and queued cards get no groups: the
+  // divider between them would not say which runs next.
+  const groups = useMemo((): TaskGroup[] | null => {
+    if (!status || (status === "in_progress" && (sorted || sortedByUnblocks))) return null;
+    return columnGroups(status, tasks);
+  }, [status, tasks, sorted, sortedByUnblocks]);
+  const groupOfId = useMemo(
+    () => new Map(groups?.flatMap((g) => g.tasks.map((t) => [t.id, g.def.id] as const))),
+    [groups],
   );
-  const proposedCount = tasks.filter((t) => t.proposalState === "proposed").length;
-  // Only a mix needs a heading to tell the groups apart.
-  const showGroups = proposedCount > 0;
-  const groupOf = (item: ColumnItem): "proposed" | "rest" | null => {
-    if (!showGroups) return null;
-    const t = item.kind === "card" ? item.task : item.members[0].task;
-    return t.proposalState === "proposed" ? "proposed" : "rest";
-  };
+  const folds = useGroupFolds();
+  // The group of the task opened last, shown until the user folds it. Adjusted
+  // while rendering, like StackedBoard's sections.
+  const openedKey = `${selectedTaskId ?? ""}:${selectionSeq}`;
+  const [revealed, setRevealed] = useState<{ key: string; group: TaskGroupId | null }>({
+    key: "",
+    group: null,
+  });
+  // Closing the detail leaves the group as it is, so no card vanishes then.
+  if (selectedTaskId !== null && tasks.length > 0 && revealed.key !== openedKey) {
+    setRevealed({ key: openedKey, group: groupOfId.get(selectedTaskId) ?? null });
+  }
+
+  const sections = (groups ?? [{ def: null, tasks }]).map(({ def, tasks: members }) => {
+    const heading = def !== null && hasHeading(def, groups?.length ?? 0);
+    const locked = forceOpenGroups || def?.unfoldable === true;
+    const open = !heading || locked || revealed.group === def.id || !folds.isFolded(def);
+    const items: ColumnItem[] = !open
+      ? []
+      : sortedByUnblocks
+        ? members.map((task, index) => ({ kind: "card", task, index }))
+        : columnItems(members);
+    return { def, tasks: members, heading, locked, open, items };
+  });
+  const shownIds = sections.flatMap((s) => shownColumnIds(s.items, openStacks));
+
+  const columnKey = useId();
+  const reportShown = selection?.reportShown;
+  const shownKey = selection?.selecting && !collapsed ? shownIds.join(",") : null;
+  useLayoutEffect(() => {
+    reportShown?.(columnKey, shownKey);
+    return () => reportShown?.(columnKey, null);
+  }, [reportShown, columnKey, shownKey]);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const acceptsDrag = (e: DragEvent<HTMLDivElement>) =>
     acceptsDrop && e.dataTransfer.types.includes(TASK_DRAG_MIME);
@@ -128,10 +169,24 @@ export function TaskColumn({
   // Under "Sort by" and "Unblocks others" the cards are not in queue order, so
   // the place a card is dropped at does not count.
   const placeCounts = !sorted && !sortedByUnblocks;
-  const planAt = (column: Element, clientY: number, dragged: number | null) => {
+  // A card of this column reorders inside its own group only. In progress has
+  // its own rule (planDrop): everything above "Queued" is the front.
+  const ownGroup =
+    placeCounts && status !== "in_progress" && draggingId !== null
+      ? groups?.find((g) => g.tasks.some((t) => t.id === draggingId))
+      : undefined;
+  const overOtherGroup = (column: Element, clientY: number) => {
     const body = column.querySelector(".kanban-column-body");
+    if (!ownGroup || !body) return false;
+    return groupAt(body, clientY)?.getAttribute("data-task-group") !== ownGroup.def.id;
+  };
+  // Null when a drop here would change nothing, or is over another group.
+  const planAt = (column: Element, clientY: number, dragged: number | null) => {
+    if (overOtherGroup(column, clientY)) return null;
+    const body = column.querySelector(".kanban-column-body");
+    const rowsOf = body && ownGroup ? groupAt(body, clientY) : body;
     return planDrop(
-      body ? readDropRows(body) : { rows: [], dividerBottom: null },
+      rowsOf ? readDropRows(rowsOf) : { rows: [], dividerBottom: null },
       clientY,
       dragged,
       placeCounts,
@@ -212,25 +267,10 @@ export function TaskColumn({
       dropEdge={lineOn(String(task.id))}
       selecting={selecting}
       checked={selection?.ids.has(task.id)}
-      onSelect={(shift) => selection?.click(task.id, shift, shownColumnIds(items, openStacks))}
+      onSelect={(shift) => selection?.click(task.id, shift, shownIds)}
       onStartSelecting={selection ? () => selection.start(task.id) : undefined}
       singleProject={singleProject}
     />
-  );
-
-  // In progress lists running tasks, then queued ones, with a divider between.
-  const runningCount = tasks.filter((t) => t.status === "in_progress").length;
-  const firstQueued = items.findIndex(
-    (item) => (item.kind === "card" ? item.task : item.members[0].task).status === "claimed",
-  );
-  const queueDivider = (
-    <div
-      key="queue-divider"
-      className={`kanban-column-subhead kanban-queue-divider${lineClass(DIVIDER_KEY)}`}
-      data-group="queued"
-    >
-      Queued (top runs next)
-    </div>
   );
 
   const toggleStack = (key: string) =>
@@ -300,6 +340,11 @@ export function TaskColumn({
       data-status={status}
       onDragOver={(e) => {
         if (!acceptsDrag(e)) return;
+        // Over another group of its own column: refused, with no line.
+        if (overOtherGroup(e.currentTarget, e.clientY)) {
+          setIndicator(null);
+          return;
+        }
         e.preventDefault();
         const line = placeCounts
           ? (planAt(e.currentTarget, e.clientY, draggingId)?.line ?? null)
@@ -331,47 +376,52 @@ export function TaskColumn({
         const draggedId = Number(idStr);
         if (!idStr || !Number.isFinite(draggedId)) return;
         const plan = planAt(e.currentTarget, e.clientY, draggedId);
-        if (plan) onDrop(draggedId, plan.before);
+        if (plan) onDrop(draggedId, plan.before, ownGroup?.tasks);
       }}
     >
       {!headless && header}
       <div
+        ref={bodyRef}
         className={`kanban-column-body${indicator?.highlight ? " kanban-card-drop-target" : ""}`}
       >
-        {pending ? (
-          <>
-            <Skeleton height={72} radius={9} />
-            <Skeleton height={48} radius={9} />
-          </>
-        ) : tasks.length === 0 ? (
-          <div className="kanban-column-empty">No tasks</div>
-        ) : (
-          items.map((item, i) => {
-            const node = item.kind === "card" ? renderCard(item.task) : renderStack(item);
-            // Not under "Unblocks others" or "Sort by": the cards are not in queue
-            // order there.
-            if (!sortedByUnblocks && !sorted && runningCount > 0 && i === firstQueued) {
-              return (
-                <Fragment key="queued">
-                  {queueDivider}
-                  {node}
-                </Fragment>
+        <KeepGroupFocus root={bodyRef} groupOfId={groupOfId}>
+          {pending ? (
+            <>
+              <Skeleton height={72} radius={9} />
+              <Skeleton height={48} radius={9} />
+            </>
+          ) : tasks.length === 0 ? (
+            <div className="kanban-column-empty">No tasks</div>
+          ) : (
+            sections.map(({ def, tasks: members, heading, locked, open, items }) => {
+              const nodes = items.map((item) =>
+                item.kind === "card" ? renderCard(item.task) : renderStack(item),
               );
-            }
-            // Backlog lists proposals first (tasksBoard.ts); head each group.
-            const group = status === "backlog" ? groupOf(item) : null;
-            const prev = i > 0 && status === "backlog" ? groupOf(items[i - 1]) : null;
-            if (group === null || group === prev) return node;
-            return (
-              <Fragment key={`group:${group}:${i}`}>
-                <div className="kanban-column-subhead" data-group={group}>
-                  {group === "proposed" ? `Proposed by Mullion (${proposedCount})` : "Backlog"}
+              if (!def) return nodes;
+              return (
+                <div key={def.id} className="task-group" data-task-group={def.id}>
+                  {heading && (
+                    <TaskGroupHeading
+                      def={def}
+                      count={members.length}
+                      open={open}
+                      locked={locked}
+                      onToggle={() => {
+                        // Folding it also ends its "opened from elsewhere" show,
+                        // and no other group's.
+                        if (open && revealed.group === def.id)
+                          setRevealed({ key: openedKey, group: null });
+                        folds.setFolded(def.id, open);
+                      }}
+                      dropClass={def.id === "queued" ? lineClass(DIVIDER_KEY) : ""}
+                    />
+                  )}
+                  {nodes}
                 </div>
-                {node}
-              </Fragment>
-            );
-          })
-        )}
+              );
+            })
+          )}
+        </KeepGroupFocus>
       </div>
     </div>
   );

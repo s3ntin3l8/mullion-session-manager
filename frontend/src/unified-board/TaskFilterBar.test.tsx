@@ -731,7 +731,9 @@ describe("quick views", () => {
     expect(within(views).getByRole("button", { name: /^All/ })).toHaveTextContent("5");
     expect(within(views).getByRole("button", { name: /^Needs me/ })).toHaveTextContent("1");
     expect(within(views).getByRole("button", { name: /^Running/ })).toHaveTextContent("1");
-    expect(within(views).getByRole("button", { name: /^Blocked/ })).toHaveTextContent("1");
+    expect(
+      within(views).getByRole("button", { name: /^Blocked/, pressed: false }),
+    ).toHaveTextContent("1");
     expect(within(views).getByRole("button", { name: /^Not blocked/ })).toHaveTextContent("4");
     expect(within(views).getByRole("button", { name: /^Awaiting merge/ })).toHaveTextContent("1");
   });
@@ -763,7 +765,7 @@ describe("quick views", () => {
     tasks = mixed();
     const user = userEvent.setup();
     const first = renderBoard();
-    await user.click(screen.getByRole("button", { name: /^Blocked/ }));
+    await user.click(screen.getByRole("button", { name: /^Blocked/, pressed: false }));
     expect(localStorage.getItem("crs.taskQuickView")).toBe("blocked");
     first.unmount();
 
@@ -791,16 +793,16 @@ describe("quick views", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    expect(screen.getByRole("button", { name: /^Blocked/ })).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: /^Blocked/, pressed: false })).toHaveTextContent("2");
     await pickProject(user, "demo");
-    expect(screen.getByRole("button", { name: /^Blocked/ })).toHaveTextContent("1");
+    expect(screen.getByRole("button", { name: /^Blocked/, pressed: false })).toHaveTextContent("1");
   });
 
   it("shows a distinct empty state when a view hides every task, with a one-click way back", async () => {
     tasks = [makeTask({ id: 1, status: "ready", blockedState: "clear" })];
     const user = userEvent.setup();
     renderBoard();
-    await user.click(screen.getByRole("button", { name: /^Blocked/ }));
+    await user.click(screen.getByRole("button", { name: /^Blocked/, pressed: false }));
     expect(screen.getByText("No blocked tasks.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show every task" }));
     expect(screen.queryByText("No blocked tasks.")).toBeNull();
@@ -828,7 +830,7 @@ describe("quick views", () => {
     ];
     const user = userEvent.setup();
     renderBoard();
-    await user.click(screen.getByRole("button", { name: /^Blocked/ }));
+    await user.click(screen.getByRole("button", { name: /^Blocked/, pressed: false }));
     expect(readyColumn().querySelectorAll(".task-card")).toHaveLength(2);
 
     dragFirstOntoSecond();
@@ -1211,7 +1213,7 @@ describe("legacy filter keys", () => {
     renderBoard();
     expect(screen.queryByText("plain")).toBeNull();
     expect(screen.getByText("stuck")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Blocked/ })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^Blocked/, pressed: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

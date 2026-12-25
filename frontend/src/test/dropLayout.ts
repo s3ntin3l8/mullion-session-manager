@@ -21,7 +21,11 @@ export function layOutColumns(): void {
       place(el, y, ROW_PX);
       y += ROW_PX + GAP_PX;
     };
-    for (const row of body.children) {
+    const groups = [...body.children].filter((el) => el.classList.contains("task-group"));
+    const rows = [...body.children].flatMap((el) =>
+      el.classList.contains("task-group") ? [...el.children] : [el],
+    );
+    for (const row of rows) {
       const members = row.querySelectorAll(".task-stack-cards > .task-card");
       if (members.length === 0) {
         next(row);
@@ -31,6 +35,11 @@ export function layOutColumns(): void {
       next(row.querySelector(".task-stack-head")!);
       members.forEach(next);
       place(row, top, y - GAP_PX - top);
+    }
+    for (const group of groups) {
+      const first = group.firstElementChild!.getBoundingClientRect();
+      const last = group.lastElementChild!.getBoundingClientRect();
+      place(group, first.top, last.bottom - first.top);
     }
   }
 }

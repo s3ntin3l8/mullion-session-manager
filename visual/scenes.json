@@ -717,6 +717,48 @@
       }
     },
     {
+      "name": "tasks-groups",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-group-heading[data-group=\"waiting-ci\"]"
+        },
+        {
+          "wait": 1000
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "tasks-groups-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-bar button:has-text(\"Tasks\")"
+        },
+        {
+          "waitFor": ".task-group-heading[data-group=\"waiting-ci\"]"
+        },
+        {
+          "wait": 1000
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-queued",
       "path": "/",
       "tags": ["check", "audit"],

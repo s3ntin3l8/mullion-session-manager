@@ -804,6 +804,49 @@ export async function seedDemo({
           autoApproveHold: "check-runs-unreadable",
         },
         {
+          // "Changes or rebase" in Reviewing (tasks-groups scenes).
+          title: "fix(auth): Lock the account after repeated failures",
+          status: "reviewing",
+          branchName: "fix/account-lockout",
+          agent: "claude",
+          claimedAt: ago(180),
+          startedAt: ago(175),
+          reviewingAt: ago(15),
+          lastReviewVerdict: "changes-requested",
+          lastReviewVerdictAt: ago(8),
+          reviewFindings: "## Round 1\n\nChanges requested: the lockout never expires.",
+        },
+        {
+          // "Waiting for CI or merge": approved, and fake-github keeps this
+          // PR's CI running, so the live sweep records the same hold.
+          title: "feat(auth): Email a notice after a password change",
+          status: "reviewing",
+          prNumber: 27,
+          prUrl: prUrl("aurora-web", 27),
+          branchName: "feat/password-notice",
+          agent: "claude",
+          claimedAt: ago(200),
+          startedAt: ago(195),
+          reviewingAt: ago(25),
+          lastReviewVerdict: "approved",
+          lastReviewVerdictAt: ago(12),
+          reviewRunId: "demo-run-3",
+          reviewRunIngestedId: "demo-run-3",
+          reviewFindings: "## Round 1\n\nApproved.",
+          autoApproveHold: "ci-pending",
+        },
+        {
+          // "On hold" in Ready: a dependency GitHub counts but nobody has read
+          // yet (fake-github lists no issue 16, so nothing resolves it).
+          title: "feat(auth): Remember the last used sign-in method",
+          status: "ready",
+          issueNumber: 16,
+          htmlUrl: issueUrl("aurora-web", 16),
+          dependencyCount: 1,
+          // Far ahead, so the watcher never reads it as due for a re-check.
+          blockedByCheckedAt: "2099-01-01T00:00:00Z",
+        },
+        {
           title: "refactor(uiux): Rework the settings page layout",
           status: "failed",
           prNumber: 18,

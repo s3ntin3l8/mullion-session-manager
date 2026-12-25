@@ -594,7 +594,7 @@ describe("UnifiedBoard empty states are centred over the lanes (#3243)", () => {
     tasksError = null;
     const user = userEvent.setup();
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: /^Blocked/ }));
+    await user.click(screen.getByRole("button", { name: /^Blocked/, pressed: false }));
     const note = centredNote("No blocked tasks.");
     expect(note).not.toBeNull();
     expect(note).toContainElement(screen.getByRole("button", { name: "Show every task" }));
@@ -784,7 +784,7 @@ describe("UnifiedBoard phone layout", () => {
       makeTask({ id: 3, status: "in_progress", title: "ip1" }),
     ];
     renderPhone();
-    const chip = screen.getByRole("button", { name: /^Needs you/ });
+    const chip = screen.getByRole("button", { name: /^Needs you/, pressed: false });
     expect(chip).toHaveTextContent("Needs you 1");
     expect(chip).toHaveAttribute("aria-pressed", "false");
     // A chip, not a lane.
@@ -1012,7 +1012,9 @@ describe("UnifiedBoard run queue", () => {
   it("takes a drop on a running card as the front of the queue, shown at the divider", () => {
     fireEvent.dragStart(card("queued-b"), drag(3));
     layOutColumns();
-    const divider = screen.getByText("Queued (top runs next)");
+    const divider = screen
+      .getByText("Queued (top runs next)")
+      .closest<HTMLElement>(".task-group-heading")!;
     for (const target of [card("running"), divider]) {
       expect(fireDragAt("dragOver", target, drag(3).dataTransfer, pointerY(target, "lower"))).toBe(
         false,

@@ -756,6 +756,15 @@ async function stubConversation(context) {
 export async function beforeScene({ context, page, scene, cfg }) {
   if (/^terminal-copy(-conversation)?-phone$/.test(scene.name)) await stubFullscreenTerminal(page);
   if (scene.name === "terminal-copy-conversation-phone") await stubConversation(context);
+  // These scenes' cards sit in groups that start folded (#4495).
+  if (scene.name === "tasks-claim-prerequisites" || scene.name === "tasks-overlap-hold") {
+    await context.addInitScript(() =>
+      globalThis.localStorage.setItem(
+        "crs.taskGroupFolds",
+        JSON.stringify({ "on-hold": false, blocked: false }),
+      ),
+    );
+  }
   if (scene.name === "tasks-claim-prerequisites") {
     await page.route(
       (url) => /^\/api\/tasks\/\d+\/prerequisites$/.test(url.pathname),

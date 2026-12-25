@@ -293,7 +293,48 @@
   color: var(--text-muted, inherit);
   font-size: 0.8em;
 }
-/* Backlog's two groups: proposals first, then everything else. */
+/* The groups inside a column (#4495). */
+.task-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.task-group-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+/* Under the column's own sticky header, which is this tall. */
+.kanban-unified-columns .task-group-heading {
+  top: calc(var(--kanban-board-pad) + 27px);
+}
+/* Under the stacked board's sticky status strip. */
+.stacked-board--strip .task-group-heading {
+  top: 48px;
+}
+.task-group-heading button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.task-group-heading button[aria-disabled="true"] {
+  cursor: default;
+}
+.task-group-title {
+  flex: 1;
+  min-width: 0;
+}
 .kanban-column-subhead {
   margin: 4px 2px 0;
   color: var(--text-muted, inherit);
@@ -606,8 +647,7 @@
 
 /* ───────── Drop line and hold to select (#4489) ───────── */
 /* Drawn in the gap, out of flow, so no card moves when it appears. */
-.task-stack,
-.kanban-queue-divider {
+.task-stack {
   position: relative;
 }
 .task-drop-before::before,

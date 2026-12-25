@@ -243,7 +243,7 @@ describe("UnifiedBoard task columns", () => {
       ];
       render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
-      expect(screen.getByText("Proposed by Mullion (1)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Proposed by Mullion 1" })).toBeInTheDocument();
       const titles = [...document.querySelectorAll(".task-card-title")].map((n) => n.textContent);
       expect(titles.indexOf("proposed one")).toBeLessThan(titles.indexOf("plain one"));
 
