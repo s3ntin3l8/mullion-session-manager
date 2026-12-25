@@ -10,7 +10,7 @@ import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { resolveBackend } from "./session-backend.js";
-import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
+import { onTaskHost, resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { compareHostBranchToCommit, resolveRepoRef } from "./host-git.js";
@@ -353,7 +353,8 @@ async function pushFinishedRebase(
   project: ProjectRow,
 ): Promise<boolean> {
   try {
-    return await sweepTask(app, task, project);
+    // Issue #4351 — a push is a changing step: not on a held host, and counted.
+    return (await onTaskHost(app, task, () => sweepTask(app, task, project))) ?? false;
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task rebase push: sweep failed");
     return false;
