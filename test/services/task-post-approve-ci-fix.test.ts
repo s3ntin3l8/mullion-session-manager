@@ -221,12 +221,15 @@ describe("a done task held by a non-required check that first ran after approve"
   }
 
   it("puts the task back into review, where the red-CI return sends its worker", async () => {
-    const { app, create, getTask } = await setup("p-post-approve-reopen");
+    const { app, create, getTask } = await setup("p-post-approve-reopen", {
+      task: { staleBaseRefreshes: 2 },
+    });
 
     const before = Date.now();
     // Tick 1: the merge sweep reopens it (done -> reviewing).
     await reconcileTasks(app);
     expect(getTask().status).toBe("reviewing");
+    expect(getTask().staleBaseRefreshes).toBe(0);
     expect(create).not.toHaveBeenCalled();
     // Re-entering review restamps reviewingAt, as every path into it does
     // (whole seconds in the column, so compare at that resolution).

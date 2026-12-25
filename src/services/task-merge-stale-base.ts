@@ -25,9 +25,11 @@ const MAX_NAMED_FILES = 5;
 
 /**
  * What a refresh did: pushed a new head or started a worker that will
- * (`refreshed`), found one under way (`waiting`), or could not (`failed`).
+ * (`refreshed`), found one under way (`waiting`), could not run or push
+ * (`failed`, waited out before merging anyway), or met a conflict the
+ * auto-rebase will not take on (`held`: never merged by this sweep).
  */
-export type RefreshOutcome = "refreshed" | "waiting" | "failed";
+export type RefreshOutcome = "refreshed" | "waiting" | "failed" | "held";
 
 function staleNote(baseRef: string, files: string[]): string {
   const names = files.slice(0, MAX_NAMED_FILES).map((f) => path.posix.basename(f));

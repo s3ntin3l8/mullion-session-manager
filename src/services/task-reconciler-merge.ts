@@ -257,7 +257,9 @@ async function rebaseBehindPullRequest(
           : undefined,
       });
       if (outcome === "spawned") return "refreshed";
-      return outcome === "waiting" ? "waiting" : "failed";
+      // `declined`/`blocked` left a conflict for a human: hold, do not count it
+      // toward the merge-anyway escape.
+      return outcome === "waiting" ? "waiting" : "held";
     }
     recordMergeError(
       app,

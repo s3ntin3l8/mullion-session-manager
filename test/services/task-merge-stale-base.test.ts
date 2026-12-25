@@ -57,6 +57,8 @@ let repo: {
   prFiles: Array<{ filename: string; previous_filename?: string }>;
   /** When the required check's workflow run was created; null: unreadable. */
   ranAt: string | null;
+  /** A second required run, created later than the first. */
+  laterRanAt: string | null;
   head: string;
   down: boolean;
 };
@@ -65,7 +67,17 @@ function request(_t: string, _o: string, _r: string, _m: string, path: string): 
   if (repo.down) throw new Error("GitHub is down");
   const tip = repo.base.at(-1)?.sha ?? "mb";
   if (path.startsWith("/actions/runs")) {
-    return { workflow_runs: [{ id: 7, created_at: repo.ranAt }] };
+    // Both were re-run at 19:30, which moves every time but `created_at`.
+    const rerun = { run_started_at: at("19:30"), started_at: at("19:30"), updated_at: at("19:30") };
+    const created = [
+      { id: 9, created_at: repo.laterRanAt },
+      { id: 7, created_at: repo.ranAt },
+      // Not required, so its age says nothing.
+      { id: 8, created_at: at("09:00") },
+    ];
+    return {
+      workflow_runs: created.filter((r) => r.created_at !== null).map((r) => ({ ...r, ...rerun })),
+    };
   }
   if (path.startsWith("/commits")) {
     const chain = [{ sha: "mb", date: at("10:00") }, ...repo.base];
@@ -92,6 +104,9 @@ function graphql(): unknown {
       : [
           { isRequired: true, detailsUrl: "https://github.com/o/r/actions/runs/7/job/1" },
           { isRequired: false, detailsUrl: "https://github.com/o/r/actions/runs/8/job/2" },
+          ...(repo.laterRanAt === null
+            ? []
+            : [{ isRequired: true, detailsUrl: "https://github.com/o/r/actions/runs/9/job/3" }]),
         ];
   const contexts = { pageInfo: { hasNextPage: false }, nodes };
   const commit = { oid: repo.head, statusCheckRollup: { contexts } };
@@ -104,6 +119,7 @@ beforeEach(() => {
     base: [{ sha: "a-merged", date: at("19:00"), files: [SHARED] }],
     prFiles: [{ filename: SHARED }, { filename: "internal/inbox/poller.go" }],
     ranAt: at("17:50"),
+    laterRanAt: null,
     head: "sha-head",
     down: false,
   };
@@ -247,6 +263,14 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     // Auto-approve is off here, so the auto-rebase path leaves it to a human.
     expect(row.mergeError).toBe("Conflicts with main — needs manual resolution");
     expect(merges()).toBe(0);
+
+    // However often it is asked: a conflict is not a check that failed.
+    await tick(app, taskId);
+    await tick(app, taskId);
+    const later = await tick(app, taskId);
+    expect(merges()).toBe(0);
+    expect(later.mergeError).toBe("Conflicts with main — needs manual resolution");
+    expect(later.staleBaseRefreshes).toBe(0);
   });
 
   it("does not merge past the cap while a rebase worker is still running", async () => {
@@ -301,8 +325,20 @@ describe("readBaseChangesSinceChecks", () => {
     });
   const many = (name: string) => Array.from({ length: 300 }, (_, i) => `${name}${i}.go`);
 
-  it("uses the run's creation time, which a re-run keeps", async () => {
-    // Re-run at 19:30: GitHub still reports the 17:50 creation.
+  it("uses the oldest required run's creation time, which a re-run keeps", async () => {
+    // A commit between the two required runs: only the older run missed it.
+    repo.base[0]!.date = at("18:00");
+    repo.laterRanAt = at("18:10");
+    expect(await read()).toEqual({ state: "stale", files: [SHARED] });
+  });
+
+  it("is current when the run was created after every base commit", async () => {
+    repo.ranAt = at("19:05");
+    expect(await read()).toEqual({ state: "current" });
+  });
+
+  it("counts a commit of the same second as the run's creation", async () => {
+    repo.base[0]!.date = repo.ranAt!;
     expect(await read()).toEqual({ state: "stale", files: [SHARED] });
   });
 

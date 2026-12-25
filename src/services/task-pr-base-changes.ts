@@ -105,8 +105,8 @@ async function readChecksRanAt(query: BaseChangesQuery): Promise<number | null> 
 }
 
 /**
- * The base commit the checks already had: the newest first-parent commit at or
- * before `ranAt`, never older than the merge base, which is also the answer
+ * The base commit the checks already had: the newest first-parent commit
+ * strictly before `ranAt` (the same second counts as untested), never older than the merge base, which is also the answer
  * when the time or the commit cannot be found.
  */
 async function findTestedBase(
@@ -127,7 +127,7 @@ async function findTestedBase(
   let commit = bySha.get(baseSha);
   while (commit && commit.sha !== mergeBaseSha) {
     const date = Date.parse(commit.commit.committer?.date ?? "");
-    if (date <= ranAt) return commit.sha;
+    if (date < ranAt) return commit.sha;
     commit = bySha.get(commit.parents[0]?.sha ?? "");
   }
   return mergeBaseSha;

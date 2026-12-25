@@ -2579,6 +2579,9 @@ that change a file the PR also changes:
   return to the worker) the PR merges as it is, with a log line.
 - No answer (a failed request, or a file list cut at 300 with no match) or a
   failed refresh waits with the usual backoff; the third in a row merges.
+- A conflict the auto-rebase does not take on (auto-approve off, attempts used
+  up, no seed-capable agent, a session that cannot be stopped) is not a failed
+  refresh: the PR stays held for a human, like a `dirty` one.
 - A human's "Merge anyway" on that head, and a merge from the GitHub panel, skip
   the check.
 
