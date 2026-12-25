@@ -115,10 +115,30 @@ Live terminal sessions survive the restart (their dtach masters run in
 their own scopes, outside the unit's cgroup); the database migrates forward
 automatically on the new process's startup. A failed download/install/verify
 leaves `current` untouched — the running app keeps serving the old release.
-Rollback is manual and **code-only** (migrations are forward-only, so a DB
-already migrated by a newer release can't go back): re-point `current` at an
-older `releases/<version>` and restart, and only if no migration ran in
-between.
+Rollback is manual. Migrations are forward-only, so re-pointing `current` at
+an older `releases/<version>` and restarting is enough only if no migration ran
+in between. If one did, also restore the database copy made before it.
+
+**Database copies.** When a start has a migration to apply and the database
+already holds data, Mullion first writes a copy next to it, named
+`app.db.pre-migrate-<UTC time>-<last applied migration>.bak`, mode 0600. The
+newest three are kept. If the copy can't be written (a full disk, say), nothing
+is migrated and the start fails with a message naming the path and the reason.
+The copies contain the same credentials as the database itself. To restore one,
+which discards everything written since it was made:
+
+```sh
+systemctl --user stop mullion.service
+cd "$MULLION_HOME/data"
+mv app.db app.db.broken
+rm -f app.db-wal app.db-shm   # they belong to the database just moved away
+cp -p app.db.pre-migrate-<time>-<migration>.bak app.db
+ln -sfn "$MULLION_HOME/releases/<old version>" "$MULLION_HOME/current"
+systemctl --user start mullion.service
+```
+
+Point `current` at the release you ran when the copy was made: a newer one
+migrates the restored database again.
 
 A host installed before the `mullion` CLI existed (Phase 4, #134) picks it
 up automatically on its next update: `self-update.sh` (re)links
