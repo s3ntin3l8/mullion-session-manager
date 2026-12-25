@@ -28,7 +28,7 @@ describe("extra-host checkout pulls", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Pull on Build box" }));
     await screen.findByText("Build box: Pulled successfully.");
-    expect(pull).toHaveBeenCalledWith(42, undefined, "box");
+    expect(pull).toHaveBeenCalledWith(42, { hostId: "box" });
     expect(useDashboardStore.getState().gitRefreshTrigger).toBeGreaterThan(trigger);
   });
 

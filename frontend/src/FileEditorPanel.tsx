@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, AuthExpiredError } from "./api/index.js";
+import { sessionTarget } from "./api/target.js";
 import type { ProjectDirEntry, ProjectFileContent, ProjectSearchListing } from "./api/index.js";
 import { CodeEditor } from "./components/CodeEditor.js";
 import { NonTextFileView, type NonTextReason } from "./components/NonTextFileView.js";
@@ -182,7 +183,7 @@ function FileEditorBody({
   const loadDir = useCallback(
     async (dirPath: string): Promise<boolean> => {
       try {
-        const listing = await api.listProjectFiles(projectId, dirPath, sessionId);
+        const listing = await api.listProjectFiles(projectId, dirPath, sessionTarget(sessionId));
         setDirs((prev) => ({
           ...prev,
           [dirPath]: { entries: listing.entries, truncated: listing.truncated },
@@ -215,7 +216,7 @@ function FileEditorBody({
         return;
       }
       try {
-        const loaded = await api.readProjectFile(projectId, filePath, sessionId);
+        const loaded = await api.readProjectFile(projectId, filePath, sessionTarget(sessionId));
         if (seq !== openSeq.current) return;
         // A background reload (the file changed on disk) was started when there was
         // no draft; the user may have typed while the read was in flight. Never
@@ -289,7 +290,7 @@ function FileEditorBody({
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const found = await api.searchProjectFiles(projectId, q, sessionId);
+          const found = await api.searchProjectFiles(projectId, q, sessionTarget(sessionId));
           if (seq !== searchSeq.current) return;
           setSearch(found);
           setSearchError(null);
@@ -350,7 +351,7 @@ function FileEditorBody({
           file.path,
           saved,
           overwrite ? {} : { expectedMtimeMs: file.mtimeMs },
-          sessionId,
+          sessionTarget(sessionId),
         );
         settleSavedDraft(projectId, sessionId, file.path, saved, {
           size: res.size,
@@ -408,7 +409,7 @@ function FileEditorBody({
       if (inFlight || document.visibilityState === "hidden") return;
       inFlight = true;
       try {
-        const st = await api.statProjectFile(projectId, openPath, sessionId);
+        const st = await api.statProjectFile(projectId, openPath, sessionTarget(sessionId));
         if (!stopped) checkNow.current = false;
         // Size too: a write that keeps the mtime (a coarse-grained filesystem, a
         // tool restoring timestamps) would otherwise go unnoticed.
@@ -454,9 +455,15 @@ function FileEditorBody({
     setTreeError(null);
     try {
       if (newEntry.kind === "dir") {
-        await api.mkdirProjectDir(projectId, target, sessionId);
+        await api.mkdirProjectDir(projectId, target, sessionTarget(sessionId));
       } else {
-        await api.writeProjectFile(projectId, target, "", { create: true }, sessionId);
+        await api.writeProjectFile(
+          projectId,
+          target,
+          "",
+          { create: true },
+          sessionTarget(sessionId),
+        );
       }
       setNewEntry(null);
       await loadDir(selectedDir);
@@ -702,7 +709,11 @@ function FileEditorBody({
                     {!isDir && !unopenable && (
                       <a
                         className="git-panel-toggle-reset"
-                        href={api.projectFileDownloadUrl(projectId, entryPath, sessionId)}
+                        href={api.projectFileDownloadUrl(
+                          projectId,
+                          entryPath,
+                          sessionTarget(sessionId),
+                        )}
                         download
                         aria-label={`Download ${entry.name}`}
                         title="Download"
@@ -957,7 +968,7 @@ function FileEditorBody({
               <div className="agent-rules-panel-editor-actions">
                 <a
                   className="file-editor-icon-btn"
-                  href={api.projectFileDownloadUrl(projectId, file.path, sessionId)}
+                  href={api.projectFileDownloadUrl(projectId, file.path, sessionTarget(sessionId))}
                   download
                   aria-label="Download file"
                   title="Download"

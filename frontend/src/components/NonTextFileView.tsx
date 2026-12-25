@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/index.js";
+import { sessionTarget } from "../api/target.js";
 import { imageMimeFor, MAX_IMAGE_PREVIEW_BYTES } from "../lib/imagePreview.js";
 import { DownloadIcon, FileTextIcon } from "../ui/icons.js";
 import { EmptyStateNote } from "../ui/EmptyState.js";
@@ -29,7 +30,7 @@ export function NonTextFileView({
     let objectUrl: string | null = null;
     api
       .fetchProjectFileBlob(projectId, path, {
-        sessionId,
+        target: sessionTarget(sessionId),
         type: mime,
         signal: controller.signal,
         maxBytes: MAX_IMAGE_PREVIEW_BYTES,
@@ -76,7 +77,7 @@ export function NonTextFileView({
         <div className="agent-rules-panel-editor-actions">
           <a
             className="file-editor-icon-btn"
-            href={api.projectFileDownloadUrl(projectId, path, sessionId)}
+            href={api.projectFileDownloadUrl(projectId, path, sessionTarget(sessionId))}
             download
             aria-label="Download file"
             title="Download"

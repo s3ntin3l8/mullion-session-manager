@@ -28,7 +28,9 @@ describe("useFileTreeMutations", () => {
     it("renames within the same folder, passing the session, and re-lists the parent", async () => {
       const m = setup(9);
       expect(await m.rename("src/a.ts", " b.ts ")).toEqual({ ok: true, to: "src/b.ts" });
-      expect(api.renameProjectPath).toHaveBeenCalledWith(4, "src/a.ts", "src/b.ts", 9);
+      expect(api.renameProjectPath).toHaveBeenCalledWith(4, "src/a.ts", "src/b.ts", {
+        sessionId: 9,
+      });
       expect(onChanged).toHaveBeenCalledWith(["src"]);
     });
     it("renames a root entry", async () => {
@@ -97,7 +99,7 @@ describe("useFileTreeMutations", () => {
   describe("remove", () => {
     it("deletes and re-lists the parent", async () => {
       expect(await setup(2).remove("src/a.ts")).toEqual({ ok: true });
-      expect(api.deleteProjectPath).toHaveBeenCalledWith(4, "src/a.ts", 2);
+      expect(api.deleteProjectPath).toHaveBeenCalledWith(4, "src/a.ts", { sessionId: 2 });
       expect(onChanged).toHaveBeenCalledWith(["src"]);
     });
     it("explains a non-empty folder and other failures", async () => {

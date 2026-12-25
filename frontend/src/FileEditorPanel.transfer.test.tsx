@@ -277,7 +277,7 @@ describe("FileEditorPanel", () => {
           1,
           "src/new.ts",
           f,
-          expect.objectContaining({ sessionId: 5 }),
+          expect.objectContaining({ target: { sessionId: 5 } }),
         ),
       );
       await waitFor(() =>

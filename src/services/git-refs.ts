@@ -501,14 +501,15 @@ export async function listWorktrees(
  * branch-tracking purposes would be the wrong call anyway — it's a distinct
  * repository with its own independent branch/HEAD — so this is the correct
  * side to fail on, not just an unhandled gap. */
-export function isWithinAnyWorktree(candidate: string, worktreePaths: string[]): boolean {
-  const resolvedCandidate = path.resolve(candidate);
+export function isWithinAnyWorktree(
+  candidate: string,
+  worktreePaths: string[],
+  /** The path rules of the host the paths are on; this process's by default. */
+  rules: typeof path.posix = path,
+): boolean {
   return worktreePaths.some((worktreePath) => {
-    const resolvedWorktree = path.resolve(worktreePath);
-    return (
-      resolvedCandidate === resolvedWorktree ||
-      resolvedCandidate.startsWith(resolvedWorktree + path.sep)
-    );
+    const rel = rules.relative(worktreePath, candidate);
+    return rel !== ".." && !rel.startsWith(".." + rules.sep) && !rules.isAbsolute(rel);
   });
 }
 

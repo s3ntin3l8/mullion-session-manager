@@ -441,7 +441,7 @@ describe("FilesSidebarView", () => {
       const user = userEvent.setup();
       render(<FilesSidebarView projectId={4} checkoutSessionId={9} actions={actions} />);
       await screen.findByText("README.md");
-      expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", 9);
+      expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", { sessionId: 9 });
       expect(screen.getByText("local · feat-x")).toBeTruthy();
       await user.click(screen.getByText("README.md"));
       expect(actions.onOpenFile).toHaveBeenCalledWith(4, "README.md", 9);
@@ -488,13 +488,15 @@ describe("FilesSidebarView", () => {
       ).toBeTruthy();
       expect(screen.queryByText("README.md")).toBeNull();
       // No second, project-rooted request was made behind the user's back.
-      expect(vi.mocked(api.listProjectFiles).mock.calls.every((c) => c[2] === 9)).toBe(true);
+      expect(vi.mocked(api.listProjectFiles).mock.calls.every((c) => c[2]?.sessionId === 9)).toBe(
+        true,
+      );
     });
 
     it("ignores a listing that resolves after another checkout was followed", async () => {
       let release!: (v: { path: string; entries: ProjectDirEntry[]; truncated: boolean }) => void;
       vi.mocked(api.listProjectFiles).mockImplementation((_id, path = "", sid) =>
-        sid === 9
+        sid?.sessionId === 9
           ? new Promise((r) => {
               release = r;
             })
@@ -532,7 +534,7 @@ describe("FilesSidebarView", () => {
       );
       await user.click(screen.getByRole("menuitem", { name: "Delete" }));
       await user.click(screen.getByRole("menuitem", { name: /Click again to delete/ }));
-      expect(api.deleteProjectPath).toHaveBeenCalledWith(4, "README.md", 9);
+      expect(api.deleteProjectPath).toHaveBeenCalledWith(4, "README.md", { sessionId: 9 });
       rerender(<FilesSidebarView projectId={4} checkoutSessionId={null} actions={actions} />);
       await screen.findByText("README.md");
       await act(async () => finish({ path: "README.md" }));
@@ -562,7 +564,7 @@ describe("FilesSidebarView", () => {
       });
       render(<FilesSidebarView projectId={4} checkoutSessionId={9} actions={actions} />);
       await screen.findByText("README.md");
-      expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", 9);
+      expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", { sessionId: 9 });
       expect(screen.getByText("Mac mini · app")).toBeTruthy();
     });
   });

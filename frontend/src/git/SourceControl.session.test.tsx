@@ -98,7 +98,7 @@ describe("Source Control follows the session checkout", () => {
     render(view(9));
     await userEvent.click(await screen.findByRole("button", { name: "remote-only.ts" }));
     await waitFor(() =>
-      expect(m.getProjectGitFileDiff).toHaveBeenCalledWith(1, "remote-only.ts", 9),
+      expect(m.getProjectGitFileDiff).toHaveBeenCalledWith(1, "remote-only.ts", { sessionId: 9 }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Edit remote-only.ts" }));
     expect(onOpenFile).toHaveBeenCalledWith(1, "remote-only.ts", 9);
@@ -111,10 +111,10 @@ describe("Source Control follows the session checkout", () => {
     render(view(9));
     await file("remote-only.ts");
     await userEvent.click(screen.getByRole("button", { name: "Fetch" }));
-    await waitFor(() => expect(m.postProjectGitFetch).toHaveBeenCalledWith(1, 9));
+    await waitFor(() => expect(m.postProjectGitFetch).toHaveBeenCalledWith(1, { sessionId: 9 }));
     await userEvent.click(screen.getByRole("button", { name: /^Pull/ }));
-    await waitFor(() => expect(m.postProjectGitPull).toHaveBeenCalledWith(1, 9));
-    expect(m.getProjectGitStatus).toHaveBeenCalledWith(1, { fresh: true, sessionId: 9 });
+    await waitFor(() => expect(m.postProjectGitPull).toHaveBeenCalledWith(1, { sessionId: 9 }));
+    expect(m.getProjectGitStatus).toHaveBeenCalledWith(1, { fresh: true }, { sessionId: 9 });
     await file("after.ts");
     expect(useDashboardStore.getState().gitStatuses[1]?.branch).toBe("main");
     expect(useDashboardStore.getState().sessionGitStatuses[9]?.files[0]?.path).toBe("after.ts");
@@ -131,7 +131,7 @@ describe("Source Control follows the session checkout", () => {
     const { rerender } = render(view(9));
     await file("remote-only.ts");
     await userEvent.click(screen.getByRole("button", { name: /^Pull/ }));
-    expect(m.postProjectGitPull).toHaveBeenCalledWith(1, 9);
+    expect(m.postProjectGitPull).toHaveBeenCalledWith(1, { sessionId: 9 });
     // Focus moves to the project's checkout: no pending state, no pull there.
     rerender(view(null));
     await file("project-only.ts");

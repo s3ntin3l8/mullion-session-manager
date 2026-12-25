@@ -17,6 +17,7 @@ import {
   resolveExecutionContext,
   type ExecutionContextResult,
 } from "../services/execution-context.js";
+import { BOTH_TARGETS_MESSAGE } from "../services/session-git-scope.js";
 import {
   PROJECT_FILE_BODY_LIMIT,
   ProjectFileError,
@@ -50,6 +51,8 @@ const idParams = {
   properties: { id: { type: "string" } },
 };
 
+// `hostId` (optional wherever `sessionId` is, never both) re-roots the editor at
+// the project's checkout on that host (issue #4550).
 // `sessionId` (optional on every route below) re-roots the editor at that
 // session's own cwd instead of the project's — a worktree session's
 // gitignored .env lives in its worktree, which a custom worktree baseDir can
@@ -62,7 +65,11 @@ const idParams = {
 const pathQuery = {
   type: "object",
   additionalProperties: false,
-  properties: { path: { type: "string", maxLength: 4096 }, sessionId: { type: "string" } },
+  properties: {
+    path: { type: "string", maxLength: 4096 },
+    sessionId: { type: "string" },
+    hostId: { type: "string" },
+  },
 };
 
 const externalPathQuery = {
@@ -83,6 +90,7 @@ const writeSchema = {
       expectedMtimeMs: { type: "number" },
       create: { type: "boolean" },
       sessionId: { type: "integer", minimum: 1 },
+      hostId: { type: "string", minLength: 1 },
     },
   },
 };
@@ -151,11 +159,12 @@ export async function projectFilesRoute(app: FastifyInstance) {
     cwd: string;
   }
 
-  // Resolves the project (and, when `sessionId` is given, that session's cwd)
-  // or sends the 400/404 itself and returns null.
+  // Resolves the project (and, when `sessionId` or `hostId` is given, that
+  // session's cwd or that host's checkout) or sends the error itself and
+  // returns null.
   async function resolveCtx(
     id: string,
-    sessionIdRaw: unknown,
+    { sessionId: sessionIdRaw, hostId }: { sessionId?: unknown; hostId?: string },
     reply: FastifyReply,
   ): Promise<Ctx | null> {
     const projectId = Number(id);
@@ -168,7 +177,16 @@ export async function projectFilesRoute(app: FastifyInstance) {
       reply.notFound();
       return null;
     }
-    if (sessionIdRaw === undefined || sessionIdRaw === null || sessionIdRaw === "") {
+    const noSession = sessionIdRaw === undefined || sessionIdRaw === null || sessionIdRaw === "";
+    if (hostId !== undefined) {
+      if (!noSession) {
+        reply.badRequest(BOTH_TARGETS_MESSAGE);
+        return null;
+      }
+      // An empty hostId is refused like any unknown one, never read as "none".
+      return sendResolved(reply, await resolveExecutionContext(app, { projectId, hostId }));
+    }
+    if (noSession) {
       return sendResolved(
         reply,
         await resolveExecutionContext(app, { projectId, projectDefault: true }),
@@ -229,11 +247,14 @@ export async function projectFilesRoute(app: FastifyInstance) {
     return result.ok ? result.value : result.reply;
   }
 
-  app.get<{ Params: { id: string }; Querystring: { path?: string; sessionId?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/files",
     { ...FILES_RATE_LIMIT, schema: { params: idParams, querystring: pathQuery } },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path ?? "";
       return dispatch(
@@ -245,11 +266,14 @@ export async function projectFilesRoute(app: FastifyInstance) {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { path?: string; sessionId?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/file",
     { ...FILES_RATE_LIMIT, schema: { params: idParams, querystring: pathQuery } },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path;
       if (!relPath) return reply.badRequest("path is required");
@@ -265,14 +289,17 @@ export async function projectFilesRoute(app: FastifyInstance) {
   // Size + mtime only, for an open editor to notice a change on disk: polled
   // every few seconds per open panel, so it gets the search route's higher
   // ceiling rather than the editor's own.
-  app.get<{ Params: { id: string }; Querystring: { path?: string; sessionId?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/file/stat",
     {
       ...POLLED_RATE_LIMIT,
       schema: { params: idParams, querystring: pathQuery },
     },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path;
       if (!relPath) return reply.badRequest("path is required");
@@ -323,12 +350,13 @@ export async function projectFilesRoute(app: FastifyInstance) {
       expectedMtimeMs?: number;
       create?: boolean;
       sessionId?: number;
+      hostId?: string;
     };
   }>(
     "/api/projects/:id/file",
     { ...FILES_RATE_LIMIT, schema: writeSchema, bodyLimit: PROJECT_FILE_BODY_LIMIT },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.body.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.body, reply);
       if (!ctx) return;
       const { path: relPath, content, expectedMtimeMs, create } = request.body;
       return dispatch(
@@ -349,15 +377,16 @@ export async function projectFilesRoute(app: FastifyInstance) {
       properties: {
         path: { type: "string", maxLength: 4096 },
         sessionId: { type: "integer", minimum: 1 },
+        hostId: { type: "string", minLength: 1 },
       },
     },
   };
 
-  app.post<{ Params: { id: string }; Body: { path: string; sessionId?: number } }>(
+  app.post<{ Params: { id: string }; Body: { path: string; sessionId?: number; hostId?: string } }>(
     "/api/projects/:id/files/mkdir",
     { ...FILES_RATE_LIMIT, schema: mkdirSchema },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.body.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.body, reply);
       if (!ctx) return;
       const relPath = request.body.path;
       return dispatch(
@@ -371,7 +400,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string };
-    Body: { from: string; to: string; sessionId?: number };
+    Body: { from: string; to: string; sessionId?: number; hostId?: string };
   }>(
     "/api/projects/:id/files/rename",
     {
@@ -386,12 +415,13 @@ export async function projectFilesRoute(app: FastifyInstance) {
             from: { type: "string", maxLength: 4096 },
             to: { type: "string", maxLength: 4096 },
             sessionId: { type: "integer", minimum: 1 },
+            hostId: { type: "string", minLength: 1 },
           },
         },
       },
     },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.body.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.body, reply);
       if (!ctx) return;
       const { from, to } = request.body;
       return dispatch(
@@ -405,11 +435,14 @@ export async function projectFilesRoute(app: FastifyInstance) {
 
   // DELETE with the path in the query (a DELETE body is unreliable through
   // proxies). Removes a file, a symlink (the link itself), or an EMPTY folder.
-  app.delete<{ Params: { id: string }; Querystring: { path?: string; sessionId?: string } }>(
+  app.delete<{
+    Params: { id: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/file",
     { ...FILES_RATE_LIMIT, schema: { params: idParams, querystring: pathQuery } },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path;
       if (!relPath) return reply.badRequest("path is required");
@@ -436,7 +469,7 @@ export async function projectFilesRoute(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string };
-    Querystring: { path?: string; sessionId?: string; mkdirs?: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string; mkdirs?: string };
   }>(
     "/api/projects/:id/files/upload",
     {
@@ -449,13 +482,14 @@ export async function projectFilesRoute(app: FastifyInstance) {
           properties: {
             path: { type: "string", maxLength: 4096 },
             sessionId: { type: "string" },
+            hostId: { type: "string" },
             mkdirs: { type: "string", enum: ["1"] },
           },
         },
       },
     },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path;
       if (!relPath) {
@@ -536,11 +570,14 @@ export async function projectFilesRoute(app: FastifyInstance) {
     )}`;
   }
 
-  app.get<{ Params: { id: string }; Querystring: { path?: string; sessionId?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { path?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/files/download",
     { ...TRANSFER_RATE_LIMIT, schema: { params: idParams, querystring: pathQuery } },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const relPath = request.query.path;
       if (!relPath) return reply.badRequest("path is required");
@@ -567,7 +604,10 @@ export async function projectFilesRoute(app: FastifyInstance) {
     },
   );
 
-  app.get<{ Params: { id: string }; Querystring: { q?: string; sessionId?: string } }>(
+  app.get<{
+    Params: { id: string };
+    Querystring: { q?: string; sessionId?: string; hostId?: string };
+  }>(
     "/api/projects/:id/files/search",
     {
       ...POLLED_RATE_LIMIT,
@@ -576,12 +616,16 @@ export async function projectFilesRoute(app: FastifyInstance) {
         querystring: {
           type: "object",
           additionalProperties: false,
-          properties: { q: { type: "string", maxLength: 200 }, sessionId: { type: "string" } },
+          properties: {
+            q: { type: "string", maxLength: 200 },
+            sessionId: { type: "string" },
+            hostId: { type: "string" },
+          },
         },
       },
     },
     async (request, reply) => {
-      const ctx = await resolveCtx(request.params.id, request.query.sessionId, reply);
+      const ctx = await resolveCtx(request.params.id, request.query, reply);
       if (!ctx) return;
       const q = request.query.q ?? "";
       return dispatch(

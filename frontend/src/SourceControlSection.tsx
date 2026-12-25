@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { commitsBehind, pullBlockedReason } from "./git/gitSync.js";
 import { api, LOCAL_HOST_ID } from "./api/index.js";
+import { sessionTarget } from "./api/target.js";
 import type { GitFileStatus, GitStatus } from "./api/index.js";
 import { useDashboardStore } from "./store/index.js";
 import { pullReasonMessage } from "./git/gitReasons.js";
@@ -67,7 +68,7 @@ export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileD
   // expanded unmounts this instance and mounts a fresh one rather than
   // reusing it. Same shape as Sidebar.tsx's own SessionFileDiff.
   useAsyncData(
-    () => api.getProjectGitFileDiff(projectId, filePath, sessionId),
+    () => api.getProjectGitFileDiff(projectId, filePath, sessionTarget(sessionId)),
     (r) => setDiffLines(r.patch ? parseUnifiedDiff(r.patch) : null),
     () => setDiffLines(null),
     [projectId, filePath, sessionId, gitRefreshTrigger],

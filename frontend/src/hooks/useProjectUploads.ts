@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, RateLimitedError } from "../api/index.js";
+import { sessionTarget } from "../api/target.js";
 import type { UploadItem } from "../lib/dropped-files.js";
 
 // A few files in flight at once: enough to keep a link busy with small files,
@@ -131,7 +132,7 @@ export function useProjectUploads(opts: {
             for (let attempt = 0; ; attempt++) {
               try {
                 await api.uploadProjectFile(projectId, target, item.file, {
-                  sessionId,
+                  target: sessionTarget(sessionId),
                   mkdirs: item.relativePath.includes("/"),
                   signal: controller.signal,
                   onProgress: (done) => {

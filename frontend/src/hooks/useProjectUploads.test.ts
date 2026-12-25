@@ -61,7 +61,7 @@ describe("useProjectUploads", () => {
     const calls = vi.mocked(api.uploadProjectFile).mock.calls;
     expect(calls.map((c) => c[1]).sort()).toEqual(["src/a.txt", "src/sub/b.txt"]);
     expect(calls.find((c) => c[1] === "src/a.txt")![3]).toMatchObject({
-      sessionId: 9,
+      target: { sessionId: 9 },
       mkdirs: false,
     });
     expect(calls.find((c) => c[1] === "src/sub/b.txt")![3]).toMatchObject({ mkdirs: true });

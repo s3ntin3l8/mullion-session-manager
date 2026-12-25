@@ -168,7 +168,7 @@ describe("SourceControlSection — embedded / controlled (right sidebar)", () =>
     });
     render(<SourceControlSection embedded projectId={project.id} onOpenGit={vi.fn()} />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Pull on Build box" }));
-    expect(api.postProjectGitPull).toHaveBeenCalledWith(project.id, undefined, "box");
+    expect(api.postProjectGitPull).toHaveBeenCalledWith(project.id, { hostId: "box" });
     expect(await screen.findByRole("status")).toHaveTextContent("Pulled successfully.");
   });
 
