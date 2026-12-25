@@ -6,6 +6,7 @@ import type { Session } from "./api/index.js";
 import {
   splitHarness,
   foldHarness,
+  modeBarHarness,
   sidebarHarness,
   dockHarness,
   persistenceHarness,
@@ -231,6 +232,34 @@ describe("App tier wiring", () => {
     expect(screen.getByTestId("kanban-overlay").closest("[inert]")).not.toBeNull();
     act(() => useDashboardStore.getState().closeRightSidebar());
     useDashboardStore.setState({ viewMode: "list", activePanelId: null });
+  });
+
+  it("tells the phone's board when a view, the Inbox or Settings covers it", () => {
+    stubWidth("phone");
+    useDashboardStore.setState({ viewMode: "kanban" });
+    render(<App />);
+    const covered = () => screen.getByTestId("kanban-overlay").getAttribute("data-covered");
+    expect(covered()).toBe("false");
+    for (const [open, close] of [
+      [
+        () => useDashboardStore.getState().openRightSidebarView("git"),
+        () => useDashboardStore.getState().closeRightSidebar(),
+      ],
+      [
+        () => modeBarHarness.props!.onInboxChange!(true),
+        () => modeBarHarness.props!.onInboxChange!(false),
+      ],
+      [
+        () => modeBarHarness.props!.onOpenSettings(),
+        () => modeBarHarness.props!.onCloseSettings!(),
+      ],
+    ]) {
+      act(open);
+      expect(covered()).toBe("true");
+      act(close);
+      expect(covered()).toBe("false");
+    }
+    useDashboardStore.setState({ viewMode: "list" });
   });
 
   it("renders the plain sidebar + workspace switcher on desktop", () => {

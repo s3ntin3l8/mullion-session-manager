@@ -114,6 +114,8 @@ function SlotsStatusButton({
     // The visible text, unless a host's own entry already says it.
     text && !reasons.includes(text) ? text : null,
     full ? "every worker slot is in use" : null,
+    // The warning colour's other cause, when an earlier text took its place.
+    waitingForHost && text !== "Waiting for a host" ? "a task is waiting for a host slot" : null,
     ...reasons,
   ]
     .filter(Boolean)

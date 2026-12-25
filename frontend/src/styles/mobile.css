@@ -429,7 +429,8 @@
 .tasks-phone-toolbar-row:has(.task-select-btn.active) {
   gap: 4px;
 }
-.tasks-phone-toolbar-row > :not(.task-host-status) {
+/* Buttons only: the slots sheet is a child of this row too, and must wrap. */
+.tasks-phone-toolbar-row > button:not(.task-host-status) {
   flex: none;
   white-space: nowrap;
 }

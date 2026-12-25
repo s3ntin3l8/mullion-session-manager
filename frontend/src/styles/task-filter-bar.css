@@ -378,7 +378,7 @@
   background: var(--accent);
 }
 .task-slots-bar.full i,
-.task-slots--warn .task-slots-count + .task-slots-bar i {
+.task-slots--warn .task-slots-count ~ .task-slots-bar i {
   background: var(--status-warn-fg);
 }
 .task-slots-count + .task-slots-bar {
