@@ -111,6 +111,11 @@ describe("a review return whose restart failed (#4327)", () => {
       "Could not restart the worker, needs a human. Send back tries again.",
     ],
     [
+      "another trigger stopped on a task whose review asked for changes",
+      { needsHumanReason: "review-return-failed" as const, returnFailedReason: "ci" as const },
+      "Could not restart the worker, needs a human. Send back tries again.",
+    ],
+    [
       "another trigger waits for the host",
       {
         pendingReviewReturn: {

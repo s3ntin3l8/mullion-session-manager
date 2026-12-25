@@ -135,8 +135,10 @@ export async function resolveRoundStartHeadSha(
  *
  * Every failed re-seed writes `pendingReviewReturn` in that same rollback
  * (#4488): a call made before the next attempt is due, or after the attempts
- * have stopped, returns `{ ok: false }` without writing a transition or asking
- * the host for anything.
+ * have stopped, returns `{ ok: false, skipped: true }` without writing a
+ * transition or asking the host for anything. A "conflict" return is never
+ * retried from a record (its caller parks on a real failure), so it only counts
+ * against a record another trigger already left.
  *
  * This closes the INDEFINITE version of that exposure (a re-seed that fails
  * outright and returns), but on its own did not close the WINDOW between
@@ -223,7 +225,7 @@ export async function autoReturnTask(
      */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
   },
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; skipped?: boolean }> {
   // A suggestions round (an approved review's leftover nits) spends nothing:
   // it's not a fix-up the cap is rationing, and it must stay possible even on
   // a task that has used every round it had. It also marks the approval as
@@ -260,8 +262,10 @@ export async function autoReturnTask(
         )
         .run();
     }
-    return { ok: false };
+    return { ok: false, skipped: true };
   }
+  // A due retry yields to a human's Approve or Send back that is still at work.
+  if (waiting && isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
   const seedPrompt =
     typeof opts.seedPrompt === "string" ? opts.seedPrompt : await opts.seedPrompt();
   const spendsRound = opts.reason !== "suggestions" && opts.reason !== "conflict";
@@ -273,10 +277,12 @@ export async function autoReturnTask(
   // covered) is only the fallback when the worktree cannot be read. Null
   // is a recorded "unknown", not the previous spell's head left in place.
   const roundStartHeadSha = await resolveRoundStartHeadSha(app, task, opts.roundStartHeadSha);
-  // The row the failure's count continues from. A due retry yields to a human's
-  // Approve or Send back that is still at work.
+  // The row the failure's count continues from. Held is asked again: an action
+  // can have started during the awaits above.
   const previous = readRow();
-  if (previous.pendingReviewReturn && isReviewReturnHeld(app, task.id)) return { ok: false };
+  if (previous.pendingReviewReturn && isReviewReturnHeld(app, task.id)) {
+    return { ok: false, skipped: true };
+  }
   const updated = app.db
     .update(tasks)
     .set({

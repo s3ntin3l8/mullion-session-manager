@@ -1345,7 +1345,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `roundStartHeadSha`, the ingested review's session or run id, the first
   failure's time, the failure counts and the next attempt's time. `autoReturnTask`
   reads it before anything else: until the attempt is due, or once the attempts
-  have stopped, it returns `{ ok: false }` with no write, no transition and no
+  have stopped, it returns `{ ok: false, skipped: true }` with no write, no transition and no
   request to the host (callers pass the prompt as a function, so it is not built
   either), and so no comment is marked as handled. An attempt is due one minute
   after the first failure, doubling up to 15 minutes, or at once when a remote
@@ -1368,6 +1368,12 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
     the auto-approve sweep makes the attempt and builds a fresh prompt (new
     comments included). The pass only clears the sweep's backoff when an attempt
     falls due.
+  - `conflict` has no retry: the gate that raises it parks the task
+    (`rebase-exhausted`) when the restart really fails, so the failure leaves no
+    record of its own. It only counts against a record another trigger already
+    left, keeping that record's content. A skipped conflict return (another
+    record not due, stopped, or held) parks nothing; the gate asks again on a
+    later tick.
 
   A record is dropped when a return succeeds and when the task leaves
   `reviewing`; Approve, Reject (Send back), Give up, Re-review, Retry and every
@@ -1376,7 +1382,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   archive also blocks any auto-return, and a replayed retry reads the PR first,
   so a merge or close not recorded yet starts no worker. The task payload
   carries only `since`, `hostId`, `hostUnreachable` and a non-review `reason`
-  (`returnFailedHostId` once stopped); the column's `toJSON` drops the prompt
+  (`returnFailedHostId` and `returnFailedReason` once stopped); the column's `toJSON` drops the prompt
   from raw rows too. A row written before `#4488` has no `reason` and reads as
   `review`.
 

@@ -120,7 +120,8 @@ function recordContent(
   review: typeof tasks.$inferSelect,
   attempt: ReturnAttempt,
 ) {
-  if (!attempt.replay && prior && prior.replay !== false) {
+  // A conflict return has no retry of its own: it never takes over a record.
+  if (prior && (attempt.reason === "conflict" || (!attempt.replay && prior.replay !== false))) {
     const { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId } = prior;
     return { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId };
   }
@@ -153,12 +154,18 @@ export function pendingReturnPatch(
   previous: typeof tasks.$inferSelect,
   review: typeof tasks.$inferSelect,
   failure: ReturnAttempt & { hostTransient: boolean },
-): { pendingReviewReturn: PendingReviewReturn; needsHumanReason?: "review-return-failed" } {
+): {
+  pendingReviewReturn: PendingReviewReturn | null;
+  needsHumanReason?: "review-return-failed";
+} {
   const now = Date.now();
   const before =
     previous.pendingReviewReturn && isReturnCurrent(previous.pendingReviewReturn, previous)
       ? previous.pendingReviewReturn
       : null;
+  // The conflict gate parks the task instead of retrying, so there is nothing
+  // to record unless another trigger is already waiting.
+  if (failure.reason === "conflict" && !before) return { pendingReviewReturn: null };
   const hostId = resolveTaskWorkerHost(app, previous);
   const notOnline = isHostNotOnline(app, hostId);
   const unreachable = failure.hostTransient || notOnline;
@@ -198,13 +205,25 @@ export function withPendingReviewReturn<T extends PendingReturnRow>(
   pendingReviewReturn: PendingReviewReturnView | null;
   /** The host of a return whose attempts have stopped. */
   returnFailedHostId: string | null;
+  /** Its trigger, when that was not a review's changes-requested. */
+  returnFailedReason: AutoReturnReason | null;
 } {
   const { pendingReviewReturn: record, ...rest } = row;
   if (!record || !isReturnCurrent(record, row)) {
-    return { ...rest, pendingReviewReturn: null, returnFailedHostId: null };
+    return {
+      ...rest,
+      pendingReviewReturn: null,
+      returnFailedHostId: null,
+      returnFailedReason: null,
+    };
   }
   if (record.stopped) {
-    return { ...rest, pendingReviewReturn: null, returnFailedHostId: record.hostId };
+    return {
+      ...rest,
+      pendingReviewReturn: null,
+      returnFailedHostId: record.hostId,
+      returnFailedReason: record.reason && record.reason !== "review" ? record.reason : null,
+    };
   }
   const status =
     record.hostId === LOCAL_HOST_ID
@@ -213,6 +232,7 @@ export function withPendingReviewReturn<T extends PendingReturnRow>(
   return {
     ...rest,
     returnFailedHostId: null,
+    returnFailedReason: null,
     pendingReviewReturn: {
       since: new Date(record.firstFailedAt).toISOString(),
       hostId: record.hostId,

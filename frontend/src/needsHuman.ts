@@ -289,6 +289,7 @@ export function reviewReturnText(
     lastReviewVerdict?: string | null;
     pendingReviewReturn?: { hostId: string; hostUnreachable: boolean; reason?: string } | null;
     returnFailedHostId?: string | null;
+    returnFailedReason?: string | null;
   },
   hostName: (hostId: string) => string,
 ): string | null {
@@ -296,7 +297,7 @@ export function reviewReturnText(
   if (task.needsHumanReason === "review-return-failed") {
     const what = needsHumanText(task.needsHumanReason);
     const lead =
-      task.lastReviewVerdict === "changes-requested"
+      !task.returnFailedReason && task.lastReviewVerdict === "changes-requested"
         ? `Changes requested, ${what}`
         : what[0]!.toUpperCase() + what.slice(1);
     const where = task.returnFailedHostId ? ` on ${hostName(task.returnFailedHostId)}` : "";

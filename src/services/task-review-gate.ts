@@ -34,8 +34,8 @@ type AutoReturn = (
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
-  opts: { reason: "conflict"; seedPrompt: string },
-) => Promise<{ ok: boolean }>;
+  opts: { reason: "conflict"; seedPrompt: () => Promise<string> },
+) => Promise<{ ok: boolean; skipped?: boolean }>;
 
 /** `resolveReviewCi`'s verdict for a PR that conflicts with its base (#3339). */
 type ReviewConflict = { conflict: { baseRef: string } };
@@ -364,18 +364,20 @@ async function returnConflictingPrToWorker(
     );
     return;
   }
-  const workerHostId = resolveTaskWorkerHost(app, task);
-  const sessionsDir = await resolveSessionsDirWithFallback(app, resolveBackend(app, workerHostId), {
-    taskId: task.id,
-    hostId: workerHostId,
-  });
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const reason = project.autoApprove
-    ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
-    : "Automatic rebase is off for this project.";
-  const returned = await autoReturn(app, task, project, {
-    reason: "conflict",
-    seedPrompt: buildMergeConflictPrompt({
+  const { worktreePath, agentCommand } = task;
+  // Built only if the attempt goes ahead: it asks the worker's host.
+  const seedPrompt = async () => {
+    const workerHostId = resolveTaskWorkerHost(app, task);
+    const sessionsDir = await resolveSessionsDirWithFallback(
+      app,
+      resolveBackend(app, workerHostId),
+      { taskId: task.id, hostId: workerHostId },
+    );
+    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
+    const reason = project.autoApprove
+      ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
+      : "Automatic rebase is off for this project.";
+    return buildMergeConflictPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -383,24 +385,25 @@ async function returnConflictingPrToWorker(
         siblings: issueContext?.siblings,
       },
       branchName: task.branchName ?? deriveTaskBranchName(task),
-      worktreePath: task.worktreePath,
+      worktreePath,
       budgetMinutes: resolvedTaskMaster.budgetMinutes,
       commitTitlePath: project.conventionalCommitTitles
         ? taskCommitTitlePath(sessionsDir, task.id)
         : undefined,
-      agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "conflict"),
+      agentCommand,
+      delegation: resolveWorkerDelegation(app, agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       baseRef,
       reason,
-    }),
-  });
+    });
+  };
+  const returned = await autoReturn(app, task, project, { reason: "conflict", seedPrompt });
   if (returned.ok) {
     app.log.info(
       { taskId: task.id, prNumber: task.prNumber },
       "task reconcile: conflicting PR sent back to its worker before review dispatch",
     );
-  } else {
+  } else if (!returned.skipped) {
     // The return rolled back (e.g. the reseed could not spawn): park after one
     // try rather than repeating it every tick.
     parkConflict(

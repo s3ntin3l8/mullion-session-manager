@@ -1813,6 +1813,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   pendingReviewReturn?: PendingReviewReturnView | null;
   // #4488 — the worker's host, once those restart attempts have stopped.
   returnFailedHostId?: string | null;
+  // #4488 — and what the worker was being restarted for, unless a review.
+  returnFailedReason?: string | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,
