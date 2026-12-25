@@ -1,5 +1,6 @@
-// The reconciler pass that sends a kept review's findings to the worker again
-// (#4327), after `autoReturnTask` could not restart it.
+// The reconciler pass over the returns `autoReturnTask` could not make: it
+// sends a kept review's prompt to the worker again (#4327), and lets the
+// auto-approve sweep retry the others on time (#4488).
 
 import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -10,14 +11,19 @@ import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { CLOSED_PR_GRACE_MS } from "./task-review-end.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
+import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
 import { prEndedBeforeReturn } from "./task-reconciler-pr-state.js";
 import {
   isHostNotOnline,
   isReturnCurrent,
-  isReviewReturnHeld,
+  isReturnDue,
   sameReviewConditions,
 } from "./task-review-return-record.js";
 import { runTaskStep } from "./task-slow-work.js";
+
+/** The attempt time a task's sweep backoff was last cleared for, so a trigger
+ * that has gone away is not visited on every tick from then on. */
+const released = new WeakMap<FastifyInstance, Map<number, number>>();
 
 /** Tasks with an attempt in flight: an overlapping tick leaves them alone. */
 const inFlight = new WeakMap<FastifyInstance, Set<number>>();
@@ -70,8 +76,31 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
   const taskMaster = resolveTaskMasterConfig(app);
   if (record.stopped || !taskMaster.enabled) return;
 
+  const notOnline = isHostNotOnline(app, record.hostId);
+  // The heartbeat lags a dropped connection: remember seeing the host down.
+  if (notOnline && !record.awaitingHost && !isReturnDue(app, record)) {
+    app.db
+      .update(tasks)
+      .set({ pendingReviewReturn: new PendingReviewReturn({ ...record, awaitingHost: true }) })
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "reviewing")))
+      .run();
+  }
+
+  // Not replayed: the trigger in the auto-approve sweep makes the attempt. Its
+  // own backoff grows on skipped visits, so clear it once the attempt is due.
+  if (record.replay === false) {
+    const done = released.get(app) ?? new Map<number, number>();
+    released.set(app, done);
+    if (isReturnDue(app, record) && done.get(taskId) !== record.nextAttemptAt) {
+      done.set(taskId, record.nextAttemptAt);
+      resetAutoApproveBackoff(taskId);
+    }
+    return;
+  }
+
+  // A suggestions round spends none, so the cap does not apply to it.
   const maxRounds = resolveMaxAutoReturnRounds(project, taskMaster.maxAutoReturnRounds);
-  if (task.autoReturnRounds >= maxRounds) {
+  if (record.reason !== "suggestions" && task.autoReturnRounds >= maxRounds) {
     const parked = app.db
       .update(tasks)
       .set({
@@ -89,19 +118,7 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
     return;
   }
 
-  const notOnline = isHostNotOnline(app, record.hostId);
-  const hostCameBack = record.awaitingHost && !notOnline;
-  if (!hostCameBack && Date.now() < record.nextAttemptAt) {
-    // The heartbeat lags a dropped connection: remember seeing the host down.
-    if (notOnline && !record.awaitingHost) {
-      app.db
-        .update(tasks)
-        .set({ pendingReviewReturn: new PendingReviewReturn({ ...record, awaitingHost: true }) })
-        .where(and(eq(tasks.id, taskId), eq(tasks.status, "reviewing")))
-        .run();
-    }
-    return;
-  }
+  if (!isReturnDue(app, record)) return;
 
   if (await prEndedBeforeReturn(app, task, project)) {
     // Still reviewing: a closed PR is waiting out its grace window. Look again
@@ -128,10 +145,9 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
   }
 
   await autoReturnTask(app, task, project, {
-    reason: "review",
+    reason: record.reason ?? "review",
     seedPrompt: record.seedPrompt,
     roundStartHeadSha: record.roundStartHeadSha,
     expectedReview: record,
-    isHeld: () => isReviewReturnHeld(app, taskId),
   });
 }

@@ -75,6 +75,7 @@ import {
   clearHoldOnNewHead,
   recordAutoApproveHold,
 } from "./task-auto-approve-hold.js";
+import { isReturnCurrent } from "./task-review-return-record.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -394,51 +395,57 @@ async function attemptReturnRedCiToWorker(
     return true;
   }
 
-  // #778 — resolved against the OWNING host's own sessionsDir; see
-  // spawnReviewAgentNow's own comment for the full rationale.
-  // Issue #1724 — the worker these notes go back to runs on the host that
-  // holds its worktree, so its sessions dir is resolved there.
-  const workerHostId = resolveTaskWorkerHost(app, task);
   const carryApproval = hasCurrentApproval(task);
-  // Always resolved: the unfixable-declaration path below needs it on every
-  // CI return, not only when a commit title or a carried approval does.
-  const sessionsDir = await resolveSessionsDirWithFallback(app, resolveBackend(app, workerHostId), {
-    taskId: task.id,
-    hostId: workerHostId,
-  });
-  const commitTitlePath = project.conventionalCommitTitles
-    ? taskCommitTitlePath(sessionsDir, task.id)
-    : undefined;
-  // #939/#1016 — resolved once per spawn, fail-open — see
-  // task-issue-context.ts's own doc comment.
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const prompt = buildCiFailurePrompt({
-    task: {
-      ...task,
-      comments: issueContext?.comments,
-      parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
-    },
-    branchName: task.branchName ?? deriveTaskBranchName(task),
-    worktreePath: task.worktreePath,
-    budgetMinutes: resolvedTaskMaster.budgetMinutes,
-    ci: { headSha: current.headSha, status: current.status, runs: current.runs },
-    failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
-    failingWorkflows: split.others,
-    commitTitlePath,
-    ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
-    agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
-    issueLabel: app.config.MULLION_TASK_LABEL,
-    rereviewRequestPath:
-      carryApproval && task.lastReviewVerdictAt
-        ? taskRereviewRequestPath(
-            sessionsDir,
-            task.id,
-            rereviewRequestKey(task.lastReviewVerdictAt),
-          )
-        : undefined,
-  });
+  const prompt = async () => {
+    // #778 — resolved against the OWNING host's own sessionsDir; see
+    // spawnReviewAgentNow's own comment for the full rationale.
+    // Issue #1724 — the worker these notes go back to runs on the host that
+    // holds its worktree, so its sessions dir is resolved there.
+    const workerHostId = resolveTaskWorkerHost(app, task);
+    // Always resolved: the unfixable-declaration path below needs it on every
+    // CI return, not only when a commit title or a carried approval does.
+    const sessionsDir = await resolveSessionsDirWithFallback(
+      app,
+      resolveBackend(app, workerHostId),
+      {
+        taskId: task.id,
+        hostId: workerHostId,
+      },
+    );
+    const commitTitlePath = project.conventionalCommitTitles
+      ? taskCommitTitlePath(sessionsDir, task.id)
+      : undefined;
+    // #939/#1016 — resolved once per spawn, fail-open — see
+    // task-issue-context.ts's own doc comment.
+    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
+    return buildCiFailurePrompt({
+      task: {
+        ...task,
+        comments: issueContext?.comments,
+        parent: issueContext?.parent,
+        siblings: issueContext?.siblings,
+      },
+      branchName: task.branchName ?? deriveTaskBranchName(task),
+      worktreePath: task.worktreePath!,
+      budgetMinutes: resolvedTaskMaster.budgetMinutes,
+      ci: { headSha: current.headSha, status: current.status, runs: current.runs },
+      failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
+      failingWorkflows: split.others,
+      commitTitlePath,
+      ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
+      agentCommand: task.agentCommand,
+      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
+      issueLabel: app.config.MULLION_TASK_LABEL,
+      rereviewRequestPath:
+        carryApproval && task.lastReviewVerdictAt
+          ? taskRereviewRequestPath(
+              sessionsDir,
+              task.id,
+              rereviewRequestKey(task.lastReviewVerdictAt),
+            )
+          : undefined,
+    });
+  };
   // A fix for a red check moves the head but does not make the reviewed work
   // any less approved — the same way a human fixing CI by hand on the PR
   // would not re-open an approval. The round is still spent (the cap bounds
@@ -660,50 +667,61 @@ async function attemptReturnPrCommentsToWorker(
     return false;
   }
 
-  // #778 — resolved against the OWNING host's own sessionsDir; see
-  // spawnReviewAgentNow's own comment for the full rationale.
-  // Issue #1724 — the worker these notes go back to runs on the host that
-  // holds its worktree, so its sessions dir is resolved there.
-  const workerHostId = resolveTaskWorkerHost(app, task);
-  const sessionsDir = await resolveSessionsDirWithFallback(app, resolveBackend(app, workerHostId), {
-    taskId: task.id,
-    hostId: workerHostId,
-  });
-  const commitTitlePath = project.conventionalCommitTitles
-    ? taskCommitTitlePath(sessionsDir, task.id)
-    : undefined;
-  // #939/#1016 — resolved once per spawn, fail-open — see
-  // task-issue-context.ts's own doc comment.
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
+  // Built only when the attempt goes ahead (#4488): it asks the worker's host.
+  const promptContext = async () => {
+    // #778 — resolved against the OWNING host's own sessionsDir; see
+    // spawnReviewAgentNow's own comment for the full rationale.
+    // Issue #1724 — the worker these notes go back to runs on the host that
+    // holds its worktree, so its sessions dir is resolved there.
+    const workerHostId = resolveTaskWorkerHost(app, task);
+    const sessionsDir = await resolveSessionsDirWithFallback(
+      app,
+      resolveBackend(app, workerHostId),
+      {
+        taskId: task.id,
+        hostId: workerHostId,
+      },
+    );
+    const commitTitlePath = project.conventionalCommitTitles
+      ? taskCommitTitlePath(sessionsDir, task.id)
+      : undefined;
+    // #939/#1016 — resolved once per spawn, fail-open — see
+    // task-issue-context.ts's own doc comment.
+    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
+    return { commitTitlePath, issueContext, sessionsDir };
+  };
   if (approvedBatch) {
     const returned = await autoReturnTask(app, task, project, {
       reason: "suggestions",
-      seedPrompt: buildSuggestionsPrompt({
-        task: {
-          ...task,
-          comments: issueContext?.comments,
-          parent: issueContext?.parent,
-          siblings: issueContext?.siblings,
-        },
-        branchName: task.branchName ?? deriveTaskBranchName(task),
-        worktreePath: task.worktreePath,
-        budgetMinutes: resolvedTaskMaster.budgetMinutes,
-        commitTitlePath,
-        agentCommand: task.agentCommand,
-        delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
-        issueLabel: app.config.MULLION_TASK_LABEL,
-        suggestions: newComments
-          .map(
-            (c) =>
-              `- **${c.path ?? "(general)"}${c.line ? `:${c.line}` : ""}** (${c.author}) — ${c.body}`,
-          )
-          .join("\n"),
-        rereviewRequestPath: taskRereviewRequestPath(
-          sessionsDir,
-          task.id,
-          task.lastReviewVerdictAt ? rereviewRequestKey(task.lastReviewVerdictAt) : 0,
-        ),
-      }),
+      seedPrompt: async () => {
+        const { commitTitlePath, issueContext, sessionsDir } = await promptContext();
+        return buildSuggestionsPrompt({
+          task: {
+            ...task,
+            comments: issueContext?.comments,
+            parent: issueContext?.parent,
+            siblings: issueContext?.siblings,
+          },
+          branchName: task.branchName ?? deriveTaskBranchName(task),
+          worktreePath: task.worktreePath!,
+          budgetMinutes: resolvedTaskMaster.budgetMinutes,
+          commitTitlePath,
+          agentCommand: task.agentCommand,
+          delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
+          issueLabel: app.config.MULLION_TASK_LABEL,
+          suggestions: newComments
+            .map(
+              (c) =>
+                `- **${c.path ?? "(general)"}${c.line ? `:${c.line}` : ""}** (${c.author}) — ${c.body}`,
+            )
+            .join("\n"),
+          rereviewRequestPath: taskRereviewRequestPath(
+            sessionsDir,
+            task.id,
+            task.lastReviewVerdictAt ? rereviewRequestKey(task.lastReviewVerdictAt) : 0,
+          ),
+        });
+      },
     });
     if (returned.ok) {
       app.db
@@ -721,28 +739,31 @@ async function attemptReturnPrCommentsToWorker(
         (c) => !mullionLogins.has(c.author ?? "") && !isTrustedPrAuthor(c, trustedLogins),
       ),
   );
-  const prompt = buildPrReviewCommentsPrompt({
-    task: {
-      ...task,
-      comments: issueContext?.comments,
-      parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
-    },
-    branchName: task.branchName ?? deriveTaskBranchName(task),
-    worktreePath: task.worktreePath,
-    budgetMinutes: resolvedTaskMaster.budgetMinutes,
-    commitTitlePath,
-    agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "pr-comment"),
-    issueLabel: app.config.MULLION_TASK_LABEL,
-    comments: newComments.map((c): PrReviewCommentInfo => ({
-      author: c.author,
-      path: c.path,
-      line: c.line,
-      body: c.body,
-    })),
-    withheld,
-  });
+  const prompt = async () => {
+    const { commitTitlePath, issueContext } = await promptContext();
+    return buildPrReviewCommentsPrompt({
+      task: {
+        ...task,
+        comments: issueContext?.comments,
+        parent: issueContext?.parent,
+        siblings: issueContext?.siblings,
+      },
+      branchName: task.branchName ?? deriveTaskBranchName(task),
+      worktreePath: task.worktreePath!,
+      budgetMinutes: resolvedTaskMaster.budgetMinutes,
+      commitTitlePath,
+      agentCommand: task.agentCommand,
+      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "pr-comment"),
+      issueLabel: app.config.MULLION_TASK_LABEL,
+      comments: newComments.map((c): PrReviewCommentInfo => ({
+        author: c.author,
+        path: c.path,
+        line: c.line,
+        body: c.body,
+      })),
+      withheld,
+    });
+  };
   const returned = await autoReturnTask(app, task, project, {
     reason: "pr-comment",
     seedPrompt: prompt,
@@ -893,6 +914,12 @@ async function attemptAutoApprove(
   // for an unparked task, so the park would otherwise outlive its cause forever.
   if (current) await releaseGreenRedCiPark(app, task, current);
   if (await attemptReturnPrCommentsToWorker(app, task, project)) return held("pr-comments");
+  // #4488 — an approval's suggestions still waiting for a worker that could not
+  // be restarted: approving now would drop them.
+  const waiting = task.pendingReviewReturn;
+  if (waiting?.replay && waiting.reason === "suggestions" && isReturnCurrent(waiting, task)) {
+    return held("pr-comments");
+  }
   if (!current) return held("github-unavailable");
 
   // If a previous auto-rebase attempt resolved the conflict (PR is now cleanly

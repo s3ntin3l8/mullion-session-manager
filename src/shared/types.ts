@@ -473,6 +473,8 @@ export interface PendingReviewReturnView {
   since: string;
   hostId: string;
   hostUnreachable: boolean;
+  /** Set when the return is not a changes-requested review's. */
+  reason?: "ci" | "pr-comment" | "suggestions" | "conflict";
 }
 
 // The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).

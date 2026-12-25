@@ -1436,13 +1436,13 @@ export const tasks = sqliteTable(
         "dirty-worktree",
         // Review dispatch is held while the worktree and PR heads diverge.
         "head-diverged",
-        // #4327 — a review's findings could not be delivered to a restarted
-        // worker after repeated tries with the host reachable.
+        // #4327, #4488 — the worker could not be restarted for an auto-return
+        // after repeated tries with the host reachable.
         "review-return-failed",
       ],
     }),
-    // #4327 — a changes-requested review whose worker restart failed; the
-    // reconciler retries it (task-review-return.ts). Null otherwise.
+    // #4327, #4488 — an auto-return whose worker restart failed; it spaces and
+    // counts the retries (task-review-return.ts). Null otherwise.
     pendingReviewReturn: pendingReviewReturnColumn("pending_review_return"),
     // `ci-unfixable` — the worker was returned for a red check and declared, in
     // its `task-<id>.ci-unfixable.<head>` file, that no change to this PR can fix

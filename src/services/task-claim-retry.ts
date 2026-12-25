@@ -749,6 +749,7 @@ export async function dispatchQueuedRetry(
           // Issue #1038 — same stale-announcement clears as the success patch.
           autoReturnCapAnnouncedAt: null,
           ...CLEARED_NEEDS_HUMAN,
+          pendingReviewReturn: null,
           // #3809 — a park resume keeps the round's approval and marker.
           ...roundResume,
           // #3807 — same baseline as the success patch below. An adopted
@@ -809,6 +810,7 @@ export async function dispatchQueuedRetry(
       // fresh in_progress run.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
+      pendingReviewReturn: null,
       // #3809 — a park resume keeps the interrupted round's carried approval
       // (and its marker, for a second park); a retry clears both.
       ...roundResume,
