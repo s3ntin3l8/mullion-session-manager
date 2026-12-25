@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `conflict_return_progress` integer;

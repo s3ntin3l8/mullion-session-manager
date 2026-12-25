@@ -46,6 +46,7 @@ import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import {
   MAX_REBASE_ATTEMPTS,
+  rebaseExhaustedMessage,
   REBASE_ATTEMPT_STALE_MS,
   attemptAutoRebase,
   rebaseWorkerFinished,
@@ -992,7 +993,7 @@ async function attemptAutoApprove(
       app,
       task.id,
       task.rebaseAttempts >= MAX_REBASE_ATTEMPTS
-        ? `Conflicts with ${current.baseRef} — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`
+        ? rebaseExhaustedMessage(task, current.baseRef)
         : `Conflicts with ${current.baseRef} — needs manual resolution`,
       task.rebaseAttempts >= MAX_REBASE_ATTEMPTS ? "rebase-exhausted" : undefined,
     );

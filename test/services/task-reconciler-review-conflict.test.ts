@@ -24,11 +24,20 @@ import {
   openApp,
 } from "../helpers/task-reconciler-harness.js";
 
-const { mockAttemptAutoRebase } = vi.hoisted(() => ({ mockAttemptAutoRebase: vi.fn() }));
+const { mockAttemptAutoRebase, mockReadBranchTip, mockBaseAdvanced } = vi.hoisted(() => ({
+  mockAttemptAutoRebase: vi.fn(),
+  mockReadBranchTip: vi.fn(),
+  mockBaseAdvanced: vi.fn(),
+}));
 
 vi.mock("../../src/services/task-auto-rebase.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   attemptAutoRebase: mockAttemptAutoRebase,
+}));
+vi.mock("../../src/services/task-rebase-ancestry.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readBranchTip: mockReadBranchTip,
+  baseAdvancedOnHost: mockBaseAdvanced,
 }));
 vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
 vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
@@ -436,4 +445,152 @@ describe.each([
     expect(await dispatched(app, taskId)).toBe(true);
     expect((await getTask(app, taskId)).mergeError).toBeNull();
   });
+});
+
+// #4353 — a conflict round that got the branch onto a newer base, with the base
+// moving again since.
+describe("reconcileTasks — the budget after a conflict return that made progress", () => {
+  setupReconcilerTestLifecycle("task-reconciler-conflict-budget");
+
+  const START = "a".repeat(40);
+  const HEAD = "b".repeat(40);
+  const HANDED_OFF = {
+    lastAutoReturnReason: "conflict" as const,
+    resumeRoundReason: "conflict" as const,
+    branchName: "mullion/task-1",
+    roundStartHeadSha: START,
+    rebaseAttempts: MAX_REBASE_ATTEMPTS,
+  };
+
+  beforeEach(() => {
+    mockAttemptAutoRebase.mockReset().mockResolvedValue("spawned");
+    mockReadBranchTip.mockReset().mockResolvedValue(HEAD);
+    mockBaseAdvanced.mockReset().mockResolvedValue(true);
+    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    mockResolveGitHubToken.mockResolvedValue("tok");
+    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+    mockReseedTaskIfSessionExited.mockReset().mockResolvedValue(true);
+  });
+
+  /** A task whose conflict round was just handed to review, on a PR that conflicts again. */
+  async function handedOff(
+    opts: { autoApprove?: boolean; task?: Partial<typeof tasks.$inferInsert> } = {},
+    prHead = HEAD,
+  ) {
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ ...DIRTY, headSha: prHead }));
+    const app = await openApp();
+    const taskId = await createReviewingTask(app, "codex", {
+      autoApprove: opts.autoApprove,
+      task: { ...HANDED_OFF, ...opts.task },
+    });
+    return { app, taskId };
+  }
+
+  it("spawns a new auto-rebase attempt instead of parking, and refunds once", async () => {
+    const { app, taskId } = await handedOff();
+
+    await tick(app, taskId);
+    const row = await tick(app, taskId);
+
+    expect(row.status).toBe("reviewing");
+    expect(row.needsHumanReason).toBeNull();
+    expect(row.rebaseAttempts).toBe(0);
+    expect(row.rebaseOutrunCount).toBe(1);
+    expect(row.conflictReturnProgress).toBe(true);
+    expect(row.lastAutoReturnReason).toBe("conflict");
+    expect(mockAttemptAutoRebase).toHaveBeenCalled();
+    expect(mockBaseAdvanced).toHaveBeenCalledTimes(1);
+    expect(mockBaseAdvanced.mock.calls[0].slice(2)).toEqual(["/tmp", START, HEAD]);
+  });
+
+  it("sends the conflict back a second time with auto-approve off, clearing the record", async () => {
+    const { app, taskId } = await handedOff({ autoApprove: false });
+
+    const row = await tick(app, taskId);
+
+    expect(row.status).toBe("in_progress");
+    expect(row.needsHumanReason).toBeNull();
+    expect(row.conflictReturnProgress).toBeNull();
+    expect(row.rebaseOutrunCount).toBe(1);
+    expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives an approved task its attempts back before auto-approve sees the conflict", async () => {
+    // The auto-approve sweep runs only with Task Master on.
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
+    const { app, taskId } = await handedOff({
+      task: { reviewRunId: "r", reviewRunIngestedId: "r", lastReviewVerdict: "approved" },
+    });
+
+    const row = await tick(app, taskId);
+    vi.unstubAllEnvs();
+
+    expect(row.needsHumanReason).toBeNull();
+    expect(row.rebaseAttempts).toBe(0);
+    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["has no newer base", false],
+    ["cannot be checked", null],
+  ])("parks as before when the head %s", async (_what, advanced) => {
+    mockBaseAdvanced.mockResolvedValue(advanced);
+    const { app, taskId } = await handedOff();
+
+    const row = await tick(app, taskId);
+
+    expect(row.needsHumanReason).toBe("rebase-exhausted");
+    expect(row.mergeError).toContain("already sent back once");
+    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    expect(row.rebaseOutrunCount).toBe(0);
+    expect(row.conflictReturnProgress).toBe(false);
+  });
+
+  it("parks when the check throws", async () => {
+    mockBaseAdvanced.mockRejectedValue(new Error("no git"));
+    const { app, taskId } = await handedOff();
+
+    const row = await tick(app, taskId);
+
+    expect(row.needsHumanReason).toBe("rebase-exhausted");
+    expect(row.conflictReturnProgress).toBe(false);
+  });
+
+  it("does not judge a head the pull request does not carry", async () => {
+    const { app, taskId } = await handedOff({}, START);
+
+    const row = await tick(app, taskId);
+
+    expect(mockBaseAdvanced).not.toHaveBeenCalled();
+    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    expect(row.conflictReturnProgress).toBeNull();
+  });
+
+  it("does not judge a later reject or retry round", async () => {
+    const { app, taskId } = await handedOff({ task: { resumeRoundReason: null } });
+
+    const row = await tick(app, taskId);
+
+    expect(mockBaseAdvanced).not.toHaveBeenCalled();
+    expect(row.rebaseOutrunCount).toBe(0);
+    expect(row.needsHumanReason).toBe("rebase-exhausted");
+  });
+
+  it.each([true, false])(
+    "parks at the outrun limit and says the base kept moving (autoApprove %s)",
+    async (autoApprove) => {
+      const { app, taskId } = await handedOff({
+        autoApprove,
+        task: { rebaseOutrunCount: 5 },
+      });
+
+      const row = await tick(app, taskId);
+
+      expect(row.status).toBe("reviewing");
+      expect(row.needsHumanReason).toBe("rebase-exhausted");
+      expect(row.mergeError).toContain("the base branch kept moving ahead of the rebases");
+      expect(row.rebaseOutrunCount).toBe(5);
+      expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    },
+  );
 });

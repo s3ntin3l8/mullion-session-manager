@@ -139,6 +139,12 @@ describe("internal routes: task master proxy and task artifacts", () => {
         headers: agentAuth(app),
       });
       expect(merge.json()).toMatchObject({ merge: { state: "clean" } });
+      const since = await app.inject({
+        method: "GET",
+        url: `/internal/git-base-ref?cwd=${encodeURIComponent(cwd)}&head=${expectedSha}&since=${expectedSha}`,
+        headers: agentAuth(app),
+      });
+      expect(since.json()).toMatchObject({ advanced: false });
 
       process.env.PROJECTS_ROOTS = previousRoots;
       fs.rmSync(repoRoot, { recursive: true, force: true });

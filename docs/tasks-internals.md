@@ -1026,8 +1026,8 @@ reviewing` transition itself — `task-reconciler.ts`'s
   and finish its turn (Mullion pushes as for any auto-return). That return spends
   no `autoReturnRounds` round, carries no approval and does not touch
   `inconclusiveReviewRearmCount`. It has no cap of its own, so it happens at most
-  once in a row: if `lastAutoReturnReason` is already `conflict` and the PR still
-  conflicts, the task is parked for a human (`needsHumanReason: "rebase-exhausted"`,
+  once in a row: if `lastAutoReturnReason` is already `conflict`, that return made
+  no progress (below) and the PR still conflicts, the task is parked for a human (`needsHumanReason: "rebase-exhausted"`,
   or the review-loop reason it already carried, which is preserved).
   The same park happens, once and without a retry on later ticks, when
   `attemptAutoRebase` returns `blocked` (a session that had to stop first could
@@ -2746,6 +2746,24 @@ the task's branch to fix the conflict instead of just backing off:
   [rebase push sweep](#auto-rebase-758) for a worker that already ended its
   turn does not check.
 
+- **A conflict return that made progress gives the attempts back** (#4353,
+  `task-conflict-return.ts`). Once its round has ended and the worktree's head is
+  the PR's, the base is fetched on the worker's host and the return is judged,
+  once: it made progress when the merge base of the pushed head and the default
+  branch is a strict descendant of the merge base of the round's start head
+  (`tasks.roundStartHeadSha`) and that branch. Then `rebaseAttempts` is set to 0,
+  `rebaseOutrunCount` goes up by one and `tasks.conflictReturnProgress` records
+  it, so a later conflict counts as a new one (`lastAutoReturnReason` stays
+  `conflict`: the round label and the in-progress grace read it). The next
+  conflict return clears the record. It happens only while
+  `rebaseOutrunCount` is below `MAX_REBASE_OUTRUNS` (5), the cap it shares with
+  the rebase refunds; past that the task is parked, and the message says the
+  base kept moving ahead of the rebases. A return that pushed nothing, whose
+  head has no newer base, or where anything is unreadable changes neither limit;
+  one whose commits are not on the PR yet is judged on a later tick. The sweep
+  runs first in the reconcile tick, and the conflict gate asks again for a round
+  handed off in that same tick. A remote host answers on
+  `/internal/git-base-ref?since=`; an older agent reads as no progress.
 - The task's status never changes as a _direct_ result of this function —
   a `done` task stays `done` throughout its own call site; a `reviewing`
   task stays `reviewing` throughout its own (the rebase worker's eventual

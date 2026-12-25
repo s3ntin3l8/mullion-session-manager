@@ -81,6 +81,69 @@ export async function fetchedHeadContainsBaseTip(
   return headContainsFetchedBase(cwd, headSha, base);
 }
 
+/** A start head may be the porcelain status's abbreviated hash. */
+const COMMIT_HASH = /^[0-9a-f]{4,64}$/i;
+
+async function mergeBase(cwd: string, a: string, b: string): Promise<string | null> {
+  const out = await runGit({
+    cwd,
+    args: ["--git-dir=.git", "merge-base", a, b],
+    globalArgs: GIT_STRICT_HISTORY,
+    extraEnv: GIT_STRICT_HISTORY_ENV,
+    timeoutMs: ANCESTRY_TIMEOUT_MS,
+    capture: "stdout",
+  });
+  if (out.spawnError || out.timedOut || out.code !== 0) return null;
+  return out.stdout.trim().toLowerCase();
+}
+
+/**
+ * Whether `headSha` sits on a newer base than `startSha` did (#4353): its
+ * merge base with the default-branch tip is a strict descendant of
+ * `startSha`'s. The caller has already fetched. Null when git cannot say.
+ */
+export async function fetchedBaseAdvanced(
+  cwd: string,
+  startSha: string,
+  headSha: string,
+  base: { ref: string; fetched: boolean },
+): Promise<boolean | null> {
+  if (!isSafeAbsolutePath(cwd) || !base.fetched || base.ref === "HEAD") return null;
+  if (!COMMIT_HASH.test(startSha) || !COMMIT_HASH.test(headSha)) return null;
+  const [baseSha, start, head] = await Promise.all(
+    [base.ref, startSha, headSha].map((ref) => resolveCommitSha(cwd, ref)),
+  );
+  if (!baseSha || !start || !head) return null;
+  const before = await mergeBase(cwd, start, baseSha);
+  const after = await mergeBase(cwd, head, baseSha);
+  if (!before || !after) return null;
+  if (before === after) return false;
+  return commitContains(cwd, before, after);
+}
+
+/** `fetchedBaseAdvanced` on the worker's host, after a fetch of the base there. */
+export async function baseAdvancedOnHost(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  startSha: string,
+  headSha: string,
+): Promise<boolean | null> {
+  if (hostId === LOCAL_HOST_ID) {
+    if (!isSafeAbsolutePath(cwd)) return null;
+    const base = await resolveDefaultBaseRefWithFetch(cwd);
+    return fetchedBaseAdvanced(cwd, startSha, headSha, base);
+  }
+  const res = await viaRemote(
+    app,
+    hostId,
+    (client) => client.git.baseRef(cwd, headSha, { since: startSha }),
+    "git",
+  );
+  // An older agent answers without `advanced`.
+  return res.ok && typeof res.value.advanced === "boolean" ? res.value.advanced : null;
+}
+
 /** The branch tip on the worker's host, or null when it cannot be read. */
 export async function readBranchTip(
   app: FastifyInstance,

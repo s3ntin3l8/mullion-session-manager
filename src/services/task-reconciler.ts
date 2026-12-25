@@ -30,6 +30,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { evaluateBudgetSalvage } from "./task-budget-salvage.js";
 import { decideInProgressRateLimit, reviewingGateCompareSha } from "./task-in-progress-grace.js";
 import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
+import { processConflictReturns } from "./task-conflict-return.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
 import { nudgeStalledWorker } from "./task-nudge.js";
@@ -213,6 +214,9 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // #2637 — alongside the Hermes sweep: a re-seed adopted after an unknown spawn
   // outcome gets its seed typed if it never arrived (never spawns anything).
   await Promise.all([processHermesRuns(app), recheckAdoptedSeeds(app)]);
+  // #4353 — before every sweep that could rebase, park or return a task whose
+  // conflict round just ended: it decides whether the budget is given back.
+  await processConflictReturns(app);
   await processReviewingTasks(app);
   // #4327 — after ingest (a return that just failed is not due yet), before the
   // sweeps that could return the worker for something else.

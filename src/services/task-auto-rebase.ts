@@ -64,6 +64,21 @@ export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 // matter in practice.
 export const MAX_REBASE_ATTEMPTS = 2;
 
+/** Why a task with its rebase attempts spent is left to a human. With the
+ * outrun refunds spent too, the base moving is what used them up (#4353). */
+export function rebaseExhaustedMessage(
+  task: Pick<typeof tasks.$inferSelect, "rebaseOutrunCount">,
+  baseRef: string,
+): string {
+  return task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
+    ? `Conflicts with ${baseRef} — ${baseOutranMessage(task.rebaseOutrunCount)}`
+    : `Conflicts with ${baseRef} — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`;
+}
+
+export function baseOutranMessage(outruns: number): string {
+  return `the base branch kept moving ahead of the rebases (${outruns} times), needs manual resolution`;
+}
+
 // How long a spawned auto-rebase worker gets before its attempt is treated
 // as abandoned and eligible for a retry. NOT session-exited detection — see
 // schema.ts's rebaseStartedAt doc comment for why session status can't
@@ -549,7 +564,7 @@ export async function attemptAutoRebase(
       task.id,
       task.rateLimitMessage !== null
         ? `Conflicts with main — auto-rebase gave up: its worker's provider is rate-limited (${task.rateLimitMessage}), needs manual resolution`
-        : `Conflicts with main — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`,
+        : rebaseExhaustedMessage(task, "main"),
       "rebase-exhausted",
     );
     return "declined";

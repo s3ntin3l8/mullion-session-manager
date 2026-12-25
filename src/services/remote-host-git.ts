@@ -821,11 +821,13 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * `{ baseRef: "HEAD", sha: null }`, the same last-resort fallback the
      * local path produces. `headSha`, when set, also asks whether that commit
      * contains the fetched tip (`contained`); an older agent omits it. With
-     * `opts.merge` it asks instead whether it merges into the tip (`merge`). */
+     * `opts.merge` it asks instead whether it merges into the tip (`merge`);
+     * with `opts.since` whether it sits on a newer base than that commit
+     * (`advanced`). */
     baseRef(
       cwd: string,
       headSha?: string,
-      opts: { merge?: boolean } = {},
+      opts: { merge?: boolean; since?: string } = {},
     ): Promise<{
       baseRef: string;
       sha: string | null;
@@ -834,11 +836,13 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       fetchError?: string;
       contained?: boolean | null;
       merge?: BaseMergeCheck;
+      advanced?: boolean | null;
     }> {
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
       const merge = opts.merge ? "&merge=1" : "";
+      const since = opts.since ? `&since=${encodeURIComponent(opts.since)}` : "";
       return request(
-        `/internal/git-base-ref${q(cwd)}${head}${merge}`,
+        `/internal/git-base-ref${q(cwd)}${head}${merge}${since}`,
         undefined,
         GIT_BASE_REF_REQUEST_TIMEOUT_MS,
       );
