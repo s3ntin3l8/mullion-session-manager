@@ -1877,8 +1877,10 @@ each caller deriving its own. The rules:
   the primary accepts a cwd lexically inside the root as is (the agent
   re-checks it against `PROJECTS_ROOTS`) and asks the agent to list worktrees
   for a cwd outside it.
-- **Without a `sessionId`** a request uses the explicit project default: the
-  project's host and `projects.cwd`.
+- **With a `hostId`** (and no `sessionId`) a request uses the project's checkout
+  on that host: `projects.cwd` on its own host, else the `hostCwds` entry.
+- **With neither** a request uses the explicit project default: the project's
+  host and `projects.cwd`.
 
 The agent's worktree list is cached for **10 seconds** per (host, checkout),
 so a file tree or editor asking about the same session on every request does
@@ -1912,13 +1914,23 @@ applies: the project's host and `projects.cwd`. The batch routes
 (`git-statuses?sessionIds=`, `git-diff-stats`) and `git-file-diff?sessionId=`
 use the same resolver, so they agree with the single-session routes.
 
-`git-pull` also accepts `?hostId=<id>` when the caller wants a project's
-registered checkout on a particular host without selecting a session. The
-host must be the project's primary host or have a checkout recorded in
-`hostCwds`; otherwise the route returns 400. This option
-cannot be combined with `sessionId`. The selected checkout is pulled locally
-or through that host's agent, as appropriate. With neither query parameter,
-the project's default host and `projects.cwd` are used.
+Every one of these routes, `git-worktree-prune`, `git-worktree-remove`,
+`git-file-diff` and the project file routes (`files`, `file`, `file/stat`,
+`files/search`, `files/download`, `files/upload`, `files/mkdir`,
+`files/rename`) also accept `hostId`, for the project's checkout on a
+particular host without selecting a session. It goes where `sessionId` would: in
+the query, or in the JSON body for the file write, mkdir and rename.
+
+- The host must be the project's own or have a checkout recorded in
+  `hostCwds`. An unknown host or one without a checkout is a 400, a host that
+  cannot be reached is a 503, and no route falls back to another checkout.
+- `hostId` together with `sessionId` is a 400.
+- Naming the project's own host is the same as leaving `hostId` out.
+- `git-branch` and `git-branch-prune` answer 204 for any remote checkout, and
+  `/external-file` takes no `hostId`.
+- The safety checks of the writing routes (busy clone, sessions in the
+  checkout, worktree in use) look at the named host and its path.
+
 The Git view and Source Control offer per-host Pull controls for extra
 checkouts and show the host's result or refusal. The project menus have one
 **Git pull** that sends one such request per reachable checkout (see

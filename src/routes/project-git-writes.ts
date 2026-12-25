@@ -79,7 +79,6 @@ import { planPrune } from "../services/branch-merge-state.js";
 import type { RemoveListedWorktreeResult } from "../services/git-worktree.js";
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { RESUMABLE_TASK_STATUSES, sessionsUsingWorktree } from "../services/worktree-usage.js";
-import path from "node:path";
 import { resolveProjectGitBranches } from "./project-git.js";
 import type { ProjectGitBranchesResult } from "./project-git.js";
 
@@ -761,7 +760,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // A3 — one branch's drilldown: upstream / base ahead-behind, the commits
   // only it has, worktree, task claim and PR. Local projects only (a remote
   // host's git is behind the agent; History on remote hosts is A4's seam).
-  app.get<{ Params: { id: string }; Querystring: { sessionId?: string; name?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: GitTargetRequest & { name?: string } }>(
     "/api/projects/:id/git-branch",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request, reply) => {
@@ -955,7 +954,8 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         if (!owner.worktreeBranch || !owner.worktreeRepoCwd || !owner.cwd) {
           return reply.badRequest("This session does not own a worktree");
         }
-        if (path.resolve(owner.cwd) !== path.resolve(worktreePath)) {
+        const ownerHostId = resolveSessionHostId(app, owner);
+        if (!isSameDir(app, ownerHostId, owner.cwd, worktreePath)) {
           return reply.badRequest("worktreePath is not this session's worktree");
         }
         if (owner.worktreeReclaimedAt) return { removed: false, reason: "not-listed" };
@@ -965,7 +965,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         }
         target = {
           id: project.id,
-          hostId: resolveSessionHostId(app, owner),
+          hostId: ownerHostId,
           cwd: owner.worktreeRepoCwd,
         };
       }

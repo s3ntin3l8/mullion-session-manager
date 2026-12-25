@@ -50,6 +50,9 @@ remote-host support uses.
 
 ## Endpoints
 
+Every route below also accepts `hostId`, to act on the project's checkout on that
+host (see [`multi-host.md`](multi-host.md), "Session-scoped git routes").
+
 | Endpoint                                 | Method | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/projects/:id/git-branches`         | GET    | Branches + worktrees + remote branches. `?detail=1` additionally computes per-branch `isMerged`, `sha`, `mergeState` (`ancestor`, `upstream-gone`, `pr-merged`, `pr-closed`) and `pr`. Squash merges are found from one cached closed-PR listing per repo (never a call per branch), and only count when the PR head SHA equals the local tip. Rate-limited 30/min.                                                                                                                                  |

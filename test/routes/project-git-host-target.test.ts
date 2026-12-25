@@ -151,6 +151,7 @@ describe("host-targeted git and file routes", () => {
       if (url.startsWith("/internal/git-branches")) {
         return { branches: [], worktrees: [], remoteBranches: [] };
       }
+      if (url.startsWith("/internal/git-commit?")) return { detail: {} };
       if (url.startsWith("/internal/worktrees/compare-paths")) {
         const { target, candidates } = JSON.parse(body) as {
           target: string;
@@ -197,7 +198,8 @@ describe("host-targeted git and file routes", () => {
     await connectAgent(hostId);
     for (const call of GROUPS[group]!) {
       recorded = [];
-      await send(call, projectId, `hostId=${hostId}`);
+      const res = await send(call, projectId, `hostId=${hostId}`);
+      expect([200, 201, 204], `${label(call)} ${res.body}`).toContain(res.statusCode);
       expect(
         recorded.some((r) => r.url.includes(REMOTE) || r.body.includes(REMOTE)),
         `${label(call)} -> ${JSON.stringify(recorded)}`,
@@ -267,10 +269,16 @@ describe("host-targeted git and file routes", () => {
       { method: "GET", path: "/api/projects/git-file-diff?projectId={p}&path=a.ts" },
       { method: "GET", path: "/api/projects/{p}/file?path=a.ts" },
       { method: "GET", path: "/api/projects/{p}/files" },
+      { method: "PUT", path: "/api/projects/{p}/file", body: { path: "a.ts", content: "x" } },
     ] satisfies Call[]) {
       const bare = await send(call, projectId, "");
       const named = await send(call, projectId, "hostId=local");
-      expect([named.statusCode, named.body], label(call)).toEqual([bare.statusCode, bare.body]);
+      // A write's answer carries the file's new mtime, which differs per write.
+      const stable = (body: string) => body.replace(/"mtimeMs":[\d.]+/, "");
+      expect([named.statusCode, stable(named.body)], label(call)).toEqual([
+        bare.statusCode,
+        stable(bare.body),
+      ]);
     }
   });
 
@@ -303,6 +311,33 @@ describe("host-targeted git and file routes", () => {
     expect(held.json()).toMatchObject({ removed: false, reason: "sessions-active" });
     expect(held.json().detail).toBe(String(here));
     expect(recorded.some((r) => r.url.startsWith("/internal/git-worktree"))).toBe(false);
+  });
+
+  it("matches an owner session's worktree by its Windows host's path rules", async () => {
+    const hostId = await addHost("win32");
+    const checkout = "C:\\Work\\Repo";
+    const projectId = addProject({ [hostId]: checkout });
+    await connectAgent(hostId);
+    const sessionId = addSession(projectId, hostId, `${checkout}\\.wt\\x`);
+    app.db
+      .update(sessions)
+      .set({ worktreeBranch: "x", worktreeRepoCwd: checkout, status: "killed" })
+      .where(eq(sessions.id, sessionId))
+      .run();
+
+    const res = await send(
+      {
+        method: "POST",
+        path: "/api/projects/{p}/git-worktree-remove",
+        body: { worktreePath: "c:/work/repo/.wt/x", sessionId },
+      },
+      projectId,
+      "",
+    );
+    // Past the path comparison: the route goes on to ask the host whether the
+    // owner's process is gone.
+    expect(res.statusCode, res.body).toBe(200);
+    expect(recorded.map((r) => r.url)).toContain("/internal/sessions/liveness");
   });
 
   it.each([

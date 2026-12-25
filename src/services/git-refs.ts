@@ -487,9 +487,11 @@ export async function listWorktrees(
 
 /** True when `candidate` IS one of `worktreePaths`, or is nested below one
  * of them — never a bare string-prefix compare (`/repo-2` must not match a
- * `worktreePaths` entry of `/repo`). Both sides are `path.resolve`d first so
- * a `..`-free but non-canonical path (e.g. a trailing slash) still matches
- * correctly.
+ * `worktreePaths` entry of `/repo`). The comparison is `rules.relative`, with
+ * the path rules of the host the paths are on: it normalizes both sides (a
+ * trailing slash still matches), and `path.win32` also ignores case and takes
+ * either separator. Pass those rules for a path on another host; the default is
+ * this process's own.
  *
  * Known, accepted tradeoff (flagged in review — see PR #335): a `candidate`
  * inside a git SUBMODULE of one of these worktrees has its own separate
