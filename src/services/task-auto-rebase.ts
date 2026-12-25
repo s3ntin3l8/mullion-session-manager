@@ -11,6 +11,7 @@ import type { SessionInfo } from "./pty-manager.js";
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
 import {
+  onTaskHost,
   resolveSessionHostId,
   resolveTaskWorkerHost,
   taskWorkerSessionName,
@@ -445,7 +446,11 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
       try {
         // The hold may stop the worker: a slow kill lets the caller go on.
         await runTaskStep(app, task.id, async () => {
-          await holdRateLimitedRebase(app, task, project, session, null);
+          // Issue #4351 — a held host is left alone, so the worker's stop is
+          // never refused halfway through; the next tick judges it again.
+          await onTaskHost(app, task, () =>
+            holdRateLimitedRebase(app, task, project, session, null),
+          );
         });
       } catch (err) {
         app.log.warn(

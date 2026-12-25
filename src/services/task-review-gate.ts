@@ -266,9 +266,13 @@ export async function holdConflictingReview(
   resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
   autoReturn: AutoReturn,
 ): Promise<void> {
-  await runTaskWork(app, task.id, () =>
-    resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
-  );
+  // Issue #4351 — one step, from judging the last attempt to the return: none of
+  // it on a held host, and a hold cannot start halfway through.
+  await runTaskWork(app, task.id, async () => {
+    await onTaskHost(app, task, () =>
+      resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
+    );
+  });
 }
 
 async function resolveConflictingReview(
@@ -303,10 +307,7 @@ async function resolveConflictingReview(
     // attempt counted: send it back to its worker instead.
     if (outcome !== "declined") return;
   }
-  // Issue #4351 — one step: a hold must not turn the return into a park.
-  await onTaskHost(app, task, () =>
-    returnConflictingPrToWorker(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
-  );
+  await returnConflictingPrToWorker(app, task, project, baseRef, resolvedTaskMaster, autoReturn);
 }
 
 // Suffix of a conflict hold this gate parked for good (see `parkConflict`).
