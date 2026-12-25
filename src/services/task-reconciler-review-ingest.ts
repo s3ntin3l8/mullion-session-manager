@@ -10,6 +10,7 @@ import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { killSession } from "./session-lifecycle.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
+import { sessionReviewedHead } from "./task-behind-worktree.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import { TASK_REVIEW_STATUS } from "./session-adopt.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
@@ -684,6 +685,10 @@ async function ingestReviewOutcome(
     const repoRef = await resolveRepoRef(app, project);
     const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
     reviewedHeadSha = cached?.prs.find((p) => p.number === task.prNumber)?.headSha;
+    // #4468 — a session reviewer read the worktree, not the pull request.
+    if (reviewedHeadSha !== undefined && latch.kind === "session") {
+      reviewedHeadSha = await sessionReviewedHead(app, task, reviewedHeadSha);
+    }
   }
   // #756 — a task that wanted another round but had none left gets one
   // extra sentence folded into the SAME comment, rather than a second

@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { holdForUnpushedHead } from "./task-unpushed-hold.js";
+import { holdForBehindWorktree } from "./task-behind-worktree.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
 import { canSpawnReviewer } from "./task-approval-state.js";
@@ -285,7 +286,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           const baseRef = ci !== undefined && "headSha" in ci ? ci.baseRef : undefined;
           if (
             headSha !== null &&
-            (await holdForUnpushedHead(
+            ((await holdForUnpushedHead(
               app,
               task,
               headSha,
@@ -295,7 +296,9 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
                 push: (compared) => maybeOpenDraftPR(app, task, project, compared),
               },
               baseRef,
-            ))
+            )) ||
+              // #4468 — a behind worktree is fast-forwarded to the head first.
+              (await holdForBehindWorktree(app, task, headSha)))
           ) {
             app.db
               .update(tasks)

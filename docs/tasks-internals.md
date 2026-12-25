@@ -1478,10 +1478,10 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   finding this round marks `still-open`/`re-broken` was already still open in
   the previous round's rendered review (matched on the reviewer's `ref`), and
   `no-progress` when the last return was a review fix-up yet the PR's live head
-  is still the commit that review covered AND the worktree head is that same
-  commit or could not be read (a GitHub read that fails open — an unreadable
-  head is never a stall; a worktree head that differs is not `no-progress`
-  either, #3639). `cap` is the third reason. Both checks only run when a worker
+  is still the commit that review covered AND the worktree head carries no
+  commit beyond it or could not be read (a GitHub read that fails open — an
+  unreadable head is never a stall; a worktree with commits the PR lacks is not
+  `no-progress` either, #3639, while one that is only behind is, #4468). `cap` is the third reason. Both checks only run when a worker
   was actually sent back after the last verdict (`claimedAt` newer than
   `lastReviewVerdictAt`) — after a human-push re-arm no worker ran, so the review
   of the human's own commit is never read as a stall. A human push
@@ -2273,7 +2273,11 @@ worktree following ("Update branch", the blocker sweep). A `mullion/task-*`
 branch that is a strict ancestor of the fetched remote one, and whose reflog
 never had the remote sha as its tip, is not pushed; `pushBranch` returns
 `behindRemote` and promotion carries on. A commit the worker dropped on purpose
-is still force-pushed.
+is still force-pushed. Before a session reviewer reads such a worktree,
+`holdForBehindWorktree` (`task-behind-worktree.ts`) fast-forwards it to the PR
+head, and holds the review with a `githubSyncError` while that is refused (for
+example uncommitted changes). If the head moves during the review, the
+worktree's own commit is recorded as `lastReviewedHeadSha`.
 
 **Stale-worktree resync.** A branch moved from outside its worktree (a rebase
 done in another checkout) leaves HEAD following the ref while the index and
