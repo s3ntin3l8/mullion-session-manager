@@ -1682,8 +1682,9 @@ export const tasks = sqliteTable(
     // never transitions the task out of `done` (there is no outgoing edge
     // from `done` — task-state.ts), so `autoReturnTask`'s CAS-on-"reviewing"
     // mechanism doesn't apply here, only the same shape (bounded counter,
-    // give-up once spent). A lifetime count: only a human Reject or Retry
-    // resets it to 0; a merge/rebase-clearing path must not. See `attemptAutoRebase`
+    // give-up once spent). A lifetime count: only a human Reject or Retry,
+    // or a conflict return that made progress (#4353, bounded), resets it to 0;
+    // a merge/rebase-clearing path must not. See `attemptAutoRebase`
     // (task-reconciler.ts) for the cap.
     rebaseAttempts: integer("rebase_attempts").notNull().default(0),
     // Continuation nudges typed into a worker whose turn ended with no commits,
@@ -1741,8 +1742,15 @@ export const tasks = sqliteTable(
     // not spend the real attempts.
     rebaseAbortedAttempts: integer("rebase_aborted_attempts").notNull().default(0),
     // Rebase attempts refunded because the worker landed a mergeable head that
-    // main then outran. Capped (MAX_REBASE_OUTRUNS) so the refund cannot loop.
+    // main then outran, plus conflict returns that reset the attempts after
+    // making progress (#4353). Capped (MAX_REBASE_OUTRUNS) so neither can loop.
     rebaseOutrunCount: integer("rebase_outrun_count").notNull().default(0),
+    // Whether the last `conflict` auto-return got the branch onto a newer base
+    // (#4353, task-conflict-return.ts). Null: not judged yet. True: it did, so
+    // `rebaseAttempts` was reset and a later conflict counts as a new one.
+    // False: it did not, or `rebaseOutrunCount` is spent. Cleared when the next
+    // conflict return starts.
+    conflictReturnProgress: integer("conflict_return_progress", { mode: "boolean" }),
     // Whether the head a rebase worker pushed contained the default branch's
     // tip at that moment: the base is fetched first, then an ancestry check
     // on the worker's host (task-rebase-ancestry.ts). True: the push was a

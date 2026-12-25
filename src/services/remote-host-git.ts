@@ -197,11 +197,12 @@ const GIT_REBASE_REQUEST_TIMEOUT_MS = REBASE_REMOTE_WORST_CASE_MS + 30_000;
  * running. */
 const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
 /** The route's worst case: two fetches of FETCH_ORIGIN_TIMEOUT_MS (the default
- * branch only, then the full fallback), plus up to 13 sequential 10 s git
+ * branch only, then the full fallback), plus up to 15 sequential 10 s git
  * calls around them (repo probe, two default-branch lookups of up to 4
- * calls each, the origin probe, two resolveCommitSha calls and the head=
- * ancestry check: 13), plus the kill grace of each. */
-const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 13 * 10_000 + 40_000;
+ * calls each, the origin probe and the route's resolveCommitSha: 11; then the
+ * longest branch, since=: three parallel resolveCommitSha, two merge-bases and
+ * an ancestry check: 4), plus the kill grace of each. */
+const GIT_BASE_REF_REQUEST_TIMEOUT_MS = 2 * FETCH_ORIGIN_TIMEOUT_MS + 15 * 10_000 + 40_000;
 // Branch, tree and ancestry lookups can each take up to 10 seconds.
 const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 // inspectHeadDivergence runs up to 14 sequential 10s git calls (two
@@ -822,11 +823,13 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * `{ baseRef: "HEAD", sha: null }`, the same last-resort fallback the
      * local path produces. `headSha`, when set, also asks whether that commit
      * contains the fetched tip (`contained`); an older agent omits it. With
-     * `opts.merge` it asks instead whether it merges into the tip (`merge`). */
+     * `opts.merge` it asks instead whether it merges into the tip (`merge`);
+     * with `opts.since` whether it sits on a newer base than that commit
+     * (`advanced`). */
     baseRef(
       cwd: string,
       headSha?: string,
-      opts: { merge?: boolean } = {},
+      opts: { merge?: boolean; since?: string } = {},
     ): Promise<{
       baseRef: string;
       sha: string | null;
@@ -835,11 +838,13 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       fetchError?: string;
       contained?: boolean | null;
       merge?: BaseMergeCheck;
+      advanced?: boolean | null;
     }> {
       const head = headSha === undefined ? "" : `&head=${encodeURIComponent(headSha)}`;
       const merge = opts.merge ? "&merge=1" : "";
+      const since = opts.since ? `&since=${encodeURIComponent(opts.since)}` : "";
       return request(
-        `/internal/git-base-ref${q(cwd)}${head}${merge}`,
+        `/internal/git-base-ref${q(cwd)}${head}${merge}${since}`,
         undefined,
         GIT_BASE_REF_REQUEST_TIMEOUT_MS,
       );

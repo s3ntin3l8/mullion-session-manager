@@ -141,6 +141,9 @@ export async function enqueueRetry(
       // #3809 — a failed-task Retry is a spell of its own, resumed with the
       // retry prompt: the interrupted round's seed must not be replayed.
       resumeSeedPrompt: null,
+      // #4353 — nor is it a conflict return to judge. A recorded success stays.
+      // `resumeRoundReason` is kept, so this cannot be told from it later.
+      conflictReturnProgress: current.conflictReturnProgress ?? false,
       prUrl: null,
       prNumber: null,
       // Review fix (#1015) — resuming a failed task must un-hide it, or it

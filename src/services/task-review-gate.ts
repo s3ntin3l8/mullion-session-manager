@@ -19,8 +19,11 @@ import { deriveTaskBranchName } from "./git-worktree.js";
 import {
   MAX_REBASE_ATTEMPTS,
   attemptAutoRebase,
+  baseOutranMessage,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
+import { judgeConflictReturn } from "./task-conflict-return.js";
+import { MAX_REBASE_OUTRUNS } from "./worker-rapid-exit.js";
 import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -292,6 +295,8 @@ async function resolveConflictingReview(
   // Judge a finished attempt first: a rapid exit is refunded, which can take
   // the task back under the cap.
   await settleRapidRebaseExit(app, task, project);
+  // #4353 — a conflict round handed off this very tick is judged here.
+  await judgeConflictReturn(app, task, project);
   if (project.autoApprove && task.rebaseAttempts < MAX_REBASE_ATTEMPTS) {
     const outcome = await attemptAutoRebase(app, task, project, baseRef, { alreadySettled: true });
     if (outcome === "blocked") {
@@ -342,9 +347,10 @@ function isParkedForHuman(task: typeof tasks.$inferSelect): boolean {
  * Sends a conflicting PR back to its worker with a prompt to rebase onto the base and
  * resolve the conflicts (the `conflict` auto-return: spends no review round,
  * is not an inconclusive re-arm). Done at most once in a row: a worker that was
- * already sent back for a conflict and left it conflicting (or lost the race to
- * the base again) goes to a human, since this return deliberately spends no
- * round and so has no cap of its own.
+ * already sent back for a conflict and left it conflicting goes to a human,
+ * since this return deliberately spends no round and so has no cap of its own.
+ * A return that got the branch onto a newer base does not count (#4353); those
+ * are bounded by MAX_REBASE_OUTRUNS (task-conflict-return.ts).
  */
 async function returnConflictingPrToWorker(
   app: FastifyInstance,
@@ -354,11 +360,15 @@ async function returnConflictingPrToWorker(
   resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
   autoReturn: AutoReturn,
 ): Promise<void> {
-  if (task.lastAutoReturnReason === "conflict") {
+  // #4353 — a return that got the branch onto a newer base succeeded: this is a
+  // new conflict, not the one it was sent back for.
+  if (task.lastAutoReturnReason === "conflict" && task.conflictReturnProgress !== true) {
     parkConflict(
       app,
       task,
-      `Conflicts with ${baseRef} — the worker was already sent back once to resolve it and the PR still conflicts, needs manual resolution`,
+      task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
+        ? `Conflicts with ${baseRef} — ${baseOutranMessage(task.rebaseOutrunCount)}`
+        : `Conflicts with ${baseRef} — the worker was already sent back once to resolve it and the PR still conflicts, needs manual resolution`,
     );
     return;
   }

@@ -20,8 +20,12 @@ vi.mock("node-pty", () => mockNodePtyFactory());
 
 process.env.MULLION_TASK_MASTER_ENABLED = "true";
 
-const { fetchedHeadContainsBaseTip, headContainsFetchedBase } =
-  await import("../../src/services/task-rebase-ancestry.js");
+const {
+  baseAdvancedOnHost,
+  fetchedBaseAdvanced,
+  fetchedHeadContainsBaseTip,
+  headContainsFetchedBase,
+} = await import("../../src/services/task-rebase-ancestry.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sessions, tasks } = await import("../../src/db/schema.js");
@@ -117,6 +121,55 @@ describe("fetchedHeadContainsBaseTip", () => {
     await expect(
       headContainsFetchedBase(repo, tip, { ref: "HEAD", fetched: true }),
     ).resolves.toBeNull();
+  });
+});
+
+describe("baseAdvancedOnHost on this host", () => {
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  // No app is read for the local host.
+  const advanced = (repo: string, start: string, head: string) =>
+    baseAdvancedOnHost({} as never, "local", repo, start, head);
+
+  function commit(repo: string, file: string): string {
+    fs.writeFileSync(path.join(repo, file), `${file}\n`);
+    fixtureGit(repo, ["add", "-A"]);
+    fixtureGit(repo, ["commit", "-q", "-m", file, "--no-verify"]);
+    return branchTip(repo);
+  }
+
+  it("is true only once the head sits on a newer base than the start head", async () => {
+    const { root, repo } = makeRepo();
+    dirs.push(root);
+    const start = commit(repo, "work.txt");
+    advanceMain(repo);
+    // More commits on the old base are not progress, and neither is no commit.
+    const more = commit(repo, "more.txt");
+    await expect(advanced(repo, start, start)).resolves.toBe(false);
+    await expect(advanced(repo, start, more)).resolves.toBe(false);
+
+    fixtureGit(repo, ["rebase", "-q", "origin/main"]);
+    const rebased = branchTip(repo);
+    // The start head may be the porcelain status's short hash.
+    await expect(advanced(repo, start.slice(0, 9), rebased)).resolves.toBe(true);
+    // Going back to an older base is not progress either.
+    await expect(advanced(repo, rebased, more)).resolves.toBe(false);
+  });
+
+  it("is null when the commits, the fetch or the path cannot be read", async () => {
+    const { root, repo } = makeRepo();
+    dirs.push(root);
+    const tip = branchTip(repo);
+    await expect(advanced(repo, "b".repeat(40), tip)).resolves.toBeNull();
+    await expect(advanced(repo, "HEAD", tip)).resolves.toBeNull();
+    await expect(advanced("relative/path", tip, tip)).resolves.toBeNull();
+    await expect(
+      fetchedBaseAdvanced(repo, tip, tip, { ref: "origin/main", fetched: false }),
+    ).resolves.toBeNull();
+    fixtureGit(repo, ["remote", "set-url", "origin", path.join(root, "missing.git")]);
+    await expect(advanced(repo, tip, tip)).resolves.toBeNull();
   });
 });
 
