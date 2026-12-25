@@ -3,7 +3,15 @@ import type { Host } from "../api/index.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
 import { makeHost, makeTask } from "../test/fixtures.js";
 import { CAPACITY_STALE_AFTER_MS } from "../hostCapacity.js";
-import { computeTaskSlots, countTaskSlots } from "./taskSlots.js";
+import {
+  computeHostSlots,
+  computeTaskSlots,
+  countTaskSlots,
+  hostDot,
+  hostReasons,
+  hostStatusText,
+  shownHostDots,
+} from "./taskSlots.js";
 
 const NOW = Date.parse("2026-10-01T09:00:00Z");
 const GiB = 1024 ** 3;
@@ -94,5 +102,71 @@ describe("computeTaskSlots", () => {
     expect(only(host("a", 1, { ageMs: CAPACITY_STALE_AFTER_MS + 60_000 })).staleAge).toBe(
       "3 min ago",
     );
+  });
+});
+
+const dotsOf = (...hosts: Host[]) => computeHostSlots([], hosts, NOW).map(hostDot);
+const calm = { autoClaimPaused: false, waitingForHost: false };
+
+describe("hostDot", () => {
+  it.each([
+    ["offline", host("a", 1, { health: "offline" }), "grey", "offline"],
+    ["parked", host("a", 1, { drained: true }), "grey", "parked"],
+    ["degraded", host("a", 1, { health: "degraded", ageMs: 0 }), "amber", "connection degraded"],
+    ["needing a re-pair", host("a", 1, { needsRepair: true }), "amber", "needs re-pair"],
+    ["overloaded at 100% per core", host("a", 8), "amber", "overloaded"],
+    ["overloaded past the cap", host("a", 20), "amber", "overloaded"],
+    ["stale", host("a", 1, { ageMs: CAPACITY_STALE_AFTER_MS + 1 }), "amber", "stale reading"],
+    ["without a reading", host("a", 0, { capacity: null }), "green", null],
+    ["a Windows host", host("a", 0, { platform: "win32" }), "green", null],
+    ["a burst host offline", host("a", 1, { health: "offline", role: "burst" }), "grey", "offline"],
+    ["healthy", host("a", 7.9), "green", null],
+  ])("is right for a host %s", (_, input, tone, reason) => {
+    expect(dotsOf(input)[0]).toMatchObject({ tone, reason });
+  });
+
+  it("does not call an offline host's last reading an overload", () => {
+    expect(dotsOf(host("a", 20, { health: "offline" }))[0].overloaded).toBe(false);
+  });
+});
+
+describe("hostStatusText", () => {
+  const off = (id: string, over: Partial<Host> = {}) => host(id, 1, { health: "offline", ...over });
+
+  it("shows only the first that applies", () => {
+    const dots = dotsOf(off("macbook"), host("desktop", 20));
+    const both = { autoClaimPaused: true, waitingForHost: true };
+    expect(hostStatusText(dots, both)).toBe("macbook offline");
+    const busy = dotsOf(host("desktop", 20));
+    expect(hostStatusText(busy, both)).toBe("Auto-claim paused");
+    expect(hostStatusText(busy, { ...calm, waitingForHost: true })).toBe("Waiting for a host");
+    expect(hostStatusText(busy, calm)).toBe("desktop overloaded");
+    expect(hostStatusText(dotsOf(host("desktop", 1)), calm)).toBeNull();
+  });
+
+  it("counts several hosts, and never a burst host that is offline", () => {
+    expect(hostStatusText(dotsOf(off("a"), off("b")), calm)).toBe("2 hosts offline");
+    expect(hostStatusText(dotsOf(host("a", 8), host("b", 9)), calm)).toBe("2 hosts overloaded");
+    expect(hostStatusText(dotsOf(off("a", { role: "burst" })), calm)).toBeNull();
+  });
+
+  it("names every host that is not green", () => {
+    const dots = dotsOf(off("macbook"), host("desktop", 20), host("fine", 1));
+    expect(hostReasons(dots)).toEqual(["macbook offline", "desktop overloaded"]);
+  });
+});
+
+describe("shownHostDots", () => {
+  it("keeps the 5 that most need attention, in the sheet's order", () => {
+    const dots = dotsOf(
+      host("local", 1, { isLocal: true }),
+      host("b", 1),
+      host("burst", 1, { health: "offline", role: "burst" }),
+      host("d", 1),
+      host("e", 20),
+      host("f", 1),
+      host("g", 1, { health: "offline" }),
+    );
+    expect(shownHostDots(dots).map((d) => d.id)).toEqual(["local", "b", "burst", "e", "g"]);
   });
 });

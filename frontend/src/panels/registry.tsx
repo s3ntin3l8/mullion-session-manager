@@ -524,6 +524,8 @@ export function KanbanBoardOverlay(props: {
   onSessionEnded: (session: Session) => void;
   // Phone tier: the board's one-column-at-a-time layout (see UnifiedBoard).
   phone?: boolean;
+  // A sidebar view, the Inbox or Settings is over the board (#4386).
+  covered?: boolean;
   // The left rail is showing the board's statuses (see UnifiedBoard).
   railStatusList?: boolean;
 }) {
@@ -547,6 +549,7 @@ export function KanbanBoardOverlay(props: {
             onOpenSession={props.onOpenSession}
             onSessionEnded={props.onSessionEnded}
             phone={props.phone}
+            covered={props.covered}
             railStatusList={props.railStatusList}
           />
         </Suspense>

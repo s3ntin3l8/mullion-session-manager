@@ -129,6 +129,11 @@
   ],
   "tasks-slots-phone": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
+    "frontend/src/unified-board/PhoneHostStatus.tsx",
+    "frontend/src/unified-board/taskSlots.ts"
+  ],
+  "tasks-phone-host-warning": [
+    "frontend/src/unified-board/PhoneHostStatus.tsx",
     "frontend/src/unified-board/taskSlots.ts"
   ],
   "phone-more": ["frontend/src/PhoneModeBar.tsx"],

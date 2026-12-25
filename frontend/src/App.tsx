@@ -218,6 +218,7 @@ export function App() {
     projectId: null,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [phoneInboxOpen, setPhoneInboxOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
   // Bumped on the Settings ErrorBoundary's own reset — see loadSettings'
   // header comment for why a fresh lazy() payload (not just remounting)
@@ -1132,6 +1133,8 @@ export function App() {
     : undefined;
   const rightHalfOnScreen = !!rightHalfSession && !rightSidebarOpen;
   const phoneViewCovering = isMobile && rightSidebarOpen;
+  // The Inbox and Settings pages cover the screen too, over the Tasks row (#4386).
+  const phoneBoardCovered = phoneViewCovering || (isMobile && (settingsOpen || phoneInboxOpen));
   // The left half's pane, for its header.
   const leftHalfPane = (() => {
     // Only a left-half pane: the active panel can be a right-half one for a
@@ -1452,7 +1455,9 @@ export function App() {
           sidebar project's "+" (the launcher, #3013) and the command box (the
           ⌘K palette), and the theme is in Settings → Appearance.
           The top bar's version label is in Settings → Server. */}
-      {isMobile && (
+      {/* Not in the phone's Tasks mode (#4386): the board's own row, with the
+          host status, is the top row there. */}
+      {isMobile && viewMode !== "kanban" && (
         <Toolbar
           onOpenLauncher={openGlobalLauncher}
           mobileSessionSlot={mobileSessionSwitcher}
@@ -1643,6 +1648,7 @@ export function App() {
                   onOpenSession={onOpenSession}
                   onSessionEnded={onSessionEnded}
                   phone={isMobile}
+                  covered={phoneBoardCovered}
                   railStatusList={leftRailShown}
                 />
               )}
@@ -1742,6 +1748,7 @@ export function App() {
         <PhoneModeBar
           onOpenSettings={() => openSettings()}
           settingsOpen={settingsOpen}
+          onInboxChange={setPhoneInboxOpen}
           onCloseSettings={closeSettings}
           onNewSession={openNewSessionLauncher}
           onOpenSession={onOpenSession}

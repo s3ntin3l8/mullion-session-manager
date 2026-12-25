@@ -412,6 +412,26 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+/* The board's one row (#4386): host status, "Needs you", Select, Filter. It
+   never wraps; only the host status gives up width. */
+.tasks-phone-toolbar-row {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* "Done" and "Select all" take more room than "Select": close the row up, so
+   the slot numbers still show at 360px. */
+.tasks-phone-toolbar-row:has(.task-select-btn.active) {
+  gap: 4px;
+}
+.tasks-phone-toolbar-row > :not(.task-host-status) {
+  flex: none;
+  white-space: nowrap;
 }
 /* Icon-only, at the row's right end (#3288); its count is a badge on the
    icon's corner. */
@@ -1202,10 +1222,6 @@
   display: block;
 }
 .tasks-panel-toolbar--phone .task-select-btn--idle > .task-select-label {
-  display: none;
-}
-/* Room for it on the one row: the slots button keeps its numbers, not its meter. */
-.tasks-panel-toolbar--phone:has(.task-select-btn) .task-slots-phone-btn .task-slots-bar {
   display: none;
 }
 @media (max-width: 767.98px) {

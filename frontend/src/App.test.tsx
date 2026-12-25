@@ -214,6 +214,25 @@ describe("App tier wiring", () => {
     expect(!!screen.queryByTestId("session-bar")).toBe(expected);
   });
 
+  // #4386 — the board's own row is the top row there, with the host status.
+  it("drops the top bar and its session picker in the phone's Tasks mode only", () => {
+    stubWidth("phone");
+    render(<App />);
+    act(() => useDashboardStore.setState({ activePanelId: "session-10" }));
+    for (const mode of ["kanban", "list", "kanban", "list"] as const) {
+      act(() => useDashboardStore.setState({ viewMode: mode }));
+      expect(!!screen.queryByTestId("toolbar")).toBe(mode === "list");
+      expect(!!screen.queryByTestId("session-bar")).toBe(mode === "list");
+      expect(useDashboardStore.getState().activePanelId).toBe("session-10");
+    }
+    // A sidebar view covers the board's row along with the grid it sits in.
+    act(() => useDashboardStore.setState({ viewMode: "kanban" }));
+    act(() => useDashboardStore.getState().openRightSidebarView("git"));
+    expect(screen.getByTestId("kanban-overlay").closest("[inert]")).not.toBeNull();
+    act(() => useDashboardStore.getState().closeRightSidebar());
+    useDashboardStore.setState({ viewMode: "list", activePanelId: null });
+  });
+
   it("renders the plain sidebar + workspace switcher on desktop", () => {
     stubWidth("desktop");
     render(<App />);

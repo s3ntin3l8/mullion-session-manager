@@ -713,9 +713,14 @@ The strip is on every layout, phone included.
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
   Auto opens it from a 1440px window or with more than 8 projects) shows
   the quick views and projects above the filter sections; it edits the same filter
-  state as the row. On phone the row collapses to the "Needs you" chip, the
-  worker slots button and an icon-only Filter button carrying the active-filter
-  count, and the same controls live in the filter sheet; New task is the tab bar's New entry.
+  state as the row. On phone the row collapses to the host status button (see
+  "Worker slots"), the "Needs you" chip, Select and an icon-only Filter button
+  carrying the active-filter count, and the same controls live in the filter
+  sheet; New task is the tab bar's New entry. That row is the top of the screen
+  there (`#4386`): in Tasks mode the phone has no top bar with the session
+  picker, which Workspace mode keeps. The row never wraps, and while a sidebar
+  view, the Inbox or Settings covers it, it is out of focus and the
+  accessibility tree.
   All of these are client-side render filters over the full task list, so a
   drag-and-drop reorder stays correct under any combination of them
   (`absoluteDropIndex`, `#610`). Filter state is saved per browser:
@@ -760,8 +765,8 @@ The strip is on every layout, phone included.
   limit (**Max concurrent claims**), counted over every project whatever the board
   is filtered to. It turns to the warning colour when every slot is in use or a
   task waits for a slot on a full host, adds "paused" while auto-claim is
-  paused, and is absent while Task Master is off. A narrow board or phone
-  shortens it to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
+  paused, and is absent while Task Master is off. A narrow board shortens it
+  to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
   (the local one as "This machine") with its used slots and its own limit
   ("no own limit" when it has none), its state (unreachable, parked, burst),
   its CPU load and free memory, and its running tasks; then the claimed tasks
@@ -773,8 +778,24 @@ The strip is on every layout, phone included.
   host reporting 0 (Windows has no load average); a reading older than two
   minutes, or from a host that is not online, is marked stale. Clicking a host
   sets the board's host filter to it, clicking a task opens it. The hosts are
-  refreshed when the panel opens and every 15 seconds while it is open. On
-  phone the button sits in the filter row and opens the same content in a sheet.
+  refreshed when the panel opens and every 15 seconds while it is open.
+- **Host status on the phone** (`frontend/src/unified-board/PhoneHostStatus.tsx`,
+  `#4386`): in place of the slots button, the first control of the board's row
+  shows one dot per host in the panel's order, then "5/9 slots" with its bar, and
+  opens the same panel in a sheet. A dot is grey for a host that is offline or
+  parked; amber for a degraded connection, a needed re-pair, a CPU load of 100%
+  per core or more, or a stale reading; green otherwise, a host with no CPU
+  reading included. With more than 5 hosts it shows the 5 that most need
+  attention, and "+N". When something is wrong a text replaces "slots" and the
+  bar, the first of: "<host> offline" (or "2 hosts offline"; a burst host never
+  causes it), "Auto-claim paused", "Waiting for a host", "<host> overloaded" (or
+  "2 hosts overloaded"). The accessible name says the slots and every host that
+  is not green, with why. Short of room the bar goes first, then the text gets an
+  ellipsis. While Task Master is off (or its settings have not loaded) it shows
+  only the dots and "Hosts" and is not a button. While the board is on screen
+  the hosts are refreshed when it appears and every 60 seconds, not in a hidden
+  page, not while the sheet is open (which has its own 15-second refresh) and
+  not under a covering view.
 - **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
   carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
   come first, in `(boardOrder, id)` order, and Ready tasks follow in the same
