@@ -15,7 +15,8 @@ type ProjectRow = typeof projects.$inferSelect;
 
 /** A conflict round that was handed to review and has no verdict on record.
  * `resumeRoundReason` with no seed says the round that just ended was the
- * conflict return itself, not a later reject or retry. */
+ * conflict return itself, not a later reject. A retry keeps both, and records
+ * `conflictReturnProgress` instead. */
 function awaitsJudgement(task: TaskRow): boolean {
   return (
     task.status === "reviewing" &&
