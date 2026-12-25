@@ -113,7 +113,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
       const { app, taskId } = await pendingMerge();
       mockGetPullRequestReviewDecision.mockRejectedValue(new Error("GraphQL error"));
 
-      expect(await mergeErrorAfterTick(app, taskId)).toContain("Required checks");
+      expect(await mergeErrorAfterTick(app, taskId)).toContain("GitHub blocks the merge");
     });
 
     // D1/D3 — a live dry run (2026-08-27) confirmed this exact deadlock:
@@ -126,7 +126,8 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
     // deliberately doesn't have).
     describe("blocked -> unresolved review conversations (D1/D3)", () => {
       const oneConversation = "Blocked on 1 unresolved review conversation";
-      const generic = "Required checks are red or still pending";
+      const generic =
+        "GitHub blocks the merge without giving a reason — look at the pull request on GitHub";
 
       /** A blocked task whose verdict is `verdict`, with Mullion's own stale thread open. */
       async function ownThreadWithVerdict(verdict: string) {
@@ -281,7 +282,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
         "does not re-assert when GitHub already reports APPROVED (no spin)",
         "APPROVED",
         "reviewer_tok",
-        "Required checks",
+        "GitHub blocks the merge",
       ],
       [
         "does not re-assert, and reports the specific message, when no reviewer App is configured",

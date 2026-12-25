@@ -50,11 +50,35 @@ import {
   type MergeNeedsHumanReason,
 } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
+import { settleWorkflowConflict } from "./task-merge-workflow.js";
 import { resolveMullionOwnThreadsIfClean } from "./task-own-threads.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 
-/** The generic message — the one a blocked PR falls back to. */
-const GENERIC_BLOCKED_MESSAGE = "Required checks are red or still pending";
+/** The message a blocked PR falls back to when no check explains it either. */
+const UNEXPLAINED_BLOCKED_MESSAGE =
+  "GitHub blocks the merge without giving a reason — look at the pull request on GitHub";
+
+const MAX_NAMED_CHECKS = 5;
+
+/** Names the checks a blocked PR waits for: red, pending or cancelled. */
+function waitingChecksMessage(runs: CheckRunResult[]): string | null {
+  const names = [
+    ...new Set(
+      checkNames(
+        runs,
+        (run) =>
+          run.conclusion === null ||
+          run.conclusion === "cancelled" ||
+          isRedCheckConclusion(run.conclusion),
+      ),
+    ),
+  ];
+  if (names.length === 0) return null;
+  const more = names.length - MAX_NAMED_CHECKS;
+  return `Waiting for ${names.length} check${names.length === 1 ? "" : "s"}: ${names
+    .slice(0, MAX_NAMED_CHECKS)
+    .join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
 
 /** What the unexplained-hold log line reports — never the token itself. */
 type UnexplainedHold = {
@@ -104,8 +128,9 @@ function logUnexplainedHold(app: FastifyInstance, hold: UnexplainedHold): void {
  *
  * Records the merge error (and, once the coverage budget is spent, the
  * `ci-status-stalled` needs-human reason) and logs a hold nothing explains. It
- * never merges and never re-reads the PR: the caller has already classified
- * this tick.
+ * merges in one case only, an approved workflow change whose file the base
+ * branch changed too (task-merge-workflow.ts), and answers `merged` so the
+ * caller can finish the task.
  */
 export async function holdBlockedPullRequest(
   app: FastifyInstance,
@@ -116,11 +141,13 @@ export async function holdBlockedPullRequest(
     token: string;
     prNumber: number;
     headSha: string;
+    baseRef: string;
+    title: string;
     mergeableState: string;
     mergeable: boolean | null;
     credentialSource: GitHubCredentialSource;
   },
-): Promise<void> {
+): Promise<"merged" | "held"> {
   const { repoRef, token, prNumber, headSha } = args;
 
   // #737 — `mergeable_state: "blocked"` collapses several distinct
@@ -231,7 +258,7 @@ export async function holdBlockedPullRequest(
         // Don't record an error — the next sweep tick re-reads
         // GitHub's fresh mergeable_state instead of retrying a merge
         // this tick already knows is still blocked on stale data.
-        return;
+        return "held";
       } catch (err) {
         app.log.warn(
           { err, taskId: task.id, prNumber },
@@ -264,7 +291,9 @@ export async function holdBlockedPullRequest(
   // derives the cause from OBSERVED unresolved threads instead, which
   // is more precise anyway: it answers "is THIS PR actually blocked on
   // a conversation," not "does the branch require one."
-  let message = GENERIC_BLOCKED_MESSAGE;
+  let message = UNEXPLAINED_BLOCKED_MESSAGE;
+  // Whether the conversations were read, so "none open" is known.
+  let threadsRead = false;
   let blockedDetail: MergeBlockedThreads | null = null;
   // Whether something OTHER than a check already explains the hold. Only
   // then can the generic message be replaced by the coverage stall (#2971)
@@ -320,6 +349,7 @@ export async function holdBlockedPullRequest(
         blockedDetail = blocking.detail;
         explainedByReview = true;
       }
+      threadsRead = true;
     } catch (err) {
       app.log.warn(
         { err, taskId: task.id, prNumber },
@@ -366,10 +396,13 @@ export async function holdBlockedPullRequest(
     // status. An unreadable list leaves the generic message in place.
     checkRuns = await readPrCheckRuns(app, task, token, repoRef, headSha, "blocked-merge");
   }
+  const runs = checkRuns?.ok ? checkRuns.runs : [];
+  const waitingChecks = waitingChecksMessage(runs);
+  if (checkRuns && waitingChecks) message = waitingChecks;
+  const fallback = message;
   // A failed decision read still reads the checks (the log below needs them),
   // but must not name a stuck status.
   if (checkRuns && reviewDecision !== undefined) {
-    const runs = checkRuns.ok ? checkRuns.runs : [];
     const coverage = await holdForStuckCoverageStatus(app, task, {
       repoRef,
       headSha,
@@ -386,8 +419,28 @@ export async function holdBlockedPullRequest(
     needsHumanReason = coverage.reason ?? needsHumanReason;
   }
 
-  if (checkRuns && message === GENERIC_BLOCKED_MESSAGE) {
-    const runs = checkRuns.ok ? checkRuns.runs : [];
+  // Only once every other cause is ruled out, each by a read that answered.
+  if (
+    args.credentialSource === "app" &&
+    reviewDecision !== undefined &&
+    threadsRead &&
+    !explainedByReview &&
+    checkRuns?.ok &&
+    !waitingChecks &&
+    message === fallback
+  ) {
+    const outcome = await settleWorkflowConflict(app, task, project, {
+      repoRef,
+      token,
+      prNumber,
+      headSha,
+      baseRef: args.baseRef,
+      title: args.title,
+    });
+    if (outcome !== "not-applicable") return outcome;
+  }
+
+  if (checkRuns && !explainedByReview && message === fallback) {
     logUnexplainedHold(app, {
       taskId: task.id,
       prNumber,
@@ -411,4 +464,5 @@ export async function holdBlockedPullRequest(
   }
 
   recordMergeError(app, task.id, message, needsHumanReason, blockedDetail);
+  return "held";
 }

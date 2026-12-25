@@ -102,8 +102,8 @@ describe("derivePrPhase", () => {
     );
   });
 
-  it("treats a BLOCKED merge state as review_pending unless CI is the blocker", () => {
-    expect(derivePrPhase({ ...base, mergeStateStatus: "BLOCKED" })).toBe("review_pending");
+  it("treats a BLOCKED merge state on an approved PR as blocked unless CI is the blocker", () => {
+    expect(derivePrPhase({ ...base, mergeStateStatus: "BLOCKED" })).toBe("blocked");
     expect(derivePrPhase({ ...base, mergeStateStatus: "BLOCKED", ciStatus: "in_progress" })).toBe(
       "ci_pending",
     );
@@ -120,12 +120,30 @@ describe("derivePrPhase", () => {
     );
   });
 
+  it("says blocked, never awaiting review, for an approved PR GitHub blocks", () => {
+    const blocked = { ...base, mergeStateStatus: "BLOCKED", unresolvedThreads: 0 };
+    const approved = {
+      ...blocked,
+      reviewDecision: "APPROVED" as const,
+      ciStatus: "success" as const,
+    };
+    expect(derivePrPhase(approved)).toBe("blocked");
+    expect(derivePrPhase({ ...approved, requestedReviewers: ["a"] })).toBe("blocked");
+    expect(derivePrPhase({ ...blocked, reviewers: [{ state: "APPROVED" }] })).toBe("blocked");
+    expect(derivePrPhase({ ...approved, ciStatus: "in_progress" })).toBe("ci_pending");
+    expect(derivePrPhase({ ...approved, ciStatus: null, ciFetched: false })).toBe("unknown");
+    expect(derivePrPhase({ ...blocked, reviewDecision: "REVIEW_REQUIRED" })).toBe("review_pending");
+    expect(derivePrPhase({ ...blocked, reviewDecision: null, requestedReviewers: ["a"] })).toBe(
+      "review_pending",
+    );
+  });
+
   it("says unknown, not waiting, when the thread lookup did not answer", () => {
     const blocked = { ...base, mergeStateStatus: "BLOCKED" };
     expect(derivePrPhase({ ...blocked, unresolvedThreads: null })).toBe("unknown");
     // A caller that does not track threads at all keeps its behaviour.
-    expect(derivePrPhase({ ...blocked })).toBe("review_pending");
-    expect(derivePrPhase({ ...blocked, unresolvedThreads: 0 })).toBe("review_pending");
+    expect(derivePrPhase({ ...blocked })).toBe("blocked");
+    expect(derivePrPhase({ ...blocked, unresolvedThreads: 0 })).toBe("blocked");
   });
 
   it("does not blame conversations when CI was never read", () => {
@@ -141,7 +159,7 @@ describe("derivePrPhase", () => {
     expect(derivePrPhase(blocked)).toBe("threads_unresolved");
     expect(derivePrPhase({ ...blocked, reviewDecision: "REVIEW_REQUIRED" })).toBe("review_pending");
     expect(derivePrPhase({ ...blocked, ciStatus: "in_progress" })).toBe("ci_pending");
-    expect(derivePrPhase({ ...blocked, unresolvedThreads: 0 })).toBe("review_pending");
+    expect(derivePrPhase({ ...blocked, unresolvedThreads: 0 })).toBe("blocked");
     expect(derivePrPhase({ ...base, unresolvedThreads: 2 })).toBe("ready_to_merge");
   });
 

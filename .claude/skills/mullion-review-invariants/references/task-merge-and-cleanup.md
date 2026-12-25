@@ -68,7 +68,10 @@ approval; `evaluateWorkflowGate` yields `clear`, `unverified`, `held` or
 or `workflowFiles` is non-empty; a host that cannot resolve the base ref used to
 return an empty diff, which read as clear. The elevated token goes only to the
 push call (`pushToken ?? token`); every PR API call keeps the ordinary token,
-with no fallback to a personal token.
+with no fallback to a personal token. The one exception is
+`settleWorkflowConflict` (`task-merge-workflow.ts`): when the approval covers the
+head and the base changed the same workflow file, the elevated token reads that
+PR once and merges it, pinned to the checked head SHA, only if it reads `clean`.
 
 **Breaks.** A workflow edit pushed under the ordinary token unchecked, or the
 reverse, a fleet-wide push stop on hosts that predate the flag.

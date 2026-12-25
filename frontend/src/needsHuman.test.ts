@@ -57,6 +57,11 @@ describe("needsHumanText", () => {
     expect(isMergeNeedsHumanReason("review-comments-incomplete")).toBe(true);
   });
 
+  it("names a workflow change GitHub will not let Mullion merge as merge-tied", () => {
+    expect(needsHumanText("workflow-merge")).toContain("merge it on GitHub");
+    expect(isMergeNeedsHumanReason("workflow-merge")).toBe(true);
+  });
+
   it("reads a missing reason as the round cap — the original, still most common, case", () => {
     expect(needsHumanText(null)).toBe("round cap reached");
     expect(needsHumanText(undefined)).toBe("round cap reached");

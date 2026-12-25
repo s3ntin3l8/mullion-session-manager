@@ -15,6 +15,7 @@ export type NeedsHumanReason =
   | "pr-closed"
   | "ci-status-stalled"
   | "review-comments-incomplete"
+  | "workflow-merge"
   | "ci-unfixable"
   | "ci-still-red"
   | "ci-cancelled"
@@ -91,13 +92,15 @@ export function isMergeNeedsHumanReason(
   | "blocked-threads"
   | "pr-closed"
   | "ci-status-stalled"
-  | "review-comments-incomplete" {
+  | "review-comments-incomplete"
+  | "workflow-merge" {
   return (
     reason === "rebase-exhausted" ||
     reason === "blocked-threads" ||
     reason === "pr-closed" ||
     reason === "ci-status-stalled" ||
-    reason === "review-comments-incomplete"
+    reason === "review-comments-incomplete" ||
+    reason === "workflow-merge"
   );
 }
 
@@ -167,6 +170,8 @@ export function needsHumanText(
       return "auto-rebase gave up, the PR still conflicts with main";
     case "blocked-threads":
       return "merge blocked on unresolved review conversations";
+    case "workflow-merge":
+      return "GitHub will not let Mullion merge this workflow change — merge it on GitHub";
     case "pr-closed":
       return "the PR was closed without merging, so nothing landed";
     case "review-post-failed":

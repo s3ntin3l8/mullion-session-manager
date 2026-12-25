@@ -326,7 +326,9 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     // The message names the stuck status instead of the generic "required
     // checks" one.
     expect(row.mergeError).toContain("codecov/patch");
-    expect(row.mergeError).not.toBe("Required checks are red or still pending");
+    expect(row.mergeError).not.toBe(
+      "GitHub blocks the merge without giving a reason — look at the pull request on GitHub",
+    );
     // Neutral noun: on a `blocked` PR the status may be the REQUIRED one
     // holding the PR, so it must not be called "non-required" the way the
     // `unstable` arm's message calls it.
@@ -416,7 +418,7 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     expect(row.coverageReuploadCount).toBe(0);
     // The blocked arm's own message stands: the PR is blocked on a check
     // that is still running.
-    expect(row.mergeError).toBe("Required checks are red or still pending");
+    expect(row.mergeError).toBe("Waiting for 2 checks: codecov/patch, test-node / test-merge");
     await app.close();
   });
 
@@ -445,9 +447,9 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
       expect(row.coverageReuploadHeadSha).toBeNull();
       // Not a provider stall: nobody is flagged for it.
       expect(row.needsHumanReason).toBeNull();
-      // The blocked arm's own message stands, and it names no stuck status.
-      expect(row.mergeError).toBe("Required checks are red or still pending");
-      expect(row.mergeError).not.toContain("codecov/patch");
+      // The blocked arm's own message stands, and it claims no stall.
+      expect(row.mergeError).toBe("Waiting for 2 checks: codecov/patch, test-node / test-merge");
+      expect(row.mergeError).not.toContain("Codecov-side stall");
     } finally {
       // Closed even when an assertion fails: a leaked app keeps the hooks
       // socket bound, and the NEXT test cannot even build one.
@@ -477,7 +479,9 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
       expect(row.coverageReuploadCount).toBe(1);
       // The status really is the thing holding the PR, so the message names it.
       expect(row.mergeError).toContain("codecov/patch");
-      expect(row.mergeError).not.toBe("Required checks are red or still pending");
+      expect(row.mergeError).not.toBe(
+        "GitHub blocks the merge without giving a reason — look at the pull request on GitHub",
+      );
     } finally {
       await app.close();
     }
@@ -495,11 +499,11 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     expect(mockRerunJob).not.toHaveBeenCalled();
     const row = getTask(app, id);
     expect(row.coverageReuploadCount).toBe(0);
-    expect(row.mergeError).toBe("Required checks are red or still pending");
+    expect(row.mergeError).toBe("Waiting for 1 check: codecov/patch");
     await app.close();
   });
 
-  it("keeps the generic message and re-runs nothing when a check on the head is red", async () => {
+  it("names the checks and re-runs nothing when a check on the head is red", async () => {
     const app = await buildApp();
     const id = await createTask(app);
     // A red check needs a fix, not a coverage re-upload — the same skip the
@@ -523,7 +527,7 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     const row = getTask(app, id);
     expect(row.coverageReuploadCount).toBe(0);
     // The blocked arm's own message stands: the PR is blocked on a red check.
-    expect(row.mergeError).toBe("Required checks are red or still pending");
+    expect(row.mergeError).toBe("Waiting for 2 checks: codecov/patch, test-node / test-merge");
     await app.close();
   });
 
@@ -553,7 +557,9 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     expect(mockRerunJob).not.toHaveBeenCalled();
     const row = getTask(app, id);
     expect(row.coverageReuploadCount).toBe(0);
-    expect(row.mergeError).toBe("Required checks are red or still pending");
+    expect(row.mergeError).toBe(
+      "GitHub blocks the merge without giving a reason — look at the pull request on GitHub",
+    );
     await app.close();
   });
 
@@ -570,7 +576,7 @@ describe("#2971 — a stuck non-Actions status on a blocked PR", () => {
     expect(mockRerunJob).not.toHaveBeenCalled();
     const row = getTask(app, id);
     expect(row.coverageReuploadCount).toBe(0);
-    expect(row.mergeError).toBe("Required checks are red or still pending");
+    expect(row.mergeError).toBe("Waiting for 1 check: codecov/patch");
     await app.close();
   });
 });

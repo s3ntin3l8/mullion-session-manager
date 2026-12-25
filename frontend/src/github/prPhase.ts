@@ -25,6 +25,7 @@ export const PHASE_LABEL: Record<PrPhase, string> = {
   reviewed: "Reviewed",
   threads_unresolved: "Unresolved conversations",
   behind: "Behind base",
+  blocked: "Blocked by GitHub",
   ci_pending: "CI running",
   ready_to_merge: "Ready to merge",
   unknown: "Status unknown",
@@ -496,6 +497,15 @@ function mergeStatusBase(input: PrStatusInput): DimStatus {
       text: `Blocked: ${PHASE_LABEL.draft.toLowerCase()}`,
       label: "Draft",
       short: "Draft",
+    };
+  }
+  if (phase === "blocked") {
+    return {
+      tone,
+      glyph: "⋯",
+      text: PHASE_LABEL.blocked,
+      label: PHASE_LABEL.blocked,
+      short: "Blocked",
     };
   }
   const blocked =

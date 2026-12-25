@@ -14,6 +14,11 @@ describe("nextStep", () => {
     });
     expect(nextStep("conflicts", 0)).toMatchObject({ kind: "handoff", label: "Fix conflicts" });
     expect(nextStep("ci_failing", 0)).toMatchObject({ kind: "checks" });
+    expect(nextStep("blocked", 0)).toMatchObject({
+      kind: "none",
+      label: "Blocked by GitHub",
+      disabled: true,
+    });
     expect(nextStep("review_pending", 0)).toMatchObject({ kind: "reReview" });
     expect(nextStep("reviewed", 0)).toMatchObject({ kind: "reReview" });
   });
