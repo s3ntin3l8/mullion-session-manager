@@ -9,6 +9,8 @@ import { HostConfigModal } from "../../HostConfigModal.js";
 import { HostBackgroundShare } from "./HostBackgroundShare.js";
 import { HostMaxTaskWorkers } from "./HostMaxTaskWorkers.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
+import { HostUpdateFailure } from "./HostUpdateFailure.js";
+import { currentUpdateFailure } from "./updateFailureText.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
 import { formatRelativeUntil } from "../../relativeTime.js";
@@ -679,6 +681,10 @@ export function HostsSection() {
             // Issue #3573 / #3619 — the row's chip comes from the same shared
             // function as the places that name a host, so they cannot differ.
             const chip = repairChip(host);
+            const updateFailure = currentUpdateFailure(
+              updateInfo[host.id],
+              applyingUpdate[host.id] ?? false,
+            );
             return (
               <ListRow
                 key={host.id}
@@ -874,7 +880,13 @@ export function HostsSection() {
                   </>
                 }
                 footer={
-                  <HostBackgroundShare host={host} onSave={(patch) => updateHost(host.id, patch)} />
+                  <>
+                    {updateFailure && <HostUpdateFailure failure={updateFailure} />}
+                    <HostBackgroundShare
+                      host={host}
+                      onSave={(patch) => updateHost(host.id, patch)}
+                    />
+                  </>
                 }
                 trailing={
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -937,7 +949,12 @@ export function HostsSection() {
                               onClick={() => applyHostUpdate(host.id)}
                               disabled={applying}
                             >
-                              {applying ? `${info.status.phase}…` : "Update"}
+                              {applying
+                                ? // Until the agent answers, the status is still the last failure.
+                                  `${info.status.phase === "failed" ? "starting" : info.status.phase}…`
+                                : updateFailure
+                                  ? "Try again"
+                                  : "Update"}
                             </SecondaryButton>
                           ) : (
                             <HostUpdateUnavailable info={info} />
