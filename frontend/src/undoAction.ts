@@ -12,13 +12,15 @@ export const newUndoToken = (): string =>
 async function undo(token: string): Promise<void> {
   const { pushToast, refreshTasks } = useDashboardStore.getState();
   try {
-    const { skipped } = await api.undoTaskAction(token);
+    const { skipped, epicsSkipped } = await api.undoTaskAction(token);
     await refreshTasks();
-    if (skipped > 0) {
-      pushToast({
-        kind: "info",
-        message: `${skipped} ${skipped === 1 ? "task" : "tasks"} could not be restored: changed since.`,
-      });
+    const left = [
+      skipped > 0 && `${skipped} ${skipped === 1 ? "task" : "tasks"}`,
+      epicsSkipped > 0 && "the epic's Do next mark",
+    ].filter(Boolean);
+    if (left.length > 0) {
+      const text = `${left.join(" and ")} could not be restored: changed since.`;
+      pushToast({ kind: "info", message: text[0].toUpperCase() + text.slice(1) });
     }
   } catch (err) {
     pushToast({ kind: "error", message: describeError(err) });

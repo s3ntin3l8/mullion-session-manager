@@ -86,6 +86,45 @@ function taskIssueKey(task: QueueTask): string | null {
   return match ? issueKey(match[1], match[2], task.issueNumber) : null;
 }
 
+interface BacklogDistance {
+  id: number;
+  /** Blocker edges from the task to it; 0 for a Backlog task itself. */
+  distance: number;
+}
+
+/**
+ * For each task that is in Backlog or waits for one that is: the nearest such
+ * task, the first in blocker order among equally near ones. One walk for all
+ * tasks, since an epic's mark can mark hundreds of them.
+ */
+function nearestBacklog(
+  openTasks: readonly QueueTask[],
+  blockersOf: ReadonlyMap<number, readonly QueueTask[]>,
+  waiters: ReadonlyMap<number, ReadonlySet<number>>,
+): Map<number, BacklogDistance> {
+  const distance = new Map<number, number>();
+  const nearestFirst: number[] = [];
+  const reach = (id: number, at: number) => {
+    if (distance.has(id)) return;
+    distance.set(id, at);
+    nearestFirst.push(id);
+  };
+  for (const task of openTasks) if (task.status === "backlog") reach(task.id, 0);
+  for (let i = 0; i < nearestFirst.length; i++) {
+    const at = distance.get(nearestFirst[i])! + 1;
+    for (const waiter of waiters.get(nearestFirst[i]) ?? []) reach(waiter, at);
+  }
+
+  const found = new Map<number, BacklogDistance>();
+  for (const id of nearestFirst) {
+    const at = distance.get(id)!;
+    const via =
+      at === 0 ? undefined : blockersOf.get(id)!.find((b) => distance.get(b.id) === at - 1);
+    found.set(id, { id: via ? found.get(via.id)!.id : id, distance: at });
+  }
+  return found;
+}
+
 /** Each open task's place in the queue. Linear in tasks and blocker edges. */
 export function queueOrder(
   openTasks: readonly QueueTask[],
@@ -179,18 +218,16 @@ export function queueOrder(
   for (const task of sorted) if (!places.has(task.id)) place(task, null, null);
 
   // Named on every marked task, including one an earlier mark already covered.
+  const backlog = nearestBacklog(openTasks, blockersOf, waiters);
   for (const root of marked) {
-    const seen = new Set([root.id]);
-    const queue = [root];
-    for (let i = 0; i < queue.length; i++) {
-      for (const blocker of blockersOf.get(queue[i].id) ?? []) {
-        if (seen.has(blocker.id)) continue;
-        seen.add(blocker.id);
-        queue.push(blocker);
-      }
+    // The first of its blockers that is nearest to a Backlog task leads there.
+    let best: BacklogDistance | undefined;
+    for (const blocker of blockersOf.get(root.id) ?? []) {
+      const found = backlog.get(blocker.id);
+      if (found && (!best || found.distance < best.distance)) best = found;
     }
-    const backlog = queue.find((t) => t.id !== root.id && t.status === "backlog");
-    if (backlog) places.get(root.id)!.waitsInBacklog = backlog.id;
+    // A cycle can lead back to a marked task that is in Backlog itself.
+    if (best && best.id !== root.id) places.get(root.id)!.waitsInBacklog = best.id;
   }
   return places;
 }

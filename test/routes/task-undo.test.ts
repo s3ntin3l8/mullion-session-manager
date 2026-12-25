@@ -88,7 +88,7 @@ describe("undo and epic mark routes", () => {
     }
     app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, first)).run();
 
-    expect((await undo()).json()).toEqual({ restored: 1, skipped: 1 });
+    expect((await undo()).json()).toEqual({ restored: 1, skipped: 1, epicsSkipped: 0 });
     const state = new Map(rows().map((r) => [r[0], r.slice(1)]));
     expect(state.get(first)![0]).toBe("in_progress");
     expect(state.get(second)).toEqual(["backlog", 2, false, null]);
@@ -147,8 +147,13 @@ describe("undo and epic mark routes", () => {
     expect([...board.keys()]).toEqual([...places.keys()]);
     expect(places.get(child)!.rank).toBe(0);
 
-    expect((await undo()).json()).toEqual({ restored: 0, skipped: 0 });
+    expect((await undo()).json()).toEqual({ restored: 0, skipped: 0, epicsSkipped: 0 });
     expect(app.db.select().from(epicMarks).all()).toEqual([]);
+
+    // A mark that is gone already is reported apart from the tasks.
+    await POST(app, `/api/epic-marks?undo=${TOKEN}`, { repo: "o/r", number: 7 });
+    app.db.delete(epicMarks).run();
+    expect((await undo()).json()).toEqual({ restored: 0, skipped: 0, epicsSkipped: 1 });
 
     await POST(app, "/api/epic-marks", { repo: "o/r", number: 7 });
     expect((await DELETE(app, "/api/epic-marks?repo=O%2FR&number=7")).statusCode).toBe(200);

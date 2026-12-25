@@ -146,7 +146,7 @@ actually about to try, bounded three ways, cheapest first:
 
 `autoClaimReadyTasks` and the dispatch sweep order their candidates with
 `queueOrder` (`shared/task-queue-order.ts`, read by `task-claim-order.ts`):
-"Do next", `Priority:`, hand-placed positions, how many open tasks each one
+"Do next", `Priority:`, the project's priority, hand-placed positions, how many open tasks each one
 unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
 describes. A trigger clears `placedByHand` on every
 status change, and `doNextAt` when the new status is `reviewing`, `done`,

@@ -164,7 +164,7 @@ describe("autoClaimReadyTasks — project priority and marked epics (#4490)", ()
     cleanup?.();
     cleanup = null;
 
-    expect(applyUndo(app, "undo-token-1")).toEqual({ restored: 2, skipped: 0 });
+    expect(applyUndo(app, "undo-token-1")).toEqual({ restored: 2, skipped: 0, epicsSkipped: 0 });
     expect(claimed()).toEqual([]);
     expect(app.db.select().from(epicMarks).all()).toEqual([]);
   });

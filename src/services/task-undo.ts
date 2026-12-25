@@ -4,7 +4,7 @@
 // its own transaction, what it changed. Undo puts that back in one transaction
 // and leaves alone whatever has changed since. In memory: after a restart there
 // is nothing to undo.
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { epicMarks, tasks } from "../db/schema.js";
 import { epicKeyFor, type QueuePlace } from "../shared/task-queue-order.js";
@@ -230,6 +230,7 @@ export function applyUndo(
   const restored: { before: TaskSnapshot; after: TaskSnapshot }[] = [];
   const touched = new Map<number, number>();
   let skipped = 0;
+  let epicsSkipped = 0;
   app.db.transaction((tx) => {
     for (const { before, after, lost } of entry.tasks.values()) {
       const [current] = snapshot(tx, [before.id]);
@@ -270,7 +271,7 @@ export function applyUndo(
     }
     for (const epic of entry.epics.values()) {
       if (epicMarkAt(tx, epic.repo, epic.number) !== epic.after) {
-        skipped++;
+        epicsSkipped++;
         continue;
       }
       const where = and(eq(epicMarks.repo, epic.repo), eq(epicMarks.issueNumber, epic.number));
@@ -299,7 +300,7 @@ export function applyUndo(
     broadcastTaskEvent({ taskId, projectId, kind: "queue", ts: Date.now() });
   }
   if (entry.epics.size > 0) broadcastEpicProjects(app, [...entry.epics.values()]);
-  return { restored: restored.length, skipped };
+  return { restored: restored.length, skipped, epicsSkipped };
 }
 
 function broadcastEpicProjects(app: FastifyInstance, epics: readonly EpicChange[]): void {
@@ -307,7 +308,12 @@ function broadcastEpicProjects(app: FastifyInstance, epics: readonly EpicChange[
     const rows = app.db
       .select({ id: tasks.id, projectId: tasks.projectId })
       .from(tasks)
-      .where(eq(tasks.parentIssueNumber, epic.number))
+      .where(
+        and(
+          eq(tasks.parentIssueNumber, epic.number),
+          sql`lower(${tasks.parentIssueRepo}) = ${epic.repo.toLowerCase()}`,
+        ),
+      )
       .all();
     for (const [projectId, taskId] of new Map(rows.map((r) => [r.projectId, r.id]))) {
       broadcastTaskEvent({ taskId, projectId, kind: "queue", ts: Date.now() });

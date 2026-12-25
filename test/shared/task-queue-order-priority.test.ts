@@ -104,13 +104,25 @@ describe("a marked epic", () => {
     expect(ids(after)).toEqual([3, 1, 2, 9]);
   });
 
-  it("stays fast over 600 open tasks", () => {
-    const all = Array.from({ length: 600 }, (_, i) =>
-      task(i + 1, {
-        ...(i % 3 === 0 ? inEpic(50) : {}),
+  // Field reads rather than a clock: a lookup that scans the list for each task
+  // reads hundreds of thousands, however loaded the host is.
+  it("stays linear over 600 open tasks of one marked epic in a chain", () => {
+    let reads = 0;
+    const all = Array.from({ length: 600 }, (_, i) => {
+      const row = task(i + 1, {
+        ...inEpic(50),
         ...(i > 0 ? { dependencyCount: 1, blockers: [{ owner: "o", repo: "r", number: i }] } : {}),
-      }),
-    );
-    expect(queueOrder(all).size).toBe(600);
+      });
+      return new Proxy(row, {
+        get: (target, key: keyof QueueTask) => {
+          reads++;
+          return target[key];
+        },
+      });
+    });
+    const places = queueOrder(all);
+    expect(places.size).toBe(600);
+    expect(places.get(600)).toMatchObject({ doNextEpic: "o/r#100" });
+    expect(reads).toBeLessThan(600 * 100);
   });
 });

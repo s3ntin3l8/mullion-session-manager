@@ -84,7 +84,7 @@ async function takeUndo(): Promise<void> {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  vi.spyOn(api, "undoTaskAction").mockResolvedValue({ restored: 1, skipped: 0 });
+  vi.spyOn(api, "undoTaskAction").mockResolvedValue({ restored: 1, skipped: 0, epicsSkipped: 0 });
 });
 
 describe("marking an epic on the board", () => {
@@ -125,7 +125,7 @@ describe("marking an epic on the board", () => {
 describe("Undo on the board", () => {
   it("offers Undo after a drop, with the drop's own token, and says what stayed", async () => {
     tasks = [ready(1), ready(2)];
-    vi.mocked(api.undoTaskAction).mockResolvedValue({ restored: 1, skipped: 2 });
+    vi.mocked(api.undoTaskAction).mockResolvedValue({ restored: 1, skipped: 2, epicsSkipped: 0 });
     renderBoard();
     fireEvent.dragStart(card("task 2"), drag(2));
     dropOnHalf(card("task 1"), drag(2).dataTransfer, "upper");
