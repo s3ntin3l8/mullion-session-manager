@@ -114,7 +114,11 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
 
     /** Issue #4205 — mirrors PUT /internal/background-pool. The agent answers
      * once systemd has applied it; an older build answers 404. */
-    async setBackgroundPool(share: { cpuPercent: number; memoryPercent: number }): Promise<void> {
+    async setBackgroundPool(share: {
+      cpuPercent: number;
+      memoryPercent: number;
+      borrowPercent?: number;
+    }): Promise<void> {
       await request<void>(
         "/internal/background-pool",
         jsonBody("PUT", share),

@@ -73,6 +73,34 @@ describe("PATCH /api/hosts/:id background share (#4205)", () => {
     await vi.waitFor(() => expect(apply).toHaveBeenLastCalledWith(limits(70, 70)));
   });
 
+  it("saves the borrowing value and refuses one below the guaranteed share", async () => {
+    const app = await open();
+    const set = await patchHost(app, "local", { backgroundCpuBorrowPercent: 80 });
+    expect(set.json()).toMatchObject({ backgroundCpuBorrowPercent: 80 });
+
+    for (const body of [
+      { backgroundCpuBorrowPercent: 60 },
+      { backgroundCpuBorrowPercent: 80, backgroundCpuPercent: 85 },
+    ]) {
+      const refused = await patchHost(app, "local", body);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().message).toContain("backgroundCpuBorrowPercent");
+      expect(refused.json().message).toContain("backgroundCpuPercent");
+    }
+    for (const bad of [9, 101, 50.5, "80"]) {
+      const refused = await patchHost(app, "local", { backgroundCpuBorrowPercent: bad });
+      expect(refused.statusCode, JSON.stringify(bad)).toBe(400);
+    }
+
+    // Raising the guaranteed value above the stored one means "no borrowing".
+    const raised = await patchHost(app, "local", { backgroundCpuPercent: 85 });
+    expect(raised.statusCode).toBe(200);
+    await patchHost(app, "local", {
+      backgroundCpuPercent: null,
+      backgroundCpuBorrowPercent: null,
+    });
+  });
+
   it("refuses out-of-range, non-integer and non-number values", async () => {
     const app = await open();
     for (const key of ["backgroundCpuPercent", "backgroundMemoryPercent"]) {
@@ -111,6 +139,19 @@ describe("PATCH /api/hosts/:id background share (#4205)", () => {
     const res = await patchHost(app, id, { backgroundCpuPercent: 25 });
     expect(res.statusCode).toBe(200);
     await vi.waitFor(() => expect(received).toEqual([{ cpuPercent: 25, memoryPercent: 70 }]));
+  });
+
+  it("sends a set borrowing value along", async () => {
+    const { agent, received } = await agentStub();
+    const app = await open();
+    const id = await remoteHostId(app, "borrow-remote");
+    closers.push(async () => disconnect());
+    const disconnect = connectTestChannel(app, agent, id);
+
+    await patchHost(app, id, { backgroundCpuBorrowPercent: 75 });
+    await vi.waitFor(() =>
+      expect(received).toEqual([{ cpuPercent: 70, memoryPercent: 70, borrowPercent: 75 }]),
+    );
   });
 
   it("saves for an offline host and sends the values once its channel connects", async () => {

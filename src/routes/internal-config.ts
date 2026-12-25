@@ -389,17 +389,20 @@ export function registerConfigRoutes(app: FastifyInstance): void {
 
   // Issue #4205 — the primary sends this host's background share; the limits
   // are computed here, from this machine's own cores and memory.
-  app.put<{ Body: { cpuPercent: unknown; memoryPercent: unknown } }>(
+  app.put<{ Body: { cpuPercent: unknown; memoryPercent: unknown; borrowPercent?: unknown } }>(
     "/internal/background-pool",
     { ...INTERNAL_RATE_LIMIT, schema: backgroundPoolBodySchema },
     async (request, reply) => {
-      const { cpuPercent, memoryPercent } = request.body;
+      const { cpuPercent, memoryPercent, borrowPercent } = request.body;
       if (!isBackgroundPercent(cpuPercent) || !isBackgroundPercent(memoryPercent)) {
         return reply.badRequest(
           "cpuPercent and memoryPercent must be whole numbers from 10 to 100",
         );
       }
-      await applyBackgroundShare(app, { cpuPercent, memoryPercent });
+      if (borrowPercent !== undefined && !isBackgroundPercent(borrowPercent)) {
+        return reply.badRequest("borrowPercent must be a whole number from 10 to 100");
+      }
+      await applyBackgroundShare(app, { cpuPercent, memoryPercent, borrowPercent });
       return reply.code(204).send();
     },
   );

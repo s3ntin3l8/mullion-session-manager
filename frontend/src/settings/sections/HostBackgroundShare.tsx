@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Host } from "../../api/index.js";
 import {
   backgroundCpuCores,
+  borrowCeiling,
+  DEFAULT_BACKGROUND_BORROW_PERCENT,
   DEFAULT_BACKGROUND_CPU_PERCENT,
   DEFAULT_BACKGROUND_MEMORY_PERCENT,
   isBackgroundPercent,
@@ -12,12 +14,16 @@ import {
 // Issue #4205 — the share of a host's cores and memory that all its background
 // sessions get together. Empty = the default. Saved on blur/Enter.
 
-type ShareKey = "backgroundCpuPercent" | "backgroundMemoryPercent";
+type ShareKey = "backgroundCpuPercent" | "backgroundMemoryPercent" | "backgroundCpuBorrowPercent";
 type SharePatch = Partial<Record<ShareKey, number | null>>;
 
 const TOOLTIP =
   "All Task Master workers and child sessions on this host share at most this much. " +
   `Your own sessions are not limited. Empty means ${DEFAULT_BACKGROUND_CPU_PERCENT}%.`;
+
+const BORROW_TOOLTIP =
+  "While the rest of the host is idle, background sessions may use up to this much. " +
+  `Empty means ${DEFAULT_BACKGROUND_BORROW_PERCENT}%.`;
 
 /** Empty is null (the default); undefined means the text is not a valid value. */
 function parsePercent(text: string): number | null | undefined {
@@ -26,31 +32,36 @@ function parsePercent(text: string): number | null | undefined {
   return isBackgroundPercent(value) ? value : undefined;
 }
 
-function PercentField({
-  label,
-  hostName,
-  stored,
-  fallback,
-  onSave,
-  hint,
-}: {
-  label: string;
-  hostName: string;
-  stored: number | null;
-  fallback: number;
-  onSave: (percent: number | null) => Promise<unknown>;
-  hint?: (percent: number) => string;
-}) {
+/** A field's text, replaced by a change of the stored value from elsewhere. */
+function usePercentDraft(stored: number | null) {
   const [text, setText] = useState(stored === null ? "" : String(stored));
   const [error, setError] = useState<string | null>(null);
-  // A change from elsewhere replaces the draft (see HostMaxTaskWorkers).
+  // As in HostMaxTaskWorkers.
   const [seen, setSeen] = useState(stored);
   if (seen !== stored) {
     setSeen(stored);
     setText(stored === null ? "" : String(stored));
     setError(null);
   }
-  const parsed = parsePercent(text);
+  return { text, setText, error, setError, stored, parsed: parsePercent(text) };
+}
+
+function PercentField({
+  label,
+  hostName,
+  draft,
+  fallback,
+  onSave,
+  tooltip = TOOLTIP,
+}: {
+  label: string;
+  hostName: string;
+  draft: ReturnType<typeof usePercentDraft>;
+  fallback: number;
+  onSave: (percent: number | null) => Promise<unknown>;
+  tooltip?: string;
+}) {
+  const { text, setText, error, setError, stored, parsed } = draft;
 
   const commit = () => {
     // A number input reports "" for text it cannot read, which parses as
@@ -72,7 +83,7 @@ function PercentField({
   return (
     <label
       style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.65625rem" }}
-      title={TOOLTIP}
+      title={tooltip}
     >
       <span style={{ color: "var(--dim)" }}>{label}</span>
       <input
@@ -93,9 +104,6 @@ function PercentField({
         style={{ width: 48 }}
       />
       <span style={{ color: "var(--dim)" }}>%</span>
-      {hint && parsed !== undefined && (
-        <span style={{ color: "var(--dim)", marginLeft: 4 }}>{hint(parsed ?? fallback)}</span>
-      )}
       {error && (
         <span role="alert" style={{ color: "var(--r)" }}>
           {error}
@@ -111,31 +119,70 @@ export function HostBackgroundShare({
 }: {
   host: Pick<
     Host,
-    "name" | "platform" | "capacity" | "backgroundCpuPercent" | "backgroundMemoryPercent"
+    | "name"
+    | "platform"
+    | "capacity"
+    | "backgroundCpuPercent"
+    | "backgroundMemoryPercent"
+    | "backgroundCpuBorrowPercent"
   >;
   onSave: (patch: SharePatch) => Promise<unknown>;
 }) {
   // macOS and Windows cannot enforce the limit.
   const platform = host.platform ?? host.capacity?.platform;
-  if (platform === "darwin" || platform === "win32") return null;
+  const enforced = platform !== "darwin" && platform !== "win32";
   const cores = host.capacity?.logicalCores;
+  const cpuDraft = usePercentDraft(host.backgroundCpuPercent ?? null);
+  const borrowDraft = usePercentDraft(host.backgroundCpuBorrowPercent ?? null);
+  const memoryDraft = usePercentDraft(host.backgroundMemoryPercent ?? null);
+  const noteStyle = { fontSize: "0.65625rem", color: "var(--dim)" };
+
+  const guaranteedField = (
+    <PercentField
+      label="Guaranteed for tasks"
+      hostName={host.name}
+      draft={cpuDraft}
+      fallback={DEFAULT_BACKGROUND_CPU_PERCENT}
+      onSave={(percent) => onSave({ backgroundCpuPercent: percent })}
+    />
+  );
+  if (!enforced) {
+    return (
+      <>
+        {guaranteedField}
+        <span style={noteStyle}>Here this value only sets the number of test workers.</span>
+      </>
+    );
+  }
+
+  let counts: string | null = null;
+  // An invalid draft has no counts.
+  if (cores && cpuDraft.parsed !== undefined && borrowDraft.parsed !== undefined) {
+    const low = backgroundCpuCores(cores, cpuDraft.parsed ?? DEFAULT_BACKGROUND_CPU_PERCENT);
+    const high = borrowCeiling(cores, low, borrowDraft.parsed ?? DEFAULT_BACKGROUND_BORROW_PERCENT);
+    counts =
+      `${low} of ${cores} cores guaranteed` +
+      (high > low ? `, up to ${high} when the rest is idle.` : ", no borrowing.");
+  }
 
   return (
     <>
+      {guaranteedField}
       <PercentField
-        label="Background CPU"
+        label="May borrow up to"
         hostName={host.name}
-        stored={host.backgroundCpuPercent ?? null}
-        fallback={DEFAULT_BACKGROUND_CPU_PERCENT}
-        onSave={(percent) => onSave({ backgroundCpuPercent: percent })}
-        hint={
-          cores ? (percent) => `${backgroundCpuCores(cores, percent)} of ${cores} cores` : undefined
-        }
+        draft={borrowDraft}
+        fallback={DEFAULT_BACKGROUND_BORROW_PERCENT}
+        onSave={(percent) => onSave({ backgroundCpuBorrowPercent: percent })}
+        tooltip={BORROW_TOOLTIP}
       />
+      <span style={noteStyle}>
+        {counts && `${counts} `}The same value in both turns borrowing off.
+      </span>
       <PercentField
         label="Background memory"
         hostName={host.name}
-        stored={host.backgroundMemoryPercent ?? null}
+        draft={memoryDraft}
         fallback={DEFAULT_BACKGROUND_MEMORY_PERCENT}
         onSave={(percent) => onSave({ backgroundMemoryPercent: percent })}
       />

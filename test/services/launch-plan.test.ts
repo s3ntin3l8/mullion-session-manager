@@ -921,7 +921,9 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
     const plan = buildLaunchPlan(baseSession({ taskId: 123 }));
     expect(plan.constraints?.cpuWeight).toBe(25);
     expect(plan.constraints?.ioWeight).toBe(25);
-    expect(plan.constraints?.cpuQuotaPercent).toBeGreaterThan(0);
+    // The slice limits it; its own quota is only for a launch without one.
+    expect(plan.constraints?.cpuQuotaPercent).toBeUndefined();
+    expect(plan.unpooledCpuQuotaPercent).toBe(computeTaskMasterCpuQuota(getAvailableHostCores()));
   });
 
   it("applies the manual CPU quota override to manual sessions when configured", () => {
@@ -972,18 +974,20 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       setHostCpuQuota(manual);
       try {
         const session = baseSession({ taskId, background: taskId === undefined });
-        const { cpuWeight, ioWeight, cpuQuotaPercent } = buildLaunchPlan(session).constraints!;
-        return [cpuWeight, ioWeight, cpuQuotaPercent];
+        const plan = buildLaunchPlan(session);
+        const { cpuWeight, ioWeight, cpuQuotaPercent } = plan.constraints!;
+        return [cpuWeight, ioWeight, cpuQuotaPercent, plan.unpooledCpuQuotaPercent];
       } finally {
         setHostCpuQuota(undefined);
       }
     };
 
-    expect(limits(undefined)).toEqual([25, 25, worker]);
-    expect(limits("100%")).toEqual([25, 25, 100]);
-    expect(limits("100000%")).toEqual([25, 25, worker]);
+    // [weights, quota in the slice, quota without it]
+    expect(limits(undefined)).toEqual([25, 25, undefined, worker]);
+    expect(limits("100%")).toEqual([25, 25, 100, 100]);
+    expect(limits("100000%")).toEqual([25, 25, undefined, worker]);
     // A Task Master session keeps ignoring the manual quota.
-    expect(limits("100%", 42)).toEqual([25, 25, worker]);
+    expect(limits("100%", 42)).toEqual([25, 25, undefined, worker]);
   });
 
   it("leaves memoryHigh unset by default and applies it to session scopes when configured", () => {

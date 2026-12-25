@@ -43,7 +43,9 @@ function expectLimits(parent: number, child: number) {
   expect(scopeArgs(parent)).toMatch(/CPUWeight=100 .*IOWeight=100/);
   expect(scopeArgs(parent)).not.toContain("CPUQuota=");
   expect(scopeArgs(child)).toMatch(/CPUWeight=25 .*IOWeight=25/);
-  expect(scopeArgs(child)).toContain(workerQuota);
+  // The shared slice limits the child, so it has no quota of its own.
+  expect(scopeArgs(child)).toContain("--slice=");
+  expect(scopeArgs(child)).not.toContain("CPUQuota=");
 }
 
 async function createSession(payload: Record<string, unknown>): Promise<number> {

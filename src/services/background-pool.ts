@@ -5,6 +5,8 @@ import {
   DEFAULT_BACKGROUND_MEMORY_PERCENT,
 } from "../shared/background-pool.js";
 import { computeBackgroundPool, getAvailableHostCores } from "./host-resources.js";
+import { BackgroundPoolWriter } from "./background-pool-writer.js";
+import { RESOURCE_SAMPLE_INTERVAL_MS, type ResourceSampler } from "./resource-usage.js";
 import { getHostRow, isHostApproved, LOCAL_HOST_ID } from "./host-registry.js";
 import { HostRequestError, getRemoteHostClient } from "./remote-host-client.js";
 
@@ -14,30 +16,127 @@ import { HostRequestError, getRemoteHostClient } from "./remote-host-client.js";
 export interface BackgroundShare {
   cpuPercent: number;
   memoryPercent: number;
+  /** Absent means the default. */
+  borrowPercent?: number;
 }
 
-// What was last applied to this host, for the resource manager.
-const applied = new WeakMap<object, BackgroundShare>();
+/** With no sample for this long, a borrowed limit goes back to the guaranteed one. */
+export const BORROW_WATCHDOG_MS = 3 * RESOURCE_SAMPLE_INTERVAL_MS;
+
+interface HostPool {
+  /** What was last applied to this host, for the resource manager. */
+  share: BackgroundShare;
+  writer: BackgroundPoolWriter;
+  /** Set from a write above the guaranteed cores until one at them succeeds. */
+  borrowed: boolean;
+  /** Counts the writes, to tell whether a finished one is still the newest. */
+  writes: number;
+  watchdog?: NodeJS.Timeout;
+  stopped: boolean;
+}
+
+// Keyed by the PtyManager: every encapsulated `app` shares it.
+const pools = new WeakMap<object, HostPool>();
+
+function hostPool(app: FastifyInstance): HostPool {
+  let pool = pools.get(app.pty);
+  if (!pool) {
+    pool = {
+      share: {
+        cpuPercent: DEFAULT_BACKGROUND_CPU_PERCENT,
+        memoryPercent: DEFAULT_BACKGROUND_MEMORY_PERCENT,
+      },
+      writer: new BackgroundPoolWriter((limits) => app.pty.applyBackgroundPool(limits)),
+      borrowed: false,
+      writes: 0,
+      stopped: false,
+    };
+    pools.set(app.pty, pool);
+  }
+  return pool;
+}
 
 export function currentBackgroundShare(app: FastifyInstance): BackgroundShare {
-  return (
-    applied.get(app.pty) ?? {
-      cpuPercent: DEFAULT_BACKGROUND_CPU_PERCENT,
-      memoryPercent: DEFAULT_BACKGROUND_MEMORY_PERCENT,
-    }
-  );
+  return hostPool(app).share;
+}
+
+/**
+ * Writes the pool's limits: the manager's cores for all while it has a
+ * decision and `borrow` is set, else the guaranteed ones.
+ */
+function writeLimits(app: FastifyInstance, borrow: boolean): Promise<void> {
+  const pool = hostPool(app);
+  const limits = computeBackgroundPool({
+    totalCores: getAvailableHostCores(),
+    totalMemoryBytes: os.totalmem(),
+    cpuPercent: pool.share.cpuPercent,
+    memoryPercent: pool.share.memoryPercent,
+  });
+  const cores = borrow ? app.resourceManager?.current()?.coresForAll : undefined;
+  const above = cores !== undefined && cores * 100 > limits.cpuQuotaPercent;
+  if (cores !== undefined) limits.cpuQuotaPercent = cores * 100;
+  if (above) pool.borrowed = true;
+  const write = ++pool.writes;
+  const written = pool.writer.write(limits).then(() => {
+    // A newer write may be above the guaranteed cores.
+    if (!above && write === pool.writes) pool.borrowed = false;
+  });
+  armWatchdog(app, pool);
+  return written;
+}
+
+/** Gives a borrowed limit back when nothing renews it: sampling failed or hangs. */
+function armWatchdog(app: FastifyInstance, pool: HostPool): void {
+  clearTimeout(pool.watchdog);
+  if (!pool.borrowed || pool.stopped) return;
+  pool.watchdog = setTimeout(() => {
+    writeLimits(app, false).catch((err: unknown) =>
+      app.log.debug({ err }, "could not give borrowed cores back; trying again"),
+    );
+  }, BORROW_WATCHDOG_MS);
+  pool.watchdog.unref();
 }
 
 /** Applies a share to THIS process's host. */
 export function applyBackgroundShare(app: FastifyInstance, share: BackgroundShare): Promise<void> {
-  applied.set(app.pty, share);
-  return app.pty.applyBackgroundPool(
-    computeBackgroundPool({
-      totalCores: getAvailableHostCores(),
-      totalMemoryBytes: os.totalmem(),
-      ...share,
-    }),
-  );
+  hostPool(app).share = share;
+  // A changed setting moves the manager's value at once.
+  app.resourceManager?.evaluate();
+  return writeLimits(app, true);
+}
+
+/**
+ * Keeps the pool's CPU limit at the manager's value after each sample. Returns
+ * the stop function, which goes back to the guaranteed value.
+ */
+export function followResourceManager(
+  app: FastifyInstance,
+  sampler: Pick<ResourceSampler, "onSample">,
+): () => Promise<void> {
+  const pool = hostPool(app);
+  let failing = false;
+  const unsubscribe = sampler.onSample(() => {
+    writeLimits(app, true).then(
+      () => {
+        failing = false;
+      },
+      (err: unknown) => {
+        if (!failing) {
+          app.log.warn({ err }, "could not change the background CPU limit; trying again");
+        }
+        failing = true;
+      },
+    );
+  });
+  return async () => {
+    unsubscribe();
+    pool.stopped = true;
+    clearTimeout(pool.watchdog);
+    if (!pool.borrowed) return;
+    await writeLimits(app, false).catch((err: unknown) =>
+      app.log.warn({ err }, "could not give borrowed cores back"),
+    );
+  };
 }
 
 // One send per host at a time, so an older value can never land after a newer
@@ -71,6 +170,10 @@ async function send(app: FastifyInstance, hostId: string): Promise<void> {
     const share = {
       cpuPercent: row?.backgroundCpuPercent ?? DEFAULT_BACKGROUND_CPU_PERCENT,
       memoryPercent: row?.backgroundMemoryPercent ?? DEFAULT_BACKGROUND_MEMORY_PERCENT,
+      // Not sent when unset: the host's own default applies.
+      ...(row?.backgroundCpuBorrowPercent != null
+        ? { borrowPercent: row.backgroundCpuBorrowPercent }
+        : {}),
     };
     if (hostId === LOCAL_HOST_ID) {
       await applyBackgroundShare(app, share);

@@ -154,6 +154,8 @@ export class SystemdScopeBackend implements ScopeBackend {
 
   /** False once applying the pool limits failed: scopes then launch without the slice. */
   private poolUsable: Promise<boolean> = Promise.resolve(true);
+  /** Set once the slice has its limits: a later failed change leaves them in place. */
+  private poolApplied = false;
 
   private readonly cgroups: ScopeCgroups;
 
@@ -189,10 +191,12 @@ export class SystemdScopeBackend implements ScopeBackend {
     // A new scope under this id must not be read through the old one's path.
     this.cgroups.forget(spec.id);
     const unitName = this.unitNameFor(spec.id);
-    const sliceArgs =
-      spec.pool === "background" && (await this.poolUsable)
-        ? [`--slice=${backgroundSliceName(this.opts.instanceId)}`]
-        : [];
+    const pooled = spec.pool === "background" && (await this.poolUsable);
+    const sliceArgs = pooled ? [`--slice=${backgroundSliceName(this.opts.instanceId)}`] : [];
+    const constraints =
+      !pooled && spec.unpooledCpuQuotaPercent !== undefined
+        ? { ...spec.constraints, cpuQuotaPercent: spec.unpooledCpuQuotaPercent }
+        : spec.constraints;
     await spawnScopeProcess({
       command: "systemd-run",
       argv: [
@@ -203,7 +207,7 @@ export class SystemdScopeBackend implements ScopeBackend {
         unitName,
         ...sliceArgs,
         ...oomPolicyArgs(),
-        ...constraintArgs(spec.constraints),
+        ...constraintArgs(constraints),
         "--",
         ...spec.argv,
       ],
@@ -266,10 +270,15 @@ export class SystemdScopeBackend implements ScopeBackend {
       SYSTEMCTL_TIMEOUT_MS,
     );
     // Set before the first await, so a launch racing boot waits for the outcome.
-    this.poolUsable = result.then(
-      ({ code }) => code === 0,
-      () => false,
-    );
+    if (!this.poolApplied) {
+      this.poolUsable = result.then(
+        ({ code }) => {
+          this.poolApplied ||= code === 0;
+          return code === 0;
+        },
+        () => false,
+      );
+    }
     const { code, errored, timedOut } = await result;
     if (code !== 0) {
       const why = errored

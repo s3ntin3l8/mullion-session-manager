@@ -54,6 +54,7 @@ export const hostsApi = {
       maxConcurrentTasks: number | null;
       backgroundCpuPercent: number | null;
       backgroundMemoryPercent: number | null;
+      backgroundCpuBorrowPercent: number | null;
     }>,
   ) =>
     request<Host>(`/api/hosts/${encodeURIComponent(id)}`, {

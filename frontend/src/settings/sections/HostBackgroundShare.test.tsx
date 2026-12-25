@@ -33,7 +33,8 @@ describe("Settings → Hosts: background share (#4205)", () => {
       />,
     );
 
-  const cpu = () => screen.getByLabelText("Background CPU for box") as HTMLInputElement;
+  const cpu = () => screen.getByLabelText("Guaranteed for tasks for box") as HTMLInputElement;
+  const borrow = () => screen.getByLabelText("May borrow up to for box") as HTMLInputElement;
   const memory = () => screen.getByLabelText("Background memory for box") as HTMLInputElement;
 
   it("shows the default as placeholder and the resulting cores", async () => {
@@ -42,9 +43,25 @@ describe("Settings → Hosts: background share (#4205)", () => {
     expect(cpu().value).toBe("");
     expect(cpu().placeholder).toBe("70");
     expect(memory().placeholder).toBe("70");
-    expect(screen.getByText("19 of 28 cores")).toBeTruthy();
+    expect(borrow().placeholder).toBe("90");
+    expect(
+      screen.getByText(/19 of 28 cores guaranteed, up to 25 when the rest is idle/),
+    ).toBeTruthy();
+    expect(screen.getByText(/same value in both turns borrowing off/)).toBeTruthy();
     await user.type(cpu(), "50");
-    expect(screen.getByText("14 of 28 cores")).toBeTruthy();
+    expect(screen.getByText(/14 of 28 cores guaranteed, up to 25/)).toBeTruthy();
+  });
+
+  it("says when nothing may be borrowed", () => {
+    show({ backgroundCpuPercent: 95 });
+    expect(screen.getByText(/26 of 28 cores guaranteed, no borrowing/)).toBeTruthy();
+  });
+
+  it("saves the borrowing value", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.type(borrow(), "80{Enter}");
+    expect(onSave).toHaveBeenCalledWith({ backgroundCpuBorrowPercent: 80 });
   });
 
   it("omits the core count when the host's cores are unknown", () => {
@@ -87,8 +104,11 @@ describe("Settings → Hosts: background share (#4205)", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("nope");
   });
 
-  it.each(["darwin", "win32"])("is hidden on %s", (platform) => {
-    const { container } = show({ platform });
-    expect(container.textContent).toBe("");
+  it.each(["darwin", "win32"])("offers only the guaranteed value on %s", (platform) => {
+    show({ platform });
+    expect(cpu()).toBeTruthy();
+    expect(screen.queryByLabelText("May borrow up to for box")).toBeNull();
+    expect(screen.queryByLabelText("Background memory for box")).toBeNull();
+    expect(screen.getByText(/only sets the number of test workers/)).toBeTruthy();
   });
 });

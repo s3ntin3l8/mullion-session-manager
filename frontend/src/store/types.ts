@@ -732,6 +732,7 @@ export interface HostsSlice {
       maxConcurrentTasks: number | null;
       backgroundCpuPercent: number | null;
       backgroundMemoryPercent: number | null;
+      backgroundCpuBorrowPercent: number | null;
     }>,
   ) => Promise<void>;
   // Rejects with the same conflict Error api.deleteHost throws (still-owns-

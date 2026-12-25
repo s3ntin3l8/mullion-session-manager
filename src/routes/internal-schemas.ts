@@ -1364,6 +1364,6 @@ export const backgroundPoolBodySchema = {
     type: "object",
     required: ["cpuPercent", "memoryPercent"],
     additionalProperties: false,
-    properties: { cpuPercent: {}, memoryPercent: {} },
+    properties: { cpuPercent: {}, memoryPercent: {}, borrowPercent: {} },
   },
 };
