@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import sensible from "@fastify/sensible";
 import compress from "@fastify/compress";
 import { envPlugin, loadDotenvOverrides } from "./plugins/env.js";
+import { closeAfterResponsePlugin } from "./plugins/close-after-response.js";
 import { loggingPlugin } from "./plugins/logging.js";
 import { securityPlugin } from "./plugins/security.js";
 import { dbPlugin } from "./plugins/db.js";
@@ -152,6 +153,9 @@ export async function buildApp() {
       ...(logStream ? { stream: logStream } : {}),
     },
   });
+
+  // Before every other onRequest hook, on both roles (see its own comment).
+  await app.register(closeAfterResponsePlugin);
 
   // envPlugin first: everything below (including this role branch) reads
   // app.config.
