@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.3.91](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.90...v0.3.91) (2026-12-25)
+
+
+### Features
+
+* **mobile:** copy an agent's earlier messages from the terminal copy sheet ([57cd581](https://github.com/s3ntin3l8/mullion-session-manager/commit/57cd581be2029fcf775bf58811157b138d378765))
+* **settings:** merge the per-round models into Settings → Models ([98627dc](https://github.com/s3ntin3l8/mullion-session-manager/commit/98627dcd0595b8a4ec1a94021fd3380d16f8ac41)), refs [#4481](https://github.com/s3ntin3l8/mullion-session-manager/issues/4481)
+* **tasks:** a Do next action, and one queue order for the board and Task Master ([40902ec](https://github.com/s3ntin3l8/mullion-session-manager/commit/40902ec52637e6e15755c45b3aa7d653a2cdada7))
+* **tasks:** compact Tasks board toolbar on foldables and tablets ([4d2b951](https://github.com/s3ntin3l8/mullion-session-manager/commit/4d2b9518a8dd0ede952cd18274b30090eaefe40f))
+* **tasks:** drop a card between two others, and hold a card to select it ([f047588](https://github.com/s3ntin3l8/mullion-session-manager/commit/f0475885c74721c03b51cf136f79e85cc317bf02))
+* **tasks:** factory stats page with throughput, waiting time and tokens per merged task ([a03263b](https://github.com/s3ntin3l8/mullion-session-manager/commit/a03263bd9534d932b119e3e0f2b47bfcf0093bac))
+* **tasks:** fit task card details into three lines on narrow lanes ([81613b7](https://github.com/s3ntin3l8/mullion-session-manager/commit/81613b7a8a62dfc3831af347b0bfabc337f50bc8))
+* **tasks:** plan a brief with an agent session from the New task form ([45a899b](https://github.com/s3ntin3l8/mullion-session-manager/commit/45a899b21eb602c08a47b699a77d21877857d065))
+* **tasks:** project priority, Do next for an epic, and undo on the board ([#4507](https://github.com/s3ntin3l8/mullion-session-manager/issues/4507)) ([d9567d3](https://github.com/s3ntin3l8/mullion-session-manager/commit/d9567d39f0f1b0e42c344cdd34e3256d4832e29b))
+* **tasks:** show each task's rounds on the card and in the task detail ([5204d73](https://github.com/s3ntin3l8/mullion-session-manager/commit/5204d73a657837142f198fc7beae4cef09301cd1))
+* **tasks:** show host status instead of the session picker on the phone's Tasks tab ([6da5108](https://github.com/s3ntin3l8/mullion-session-manager/commit/6da5108b92cd299715f767de72469bd7abb95ad7))
+* **tasks:** sort the board by issue number or time in status ([#4479](https://github.com/s3ntin3l8/mullion-session-manager/issues/4479)) ([2ac260c](https://github.com/s3ntin3l8/mullion-session-manager/commit/2ac260cf5f4dc22c345e2caec5620fb6daf8a87b))
+
+
+### Bug Fixes
+
+* **deploy:** server shutdown waits out keep-alive for a response still being sent ([58f11ff](https://github.com/s3ntin3l8/mullion-session-manager/commit/58f11ffffe3165ec01e5da6cdd11ba97e0ec2a58))
+* **devices:** read process lists over 1 MB when starting the iOS companion ([d3e2935](https://github.com/s3ntin3l8/mullion-session-manager/commit/d3e293524e37abe601af8bfdbc975257c7b30a4e))
+* **storage:** keep child rows through table rebuilds and copy the database before migrating ([76bab53](https://github.com/s3ntin3l8/mullion-session-manager/commit/76bab532b2c17e207e7a13a619a575d44f5916d6))
+* **tasks:** a long file path in a task card's wait reason overflows the card ([bf7e049](https://github.com/s3ntin3l8/mullion-session-manager/commit/bf7e04900781597afa9dc61ed07615d59595a68e))
+* **tasks:** a task worker cannot commit when the host signs commits with a locked key ([d5b3591](https://github.com/s3ntin3l8/mullion-session-manager/commit/d5b3591ed902708e5916979631879b7c1a23b09e))
+* **terminal:** do not crash on a resize against an already-closed pty ([#4472](https://github.com/s3ntin3l8/mullion-session-manager/issues/4472)) ([a00aded](https://github.com/s3ntin3l8/mullion-session-manager/commit/a00aded5cdad640b8479ccd84e3dd50853a728c5))
+* **terminal:** investigate the closed-pty resize test timing out on CI ([24276d5](https://github.com/s3ntin3l8/mullion-session-manager/commit/24276d58c7d1182fd484c47af554764d7abf91bd))
+
 ## [0.3.90](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.89...v0.3.90) (2026-12-24)
 
 
