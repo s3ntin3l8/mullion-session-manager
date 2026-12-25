@@ -30,10 +30,8 @@ function card(task: Partial<Task>, extra: { session?: Session; singleProject?: b
       singleProject={extra.singleProject}
       theme="dark"
       taskMasterEnabled
-      acceptsDrop={false}
       onOpen={noop}
       onOpenSession={noop}
-      onReorder={noop}
       onDragBegin={noop}
       onDragFinish={noop}
     />,
