@@ -148,8 +148,22 @@ describe("terminal route (/ws/terminal)", () => {
     delete process.env.DATABASE_URL;
   });
 
+  // A test that fails or times out never reaches its own app.close(), and the
+  // app it leaves behind keeps hooks.sock bound, so every later buildApp() in
+  // this file is refused (issue #4503). Connections are dropped first: a
+  // close() that is itself stuck on one would time this hook out too.
+  const openApps: Awaited<ReturnType<typeof buildApp>>[] = [];
+  afterEach(async () => {
+    for (const app of openApps.splice(0)) {
+      for (const client of app.websocketServer.clients) client.terminate();
+      app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+
   async function buildAndListen() {
     const app = await buildApp();
+    openApps.push(app);
     await app.listen({ port: 0, host: "127.0.0.1" });
     const address = app.server.address();
     if (address === null || typeof address === "string") {
@@ -437,14 +451,19 @@ describe("terminal route (/ws/terminal)", () => {
     ws.binaryType = "arraybuffer";
     const messages = collectMessages(ws);
     await waitForOpenOrClose(ws);
-    await waitUntil(() => messages.length > 1); // backlog + initial geometry
+    await waitUntilReal(() => messages.length > 1); // backlog + initial geometry
 
     ws.send(JSON.stringify({ type: "resize", cols: 120, rows: 40 }));
     ws.send(JSON.stringify({ type: "resize", cols: 130, rows: 50 }));
-    await waitUntil(() => messages.length > 3);
+    await waitUntilReal(() => messages.length > 3);
     expect(JSON.parse(messages[3].toString("utf8"))).toMatchObject({ cols: 130, rows: 50 });
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    expect((await fetch(`http://127.0.0.1:${port}/api/projects`)).status).toBe(200);
+    const projects = await fetch(`http://127.0.0.1:${port}/api/projects`);
+    expect(projects.status).toBe(200);
+    // Read the body: it is compressed and streamed, so fetch() resolves while
+    // the response is still being sent. app.close() does not drop a connection
+    // in that state, and then waits out its 72 s keep-alive (issue #4503).
+    await projects.arrayBuffer();
     expect(
       debug.mock.calls.filter(([message]) => String(message).includes("resize failed")),
     ).toHaveLength(1);
@@ -453,7 +472,7 @@ describe("terminal route (/ws/terminal)", () => {
     const before = fakePtyChildren.length;
     // Respawned directly: a new socket would carry its own cols/rows.
     await app.pty.get(String(sessionId))!.spawn();
-    await waitUntil(() => fakePtyChildren.length > before);
+    await waitUntilReal(() => fakePtyChildren.length > before);
     const { spawn } = await import("node-pty");
     expect(vi.mocked(spawn).mock.lastCall?.[2]).toMatchObject({ cols: 130, rows: 50 });
 
