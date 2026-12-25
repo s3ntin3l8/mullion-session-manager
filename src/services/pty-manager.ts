@@ -1894,8 +1894,13 @@ export class PtyManager {
    * session is confirmed dead. Untracked sessions are checked via
    * `isMasterAliveStateBatch()`, skipping "alive" and "unknown" to prevent
    * deleting the TMPDIR of a live dtach session after a server restart.
+   *
+   * `keepSessionIds` are never swept, dead or not (#4407): the primary passes
+   * the ids of its still-`active` rows. After a reboot their scopes are dead,
+   * but the reconciler has yet to read their state files; its `terminate()`
+   * removes them afterwards.
    */
-  sweepOrphanedTmpDirs(log?: SweepLogger): Promise<number> {
+  sweepOrphanedTmpDirs(log?: SweepLogger, keepSessionIds: string[] = []): Promise<number> {
     return sweepOrphanedSessionTmpDirs(
       this.sessionsDir,
       async (candidateIds: string[]) => {
@@ -1903,7 +1908,7 @@ export class PtyManager {
         return new Set(candidateIds.filter((id) => liveness[id] === "dead"));
       },
       {
-        activeSessionIds: new Set(this.sessions.keys()),
+        activeSessionIds: new Set([...this.sessions.keys(), ...keepSessionIds]),
         log,
       },
     );

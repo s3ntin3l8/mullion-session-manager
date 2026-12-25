@@ -193,6 +193,26 @@ function runDevServerDetectionSweep(app: FastifyInstance, manager: PtyManager): 
 }
 
 /**
+ * The primary's orphaned-session-file sweep, at boot and on every reconcile
+ * tick. Files of a session whose row is still `active` are kept (#4407): they
+ * are the reconciler's evidence of a reboot. A failed id query skips this pass,
+ * since an incomplete set would delete them.
+ *
+ * The ids are read before the sweep lists the directory, so a session created
+ * in between is not among them. Its files are younger than the sweep's 60s
+ * minimum age, which is what protects it.
+ */
+async function sweepOrphanedSessionFiles(app: FastifyInstance, manager: PtyManager) {
+  const activeIds = app.db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(eq(sessions.status, "active"))
+    .all()
+    .map((row) => String(row.id));
+  return manager.sweepOrphanedTmpDirs(app.log, activeIds);
+}
+
+/**
  * The `sockaddr_un.sun_path` limit, in bytes, and the socket paths a
  * sessions dir has to hold — ONE implementation, shared with
  * scripts/demo/env.mjs and the test suite's temp-dir helper.
@@ -1022,8 +1042,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       // left behind by aborted spawns, crashed processes, or hard restarts.
       // Primary-role only (matches all other periodic sweeps); remote agent-role
       // hosts rely on terminate()-time cleanupSessionFiles.
-      manager
-        .sweepOrphanedTmpDirs(app.log)
+      sweepOrphanedSessionFiles(app, manager)
         .then((swept) => {
           if (swept > 0) {
             app.log.info({ swept }, "swept orphaned session files");
@@ -1050,8 +1069,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   if (app.config.MULLION_ROLE === "primary") {
     armReconcileTimer(readReconcileIntervalMs(app));
     app.addHook("onReady", () => {
-      manager
-        .sweepOrphanedTmpDirs(app.log)
+      sweepOrphanedSessionFiles(app, manager)
         .then((swept) => {
           if (swept > 0) {
             app.log.info({ swept }, "initial orphaned session tmp sweep finished");
