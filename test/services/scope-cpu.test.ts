@@ -26,7 +26,12 @@ vi.mock("node:child_process", async (importOriginal) => ({
   ),
 }));
 
-const { SystemdScopeBackend } = await import("../../src/services/scope/systemd.js");
+vi.mock("../../src/services/scope/spawn.js", () => ({
+  spawnScopeProcess: vi.fn(async () => {}),
+}));
+
+const { SystemdScopeBackend, setSystemdMajorVersionForTests } =
+  await import("../../src/services/scope/systemd.js");
 const { DetachedScopeBackend } = await import("../../src/services/scope/detached.js");
 const { parseCpuTime } = await import("../../src/services/scope/detached-cpu.js");
 
@@ -96,6 +101,32 @@ describe("systemd sampleCpu", () => {
     await scopes.stop("1");
     await scopes.sampleCpu(["1"]);
     expect(listOwnedScopes).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not read a new scope through the old one's path after start()", async () => {
+    setSystemdMajorVersionForTests(null);
+    const scopes = backend();
+    await scopes.sampleCpu(["1"]);
+
+    // The old cgroup is left readable, so only forgetting the path avoids it.
+    runSystemctl.mockResolvedValue({
+      code: 0,
+      errored: false,
+      timedOut: false,
+      stdout: "Id=unit-1.scope\nControlGroup=/bg.slice/unit-new.scope\n",
+    });
+    write("new", "cpu.stat", "usage_usec 7\n");
+    await scopes.start({
+      id: "1",
+      argv: ["true"],
+      cwd: root,
+      env: {},
+      timeoutMs: 1_000,
+      label: "test",
+    });
+
+    await expect(scopes.sampleCpu(["1"])).resolves.toEqual(new Map([["1", 7]]));
+    setSystemdMajorVersionForTests(undefined);
   });
 });
 

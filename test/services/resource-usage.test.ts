@@ -191,6 +191,30 @@ describe("createResourceSampler", () => {
     expect(sampler.latest()).toBeNull();
   });
 
+  it.each([
+    ["linux", 5_000],
+    ["darwin", 10_000],
+  ])("samples at the default cadence on %s", async (platform, intervalMs) => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    try {
+      const sampleCpu = vi.fn(async () => new Map<string, number>());
+      const sampler = createResourceSampler({
+        backgroundSessionIds: () => ["1"],
+        sampleCpu,
+        sampleMemory: async () => new Map(),
+      });
+      sampler.sync();
+      await vi.advanceTimersByTimeAsync(intervalMs - 1);
+      expect(sampleCpu).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sampleCpu).toHaveBeenCalledTimes(2);
+      sampler.stop();
+    } finally {
+      Object.defineProperty(process, "platform", original);
+    }
+  });
+
   it("skips a sample while one is still running", async () => {
     const sampleCpu = vi.fn(() => new Promise<Map<string, number>>(() => {}));
     const sampler = createResourceSampler({
