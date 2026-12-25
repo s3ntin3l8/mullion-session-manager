@@ -281,6 +281,8 @@ export type PrMergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN" | null;
  *   conversation resolution"). The user has to reply or resolve, though nothing
  *   is broken: the frontend counts it in the attention badge (ATTENTION_ORDER,
  *   frontend/src/github/prPhase.ts).
+ * - `blocked`: approved, no open conversation and CI finished, yet GitHub
+ *   reports the PR blocked without saying why.
  * - `behind`: strict branch protection ("require branches to be up to date")
  *   and the head has fallen behind its base; GitHub reports BEHIND only then.
  *   Updating the branch is the next step. The frontend counts it last in the
@@ -301,6 +303,7 @@ export type PrPhase =
   | "reviewed"
   | "threads_unresolved"
   | "behind"
+  | "blocked"
   | "ci_pending"
   | "ready_to_merge"
   | "unknown";

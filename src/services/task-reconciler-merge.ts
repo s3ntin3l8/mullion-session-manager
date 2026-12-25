@@ -177,6 +177,31 @@ export async function finishTaskForMergedPr(
   }
 }
 
+/** After this sweep's own merge call succeeded, so unconditionally a real merge
+ * (unlike "already-done"): delete the branch and finish the task. */
+async function finishOwnMerge(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  repoRef: GitHubRepoRef,
+  token: string,
+  headRef: string,
+): Promise<void> {
+  // Best-effort: a failure here must not undo the merge that just succeeded,
+  // nor re-arm the sweep to retry a merge that's already done.
+  // delete_branch_on_merge is false on this repo, so without this the branch is
+  // left behind forever.
+  try {
+    await deleteRemoteBranch(token, repoRef.owner, repoRef.repo, headRef);
+  } catch (err) {
+    app.log.warn(
+      { err, taskId: task.id, branch: headRef },
+      "task reconcile: merged the PR but failed to delete its remote branch",
+    );
+  }
+  finishMergedDoneTask(app, task, project);
+}
+
 async function rebaseBehindPullRequest(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
@@ -340,21 +365,7 @@ async function attemptMerge(
           sha: pr.headSha,
           commitTitle: pr.title,
         });
-        // Best-effort: a failure here must not undo the merge that just
-        // succeeded, nor re-arm the sweep to retry a merge that's already
-        // done. delete_branch_on_merge is false on this repo, so without
-        // this the branch is left behind forever.
-        try {
-          await deleteRemoteBranch(token, repoRef.owner, repoRef.repo, pr.headRef);
-        } catch (err) {
-          app.log.warn(
-            { err, taskId: task.id, branch: pr.headRef },
-            "task reconcile: merged the PR but failed to delete its remote branch",
-          );
-        }
-        // The merge call above just succeeded, so this is unconditionally a
-        // real merge (unlike "already-done").
-        finishMergedDoneTask(app, task, project);
+        await finishOwnMerge(app, task, project, repoRef, token, pr.headRef);
         return;
       }
       case "behind": {
@@ -461,15 +472,20 @@ async function attemptMerge(
         // re-upload for a stuck non-Actions status — lives in
         // `task-merge-blocked.ts`, split out of this file because it is
         // at its file-size ceiling.
-        await holdBlockedPullRequest(app, task, project, {
+        const outcome = await holdBlockedPullRequest(app, task, project, {
           repoRef,
           token,
           prNumber: task.prNumber,
           headSha: pr.headSha,
+          baseRef: pr.baseRef,
+          title: pr.title,
           mergeableState: pr.mergeableState,
           mergeable: pr.mergeable,
           credentialSource,
         });
+        if (outcome === "merged") {
+          await finishOwnMerge(app, task, project, repoRef, token, pr.headRef);
+        }
         return;
       }
       case "computing": {

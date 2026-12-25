@@ -1423,6 +1423,9 @@ export const tasks = sqliteTable(
         // The PR has more review comments than could all be read, so the task
         // is not approved or merged automatically. Merge-tied, like the above.
         "review-comments-incomplete",
+        // The base branch changed a workflow file the PR changes too, so GitHub
+        // refuses Mullion's merge. Merge-tied, like the above.
+        "workflow-merge",
         "ci-unfixable",
         "ci-still-red",
         // #3604 — a required check was CANCELLED on the head (not red), and

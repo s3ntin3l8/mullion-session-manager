@@ -1600,7 +1600,10 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `COVERAGE_STATUS_STALL_MS` on a green head and the coverage re-uploads ran
   out of budget — see "A stuck non-Actions status gets its coverage re-uploaded"
   above. A fourth, `review-comments-incomplete`, is set when not all of the
-  PR's review comments could be read (`task-review-comments-gate.ts`). Unlike the
+  PR's review comments could be read (`task-review-comments-gate.ts`). A fifth,
+  `workflow-merge`, is set when the base changed a workflow file the PR changes
+  and Mullion may not merge it (`task-merge-workflow.ts`; see "Merging an approved
+  workflow change" below). Unlike the
   review-loop reasons they are set together with `mergeError`,
   on `reviewing` and `done` tasks alike, and do not touch
   `autoReturnCapAnnouncedAt`; never over an existing review-loop reason.
@@ -2582,30 +2585,33 @@ reads the PR's aggregate
 GraphQL-only — REST has no equivalent) to tell them apart and records a
 `tasks.mergeError` that actually names the cause:
 
-| `reviewDecision`    | `mergeError`                                           |
-| ------------------- | ------------------------------------------------------ |
-| `CHANGES_REQUESTED` | "Changes were requested on the PR"                     |
-| `REVIEW_REQUIRED`   | "Waiting on a required approving review"               |
-| `APPROVED` / `null` | "Required checks are red or still pending" (unchanged) |
-| `undefined`         | "Required checks are red or still pending" (unchanged) |
+| `reviewDecision`    | `mergeError`                             |
+| ------------------- | ---------------------------------------- |
+| `CHANGES_REQUESTED` | "Changes were requested on the PR"       |
+| `REVIEW_REQUIRED`   | "Waiting on a required approving review" |
+| `APPROVED` / `null` | the checks fallback below                |
+| `undefined`         | the checks fallback below                |
+
+The checks fallback names the red, pending and cancelled checks ("Waiting for 2
+checks: …"). With none, or with a check list GitHub did not return, it says that
+GitHub blocks the merge without giving a reason.
 
 `null` means "asked, and this repo has no review requirement configured at
-all" — the same generic message is correct then, since a required CHECK is
-the only thing `blocked` could mean. A read that FAILED is a different
-answer again: the decision is `undefined` ("couldn't ask"), and the generic
-message stands too — but the coverage hold below is skipped, because a
+all" — the checks fallback is correct then. A read that FAILED is a different
+answer again: the decision is `undefined` ("couldn't ask"), and the fallback
+stands too — but the coverage hold below is skipped, because a
 required APPROVAL may still be what holds the PR and a message naming a
 stuck status would hide that. The next tick reads the decision again.
 
 The `APPROVED` / `null` row is also where the coverage stall lands
 (#2971): a stuck non-Actions status that is what is actually holding the
-PR replaces that generic message with one that names the stuck status —
+PR replaces that fallback with one that names the stuck status —
 see "The same recovery on a `blocked` PR" below. The `CHANGES_REQUESTED`
 and `REVIEW_REQUIRED` rows keep their message: a missing approval or a
 requested change is not a CI stall, and saying so is more actionable than
 naming a check.
 
-A hold that ends on the generic message is also logged at `warn` (#4270):
+A hold that ends on the fallback is also logged at `warn` (#4270):
 task id, PR number, head SHA, `mergeableState` and `mergeable`, the review
 decision (`APPROVED`, `no-requirement` or `read-failed`), whether the check
 run lookup answered, the red, pending and cancelled check names, and the
@@ -2736,6 +2742,22 @@ the task's branch to fix the conflict instead of just backing off:
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
   `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
   other files is never rebased.
+- **Merging an approved workflow change when the base changed the same file.**
+  A squash merge then writes a new version of the workflow file, which needs
+  `workflows: write`, so GitHub reads the PR `blocked` to the ordinary token
+  and gives no reason. Once the merge sweep has ruled out every other cause
+  (review decision, conversations, red, pending, cancelled or stuck checks) and
+  the credential is the App's, `task-merge-workflow.ts` reads the workflow trees
+  through the API (the worktree is gone by then). The case is a workflow file the
+  PR changes that also differs between the merge base and the base branch's tip.
+  A failed read is "unknown": nothing is merged and the fallback message stands.
+  `tasks.workflow_approved_sha` covers the merge when the head is that commit, or
+  when the PR changes the same workflow files at both with the same content.
+  Then an elevated token (`resolveWorkflowWriteToken`, never a PAT) is minted,
+  the PR is read once more with it, and it is merged, pinned to the checked head
+  SHA, only if that reads `clean` (so no required check or review is bypassed).
+  Otherwise `mergeError` names the file and the ways out (or the App's missing
+  permission), with the `workflow-merge` needs-human reason.
 - **The rebased branch is checked against the current base** (#4352). The
   base can move while the worker runs the verification gate, so before the
   head goes anywhere Mullion fetches the default branch on the worker's host

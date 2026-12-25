@@ -373,6 +373,14 @@ describe("mergeStatus", () => {
     expect(phaseChip("threads_unresolved", 2)).toEqual({ glyph: "", text: "threads 💬2" });
   });
 
+  it("names a PR GitHub blocks without a reason", () => {
+    expect(mergeStatus(base({ prPhase: "blocked" }))).toMatchObject({
+      text: "Blocked by GitHub",
+      label: "Blocked by GitHub",
+      short: "Blocked",
+    });
+  });
+
   it("says Ready, Conflicts, Draft, Blocked: reason, and Waiting", () => {
     expect(mergeStatus(base({ prPhase: "ready_to_merge" }))).toMatchObject({
       tone: "success",

@@ -27,6 +27,7 @@ export function statusTone(input: ToneInput): Tone {
       case "reviewed":
       case "threads_unresolved":
       case "behind":
+      case "blocked":
       case "ci_pending":
         return "warn";
       case "ready_to_merge":

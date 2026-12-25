@@ -90,7 +90,15 @@ export function derivePrPhase(pr: PrPhaseInput): PrPhase {
   if (mergeState === "BLOCKED" && pr.ciStatus !== "in_progress") {
     // null = the thread lookup did not answer: nothing says what blocks it.
     if (pr.unresolvedThreads === null) return "unknown";
-    if ((pr.unresolvedThreads ?? 0) === 0) return waiting();
+    if ((pr.unresolvedThreads ?? 0) === 0) {
+      // An approved PR waits for no review, whatever else GitHub holds it for.
+      const approved =
+        pr.reviewDecision === "APPROVED" ||
+        (pr.reviewDecision === null && pr.reviewers.some((r) => r.state === "APPROVED"));
+      if (!approved) return waiting();
+      // With CI never read, a check may be what blocks it.
+      return pr.ciFetched === false ? "unknown" : "blocked";
+    }
     // Open conversations are the likely blocker — unless CI was never read, when
     // a required check that did not report may be, which `unknown` below says.
     if (pr.ciFetched !== false) return "threads_unresolved";

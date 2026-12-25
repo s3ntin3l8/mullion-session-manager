@@ -122,6 +122,7 @@ const taskFixtureProps = {
       "pr-closed",
       "ci-status-stalled",
       "review-comments-incomplete",
+      "workflow-merge",
       "ci-unfixable",
       "ci-still-red",
       "ci-cancelled",

@@ -478,7 +478,11 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
         "dirty",
         "Conflicts with main",
       ],
-      ["backs off and retries when a required check is blocked", "blocked", "Required checks"],
+      [
+        "backs off and retries when a required check is blocked",
+        "blocked",
+        "GitHub blocks the merge",
+      ],
     ])("%s", async (_title, mergeableState, mergeError) => {
       const { app, taskId } = await pendingMerge({ mergeableState });
 

@@ -8,6 +8,7 @@ describe("statusTone", () => {
     ["changes_requested", "danger"],
     ["conflicts", "danger"],
     ["review_pending", "warn"],
+    ["blocked", "warn"],
     ["ci_pending", "warn"],
     ["ready_to_merge", "success"],
     ["draft", "neutral"],
