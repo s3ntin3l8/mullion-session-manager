@@ -5,6 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { checkMigrationJournal } from "../../scripts/check-migration-journal.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/check-migration-journal.mjs", import.meta.url));
 const REAL = fileURLToPath(new URL("../../drizzle", import.meta.url));
@@ -74,5 +75,24 @@ describe("check-migration-journal.mjs", () => {
   it("fails on a journal it cannot read", () => {
     write("meta/_journal.json", "<<<<<<< HEAD\n");
     expect(run().stderr).toContain("cannot be read");
+  });
+
+  // In this process, unlike the runs above, so coverage sees the checker.
+  it("reports each broken rule to a caller that imports it", () => {
+    expect(checkMigrationJournal(dir)).toEqual([]);
+
+    journal([0, "0000_a", 1], [1, "0001_b", 2], [2, "0001_b", 3], [5, "0004_gone", 3]);
+    expect(checkMigrationJournal(dir)).toEqual(
+      expect.arrayContaining([
+        "0004_gone: idx 5 does not follow 2",
+        "0004_gone: when 3 is not later than 0001_b's 3",
+        "0001_b: listed twice in the journal",
+        "0004_gone: no SQL file",
+        "0004_gone: no snapshot meta/0004_snapshot.json",
+      ]),
+    );
+
+    write("meta/_journal.json", "<<<<<<< HEAD\n");
+    expect(checkMigrationJournal(dir)).toEqual([expect.stringContaining("cannot be read")]);
   });
 });
