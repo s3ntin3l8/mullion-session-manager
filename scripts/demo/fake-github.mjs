@@ -156,6 +156,17 @@ function unlistedPullsFor(repo) {
       files: [["src/ui/Account.tsx", "modified", 14, 2]],
       checksForbidden: true,
     },
+    {
+      number: 27,
+      title: "Email a notice after a password change",
+      author: "jonas",
+      branch: "feat/password-notice",
+      ci: "pending",
+      review: "APPROVED",
+      age: 200,
+      body: "Sends a short mail when the password changes.",
+      files: [["src/auth/password.ts", "modified", 24, 3]],
+    },
   ];
 }
 

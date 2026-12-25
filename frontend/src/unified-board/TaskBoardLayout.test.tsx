@@ -312,6 +312,14 @@ describe("compact card", () => {
 });
 
 describe("blocked stacks", () => {
+  // The Blocked group starts folded (#4495).
+  beforeEach(() =>
+    localStorage.setItem(
+      "crs.taskGroupFolds",
+      JSON.stringify({ blocked: false, "on-hold": false }),
+    ),
+  );
+
   const blocked = (id: number, by: number) =>
     makeTask({
       id,
@@ -385,7 +393,7 @@ describe("blocked stacks", () => {
       blocked(2, 7),
       blocked(3, 7),
       blocked(4, 7),
-      makeTask({ id: 1, status: "ready", title: "free", boardOrder: 10 }),
+      { ...blocked(1, 9), title: "free", boardOrder: 10 },
     ];
     renderBoard();
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });

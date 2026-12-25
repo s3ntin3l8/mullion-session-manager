@@ -191,6 +191,7 @@ export function UnifiedBoard({
   const selectedTaskId =
     selectedTaskIdProp === undefined ? storeSelectedTaskId : selectedTaskIdProp;
   const statsOpen = useDashboardStore((s) => s.taskStatsOpen);
+  const selectionSeq = useDashboardStore((s) => s.taskSelectionSeq);
 
   // P1 perf fix — was a single bare `useDashboardStore()` (whole-store
   // subscription). `refreshTasks`/`updateTask`/`createTask`/`deleteSession`/
@@ -266,6 +267,7 @@ export function UnifiedBoard({
     },
   );
   const { visibleTasks, filters, effectiveHideDone: hideDone, density } = filterApi;
+  const forceOpenGroups = filters.text.trim() !== "" || filters.view !== "all";
   // #2841 — grouping into lanes needs width and a second axis; phone shows one status
   // column at a time and stays flat.
   const groupBy = phone ? "none" : filterApi.groupBy;
@@ -811,6 +813,7 @@ export function UnifiedBoard({
                       selection={selection}
                       title={section.title}
                       headless
+                      status={section.id}
                       projectsById={projectsById}
                       sessionsById={sessionsById}
                       theme={theme}
@@ -823,7 +826,11 @@ export function UnifiedBoard({
                       draggingId={draggingId}
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
-                      onDrop={(draggedId, before) => applyDrop(draggedId, section.id, before)}
+                      onDrop={(draggedId, before, group) =>
+                        applyDrop(draggedId, section.id, before, group)
+                      }
+                      selectionSeq={selectionSeq}
+                      forceOpenGroups={forceOpenGroups}
                       queuePositions={queue}
                       unblocks={filterApi.unblocks}
                       sortedByUnblocks={sortedByUnblocks}
@@ -913,12 +920,14 @@ export function UnifiedBoard({
                               draggingId={draggingId}
                               onOpen={(task) => openTask(task.id)}
                               onOpenSession={onOpenSession}
-                              onDrop={(draggedId, before) =>
+                              selectionSeq={selectionSeq}
+                              forceOpenGroups={forceOpenGroups}
+                              onDrop={(draggedId, before, group) =>
                                 applyDrop(
                                   draggedId,
                                   column.id,
                                   before,
-                                  lane.tasks,
+                                  group ?? lane.tasks,
                                   grouped ? lane.key : null,
                                 )
                               }

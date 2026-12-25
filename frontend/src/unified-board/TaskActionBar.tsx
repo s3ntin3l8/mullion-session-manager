@@ -74,6 +74,7 @@ export function TaskActionBar({
       {selection.selecting && (
         <span className="visually-hidden" role="status">
           {count === 1 ? "1 task selected" : `${count} tasks selected`}
+          {selection.hidden > 0 && `, ${selection.hidden} hidden`}
         </span>
       )}
       {(count > 0 || running || batch.result || batch.error) && (
@@ -112,7 +113,10 @@ export function TaskActionBar({
           )}
           {count > 0 && (
             <div className="task-action-row">
-              <span className="task-action-count">{count} selected</span>
+              <span className="task-action-count">
+                {count} selected
+                {selection.hidden > 0 && `, ${selection.hidden} hidden`}
+              </span>
               {BATCH_ACTIONS.map(({ kind, label }) => {
                 const targets = actionTargets(kind, selected, ctx);
                 const isPicker = PICKERS.includes(kind);

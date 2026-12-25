@@ -324,5 +324,15 @@
     "frontend/src/MobileKeyBar.tsx"
   ],
   "memory-alert": ["frontend/src/ResourceAlertBanner.tsx", "frontend/src/ActionBanner.tsx"],
-  "github-unreachable": ["frontend/src/ResourceAlertBanner.tsx", "frontend/src/ActionBanner.tsx"]
+  "github-unreachable": ["frontend/src/ResourceAlertBanner.tsx", "frontend/src/ActionBanner.tsx"],
+  "tasks-groups": [
+    "frontend/src/unified-board/TaskGroupHeading.tsx",
+    "frontend/src/unified-board/taskGroups.ts",
+    "frontend/src/unified-board/TaskColumn.tsx"
+  ],
+  "tasks-groups-phone": [
+    "frontend/src/unified-board/TaskGroupHeading.tsx",
+    "frontend/src/unified-board/taskGroups.ts",
+    "frontend/src/unified-board/TaskColumn.tsx"
+  ]
 }

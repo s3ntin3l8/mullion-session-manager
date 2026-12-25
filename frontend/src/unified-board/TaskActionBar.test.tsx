@@ -34,6 +34,7 @@ function seed(tasks: Task[]) {
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem("crs.taskGroupFolds", JSON.stringify({ blocked: false, "on-hold": false }));
   claim.mockReset().mockResolvedValue(makeTask({}));
   update.mockReset().mockResolvedValue(makeTask({}));
   archive.mockReset().mockResolvedValue(makeTask({}));

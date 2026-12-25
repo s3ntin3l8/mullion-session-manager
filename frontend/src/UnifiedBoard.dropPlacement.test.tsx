@@ -52,7 +52,8 @@ const column = (status: string) =>
 const body = (status: string) => column(status).querySelector(".kanban-column-body")!;
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>(".task-drop-before, .task-drop-after")].map((el) => [
-    el.querySelector(".task-card-title, .task-stack-summary")?.textContent ?? el.textContent,
+    el.querySelector(".task-card-title, .task-stack-summary, .task-group-title")?.textContent ??
+      el.textContent,
     el.classList.contains("task-drop-before") ? "before" : "after",
   ]);
 
@@ -78,15 +79,17 @@ function over(target: Element, id: number, half: Half) {
 const ready = (id: number, title: string, over: Partial<Task> = {}) =>
   makeTask({ id, title, status: "ready", boardOrder: id, ...over });
 
-const blocked = (id: number, title: string) =>
+const blocked = (id: number, title: string, by = 7) =>
   ready(id, title, {
     blockedState: "blocked",
-    blockers: [{ owner: "a", repo: "b", number: 7, title: "x", htmlUrl: "http://x/7" }],
+    blockers: [{ owner: "a", repo: "b", number: by, title: "x", htmlUrl: `http://x/${by}` }],
   });
 
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  // Groups that start folded (#4495) are not what these tests are about.
+  localStorage.setItem("crs.taskGroupFolds", JSON.stringify({ blocked: false, "on-hold": false }));
   tasks = [ready(1, "one"), ready(2, "two"), ready(3, "three"), ready(4, "four")];
 });
 
@@ -170,11 +173,11 @@ describe("dropping between cards", () => {
 
   it("counts a closed blocked stack as one item, and an open one per card", () => {
     tasks = [
-      ready(1, "one"),
+      blocked(1, "one", 8),
       blocked(2, "b1"),
       blocked(3, "b2"),
       blocked(4, "b3"),
-      ready(5, "five"),
+      blocked(5, "five", 9),
     ];
     renderBoard();
     const stack = () => column("ready").querySelector<HTMLElement>(".task-stack")!;
@@ -212,14 +215,14 @@ describe("dropping between cards", () => {
   });
 
   it("puts a stack at the end of its column below it", () => {
-    tasks = [ready(1, "one"), blocked(2, "b1"), blocked(3, "b2"), blocked(4, "b3")];
+    tasks = [blocked(1, "one", 8), blocked(2, "b1"), blocked(3, "b2"), blocked(4, "b3")];
     renderBoard();
     start("one", 1);
     over(column("ready").querySelector(".task-stack")!, 1, "lower");
     expect(lines()).toEqual([["3 blocked by #7", "after"]]);
   });
 
-  it("keeps a backlog card below the proposals", () => {
+  it("keeps a backlog card out of the proposals", () => {
     const backlog = (id: number, title: string, over: Partial<Task> = {}) =>
       makeTask({ id, title, status: "backlog", boardOrder: id, ...over });
     tasks = [
@@ -230,10 +233,14 @@ describe("dropping between cards", () => {
     renderBoard();
     start("second", 3);
     over(card("proposal"), 3, "upper");
-    expect(lines()).toEqual([["first", "before"]]);
+    expect(lines()).toEqual([]);
     dropOnHalf(card("proposal"), drag(3), "upper");
+    expect(updateTask).not.toHaveBeenCalled();
+
+    over(card("first"), 3, "upper");
+    expect(lines()).toEqual([["first", "before"]]);
+    dropOnHalf(card("first"), drag(3), "upper");
     expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 1 }, expect.any(String));
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0 }, expect.any(String));
   });
 
   it("highlights the column and shows no line where the place does not count", () => {

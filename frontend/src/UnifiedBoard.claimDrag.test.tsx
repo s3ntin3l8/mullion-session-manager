@@ -83,7 +83,11 @@ describe("UnifiedBoard claim by drag", () => {
   it.each([
     ["a queued card", () => card("queued-b"), 3],
     ["a running card", () => card("running"), 2],
-    ["the Queued divider", () => screen.getByText("Queued (top runs next)"), 2],
+    [
+      "the Queued divider",
+      () => screen.getByText("Queued (top runs next)").closest<HTMLElement>(".task-group-heading")!,
+      2,
+    ],
   ])("claims a Ready card dropped on %s", (_where, target, beforeTaskId) => {
     renderBoard();
     fireEvent.dragStart(card("waiting"), drag(4));
@@ -94,7 +98,7 @@ describe("UnifiedBoard claim by drag", () => {
 
   // Stands in for layout: each row of the column body ends at this height.
   function layOut(bottoms: number[]) {
-    const rows = column("in_progress").querySelector(".kanban-column-body")!.children;
+    const rows = column("in_progress").querySelectorAll(".task-group > *");
     bottoms.forEach((bottom, i) => {
       const top = i === 0 ? 0 : bottoms[i - 1];
       vi.spyOn(rows[i], "getBoundingClientRect").mockReturnValue({ top, bottom } as DOMRect);

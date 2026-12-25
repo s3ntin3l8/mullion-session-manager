@@ -1007,8 +1007,13 @@
   .kanban-lane-summary,
   .kanban-lane-dots-more,
   .kanban-lane-group-title,
+  .kanban-column-subhead,
   .stacked-section-header {
     font-size: 0.75rem;
+  }
+  /* A group heading is a fold button: a touch-sized one (#4495). */
+  .task-group-heading button {
+    min-height: 44px;
   }
   .kanban-column-empty,
   .kanban-lane-empty,

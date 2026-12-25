@@ -155,6 +155,8 @@ export const STORAGE_KEYS = {
   taskSort: "crs.taskSort",
   // #4226 — the saved view chosen on this browser (JSON {id, filters, text}).
   taskSavedView: "crs.taskSavedView",
+  // #4495 — the column groups folded or opened here (JSON {groupId: folded}).
+  taskGroupFolds: "crs.taskGroupFolds",
   // #2858 — the board's project filter follows the project the right sidebar follows
   // (default off).
   taskFollowSidebar: "crs.taskFollowSidebar",

@@ -892,6 +892,41 @@ The strip is on every layout, phone included.
   sits where its first member was, so blocked cards that were not adjacent are
   gathered together and the on-screen order can differ slightly from the saved
   order around a stack; dragging still reorders the saved order correctly.
+- **Groups inside a column** (`#4495`, `unified-board/taskGroups.ts`): every
+  task of a column is in exactly one group, the first that matches. Groups are
+  presentation only: they change neither the queue, nor which task is claimed
+  next, nor any task.
+
+  | Column    | Group, in the order shown | Tasks                                                                                                    |
+  | --------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
+  | Reviewing | Needs you                 | those the "Needs me" quick view shows                                                                    |
+  |           | In review                 | all the rest                                                                                             |
+  |           | Changes or rebase         | findings on their way to the worker, a rebase, or a hold for red CI, a conflict, a rebase or PR comments |
+  |           | Waiting for CI or merge   | approved and waiting for auto-approve, with any other hold or none                                       |
+  | Ready     | Can start                 | those the "Can start now" quick view shows                                                               |
+  |           | On hold                   | all the rest: file overlap, a usage limit, blockers not checked yet                                      |
+  |           | Blocked                   | waiting for a blocker (blocked stacks stay here)                                                         |
+  | Done      | Merge failed or needs you | a failed merge, or a task "Needs me" shows (an unconfirmed merge counts, as it does there)               |
+  |           | Waiting for merge         | those the "Awaiting merge" quick view shows                                                              |
+  |           | Done                      | all the rest                                                                                             |
+
+  Changes or rebase is matched before Waiting for CI or merge. Backlog
+  ("Proposed by Mullion", "Backlog") and In progress (running, then "Queued")
+  have their groups too; Failed and Cancelled have none. A heading shows the
+  count after filters and folds its group. A group without tasks is not shown,
+  and a column with one group has no heading (except "Needs you", "Merge failed
+  or needs you" and "Proposed by Mullion"), so its cards always show. "Waiting
+  for CI or merge", "On hold" and "Blocked" start folded; "Needs you" and
+  "Merge failed or needs you" cannot fold. The choice is saved per browser and
+  group (`crs.taskGroupFolds`), shared by every lane. A folded group also opens
+  for a task opened from elsewhere (sidebar, notification, link) and while a
+  search or quick view is active, without changing the saved choice. A card that
+  changes group keeps the focus, or hands it to the heading of a folded group.
+  Inside a group the order is the board's (queue order or "Sort by"), and a
+  card can be reordered only within its group; a drop from another column works
+  as before. "Select all" takes folded cards too, and the action bar says how
+  many selected tasks are hidden; a Shift range covers visible cards only.
+
 - **Sort by** (Display menu, `#4387`, `crs.taskSort`): **Queue order** (the
   default), **Issue number** or **Time in status** (the age on the card). The last
   two take a direction, **Newest first** (the default; for issues, the highest

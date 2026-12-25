@@ -273,7 +273,7 @@ describe("compact toolbar and the board's width", () => {
   it("leaves the phone's toolbar as it was", () => {
     renderBoard(390, { phone: true });
     expect(document.querySelector(".task-compact-row")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Needs you/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Needs you/, pressed: false })).toBeInTheDocument();
   });
 
   it("drops the status strip only while the rail lists the statuses", () => {

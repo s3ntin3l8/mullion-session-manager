@@ -144,7 +144,7 @@ describe("Not blocked quick view", () => {
         status: "ready",
         boardOrder: 2,
         title: "second",
-        blockedState: "unresolved",
+        blockedState: "clear",
       }),
     ];
     const user = userEvent.setup();
