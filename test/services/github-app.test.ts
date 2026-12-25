@@ -109,6 +109,25 @@ describe("github-app (#489)", () => {
     const missing = () =>
       peekMissingInstallationPermissions("123", "checks-read", "acme", "widgets");
 
+    it("names contents: read for an installation without contents (#4535)", async () => {
+      stubRefusedMint(() =>
+        jsonResponse(200, {
+          permissions: {
+            actions: "read",
+            metadata: "read",
+            pull_requests: "read",
+            checks: "read",
+            statuses: "read",
+          },
+        }),
+      );
+
+      const err = (await mint()) as GitHubAppError;
+      expect(err.status).toBe(422);
+      expect(err.missingPermissions).toEqual(["contents: read"]);
+      expect(err.message).toContain("contents: read");
+    });
+
     it("puts it on the error and the cached failure", async () => {
       const fetchMock = stubRefusedMint(() =>
         jsonResponse(200, {
@@ -123,11 +142,11 @@ describe("github-app (#489)", () => {
 
       const err = (await mint()) as GitHubAppError;
       expect(err.status).toBe(422);
-      expect(err.missingPermissions).toEqual(["statuses: read"]);
+      expect(err.missingPermissions).toEqual(["statuses: read", "contents: read"]);
       expect(err.message).toContain("statuses: read");
       expect(err.message).not.toContain("checks: ");
       expect(err.message).not.toMatch(/eyJ|PRIVATE KEY/);
-      expect(missing()).toEqual(["statuses: read"]);
+      expect(missing()).toEqual(["statuses: read", "contents: read"]);
 
       const requests = fetchMock.mock.calls.length;
       expect(await mint()).toMatchObject({ token: null, failureStatus: 422 });
@@ -411,27 +430,6 @@ describe("github-app (#489)", () => {
         metadata: "read",
       });
     });
-
-    // #1672 — the rollup reads replace the read token with this one, so it
-    // must hold everything READ_PERMISSIONS does, plus checks and statuses.
-    it("requests the read set plus checks/statuses for scope: 'checks-read'", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse(200, { token: "ghs_abc", expires_at: "2026-01-01T01:00:00Z" }),
-        );
-      vi.stubGlobal("fetch", fetchMock);
-      await mintInstallationToken("fake.jwt.token", 7, "acme", "widgets", "checks-read");
-      const [, opts] = fetchMock.mock.calls[0];
-      const body = JSON.parse(opts.body as string);
-      expect(body.permissions).toEqual({
-        actions: "read",
-        metadata: "read",
-        pull_requests: "read",
-        checks: "read",
-        statuses: "read",
-      });
-    });
   });
 
   describe("mintWorkflowWriteToken", () => {
@@ -509,6 +507,50 @@ describe("github-app (#489)", () => {
       expect(second.token).toBe("ghs_fresh");
       // Cached — no new fetch calls for the repeat.
       expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
+    });
+
+    // #1672, #4535 — the rollup reads replace the read token with checks-read,
+    // so it holds everything READ_PERMISSIONS does, plus checks, statuses and
+    // contents. Every other set is pinned here so none widens with it.
+    it.each([
+      [
+        "checks-read",
+        {
+          actions: "read",
+          metadata: "read",
+          pull_requests: "read",
+          checks: "read",
+          statuses: "read",
+          contents: "read",
+        },
+      ],
+      ["read", { actions: "read", metadata: "read", pull_requests: "read" }],
+      ["issues", { issues: "read", pull_requests: "read", metadata: "read" }],
+      ["dispatch", { actions: "write", metadata: "read" }],
+      ["review", { pull_requests: "write", metadata: "read" }],
+      ["checks", { checks: "write", metadata: "read" }],
+      [
+        "session-read",
+        { issues: "read", contents: "read", pull_requests: "read", metadata: "read" },
+      ],
+      [
+        "session-work",
+        { issues: "write", contents: "read", pull_requests: "read", metadata: "read" },
+      ],
+      ["write", { issues: "write", pull_requests: "write", contents: "write" }],
+    ] as const)("requests exactly the permission set of scope '%s'", async (scope, expected) => {
+      const fetchMock = vi.fn(async (_url: unknown, init?: { method?: string; body?: string }) =>
+        init?.method === "POST"
+          ? jsonResponse(200, { token: "ghs_s", expires_at: "2099-01-01T01:00:00Z" })
+          : jsonResponse(200, [{ id: 9, account: { login: "acme" } }]),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await getInstallationToken("123", privateKey, "acme", "widgets", scope);
+
+      const mints = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+      expect(mints).toHaveLength(1);
+      expect(JSON.parse(mints[0][1]?.body ?? "").permissions).toEqual(expected);
     });
 
     it("mints the session scopes with their own permission sets and exposes the expiry (#2246)", async () => {

@@ -56,18 +56,22 @@ describe("readPrCheckRuns", () => {
     expect(result.ok).toBe(false);
     const messages = warn.mock.calls.map((call) => String(call[1]));
     const unreadable = messages.find((message) => message.includes("check runs"));
-    expect(unreadable).toContain("`statuses: read`");
+    expect(unreadable).toContain("`statuses: read` and `contents: read`");
     expect(unreadable).not.toContain("checks: read");
     expect(
       warn.mock.calls.find((call) =>
         String(call[1]).includes("checks-read token unavailable"),
       )?.[0],
-    ).toMatchObject({ owner: "acme", repo: "widgets", missingPermissions: ["statuses: read"] });
+    ).toMatchObject({
+      owner: "acme",
+      repo: "widgets",
+      missingPermissions: ["statuses: read", "contents: read"],
+    });
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/ghs_read|PRIVATE KEY|Bearer /);
     warn.mockRestore();
   });
 
-  it("names both grants when the missing one is unknown", async () => {
+  it("names the grants when the missing one is unknown", async () => {
     const app = await suiteApp();
     setGitHubApp(app, "124", privateKey);
     const warn = vi.spyOn(app.log, "warn");
@@ -84,7 +88,9 @@ describe("readPrCheckRuns", () => {
       "approval-gate",
     );
 
-    expect(String(warn.mock.calls[0][1])).toContain("both `checks: read` and `statuses: read`");
+    expect(String(warn.mock.calls[0][1])).toContain(
+      "all of `checks: read`, `statuses: read` and `contents: read`",
+    );
     warn.mockRestore();
   });
 });
