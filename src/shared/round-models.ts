@@ -36,6 +36,11 @@ export function sanitizeRoundModels(value: unknown): RoundModels {
   return out;
 }
 
+/** How many rounds have their own model for `agent`. */
+export function countRoundModels(roundModels: RoundModels, agent: string): number {
+  return ROUND_MODEL_REASONS.filter((reason) => Boolean(roundModels[reason]?.[agent])).length;
+}
+
 /**
  * The map's keys are data, so a merge that only carries the base object's keys
  * would drop every entry: a patch carrying `taskMaster.roundModels` replaces

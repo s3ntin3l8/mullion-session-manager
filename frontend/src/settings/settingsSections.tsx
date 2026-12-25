@@ -315,6 +315,10 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "models", text: "codex model gpt" },
   { section: "models", text: "agy antigravity gemini model" },
   { section: "models", text: "opencode models implementer reviewer small model" },
+  {
+    section: "models",
+    text: "task master rounds suggestions round ci fix round merge conflict round rebase round pr comment round",
+  },
   { section: "agent-context", text: "inject agent guide session start context" },
   { section: "agent-context", text: "inject project briefing pinned note" },
   { section: "agent-context", text: "workflow conventions wizard branching merge review policy" },

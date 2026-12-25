@@ -18,7 +18,6 @@ import {
   withCurrentReviewAgent,
 } from "../agentOptions.js";
 import { TaskMasterProjects } from "./TaskMasterProjects.js";
-import { RoundModelRows } from "./RoundModelRows.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
 // is surfaced at all (it previously only had a backend/API surface). Every
@@ -27,7 +26,7 @@ import { RoundModelRows } from "./RoundModelRows.js";
 // settings.ts's taskMaster field uses are never shown to the user, per the
 // plan's "sentinels are invisible in the UI" decision; Reset below is the
 // only thing that ever writes a sentinel back.
-export function TaskMasterSection() {
+export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }) {
   const { settings, updateSettings, taskMasterEnv } = useDashboardStore();
   const tm = settings.taskMaster;
   const env = taskMasterEnv ?? FALLBACK_TASK_MASTER_ENV;
@@ -544,7 +543,9 @@ export function TaskMasterSection() {
           )}
         />
       </Row>
-      <RoundModelRows />
+      <Row label="Models" desc="Which model each agent runs, per round too, is set on one page.">
+        <SecondaryButton onClick={onOpenModels}>Settings → Models</SecondaryButton>
+      </Row>
       <Row
         label="Reset to server defaults"
         desc="Return Enable, Max concurrent claims, Per-task budget, Progress-comment throttle, Rate-limit grace period, and Skip permissions to the server's defaults. Pause auto-claim, Review while CI runs and Review-agent CI wait are left as they are."

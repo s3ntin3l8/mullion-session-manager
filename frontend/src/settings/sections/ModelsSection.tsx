@@ -19,6 +19,8 @@ import {
   type InstalledRoleModels,
 } from "../../modelRoles.js";
 import { AGENT_OPTIONS } from "../agentOptions.js";
+import { RoundModelFields } from "./RoundModelFields.js";
+import { countRoundModels } from "../../../../src/shared/round-models.js";
 
 // Issue #2073 — one row per CLI, columns for the roles (a fourth, Delegate, tells a
 // Task Master worker which cheaper model to hand sizeable parts to). Order and
@@ -121,6 +123,7 @@ function useDetectedAgents(): AgentProbe {
 
 function hasStoredModel(settings: AppSettings, key: string): boolean {
   const present = (value: string | null | undefined) => value != null && value !== "";
+  if (countRoundModels(settings.taskMaster.roundModels, key) > 0) return true;
   switch (key) {
     case "claude":
       return (
@@ -459,7 +462,9 @@ export function ModelsSection() {
         or <code>Reviewer-Model:</code> line overrides them, and <code>Model:</code> applies to both
         roles. A launcher that already passes <code>--model</code> (or <code>-m</code> for MiniMax
         Code) is left alone. These are model settings for local CLIs; when the review agent is
-        Hermes, its model is set under Review relay → Review policy → Model instead.
+        Hermes, its model is set under Review relay → Review policy → Model instead. Task Master
+        rounds apply only to Task Master workers, and a task's own model or <code>Model:</code> line
+        wins over them.
       </p>
       <div className="settings-models-grid">
         <div className="settings-models-head">
@@ -545,6 +550,14 @@ export function ModelsSection() {
                     : null}
                 </div>
               </div>
+              {implementer && (
+                <RoundModelFields
+                  agent={cli.value}
+                  agentLabel={cli.label}
+                  options={implementer.options}
+                  allowCustom={implementer.allowCustom}
+                />
+              )}
             </div>
           );
         })}

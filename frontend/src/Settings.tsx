@@ -107,7 +107,7 @@ export function Settings({
       {section === "models" && <ModelsSection />}
       {section === "agent-context" && <AgentContextSection />}
       {section === "mcp-servers" && <McpServersSection />}
-      {section === "tasks" && <TaskMasterSection />}
+      {section === "tasks" && <TaskMasterSection onOpenModels={() => setSection("models")} />}
       {section === "projects" && <ProjectsSection />}
       {section === "dock" && <DockSection />}
       {section === "browser" && <BrowserSection />}
