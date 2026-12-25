@@ -1,4 +1,10 @@
 {
+  "project-git-pull": [
+    "frontend/src/git/useProjectPull.ts",
+    "frontend/src/git/useHostPull.ts",
+    "frontend/src/sidebar/ProjectPullLines.tsx",
+    "frontend/src/sidebar/ProjectHeader.tsx"
+  ],
   "terminal-copy-phone": [
     "frontend/src/terminal-pane/CopyModeSheet.tsx",
     "frontend/src/terminal-pane/copySheetSnapshot.ts",

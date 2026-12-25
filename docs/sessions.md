@@ -102,6 +102,17 @@ or moves when a switch is flipped or a menu opened, so the rows below stay put.
      an anchored menu under a mouse and a bottom sheet under a coarse pointer;
      Escape or a press outside closes it and returns focus to the ⋯. A pull's
      result is a toast.
+
+     **Git pull** (here and in the sidebar's project menu) pulls every checkout
+     of the project: its own one and each one on another host, all at once,
+     fast-forward only. A host that is offline or drained is not asked. With
+     one checkout the entry is enabled only when the branch is behind; with
+     several, whenever one of them can be reached, since Mullion does not know
+     how far behind the others are. The sidebar then shows one line per host
+     under the project, naming the branch when it is not the default one;
+     **Retry** pulls that host again, and the lines go away by themselves once
+     all succeeded. The launcher shows one toast when every host has answered.
+
    - **Workspace** — on the phone only, and only when there is more than one
      workspace: where the new session joins (see "A session opened on the
      fold or the phone" below). It starts on the phone's active workspace and

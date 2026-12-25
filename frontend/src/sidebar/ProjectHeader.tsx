@@ -1,10 +1,11 @@
 import { useContext, useState } from "react";
 import { useDashboardStore } from "../store/index.js";
 import { KebabMenu } from "../ui/KebabMenu.js";
-import { deleteProjectAndEndSessions, gitPullState, pullProject } from "./projectActions.js";
+import { deleteProjectAndEndSessions } from "./projectActions.js";
 import { ProjectEditModal } from "./ProjectEditModal.js";
 import { behindBase, commitsBehind } from "../git/gitSync.js";
-import { useHostPull } from "../git/useHostPull.js";
+import { useProjectPull } from "../git/useProjectPull.js";
+import { ProjectPullLines } from "./ProjectPullLines.js";
 import { LOCAL_HOST_ID } from "../api/index.js";
 import type { Host, Project, Session } from "../api/index.js";
 import { HostStatusLabel } from "../HostStatusLabel.js";
@@ -98,7 +99,6 @@ export function ProjectHeader({
   // detached HEAD, conflicts), and SourceControlSection's Pull button already
   // surfaces the same shape there — keep parity.
   const [pullError, setPullError] = useState<string | null>(null);
-  const hostPull = useHostPull(project, hosts);
   // #3537 — pin this project to the active workspace, so the scoped tree and
   // the right sidebar's picker keep it with nothing tiled. Offered only where
   // the tree is workspace-scoped (WorkspacePinScopeContext).
@@ -131,6 +131,7 @@ export function ProjectHeader({
   // Issue #730 — the New-session button is inert in the Task view (no
   // workspace to open a terminal in), so it reads viewMode to disable itself.
   const viewMode = useDashboardStore((s) => s.viewMode);
+  const projectPull = useProjectPull(project, hosts, gitStatus);
   const gitDotClass = !gitStatus
     ? "none"
     : gitStatus.hasConflicts
@@ -319,30 +320,19 @@ export function ProjectHeader({
                 : []),
               {
                 key: "git-pull",
-                // Issue #431-adjacent — sidebar shortcut for `git pull`,
-                // mirrors the disabled-gating on SourceControlSection's Pull
-                // button (which only enables when behind > 0, i.e. only when
-                // the operation would do something). Disabled-state messages
-                // route through KebabMenu's `title` field (issue #1106), so a
-                // user hovering an inert item sees why it's inert — not the
-                // "looks enabled but does nothing" surprise the same issue
-                // fixed for the kill-session overflow item.
-                label: "Git pull",
+                // Issue #431-adjacent — sidebar shortcut for `git pull`, on
+                // every checkout of the project (useProjectPull, shared with
+                // the launcher's menu). Its `title` says why it is inert
+                // (issue #1106).
+                ...projectPull.entry,
                 icon: <PullIcon size={14} style={{ color: "var(--muted)" }} />,
-                ...gitPullState(project, gitStatus),
                 onClick: async () => {
                   setPullError(null);
-                  setPullError(await pullProject(project.id));
+                  const outcome = await projectPull.pull();
+                  // Several checkouts report line by line instead.
+                  if (outcome && !outcome.multi) setPullError(outcome.error);
                 },
               },
-              ...hostPull.targets.map((target) => ({
-                key: `git-pull-${target.id}`,
-                label: `${target.pending ? "Pulling" : "Git pull"} on ${target.name}`,
-                icon: <PullIcon size={14} style={{ color: "var(--muted)" }} />,
-                disabled: !!target.unavailable || target.pending,
-                title: target.unavailable ?? target.cwd,
-                onClick: () => void hostPull.pull(target.id),
-              })),
               {
                 key: "scaffold-mullion",
                 label: "Scaffold Mullion",
@@ -389,18 +379,12 @@ export function ProjectHeader({
           {deleteError}
         </div>
       )}
-      {pullError && (
+      {pullError && !projectPull.multi && (
         <div className="project-row-error" title={pullError}>
           {pullError}
         </div>
       )}
-      {hostPull.targets.map((target) =>
-        hostPull.messages[target.key] ? (
-          <div key={target.id} className="github-panel-empty-row" role="status">
-            {target.name}: {hostPull.messages[target.key]}
-          </div>
-        ) : null,
-      )}
+      <ProjectPullLines projectId={project.id} pull={projectPull} />
     </>
   );
 }

@@ -1919,8 +1919,11 @@ host must be the project's primary host or have a checkout recorded in
 cannot be combined with `sessionId`. The selected checkout is pulled locally
 or through that host's agent, as appropriate. With neither query parameter,
 the project's default host and `projects.cwd` are used.
-The Git view, Source Control and project menu offer per-host Pull controls
-for extra checkouts and show the host's result or refusal.
+The Git view and Source Control offer per-host Pull controls for extra
+checkouts and show the host's result or refusal. The project menus have one
+**Git pull** that sends one such request per reachable checkout (see
+[`sessions.md`](sessions.md), "The launcher"). The result carries the checked
+out `branch`; an agent too old to send it leaves it out.
 
 The batch routes ask a remote agent **once per `(host, cwd[, base])`**, not once
 per id: ten sessions on one checkout cost one `git-status` and one `git-diff`

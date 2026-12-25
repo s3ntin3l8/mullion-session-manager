@@ -58,6 +58,7 @@ describe("runGitPull (issue #745)", () => {
       pulled: false,
       reason: "unborn-head",
       detail: "Current branch has no commits",
+      branch: "main",
     });
   });
 
@@ -83,6 +84,7 @@ describe("runGitPull (issue #745)", () => {
 
     const result = await runGitPull(tmpDir);
     expect(result).toEqual({
+      branch: "main",
       pulled: false,
       reason: "dirty-tree",
       detail: "Worktree has uncommitted changes",
@@ -97,6 +99,7 @@ describe("runGitPull (issue #745)", () => {
 
     const result = await runGitPull(tmpDir);
     expect(result).toEqual({
+      branch: "main",
       pulled: false,
       reason: "dirty-tree",
       detail: "Worktree has uncommitted changes",
@@ -110,6 +113,7 @@ describe("runGitPull (issue #745)", () => {
 
     const result = await runGitPull(tmpDir);
     expect(result).toEqual({
+      branch: "main",
       pulled: false,
       reason: "no-upstream",
       detail: "No upstream tracking branch configured",
@@ -128,6 +132,7 @@ describe("runGitPull (issue #745)", () => {
 
     const result = await runGitPull(tmpDir);
     expect(result).toEqual({
+      branch: "main",
       pulled: true,
       reason: "already-up-to-date",
     });
@@ -148,7 +153,7 @@ describe("runGitPull (issue #745)", () => {
     commitAll(remoteDir, "commit 2");
 
     const result = await runGitPull(tmpDir);
-    expect(result).toEqual({ pulled: true });
+    expect(result).toEqual({ pulled: true, branch: "main" });
 
     // Verify local file content updated
     expect(fs.readFileSync(path.join(tmpDir, "file.txt"), "utf8")).toBe("remote v2");
@@ -174,6 +179,7 @@ describe("runGitPull (issue #745)", () => {
 
     const result = await runGitPull(tmpDir);
     expect(result).toEqual({
+      branch: "main",
       pulled: false,
       reason: "not-fast-forward",
       detail: "Branch has diverged from upstream",
@@ -200,7 +206,7 @@ describe("runGitPull (issue #745)", () => {
       setTimeout(() => fs.rmSync(lock, { force: true }), 1000);
 
       const started = Date.now();
-      expect(await runGitPull(tmpDir)).toEqual({ pulled: true });
+      expect(await runGitPull(tmpDir)).toEqual({ pulled: true, branch: "main" });
       // A retry delay elapsed: the merge did not simply succeed first time.
       expect(Date.now() - started).toBeGreaterThanOrEqual(300);
       expect(fs.readFileSync(path.join(tmpDir, "file.txt"), "utf8")).toBe("v2");

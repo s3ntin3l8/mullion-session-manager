@@ -571,6 +571,40 @@ async function stubHandoffHost(context) {
   );
 }
 
+// project-git-pull (#4519): aurora-web with checkouts on three hosts. Its own
+// pulls, the "mac-mini" one has uncommitted changes and the laptop is offline,
+// so it gets no request. The pull itself is stubbed: nothing is fetched.
+async function stubProjectPull(context) {
+  const laptopId = "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28";
+  await patchGet(context, "/api/hosts", (hosts) => {
+    const rows = hosts.map((host) =>
+      host.id === DEMO_REMOTE_HOST_ID ? { ...host, health: "online" } : host,
+    );
+    const remote = rows.find((h) => h.id === DEMO_REMOTE_HOST_ID);
+    if (!remote) return rows;
+    return [...rows, { ...remote, id: laptopId, name: "travel-laptop", health: "offline" }];
+  });
+  await patchGet(context, "/api/projects", (projects) =>
+    projects.map((project) =>
+      project.name === "aurora-web"
+        ? {
+            ...project,
+            hostCwds: { [DEMO_REMOTE_HOST_ID]: project.cwd, [laptopId]: project.cwd },
+          }
+        : project,
+    ),
+  );
+  await context.route(
+    (url) => /^\/api\/projects\/\d+\/git-pull$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("hostId")
+          ? { pulled: false, reason: "dirty-tree", branch: "main" }
+          : { pulled: true, branch: "main" },
+      }),
+  );
+}
+
 // The worker slots panel (tasks-slots, tasks-slots-phone): this machine with
 // room, a full "mac-mini" with a task waiting for it, and an offline laptop. The
 // shared demo has no worker on any host, its remote host never connects, and
@@ -772,6 +806,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
+  if (scene.name === "project-git-pull") await stubProjectPull(context);
   if (scene.name === "tasks-phone" || scene.name === "tasks-selection-phone") {
     await stubPhoneHosts(context, { remoteOffline: false });
   }

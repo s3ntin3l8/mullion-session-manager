@@ -9,7 +9,8 @@ import { jsonResponse } from "../test/jsonResponse.js";
 import { mockFetch } from "../test/mockFetch.js";
 import { resetStore } from "../test/resetStore.js";
 import { dropdownOptions, pickDropdownOption } from "../test/dropdown.js";
-import { makeProject } from "../test/fixtures.js";
+import { makeHost, makeProject } from "../test/fixtures.js";
+import { resetProjectPulls } from "../git/useProjectPull.js";
 import launcherProjectsCss from "../styles/launcher-projects.css?raw";
 import { LauncherProjectPicker, LauncherProjectView } from "./LauncherProjects.js";
 
@@ -518,5 +519,69 @@ describe("launcher discovered-view styles (#3244)", () => {
 
   it("the hidden form is not drawn under the discovered view", () => {
     expect(rule(launcherProjectsCss, ".launcher-project-form[hidden]")).toMatch(/display:\s*none/);
+  });
+});
+
+describe("LauncherProjectPicker: Git pull of several checkouts (#4519)", () => {
+  const PROJECT = makeProject({ id: 7, name: "alpha", hostId: "nas", hostCwds: { box: "/b" } });
+  const pullProjectGit = vi.fn();
+
+  beforeEach(() => {
+    pullProjectGit.mockReset();
+    resetStore({
+      projects: [PROJECT],
+      settings: DEFAULT_SETTINGS,
+      hosts: [
+        makeHost({ id: "nas", name: "nas", health: "online" }),
+        makeHost({ id: "box", name: "Build box", health: "online" }),
+      ],
+      toasts: [],
+      pullProjectGit,
+      refreshGitStatuses: vi.fn().mockResolvedValue(undefined),
+      refreshGitRefs: vi.fn().mockResolvedValue(undefined),
+    });
+  });
+  afterEach(resetProjectPulls);
+
+  async function pull() {
+    const user = userEvent.setup();
+    render(
+      <LauncherProjectPicker
+        projectId={PROJECT.id}
+        onChange={vi.fn()}
+        coarse={false}
+        labelId="where-project"
+        onAddProject={vi.fn()}
+        onEditProject={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Manage alpha" }));
+    await user.click(screen.getByRole("menuitem", { name: "Git pull" }));
+  }
+  const toasts = () => useDashboardStore.getState().toasts.map((t) => [t.kind, t.message]);
+
+  it("shows one toast, after every host answered, naming the hosts with a problem", async () => {
+    let answer!: (result: { pulled: boolean }) => void;
+    pullProjectGit
+      .mockResolvedValueOnce({ pulled: false, reason: "dirty-tree" })
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await pull();
+
+    expect(pullProjectGit.mock.calls).toEqual([[7], [7, undefined, "box"]]);
+    expect(toasts()).toEqual([]);
+    await act(async () => answer({ pulled: true }));
+    await waitFor(() =>
+      expect(toasts()).toEqual([
+        ["error", "Git pull of alpha — nas: Working tree has uncommitted changes or conflicts."],
+      ]),
+    );
+  });
+
+  it("says it pulled when every host succeeded, up to date included", async () => {
+    pullProjectGit
+      .mockResolvedValueOnce({ pulled: true, reason: "already-up-to-date" })
+      .mockResolvedValueOnce({ pulled: true });
+    await pull();
+    await waitFor(() => expect(toasts()).toEqual([["success", "Pulled alpha."]]));
   });
 });

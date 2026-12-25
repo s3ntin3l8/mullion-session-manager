@@ -94,6 +94,16 @@ describe("host-targeted project git pull", () => {
     expect(remote.mock.calls).toEqual([[primaryPath], [primaryPath]]);
   });
 
+  it.each([
+    ["with the branch", { pulled: true, branch: "feat/x" }],
+    ["without it, from an older agent", { pulled: true }],
+  ])("passes a remote host's answer through %s", async (_name, answer) => {
+    spyOnRemoteGit("pull").mockResolvedValue(answer);
+    const res = await pull(`?hostId=${extra}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(answer);
+  });
+
   it.each(["unknown-host", "toString", "__proto__", ""])(
     "rejects an unlisted host %s",
     async (hostId) => {
