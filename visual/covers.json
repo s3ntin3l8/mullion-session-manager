@@ -264,6 +264,22 @@
     "frontend/src/settings/sections/HostBackgroundShare.tsx",
     "frontend/src/settings/sections/HostMaxTaskWorkers.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
+    "frontend/src/settings/sections/HostUpdateFailure.tsx",
+    "frontend/src/settings/sections/updateFailureText.ts",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/HostAddressSettings.tsx",
+    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+  ],
+  "settings-hosts-update-failed": [
+    "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/sections/HostPairings.tsx",
+    "frontend/src/settings/sections/BridgesSection.tsx",
+    "frontend/src/settings/sections/AutomationTokensSection.tsx",
+    "frontend/src/settings/sections/HostBackgroundShare.tsx",
+    "frontend/src/settings/sections/HostMaxTaskWorkers.tsx",
+    "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
+    "frontend/src/settings/sections/HostUpdateFailure.tsx",
+    "frontend/src/settings/sections/updateFailureText.ts",
     "frontend/src/settings/sections/maxTaskWorkers.ts",
     "frontend/src/settings/HostAddressSettings.tsx",
     "frontend/src/settings/useHostUpdateStatusPoll.ts"
@@ -276,6 +292,8 @@
     "frontend/src/settings/sections/HostBackgroundShare.tsx",
     "frontend/src/settings/sections/HostMaxTaskWorkers.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
+    "frontend/src/settings/sections/HostUpdateFailure.tsx",
+    "frontend/src/settings/sections/updateFailureText.ts",
     "frontend/src/settings/sections/maxTaskWorkers.ts",
     "frontend/src/settings/HostAddressSettings.tsx",
     "frontend/src/settings/useHostUpdateStatusPoll.ts"

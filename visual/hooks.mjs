@@ -111,6 +111,23 @@ const STUBBED_GETS = {
       status: { phase: "idle" },
     },
   },
+  // A behind agent whose last self-update failed (#4356).
+  "settings-hosts-update-failed": {
+    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
+      hostVersion: "0.3.0",
+      primaryVersion: "0.4.0",
+      upToDate: false,
+      updatable: true,
+      unavailableReason: null,
+      assetUrl: null,
+      checksumUrl: null,
+      status: {
+        phase: "failed",
+        version: "0.4.0",
+        error: "checksum mismatch for the downloaded release asset; nothing was installed",
+      },
+    },
+  },
   "session-handoff": { "/api/agents": HANDOFF_AGENTS },
   "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows

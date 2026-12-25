@@ -1208,3 +1208,97 @@ describe("HostsSection — why an agent update is unavailable", () => {
     expect(screen.queryByText("release still building")).toBeNull();
   });
 });
+
+describe("HostsSection — a failed agent update", () => {
+  const status = (
+    state: Partial<HostUpdateStatus["status"]>,
+    extra: Partial<HostUpdateStatus> = {},
+  ): HostUpdateStatus => ({
+    hostVersion: "0.3.0",
+    primaryVersion: "0.4.0",
+    upToDate: false,
+    updatable: true,
+    unavailableReason: null,
+    assetUrl: null,
+    checksumUrl: null,
+    status: { phase: "failed", version: "0.4.0", ...state },
+    ...extra,
+  });
+
+  beforeEach(() => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h1", name: "mac", hasMachineIdentity: true })],
+    });
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+    });
+  // The section has other alerts of its own; only the host row's matter here.
+  const row = () => within(screen.getByTestId("host-row-h1"));
+  const renderWith = async (info: HostUpdateStatus) => {
+    const poll = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(info);
+    render(<HostsSection />);
+    await tick();
+    return poll;
+  };
+
+  it("announces the reason and offers to try again, clearing it on click", async () => {
+    await renderWith(status({ error: "checksum mismatch" }));
+    expect(row().getByRole("alert")).toHaveTextContent("Update failed: checksum mismatch");
+    vi.spyOn(api, "applyHostUpdate").mockReturnValue(new Promise(() => {}));
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(row().queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "starting…" })).toBeDisabled();
+  });
+
+  it("says unknown error when the agent gave none", async () => {
+    await renderWith(status({}));
+    expect(row().getByRole("alert")).toHaveTextContent("Update failed: unknown error");
+  });
+
+  it.each<[string, HostUpdateStatus]>([
+    ["an up-to-date host", status({}, { upToDate: true })],
+    ["another target version", status({ version: "0.3.9" })],
+    ["an update in progress", status({ phase: "downloading" })],
+  ])("shows nothing for %s", async (_name, info) => {
+    await renderWith(info);
+    expect(row().queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("shows the failure once a poll moves from downloading to failed", async () => {
+    const poll = await renderWith(status({ phase: "downloading" }));
+    poll.mockResolvedValue(status({ error: "disk full" }));
+
+    await tick();
+
+    expect(row().getByRole("alert")).toHaveTextContent("Update failed: disk full");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
+  it("replaces the old Mac wrapper advice with the installer command", async () => {
+    await renderWith(
+      status({
+        error:
+          "the Mullion Server wrapper is missing or its signature does not verify; run `scripts/macos-app-wrapper.sh build`",
+      }),
+    );
+    const alert = row().getByRole("alert");
+    expect(alert).toHaveTextContent("This Mac still uses the old Mullion Server app.");
+    expect(alert).not.toHaveTextContent("macos-app-wrapper.sh build");
+    expect(alert.querySelector("code")).toHaveTextContent(
+      "~/opt/mullion/current/deploy/install.sh --role agent ~/opt/mullion",
+    );
+  });
+});
