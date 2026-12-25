@@ -58,7 +58,7 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   }
   if (t.status === "failed") return { reason: t.failureReason ?? "failed", kind: "failed" };
   // Landed through another PR, but its own still holds changes (#4516).
-  if (t.status === "done" && t.endedSupersededAt && t.supersededLeftoverFiles) {
+  if (t.status === "done" && t.endedSupersededAt && (t.supersededLeftoverFiles ?? 0) > 0) {
     return { reason: supersededText(t), kind: "stopped" };
   }
   // A parked red CI check names itself even while an approval is held (that is when

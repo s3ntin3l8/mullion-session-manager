@@ -24,7 +24,7 @@ type SupersededFields = Pick<
 export function supersededText(task: SupersededFields): string {
   const { supersededByPrNumber: by, supersededLeftoverFiles: files, prNumber } = task;
   const left =
-    files && prNumber !== null
+    files !== null && files > 0 && prNumber !== null
       ? `#${prNumber} still has changes to ${files} ${files === 1 ? "file" : "files"}`
       : null;
   if (by) return left ? `Done through #${by} — ${left}` : `Done through #${by}`;

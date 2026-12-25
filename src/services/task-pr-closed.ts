@@ -45,7 +45,7 @@ async function endAsSupersededIfEmpty(
     const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;
     if (!repoRef || !token) return false;
     const { owner, repo } = repoRef;
-    if ((await countFilesMergeWouldChange(token, owner, repo, pr)) !== 0) return false;
+    if ((await countFilesMergeWouldChange(token, owner, repo, pr))?.files !== 0) return false;
     if (task.issueNumber !== null) {
       // Only for the card's "Done through #N": a failure leaves it unnamed.
       try {

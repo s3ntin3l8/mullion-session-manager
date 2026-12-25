@@ -2202,7 +2202,8 @@ export const tasks = sqliteTable(
     supersededByPrNumber: integer("superseded_by_pr_number"),
     // #4516 — a superseded task's own leftover PR: null = not yet compared with
     // the base, 0 = settled (closed or merged), above 0 = left open because
-    // merging it would still change that many files.
+    // merging it would still change that many files, -1 = Mullion is closing it
+    // and its comment is not posted yet.
     supersededLeftoverFiles: integer("superseded_leftover_files"),
     // #2292 — this copy was superseded by a project merge
     // (project-merge.ts's `mergeProjects`): another task now owns the issue,

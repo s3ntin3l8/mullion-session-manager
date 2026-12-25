@@ -22,23 +22,30 @@ interface TreeEntry {
   sha: string;
 }
 
+export interface MergeComparison {
+  /** The number of files the merge would change, `0` when none. */
+  files: number;
+  /** The base branch head that was compared with: the count holds only for it. */
+  baseSha: string;
+}
+
 /**
- * The number of files merging `pr` would change, `0` when none, or `null` when
- * GitHub's answers do not settle it (still computing, truncated listing).
- * Throws on a failed request. A `0` is positive evidence, about `pr.headSha`.
+ * What merging `pr` would change, or `null` when GitHub's answers do not settle
+ * it (still computing, truncated listing). Throws on a failed request. `files:
+ * 0` is positive evidence, about `pr.headSha` against `baseSha`.
  */
 export async function countFilesMergeWouldChange(
   token: string,
   owner: string,
   repo: string,
   pr: PrToCompare,
-): Promise<number | null> {
+): Promise<MergeComparison | null> {
   const baseSha = await getBranchHeadSha(token, owner, repo, pr.baseRef);
   const compare = await githubRequest<{
     files?: Array<{ filename: string; previous_filename?: string }>;
   }>(token, owner, repo, "GET", `/compare/${baseSha}...${pr.headSha}`);
   if (!Array.isArray(compare.files)) return null;
-  if (compare.files.length === 0) return 0;
+  if (compare.files.length === 0) return { files: 0, baseSha };
 
   // A file the head changed since the merge base is left alone by a merge when
   // head and base now hold the same thing at its path (or neither has it).
@@ -59,7 +66,7 @@ export async function countFilesMergeWouldChange(
     differing = compare.files.filter((f) =>
       [f.filename, f.previous_filename].some((p) => p !== undefined && base.get(p) !== head.get(p)),
     ).length;
-    if (differing === 0 && compare.files.length < COMPARE_FILE_LIMIT) return 0;
+    if (differing === 0 && compare.files.length < COMPARE_FILE_LIMIT) return { files: 0, baseSha };
   }
 
   // The base may have moved on in a file it already took the change to, which
@@ -71,9 +78,9 @@ export async function countFilesMergeWouldChange(
       files?: unknown[];
     }>(token, owner, repo, "GET", `/commits/${pr.mergeCommitSha}`);
     const current = merge.parents[0]?.sha === baseSha && merge.parents[1]?.sha === pr.headSha;
-    return current && Array.isArray(merge.files) ? merge.files.length : null;
+    return current && Array.isArray(merge.files) ? { files: merge.files.length, baseSha } : null;
   }
   // Still computing: ask again later rather than report a count that may be wrong.
   if (pr.state === "open" && pr.mergeable === null) return null;
-  return differing !== null && differing > 0 ? differing : null;
+  return differing !== null && differing > 0 ? { files: differing, baseSha } : null;
 }

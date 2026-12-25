@@ -1,5 +1,5 @@
 import { runTaskStep } from "./task-slow-work.js";
-import { and, asc, eq, gt, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, or, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
@@ -85,10 +85,11 @@ export async function repollUnmergedDoneTasks(
             isNull(tasks.endedSupersededAt),
             lte(tasks.completedAt, new Date(now - REPOLL_GRACE_MS)),
           ),
-          // Superseded with a PR still to settle: not compared yet, or left open.
+          // Superseded with a PR still to settle: not compared yet, left open, or
+          // closed with its comment still owed.
           and(
             isNotNull(tasks.endedSupersededAt),
-            or(isNull(tasks.supersededLeftoverFiles), gt(tasks.supersededLeftoverFiles, 0)),
+            or(isNull(tasks.supersededLeftoverFiles), ne(tasks.supersededLeftoverFiles, 0)),
           ),
         ),
       ),
@@ -102,7 +103,7 @@ export async function repollUnmergedDoneTasks(
       }
       let interval = REPOLL_INTERVAL_MS;
       if (task.needsHumanReason === PR_CLOSED_REASON) interval = FLAGGED_REPOLL_INTERVAL_MS;
-      else if (task.endedSupersededAt && task.supersededLeftoverFiles === null) {
+      else if (task.endedSupersededAt && (task.supersededLeftoverFiles ?? -1) < 0) {
         interval = UNSETTLED_REPOLL_INTERVAL_MS;
       }
       return now - (lastPolledAt.get(task.id) ?? 0) >= interval;

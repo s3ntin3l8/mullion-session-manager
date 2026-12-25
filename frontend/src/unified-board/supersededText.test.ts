@@ -26,6 +26,10 @@ describe("a task done through another PR", () => {
     const settled = task({ supersededByPrNumber: 1674, supersededLeftoverFiles: 0 });
     expect(supersededText(settled)).toBe("Done through #1674");
     expect(needsYouReason(settled)).toBeNull();
+    // -1: Mullion's close still owes its comment, nothing for a person to do.
+    const owed = task({ supersededByPrNumber: 1674, supersededLeftoverFiles: -1 });
+    expect(supersededText(owed)).toBe("Done through #1674");
+    expect(needsYouReason(owed)).toBeNull();
     expect(supersededText(task({}))).toBe(SUPERSEDED_TEXT);
     expect(supersededLink(task({}))?.number).toBe(1694);
   });

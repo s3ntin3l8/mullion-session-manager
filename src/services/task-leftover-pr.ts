@@ -4,7 +4,13 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import { resolveGitHubToken } from "./github-integration.js";
-import { closePullRequest, createComment, getPullRequestByNumber } from "./github-write.js";
+import {
+  closePullRequest,
+  createComment,
+  getBranchHeadSha,
+  getPullRequestByNumber,
+  listIssueComments,
+} from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { countFilesMergeWouldChange } from "./task-pr-compare.js";
@@ -14,6 +20,9 @@ type ProjectRef = Pick<typeof projects.$inferSelect, "cwd" | "hostId">;
 
 /** Tasks being settled right now: a webhook and a sweep must not both comment. */
 const settling = new Set<number>();
+
+/** `supersededLeftoverFiles` while Mullion's own close still owes its comment. */
+const COMMENT_OWED = -1;
 
 function recordLeftover(app: FastifyInstance, task: TaskRow, files: number): void {
   const { changes } = app.db
@@ -84,23 +93,31 @@ export async function settleLeftoverPr(
     const { owner, repo } = repoRef;
     const pr = await getPullRequestByNumber(token, owner, repo, task.prNumber);
     if (pr.merged) return onMerged?.(task, pr.mergedAt);
-    if (pr.state === "closed") return recordLeftover(app, task, 0);
-    const files = await countFilesMergeWouldChange(token, owner, repo, pr);
-    if (files === null) return;
-    if (files > 0) return recordLeftover(app, task, files);
-    // GitHub's close takes no expected head, so look again right before it: a
-    // push since the comparison means this evidence is about another commit.
+    const comment = closingComment(task.supersededByPrNumber);
+    if (pr.state === "closed") {
+      if (task.supersededLeftoverFiles === COMMENT_OWED) {
+        // The POST may have gone through although its answer never arrived.
+        const posted = await listIssueComments(token, owner, repo, task.prNumber);
+        if (!posted.some((c) => c.body === comment)) {
+          await createComment(token, owner, repo, task.prNumber, comment);
+        }
+      }
+      return recordLeftover(app, task, 0);
+    }
+    const evidence = await countFilesMergeWouldChange(token, owner, repo, pr);
+    if (evidence === null) return;
+    if (evidence.files > 0) return recordLeftover(app, task, evidence.files);
+    // GitHub's close takes no expected head or base, so look again right before
+    // it: after a push to either, this evidence is about other commits.
     const current = await getPullRequestByNumber(token, owner, repo, task.prNumber);
     if (current.state !== "open" || current.headSha !== pr.headSha) return;
+    if (current.baseRef !== pr.baseRef) return;
+    if ((await getBranchHeadSha(token, owner, repo, pr.baseRef)) !== evidence.baseSha) return;
+    // Recorded first: a close or a comment that fails is picked up by the sweep.
+    recordLeftover(app, task, COMMENT_OWED);
     await closePullRequest(token, owner, repo, task.prNumber);
+    await createComment(token, owner, repo, task.prNumber, comment);
     recordLeftover(app, task, 0);
-    await createComment(
-      token,
-      owner,
-      repo,
-      task.prNumber,
-      closingComment(task.supersededByPrNumber),
-    );
   } catch (err) {
     app.log.warn({ err, taskId }, "[task-leftover-pr] settling a superseded task's PR failed");
   } finally {

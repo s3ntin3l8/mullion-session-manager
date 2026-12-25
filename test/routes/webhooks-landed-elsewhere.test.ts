@@ -21,6 +21,8 @@ const github = {
   prState: "open",
   heads: ["head1"],
   changed: [] as string[],
+  bases: ["base1"],
+  failingPost: null as "comment" | "close" | null,
   mergeable: true as boolean | null,
   failing: null as RegExp | null,
   closes: 0,
@@ -36,6 +38,7 @@ function answer(method: string, path: string, body: string | undefined): unknown
     return { data: { repository: { issue: { closedByPullRequestsReferences: { nodes } } } } };
   }
   if (path.endsWith("/pulls/7") && method === "PATCH") {
+    if (github.failingPost === "close") return undefined;
     github.closes++;
     github.prState = "closed";
     return {};
@@ -52,12 +55,18 @@ function answer(method: string, path: string, body: string | undefined): unknown
       merge_commit_sha: "merge1",
     };
   }
+  if (path.endsWith("/issues/7/comments") && method === "GET") {
+    return github.comments.map((body) => ({ user: null, body, created_at: null }));
+  }
   if (path.endsWith("/issues/7/comments") && method === "POST") {
+    if (github.failingPost === "comment") return undefined;
     github.comments.push((JSON.parse(body!) as { body: string }).body);
     return {};
   }
   if (path.endsWith("/issues/5")) return { state: github.issueState, labels: [] };
-  if (path.endsWith("/git/ref/heads/main")) return { object: { sha: "base1" } };
+  if (path.endsWith("/git/ref/heads/main")) {
+    return { object: { sha: github.bases.length > 1 ? github.bases.shift() : github.bases[0] } };
+  }
   if (path.includes("/compare/"))
     return { files: github.changed.map((filename) => ({ filename })) };
   if (path.includes("/git/trees/")) {
@@ -90,6 +99,8 @@ describe("a task whose work landed through another PR", () => {
       prState: "open",
       heads: ["head1"],
       changed: [],
+      bases: ["base1"],
+      failingPost: null,
       mergeable: true,
       failing: null,
       closes: 0,
@@ -109,10 +120,11 @@ describe("a task whose work landed through another PR", () => {
     vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
       const path = new URL(String(input)).pathname;
       if (github.failing?.test(path)) return new Response("{}", { status: 422 });
-      return new Response(
-        JSON.stringify(answer(init?.method ?? "GET", path, init?.body as string | undefined)),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
+      const result = answer(init?.method ?? "GET", path, init?.body as string | undefined);
+      return new Response(JSON.stringify(result ?? {}), {
+        status: result === undefined ? 422 : 200,
+        headers: { "content-type": "application/json" },
+      });
     });
     const [project] = app.db.insert(projects).values({ name, cwd }).returning().all();
     const [task] = app.db
@@ -192,6 +204,54 @@ describe("a task whose work landed through another PR", () => {
     await reconcileTasks(app);
     expect(github.closes).toBe(0);
     expect(read().supersededLeftoverFiles).toBeNull();
+  });
+
+  it("does not close when the base branch moved after the comparison", async () => {
+    github.bases = ["base1", "base2"];
+    const { app, read } = await setup({ ...approved(), endedSupersededAt: new Date() });
+    await reconcileTasks(app);
+    expect(github.closes).toBe(0);
+    expect(read().supersededLeftoverFiles).toBeNull();
+  });
+
+  it.each(["comment", "close"] as const)(
+    "posts the one comment on a later sweep when the %s request failed",
+    async (failingPost) => {
+      github.failingPost = failingPost;
+      const { app, read } = await setup({
+        ...approved(),
+        endedSupersededAt: new Date(),
+        supersededByPrNumber: 9,
+      });
+      await reconcileTasks(app);
+      expect(read().supersededLeftoverFiles).toBe(-1);
+      expect(github.comments).toEqual([]);
+
+      github.failingPost = null;
+      resetRepollLedgerForTests();
+      await reconcileTasks(app);
+      expect(read().supersededLeftoverFiles).toBe(0);
+      expect(github.closes).toBe(1);
+      expect(github.comments).toEqual([expect.stringContaining("landed through #9")]);
+    },
+  );
+
+  it("does not repeat a comment whose answer was lost", async () => {
+    Object.assign(github, {
+      prState: "closed",
+      comments: [
+        "Closing without merging: the work landed through #9, and merging this pull request would change no file. The branch is kept.",
+      ],
+    });
+    const { app, read } = await setup({
+      ...approved(),
+      endedSupersededAt: new Date(),
+      supersededByPrNumber: 9,
+      supersededLeftoverFiles: -1,
+    });
+    await reconcileTasks(app);
+    expect(read().supersededLeftoverFiles).toBe(0);
+    expect(github.comments).toHaveLength(1);
   });
 
   it("settles an approved, merge-requested task on the webhook", async () => {
