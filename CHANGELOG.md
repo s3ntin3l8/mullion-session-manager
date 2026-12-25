@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.93](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.92...v0.3.93) (2026-12-25)
+
+
+### Features
+
+* **hosts:** add a resource manager that decides each background session's share ([7e481c2](https://github.com/s3ntin3l8/mullion-session-manager/commit/7e481c24b52f94dfe38ea99697a5a59837a96623))
+* **hosts:** measure how much CPU each background session and the rest of the host use ([917948c](https://github.com/s3ntin3l8/mullion-session-manager/commit/917948c48f01e13dca2e462a4caf08ccd2155c49))
+* **hosts:** update an agent host safely while tasks are running on it ([1ded30f](https://github.com/s3ntin3l8/mullion-session-manager/commit/1ded30f674a09df6426c58092d564d4cc5ed150e))
+* **storage:** renumber migrations with db:rebase and check the journal in lint ([cfca4a3](https://github.com/s3ntin3l8/mullion-session-manager/commit/cfca4a35e296f26166e31481bf28954604f019b8))
+* **tasks:** a small change to a file does not hold other tasks for overlap ([b473ff3](https://github.com/s3ntin3l8/mullion-session-manager/commit/b473ff379f1b59e2bc97214af77222642906422b)), refs [#4529](https://github.com/s3ntin3l8/mullion-session-manager/issues/4529)
+* **tasks:** decide a reviewing task's next step in one function, logged next to the current flow ([b53395a](https://github.com/s3ntin3l8/mullion-session-manager/commit/b53395a17911eacd23fd7879799cd0b86f458f42))
+* **tasks:** queue a manually claimed task until its file overlap clears ([4eeabe4](https://github.com/s3ntin3l8/mullion-session-manager/commit/4eeabe472ef46ef3295ced219d56bdfe2f89c6a0))
+
+
+### Bug Fixes
+
+* **github:** request contents read for the checks-read token so private repositories answer in full ([c346ed3](https://github.com/s3ntin3l8/mullion-session-manager/commit/c346ed374a92231c94e13b6054ec49e5ff6e23c8))
+* **hosts:** keep a healthy agent channel open across its own credential renewals ([daa6df9](https://github.com/s3ntin3l8/mullion-session-manager/commit/daa6df9d3863b2a5de0dd12ae291a71a1aa8cd92)), refs [#4406](https://github.com/s3ntin3l8/mullion-session-manager/issues/4406)
+* **hosts:** show why a host's update failed in Settings → Hosts ([a31c25e](https://github.com/s3ntin3l8/mullion-session-manager/commit/a31c25e5b32b4224740c8f8c3a82f649a3b0e953))
+* **sessions:** keep active sessions' files out of the orphan sweeps ([d0aeaef](https://github.com/s3ntin3l8/mullion-session-manager/commit/d0aeaef08c1d05a7aac895fb0656bb8776704f68))
+* **tasks:** a worktree behind its pull request can get the unread head marked as reviewed ([fd9fd92](https://github.com/s3ntin3l8/mullion-session-manager/commit/fd9fd92679399c32026defd2257e768c0491494e)), refs [#4468](https://github.com/s3ntin3l8/mullion-session-manager/issues/4468)
+* **tasks:** give a task its conflict budget back after a conflict round that made progress ([c750a3c](https://github.com/s3ntin3l8/mullion-session-manager/commit/c750a3cae14e4898a4feb60c5b2bda585e4c47a5))
+* **tasks:** hide and clean up a task's replaced sessions when they have already exited ([cf60a82](https://github.com/s3ntin3l8/mullion-session-manager/commit/cf60a82b7393b727090e87ff136baa60daf0dde3)), refs [#4402](https://github.com/s3ntin3l8/mullion-session-manager/issues/4402)
+* **tasks:** merge an approved workflow change when main changed the same file, and say why a merge is blocked ([3e5f7f6](https://github.com/s3ntin3l8/mullion-session-manager/commit/3e5f7f668fc286ec4b3dda87d7135865ea6128e7))
+
 ## [0.3.92](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.91...v0.3.92) (2026-12-25)
 
 
