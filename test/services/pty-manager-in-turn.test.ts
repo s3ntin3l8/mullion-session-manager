@@ -66,6 +66,16 @@ describe("agentInTurn (#4344)", () => {
     },
   );
 
+  it.each(["\x1b[27;1:3u", "\x1b[27;1:2u", "\x1b[99;5:3u", "\x1b[99;5:2u"])(
+    "goes on through the kitty release or repeat %j",
+    (key) => {
+      const session = newSession();
+      emit(session, { kind: "turn_start" }, 1_000);
+      session.write(key);
+      expect(session.agentInTurn).toBe(true);
+    },
+  );
+
   it("goes on while the user types to it", () => {
     const session = newSession();
     emit(session, { kind: "turn_start" }, 1_000);

@@ -418,6 +418,8 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // still reports outstanding work — a background `Agent`/`Task` call
       // this same turn hasn't returned yet. See resolveDeferredTurnEnd()
       // for where the deferred ping actually fires once that work drains.
+      // Set before the branch below, which can return early.
+      ctx.turnOpen = progress.phase !== "done";
       if (progress.phase === "done") {
         // The agent's turn ending is the authoritative signal that any
         // pending permission request, plan review, or error condition has
@@ -529,7 +531,6 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         }
       }
       if (progress.phase !== "done") ctx.turnResumedAt = ctx.now;
-      ctx.turnOpen = progress.phase !== "done";
       // Any progress signal (thinking/generating/done) proves the agent
       // loop is alive and advancing — a previous tool failure was either
       // handled or superseded by the agent's own recovery, so the error
