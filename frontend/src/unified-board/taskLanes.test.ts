@@ -198,12 +198,12 @@ describe("columnItems", () => {
   it("keeps every card in place when nothing is blocked", () => {
     const tasks = [makeTask({ id: 1 }), makeTask({ id: 2 })];
     expect(columnItems(tasks)).toEqual([
-      { kind: "card", task: tasks[0], index: 0 },
-      { kind: "card", task: tasks[1], index: 1 },
+      { kind: "card", task: tasks[0] },
+      { kind: "card", task: tasks[1] },
     ]);
   });
 
-  it(`stacks ${BLOCKED_STACK_MIN}+ cards with the same blockers at the first member, keeping indexes`, () => {
+  it(`stacks ${BLOCKED_STACK_MIN}+ cards with the same blockers at the first member`, () => {
     const tasks = [
       makeTask({ id: 1 }),
       makeTask({ id: 2, ...blockedBy(7) }),
@@ -215,13 +215,8 @@ describe("columnItems", () => {
     expect(items.map((i) => i.kind)).toEqual(["card", "stack", "card"]);
     const stack = items[1];
     if (stack.kind !== "stack") throw new Error("expected a stack");
-    expect(stack.firstIndex).toBe(1);
-    expect(stack.members.map((m) => [m.task.id, m.index])).toEqual([
-      [2, 1],
-      [4, 3],
-      [5, 4],
-    ]);
-    expect(items[2]).toMatchObject({ kind: "card", index: 2 });
+    expect(stack.members.map((m) => m.id)).toEqual([2, 4, 5]);
+    expect(items[2]).toMatchObject({ kind: "card", task: tasks[2] });
   });
 
   it("does not stack fewer than the minimum, or cards with different blocker sets", () => {

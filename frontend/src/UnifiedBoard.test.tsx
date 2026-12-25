@@ -383,7 +383,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
 // #610 cut a project filter for this exact reason: "the drag/reorder math
 // indexes against the rendered list, not the full store list, and
 // filtering would silently corrupt boardOrder on drop." tasksBoard.test.ts
-// covers absoluteDropIndex's own math in isolation; these tests cover the
+// covers dropIndex's own math in isolation; these tests cover the
 // board actually wiring it up — persistence, rendering, and that a drag
 // inside a filtered column produces the same updateTask calls dragging the
 // same two cards with no filter active would.

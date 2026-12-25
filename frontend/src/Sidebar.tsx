@@ -258,11 +258,10 @@ export function Sidebar({
   }, []);
 
   // #9 — a "killed" task session is already excluded by the `s.status !==
-  // "killed"` check above/below regardless of this toggle (see PR 8's own
-  // cleanup, which flips a superseded task session to "killed" rather than
-  // leaving it "active"/"exited") — this predicate only ever hides a
-  // currently LIVE task-linked session, which is the actual point: a human
-  // may still want to glance at or attach to it directly without
+  // "killed"` check above/below regardless of this toggle. What this toggle
+  // hides is every other session collectTaskSessionIds names (its own `taskId`
+  // set, or linked from a task), an already `exited` one a task has replaced
+  // included. A human may still want to glance at or attach to one without
   // navigating into the task view first, so it's a toggle, not a hard
   // exclusion.
   const taskSessionIds = useMemo(() => collectTaskSessionIds(tasks, sessions), [tasks, sessions]);

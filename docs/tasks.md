@@ -786,7 +786,7 @@ The strip is on every layout, phone included.
   accessibility tree.
   All of these are client-side render filters over the full task list, so a
   drag-and-drop reorder stays correct under any combination of them
-  (`absoluteDropIndex`, `#610`). Filter state is saved per browser:
+  (`dropIndex` turns a drop into a place next to a neighbouring card, `#610`). Filter state is saved per browser:
   `crs.taskProjectFilter`, `crs.taskQuickView`, `crs.taskEpicFilter`,
   `crs.taskAgentFilter`, `crs.taskHideDone`, `crs.taskShowArchived`,
   `crs.taskFacets`, `crs.taskHostFilter`, `crs.taskWaitFilter`,
@@ -987,7 +987,7 @@ The strip is on every layout, phone included.
   the lanes scroll that lane into view. A request made before the board
   mounted is not replayed. The strip stays on the stacked board as well.
 - **Phone** (`#2845`): the board is one lane at a time, picked
-  from a strip under the board's own row (see "Filters"): four joined segments —
+  from a strip under the board's own row (see "Board filters"): four joined segments —
   Backlog, Ready, **Active** (In progress, which holds the queued tasks, then
   Reviewing, stacked) and **Done** (Done, then Failed) — each with a count; it
   opens on the first segment holding a task that needs you (a dot marks each

@@ -150,7 +150,7 @@ actually about to try, bounded three ways, cheapest first:
 unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
 describes. A trigger clears `placedByHand` on every
 status change, and `doNextAt` when the new status is `reviewing`, `done`,
-`failed`, `cancelled` or `backlog` (migration `0180`): rebuilding the `tasks`
+`failed`, `cancelled` or `backlog` (migration `0181`): rebuilding the `tasks`
 table must recreate it. Marking a task also runs a claim pass for the marked
 tasks at once (`task-claim-request.ts`), not only at the next poll. See [`tasks.md`](tasks.md#lifecycle).
 
@@ -452,7 +452,7 @@ progress chip — the latter renders on zero cards on an install where no
 parent issue itself carries the task label, which is the common case, not a
 bug. `UnifiedBoard.tsx`'s toolbar gets a phase `<select>` (not chips, like
 the project filter — a full-title option list runs long) that composes with
-the project/blocked-only filters through the same `absoluteDropIndex`
+the project/blocked-only filters through the same neighbour-based `dropIndex`
 translation that keeps `boardOrder` correct under any combination of them.
 `TaskDetail.tsx`'s detail gets a "Hierarchy" section listing the parent link
 and any sibling tasks that are themselves known (labeled) Task Master tasks
@@ -2368,8 +2368,9 @@ in-progress sweep in `task-reconciler.ts` repairs a row that still ended up
 
 ### Orphaned task sessions (#2804)
 
-A task's worker or review session is ended only by the paths that transition
-the task. A spawn path that replaces or unlinks a session without killing it,
+A task session is hidden from the sidebar and ended through the task's current
+`sessionId`/`reviewSessionId` (or its own `sessions.task_id`), with
+`sweepTaskSessions` as the safety net for whatever those paths miss. A spawn path that replaces or unlinks a session without killing it,
 and every archive/merge path, leaves a live, promptable session behind. `sessions.task_id` records the
 spawning task (written by `createSessionRecord` when its caller passes `taskId`;
 `NULL` for every manual session, so a human's session in a task worktree is
