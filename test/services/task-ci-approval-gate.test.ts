@@ -313,7 +313,9 @@ describe("ciAllowsAutoApproval", () => {
     await ciAllowsAutoApproval(app, task, current("success"));
 
     const message = String(log.warn.mock.calls[0]?.[1]);
-    expect(message.includes("`checks: read` granted and approved")).toBe(hinted);
+    // No mint has failed here, so the missing permission is unknown and both are named.
+    expect(message.includes("both `checks: read` and `statuses: read`")).toBe(hinted);
+    expect(message.includes("granted and approved")).toBe(hinted);
   });
 
   it("holds when there is no token to read check runs with", async () => {

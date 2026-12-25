@@ -545,6 +545,36 @@ describe("enrichPrsWithReviewState", () => {
     expect(log.warn.mock.calls[0][0]).toMatchObject({ reason: "FORBIDDEN" });
   });
 
+  it("keeps the warning per repository and names the denied field", async () => {
+    const log = { warn: vi.fn(), debug: vi.fn() };
+    const denied = (index: number) => ({
+      type: "FORBIDDEN",
+      message: "denied",
+      path: ["repository", "pullRequests", "nodes", index, "commits"],
+    });
+    fetchMock.mockImplementation(async (_u: unknown, init: { body: string }) => {
+      if (init.body.includes("reviewThreads")) return threadsResponse({ 1: 0 });
+      if (!init.body.includes('"repo":"a"')) return listResponse([gqlNode(1)]);
+      return new Response(
+        JSON.stringify({
+          data: { repository: { pullRequests: { nodes: [gqlNode(1)] } } },
+          errors: [denied(0), denied(1)],
+        }),
+        { status: 200 },
+      );
+    });
+    for (let round = 0; round < 3; round++) {
+      await enrichPrsWithReviewState("tok", "o", "a", [pr(1)], log);
+      await enrichPrsWithReviewState("tok", "o", "b", [pr(1)], log);
+    }
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.warn.mock.calls[0][0]).toMatchObject({
+      owner: "o",
+      repo: "a",
+      paths: ["repository.pullRequests.nodes.commits"],
+    });
+  });
+
   it("warns once for a persistent thread-query failure while the list query is clean", async () => {
     const log = { warn: vi.fn(), debug: vi.fn() };
     fetchMock.mockImplementation(async (_u: unknown, init: { body: string }) =>

@@ -14,7 +14,9 @@ import {
   WRITE_PERMISSIONS,
   resolveInstallationId,
   getInstallationToken,
+  findMissingPermissions,
   peekInstallationTokenExpiry,
+  peekMissingInstallationPermissions,
   SESSION_READ_PERMISSIONS,
   SESSION_WORK_PERMISSIONS,
   getAuthenticatedApp,
@@ -77,6 +79,83 @@ describe("github-app (#489)", () => {
 
     it("throws a GitHubAppError (not the raw crypto error) for an invalid key", () => {
       expect(() => signAppJwt("12345", "not a real key")).toThrow(GitHubAppError);
+    });
+  });
+
+  describe("a 422 mint names the missing permission", () => {
+    it("lists absent and under-granted permissions only", () => {
+      expect(
+        findMissingPermissions(
+          { actions: "read", checks: "write", statuses: "read", metadata: "read" },
+          { actions: "admin", checks: "read", metadata: "read" },
+        ),
+      ).toEqual(["checks: write", "statuses: read"]);
+    });
+
+    function stubRefusedMint(installationRead: () => Response) {
+      const fetchMock = vi.fn(async (url: unknown, init?: { method?: string }) => {
+        if (init?.method === "POST") return jsonResponse(422, {});
+        if (String(url).endsWith("/app/installations/7")) return installationRead();
+        return jsonResponse(200, [{ id: 7, account: { login: "acme" } }]);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    const mint = () =>
+      getInstallationToken("123", privateKey, "acme", "widgets", "checks-read").catch(
+        (err: unknown) => err,
+      );
+    const missing = () =>
+      peekMissingInstallationPermissions("123", "checks-read", "acme", "widgets");
+
+    it("puts it on the error and the cached failure", async () => {
+      const fetchMock = stubRefusedMint(() =>
+        jsonResponse(200, {
+          permissions: {
+            actions: "read",
+            metadata: "read",
+            pull_requests: "read",
+            checks: "write",
+          },
+        }),
+      );
+
+      const err = (await mint()) as GitHubAppError;
+      expect(err.status).toBe(422);
+      expect(err.missingPermissions).toEqual(["statuses: read"]);
+      expect(err.message).toContain("statuses: read");
+      expect(err.message).not.toContain("checks: ");
+      expect(err.message).not.toMatch(/eyJ|PRIVATE KEY/);
+      expect(missing()).toEqual(["statuses: read"]);
+
+      const requests = fetchMock.mock.calls.length;
+      expect(await mint()).toMatchObject({ token: null, failureStatus: 422 });
+      expect(fetchMock).toHaveBeenCalledTimes(requests);
+    });
+
+    it.each([
+      ["the read is refused", () => jsonResponse(404, {})],
+      ["the answer has no permissions", () => jsonResponse(200, {})],
+      [
+        "the read throws",
+        (): Response => {
+          throw new TypeError("fetch failed");
+        },
+      ],
+    ])("keeps the plain 422 error when %s, and still caches it", async (_name, read) => {
+      const fetchMock = stubRefusedMint(read);
+
+      const err = (await mint()) as GitHubAppError;
+      expect(err.message).toBe(
+        "GitHub App installation token exchange failed (HTTP 422) for installation 7 (scope: checks-read)",
+      );
+      expect(err.missingPermissions).toBeUndefined();
+      expect(missing()).toBeUndefined();
+
+      const requests = fetchMock.mock.calls.length;
+      expect(await mint()).toMatchObject({ token: null, failureStatus: 422 });
+      expect(fetchMock).toHaveBeenCalledTimes(requests);
     });
   });
 

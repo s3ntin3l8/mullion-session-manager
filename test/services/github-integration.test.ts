@@ -895,6 +895,28 @@ describe("github-integration service", () => {
       expect(await resolveChecksReadToken(app, repo)).toBeNull();
     });
 
+    it("warns about a refused mint once per owner, and not about other failures", async () => {
+      const app = await suiteApp();
+      setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
+      const warn = vi.spyOn(app.log, "warn");
+      const refused = new GitHubAppError("refused", 422, ["statuses: read"]);
+
+      mockGetInstallationToken.mockRejectedValueOnce(new GitHubAppError("down", 500));
+      await resolveChecksReadToken(app, { owner: "throttle-co", repo: "one" });
+      expect(warn).not.toHaveBeenCalled();
+
+      mockGetInstallationToken.mockRejectedValue(refused);
+      await resolveChecksReadToken(app, { owner: "throttle-co", repo: "one" });
+      await resolveChecksReadToken(app, { owner: "Throttle-Co", repo: "two" });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatchObject({
+        owner: "throttle-co",
+        repo: "one",
+        missingPermissions: ["statuses: read"],
+      });
+      warn.mockRestore();
+    });
+
     it("rethrows an unexpected error", async () => {
       const app = await suiteApp();
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
