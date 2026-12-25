@@ -48,7 +48,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects, settings, collectedNits } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { buildNitSweepBody } = await import("../../src/services/task-nit-sweep.js");
-const { resolveTaskPriority } = await import("../../src/services/task-priority-resolve.js");
+const { resolveTaskPriority } = await import("../../src/shared/task-priority.js");
 const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
 const { eq, sql } = await import("drizzle-orm");

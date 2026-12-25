@@ -180,7 +180,7 @@ describe("unblocks others", () => {
     expect(card("fix(uiux): two")).toHaveTextContent("Unblocks 2");
     expect(card("feat(tasks): one")).toHaveTextContent("Unblocks 1");
     expect(card("three")).not.toHaveTextContent("Unblocks");
-    expect(titles("ready")).toEqual(["feat(tasks): one", "fix(uiux): two", "three"]);
+    expect(titles("ready")).toEqual(["fix(uiux): two", "feat(tasks): one", "three"]);
 
     await user.click(screen.getByRole("button", { name: /^Filter/ }));
     await user.click(screen.getByRole("checkbox", { name: /^Unblocks others/ }));

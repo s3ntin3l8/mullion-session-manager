@@ -431,9 +431,15 @@ describe("host-git.ts", () => {
         "/worktree",
         "chore: scaffold",
         identity,
+        true,
       );
 
-      expect(mockCommitWipChanges).toHaveBeenCalledWith("/worktree", "chore: scaffold", identity);
+      expect(mockCommitWipChanges).toHaveBeenCalledWith(
+        "/worktree",
+        "chore: scaffold",
+        identity,
+        true,
+      );
       expect(result).toEqual({ ok: true, value: { committed: true } });
     });
 
@@ -451,12 +457,14 @@ describe("host-git.ts", () => {
         "/remote/worktree",
         "chore: scaffold",
         { name: "Ada", email: "ada@example.com" },
+        true,
       );
 
       expect(mockResolveCommitWipChanges).toHaveBeenCalledWith(
         "/remote/worktree",
         "chore: scaffold",
         { name: "Ada", email: "ada@example.com" },
+        true,
       );
       expect(result).toEqual({ ok: true, value: { committed: true } });
     });

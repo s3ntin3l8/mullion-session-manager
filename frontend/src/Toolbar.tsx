@@ -11,7 +11,9 @@ interface ToolbarProps {
   mobileSessionSlot?: ReactNode;
 }
 
-// The phone's top bar (#3009, #3014, #3288): [session picker] [palette]. From
+// The phone's top bar (#3009, #3014, #3288): [session picker] [palette], in
+// Workspace mode only. In Tasks mode App does not render it: the board's own
+// toolbar is the top row and shows the hosts (#4386). From
 // 700px there is no top bar; its controls live on the left rail (LeftRail.tsx).
 // New session is the picker's own row and the tab bar's New entry, the
 // notifications the tab bar's Inbox entry, Settings and the theme the tab
@@ -19,7 +21,7 @@ interface ToolbarProps {
 // App.tsx.
 export function Toolbar({ onOpenLauncher, mobileSessionSlot, inert = false }: ToolbarProps) {
   // Tasks is an install-wide board, not a workspace view, and has no palette
-  // on purpose (issue #730).
+  // on purpose (issue #730), should the bar ever render over it.
   const viewMode = useDashboardStore((s) => s.viewMode);
 
   return (

@@ -11,6 +11,7 @@ import {
   ChevronRightIcon,
   GearIcon,
   GridIcon,
+  StatsIcon,
   LayersIcon,
   OverflowIcon,
   PlusIcon,
@@ -40,6 +41,7 @@ export function PhoneModeBar({
   onOpenSettings,
   settingsOpen = false,
   onCloseSettings,
+  onInboxChange,
   onNewSession,
   onOpenSession,
   onOpenTimeline,
@@ -50,6 +52,8 @@ export function PhoneModeBar({
   settingsOpen?: boolean;
   /** Another entry was tapped while Settings showed. */
   onCloseSettings?: () => void;
+  /** The Inbox page opened or closed: it covers the board (#4386). */
+  onInboxChange?: (open: boolean) => void;
   /** The new-session launcher: the session picker's New session row's action. */
   onNewSession: () => void;
   // Passed straight through to NotificationBell (see its own prop docs).
@@ -71,6 +75,10 @@ export function PhoneModeBar({
   const [inboxHost, setInboxHost] = useState<HTMLElement | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxCloseSeq, setInboxCloseSeq] = useState(0);
+  useEffect(() => {
+    onInboxChange?.(inboxOpen);
+    return () => onInboxChange?.(false);
+  }, [inboxOpen, onInboxChange]);
   // Settings or a view opened from somewhere other than this bar (a banner's
   // link, a task notification's tap) while the Inbox page shows: the page
   // would lie over the view, or the bar would name Inbox under Settings. The
@@ -323,6 +331,21 @@ export function PhoneMoreSheet({
             }}
           />
         ))}
+        <button
+          type="button"
+          className="phone-more-row"
+          onClick={() => {
+            onClose();
+            const store = useDashboardStore.getState();
+            store.closeRightSidebar();
+            store.setViewMode("kanban");
+            store.setTaskStatsOpen(true);
+          }}
+        >
+          <StatsIcon size={17} aria-hidden="true" />
+          <span className="phone-more-label">Stats</span>
+          <ChevronRightIcon size={14} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="phone-more-row"

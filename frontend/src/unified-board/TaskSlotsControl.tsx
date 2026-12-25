@@ -7,10 +7,10 @@ import { useOpenTask } from "../hooks/useOpenTask.js";
 import { usePolling } from "../hooks/usePolling.js";
 import { BURST_WORD } from "../lib/hostStatusWords.js";
 import { useDashboardStore } from "../store/index.js";
-import { resolveTaskMaster } from "../taskConfig.js";
-import { BottomSheet } from "../ui/BottomSheet.js";
+import { StatsIcon } from "../ui/icons.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { computeTaskSlots, countTaskSlots } from "./taskSlots.js";
+import { useSlotsConfig } from "./useSlotsConfig.js";
 import type { HostSlots, MeterValue } from "./taskSlots.js";
 
 const HOST_REFRESH_MS = 15_000;
@@ -25,38 +25,28 @@ const CPU_TITLE =
  * (or its config has not loaded, when the maximum would be a guess).
  */
 export function TaskSlotsControl({
-  phone,
   onPickHost,
+  onOpenStats,
 }: {
-  phone: boolean;
   /** Narrow the board to one host. Unset = there is no host filter to set. */
   onPickHost?: (hostId: string) => void;
+  /** Set where the toolbar has no Stats button of its own (#4484). */
+  onOpenStats?: () => void;
 }) {
-  const { enabled, settings, env } = useDashboardStore(
-    useShallow((s) => ({
-      enabled: s.taskMasterEnabled,
-      settings: s.settings.taskMaster,
-      env: s.taskMasterEnv,
-    })),
-  );
-  const config = useMemo(
-    () => (enabled && settings && env ? resolveTaskMaster(settings, env) : null),
-    [enabled, settings, env],
-  );
+  const config = useSlotsConfig();
   if (!config) return null;
-  return <SlotsButton config={config} phone={phone} onPickHost={onPickHost} />;
+  return <SlotsButton config={config} onPickHost={onPickHost} onOpenStats={onOpenStats} />;
 }
 
 function SlotsButton({
   config,
-  phone,
   onPickHost,
+  onOpenStats,
 }: {
   config: ResolvedTaskMasterConfig;
-  phone: boolean;
   onPickHost?: (hostId: string) => void;
+  onOpenStats?: () => void;
 }) {
-  const [sheetOpen, setSheetOpen] = useState(false);
   const tasks = useDashboardStore((s) => s.tasks);
   const { used, max, waitingForHost } = useMemo(
     () => countTaskSlots(tasks, config),
@@ -85,56 +75,35 @@ function SlotsButton({
     </>
   );
 
-  if (!phone) {
-    return (
-      <FilterPopover
-        ariaLabel="Worker slots"
-        buttonLabel={name}
-        label={label}
-        className={`task-slots${tone}`}
-      >
-        {(close) => <TaskSlotsPanel config={config} onPickHost={onPickHost} close={close} />}
-      </FilterPopover>
-    );
-  }
-  const close = () => setSheetOpen(false);
   return (
-    <>
-      <button
-        type="button"
-        className={`task-slots-phone-btn${tone}`}
-        aria-haspopup="dialog"
-        aria-label={name}
-        onClick={() => setSheetOpen(true)}
-      >
-        {label}
-      </button>
-      <BottomSheet
-        open={sheetOpen}
-        onClose={close}
-        label="Worker slots"
-        closeLabel="Close worker slots"
-        title="Worker slots"
-        sheetClassName="tasks-phone-filter-sheet task-slots-sheet"
-        backStack
-        portal={false}
-      >
-        <div className="tasks-phone-filter-body">
-          <TaskSlotsPanel config={config} onPickHost={onPickHost} close={close} />
-        </div>
-      </BottomSheet>
-    </>
+    <FilterPopover
+      ariaLabel="Worker slots"
+      buttonLabel={name}
+      label={label}
+      className={`task-slots${tone}`}
+    >
+      {(close) => (
+        <TaskSlotsPanel
+          config={config}
+          onPickHost={onPickHost}
+          onOpenStats={onOpenStats}
+          close={close}
+        />
+      )}
+    </FilterPopover>
   );
 }
 
 /** The panel's content. Mounted only while it is open, which is what bounds the polling. */
-function TaskSlotsPanel({
+export function TaskSlotsPanel({
   config,
   onPickHost,
+  onOpenStats,
   close,
 }: {
   config: ResolvedTaskMasterConfig;
   onPickHost?: (hostId: string) => void;
+  onOpenStats?: () => void;
   close: () => void;
 }) {
   const { tasks, hosts } = useDashboardStore(
@@ -175,6 +144,19 @@ function TaskSlotsPanel({
         <span>{slots.waiting} waiting</span>
         <span>{slots.autoClaimPaused ? "Auto-claim paused" : "Auto-claim on"}</span>
       </div>
+      {onOpenStats && (
+        <button
+          type="button"
+          className="task-pop-btn task-stats-btn"
+          onClick={() => {
+            close();
+            onOpenStats();
+          }}
+        >
+          <StatsIcon size={14} aria-hidden="true" />
+          Stats
+        </button>
+      )}
       <SlotsMeter label="All worker slots" used={slots.used} max={slots.max} />
       <ul className="task-slots-hosts" aria-label="Hosts">
         {slots.hosts.map((row) => (

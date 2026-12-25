@@ -1826,6 +1826,12 @@ function rebaseConflictHints(baseRef: string, conflicts?: RebaseConflictInfo): s
   );
 }
 
+/** A rebase started while signing was on keeps that choice in its own
+ * `gpg_sign_opt` file, which `commit.gpgsign=false` does not override (#4378). */
+const REBASE_SIGNING_HINT =
+  "If signing fails on `git rebase --continue`, run `git rebase --abort` and start the rebase " +
+  "again.";
+
 /**
  * The auto-rebase worker's prompt (`task-reconciler.ts`'s `attemptAutoRebase`,
  * #758) — sent when a `done` task's PR has a real conflict with its base
@@ -1862,7 +1868,7 @@ export function buildRebasePrompt(
     "blocking it from being merged.\n\n" +
     `Run \`git fetch origin\` first. If \`origin/${opts.branchName}\` has commits you lack, rebase ` +
     `onto that first so the push does not drop them, then rebase onto the latest ` +
-    `\`origin/${opts.baseRef}\` and resolve every conflict.\n\n` +
+    `\`origin/${opts.baseRef}\` and resolve every conflict. ${REBASE_SIGNING_HINT}\n\n` +
     "Generated files are not merged by hand. If a conflicted file is generated (a lockfile, a " +
     "secrets or import-boundary baseline, a snapshot, a timing table such as a shard-durations " +
     `file), take ${opts.baseRef}'s copy (during a rebase, \`git checkout --ours <file>\` is the ` +
@@ -1973,7 +1979,7 @@ export function buildMergeConflictPrompt(
     "(`git rebase`, never `git merge`; if `origin/" +
     opts.branchName +
     "` has commits you " +
-    "lack, rebase onto that first) and resolve every conflict.\n\n" +
+    `lack, rebase onto that first) and resolve every conflict. ${REBASE_SIGNING_HINT}\n\n` +
     `${rebaseConflictHints(opts.baseRef, opts.conflicts)}\n\n` +
     "Confirm no conflict markers remain " +
     "(`git grep -nE '^(<<<<<<<|>>>>>>>)'`), re-run the repo's own verification gate, and commit " +

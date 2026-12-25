@@ -588,14 +588,14 @@ describe("PhoneModeBar's more sheet", () => {
     return screen.getByRole("dialog", { name: "More" });
   };
 
-  it("lists the right sidebar's views from its registry, in its order, then Settings", async () => {
+  it("lists the right sidebar's views from its registry, in its order, then Stats and Settings", async () => {
     render(<Harness />);
     const sheet = await openMore();
     const labels = within(sheet)
       .getAllByRole("button")
       .filter((b) => b.classList.contains("phone-more-row"))
       .map((b) => b.textContent);
-    expect(labels).toEqual([...RIGHT_SIDEBAR_VIEWS.map((v) => v.label), "Settings"]);
+    expect(labels).toEqual([...RIGHT_SIDEBAR_VIEWS.map((v) => v.label), "Stats", "Settings"]);
     expect(labels).toContain("Devices");
   });
 

@@ -917,6 +917,56 @@
       }
     },
     {
+      "name": "tasks-stats",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Stats\"]"
+        },
+        {
+          "waitFor": ".task-stats-figures"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "tasks-stats-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-bar button:has-text(\"More\")"
+        },
+        {
+          "click": ".phone-more-row:has-text(\"Stats\")"
+        },
+        {
+          "waitFor": ".task-stats-figures"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-phone",
       "path": "/",
       "tags": ["presentation", "check", "audit"],
@@ -927,6 +977,27 @@
         },
         {
           "wait": 3000
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "tasks-phone-host-warning",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-bar button:has-text(\"Tasks\")"
+        },
+        {
+          "waitFor": ".task-host-status:has-text(\"mac-mini offline\")"
+        },
+        {
+          "waitFor": ".task-card"
         }
       ],
       "settle": 500,
@@ -1184,6 +1255,37 @@
         },
         {
           "waitFor": ".copy-mode-sheet"
+        }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "terminal-copy-conversation-phone",
+      "serial": true,
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".mobile-session-trigger"
+        },
+        {
+          "wait": 800
+        },
+        {
+          "click": ".mobile-session-row-main:has-text(\"mobile demo\")"
+        },
+        {
+          "wait": 1500
+        },
+        {
+          "click": "role=button[name=\"More keys\"]"
+        },
+        {
+          "click": "role=button[name=\"Copy text\"]"
+        },
+        {
+          "waitFor": "role=button[name=\"Load older\"]"
         }
       ],
       "settle": 500
@@ -1957,6 +2059,27 @@
         },
         {
           "waitFor": "text=/GitHub limit, retry at/"
+        }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-models",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Models\")"
+        },
+        {
+          "click": "[data-testid=\"models-rounds-claude\"] summary"
+        },
+        {
+          "hover": "[data-testid=\"models-rounds-claude\"] .settings-models-cell >> nth=-1"
         }
       ],
       "settle": 500

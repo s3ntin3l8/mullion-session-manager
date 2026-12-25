@@ -1,7 +1,8 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema.js";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateSafely } from "./migrate-safely.js";
+import type { MigrationLog } from "./migrate-safely.js";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -53,6 +54,12 @@ export function getSqlite(): Database.Database | null {
   return sqliteInstance;
 }
 
+export interface EnsureDbOptions {
+  log?: MigrationLog;
+  /** Test seam. */
+  migrationsFolder?: string;
+}
+
 export function closeDb() {
   if (sqliteInstance) {
     sqliteInstance.close();
@@ -61,9 +68,11 @@ export function closeDb() {
   dbInstance = null;
 }
 
-export function ensureDb(databaseUrl?: string) {
+export function ensureDb(
+  databaseUrl?: string,
+  { log = console, migrationsFolder = path.resolve("drizzle") }: EnsureDbOptions = {},
+) {
   const db = getDb(databaseUrl);
-  const migrationsFolder = path.resolve("drizzle");
-  migrate(db, { migrationsFolder });
+  migrateSafely(db, getSqlite()!, migrationsFolder, log);
   return db;
 }

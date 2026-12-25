@@ -1,3 +1,4 @@
+import type { QueuePlace } from "../../../src/shared/task-queue-order.js";
 // Local (frontend-only) API response/request shapes — split out of the
 // former flat frontend/src/api.ts (PR 22 of the refactoring roadmap). The
 // types that used to be hand-mirrored 1:1 copies of a backend declaration
@@ -75,6 +76,7 @@ import type {
   IssueComment,
   GitHubAppStatus,
   AppSettings,
+  TaskWorkerRound,
   TaskWorkerSlot,
 } from "../../../src/shared/types.js";
 import type { NeedsHumanReason } from "../needsHuman.js";
@@ -796,6 +798,9 @@ export interface Session {
   /** True when the session's agent supports prompt framing/delivery — the same
    * check POST /api/sessions/:id/queued-prompts performs (#3979). */
   canQueuePrompts?: boolean;
+  /** True when the session's agent writes a transcript the server can read
+   * (GET /api/sessions/:id/transcript). It may not have reported one yet. */
+  hasTranscript?: boolean;
   /** Task Master task owning this session, if any (raw DB column). */
   taskId?: number | null;
   /** True while this session is watching its pull request (#3982/#3983). */
@@ -1506,7 +1511,7 @@ export interface ClearDoneResult {
 // Mirrors src/routes/tasks.ts's TASK_ROW_COLUMNS (GET /api/tasks and GET
 // /api/tasks/:id) 1:1 — issue #214/#219, extended through Phase 6 (#233,
 // #215, #217, #220, #283).
-export interface Task extends TaskWorkerSlot {
+export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   /** #4159 — why auto-claim is passing this ready task over right now. */
   claimPacingReason?: string | null;
   id: number;
@@ -1530,6 +1535,13 @@ export interface Task extends TaskWorkerSlot {
   // Render/ordering tier within a status column — local-only, never pushed
   // to GitHub. See tasksBoard.ts.
   boardOrder: number;
+  // #4228 — dropped here by a person (Ready and queued tasks).
+  placedByHand: boolean;
+  // #4228 — when it was marked "Do next".
+  doNextAt: string | null;
+  // Client-side only: its place in the queue (tasksBoard.ts withQueuePlaces),
+  // null for a closed task, which has none.
+  queue?: QueuePlace | null;
   sessionId: number | null;
   // Whether the worker's most recent spawn (claim/auto-claim/retry)
   // actually delivered an initial prompt as argv (see task-claim.ts's own

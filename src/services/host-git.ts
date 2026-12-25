@@ -463,11 +463,14 @@ export async function commitHostWipChanges(
   cwd: string,
   message?: string,
   identity?: GitIdentity,
+  unsigned?: boolean,
 ): Promise<HostGitResult<CommitWipChangesResult>> {
   if (hostId === LOCAL_HOST_ID) {
-    return { ok: true, value: await commitWipChanges(cwd, message, identity) };
+    return { ok: true, value: await commitWipChanges(cwd, message, identity, unsigned) };
   }
-  return viaGit(app, hostId, (client) => client.git.commitWipChanges(cwd, message, identity));
+  return viaGit(app, hostId, (client) =>
+    client.git.commitWipChanges(cwd, message, identity, unsigned),
+  );
 }
 
 /**

@@ -137,6 +137,10 @@ export function gitIdentityArgs(identity: GitIdentity | undefined): string[] {
   return ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`];
 }
 
+/** Global options that keep a commit or rebase Mullion makes for a task
+ * unsigned, whatever the host's config says (issue #4378). Command scope. */
+export const GIT_UNSIGNED_ARGS = ["-c", "commit.gpgsign=false"] as const;
+
 /** The same identity as environment overrides, for a commit Mullion makes itself. */
 export function gitIdentityEnv(identity: GitIdentity): NodeJS.ProcessEnv {
   return {

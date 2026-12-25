@@ -332,6 +332,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     pacing: { maxLoadPerCore: 1, quotaSlowdownPercent: 80, rateLimitParkThreshold: 2 },
     autoAdoptRebasedRemote: false,
     leanLaunch: true,
+    signCommits: false,
     collectNits: true,
     nitSweep: { minItems: 10, maxAgeDays: 7, autoApprove: false },
     autoApproveFollowUps: false,
@@ -815,6 +816,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       },
       autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
       leanLaunch: settings.taskMaster.leanLaunch !== false,
+      signCommits: settings.taskMaster.signCommits === true,
       collectNits: settings.taskMaster.collectNits !== false,
       nitSweep: sanitizeNitSweep(
         settings.taskMaster.nitSweep,

@@ -14,6 +14,7 @@ import type {
   BlockingAlertsResponse,
   DismissBlockingAlertResponse,
 } from "./blocking-alerts-types.js";
+import type { TaskStats, TaskUsage } from "../../../src/shared/types.js";
 import type { TaskStatus } from "../../../src/shared/constants.js";
 
 export const tasksApi = {
@@ -127,10 +128,21 @@ export const tasksApi = {
       prerequisiteTaskIds?: number[];
     },
   ) =>
-    request<Task>(`/api/tasks/${id}/claim`, {
+    // `queueNotice`: why it did not land at `beforeTaskId`.
+    request<Task & { queueNotice?: string }>(`/api/tasks/${id}/claim`, {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
+
+  // #4484 — factory stats over the tasks merged in the last `days` days.
+  getTaskStats: (params: { days: 7 | 30; projectId?: number; timeZone: string }) => {
+    const q = new URLSearchParams({ days: String(params.days), timeZone: params.timeZone });
+    if (params.projectId !== undefined) q.set("projectId", String(params.projectId));
+    return request<TaskStats>(`/api/tasks/stats?${q.toString()}`);
+  },
+
+  // #4177 — a task's sessions, their rounds and token usage.
+  getTaskUsage: (id: number) => request<TaskUsage>(`/api/tasks/${id}/usage`),
 
   // #4218 — what a blocked task still waits for, prerequisites first.
   getTaskPrerequisites: (id: number) =>
@@ -140,15 +152,25 @@ export const tasksApi = {
   getTasksPrerequisites: (ids: number[]) =>
     request<TaskPrerequisiteList>(`/api/tasks/prerequisites?taskIds=${ids.join(",")}`),
 
-  // To the top or bottom of each task's own queue (at most 500).
-  moveTasks: (taskIds: number[], to: TaskMoveTarget) =>
+  // To the bottom of each task's own queue (at most 500).
+  moveTasks: (taskIds: number[]) =>
     request<TaskMoveResult>("/api/tasks/move", {
       method: "POST",
-      body: JSON.stringify({ taskIds, to }),
+      body: JSON.stringify({ taskIds, to: "bottom" satisfies TaskMoveTarget }),
     }),
-
-  // claimed -> ready. 409 once the task has started.
   unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),
+
+  // #4228 — a drop next to a neighbouring card; neither is the bottom. `notice`
+  // says why the card did not land where it was dropped.
+  placeTask: (id: number, target: { beforeTaskId?: number | null; afterTaskId?: number | null }) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/place`, {
+      method: "POST",
+      body: JSON.stringify(target),
+    }),
+  markDoNext: (id: number) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "POST" }),
+  removeDoNext: (id: number) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "DELETE" }),
 
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic-with-open-sub-issues warning

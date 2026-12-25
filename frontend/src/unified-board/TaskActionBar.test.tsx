@@ -126,7 +126,8 @@ describe("batch actions", () => {
       "Back to Ready": 0,
       "Move to Backlog": 2,
       "Move to Ready": 1,
-      "Top of queue": 3,
+      "Do next": 3,
+      "Remove Do next": 0,
       "Bottom of queue": 3,
       "Set worker": 3,
       "Set reviewer": 3,
@@ -218,9 +219,9 @@ describe("batch actions", () => {
     });
     renderBoard();
     const user = await selectAll();
-    await user.click(button("Top of queue 3 of 4"));
+    await user.click(button("Bottom of queue 3 of 4"));
     expect(await screen.findByText("3 done, 1 skipped, 0 failed")).toBeInTheDocument();
-    expect(moveTasks).toHaveBeenCalledWith([1, 2, 3, 4], "top");
+    expect(moveTasks).toHaveBeenCalledWith([1, 2, 3, 4]);
   });
 
   it("sets the worker on every editable task", async () => {
@@ -344,11 +345,11 @@ describe("batch claim with prerequisites", () => {
 });
 
 describe("claimSequence", () => {
-  it("puts prerequisites before what needs them, then keeps board order", () => {
+  it("puts prerequisites before what needs them, then keeps queue order", () => {
     const a = issue(1, { blockers: blockedBy(2) });
     const b = issue(2);
     const c = issue(3, { boardOrder: 0 });
-    expect(claimSequence([a, b, c], [], []).map((n) => n.taskId)).toEqual([3, 2, 1]);
+    expect(claimSequence([a, b, c], [], []).map((n) => n.taskId)).toEqual([2, 3, 1]);
   });
 
   it("claims a selected task before the prerequisite that waits for it", () => {

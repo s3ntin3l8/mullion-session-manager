@@ -687,9 +687,19 @@
   flex-shrink: 0;
 }
 .task-card-session-strip-label {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.task-card-session-strip-name {
+  flex: 0 0 auto;
+}
+.task-card-session-strip-status {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Shared by the task actions, the workflow-change gate, failure diagnostics,
@@ -3320,7 +3330,9 @@ button.github-panel-row.gh-issue-row {
 
 /* A queued task's place in line (#4148), and how many tasks it blocks (#4224). */
 .task-card-queue,
-.task-card-unblocks {
+.task-card-unblocks,
+.task-card-donext,
+.task-card-priority {
   font-size: 0.625rem;
   padding: 1px 6px;
   border-radius: 8px;

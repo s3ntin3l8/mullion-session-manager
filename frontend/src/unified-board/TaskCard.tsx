@@ -36,6 +36,7 @@ import { SUPERSEDED_TEXT, awaitingMergeReason, isAwaitingMerge } from "./awaitin
 import { TASK_DRAG_MIME } from "./dragTypes.js";
 import { epicColourVar, epicUrl } from "./taskLanes.js";
 import { TaskSessionSlot } from "./TaskSessionSlot.js";
+import { roundLabel } from "../lib/roundLabels.js";
 import { reviewProviderLimitText } from "./reviewProviderLimit.js";
 import {
   isFileOverlapHeld,
@@ -45,6 +46,7 @@ import {
   reviewRunState,
 } from "../taskStatusModel.js";
 import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
+import { TaskCardMenu, TaskQueueBadges } from "./TaskQueueMarks.js";
 
 function parseLintFindings(raw: string | null | undefined): string[] {
   try {
@@ -392,6 +394,7 @@ export function TaskCard({
           aria-label={`Open task: ${task.title}`}
         />
       )}
+      {!selecting && <TaskCardMenu task={task} />}
       {/* D1 — the title is 2-line-clamped (styles.css), so a truncated one
           was previously unreadable even on hover: nothing carried the full
           text. */}
@@ -451,6 +454,8 @@ export function TaskCard({
             PR #{task.prNumber}
           </a>
         )}
+        {/* In this row, which has room to spare: they add no line of their own. */}
+        <TaskQueueBadges task={task} />
         <span className="task-card-meta-spacer" />
         {agentName && (
           <span className="task-card-agent" title={`Agent: ${agentName}`}>
@@ -871,6 +876,8 @@ export function TaskCard({
         <TaskSessionSlot
           session={workerSession ?? undefined}
           role="worker"
+          round={task.workerRoundReason ? roundLabel(task.workerRoundReason) : null}
+          model={task.workerRoundModel}
           theme={theme}
           onOpenSession={onOpenSession}
         />

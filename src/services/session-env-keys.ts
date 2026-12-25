@@ -43,8 +43,9 @@ const RESERVED_GIT_CONFIG_NO_AUTO_GC_KEYS = new Set<string>(Object.keys(GIT_CONF
 const RESERVED_GIT_CONFIG_TASK_PUSH_KEYS = new Set<string>(
   Object.keys(GIT_CONFIG_TASK_PUSH_BLOCK_ENV),
 );
-// The configured git identity (user.name/user.email) takes the next two
-// indices, so every KEY_n/VALUE_n the merged list can use is reserved.
+// The configured git identity (user.name/user.email), commit.gpgsign and the
+// credential helper take the later indices, so every KEY_n/VALUE_n the merged
+// list can use is reserved.
 const RESERVED_GIT_CONFIG_IDENTITY_KEYS = new Set<string>(
   Array.from({ length: GIT_CONFIG_MAX_ENTRIES }, (_, i) => [
     `GIT_CONFIG_KEY_${i}`,

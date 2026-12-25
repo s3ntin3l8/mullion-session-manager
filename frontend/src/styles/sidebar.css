@@ -2316,6 +2316,32 @@ button.discover-header:hover {
   outline: 2px solid var(--accent-solid);
   outline-offset: 1px;
 }
+/* The Conversation view is prose: long lines wrap (#4383). */
+.copy-mode-text.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.copy-mode-switch {
+  display: flex;
+  padding: 0 12px 8px;
+}
+.copy-mode-switch .settings-segmented {
+  width: 100%;
+}
+.copy-mode-switch .settings-segmented-btn {
+  flex: 1;
+  min-height: 44px;
+}
+.copy-mode-note {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.copy-mode-older {
+  flex: none;
+  margin: 0 12px 8px;
+}
 .copy-mode-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;

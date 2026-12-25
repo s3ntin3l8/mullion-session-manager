@@ -1,0 +1,1 @@
+CREATE INDEX `tasks_merged_at_idx` ON `tasks` (`merged_at`);

@@ -40,6 +40,8 @@ const { isBlockedHoldDetail } = await import("../../src/services/task-claim-disp
 
 type TaskValues = Partial<typeof tasks.$inferInsert>;
 
+const { claimOrderFromDb } = await import("../../src/services/task-claim-order.js");
+
 describe("task prerequisites (#4218)", () => {
   setupTasksRouteTestLifecycle("task-prerequisites-test");
 
@@ -226,13 +228,14 @@ describe("task prerequisites (#4218)", () => {
       beforeTaskId: ahead.id,
     });
     expect(res.statusCode).toBe(202);
-    const queue = app.db
-      .select({ issue: tasks.issueNumber })
-      .from(tasks)
-      .where(sql`${tasks.status} in ('claimed', 'in_progress')`)
-      .orderBy(tasks.boardOrder)
-      .all()
-      .map((t) => t.issue);
+    const queue = claimOrderFromDb(
+      app,
+      app.db
+        .select()
+        .from(tasks)
+        .where(sql`${tasks.status} in ('claimed', 'in_progress')`)
+        .all(),
+    ).map((t) => t.issueNumber);
     expect(queue).toEqual([1, 2, 3, 50]);
 
     await dispatchQueuedTasks(app);

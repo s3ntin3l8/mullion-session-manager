@@ -5,6 +5,7 @@ import { registerTaskPrerequisiteRoutes } from "./task-prerequisites-routes.js";
 import { registerTaskBatchRoutes } from "./task-batch-routes.js";
 import { queuePrerequisites } from "../services/task-prerequisites-queue.js";
 import { registerTaskUsageRoutes } from "./tasks-usage-routes.js";
+import { registerTaskStatsRoutes } from "./tasks-stats-routes.js";
 import {
   deleteTaskWhenStatus,
   getProjectById,
@@ -1342,7 +1343,9 @@ export async function tasksRoute(app: FastifyInstance) {
       }
 
       reply.code(202);
-      return selectTaskRow(taskId);
+      const row = selectTaskRow(taskId);
+      const queueNotice = outcome.ok ? outcome.queueNotice : null;
+      return row && queueNotice ? { ...row, queueNotice } : row;
     },
   );
 
@@ -1419,5 +1422,6 @@ export async function tasksRoute(app: FastifyInstance) {
   registerTaskReviewRoutes(app, { getProjectOr404, getLocalTaskOr404 });
   registerTaskPrerequisiteRoutes(app);
   registerTaskUsageRoutes(app);
+  registerTaskStatsRoutes(app);
   registerTaskBatchRoutes(app);
 }

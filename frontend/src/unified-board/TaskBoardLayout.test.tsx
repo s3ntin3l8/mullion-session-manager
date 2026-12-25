@@ -21,7 +21,7 @@ import type {
   Task,
 } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
-import { boardStoreStubs } from "../test/boardStoreStubs.js";
+import { boardStoreStubs, placeTask } from "../test/boardStoreStubs.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
 // UnifiedBoard reads value fields via a useShallow-grouped selector (the P1
@@ -223,9 +223,8 @@ describe("Claimed folded into In progress", () => {
     ];
     renderBoard();
     dragOnto("queued-b", "queued-a", 3);
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledTimes(2);
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 
   it("counts queued tasks under In progress on the phone strip", () => {
@@ -393,10 +392,8 @@ describe("blocked stacks", () => {
       .getByRole("button", { name: /3 blocked by #7/ })
       .closest(".task-stack-head")!
       .dispatchEvent(createDragEvent("drop", dataTransfer));
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledWith(4, { boardOrder: 3 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 });
 
@@ -523,10 +520,8 @@ describe("group by", () => {
     ];
     renderBoard();
     dragOnto("first", "second", 1);
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 
   it("moves a card between Backlog and Ready inside its own lane", () => {
@@ -537,7 +532,8 @@ describe("group by", () => {
     ];
     renderBoard();
     dragOnto("in A", "other A", 1);
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "ready" });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 });
 

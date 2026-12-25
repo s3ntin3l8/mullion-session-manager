@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Task } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
-import { boardStoreStubs, resetNewTaskFormStub } from "../test/boardStoreStubs.js";
+import { boardStoreStubs, resetNewTaskFormStub, placeTask } from "../test/boardStoreStubs.js";
 
 let tasks: Task[];
 const updateTask = vi.fn(async () => makeTask({}));
@@ -157,9 +157,6 @@ describe("Not blocked quick view", () => {
     act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });
 });

@@ -19,9 +19,8 @@ import type { TaskSelection } from "./useTaskSelection.js";
 
 export type BatchJob =
   | BatchRequest
-  // The queue moves take every selected task; the server refuses the rest.
+  // The queue move takes every selected task; the server refuses the rest.
   | { kind: "claim" }
-  | { kind: "top" }
   | { kind: "bottom" };
 
 export interface BatchProgress {
@@ -77,8 +76,8 @@ export function useTaskBatch(selection: TaskSelection, shown: ReadonlySet<number
         if (ticked === null) return;
         const sequence = claimSequence(targets, ticked.chosen, ticked.entries);
         outcome = await runSteps(claimSteps(sequence, all, controls), 1, controls);
-      } else if (job.kind === "top" || job.kind === "bottom") {
-        outcome = await runMove(job.kind, selected, controls);
+      } else if (job.kind === "bottom") {
+        outcome = await runMove(selected, controls);
       } else {
         outcome = await runPerTask(job, targets, all, controls);
         if (job.kind === "unclaim" && outcome.done > 0) noteRequeueRisk(targets);

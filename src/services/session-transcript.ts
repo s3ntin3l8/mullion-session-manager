@@ -16,7 +16,9 @@
 // One line can hold several entries (a user turn with three tool results), so an
 // entry's `seq` is `line * SEQ_LINE_STRIDE + index`. Callers treat it as an opaque
 // increasing cursor: pass the last `seq` seen (or the response's `nextSeq`) as
-// `afterSeq` to read what came after.
+// `afterSeq` to read what came after. `tail` reads the other way, from the end of the
+// file (or from `beforeSeq`), for a reader that wants the newest entries first; that
+// is `readTranscriptTail` below.
 import { createHash } from "node:crypto";
 import { constants, realpathSync, statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
@@ -42,6 +44,11 @@ export interface TranscriptQuery {
   limit: number;
   /** Include tool calls and results in full instead of a one-line summary. */
   fullTools: boolean;
+  /** Return the LAST `limit` entries (in file order) instead of reading forward
+   * from `afterSeq`, which it cannot be combined with. */
+  tail?: boolean;
+  /** With `tail`, only entries before this cursor; absent reads from the end. */
+  beforeSeq?: number;
 }
 
 export type TranscriptResult =
@@ -54,6 +61,9 @@ export type TranscriptResult =
        * number in ONE file; when the agent moves to a new transcript (a resume or
        * a compaction) this changes, and the caller should read again from 0. */
       file: string;
+      /** Set on a `tail` answer only: whether earlier entries exist. An agent host
+       * too old to know `tail` answers from the start without it. */
+      older?: boolean;
     }
   | { ok: false; status: number; error: string };
 
@@ -143,7 +153,7 @@ export const MAX_PAGE_BYTES = 256 * 1024;
 /** Characters of one entry's text. */
 export const MAX_ENTRY_CHARS = 16 * 1024;
 /** A longer line is counted but not parsed (Claude writes whole API requests as lines). */
-const MAX_LINE_BYTES = 8 * 1024 * 1024;
+export const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const READ_CHUNK_BYTES = 1024 * 1024;
 const TOOL_SUMMARY_CHARS = 200;
 
@@ -339,6 +349,11 @@ export async function openInsideRoots(
   }
 }
 
+/** The `file` of a page: a short hash of the path. */
+function transcriptFileId(file: string): string {
+  return createHash("sha256").update(file).digest("hex").slice(0, 8);
+}
+
 /** Reads one page of a transcript file. */
 export async function readTranscriptFile(
   source: TranscriptSource,
@@ -349,6 +364,7 @@ export async function readTranscriptFile(
     return { ok: false, status: 404, error: "the transcript file is not readable" };
   }
   const limit = Math.min(Math.max(1, Math.trunc(query.limit)), MAX_LIMIT);
+  if (query.tail) return readTranscriptTail(handle, source, query, limit);
   const afterSeq = Math.max(0, Math.trunc(query.afterSeq));
   const entries: TranscriptEntry[] = [];
   let pageBytes = 0;
@@ -450,7 +466,174 @@ export async function readTranscriptFile(
     entries,
     nextSeq: Math.max(nextSeq, afterSeq),
     more,
-    file: createHash("sha256").update(source.path).digest("hex").slice(0, 8),
+    file: transcriptFileId(source.path),
+  };
+}
+
+// Issue #4383 — the newest page of a transcript, or the one before a cursor.
+//
+// A cursor is a line NUMBER, so the lines before the page still have to be counted.
+// Counting is one pass over the bytes that only looks for newlines; nothing is
+// parsed until the second pass, which walks backwards from the end of the range and
+// stops once the page is full. Memory is one chunk, one line (at most
+// MAX_LINE_BYTES) and the page itself, whatever the size of the file.
+
+/** How many complete lines there are, up to `maxLine`, and the offset of the last
+ * one's newline. A line still being written has no newline and is not counted. */
+async function countLines(
+  handle: FileHandle,
+  chunk: Buffer,
+  maxLine: number,
+): Promise<{ lines: number; end: number }> {
+  let lines = 0;
+  let end = 0;
+  let position = 0;
+  while (lines < maxLine) {
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    if (bytesRead === 0) break;
+    const view = chunk.subarray(0, bytesRead);
+    let at = view.indexOf(0x0a);
+    while (at !== -1 && lines < maxLine) {
+      lines++;
+      end = position + at;
+      at = view.indexOf(0x0a, at + 1);
+    }
+    position += bytesRead;
+  }
+  return { lines, end };
+}
+
+async function readExactly(
+  handle: FileHandle,
+  chunk: Buffer,
+  length: number,
+  position: number,
+): Promise<void> {
+  let done = 0;
+  while (done < length) {
+    const { bytesRead } = await handle.read(chunk, done, length - done, position + done);
+    if (bytesRead === 0) throw new Error("the transcript shrank while it was being read");
+    done += bytesRead;
+  }
+}
+
+/** Reads the `tail` page from an already opened transcript, and closes it. */
+async function readTranscriptTail(
+  handle: FileHandle,
+  source: TranscriptSource,
+  query: TranscriptQuery,
+  limit: number,
+): Promise<TranscriptResult> {
+  const beforeSeq =
+    query.beforeSeq === undefined ? undefined : Math.max(0, Math.trunc(query.beforeSeq));
+  // The last line that can hold an entry before the cursor.
+  const maxLine =
+    beforeSeq === undefined ? Infinity : Math.floor(Math.max(0, beforeSeq - 1) / SEQ_LINE_STRIDE);
+  // Newest first while collecting.
+  const entries: TranscriptEntry[] = [];
+  let pageBytes = 0;
+  let older = false;
+  let lines: number;
+
+  // Returns true to stop reading.
+  const handleLine = (n: number, line: Buffer): boolean => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line.toString("utf8"));
+    } catch {
+      return false;
+    }
+    const items = parseTranscriptLine(source.format, parsed, query.fullTools).slice(
+      0,
+      SEQ_LINE_STRIDE - 1,
+    );
+    for (let i = items.length - 1; i >= 0; i--) {
+      const seq = n * SEQ_LINE_STRIDE + i;
+      if (beforeSeq !== undefined && seq >= beforeSeq) continue;
+      const item = items[i]!;
+      const capped = capText(item.text);
+      const size = Buffer.byteLength(capped.text);
+      if (entries.length >= limit || (entries.length > 0 && pageBytes + size > MAX_PAGE_BYTES)) {
+        older = true;
+        return true;
+      }
+      const entry: TranscriptEntry = { seq, role: item.role, text: capped.text, ts: item.ts };
+      if (capped.truncated) entry.truncated = true;
+      entries.push(entry);
+      pageBytes += size;
+    }
+    return false;
+  };
+
+  try {
+    const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    const counted = await countLines(handle, chunk, maxLine);
+    lines = counted.lines;
+    let lineNo = lines;
+    // The bytes before `position` are still unread.
+    let position = counted.end;
+    // The later pieces of the line being assembled, last piece first.
+    let pending: Buffer[] = [];
+    let pendingBytes = 0;
+    let oversized = false;
+    // `piece` is the start of line `lineNo`.
+    const finishLine = (piece: Buffer): boolean => {
+      let stop = false;
+      if (!oversized && pendingBytes + piece.length <= MAX_LINE_BYTES) {
+        const line = pending.length > 0 ? Buffer.concat([piece, ...pending.reverse()]) : piece;
+        stop = handleLine(lineNo, line);
+      }
+      pending = [];
+      pendingBytes = 0;
+      oversized = false;
+      lineNo--;
+      return stop;
+    };
+    let stop = false;
+    while (!stop && position > 0) {
+      const length = Math.min(chunk.length, position);
+      position -= length;
+      await readExactly(handle, chunk, length, position);
+      let end = length;
+      while (!stop && end > 0) {
+        const newline = chunk.lastIndexOf(0x0a, end - 1);
+        if (newline === -1) break;
+        stop = finishLine(chunk.subarray(newline + 1, end));
+        end = newline;
+      }
+      // What is left starts in an earlier chunk. Copy it, the chunk is reused.
+      if (!stop && end > 0 && !oversized) {
+        pending.push(Buffer.from(chunk.subarray(0, end)));
+        pendingBytes += end;
+        if (pendingBytes > MAX_LINE_BYTES) {
+          oversized = true;
+          pending = [];
+          pendingBytes = 0;
+        }
+      }
+    }
+    // The first line of the file has no newline before it.
+    if (!stop && lineNo > 0) finishLine(chunk.subarray(0, 0));
+  } catch {
+    return { ok: false, status: 404, error: "the transcript file is not readable" };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+
+  entries.reverse();
+  // Read to the end: continue forward after every complete line, as a forward read
+  // does. Stopped at a cursor: continue after the last entry returned.
+  const nextSeq =
+    beforeSeq === undefined
+      ? lines * SEQ_LINE_STRIDE + (SEQ_LINE_STRIDE - 1)
+      : (entries.at(-1)?.seq ?? Math.max(0, beforeSeq - 1));
+  return {
+    ok: true,
+    entries,
+    nextSeq,
+    more: beforeSeq !== undefined,
+    file: transcriptFileId(source.path),
+    older,
   };
 }
 

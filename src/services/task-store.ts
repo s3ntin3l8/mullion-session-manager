@@ -6,7 +6,7 @@ import { getProjectById, listProjects } from "./project-store.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import type { MergeRecordedPatch } from "./task-merge-human.js";
 import { projects, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
-import type { TaskWorkerSlot } from "../shared/types.js";
+import type { TaskWorkerRound, TaskWorkerSlot } from "../shared/types.js";
 
 // The DB access of the task, task-push, review-relay and webhook routes lives
 // here (issue #2817), so those route modules no longer import the schema or
@@ -43,6 +43,8 @@ const TASK_ROW_COLUMNS = {
   originTaskId: tasks.originTaskId,
   proposalLintFindings: tasks.proposalLintFindings,
   boardOrder: tasks.boardOrder,
+  placedByHand: tasks.placedByHand,
+  doNextAt: tasks.doNextAt,
   sessionId: tasks.sessionId,
   seedDelivered: tasks.seedDelivered,
   reviewSessionId: tasks.reviewSessionId,
@@ -227,6 +229,15 @@ const TASK_ROW_COLUMNS = {
   workerSessionIdsRaw: sql<
     string | null
   >`(select group_concat(id) from (select id from sessions where sessions.task_id = ${tasks.id} and sessions.name like '% · worker' order by id desc limit 1))`,
+  // Issue #4177 — the round of the current worker session, for the card's strip.
+  // Subqueries of the list's own statement, so the query count does not grow
+  // with the number of tasks.
+  workerRoundReason: sql<
+    TaskWorkerRound["workerRoundReason"]
+  >`(select round_reason from session_usage where session_usage.session_id = ${tasks.sessionId})`,
+  workerRoundModel: sql<
+    string | null
+  >`(select model from session_usage where session_usage.session_id = ${tasks.sessionId})`,
   githubSyncError: tasks.githubSyncError,
   // Workflow-change approval gate — raw `{ sha, files }` JSON while a push is
   // held for the operator (parsed client-side; the approved sha is
@@ -270,7 +281,7 @@ const TASK_ROW_COLUMNS = {
   archivedAt: tasks.archivedAt,
   endedSupersededAt: tasks.endedSupersededAt,
   // Every column the shared task type names must be selected here.
-} satisfies Record<keyof TaskWorkerSlot, unknown> & Record<string, unknown>;
+} satisfies Record<keyof (TaskWorkerSlot & TaskWorkerRound), unknown> & Record<string, unknown>;
 
 const taskRowQuery = (app: FastifyInstance) =>
   app.db.select(TASK_ROW_COLUMNS).from(tasks).innerJoin(projects, eq(tasks.projectId, projects.id));
@@ -333,32 +344,6 @@ export function nextBoardOrder(db: Pick<FastifyInstance["db"], "select">, status
     .where(eq(tasks.status, status))
     .get();
   return (row?.max ?? -1) + 1;
-}
-
-/**
- * Makes room directly before the queued task `beforeTaskId` (issue #4217) and
- * returns the freed `boardOrder`, or null when that task is not queued. The
- * queue is renumbered in dispatch order `(boardOrder, id)`, so equal values
- * cannot put the newcomer behind its target. Call inside the claim transaction.
- */
-export function queueSlotBefore(
-  db: Pick<FastifyInstance["db"], "select" | "update">,
-  beforeTaskId: number,
-): number | null {
-  const queue = db
-    .select({ id: tasks.id, boardOrder: tasks.boardOrder })
-    .from(tasks)
-    .where(eq(tasks.status, "claimed"))
-    .orderBy(tasks.boardOrder, tasks.id)
-    .all();
-  const slot = queue.findIndex((t) => t.id === beforeTaskId);
-  if (slot === -1) return null;
-  queue.forEach((t, index) => {
-    const boardOrder = index < slot ? index : index + 1;
-    if (boardOrder === t.boardOrder) return;
-    db.update(tasks).set({ boardOrder }).where(eq(tasks.id, t.id)).run();
-  });
-  return slot;
 }
 
 export function insertTask(app: FastifyInstance, values: NewTask): TaskRow | undefined {

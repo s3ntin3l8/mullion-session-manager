@@ -4,13 +4,13 @@
 // to the live Session, so that last read has to come before terminate).
 import type { FastifyInstance } from "fastify";
 import { asc, eq } from "drizzle-orm";
-import { sessions, sessionUsage } from "../db/schema.js";
+import { sessions, sessionUsage, tasks } from "../db/schema.js";
 import type { NotificationEvent } from "./pty-manager.js";
 import { createKeyedLock } from "./keyed-lock.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { addUsage, usageTotals, type UsageState, type UsageTotals } from "./session-usage.js";
-import type { TaskUsage, UsageRoundReason } from "../shared/api-types/tasks.js";
+import type { TaskExternalReview, TaskUsage, UsageRoundReason } from "../shared/api-types/tasks.js";
 
 /** A slow host must not hold up a kill for longer than this. */
 export const USAGE_READ_TIMEOUT_MS = 5_000;
@@ -76,11 +76,13 @@ function isUsageTrigger(event: NotificationEvent): boolean {
 /** A task's usage, per session and totalled by what spawned each one. */
 export function getTaskUsage(app: FastifyInstance, taskId: number): TaskUsage {
   const rows = app.db
-    .select()
+    .select({ usage: sessionUsage, startedAt: sessions.createdAt })
     .from(sessionUsage)
+    .innerJoin(sessions, eq(sessions.id, sessionUsage.sessionId))
     .where(eq(sessionUsage.taskId, taskId))
     .orderBy(asc(sessionUsage.sessionId))
-    .all();
+    .all()
+    .map(({ usage, startedAt }) => ({ ...usage, startedAt }));
   const byRoundReason: Partial<Record<UsageRoundReason, UsageTotals>> = {};
   for (const row of rows) {
     const sum = byRoundReason[row.roundReason];
@@ -93,10 +95,31 @@ export function getTaskUsage(app: FastifyInstance, taskId: number): TaskUsage {
     byRoundReason[row.roundReason] = sum ? addUsage(sum, own) : own;
   }
   return {
-    sessions: rows.map(({ cursor: _cursor, updatedAt, ...row }) => ({
+    sessions: rows.map(({ cursor: _cursor, updatedAt, startedAt, endedAt, ...row }) => ({
       ...row,
       updatedAt: updatedAt?.toISOString() ?? null,
+      startedAt: startedAt.toISOString(),
+      endedAt: endedAt?.toISOString() ?? null,
     })),
+    externalReviews: externalReviews(app, taskId),
     byRoundReason,
   };
+}
+
+/** The task's Hermes run, if it was sent: the only external review whose time is stored. */
+function externalReviews(app: FastifyInstance, taskId: number): TaskExternalReview[] {
+  const task = app.db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+  if (!task?.reviewRunId || task.reviewRunId.startsWith("unsent:")) return [];
+  const started = task.reviewRunDispatchedAt;
+  if (!started) return [];
+  const landed = task.reviewRunIngestedId === task.reviewRunId;
+  // A verdict older than the run belongs to an earlier review.
+  const verdictAt = landed ? task.lastReviewVerdictAt : null;
+  return [
+    {
+      startedAt: started.toISOString(),
+      endedAt: verdictAt && verdictAt >= started ? verdictAt.toISOString() : null,
+      running: !landed && task.status === "reviewing",
+    },
+  ];
 }

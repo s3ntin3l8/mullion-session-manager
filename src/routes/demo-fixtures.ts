@@ -10,6 +10,7 @@ import { AUTO_APPROVE_HOLD_REASONS } from "../shared/types.js";
 import { getProjectRow } from "../services/session-host.js";
 import { addHtmlItem } from "../services/session-html-items.js";
 import { DEMO_HTML_ITEM } from "../services/demo-html-item.js";
+import { insertDemoStats } from "../services/demo-stats-fixtures.js";
 
 // Demo-only fixture routes. The demo instance (scripts/demo/) needs tasks in
 // states the REST API refuses to create — POST /api/tasks only makes
@@ -29,6 +30,7 @@ const TIMESTAMP_COLUMNS = [
   "startedAt",
   "reviewingAt",
   "completedAt",
+  "doNextAt",
   "mergedAt",
   "endedSupersededAt",
   "mergeRequestedAt",
@@ -191,6 +193,27 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
         }),
       );
       return reply.code(201).send({ tasks: created });
+    },
+  );
+
+  // Merged tasks with sessions and token usage, for the stats page. Fixed
+  // content: the body only names the project.
+  app.post<{ Body: { projectId: number } }>(
+    "/api/demo/fixtures/stats",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["projectId"],
+          additionalProperties: false,
+          properties: { projectId: { type: "integer", minimum: 1 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { projectId } = request.body;
+      if (!getProjectRow(app, projectId)) return reply.notFound(`project ${projectId} not found`);
+      return reply.code(201).send({ tasks: insertDemoStats(app, projectId, Date.now()) });
     },
   );
 

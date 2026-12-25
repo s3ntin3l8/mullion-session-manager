@@ -19,7 +19,13 @@ export const canRetry = (t: Task, taskMasterEnabled: boolean) =>
 
 export const canArchive = (t: Task) => isFinished(t) && t.archivedAt === null;
 
-/** Has a place in a queue that "Top" and "Bottom of queue" can change. */
+/** Can be marked "Do next": Ready, queued, or Backlog that may move to Ready. */
+export const canDoNext = (t: Task) =>
+  t.archivedAt === null &&
+  t.proposalState !== "proposed" &&
+  (t.status === "ready" || t.status === "claimed" || canMoveToReady(t));
+
+/** Has a place in a queue that "Bottom of queue" can change. */
 export const canReorderQueue = (t: Task) =>
   t.status === "backlog" || t.status === "ready" || t.status === "claimed";
 

@@ -19,6 +19,7 @@ let selectedTaskId: number | null;
 const openRightSidebarTask = vi.fn();
 const requestOpenTask = vi.fn();
 const updateTask = vi.fn(async () => makeTask({}));
+const placeTask = vi.fn(async () => null);
 // The jump request the left rail and the strip raise (#3026), with the
 // subscription a real store has, so a request re-renders the board.
 let jumpRequest: { status: string; nonce: number } | null = null;
@@ -50,7 +51,9 @@ function storeState() {
     hideEndedSessions: false,
     refreshTaskViews: vi.fn(async () => {}),
     refreshTasks: vi.fn(async () => {}),
+    refreshHosts: vi.fn(async () => {}),
     updateTask,
+    placeTask,
     createTask: vi.fn(),
     settings: { sessions: { confirmBeforeKill: false } },
     theme: "dark",
@@ -376,11 +379,8 @@ describe("UnifiedBoard stacked layout", () => {
     fire(second, "dragstart");
     fire(first, "dragover");
     fire(first, "drop");
-    expect(updateTask).toHaveBeenCalled();
-    for (const call of updateTask.mock.calls as unknown as Array<[number, { status?: string }]>) {
-      expect(call[1].status).toBeUndefined();
-    }
-    expect((updateTask.mock.calls as unknown as Array<[number]>).map((c) => c[0])).toContain(6);
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(6, { beforeTaskId: 2 });
+    expect(updateTask).not.toHaveBeenCalled();
   });
 
   it("does nothing to the cards when none is selected", () => {

@@ -145,9 +145,14 @@ actually about to try, bounded three ways, cheapest first:
    all blocked — deferred, never permanently skipped, logged when hit.
 
 `autoClaimReadyTasks` and the dispatch sweep order their candidates with
-`claimOrder` (`task-claim-order.ts`): `Priority:`, `boardOrder`, how many open
-tasks each one unblocks, then `id`. The last-but-one key reads the stored
-`blockedBy` this section describes. See [`tasks.md`](tasks.md#lifecycle).
+`queueOrder` (`shared/task-queue-order.ts`, read by `task-claim-order.ts`):
+"Do next", `Priority:`, hand-placed positions, how many open tasks each one
+unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
+describes. A trigger clears `placedByHand` on every
+status change, and `doNextAt` when the new status is `reviewing`, `done`,
+`failed`, `cancelled` or `backlog` (migration `0180`): rebuilding the `tasks`
+table must recreate it. Marking a task also runs a claim pass for the marked
+tasks at once (`task-claim-request.ts`), not only at the next poll. See [`tasks.md`](tasks.md#lifecycle).
 
 The dispatch sweep waits for a dispatch only until it has reserved its slot
 (#4332), so a slow worktree create on one host does not delay the others, and
@@ -1760,7 +1765,14 @@ more before `terminate()` drops the transcript's path. A read that fails leaves 
 row alone and logs at debug. `updatedAt: null` means never read, not "cost nothing":
 agy, opencode and mcode are not read yet, and subagent transcripts (separate files)
 are not counted. `GET /api/tasks/:id/usage` returns the rows and totals per
-`roundReason`.
+`roundReason`, each row with `startedAt` (the session's `createdAt`) and
+`endedAt`, plus `externalReviews`: the task's latest Hermes run, if one was sent.
+
+`ended_at` is kept by two triggers on `sessions.status` (`#4177`). `active` →
+`killed` stamps it, and a return to `active` clears it. A flip to `exited` never
+stamps it: the reconciler only finds a session gone after the fact, possibly long
+after (host reboot, Mullion down). `deleteHost` clears it for the sessions it
+marks killed.
 
 ## Seed delivery
 

@@ -3,12 +3,21 @@ import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
 import { SearchInput } from "../ui/primitives.js";
-import { CheckIcon, CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.js";
+import {
+  CheckIcon,
+  CloseIcon,
+  FilterIcon,
+  PlusIcon,
+  SidebarToggleIcon,
+  StatsIcon,
+} from "../ui/icons.js";
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
+import { PhoneHostStatus } from "./PhoneHostStatus.js";
 import { QuickViewMenu } from "./QuickViewMenu.js";
 import { TaskSlotsControl } from "./TaskSlotsControl.js";
+import { useSlotsConfig } from "./useSlotsConfig.js";
 import { DisplayMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
 import { TaskFilterSections } from "./TaskFilterSections.js";
 import { TaskViewsPanel } from "./TaskViewsPanel.js";
@@ -56,8 +65,10 @@ function ViewsMenuBody({ api, close }: { api: TaskViewsApi; close: () => void })
 // "1 · Filter bar"): facets toggle, project picker, quick-view tabs, search box,
 // Filter menu, Display menu, the worker slots button and New task. Active filters other
 // than the text, which the box shows, appear as removable tokens under it. On phone the
-// row collapses to [Needs you] [slots] [Filter] and the filters move into a sheet,
-// rendering the same panels inline; New task is the phone tab bar's New entry there
+// row collapses to [host status] [Needs you] [Select] [Filter] and the filters move into a sheet,
+// rendering the same panels inline. That row is the top of the screen there: the
+// top bar is not rendered in Tasks mode (#4386), and the slots button is the
+// host status button (PhoneHostStatus.tsx). New task is the phone tab bar's New entry there
 // (#3288), which opens the same form. A board too narrow for the full row (#4384)
 // gets [quick view] [search] [Filter] [Select] [slots] [New task], in two rows while
 // stacked, with the phone's filter sheet behind Filter. The search box keeps the key
@@ -66,10 +77,12 @@ export function TaskFilterBar({
   api,
   projects,
   phone,
+  covered = false,
   compact = null,
   facetsShown,
   creating,
   onToggleCreate,
+  onOpenStats,
   createTask,
   onCreated,
   clearDoneTasks,
@@ -79,12 +92,16 @@ export function TaskFilterBar({
   api: TaskFilterApi;
   projects: Array<{ id: number; name: string }>;
   phone: boolean;
+  /** The phone's board is under a sidebar view, the Inbox or Settings. */
+  covered?: boolean;
   /** Set on a board too narrow for the full toolbar: the layout it shows. */
   compact?: "lanes" | "stacked" | null;
   /** Whether the facets panel is currently open (resolved from the Off/On/Auto setting). */
   facetsShown: boolean;
   creating: boolean;
   onToggleCreate: () => void;
+  /** Open the factory stats page (#4484). The phone's entry is its "More" sheet. */
+  onOpenStats: () => void;
   createTask: (projectId: number, title: string) => Promise<unknown>;
   onCreated: () => void;
   clearDoneTasks: (opts?: {
@@ -185,11 +202,20 @@ export function TaskFilterBar({
       )}
     </>
   );
+  const slotsShown = useSlotsConfig() !== null;
+  const statsBtn = (
+    <button type="button" className="task-pop-btn task-stats-btn" onClick={onOpenStats}>
+      <StatsIcon size={14} aria-hidden="true" />
+      Stats
+    </button>
+  );
   // A local-only install has no host filter to set, so its host rows are not buttons.
+  const onPickHost = api.showHostFacet ? (hostId: string) => api.setHosts([hostId]) : undefined;
   const slotsControl = (
     <TaskSlotsControl
-      phone={phone}
-      onPickHost={api.showHostFacet ? (hostId) => api.setHosts([hostId]) : undefined}
+      onPickHost={onPickHost}
+      // The compact toolbar has no room for the button, so its panel carries it.
+      onOpenStats={compact !== null ? onOpenStats : undefined}
     />
   );
   // One box per layout: in the toolbar row, or first in the phone's filter sheet.
@@ -322,23 +348,25 @@ export function TaskFilterBar({
 
   if (phone) {
     return (
-      <div className="tasks-panel-toolbar tasks-panel-toolbar--phone">
-        {/* "Needs you" is a filter on the phone, not a lane (#3014): the
-            quick view the filter sheet also offers, one tap away. */}
-        <button
-          type="button"
-          className={`tasks-phone-needs-chip${api.counts["needs-me"] > 0 ? " attention" : ""}`}
-          aria-pressed={filters.view === "needs-me"}
-          onClick={() => api.setView(filters.view === "needs-me" ? "all" : "needs-me")}
-        >
-          Needs you <span className="task-view-n">{api.counts["needs-me"]}</span>
-        </button>
-        {slotsControl}
-        {selectControls}
-        {/* No New task here (#3288): the phone's tab bar has New, which
-            opens the same form. The filter button is icon-only, its count
-            a badge. */}
-        {filterButton}
+      <div className="tasks-panel-toolbar tasks-panel-toolbar--phone" inert={covered}>
+        <div className="tasks-phone-toolbar-row">
+          <PhoneHostStatus covered={covered} onPickHost={onPickHost} />
+          {/* "Needs you" is a filter on the phone, not a lane (#3014): the
+              quick view the filter sheet also offers, one tap away. */}
+          <button
+            type="button"
+            className={`tasks-phone-needs-chip${api.counts["needs-me"] > 0 ? " attention" : ""}`}
+            aria-pressed={filters.view === "needs-me"}
+            onClick={() => api.setView(filters.view === "needs-me" ? "all" : "needs-me")}
+          >
+            Needs you <span className="task-view-n">{api.counts["needs-me"]}</span>
+          </button>
+          {selectControls}
+          {/* No New task here (#3288): the phone's tab bar has New, which
+              opens the same form. The filter button is icon-only, its count
+              a badge. */}
+          {filterButton}
+        </div>
         {newForm}
         {filterSheet}
       </div>
@@ -448,6 +476,7 @@ export function TaskFilterBar({
         </FilterPopover>
         <Fragment key="select">{selectControls}</Fragment>
         <Fragment key="slots">{slotsControl}</Fragment>
+        <Fragment key="stats">{statsBtn}</Fragment>
       </div>
       <Fragment key="new">{newBtn}</Fragment>
     </>
@@ -458,6 +487,7 @@ export function TaskFilterBar({
   const compactEnd = (
     <>
       {slotsControl}
+      {!slotsShown && statsBtn}
       {newBtn}
     </>
   );

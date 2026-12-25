@@ -11,7 +11,13 @@ import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { gitIdentityArgs, gitIdentityEnv, longPathArgs, type GitIdentity } from "./git-env.js";
+import {
+  GIT_UNSIGNED_ARGS,
+  gitIdentityArgs,
+  gitIdentityEnv,
+  longPathArgs,
+  type GitIdentity,
+} from "./git-env.js";
 import { runGitResult, type GitResult } from "./git-run.js";
 import { getGitStatus } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
@@ -856,6 +862,8 @@ export interface CommitWipChangesResult {
  *
  * `identity`, when set, is the commit's author/committer (command-scope
  * `-c user.name/user.email`); unset leaves the host's own git config in charge.
+ * `unsigned` turns `commit.gpgsign` off the same way (a task's commit, unless
+ * `taskMaster.signCommits` is on); otherwise the host's config decides.
  *
  * No-ops cleanly (`committed: false`, no `error`) when there's nothing to
  * stage — never creates an empty commit. Never throws.
@@ -864,6 +872,7 @@ export async function commitWipChanges(
   worktreePath: string,
   message = "wip: agent turn ended with uncommitted changes",
   identity?: GitIdentity,
+  unsigned = false,
 ): Promise<CommitWipChangesResult> {
   if (!isSafeAbsolutePath(worktreePath)) return { committed: false, error: "unsafe path" };
 
@@ -918,6 +927,7 @@ export async function commitWipChanges(
       // the host's config files for this commit and writes nothing. Empty
       // when unset, so a host without one behaves as before.
       ...gitIdentityArgs(identity),
+      ...(unsigned ? GIT_UNSIGNED_ARGS : []),
       "commit",
       "--no-verify",
       "-m",
@@ -1281,7 +1291,7 @@ export async function clearOrphanedTaskWorktree(
 export async function resumeTaskWorktree(
   cwd: string,
   branchName: string,
-  opts: { fromOrigin?: boolean } = {},
+  opts: { fromOrigin?: boolean; unsigned?: boolean } = {},
 ): Promise<WorktreeResult | null> {
   // The shared guard, as in createWorktree's cwd check.
   if (!isSafeAbsolutePath(cwd)) return null;
@@ -1318,7 +1328,7 @@ export async function resumeTaskWorktree(
     // The prune below (for the adoption check) stays: it runs for the
     // ordinary resume too, and a second prune is a no-op.
     await runGit(projectRoot, ["worktree", "prune"]);
-    const atOrigin = await fetchBranchFromOrigin(projectRoot, branchName);
+    const atOrigin = await fetchBranchFromOrigin(projectRoot, branchName, opts.unsigned);
     if (!atOrigin) {
       // This host cannot resume from origin: the branch is gone from origin,
       // the local ref has commits origin does not, or it is checked out
@@ -1386,7 +1396,11 @@ export async function resumeTaskWorktree(
  * Refusing when a branch cannot be cleanly moved to (or rebased onto) origin
  * keeps the caller from continuing from a stale ref or dropping work.
  */
-async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boolean> {
+async function fetchBranchFromOrigin(
+  cwd: string,
+  branch: string,
+  unsigned = false,
+): Promise<boolean> {
   const fetched = await runGit(cwd, [
     "fetch",
     "--quiet",
@@ -1436,7 +1450,7 @@ async function fetchBranchFromOrigin(cwd: string, branch: string): Promise<boole
     if (added.code !== 0) return false;
     const rebased = await runGit(
       tmpDir,
-      ["-c", "core.editor=true", "rebase", remoteRef],
+      ["-c", "core.editor=true", ...(unsigned ? GIT_UNSIGNED_ARGS : []), "rebase", remoteRef],
       {},
       WORKTREE_REBASE_TIMEOUT_MS,
     );

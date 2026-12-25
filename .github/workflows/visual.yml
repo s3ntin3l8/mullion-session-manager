@@ -1,4 +1,4 @@
-name: Visual check
+name: Visual check # visual-report-deploy.yml finds this workflow by its name
 
 # Before/after screenshots of the scenes in visual/scenes.json, posted as a sticky
 # comment. Advisory: it never blocks a merge. `health-gate` adds a second, separate check
@@ -52,6 +52,10 @@ jobs:
       # drift-check needs the base cache; explicit so that turning it off cannot drop drift silently.
       base-cache: true
       pages: true
+      # visual-report-deploy.yml deploys them: a deploy dropped for a newer one would otherwise be a `cancelled` check
+      # here, which leaves the pull request `unstable` and holds automatic merges.
+      # The Pages and OIDC permissions above stay: GitHub checks them for the skipped deploy job too.
+      pages-deploy: false
       node-version: "26"
       timeout-minutes: 45
       # On pull requests and on main: a narrowed pull request only health-checks the scenes it rendered, so the main run

@@ -570,7 +570,13 @@ export async function sessionsRoute(app: FastifyInstance) {
   // an idle agent from a CLI that has no transcript.
   app.get<{
     Params: { id: string };
-    Querystring: { afterSeq?: number; limit?: number; tools?: string };
+    Querystring: {
+      afterSeq?: number;
+      limit?: number;
+      tools?: string;
+      tail?: string;
+      beforeSeq?: number;
+    };
   }>(
     "/api/sessions/:id/transcript",
     {
@@ -581,6 +587,8 @@ export async function sessionsRoute(app: FastifyInstance) {
             afterSeq: { type: "integer", minimum: 0 },
             limit: { type: "integer", minimum: 1, maximum: MAX_TRANSCRIPT_LIMIT },
             tools: { type: "string", enum: ["0", "1"] },
+            tail: { type: "string", enum: ["0", "1"] },
+            beforeSeq: { type: "integer", minimum: 0 },
           },
         },
       },
@@ -590,6 +598,10 @@ export async function sessionsRoute(app: FastifyInstance) {
       if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid session id");
       const row = getSessionRow(app.db, sessionId);
       if (!row) return reply.notFound();
+      const tail = request.query.tail === "1";
+      if (tail && request.query.afterSeq !== undefined) {
+        return reply.badRequest("tail cannot be combined with afterSeq");
+      }
       const hostId = resolveSessionHostId(app, row);
       let result;
       try {
@@ -597,6 +609,7 @@ export async function sessionsRoute(app: FastifyInstance) {
           afterSeq: request.query.afterSeq ?? 0,
           limit: request.query.limit ?? DEFAULT_TRANSCRIPT_LIMIT,
           fullTools: request.query.tools === "1",
+          ...(tail ? { tail, beforeSeq: request.query.beforeSeq } : {}),
         });
       } catch (err) {
         app.log.warn({ err, sessionId, hostId }, "host unreachable, cannot read the transcript");
@@ -605,6 +618,12 @@ export async function sessionsRoute(app: FastifyInstance) {
           .send({ error: slowHostDetail(err) ?? "the session's host is unreachable" });
       }
       if (!result.ok) return reply.code(result.status).send({ error: result.error });
+      // An agent host from before `tail` ignores it and answers from the start.
+      if (tail && result.older === undefined) {
+        return reply.code(501).send({
+          error: "the session's host runs a Mullion too old to read the newest messages",
+        });
+      }
       return result;
     },
   );

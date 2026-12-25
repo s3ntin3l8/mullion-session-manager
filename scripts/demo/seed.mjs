@@ -669,6 +669,7 @@ export async function seedDemo({
     body: JSON.stringify({
       projectId: orbitProject.id,
       title: "perf(db): speed up orders query with an index",
+      body: "Priority: high",
       status: "ready",
     }),
   });
@@ -710,6 +711,25 @@ export async function seedDemo({
           status: "ready",
           issueNumber: 11,
           htmlUrl: issueUrl("aurora-web", 11),
+        },
+        {
+          // Marked "Do next": the card above it reads "Needed for #13".
+          title: "Publish the session policy page",
+          status: "ready",
+          issueNumber: 13,
+          htmlUrl: issueUrl("aurora-web", 13),
+          doNextAt: ago(3),
+          dependencyCount: 1,
+          blockedBy: JSON.stringify([
+            {
+              owner: DEMO_GITHUB_OWNER,
+              repo: "aurora-web",
+              number: 11,
+              title: "Document the session cookie lifetime",
+              htmlUrl: issueUrl("aurora-web", 11),
+            },
+          ]),
+          blockedByCheckedAt: ago(0),
         },
         {
           title: "Add rate limiting to the login route",
@@ -870,6 +890,15 @@ export async function seedDemo({
         },
       ],
     }),
+  });
+
+  // Merged tasks for the stats page (tasks-stats scenes), archived so the board
+  // does not list them. Like the devices below, a 404 is the merge base's app.
+  await api("/api/demo/fixtures/stats", {
+    method: "POST",
+    body: JSON.stringify({ projectId: auroraProject.id }),
+  }).catch((err) => {
+    if (!String(err).includes("-> 404")) throw err;
   });
 
   // Settings → Devices: an Android emulator, a physical phone and an iOS

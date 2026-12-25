@@ -283,24 +283,40 @@ waiting for a free concurrency slot. It never holds a session; see the
   `Manual: true` and the board. Details:
   [`tasks-internals.md`](tasks-internals.md#github-issue-status).
 - **Ready tasks are claimed, and queued ones dispatched, in this order**
-  (`task-claim-order.ts`), not simply in board order:
-  1. the issue body's `Priority:` directive: `high`, then `normal` (also what a
+  (`shared/task-queue-order.ts`, which the board uses too):
+  1. tasks marked **Do next**, the earliest mark first, each with the tasks it
+     waits for ahead of it (see "Do next" below);
+  2. the issue body's `Priority:` directive: `high`, then `normal` (also what a
      body without the line means), then `low`;
-  2. board order (the queue position, see "Queue order" below), so dragging a
-     card still decides within a priority band;
-  3. how many other open tasks (not `done`, `failed` or archived) are
-     `blocked_by` this task's issue, most first. It counts the blockers as last
-     read from GitHub. It only separates tasks with the same board order, and a
-     newly created or ingested task gets its own position at the bottom of its
-     column, so this mostly applies to tasks that predate queue positions;
-  4. oldest task id first.
+  3. tasks placed by hand (a card dropped in Ready or among the queued ones), in
+     the order they were put;
+  4. the others by how many open tasks (not `done`, `failed`, `cancelled` or
+     archived) are `blocked_by` this task's issue, most first, as last read from
+     GitHub;
+  5. their position at the end of the column (`boardOrder`), then task id.
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
   first match wins. Any other value counts as `normal` and is logged once per
   task and value per process; after 1000 such warnings, one line says the rest
-  are suppressed. The board's display order and its queue numbers do not take
-  `Priority:` or the blocker count into account.
+  are suppressed. A card with `high` or `low` shows it as a badge.
+
+- **Do next** (#4228) puts a task above all others, together with what it waits
+  for, directly or through other tasks. It is in a card's ⋯ menu, the task
+  detail and the actions for selected cards, for Ready and queued tasks and for
+  a Backlog task that may move to Ready (which it then does);
+  `POST`/`DELETE /api/tasks/:id/do-next`. Marking again keeps the first time.
+  The pulled-up tasks are worked out from the blockers, not stored: removing the
+  mark undoes it, and their cards read "Needed for #N". Auto-claim queues a
+  marked Ready task, and the Ready tasks it waits for, even while every slot is
+  full, so dispatch takes it when the next one is free; marking runs that claim
+  at once rather than at the next poll. It never starts a task
+  beyond a limit, and every other hold stays (paused auto-claim, a project with
+  auto-claim off or at its limit, the review limit, open blockers, file overlap,
+  a usage limit). A task it waits for in Backlog is not moved; the card names it.
+  The mark survives a failed dispatch and a wait for a usage limit, and is
+  cleared when the task goes to `reviewing`, `done`, `failed`, `cancelled` or
+  `backlog`.
 
 - **Claiming a blocked task queues it, and can queue what it waits for**
   (#4218). The task stays `claimed` until its GitHub blockers close. When some of
@@ -713,9 +729,14 @@ The strip is on every layout, phone included.
   panel** (the left-rail toggle, or Display → Facets panel: Off / On / Auto —
   Auto opens it from a 1440px window or with more than 8 projects) shows
   the quick views and projects above the filter sections; it edits the same filter
-  state as the row. On phone the row collapses to the "Needs you" chip, the
-  worker slots button and an icon-only Filter button carrying the active-filter
-  count, and the same controls live in the filter sheet; New task is the tab bar's New entry.
+  state as the row. On phone the row collapses to the host status button (see
+  "Worker slots"), the "Needs you" chip, Select and an icon-only Filter button
+  carrying the active-filter count, and the same controls live in the filter
+  sheet; New task is the tab bar's New entry. That row is the top of the screen
+  there (`#4386`): in Tasks mode the phone has no top bar with the session
+  picker, which Workspace mode keeps. The row never wraps, and while a sidebar
+  view, the Inbox or Settings covers it, it is out of focus and the
+  accessibility tree.
   All of these are client-side render filters over the full task list, so a
   drag-and-drop reorder stays correct under any combination of them
   (`absoluteDropIndex`, `#610`). Filter state is saved per browser:
@@ -760,8 +781,8 @@ The strip is on every layout, phone included.
   limit (**Max concurrent claims**), counted over every project whatever the board
   is filtered to. It turns to the warning colour when every slot is in use or a
   task waits for a slot on a full host, adds "paused" while auto-claim is
-  paused, and is absent while Task Master is off. A narrow board or phone
-  shortens it to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
+  paused, and is absent while Task Master is off. A narrow board shortens it
+  to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
   (the local one as "This machine") with its used slots and its own limit
   ("no own limit" when it has none), its state (unreachable, parked, burst),
   its CPU load and free memory, and its running tasks; then the claimed tasks
@@ -773,18 +794,39 @@ The strip is on every layout, phone included.
   host reporting 0 (Windows has no load average); a reading older than two
   minutes, or from a host that is not online, is marked stale. Clicking a host
   sets the board's host filter to it, clicking a task opens it. The hosts are
-  refreshed when the panel opens and every 15 seconds while it is open. On
-  phone the button sits in the filter row and opens the same content in a sheet.
+  refreshed when the panel opens and every 15 seconds while it is open.
+- **Host status on the phone** (`frontend/src/unified-board/PhoneHostStatus.tsx`,
+  `#4386`): in place of the slots button, the first control of the board's row
+  shows one dot per host in the panel's order, then "5/9 slots" with its bar, and
+  opens the same panel in a sheet. A dot is grey for a host that is offline or
+  parked; amber for a degraded connection, a needed re-pair, a CPU load of 100%
+  per core or more, or a stale reading; green otherwise, a host with no CPU
+  reading included. With more than 5 hosts it shows the 5 that most need
+  attention, and "+N". When something is wrong a text replaces "slots" and the
+  bar, the first of: "<host> offline" (or "2 hosts offline"; a burst host never
+  causes it), "Auto-claim paused", "Waiting for a host", "<host> overloaded" (or
+  "2 hosts overloaded"). The accessible name says the slots and every host that
+  is not green, with why. Short of room the bar goes first, then the text gets an
+  ellipsis. While Task Master is off (or its settings have not loaded) it shows
+  only the dots and "Hosts" and is not a button. While the board is on screen
+  the hosts are refreshed when it appears and every 60 seconds, not in a hidden
+  page, not while the sheet is open (which has its own 15-second refresh) and
+  not under a covering view.
 - **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
   carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
-  come first, in `(boardOrder, id)` order, and Ready tasks follow in the same
-  order. Dispatch and auto-claim follow it too, except that a `Priority:`
-  directive goes ahead of board order and tasks with the same board order are
-  taken by how many tasks they unblock (see "Ready tasks are claimed" above). Dragging a card within Ready, or among the queued cards in In
-  progress, changes its place. Claiming (by hand, by auto-claim or by Retry)
-  puts a task at the back of the Claimed queue, so it overtakes one already
-  waiting only through `Priority:`, and the tasks auto-claim takes keep the
-  order it took them in within a priority band. A new task, typed in or ingested from an issue, lands at
+  come first, then Ready ones, each in the order above ("Ready tasks are
+  claimed"), which the board and the server share; "Do next" tasks, queued or
+  Ready, lead both. Dragging a card within Ready, or among the queued cards in In
+  progress, puts it exactly there: it and the cards above it in its group (same
+  `Priority:`, not "Do next") are stored as placed by hand
+  (`POST /api/tasks/:id/place`, by neighbouring card, so cards a filter hides
+  keep their order). A drop outside that group lands at the nearest place inside
+  it, and the board says why; "Do next" cards keep the order they were marked in.
+  Claiming (by hand, by auto-claim or by Retry)
+  puts a task at the back of the Claimed queue with an automatic position, and
+  any change of status drops a hand-placed one. **Bottom of queue** drops it too
+  and puts the task last in its group.
+  A new task, typed in or ingested from an issue, lands at
   the bottom of its column. Running tasks have no place in the queue and cannot
   be reordered; a claimed card dropped on the "Queued" divider goes to the front.
   A Ready card claimed by dropping it on In progress takes the place it was
@@ -794,8 +836,8 @@ The strip is on every layout, phone included.
   skipped: they show no number and do not hold a place. The exception is a
   task waiting only for a worker slot on a full host: it keeps its number,
   though a later task that fits another host can start before it. The number
-  is the board order only: it does not account for `Priority:`, the blocker
-  count, free slots, a paused auto-claim or Task Master being off.
+  is the queue's order only: it does not account for free slots, a paused
+  auto-claim or Task Master being off.
 - **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
   `claimed` (the queue state) is **not** a column: a queued task is listed in
   In progress after the running ones, with its "Queued — waiting for a free
@@ -860,7 +902,7 @@ The strip is on every layout, phone included.
   the lanes scroll that lane into view. A request made before the board
   mounted is not replayed. The strip stays on the stacked board as well.
 - **Phone** (`#2845`): the board is one lane at a time, picked
-  from a strip under the top bar: four joined segments —
+  from a strip under the board's own row (see "Filters"): four joined segments —
   Backlog, Ready, **Active** (In progress, which holds the queued tasks, then
   Reviewing, stacked) and **Done** (Done, then Failed) — each with a count; it
   opens on the first segment holding a task that needs you (a dot marks each
@@ -933,10 +975,10 @@ approval` (generic on purpose, no title: a notification tray is outside the
 
   | Card             | Dropped on              | Result                                  |
   | ---------------- | ----------------------- | --------------------------------------- |
-  | Backlog or Ready | the other one           | Status change (`PATCH /api/tasks/:id`)  |
+  | Backlog or Ready | the other one           | Status change (to Ready: `…/place`)     |
   | Ready            | In progress             | Claim (`POST /api/tasks/:id/claim`)     |
   | Queued           | Ready                   | Unclaim (`POST /api/tasks/:id/unclaim`) |
-  | Any but running  | its own column          | Reorder                                 |
+  | Any but running  | its own column          | Reorder (`POST /api/tasks/:id/place`)   |
   | Anything else    | (running cards: always) | Refused                                 |
 
   A claim by drag is the same claim as the button's, plus a place in the queue
@@ -1014,6 +1056,35 @@ approval` (generic on purpose, no title: a notification tray is outside the
   replacement. Unlike `/ws/github`, this channel has no subscribe
   handshake — a connection receives every task event install-wide the
   moment it opens, since the board is cross-project by design.
+
+### Rounds
+
+A task can run several rounds: the first implementation, then review fixes,
+suggestions, CI fixes, PR comments, conflict fixes, a rebase or a retry. Each
+round is a task session, and `session_usage` records what started it
+(`frontend/src/lib/roundLabels.ts` holds the names).
+
+- **Card.** The worker session strip names the round in place of "worker", for
+  example "CI fix · Working". The status is cut first when space is short, and
+  the tooltip adds the model. A session with no recorded round still reads
+  "worker". The review strip is unchanged.
+- **Task detail.** The **Rounds** section, above Timeline, has one row per task
+  session, oldest first: round, agent, model, tokens, start time and how long
+  the session ran, plus a total for the task. A row opens its session while
+  that still exists. It reads `GET /api/tasks/:id/usage` when the section is
+  open, and again when the task's sessions, status or Hermes run change.
+- **Tokens** are new input (input plus cache writes), cache reads and output.
+  They read "not recorded", never 0, when the transcript was never read or the
+  agent is not Claude Code or Codex.
+- **Duration** runs from the session's start to the moment Mullion ended it
+  (`session_usage.ended_at`, set by a database trigger). It is left out when
+  that moment is not known: a running session, a session from before this was
+  stored, or one Mullion only later found gone (it exited by itself, the host
+  rebooted, or its host was removed).
+- **Hermes** reviews have no session. Only the task's latest run is stored, so
+  at most that one appears, with no token count.
+
+Sessions that no longer exist in the database take their rounds with them.
 
 ### Needs a human
 
@@ -1332,8 +1403,8 @@ phone's lane strip is navigation, not a filter: a selection spans its lanes.
 **Escape** or **Done** ends the mode.
 
 While something is selected, a bar under the board shows the count and the
-actions: Claim, Back to Ready, Move to Backlog, Move to Ready, Top of queue,
-Bottom of queue, Set worker, Set reviewer, Set model, Set host, Retry and
+actions: Claim, Back to Ready, Move to Backlog, Move to Ready, Do next,
+Remove Do next, Bottom of queue, Set worker, Set reviewer, Set model, Set host, Retry and
 Archive. Each names how many selected tasks it applies to ("Claim 8 of 10") and
 is off at 0, by the same conditions as the single-task controls
 (`frontend/src/taskActionRules.ts`). Set model needs the tasks to share one
@@ -1354,12 +1425,14 @@ is merged, each entry once, without the requested tasks) and shows the
 prerequisites dialog once. Ticked ones are queued first; a task whose ticked
 prerequisite could not be queued is not claimed.
 
-The two queue actions send `POST /api/tasks/move`
-(`{ taskIds, to: "top" | "bottom" }`, 1 to 500 ids): in one transaction the tasks
-move within their own status, keeping their relative order, and that status'
-`boardOrder` is rewritten. The queue is one over all projects, whatever the
-filters show. Only `ready`, `backlog` and `claimed` tasks move; others come back
-as skipped. Neither route is gated on Task Master.
+**Bottom of queue** sends `POST /api/tasks/move`
+(`{ taskIds, to: "bottom" }`, 1 to 500 ids): in one transaction the tasks move to
+the bottom of their own status, keeping their relative order. In `ready` and
+`claimed` they lose a hand-placed position and go last within their group (see
+"Queue order"). The queue is one over all projects, whatever the filters show.
+Only `ready`, `backlog` and `claimed` tasks move; others come back as skipped.
+**Do next** and **Remove Do next** send one `do-next` request per task, one at a
+time in the shown order. None of these routes is gated on Task Master.
 
 ### Merging two projects
 
@@ -1400,6 +1473,48 @@ this copy must never start a worker of its own. Three things follow:
   state: a row a merge superseded has no issue number left, and still carries the `html_url`
   only a GitHub-linked task has. That matters because Unarchive clears only `archivedAt` — an
   unarchived superseded copy is claimable, and must not be left sitting in `ready`.
+
+## Factory stats
+
+The **Stats** button on the board, next to the worker slots, opens a page that
+adds up every merged task. Where the toolbar has no room for the button (a
+narrow board) it is in the worker slots panel, and on the phone it is in the
+**More** sheet. It offers 7 or 30 days and one project or all, starting with the
+board's project when exactly one is filtered; no other board filter applies. It
+loads when opened and when a choice changes, and does not poll. The numbers come
+from `GET /api/tasks/stats?days=7|30&projectId=&timeZone=`.
+
+A task belongs to the day its `merged_at` falls on in the reader's time zone,
+archived tasks included. The period is the last 7 or 30 calendar days, today
+included, so today is still filling up. The "previous" numbers cover the same
+number of days just before it. A change is shown only when both periods have
+data, and for a median only when each rests on at least 5 tasks. With fewer
+than 5 tasks the page shows the task count instead of a median.
+
+| Number                     | What it is                                                            | Left out                                                                                        |
+| -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Merged per day             | Merged tasks, one value per day; the headline is the period's average | —                                                                                               |
+| Waiting time               | `queued_at` to the task's first session (median, p90)                 | tasks with no session, never queued, or queued again (a retry) after the first session          |
+| First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                           |
+| Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                            |
+| Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                               |
+| Had a suggestions round    | Share with a session started for suggestions                          | tasks with no usage record                                                                      |
+| Tokens per merged task     | Median of each task's sum over its sessions                           | tasks with no session, or with a session that has no usage record or whose usage was never read |
+
+The first start is the earliest session of the task, because `claimed_at` is
+set again every time a task goes back to a worker.
+
+The fix round counter goes up when a task returns to a worker for review
+findings, a red CI check or PR comments, and when a suggestions round asks for
+another review. Conflict and rebase rounds, plain suggestions rounds (unless the
+worker asks for a re-review), retries and a human's **Send back** do not raise
+it.
+
+Tokens keep **new input** (input plus cache writes), **cache reads** and
+**output** apart. The shares by round type and agent are shares of new input
+plus output, over the same tasks as the medians. Usage is recorded for
+`claude` and `codex` only, so a task with a session of another agent counts as
+unknown, not as zero. An external Hermes review has no session and no tokens.
 
 ## Agent selection
 
@@ -1511,10 +1626,11 @@ each spawn site checks to pick the right resolver.
    Falls back to the install-wide small model, then the CLI's own default, if
    unset.
 
-**Models per round.** `taskMaster.roundModels` (Settings → Task Master →
-Models per round) gives a follow-up round its own worker model per agent, for
-the `suggestions`, `ci`, `conflict`, `rebase` and `pr-comment` rounds, for
-example `{ "suggestions": { "claude": "sonnet" } }`. It sits below the task's
+**Models per round.** `taskMaster.roundModels` (Settings → Models, each agent's
+"Task Master rounds" part) gives a follow-up round its own worker model per
+agent, for the `suggestions`, `ci`, `conflict`, `rebase` and `pr-comment` rounds,
+for example `{ "suggestions": { "claude": "sonnet" } }`. An empty value reads
+"Same as implementer", for opencode too. It sits below the task's
 model override and the issue's `Model:` line and above the install-wide
 default. It is empty by default. A claim, a Retry, a Reject and a
 review-feedback round use the usual model.
@@ -1741,6 +1857,7 @@ mapping each one to its Settings key and explaining what it actually gates.
 | Collect review nits                   | `settings.taskMaster.collectNits`                                                                               | — (no env equivalent; default on)                                                    | An approval whose suggestions are all `docs` or `nit` starts no suggestions round; they are stored for a later sweep. See [Collected nits](#collected-nits). Off: every suggestion gets the round. No Settings control; set it through `PATCH /api/settings`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Nit sweep                             | `settings.taskMaster.nitSweep.{minItems,maxAgeDays,autoApprove}`                                                | — (no env equivalent; defaults 10, 7, off)                                           | When collected nits become one issue, and whether that proposal is approved at once. See [The nit sweep](#the-nit-sweep).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Lean launch                           | `settings.taskMaster.leanLaunch`                                                                                | — (no env equivalent; default `true`)                                                | A task session (worker or reviewer) running Claude Code launches with `--strict-mcp-config`, so it sees only Mullion's MCP server and the extra MCP servers configured in Mullion, not your own MCP servers, claude.ai connectors or plugin servers. Interactive sessions and other CLIs are unchanged. Surfaced in Settings → Task Master.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Sign task commits                     | `settings.taskMaster.signCommits`                                                                               | — (no env equivalent; default `false`)                                               | Off: a task session, and the salvage commit and task-branch rebase Mullion makes itself, get `commit.gpgsign=false`, so an unattended worker never needs a signing key unlocked. On, for repositories that require signed commits: nothing is injected and the host's git config decides; the key must work without anyone at the machine. Surfaced in Settings → Task Master.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Claim pacing: host load               | `settings.taskMaster.pacing.maxLoadPerCore`                                                                     | — (no env equivalent; default `1.0`)                                                 | Auto-claim takes nothing for a host whose 1-minute load average per core is at or above this. See [Claim pacing](#claim-pacing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Claim pacing: provider quota          | `settings.taskMaster.pacing.quotaSlowdownPercent`                                                               | — (no env equivalent; default `80`)                                                  | At or above this share of a provider's window, auto-claim takes at most one new task per sweep for that agent. See [Claim pacing](#claim-pacing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Claim pacing: rate-limited tasks      | `settings.taskMaster.pacing.rateLimitParkThreshold`                                                             | — (no env equivalent; default `2`)                                                   | With this many of an agent's tasks waiting on a rate limit, auto-claim takes nothing more for it. See [Claim pacing](#claim-pacing).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

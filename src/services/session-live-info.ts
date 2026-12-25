@@ -15,7 +15,7 @@ import { isHostBusyError } from "./remote-host-errors.js";
 import { invalidateOwnedScopesCache, type SessionLiveness } from "./session-process.js";
 import { noteHostReachable, warnHostThrottled } from "./host-warn-throttle.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
-import { getAdapterPromptFraming } from "./hook-adapters/index.js";
+import { getAdapterPromptFraming, getAdapterTranscriptFormat } from "./hook-adapters/index.js";
 
 // Throttled per (host, message) — see host-warn-throttle.ts.
 const LIVE_INFO_BUSY_MESSAGE = "host busy, reporting default live status";
@@ -244,6 +244,9 @@ export function withLiveInfo(
     // agent with hooks but no prompt framing (e.g. mcode) cannot receive queued
     // prompts, so the UI gates on this rather than hookEmits.length.
     canQueuePrompts: getAdapterPromptFraming(row.command, "x", { bracketedPaste: false }) !== null,
+    // Whether this agent writes a transcript GET /api/sessions/:id/transcript can
+    // read (#4383), not whether this session has reported one yet.
+    hasTranscript: getAdapterTranscriptFormat(row.command) !== null,
     sessionStatus: derived.status,
     sessionStatusSeverity: derived.severity,
     sessionStatusDetail: derived.detail,

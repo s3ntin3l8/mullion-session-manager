@@ -62,6 +62,18 @@ describe("RemoteHostClient", () => {
     );
   });
 
+  it("asks the agent for a tail page without afterSeq, which it would refuse (issue #4383)", async () => {
+    const page = { ok: true, entries: [], nextSeq: 1999, more: false, older: false };
+    fetchMock.mockImplementation(async () => jsonResponse(200, page));
+    const query = { afterSeq: 0, limit: 50, fullTools: false, tail: true };
+    await client().sessions.transcript("42", query);
+    await client().sessions.transcript("42", { ...query, beforeSeq: 3000 });
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      "http://example.invalid:1234/internal/sessions/42/transcript?tail=1&limit=50&tools=0",
+      "http://example.invalid:1234/internal/sessions/42/transcript?tail=1&limit=50&tools=0&beforeSeq=3000",
+    ]);
+  });
+
   it("resolveRenderedScrollback asks the agent for mode=rendered and returns its text (issue #2112)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { text: "the screen" }));
     expect(await client().sessions.renderedScrollback("42")).toBe("the screen");

@@ -9,6 +9,7 @@ import {
   canArchive,
   canChooseHost,
   canClaim,
+  canDoNext,
   canMoveToBacklog,
   canMoveToReady,
   canReorderQueue,
@@ -24,7 +25,8 @@ export type BatchActionKind =
   | "unclaim"
   | "backlog"
   | "ready"
-  | "top"
+  | "doNext"
+  | "undoNext"
   | "bottom"
   | "worker"
   | "reviewer"
@@ -38,7 +40,8 @@ export const BATCH_ACTIONS: { kind: BatchActionKind; label: string }[] = [
   { kind: "unclaim", label: "Back to Ready" },
   { kind: "backlog", label: "Move to Backlog" },
   { kind: "ready", label: "Move to Ready" },
-  { kind: "top", label: "Top of queue" },
+  { kind: "doNext", label: "Do next" },
+  { kind: "undoNext", label: "Remove Do next" },
   { kind: "bottom", label: "Bottom of queue" },
   { kind: "worker", label: "Set worker" },
   { kind: "reviewer", label: "Set reviewer" },
@@ -94,7 +97,10 @@ export function actionTargets(
       return selected.filter(canMoveToBacklog);
     case "ready":
       return selected.filter(canMoveToReady);
-    case "top":
+    case "doNext":
+      return selected.filter(canDoNext);
+    case "undoNext":
+      return selected.filter((t) => t.doNextAt !== null);
     case "bottom":
       return selected.filter(canReorderQueue);
     case "worker":
@@ -355,13 +361,13 @@ export function claimSteps(
 }
 
 export type BatchRequest =
-  | { kind: "unclaim" | "backlog" | "ready" | "retry" | "archive" }
+  | { kind: "unclaim" | "backlog" | "ready" | "retry" | "archive" | "doNext" | "undoNext" }
   | { kind: "worker"; agent: string | null }
   | { kind: "reviewer"; reviewAgent: string | null }
   | { kind: "model"; patch: { model?: string | null; smallModel?: string | null } }
   | { kind: "host"; hostOverride: string | null };
 
-/** Every action but Claim and the two queue moves: one request per task. */
+/** Every action but Claim and Bottom of queue: one request per task. */
 export function runPerTask(
   request: BatchRequest,
   targets: readonly Task[],
@@ -370,13 +376,22 @@ export function runPerTask(
 ): Promise<BatchResult> {
   const column = request.kind === "backlog" ? "backlog" : "ready";
   const end = appender(allTasks, column);
-  const ordered = [...targets].sort((a, b) => a.boardOrder - b.boardOrder || a.id - b.id);
+  // Marks are ranked by when they were made: in shown order, one at a time.
+  const marking = request.kind === "doNext";
+  const rank = (t: Task) => t.queue?.rank ?? Number.MAX_SAFE_INTEGER;
+  const ordered = [...targets].sort(
+    (a, b) => (marking ? rank(a) - rank(b) : 0) || a.boardOrder - b.boardOrder || a.id - b.id,
+  );
   const steps = ordered.map((task): BatchStep => {
     const { id } = task;
     // Fixed up front: requests in flight together must not race for a place.
     const boardOrder = request.kind === "backlog" || request.kind === "ready" ? end() : 0;
     const send = () => {
       switch (request.kind) {
+        case "doNext":
+          return api.markDoNext(id);
+        case "undoNext":
+          return api.removeDoNext(id);
         case "unclaim":
           return api.unclaimTask(id);
         case "backlog":
@@ -398,15 +413,14 @@ export function runPerTask(
     };
     return { taskId: id, label: taskLabel(task), skip: () => controls.hidden(id), run: send };
   });
-  return runSteps(steps, CONCURRENCY, controls);
+  return runSteps(steps, marking ? 1 : CONCURRENCY, controls);
 }
 
 /**
- * Top or bottom of the queue, in one request per 500 tasks. Every selected task
+ * Bottom of the queue, in one request per 500 tasks. Every selected task
  * is sent, so the server says which have no queue place.
  */
 export async function runMove(
-  to: "top" | "bottom",
   selected: readonly Task[],
   controls: BatchControls,
 ): Promise<BatchResult> {
@@ -416,8 +430,6 @@ export async function runMove(
   for (let i = 0; i < ordered.length; i += MOVE_CHUNK) {
     chunks.push(ordered.slice(i, i + MOVE_CHUNK));
   }
-  // For the top, the last chunk goes first, so the first one ends up above it.
-  if (to === "top") chunks.reverse();
   const result = emptyResult();
   const issue = (t: Task, message: string) => ({ taskId: t.id, label: taskLabel(t), message });
   let finished = 0;
@@ -436,11 +448,7 @@ export async function runMove(
     try {
       if (sent.length > 0) {
         const answer = await sendWaiting(
-          () =>
-            api.moveTasks(
-              sent.map((t) => t.id),
-              to,
-            ),
+          () => api.moveTasks(sent.map((t) => t.id)),
           controls.stopped,
         );
         result.done += answer.moved.length;

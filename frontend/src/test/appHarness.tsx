@@ -210,8 +210,12 @@ vi.mock("../panels/registry.js", () => ({
   components: {},
   tabComponents: {},
   defaultTabComponent: () => null,
-  KanbanBoardOverlay: ({ phone }: { phone?: boolean }) => (
-    <div data-testid="kanban-overlay" data-phone={String(!!phone)} />
+  KanbanBoardOverlay: ({ phone, covered }: { phone?: boolean; covered?: boolean }) => (
+    <div
+      data-testid="kanban-overlay"
+      data-phone={String(!!phone)}
+      data-covered={String(!!covered)}
+    />
   ),
 }));
 vi.mock("../Settings.js", () => ({ Settings: () => null }));
@@ -237,7 +241,20 @@ vi.mock("../hooks/usePanelOpener.js", () => ({
   usePanelOpener: () => ({ onOpenSession: (s: unknown) => foldHarness.onOpenSession(s) }),
 }));
 // The mode bar has its own tests (PhoneModeBar.test.tsx).
-vi.mock("../PhoneModeBar.js", () => ({ PhoneModeBar: () => <nav data-testid="mode-bar" /> }));
+// What App wires to the bar's own pages, for the tests of what they cover.
+const modeBarHarness = vi.hoisted(() => ({
+  props: null as null | {
+    onOpenSettings: () => void;
+    onCloseSettings?: () => void;
+    onInboxChange?: (open: boolean) => void;
+  },
+}));
+vi.mock("../PhoneModeBar.js", () => ({
+  PhoneModeBar: (props: NonNullable<typeof modeBarHarness.props>) => {
+    modeBarHarness.props = props;
+    return <nav data-testid="mode-bar" />;
+  },
+}));
 vi.mock("../hooks/usePhoneBackStack.js", () => ({ usePhoneBackStack: vi.fn() }));
 vi.mock("../lib/sidebarSwipeGesture.js", () => ({
   attachSidebarSwipeGesture: vi.fn(() => () => {}),
@@ -331,4 +348,5 @@ export {
   railHarness,
   foldHarness,
   realHarness,
+  modeBarHarness,
 };

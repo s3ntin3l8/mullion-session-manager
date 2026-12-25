@@ -307,6 +307,56 @@ const TASKS_DETAIL_CI_TIMEOUT_TITLE = "Cache the session lookup (CI timeout)";
 // visual-kit renders the base with the head's seed (baseHarness).
 const TASKS_DETAIL_CI_TIMEOUT_ID = 900;
 
+// The same task's rounds (the Rounds section, #4177). Its row is deleted right
+// after it is read, so the usage is answered here; no session of these exists.
+const usageRound = (sessionId, roundReason, role, startedAt, endedAt, tokens) => ({
+  sessionId,
+  taskId: TASKS_DETAIL_CI_TIMEOUT_ID,
+  role,
+  roundReason,
+  agent: "claude",
+  model: "claude-sonnet-5",
+  inputTokens: tokens?.[0] ?? 0,
+  cacheCreationInputTokens: tokens?.[1] ?? 0,
+  cacheReadInputTokens: tokens?.[2] ?? 0,
+  outputTokens: tokens?.[3] ?? 0,
+  updatedAt: tokens ? endedAt : null,
+  startedAt,
+  endedAt,
+});
+
+const TASKS_DETAIL_USAGE = {
+  sessions: [
+    usageRound(
+      901,
+      "claim",
+      "worker",
+      "2026-10-01T07:55:00.000Z",
+      "2026-10-01T08:21:00.000Z",
+      [42_000, 1_760_000, 9_400_000, 61_000],
+    ),
+    usageRound(
+      902,
+      "review",
+      "reviewer",
+      "2026-10-01T08:22:00.000Z",
+      "2026-10-01T08:31:00.000Z",
+      [8_000, 240_000, 1_100_000, 9_000],
+    ),
+    usageRound(
+      903,
+      "review",
+      "worker",
+      "2026-10-01T08:32:00.000Z",
+      "2026-10-01T08:44:00.000Z",
+      [12_000, 410_000, 2_300_000, 18_000],
+    ),
+    usageRound(904, "ci", "worker", "2026-10-01T08:50:00.000Z", null, null),
+  ],
+  externalReviews: [],
+  byRoundReason: {},
+};
+
 async function seedTasksDetailCiTimeout(context, demoUrl) {
   const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
   const aurora = projects.find((p) => p.name === "aurora-web");
@@ -369,6 +419,11 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
     }
   }
   if (cleanupError) throw cleanupError;
+
+  await context.route(
+    (url) => url.pathname === `/api/tasks/${TASKS_DETAIL_CI_TIMEOUT_ID}/usage`,
+    (route) => route.fulfill({ json: TASKS_DETAIL_USAGE }).catch(() => {}),
+  );
 
   await context.route(
     (url) => url.pathname === "/api/tasks",
@@ -572,6 +627,29 @@ async function stubTaskSlots(context) {
   }));
 }
 
+// The host status button of the phone's Tasks row (tasks-phone,
+// tasks-selection-phone, tasks-phone-host-warning): both hosts with a fixed
+// reading, since this machine's real load would differ in every shot and the
+// demo's remote host never connects. `remoteOffline` is the warning scene.
+async function stubPhoneHosts(context, { remoteOffline }) {
+  const GiB = 1024 ** 3;
+  const capacity = {
+    platform: "linux",
+    logicalCores: 16,
+    loadAverage1m: 4,
+    memory: { totalBytes: 64 * GiB, freeBytes: 40 * GiB },
+    sessions: { tracked: 0, alive: 0 },
+    sampledAt: "2026-10-01T09:00:00Z",
+  };
+  await patchGet(context, "/api/hosts", (hosts) =>
+    hosts.map((host) => ({
+      ...host,
+      health: remoteOffline && host.id === DEMO_REMOTE_HOST_ID ? "offline" : "online",
+      capacity,
+    })),
+  );
+}
+
 // The claim dialog's list (#4218). Stubbed: rows with every state would have to
 // be seeded as tasks, which every other board scene would then show too.
 const CLAIM_PREREQUISITES = {
@@ -624,8 +702,60 @@ async function stubFullscreenTerminal(page) {
   );
 }
 
+// The terminal-copy-conversation-phone scene (#4383): the same fullscreen
+// program, in a session whose agent has a transcript. The demo's session is a
+// shell script, so the session list marks it in this scene's page, and the
+// transcript route answers with a short conversation.
+const CONVERSATION_SESSION_NAME = "mobile demo";
+const CONVERSATION = [
+  ["user", "fix the flaky login test"],
+  ["assistant", "Looking at the test file."],
+  ["tool", 'Read {"file_path":"auth.test.ts"}'],
+  [
+    "assistant",
+    "Found it: the test reads the mock clock before the pending timer has run, so it " +
+      "passes or fails depending on scheduling. I will await the timer flush first.",
+  ],
+  ["tool", 'Edit {"file_path":"auth.test.ts","new_string":"await flush();"}'],
+  ["tool", 'Bash {"command":"npm test -- auth"}'],
+  ["assistant", "Fixed and green: 12 passed. Want a PR opened?"],
+].map(([role, text], i) => ({ seq: (i + 2) * 1000, role, text, ts: null }));
+
+async function stubConversation(context) {
+  await context.route(
+    (url) => url.pathname === "/api/sessions",
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      try {
+        const response = await route.fetch();
+        const sessions = await response.json();
+        const source = sessions.find((session) => session.name === CONVERSATION_SESSION_NAME);
+        if (source) source.hasTranscript = true;
+        return await route.fulfill({ response, json: sessions });
+      } catch {
+        return route.abort().catch(() => {});
+      }
+    },
+  );
+  await context.route(
+    (url) => /^\/api\/sessions\/\d+\/transcript$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          entries: CONVERSATION,
+          nextSeq: 9999,
+          more: false,
+          older: true,
+          file: "3f9a1c2e",
+        },
+      }),
+  );
+}
+
 export async function beforeScene({ context, page, scene, cfg }) {
-  if (scene.name === "terminal-copy-phone") await stubFullscreenTerminal(page);
+  if (/^terminal-copy(-conversation)?-phone$/.test(scene.name)) await stubFullscreenTerminal(page);
+  if (scene.name === "terminal-copy-conversation-phone") await stubConversation(context);
   if (scene.name === "tasks-claim-prerequisites") {
     await page.route(
       (url) => /^\/api\/tasks\/\d+\/prerequisites$/.test(url.pathname),
@@ -633,6 +763,12 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
+  if (scene.name === "tasks-phone" || scene.name === "tasks-selection-phone") {
+    await stubPhoneHosts(context, { remoteOffline: false });
+  }
+  if (scene.name === "tasks-phone-host-warning") {
+    await stubPhoneHosts(context, { remoteOffline: true });
+  }
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
     await stubTaskSlots(context);
   }

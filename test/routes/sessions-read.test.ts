@@ -180,6 +180,62 @@ describe("sessions route: reading a session's row, transcript and scrollback", (
     });
   });
 
+  describe("GET /api/sessions/:id/transcript?tail=1 (issue #4383)", () => {
+    const newest = { ok: true, entries: [], nextSeq: 1999, more: false };
+
+    it("400s tail with afterSeq and passes tail and beforeSeq to the backend", async () => {
+      const { app, sessionId } = await withSession();
+      const getTranscript = vi.fn().mockResolvedValue({ ...newest, older: true });
+      const sessionBackendModule = await import("../../src/services/session-backend.js");
+      const spy = vi
+        .spyOn(sessionBackendModule, "resolveBackend")
+        .mockReturnValue(fakeSessionBackend({ getTranscript }));
+      const url = `/api/sessions/${sessionId}/transcript`;
+
+      expect((await GET(app, `${url}?tail=1&afterSeq=0`)).statusCode).toBe(400);
+      expect((await GET(app, `${url}?tail=1&beforeSeq=-1`)).statusCode).toBe(400);
+      expect(getTranscript).not.toHaveBeenCalled();
+
+      const res = await GET(app, `${url}?tail=1&beforeSeq=3000&limit=7`);
+      expect(res.json()).toEqual({ ...newest, older: true });
+      expect(getTranscript).toHaveBeenCalledWith(String(sessionId), {
+        afterSeq: 0,
+        limit: 7,
+        fullTools: false,
+        tail: true,
+        beforeSeq: 3000,
+      });
+      spy.mockRestore();
+    });
+
+    it("does not pass off a host that ignored tail as the newest page", async () => {
+      const { app, sessionId } = await withSession();
+      // What an agent from before `tail` answers: the file from its start.
+      const getTranscript = vi.fn().mockResolvedValue(newest);
+      const sessionBackendModule = await import("../../src/services/session-backend.js");
+      const spy = vi
+        .spyOn(sessionBackendModule, "resolveBackend")
+        .mockReturnValue(fakeSessionBackend({ getTranscript }));
+      const res = await GET(app, `/api/sessions/${sessionId}/transcript?tail=1`);
+      expect(res.statusCode).toBe(501);
+      expect(res.json().error).toContain("too old");
+      expect((await GET(app, `/api/sessions/${sessionId}/transcript`)).statusCode).toBe(200);
+      spy.mockRestore();
+    });
+
+    it("says on the session which agents write a transcript", async () => {
+      const app = await buildTestApp();
+      const projectId = await createProject(app);
+      const flag = async (command: string) => {
+        const [row] = app.db.insert(sessions).values({ projectId, command }).returning().all();
+        return (await GET(app, `/api/sessions/${row.id}`)).json().hasTranscript;
+      };
+      expect(await flag("claude")).toBe(true);
+      expect(await flag("codex")).toBe(true);
+      expect(await flag("bash")).toBe(false);
+    });
+  });
+
   describe("GET /api/sessions/:id/scrollback (Phase 4, #187)", () => {
     it("returns the base64-encoded scrollback buffer for a tracked session, containing that session's own output", async () => {
       const { app, sessionId, pty } = await withLiveSession();

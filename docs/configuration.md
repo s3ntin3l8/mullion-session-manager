@@ -100,7 +100,23 @@ nothing has to be configured there. It overrides system, global and repository
 config, only for processes inside a Mullion session, and writes nothing to the
 host: it is gone when the session ends. Mullion's own salvage commit of an
 agent's uncommitted work uses the same identity. It does not cover GitHub
-credentials or commit signing.
+credentials.
+
+### Commit signing for task sessions
+
+A signing key that needs someone to unlock it (a password manager's agent, a
+passphrase prompt) leaves an unattended worker unable to commit. So every Task
+Master session, local or on a remote host, gets `commit.gpgsign=false` in the
+same command-scope git config, and the commits Mullion makes for a task (the
+salvage commit, the rebase of a task branch on a re-placed retry) do the same.
+No git config file is written. Sessions you start yourself, and a rebase you
+start from the dashboard, sign as your config says.
+
+For a repository that requires signed commits, turn on **Sign task commits**
+(Settings → Task Master, `settings.taskMaster.signCommits`, default off). Nothing
+is injected then and each host's own git config decides, so the key must work
+without anyone at the machine. An agent host older than this setting keeps its
+own signing config either way.
 
 ### Telling a parent when its child finishes
 

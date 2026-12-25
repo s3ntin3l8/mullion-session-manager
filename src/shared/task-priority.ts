@@ -1,10 +1,11 @@
 // The `Priority: high|normal|low` issue-body directive: a human's "do this
-// first" (or "last") for auto-claim and dispatch order (task-claim-order.ts).
+// first" (or "last") in the queue (task-queue-order.ts). Read by the server and
+// by the board, so both see the same priority.
 // Same matching rules as the other directives (`task-placement-resolve.ts`):
 // case-insensitive key, alone on its line, ignored inside fenced code, first
 // match wins. The value is case-insensitive too, like `Platform:`'s.
 
-import { stripFencedCode } from "./issue-body-directives.js";
+import { stripFencedCode } from "../services/issue-body-directives.js";
 
 export type TaskPriority = "high" | "normal" | "low";
 

@@ -405,6 +405,7 @@ export type * from "./api-types/hosts.js";
 export type * from "./api-types/projects.js";
 export type * from "./api-types/sessions.js";
 export type * from "./api-types/settings.js";
+export type * from "./api-types/task-stats.js";
 export type * from "./api-types/storage.js";
 export type * from "./api-types/tasks.js";
 
@@ -475,8 +476,8 @@ export interface PendingReviewReturnView {
   hostUnreachable: boolean;
 }
 
-// The board's "Top of queue" / "Bottom of queue" (POST /api/tasks/move).
-export type TaskMoveTarget = "top" | "bottom";
+// The board's "Bottom of queue" (POST /api/tasks/move).
+export type TaskMoveTarget = "bottom";
 
 export interface TaskMoveResult {
   moved: number[];

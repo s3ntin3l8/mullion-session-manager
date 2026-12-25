@@ -18,6 +18,9 @@ import {
   foldClaimedCounts,
   openingPhoneSegment,
   queuePositions,
+  withQueuePlaces,
+  dropNeighbour,
+  isQueueStatus,
   orderTasksForColumn,
   phoneSegmentsNeedingYou,
   phoneSegmentCount,
@@ -29,6 +32,7 @@ import { ApiError } from "./api/index.js";
 import { LayersIcon } from "./ui/icons.js";
 import { EmptyStateNote } from "./ui/EmptyState.js";
 import { TaskFilterBar } from "./unified-board/TaskFilterBar.js";
+import { TaskStatsPage } from "./unified-board/TaskStatsPage.js";
 import { TaskFacetsPanel } from "./unified-board/TaskFacetsPanel.js";
 import { useTaskFilters } from "./unified-board/useTaskFilters.js";
 import { NO_EPIC, facetsOpen } from "./unified-board/taskFilters.js";
@@ -159,6 +163,7 @@ export function UnifiedBoard({
   onOpenSession,
   onSessionEnded,
   phone = false,
+  covered = false,
   railStatusList = false,
   selectedTaskId: selectedTaskIdProp,
 }: {
@@ -168,6 +173,8 @@ export function UnifiedBoard({
   // sheet, no ad-hoc lane (the session picker covers those sessions), and
   // Android back closes the task detail. Unset elsewhere = the full board.
   phone?: boolean;
+  // Phone tier: a sidebar view, the Inbox or Settings is over the board (#4386).
+  covered?: boolean;
   // Whether the left rail is on screen with its status list (rail/RailStatusList.tsx):
   // the stacked board's own status strip would only repeat it.
   railStatusList?: boolean;
@@ -181,6 +188,7 @@ export function UnifiedBoard({
   const storeSelectedTaskId = useDashboardStore((s) => s.selectedTaskId);
   const selectedTaskId =
     selectedTaskIdProp === undefined ? storeSelectedTaskId : selectedTaskIdProp;
+  const statsOpen = useDashboardStore((s) => s.taskStatsOpen);
 
   // P1 perf fix — was a single bare `useDashboardStore()` (whole-store
   // subscription). `refreshTasks`/`updateTask`/`createTask`/`deleteSession`/
@@ -189,7 +197,7 @@ export function UnifiedBoard({
   // useDashboardStore.getState() calls at their own call sites instead of
   // subscribing to them here.
   const {
-    tasks,
+    tasks: storeTasks,
     tasksLoaded,
     projectsLoaded,
     projectsError,
@@ -223,6 +231,8 @@ export function UnifiedBoard({
   useEffect(() => {
     void useDashboardStore.getState().refreshTasks();
   }, []);
+  // Each task's place in the queue, worked out before any filter or lane.
+  const tasks = useMemo(() => withQueuePlaces(storeTasks), [storeTasks]);
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const sessionsById = useMemo(() => new Map(sessions.map((s) => [s.id, s])), [sessions]);
@@ -321,6 +331,8 @@ export function UnifiedBoard({
   useEffect(() => {
     if (!statusJump || statusJump.nonce === jumpHandledRef.current) return;
     jumpHandledRef.current = statusJump.nonce;
+    const stats = useDashboardStore.getState();
+    if (stats.taskStatsOpen) stats.setTaskStatsOpen(false);
     if (stacked || phone) return;
     // Optional call: jsdom has no scrollIntoView.
     // With Group by there is one lane per epic or project, so one column per
@@ -477,25 +489,30 @@ export function UnifiedBoard({
       );
       return;
     }
+    const saveFailed = fail("Failed to save the reordered task");
+    // Ready and queued cards go through one endpoint, by neighbour.
+    if (!outOfOrder && isQueueStatus(targetStatus)) {
+      const { placeTask, unclaimTask } = useDashboardStore.getState();
+      const target = dropNeighbour(scope, draggedId, targetStatus, columnIndex);
+      const place = () => placeTask(draggedId, target).then(setDragError, saveFailed);
+      if (action === "unclaim") {
+        // Leave the queue first; only then give the card its place in Ready.
+        unclaimTask(draggedId).then(place, fail("Failed to move the task back to Ready"));
+      } else void place();
+      return;
+    }
+    if (outOfOrder && action === "unclaim") {
+      // It joins the end of Ready by itself.
+      useDashboardStore
+        .getState()
+        .unclaimTask(draggedId)
+        .catch(fail("Failed to move the task back to Ready"));
+      return;
+    }
     const targetIndex = outOfOrder
       ? orderTasksForColumn(tasks, targetStatus).length
       : absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
-    const saveFailed = fail("Failed to save the reordered task");
-    if (action === "unclaim") {
-      // Leave the queue first; only then give the card its place in Ready.
-      const { unclaimTask, updateTask } = useDashboardStore.getState();
-      unclaimTask(draggedId).then(
-        () =>
-          Promise.all(
-            updates
-              .filter((u) => u.status === "ready")
-              .map((u) => updateTask(u.id, { boardOrder: u.boardOrder })),
-          ).catch(saveFailed),
-        fail("Failed to move the task back to Ready"),
-      );
-      return;
-    }
     for (const update of updates) {
       const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
         boardOrder: update.boardOrder,
@@ -655,7 +672,14 @@ export function UnifiedBoard({
     );
 
   return (
-    <div className="kanban-unified" ref={rootRef} data-board-layout={stacked ? "stacked" : "lanes"}>
+    <div
+      className="kanban-unified"
+      ref={rootRef}
+      data-board-layout={stacked ? "stacked" : "lanes"}
+      // The board stays laid out but hidden under the stats page, so its
+      // filters and scroll positions are still there on the way back.
+      data-stats={statsOpen || undefined}
+    >
       <div className="kanban-unified-main">
         {!tasksLoaded && (
           <span className="visually-hidden" role="status">
@@ -675,10 +699,12 @@ export function UnifiedBoard({
             api={filterApi}
             projects={projects}
             phone={phone}
+            covered={covered || statsOpen}
             compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}
             onToggleCreate={() => useDashboardStore.getState().setNewTaskFormOpen(!creating)}
+            onOpenStats={() => useDashboardStore.getState().setTaskStatsOpen(true)}
             createTask={(projectId, title) =>
               useDashboardStore.getState().createTask(projectId, title)
             }
@@ -908,6 +934,14 @@ export function UnifiedBoard({
         }
         onSessionEnded={onSessionEnded}
       />
+      {statsOpen && (
+        <TaskStatsPage
+          projects={projects}
+          initialProjectId={activeProjectIds.length === 1 ? activeProjectIds[0]! : null}
+          phone={phone}
+          onBack={() => useDashboardStore.getState().setTaskStatsOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -816,6 +816,9 @@ export interface AppSettings {
     // Launch a task session (worker or reviewer) with only Mullion's MCP
     // server and the extra servers configured here (Claude Code only).
     leanLaunch: boolean;
+    // Let task sessions, and the commits Mullion makes for a task, sign as the
+    // host's git config says. Off: they are never signed (issue #4378).
+    signCommits: boolean;
     // Collect an approval's docs/nit suggestions for a later sweep instead of
     // spending a suggestions round on them.
     collectNits: boolean;

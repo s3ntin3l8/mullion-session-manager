@@ -1,7 +1,13 @@
 {
   "terminal-copy-phone": [
     "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/terminal-pane/copySheetSnapshot.ts",
     "frontend/src/lib/terminalBufferText.ts"
+  ],
+  "terminal-copy-conversation-phone": [
+    "frontend/src/terminal-pane/CopyModeSheet.tsx",
+    "frontend/src/terminal-pane/useCopyConversation.ts",
+    "frontend/src/terminal-pane/conversationText.ts"
   ],
   "git-panel": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
@@ -66,6 +72,16 @@
     "frontend/src/unified-board/TaskFilterBar.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"
   ],
+  "tasks-stats": [
+    "frontend/src/unified-board/TaskStatsPage.tsx",
+    "frontend/src/unified-board/TaskStatsSections.tsx",
+    "frontend/src/unified-board/taskStatsText.ts"
+  ],
+  "tasks-stats-phone": [
+    "frontend/src/unified-board/TaskStatsPage.tsx",
+    "frontend/src/unified-board/TaskStatsSections.tsx",
+    "frontend/src/unified-board/taskStatsText.ts"
+  ],
   "tasks-slots": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/taskSlots.ts",
@@ -129,6 +145,11 @@
   ],
   "tasks-slots-phone": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
+    "frontend/src/unified-board/PhoneHostStatus.tsx",
+    "frontend/src/unified-board/taskSlots.ts"
+  ],
+  "tasks-phone-host-warning": [
+    "frontend/src/unified-board/PhoneHostStatus.tsx",
     "frontend/src/unified-board/taskSlots.ts"
   ],
   "phone-more": ["frontend/src/PhoneModeBar.tsx"],
@@ -241,24 +262,26 @@
     "frontend/src/settings/HostAddressSettings.tsx",
     "frontend/src/settings/useHostUpdateStatusPoll.ts"
   ],
-  "settings-task-master": [
-    "frontend/src/settings/sections/TaskMasterSection.tsx",
-    "frontend/src/settings/sections/TaskMasterProjects.tsx",
-    "frontend/src/settings/sections/RoundModelRows.tsx",
-    "frontend/src/settings/sections/maxTaskWorkers.ts",
+  "settings-models": [
+    "frontend/src/settings/sections/ModelsSection.tsx",
+    "frontend/src/settings/sections/RoundModelFields.tsx",
     "frontend/src/settings/ModelPicker.tsx",
     "frontend/src/settings/agentOptions.ts",
     "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/modelRoles.ts"
+  ],
+  "settings-task-master": [
+    "frontend/src/settings/sections/TaskMasterSection.tsx",
+    "frontend/src/settings/sections/TaskMasterProjects.tsx",
+    "frontend/src/settings/sections/maxTaskWorkers.ts",
+    "frontend/src/settings/agentOptions.ts",
     "frontend/src/taskConfig.ts"
   ],
   "settings-task-master-projects": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
-    "frontend/src/settings/sections/RoundModelRows.tsx",
     "frontend/src/settings/sections/maxTaskWorkers.ts",
-    "frontend/src/settings/ModelPicker.tsx",
     "frontend/src/settings/agentOptions.ts",
-    "frontend/src/models/modelCatalogs.ts",
     "frontend/src/taskConfig.ts"
   ],
   "settings-mcp-servers": ["frontend/src/settings/sections/McpServersSection.tsx"],
