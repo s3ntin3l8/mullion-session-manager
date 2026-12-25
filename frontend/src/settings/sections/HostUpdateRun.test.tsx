@@ -30,4 +30,17 @@ describe("HostUpdateRunStatus", () => {
     render(<HostUpdateRunStatus run={state} onForce={vi.fn()} onDismiss={vi.fn()} />);
     expect(screen.getByText(text)).toBeInTheDocument();
   });
+
+  it("leaves the reason to the failure line when that already gives it", () => {
+    render(
+      <HostUpdateRunStatus
+        run={run({ phase: "failed", error: "no disk space" })}
+        errorShownAbove
+        onForce={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Not updated")).toBeInTheDocument();
+    expect(screen.queryByText(/no disk space/)).not.toBeInTheDocument();
+  });
 });

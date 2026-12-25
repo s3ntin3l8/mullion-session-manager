@@ -7,7 +7,7 @@ import { SecondaryButton } from "../../ui/primitives.js";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function summary(run: HostUpdateRun): string {
+function summary(run: HostUpdateRun, errorShownAbove: boolean): string {
   switch (run.phase) {
     case "waiting":
       return run.waitingFor.length > 0
@@ -18,7 +18,9 @@ function summary(run: HostUpdateRun): string {
     case "checking":
       return `Checking ${plural(run.sessionCount ?? 0, "session")}`;
     case "failed":
-      return run.blocked ? "Not updated, steps are still running" : `Update failed: ${run.error}`;
+      if (run.blocked) return "Not updated, steps are still running";
+      // The host row's own failure line already gives this reason.
+      return errorShownAbove ? "Not updated" : `Update failed: ${run.error}`;
     case "done": {
       const total = run.sessionCount ?? 0;
       if (total === 0) return "Updated";
@@ -33,10 +35,12 @@ function summary(run: HostUpdateRun): string {
 
 export function HostUpdateRunStatus({
   run,
+  errorShownAbove = false,
   onForce,
   onDismiss,
 }: {
   run: HostUpdateRun;
+  errorShownAbove?: boolean;
   onForce: () => void;
   onDismiss: () => void;
 }) {
@@ -47,7 +51,7 @@ export function HostUpdateRunStatus({
       role="status"
       style={{ flexBasis: "100%", fontSize: "0.65625rem", color: "var(--dim)" }}
     >
-      <span style={{ color: bad ? "var(--y)" : undefined }}>{summary(run)}</span>
+      <span style={{ color: bad ? "var(--y)" : undefined }}>{summary(run, errorShownAbove)}</span>
       {run.blocked && (
         <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
           {run.waitingFor.map((step, i) => (

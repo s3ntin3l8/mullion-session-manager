@@ -868,6 +868,10 @@ export function HostsSection() {
                     {updateInfo[host.id]?.run && (
                       <HostUpdateRunStatus
                         run={updateInfo[host.id].run!}
+                        errorShownAbove={
+                          !!updateFailure &&
+                          updateInfo[host.id].run!.error === updateInfo[host.id].status.error
+                        }
                         onForce={() => applyHostUpdate(host.id, true)}
                         onDismiss={() => dismissUpdateRun(host.id)}
                       />
