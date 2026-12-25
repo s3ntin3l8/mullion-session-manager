@@ -1,3 +1,4 @@
+import { pullBlockedReason } from "../git/gitSync.js";
 import { useDashboardStore } from "../store/index.js";
 import { staleLockMessage } from "../git/gitReasons.js";
 import { LOCAL_HOST_ID } from "../api/index.js";
@@ -59,15 +60,15 @@ export function gitPullState(
   project: Project,
   gitStatus: GitStatus | null | undefined,
 ): { disabled: boolean; title: string } {
+  const blocked = gitStatus ? pullBlockedReason(gitStatus) : null;
   return {
-    disabled: !gitStatus || gitStatus.behind === 0,
+    disabled: !gitStatus || blocked !== null,
     title: !gitStatus
       ? project.hostId !== LOCAL_HOST_ID
         ? "Not a git repository, or the host is unreachable."
         : "Not a git repository"
-      : gitStatus.behind === 0
-        ? "Already up to date with tracking branch"
-        : `Pull ${gitStatus.behind} commit${gitStatus.behind === 1 ? "" : "s"} from tracking branch`,
+      : (blocked ??
+        `Pull ${gitStatus.behind} commit${gitStatus.behind === 1 ? "" : "s"} from tracking branch`),
   };
 }
 

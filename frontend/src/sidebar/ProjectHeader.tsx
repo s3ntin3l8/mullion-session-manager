@@ -3,6 +3,7 @@ import { useDashboardStore } from "../store/index.js";
 import { KebabMenu } from "../ui/KebabMenu.js";
 import { deleteProjectAndEndSessions, gitPullState, pullProject } from "./projectActions.js";
 import { ProjectEditModal } from "./ProjectEditModal.js";
+import { behindBase, commitsBehind } from "../git/gitSync.js";
 import { useHostPull } from "../git/useHostPull.js";
 import { LOCAL_HOST_ID } from "../api/index.js";
 import type { Host, Project, Session } from "../api/index.js";
@@ -152,11 +153,13 @@ export function ProjectHeader({
   // a branch with no upstream, both of which report 0/0 the same way
   // Source Control's own ahead/behind row does) from silently reading as "you are
   // up to date" — see Source Control's own `> 0` guards for the same posture.
+  // A detached HEAD has no upstream: it counts against the default branch.
+  const behind = gitStatus ? commitsBehind(gitStatus) : 0;
   const gitSyncTitle = gitStatus
-    ? `${gitStatus.branch}: ` +
+    ? `${gitStatus.branch}${gitStatus.detached ? " (detached HEAD)" : ""}: ` +
       [
         gitStatus.ahead > 0 ? `${gitStatus.ahead} ahead` : null,
-        gitStatus.behind > 0 ? `${gitStatus.behind} behind origin` : null,
+        behind > 0 ? `${behind} behind ${behindBase(gitStatus)}` : null,
       ]
         .filter(Boolean)
         .join(", ") +
@@ -228,15 +231,13 @@ export function ProjectHeader({
           here until now. Renders nothing at 0/0 (a synced branch, or one
           with no upstream) — see Source Control's own ahead/behind row for
           the identical guard. */}
-        {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
+        {gitStatus && (gitStatus.ahead > 0 || behind > 0) && (
           <span
-            className={`project-git-sync${gitStatus.behind > BEHIND_STALE_THRESHOLD ? " stale" : ""}`}
+            className={`project-git-sync${behind > BEHIND_STALE_THRESHOLD ? " stale" : ""}`}
             title={gitSyncTitle}
           >
             {gitStatus.ahead > 0 && <span className="project-git-ahead">↑{gitStatus.ahead}</span>}
-            {gitStatus.behind > 0 && (
-              <span className="project-git-behind">↓{gitStatus.behind}</span>
-            )}
+            {behind > 0 && <span className="project-git-behind">↓{behind}</span>}
           </span>
         )}
         {/* Phase 4 (Gap F) — `project.conventionsHash` (Phase 3) is null

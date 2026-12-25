@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { commitsBehind, pullBlockedReason } from "./git/gitSync.js";
 import { api, LOCAL_HOST_ID } from "./api/index.js";
 import type { GitFileStatus, GitStatus } from "./api/index.js";
 import { useDashboardStore } from "./store/index.js";
@@ -42,7 +43,7 @@ function statusDotClass(status: GitFileStatus["status"]): string {
 function syncSummary(status: GitStatus): string {
   return [
     status.ahead > 0 ? `↑${status.ahead}` : null,
-    status.behind > 0 ? `↓${status.behind}` : null,
+    commitsBehind(status) > 0 ? `↓${commitsBehind(status)}` : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -267,12 +268,13 @@ function SourceControlView({
   // entries in gitStatuses (not a repo, or never fetched) are routine, not
   // an error state, so they're silently skipped rather than treated as 0.
   const totals = Object.values(gitStatuses).reduce(
-    (acc, s) => (s ? { ahead: acc.ahead + s.ahead, behind: acc.behind + s.behind } : acc),
+    (acc, s) => (s ? { ahead: acc.ahead + s.ahead, behind: acc.behind + commitsBehind(s) } : acc),
     { ahead: 0, behind: 0 },
   );
   const hasTotals = totals.ahead > 0 || totals.behind > 0;
 
   if (projects.length === 0) return null;
+  const pullBlocked = gitStatus ? pullBlockedReason(gitStatus) : null;
 
   return (
     <div className="source-control-section">
@@ -369,7 +371,7 @@ function SourceControlView({
               <div className="source-control-branch-row">
                 <GitBranchIcon size={13} />
                 <span className="source-control-branch-name">{gitStatus.branch}</span>
-                {(gitStatus.ahead > 0 || gitStatus.behind > 0) && (
+                {syncSummary(gitStatus) && (
                   <span
                     className="git-panel-ahead-behind"
                     title={`${syncSummary(gitStatus)} (as of last fetch)`}
@@ -393,12 +395,12 @@ function SourceControlView({
                       key: "pull",
                       label: isPulling
                         ? "Pulling…"
-                        : gitStatus.behind === 0
-                          ? "Pull (already up to date)"
+                        : pullBlocked
+                          ? `Pull (${pullBlocked})`
                           : "Pull (fast-forward from tracking branch)",
                       icon: PullIcon,
                       onClick: handlePull,
-                      disabled: isPulling || isFetching || gitStatus.behind === 0,
+                      disabled: isPulling || isFetching || pullBlocked !== null,
                     },
                   ]}
                 />
@@ -414,12 +416,8 @@ function SourceControlView({
                   <button
                     className="git-panel-fetch-btn"
                     onClick={handlePull}
-                    disabled={isPulling || isFetching || gitStatus.behind === 0}
-                    title={
-                      gitStatus.behind === 0
-                        ? "Already up to date with tracking branch"
-                        : "Fast-forward pull from tracking branch"
-                    }
+                    disabled={isPulling || isFetching || pullBlocked !== null}
+                    title={pullBlocked ?? "Fast-forward pull from tracking branch"}
                   >
                     {isPulling ? "⟳" : "↓"} Pull
                   </button>

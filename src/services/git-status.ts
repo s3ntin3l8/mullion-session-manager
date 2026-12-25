@@ -154,6 +154,7 @@ function parsePorcelainV2(output: string): GitStatus {
   let hash: string | null = null;
   let ahead = 0;
   let behind = 0;
+  let detached: GitStatus["detached"];
   const files: GitFileStatus[] = [];
   let hasConflicts = false;
 
@@ -195,17 +196,41 @@ function parsePorcelainV2(output: string): GitStatus {
   // Detached HEAD: `branch.head` is the literal string "(detached)" rather
   // than a name — fall back to the short oid, matching git-branch.ts's own
   // short-SHA convention for a detached checkout.
-  if (branch === "(detached)") branch = hash ?? "HEAD";
+  if (branch === "(detached)") {
+    branch = hash ?? "HEAD";
+    detached = { behind: null };
+  }
 
   return {
     branch,
     hash,
     ahead,
     behind,
+    ...(detached && { detached }),
     files,
     isClean: files.length === 0,
     hasConflicts,
   };
+}
+
+// Tried in order. `origin/HEAD` is only written at clone time, so it can be
+// missing or dangling (see git-refs.ts's resolveDefaultBaseRefNoFetch).
+const DEFAULT_BRANCH_REFS = ["origin/HEAD", "origin/main", "origin/master"];
+
+/** How many commits of the remote's default branch a detached HEAD lacks, or
+ * `null` when there is no such branch or git fails. Local only, no fetch. */
+async function countBehindDefaultBranch(cwd: string): Promise<number | null> {
+  for (const ref of DEFAULT_BRANCH_REFS) {
+    const out = await runGit({
+      cwd,
+      args: ["rev-list", "--count", `HEAD..refs/remotes/${ref}`, "--"],
+      timeoutMs: GIT_TIMEOUT_MS,
+      env: gitReadOnlyEnv(),
+    });
+    if (out.timedOut || out.spawnError) return null;
+    if (out.code === 0) return Number(out.stdout.trim());
+  }
+  return null;
 }
 
 /** Collapses a two-char XY status code (staged, worktree) down to this
@@ -309,9 +334,10 @@ export async function getGitStatus(
   if (pending) return pending;
 
   const promise = runGitStatus(cwd)
-    .then((output) => {
+    .then(async (output) => {
       if (output === null) return null;
       const result = parsePorcelainV2(output);
+      if (result.detached) result.detached.behind = await countBehindDefaultBranch(cwd);
       cache.set(cwd, { ts: Date.now(), result });
       return result;
     })
