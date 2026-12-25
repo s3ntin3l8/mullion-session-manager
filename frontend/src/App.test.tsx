@@ -6,6 +6,7 @@ import type { Session } from "./api/index.js";
 import {
   splitHarness,
   foldHarness,
+  modeBarHarness,
   sidebarHarness,
   dockHarness,
   persistenceHarness,
@@ -212,6 +213,55 @@ describe("App tier wiring", () => {
     stubWidth(tier);
     render(<App />);
     expect(!!screen.queryByTestId("session-bar")).toBe(expected);
+  });
+
+  // #4386 — the board's own row is the top row there, with the host status.
+  it("drops the top bar and its session picker in the phone's Tasks mode only", () => {
+    stubWidth("phone");
+    render(<App />);
+    act(() => useDashboardStore.setState({ activePanelId: "session-10" }));
+    for (const mode of ["kanban", "list", "kanban", "list"] as const) {
+      act(() => useDashboardStore.setState({ viewMode: mode }));
+      expect(!!screen.queryByTestId("toolbar")).toBe(mode === "list");
+      expect(!!screen.queryByTestId("session-bar")).toBe(mode === "list");
+      // Unmounted in Workspace mode, which is what ends its host refresh.
+      expect(!!screen.queryByTestId("kanban-overlay")).toBe(mode === "kanban");
+      expect(useDashboardStore.getState().activePanelId).toBe("session-10");
+    }
+    // A sidebar view covers the board's row along with the grid it sits in.
+    act(() => useDashboardStore.setState({ viewMode: "kanban" }));
+    act(() => useDashboardStore.getState().openRightSidebarView("git"));
+    expect(screen.getByTestId("kanban-overlay").closest("[inert]")).not.toBeNull();
+    act(() => useDashboardStore.getState().closeRightSidebar());
+    useDashboardStore.setState({ viewMode: "list", activePanelId: null });
+  });
+
+  it("tells the phone's board when a view, the Inbox or Settings covers it", () => {
+    stubWidth("phone");
+    useDashboardStore.setState({ viewMode: "kanban" });
+    render(<App />);
+    const covered = () => screen.getByTestId("kanban-overlay").getAttribute("data-covered");
+    expect(covered()).toBe("false");
+    for (const [open, close] of [
+      [
+        () => useDashboardStore.getState().openRightSidebarView("git"),
+        () => useDashboardStore.getState().closeRightSidebar(),
+      ],
+      [
+        () => modeBarHarness.props!.onInboxChange!(true),
+        () => modeBarHarness.props!.onInboxChange!(false),
+      ],
+      [
+        () => modeBarHarness.props!.onOpenSettings(),
+        () => modeBarHarness.props!.onCloseSettings!(),
+      ],
+    ]) {
+      act(open);
+      expect(covered()).toBe("true");
+      act(close);
+      expect(covered()).toBe("false");
+    }
+    useDashboardStore.setState({ viewMode: "list" });
   });
 
   it("renders the plain sidebar + workspace switcher on desktop", () => {

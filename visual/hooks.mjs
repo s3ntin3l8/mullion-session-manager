@@ -627,6 +627,29 @@ async function stubTaskSlots(context) {
   }));
 }
 
+// The host status button of the phone's Tasks row (tasks-phone,
+// tasks-selection-phone, tasks-phone-host-warning): both hosts with a fixed
+// reading, since this machine's real load would differ in every shot and the
+// demo's remote host never connects. `remoteOffline` is the warning scene.
+async function stubPhoneHosts(context, { remoteOffline }) {
+  const GiB = 1024 ** 3;
+  const capacity = {
+    platform: "linux",
+    logicalCores: 16,
+    loadAverage1m: 4,
+    memory: { totalBytes: 64 * GiB, freeBytes: 40 * GiB },
+    sessions: { tracked: 0, alive: 0 },
+    sampledAt: "2026-10-01T09:00:00Z",
+  };
+  await patchGet(context, "/api/hosts", (hosts) =>
+    hosts.map((host) => ({
+      ...host,
+      health: remoteOffline && host.id === DEMO_REMOTE_HOST_ID ? "offline" : "online",
+      capacity,
+    })),
+  );
+}
+
 // The claim dialog's list (#4218). Stubbed: rows with every state would have to
 // be seeded as tasks, which every other board scene would then show too.
 const CLAIM_PREREQUISITES = {
@@ -740,6 +763,12 @@ export async function beforeScene({ context, page, scene, cfg }) {
     );
   }
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
+  if (scene.name === "tasks-phone" || scene.name === "tasks-selection-phone") {
+    await stubPhoneHosts(context, { remoteOffline: false });
+  }
+  if (scene.name === "tasks-phone-host-warning") {
+    await stubPhoneHosts(context, { remoteOffline: true });
+  }
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
     await stubTaskSlots(context);
   }

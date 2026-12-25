@@ -159,6 +159,7 @@ export function UnifiedBoard({
   onOpenSession,
   onSessionEnded,
   phone = false,
+  covered = false,
   railStatusList = false,
   selectedTaskId: selectedTaskIdProp,
 }: {
@@ -168,6 +169,8 @@ export function UnifiedBoard({
   // sheet, no ad-hoc lane (the session picker covers those sessions), and
   // Android back closes the task detail. Unset elsewhere = the full board.
   phone?: boolean;
+  // Phone tier: a sidebar view, the Inbox or Settings is over the board (#4386).
+  covered?: boolean;
   // Whether the left rail is on screen with its status list (rail/RailStatusList.tsx):
   // the stacked board's own status strip would only repeat it.
   railStatusList?: boolean;
@@ -675,6 +678,7 @@ export function UnifiedBoard({
             api={filterApi}
             projects={projects}
             phone={phone}
+            covered={covered}
             compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}

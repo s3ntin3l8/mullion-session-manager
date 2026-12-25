@@ -800,7 +800,7 @@ Layout mode (`settings.layoutMode`) can force a tier.
 
 | Band             | Width        | Tier      | Shell                                                                        |
 | ---------------- | ------------ | --------- | ---------------------------------------------------------------------------- |
-| `phone`          | under 700    | `phone`   | top bar, one pane at a time, a five-entry tab bar; no rails                  |
+| `phone`          | under 700    | `phone`   | top bar (Workspace), one pane at a time, a five-entry tab bar; no rails      |
 | `rails-full`     | 700 to 799   | `tablet`  | left rail, grid, right rail; an open right-sidebar view takes the full width |
 | `rails-halves`   | 800 to 1099  | `tablet`  | two halves, a rail each (`useLayoutPresentation` returns `"halves"`)         |
 | `desktop-narrow` | 1100 to 1279 | `tablet`  | the desktop shell, with the left sidebar collapsed by default                |
@@ -967,8 +967,9 @@ columns are not plain stacks of rows counts its leaf panes: with fewer than
 2 x columns, and room above the floor, the largest pane is split `below`;
 otherwise the new session is a tab.
 
-**Phone** (under 700px): the top bar (`Toolbar.tsx`: the session switcher and,
-in Workspace mode, the palette) and the tab bar at the bottom
+**Phone** (under 700px): in Workspace mode the top bar (`Toolbar.tsx`: the
+session switcher and the palette; Tasks mode has none, so the board's own row
+is the top of the screen, `#4386`) and the tab bar at the bottom
 (`PhoneModeBar.tsx`, #3288): Workspace · Tasks · New · Inbox · More, each an
 icon over its label. New is the mode's primary action (the new-session
 launcher, or the Tasks board's new-task form, whose open state is in the store

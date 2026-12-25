@@ -68,7 +68,7 @@ function mount({
   render(<UnifiedBoard onOpenSession={() => {}} onSessionEnded={() => {}} phone={phone} />);
 }
 
-const button = () => screen.getByRole("button", { name: /^\d+\/\d+ slots/ });
+const button = () => screen.getByRole("button", { name: /^\d+\/\d+ .*slots/ });
 const panel = () => screen.getByRole("group", { name: "Worker slots" });
 const open = async () => {
   await act(async () => fireEvent.click(button()));
@@ -88,8 +88,8 @@ describe("worker slots button", () => {
   });
 
   // jsdom applies no width queries, so take out what the narrow rules hide.
-  it.each([false, true])("is named by its visible words at both widths (phone: %s)", (phone) => {
-    mount({ paused: true, phone });
+  it("is named by its visible words at both widths", () => {
+    mount({ paused: true });
     expectNameHasVisibleText(button());
     const narrow = [...filterBarCss.matchAll(/([^{}]*\.task-slots-word[^{}]*)\{\s*display: none/g)];
     const hidden = narrow.flatMap(([, selectors]) => [

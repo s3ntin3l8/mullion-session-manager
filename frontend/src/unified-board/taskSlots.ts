@@ -8,6 +8,8 @@ import type { Host, Task } from "../api/index.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
 import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
 import { formatCapacityAge, formatHostCapacity } from "../hostCapacity.js";
+import { repairChip } from "../hostStatus.js";
+import { namedHostStatus } from "../lib/hostStatusWords.js";
 import { orderTasksForColumn } from "../tasksBoard.js";
 
 /** What a claimed task with no stored reason is waiting for. */
@@ -91,6 +93,33 @@ export function countTaskSlots(
   };
 }
 
+/** One row per host: this machine first, then the fleet in the order the API lists it. */
+export function computeHostSlots(
+  running: readonly Task[],
+  hosts: readonly Host[],
+  nowMs: number,
+): HostSlots[] {
+  return [...hosts]
+    .sort((a, b) => Number(b.isLocal) - Number(a.isLocal))
+    .map((host) => {
+      const mine = running.filter((t) => t.workerHostId === host.id);
+      const capacity = formatHostCapacity(host, nowMs);
+      return {
+        host,
+        name: host.isLocal ? "This machine" : host.name,
+        used: mine.length,
+        limit: host.maxConcurrentTasks ?? null,
+        running: mine,
+        cpu: cpuValue(host),
+        memory: memoryValue(host, capacity.memory),
+        staleAge:
+          capacity.known && capacity.stale
+            ? (formatCapacityAge(capacity.ageMs) ?? "age unknown")
+            : null,
+      };
+    });
+}
+
 export function computeTaskSlots(
   tasks: Task[],
   hosts: readonly Host[],
@@ -102,30 +131,96 @@ export function computeTaskSlots(
   return {
     ...countTaskSlots(tasks, config),
     autoClaimPaused: config.autoClaimPaused,
-    // This machine first, then the fleet in the order the API lists it.
-    hosts: [...hosts]
-      .sort((a, b) => Number(b.isLocal) - Number(a.isLocal))
-      .map((host) => {
-        const mine = running.filter((t) => t.workerHostId === host.id);
-        const capacity = formatHostCapacity(host, nowMs);
-        return {
-          host,
-          name: host.isLocal ? "This machine" : host.name,
-          used: mine.length,
-          limit: host.maxConcurrentTasks ?? null,
-          running: mine,
-          cpu: cpuValue(host),
-          memory: memoryValue(host, capacity.memory),
-          staleAge:
-            capacity.known && capacity.stale
-              ? (formatCapacityAge(capacity.ageMs) ?? "age unknown")
-              : null,
-        };
-      }),
+    hosts: computeHostSlots(running, hosts, nowMs),
     unknownHost: running.filter((t) => t.workerHostId === null || !known.has(t.workerHostId)),
     waitingTasks: orderTasksForColumn(tasks, "claimed").map((task) => ({
       task,
       reason: task.failureReason ?? DEFAULT_WAIT_REASON,
     })),
   };
+}
+
+/** A host's dot on the phone's host status button. */
+export interface HostDot {
+  id: string;
+  name: string;
+  burst: boolean;
+  tone: "grey" | "amber" | "green";
+  /** Why it is not green, in the words the accessible name uses; null when it is. */
+  reason: string | null;
+  offline: boolean;
+  /** CPU load of 100% per core or more, in a current reading. */
+  overloaded: boolean;
+}
+
+export function hostDot(row: Pick<HostSlots, "host" | "name" | "cpu" | "staleAge">): HostDot {
+  const { host, name, cpu, staleAge } = row;
+  const { display, parked } = namedHostStatus(host);
+  const offline = display?.dot === "off";
+  const grey = offline || parked;
+  // MeterValue.percent is capped at 100, so 100 means "100% or more".
+  const overloaded = !grey && staleAge === null && cpu.percent !== null && cpu.percent >= 100;
+  let reason: string | null = null;
+  if (offline) reason = "offline";
+  else if (parked) reason = "parked";
+  else if (repairChip(host)) reason = repairChip(host)!.text;
+  else if (overloaded) reason = "overloaded";
+  else if (display?.dot === "warn") reason = "connection degraded";
+  else if (staleAge !== null) reason = "stale reading";
+  return {
+    id: host.id,
+    name,
+    burst: host.role === "burst",
+    tone: grey ? "grey" : reason ? "amber" : "green",
+    reason,
+    offline,
+    overloaded,
+  };
+}
+
+/** The most dots the button draws; the rest are counted as "+N". */
+export const MAX_HOST_DOTS = 5;
+
+/** An always-on host that is offline, then amber, then parked or an idle burst host. */
+function attentionRank(dot: HostDot): number {
+  if (dot.offline && !dot.burst) return 0;
+  return dot.tone === "amber" ? 1 : dot.tone === "grey" ? 2 : 3;
+}
+
+/** The dots to draw: those that most need attention, kept in the sheet's order. */
+export function shownHostDots(dots: readonly HostDot[]): HostDot[] {
+  const chosen = new Set(
+    [...dots].sort((a, b) => attentionRank(a) - attentionRank(b)).slice(0, MAX_HOST_DOTS),
+  );
+  return dots.filter((d) => chosen.has(d));
+}
+
+function countedText(dots: HostDot[], word: string): string | null {
+  if (dots.length === 0) return null;
+  return dots.length === 1 ? `${dots[0].name} ${word}` : `${dots.length} hosts ${word}`;
+}
+
+/** The text that replaces the slots bar when something is wrong; only the first that applies. */
+export function hostStatusText(
+  dots: readonly HostDot[],
+  state: { autoClaimPaused: boolean; waitingForHost: boolean },
+): string | null {
+  return (
+    // A burst host is not always on, so its being offline is no news.
+    countedText(
+      dots.filter((d) => d.offline && !d.burst),
+      "offline",
+    ) ??
+    (state.autoClaimPaused ? "Auto-claim paused" : null) ??
+    (state.waitingForHost ? "Waiting for a host" : null) ??
+    countedText(
+      dots.filter((d) => d.overloaded),
+      "overloaded",
+    )
+  );
+}
+
+/** "macbook offline", one per host that is not green: colour is not the only signal. */
+export function hostReasons(dots: readonly HostDot[]): string[] {
+  return dots.filter((d) => d.reason !== null).map((d) => `${d.name} ${d.reason}`);
 }

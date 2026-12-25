@@ -50,6 +50,7 @@ function storeState() {
     hideEndedSessions: false,
     refreshTaskViews: vi.fn(async () => {}),
     refreshTasks: vi.fn(async () => {}),
+    refreshHosts: vi.fn(async () => {}),
     updateTask,
     createTask: vi.fn(),
     settings: { sessions: { confirmBeforeKill: false } },

@@ -11,6 +11,8 @@ export const boardStoreStubs = {
     for (const listener of newTaskFormListeners) listener();
   },
   statusJumpRequest: null,
+  // #4386 — the phone board refreshes the hosts while it is on screen.
+  refreshHosts: async () => {},
   setBoardStatuses: () => {},
   requestStatusJump: () => {},
   // #4226 — the saved views; none unless a test's own `settings` has some.

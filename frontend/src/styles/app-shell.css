@@ -20,9 +20,14 @@
   /* The left rail's width (left-rail.css); 0 on the phone, which has none. */
   --left-rail-w: 0px;
 }
-.app:not([data-tier="phone"]) {
+/* The phone's Tasks mode has no top bar either (#4386): the board's own row is
+   the top row. */
+.app:not([data-tier="phone"]),
+.app[data-tier="phone"][data-mode="tasks"] {
   --shell-bar-h: 0px;
   --shell-bar-h: env(safe-area-inset-top);
+}
+.app:not([data-tier="phone"]) {
   --left-rail-w: 48px;
   --left-rail-w: calc(48px + env(safe-area-inset-left));
 }
@@ -36,7 +41,9 @@
      past the viewport (see .grid-area's min-width comment in sidebar.css). */
   min-width: 0;
 }
-/* No top bar from 700px up (#3009): the body keeps clear of a notch itself. */
-.app:not([data-tier="phone"]) .app-body {
+/* No top bar from 700px up (#3009), nor in the phone's Tasks mode (#4386): the
+   body keeps clear of a notch itself. */
+.app:not([data-tier="phone"]) .app-body,
+.app[data-tier="phone"][data-mode="tasks"] .app-body {
   padding-top: env(safe-area-inset-top);
 }
