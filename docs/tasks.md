@@ -912,7 +912,9 @@ The strip is on every layout, phone included.
 
   Changes or rebase is matched before Waiting for CI or merge. Backlog
   ("Proposed by Mullion", "Backlog") and In progress (running, then "Queued")
-  have their groups too; Failed and Cancelled have none. A heading shows the
+  have their groups too (In progress drops its groups, and the "Queued"
+  heading, under "Sort by" and "Unblocks others", where the cards are not in
+  queue order); Failed and Cancelled have none. A heading shows the
   count after filters and folds its group. A group without tasks is not shown,
   and a column with one group has no heading (except "Needs you", "Merge failed
   or needs you" and "Proposed by Mullion"), so its cards always show. "Waiting

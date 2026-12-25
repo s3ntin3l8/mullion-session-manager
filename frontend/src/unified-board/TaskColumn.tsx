@@ -407,8 +407,10 @@ export function TaskColumn({
                       open={open}
                       locked={locked}
                       onToggle={() => {
-                        // Folding it also ends the "opened from elsewhere" show.
-                        if (open) setRevealed({ key: openedKey, group: null });
+                        // Folding it also ends its "opened from elsewhere" show,
+                        // and no other group's.
+                        if (open && revealed.group === def.id)
+                          setRevealed({ key: openedKey, group: null });
                         folds.setFolded(def.id, open);
                       }}
                       dropClass={def.id === "queued" ? lineClass(DIVIDER_KEY) : ""}

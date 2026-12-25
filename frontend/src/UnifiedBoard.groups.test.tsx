@@ -154,6 +154,15 @@ describe("folding", () => {
     view.rerender(board());
     expect(shown("ready")).toContain("stuck");
   });
+
+  it("keeps the group of an opened task open when another group is folded", async () => {
+    selectedTaskId = 2;
+    taskSelectionSeq = 1;
+    render(board());
+    await userEvent.click(heading("Can start"));
+    expect(shown("ready")).toEqual(["stuck"]);
+    expect(heading("Blocked")).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("a task that changes group", () => {
