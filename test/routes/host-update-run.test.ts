@@ -204,9 +204,13 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
     }
   });
 
-  it("passes the agent's step and elapsed time to the row while updating", async () => {
-    const { app, hostId, close } = await setup();
+  it("passes the agent's step and elapsed time to the row only while updating", async () => {
+    const { app, hostId, addSession, close } = await setup();
     try {
+      const a = addSession("a");
+      agentState.alive = { [a]: true };
+      // Long enough to read the row while the run is still checking.
+      hostUpdateTimings.livenessMs = 5_000;
       agentState.versionAfterApply = "0.0.1";
       agentState.updatePhase = "installing";
       agentState.elapsedSeconds = 200;
@@ -223,7 +227,21 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
         { timeout: 1_500, interval: 10 },
       );
 
+      // Unknown liveness keeps the run checking.
+      agentState.alive = {};
       agentState.version = appVersion;
+      await vi.waitFor(
+        async () => {
+          const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
+          expect(res.json()).toMatchObject({
+            run: { phase: "checking" },
+            status: { phase: "idle" },
+          });
+        },
+        { timeout: 1_500, interval: 10 },
+      );
+
+      agentState.alive = { [a]: true };
       expect((await finished(app, hostId)).phase).toBe("done");
     } finally {
       await close();

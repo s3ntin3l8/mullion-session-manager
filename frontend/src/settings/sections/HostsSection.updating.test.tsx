@@ -11,7 +11,10 @@ import { makeHost } from "../../test/fixtures.js";
 import { HOST_UPDATE_POLL_MS } from "../useHostUpdateStatusPoll.js";
 import { SLOW_INSTALL_HINT } from "../updatePhaseText.js";
 
-const info = (status: HostUpdateStatus["status"], runPhase?: "updating"): HostUpdateStatus => ({
+const info = (
+  status: HostUpdateStatus["status"],
+  runPhase?: "updating" | "checking" | "done" | "failed",
+): HostUpdateStatus => ({
   hostVersion: "0.3.0",
   primaryVersion: "0.4.0",
   upToDate: false,
@@ -80,6 +83,16 @@ describe("HostsSection — an update under way", () => {
     expect(screen.getByTestId("host-update-run")).toHaveTextContent("Installing… 3 min");
     expect(screen.getAllByText(SLOW_INSTALL_HINT)).toHaveLength(1);
   });
+
+  it.each(["checking", "done", "failed"] as const)(
+    "shows no slow-install hint on a %s run",
+    async (runPhase) => {
+      await renderWith(info({ phase: "installing", elapsedSeconds: 200 }, runPhase));
+
+      expect(screen.getByTestId("host-update-run")).toBeInTheDocument();
+      expect(screen.queryByText(SLOW_INSTALL_HINT)).toBeNull();
+    },
+  );
 
   it("keeps a safe update's line as it was for an agent that sends no time", async () => {
     await renderWith(info({ phase: "installing" }, "updating"));

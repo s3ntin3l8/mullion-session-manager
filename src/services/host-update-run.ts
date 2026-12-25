@@ -59,14 +59,15 @@ export function isHostUpdateRunning(app: FastifyInstance, hostId: string): boole
 /** What the agent last said while a run's update was under way, by run state. */
 const agentStatuses = new WeakMap<HostUpdateRun, UpdateStatus>();
 
-/** Null until the agent has reported a running update. Kept while it restarts
- * and cannot be asked, so the row does not lose its step. */
+/** Null unless the run is updating and the agent has reported a running update.
+ * Kept while it restarts and cannot be asked, so the row does not lose its step;
+ * a later phase has no step, so the last one must not be shown under it. */
 export function getHostUpdateAgentStatus(
   app: FastifyInstance,
   hostId: string,
 ): UpdateStatus | null {
   const run = runsOf(app).get(hostId);
-  return (run && agentStatuses.get(run.state)) ?? null;
+  return (run?.state.phase === "updating" && agentStatuses.get(run.state)) || null;
 }
 
 /** Forgets a finished run's result. False while one is still running. */

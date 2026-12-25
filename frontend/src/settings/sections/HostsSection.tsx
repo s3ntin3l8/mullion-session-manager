@@ -878,9 +878,10 @@ export function HostsSection() {
                         onDismiss={() => dismissUpdateRun(host.id)}
                       />
                     )}
-                    {/* A run under way shows the hint itself. */}
+                    {/* A run shows the hint itself while updating, and no other of its
+                        lines is about installing. */}
                     {updateInfo[host.id] &&
-                      updateInfo[host.id].run?.phase !== "updating" &&
+                      !updateInfo[host.id].run &&
                       showSlowInstallHint(updateInfo[host.id].status) && (
                         <div
                           style={{ flexBasis: "100%", fontSize: "0.65625rem", color: "var(--dim)" }}
