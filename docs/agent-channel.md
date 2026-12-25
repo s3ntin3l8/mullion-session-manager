@@ -287,11 +287,21 @@ redialing does not churn the credential (renewal stays on the HTTP path).
 4002 immediately; a revoked identity is refused with `revoked`.
 
 The credential is also **re-validated while the channel is open** (every 60 s):
-once the 90-day expiry passes, or the previous-credential grace window ends
-after a renewal, the primary closes the channel with code 4004 (`expired`). The
-agent re-reads its persisted (renewed) identity and redials on its normal
-backoff. An operation in flight when the primary closes the channel for
-revocation or expiry fails as **rejected** (`HostRequestError` 401), not as
+once the 90-day expiry passes, or the channel's credential is no longer
+accepted, the primary closes the channel with code 4004 (`expired`).
+
+A channel **follows its own agent's renewals**. The primary remembers, in memory
+only, the credential each open channel is validated against. When a renewal
+succeeds and presented exactly that credential (current, or previous for a retry
+after a lost response), the channel moves to the newly issued one, so a healthy
+agent keeps its channel across any number of renewals. A renewal that presented
+any other credential leaves the channel alone: it closes once its own credential
+is evicted by a later rotation or its grace window ends. Re-pairing, revocation
+and host deletion still close it immediately.
+
+The agent re-reads its persisted (renewed) identity and redials on its
+normal backoff. An operation in flight when the primary closes the channel
+for revocation or expiry fails as **rejected** (`HostRequestError` 401), not as
 unreachable.
 
 ## Replacement, limits, backpressure

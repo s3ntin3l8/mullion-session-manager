@@ -287,6 +287,10 @@ export interface ConnectedAgentChannel {
    * identity was revoked / deleted or its credential expired (#2451), so an
    * in-flight operation can fail as rejected rather than unreachable. */
   terminal: "revoked" | "expired" | null;
+  /** The machine credential the open channel is re-validated against: the one
+   * it authenticated with, advanced by its own agent's renewals (#4406). In
+   * memory only; never log it. */
+  credential: string;
   /** Closes the socket with an application code. */
   close(code: number, reason: string): void;
 }

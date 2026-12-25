@@ -228,6 +228,117 @@ describe("GET /ws/agent-channel (#2450)", () => {
     }
   });
 
+  // Issue #4406 — the channel follows the renewals of the agent that owns it.
+  async function renewOverHttp(hostId: string, credential: string): Promise<string> {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/internal/register",
+      payload: { hostId, machineCredential: credential, hostname: "laptop" },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json<{ machine_credential: string }>().machine_credential;
+  }
+
+  /** A connected channel with a fast re-check, its close code recorded. */
+  async function withChannel(
+    run: (ctx: {
+      id: { hostId: string; credential: string };
+      gone: Promise<number>;
+      /** Lets several re-checks run, then asserts the channel is still the same one. */
+      staysOpen: () => Promise<void>;
+    }) => Promise<void>,
+  ): Promise<void> {
+    const restore = overrideCredentialRecheckForTests(20);
+    try {
+      const id = enroll();
+      const { ws } = await handshake(authFrame(id));
+      const entry = app.agentChannels.get(id.hostId);
+      const gone = closed(ws);
+      const staysOpen = async () => {
+        await new Promise((r) => setTimeout(r, 100));
+        expect(ws.readyState).toBe(NodeWebSocket.OPEN);
+        expect(app.agentChannels.get(id.hostId)).toBe(entry);
+      };
+      await run({ id, gone, staysOpen });
+    } finally {
+      restore();
+    }
+  }
+
+  it("stays open across three consecutive renewals by the same agent (#4406)", async () => {
+    await withChannel(async ({ id, staysOpen }) => {
+      let credential = id.credential;
+      for (let i = 0; i < 3; i++) {
+        credential = await renewOverHttp(id.hostId, credential);
+        await staysOpen();
+      }
+    });
+  });
+
+  it("advances on a retry through the previous credential (#4406)", async () => {
+    await withChannel(async ({ id, staysOpen }) => {
+      // The rotation the channel did not see, then the retry that presents the
+      // channel's (now previous) credential.
+      renewMachineCredential(app, id.hostId, id.credential, { hostname: "laptop" });
+      const current = await renewOverHttp(id.hostId, id.credential);
+      // Rotating again evicts the channel's original credential.
+      await renewOverHttp(id.hostId, current);
+      await staysOpen();
+    });
+  });
+
+  it("still closes with 4002 on revocation after renewals (#4406)", async () => {
+    await withChannel(async ({ id, gone }) => {
+      await renewOverHttp(id.hostId, id.credential);
+      revokeMachineIdentity(app, id.hostId);
+      expect(await gone).toBe(AgentChannelCloseCode.Revoked);
+    });
+  });
+
+  it("closes the old channel on a re-pair after renewals (#4406)", async () => {
+    await withChannel(async ({ id, gone }) => {
+      await renewOverHttp(id.hostId, id.credential);
+      const minted = await app.inject({
+        method: "POST",
+        url: "/api/host-pairings",
+        headers: { host: "primary.test:4000" },
+        payload: { hostId: id.hostId },
+      });
+      const redeemed = await app.inject({
+        method: "POST",
+        url: "/api/internal/pair",
+        payload: {
+          code: minted.json<{ code: string }>().code,
+          requestId: "repair-4406",
+          hostname: "laptop",
+        },
+      });
+      expect(redeemed.statusCode).toBe(200);
+      expect(await gone).toBe(AgentChannelCloseCode.Expired);
+      expect(app.agentChannels.has(id.hostId)).toBe(false);
+    });
+  });
+
+  it("ignores renewals that did not present the channel's credential (#4406)", async () => {
+    await withChannel(async ({ id, gone }) => {
+      const other = renewMachineCredential(app, id.hostId, id.credential, { hostname: "laptop" });
+      await renewOverHttp(id.hostId, other!.machineCredential!);
+      expect(await gone).toBe(AgentChannelCloseCode.Expired);
+    });
+  });
+
+  it("still closes with 4004 past the expiry date after renewals (#4406)", async () => {
+    await withChannel(async ({ id, gone }) => {
+      await renewOverHttp(id.hostId, id.credential);
+      app.db
+        .update(hosts)
+        .set({ machineCredentialExpiresAt: new Date(Date.now() - 1000) })
+        .where(eq(hosts.id, id.hostId))
+        .run();
+      expect(await gone).toBe(AgentChannelCloseCode.Expired);
+    });
+  });
+
   it("closes an open channel and unbinds the host when its identity is revoked (#2622)", async () => {
     const restore = overrideCredentialRecheckForTests(20);
     try {

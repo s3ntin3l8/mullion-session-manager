@@ -5,6 +5,7 @@ import { createMuxConnection } from "../services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../services/agent-channel-tunnel.js";
 import { AGENT_OPERATIONS, localProtocolInfo } from "../shared/agent-protocol.js";
 import { appVersion } from "../services/app-version.js";
+import { timingSafeTokenMatch } from "../services/crypto-utils.js";
 import {
   AGENT_CHANNEL_HANDSHAKE_TIMEOUT_MS,
   AGENT_CHANNEL_MAX_BUFFERED_BYTES,
@@ -53,6 +54,23 @@ function reject(
 export function closeAgentChannel(app: FastifyInstance, hostId: string, code: number): void {
   if (code === AgentChannelCloseCode.Revoked) unbindChannelHost(app, hostId);
   app.agentChannels.get(hostId)?.close(code, "closed by primary");
+}
+
+/**
+ * A renewal succeeded for this host: if it presented the credential the live
+ * channel holds, the channel moves to the newly issued one (#4406). Without
+ * this the second renewal evicts that credential and closes a healthy channel.
+ * A renewal that presented any other credential leaves the entry alone, and a
+ * superseded entry is no longer in the map.
+ */
+export function followCredentialRenewal(
+  app: FastifyInstance,
+  hostId: string,
+  presented: string,
+  issued: string,
+): void {
+  const entry = app.agentChannels.get(hostId);
+  if (entry && timingSafeTokenMatch(presented, entry.credential)) entry.credential = issued;
 }
 
 /** Test seam: how often an open channel's credential is re-validated. */
@@ -181,6 +199,7 @@ export async function agentChannelRoute(app: FastifyInstance) {
           negotiatedOperations: negotiated,
           carriedOperations: carried,
           terminal: null,
+          credential: auth.credential,
           close: (code, reason) => {
             if (code === AgentChannelCloseCode.Revoked) entry.terminal = "revoked";
             else if (code === AgentChannelCloseCode.Expired) entry.terminal = "expired";
@@ -225,12 +244,13 @@ export async function agentChannelRoute(app: FastifyInstance) {
         void syncBackgroundPool(app, hostId);
         mux.onChannel((channel) => channel.close());
 
-        // Re-validate the credential this channel authenticated with while it
-        // is open (#2451): connect-time only would let a channel outlive its
-        // 90-day expiry or the end of the previous-credential grace window.
+        // Re-validate this channel's credential (the one it authenticated with,
+        // or what its agent has since renewed it to) while it is open (#2451):
+        // connect-time only would let a channel outlive its 90-day expiry or the
+        // end of the previous-credential grace window.
         // Revocation and host deletion close it directly (closeAgentChannel).
         const recheck = setInterval(() => {
-          const result = checkMachineCredential(app, hostId, auth.credential);
+          const result = checkMachineCredential(app, hostId, entry.credential);
           if (result === "ok") return;
           app.log.info({ hostId, result }, "agent channel credential no longer valid");
           if (result === "revoked") unbindChannelHost(app, hostId);

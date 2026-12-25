@@ -174,6 +174,7 @@ export function connectTestChannel(
     carriedOperations: [...operations],
     mux: primaryMux,
     terminal: null,
+    credential: "test-channel-credential",
     close: () => primaryWs.close(),
   };
   primary.agentChannels.set(hostId, entry);
