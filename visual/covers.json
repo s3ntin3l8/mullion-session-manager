@@ -53,6 +53,10 @@
     "frontend/src/unified-board/QuickViewMenu.tsx",
     "frontend/src/unified-board/FilterPopover.tsx"
   ],
+  "fold-tasks-board-cards": [
+    "frontend/src/unified-board/TaskCard.tsx",
+    "frontend/src/styles/task-card-narrow.css"
+  ],
   "tablet-tasks-stacked": [
     "frontend/src/unified-board/TaskFilterBar.tsx",
     "frontend/src/unified-board/StackedBoard.tsx"

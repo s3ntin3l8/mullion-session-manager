@@ -811,6 +811,7 @@ export function UnifiedBoard({
                       unblocks={filterApi.unblocks}
                       sortedByUnblocks={sortedByUnblocks}
                       sorted={sorted}
+                      singleProject={filters.projectIds.length === 1}
                       onDragBegin={setDraggingId}
                       onDragFinish={() => setDraggingId(null)}
                       loading={!tasksLoaded}
@@ -898,6 +899,7 @@ export function UnifiedBoard({
                               unblocks={filterApi.unblocks}
                               sortedByUnblocks={sortedByUnblocks}
                               sorted={sorted}
+                              singleProject={filters.projectIds.length === 1}
                               onDragFinish={() => setDraggingId(null)}
                               collapsed={
                                 hideDone &&

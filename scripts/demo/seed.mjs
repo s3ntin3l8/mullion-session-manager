@@ -861,6 +861,13 @@ export async function seedDemo({
           agent: "claude",
           claimedAt: ago(80),
           startedAt: ago(75),
+          // An epic and a chosen remote host: with its PR and the task it blocks,
+          // the fullest card there is (fold-tasks-board-cards scene). fake-github
+          // gives issue 3 the same parent, so the issue sync keeps it.
+          parentIssueNumber: 15,
+          parentIssueRepo: `${DEMO_GITHUB_OWNER}/orbit-api`,
+          parentIssueTitle: "Make the orders API fast",
+          ...(fixtureHost?.host?.id && { hostOverride: fixtureHost.host.id }),
           // A held workflow push, for the tasks-workflow-approval scene.
           workflowChange: JSON.stringify({
             sha: "0123456789abcdef0123456789abcdef01234567", // pragma: allowlist secret

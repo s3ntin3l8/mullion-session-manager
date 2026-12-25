@@ -62,6 +62,20 @@ async function chooseSort(user: ReturnType<typeof userEvent.setup>, name: string
   await user.click(screen.getByRole("radio", { name }));
 }
 
+// #4385 — a narrow card leaves the project name out only when the filter holds one project.
+describe("UnifiedBoard one-project filter", () => {
+  it.each([
+    [[], 0],
+    [[1], 4],
+    [[1, 2], 0],
+  ])("marks the cards for project filter %j", (projectIds, count) => {
+    useDashboardStore.setState({ projects: [makeProject({ id: 1 }), makeProject({ id: 2 })] });
+    localStorage.setItem("crs.taskProjectFilter", JSON.stringify(projectIds));
+    board();
+    expect(document.querySelectorAll(".task-card-one-project")).toHaveLength(count);
+  });
+});
+
 describe("UnifiedBoard Sort by", () => {
   it("reorders the lanes, shows a token that removes the sort, and writes nothing", async () => {
     const user = userEvent.setup();

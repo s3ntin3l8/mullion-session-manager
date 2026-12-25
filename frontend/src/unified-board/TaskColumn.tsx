@@ -63,6 +63,7 @@ export function TaskColumn({
   sortedByUnblocks = false,
   sorted = false,
   selection,
+  singleProject,
 }: {
   title: string;
   tasks: Task[];
@@ -107,6 +108,8 @@ export function TaskColumn({
   // `tasks` is in the order "Sort by" chose: stacks stay, the queue divider goes.
   sorted?: boolean;
   selection?: TaskSelection;
+  // The board is filtered to exactly one project.
+  singleProject?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
@@ -204,6 +207,7 @@ export function TaskColumn({
       checked={selection?.ids.has(task.id)}
       onSelect={(shift) => selection?.click(task.id, shift, shownColumnIds(items, openStacks))}
       onStartSelecting={selection ? () => selection.start(task.id) : undefined}
+      singleProject={singleProject}
     />
   );
 

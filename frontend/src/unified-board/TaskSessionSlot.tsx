@@ -30,6 +30,7 @@ export function TaskSessionSlot({
   onOpenSession,
   round = null,
   model = null,
+  agentName = null,
 }: {
   session: Session | undefined;
   role: "worker" | "review";
@@ -38,6 +39,8 @@ export function TaskSessionSlot({
   /** #4177 — the worker session's round name, said instead of the role. */
   round?: string | null;
   model?: string | null;
+  /** The agent the logo stands for, said in the accessible name (#4385). */
+  agentName?: string | null;
 }) {
   const name = round ?? role;
   if (!session) {
@@ -111,6 +114,7 @@ export function TaskSessionSlot({
           <span className="task-card-session-strip-name">{name}</span>
           <span className="task-card-session-strip-status"> · {label}</span>
         </span>
+        {agentName && <span className="visually-hidden">, agent {agentName}</span>}
       </button>
       <SetupBadge sessionId={session.id} status={session.setupStatus} />
     </span>
