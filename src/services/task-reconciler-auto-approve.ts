@@ -76,6 +76,8 @@ import {
   recordAutoApproveHold,
 } from "./task-auto-approve-hold.js";
 import { isReturnCurrent } from "./task-review-return-record.js";
+import { logActualStep } from "./task-next-step-log.js";
+import { pruneNextStepShadow, shadowNextStep } from "./task-next-step-shadow.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -860,6 +862,7 @@ async function attemptAutoApprove(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
+  installRoundsCap: number,
 ): Promise<"pure-wait" | undefined> {
   // Fresh review, PR #784: `current` is left `null` (not returned-out-of)
   // on a thrown CI lookup — attemptReturnPrCommentsToWorker's own doc
@@ -882,6 +885,9 @@ async function attemptAutoApprove(
       "task reconcile: auto-approve CI lookup failed — waiting to retry",
     );
   }
+
+  // #4511 — logged only, before any path below acts.
+  if (current) shadowNextStep(app, task, project, current, installRoundsCap);
 
   // Every return below that does not approve records why, for the board.
   const held = async (reason: AutoApproveHoldReason): Promise<undefined> => {
@@ -1040,6 +1046,7 @@ async function attemptAutoApprove(
       { taskId: task.id, prNumber: task.prNumber, prUrl: outcome.task.prUrl },
       "task reconcile: auto-approved",
     );
+    logActualStep(app, task.id, "approve");
     // Hermes review, PR #768 — drop the retry-state entry rather than
     // leaving it to linger until the 500-cap evicts it (same fix as the
     // merge sweep's own clearMergeState, PR #763's Hermes finding). Not
@@ -1237,6 +1244,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
       and(eq(tasks.status, "reviewing"), eq(projects.autoApprove, true), isNotNull(tasks.prNumber)),
     )
     .all();
+  pruneNextStepShadow(rows.map((r) => r.task.id));
   if (rows.length === 0) return;
 
   for (const { task, project } of rows) {
@@ -1293,7 +1301,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
 
       // Recorded before the visit so one that throws still counts.
       await runTaskWork(app, task.id, async () => {
-        if ((await attemptAutoApprove(app, task, project)) === "pure-wait") {
+        const cap = resolvedTaskMaster.maxAutoReturnRounds;
+        if ((await attemptAutoApprove(app, task, project, cap)) === "pure-wait") {
           recordAutoApprovePureWait(task.id, now);
         }
       });

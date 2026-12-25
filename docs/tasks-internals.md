@@ -3715,6 +3715,53 @@ comment names it, deduped per round (`prCommentCapCommentedRounds`,
 kept in a separate map since the two triggers can each hit the cap for a
 task independently and post different text.
 
+#### Next-step decision (shadow, `#4511`)
+
+`decideNextStep` (`task-next-step.ts`) turns the facts about a pull request into
+one `step` (`wait`, `repair`, `review`, `merge`, `human`) and one `reason`.
+**Nothing acts on it yet**: the flow above is unchanged, and the decision is only
+logged next to it.
+
+Open points: a conflict, failed CI, a `changes-requested` review and unanswered PR
+comments are blocking; `approved-with-suggestions` is a non-blocking
+`suggestion`. The first matching rule wins:
+
+| Rule | When                                                                         | Step     | Reason                   |
+| ---- | ---------------------------------------------------------------------------- | -------- | ------------------------ |
+| 1    | a hold only the operator can clear                                           | `human`  | `operator`               |
+| 3a   | a blocking point, and the auto-return rounds are used up                     | `human`  | `round-limit`            |
+| 3b   | only PR comments block, the last one younger than 5 min                      | `wait`   | `comments-settling`      |
+| 3c   | a conflict, and no review of this head                                       | `repair` | `conflict-before-review` |
+| 3d   | CI, review or mergeability pending, first blocking point younger than 15 min | `wait`   | `collecting`             |
+| 3e   | any other blocking point                                                     | `repair` | `open-points`            |
+| 4a   | no blocking point, mergeability still unknown                                | `wait`   | `mergeability-pending`   |
+| 4b   | no review of this head                                                       | `review` | `needs-review`           |
+| 4b   | review running                                                               | `wait`   | `review-running`         |
+| 4c   | CI pending or unknown                                                        | `wait`   | `ci-pending`             |
+| 4d   | suggestions open and no suggestions round yet                                | `repair` | `suggestions`            |
+| 4e   | otherwise                                                                    | `merge`  | `ready`                  |
+
+`review` means a review is due; when it starts stays with the dispatch gate. The
+shadow counts no PR comments (that needs a GitHub read it does not make), and
+reads CI from the sweep's lookup alone, which holds the Actions runs but not yet
+the check runs, so a red check from another app is not seen.
+
+The decision is computed only for tasks the sweep visits (`autoApprove` projects,
+at the sweep's backoff cadence). What it remembers per task is in memory and is
+dropped by the next sweep after the task leaves `reviewing`. An `inconclusive`
+verdict reads as no review. An error in the shadow is logged once as a warning
+and never reaches the flow.
+
+Two log lines, both at info:
+
+- `task next-step (shadow): decision`, from `attemptAutoApprove` before any path
+  acts, when the head, step, reason or sources changed: `taskId`, `headSha`,
+  `step`, `reason`, `sources`, `sinceFirstBlockingMs`.
+- `task next-step (shadow): actual`, when the flow returns a worker
+  (`return:<reason>`), spawns a rebase worker (`rebase`) or auto-approves
+  (`approve`): `taskId`, `actual`, `shadowStep`, `shadowReason`, `shadowSources`,
+  `shadowAgeMs` (nulls when no decision was computed).
+
 ### External review workflows
 
 Some repos configure their own PR-triggered review automation, separate
