@@ -14,6 +14,7 @@ import { recordTaskTransition } from "./task-state.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+import { logActualStep } from "./task-next-step-log.js";
 import {
   deferredReturnRecord,
   isReturnCurrent,
@@ -351,6 +352,7 @@ export async function autoReturnTask(
   // the previous round was still waiting on its verdict/CI must not carry
   // into the next `reviewing` stint.
   resetAutoApproveBackoff(task.id);
+  logActualStep(app, task.id, `return:${opts.reason}`);
 
   recordTaskTransition(app, {
     taskId: task.id,

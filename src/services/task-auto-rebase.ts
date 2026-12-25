@@ -48,6 +48,7 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { recordMergeError } from "./task-merge-human.js";
+import { logActualStep } from "./task-next-step-log.js";
 import { formatResetUtc, readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 
@@ -875,6 +876,7 @@ export async function attemptAutoRebase(
     { taskId: task.id, sessionId: spawnedSessionId, attempt: task.rebaseAttempts + 1 },
     "task auto-rebase: spawned a worker to resolve a merge conflict",
   );
+  logActualStep(app, task.id, "rebase");
   return "spawned";
 }
 
