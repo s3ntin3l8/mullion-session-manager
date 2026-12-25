@@ -21,6 +21,7 @@ import {
 import { screen, fireEvent } from "@testing-library/react";
 import { act } from "react";
 import { api, ApiError } from "../api/index.js";
+import { TerminalPane } from "../TerminalPane.js";
 import type { SessionTranscriptTail } from "../api/sessions.js";
 import { useDashboardStore } from "../store/index.js";
 import { registerTerminalInput } from "../terminalInputRegistry.js";
@@ -90,11 +91,14 @@ afterEach(() => {
 
 function setup({ hasTranscript = true, alternate = true } = {}) {
   stubFakeWebSocket(true);
-  renderPane();
+  const view = renderPane();
   act(() =>
-    useDashboardStore.setState({ sessions: [makeMinimalSession({ id: 1, hasTranscript })] }),
+    useDashboardStore.setState({
+      sessions: [1, 2].map((id) => makeMinimalSession({ id, hasTranscript })),
+    }),
   );
   if (alternate) stubAlternateScreen(getLatestTermInstance(), [], ["the screen"]);
+  return view;
 }
 
 async function openSheet() {
@@ -177,6 +181,22 @@ describe("TerminalPane copy sheet, conversation", () => {
     await openSheet();
     await act(async () => answer(page(NEWEST)));
     expect(textbox()).toHaveValue("");
+  });
+
+  it("drops an answer for the session the pane has switched away from", async () => {
+    const view = setup();
+    let answer!: (value: SessionTranscriptTail) => void;
+    read.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await openSheet();
+
+    act(() => view.rerender(<TerminalPane params={{ sessionId: 2 }} />));
+    stubAlternateScreen(getLatestTermInstance(), [], ["the other screen"]);
+    read.mockResolvedValueOnce(page([entry(1000, "user", "the other talk")]));
+    await openSheet();
+    expect(read).toHaveBeenLastCalledWith(2, 50);
+    await act(async () => answer(page(NEWEST)));
+
+    expect(textbox()).toHaveValue("You\nthe other talk");
   });
 
   it("opens at the end, and keeps the reader's place when older messages load", async () => {

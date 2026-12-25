@@ -122,8 +122,9 @@ export function useCopyConversation({
   const loadOlder = () => {
     const page = state.page;
     const first = page?.entries[0];
-    if (sessionId === undefined || !page || !first) return;
     const mine = request.current;
+    // No token: the sheet is closed, and no answer could be told from a stale one.
+    if (sessionId === undefined || !page || !first || mine === null) return;
     setState((s) => ({ ...s, loadingOlder: true, note: null }));
     api.getSessionTranscript(sessionId, PAGE_SIZE, first.seq).then(
       (older) => {
