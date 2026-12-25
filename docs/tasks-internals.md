@@ -2761,7 +2761,8 @@ the task's branch to fix the conflict instead of just backing off:
   base kept moving ahead of the rebases. A return that pushed nothing, whose
   head has no newer base, or where anything is unreadable changes neither limit;
   one whose commits are not on the PR yet is judged on a later tick. The sweep
-  runs first in the reconcile tick, and the conflict gate asks again for a round
+  runs before the reviewing-task pass in the reconcile tick, and the conflict
+  gate asks again for a round
   handed off in that same tick. A remote host answers on
   `/internal/git-base-ref?since=`; an older agent reads as no progress.
 - The task's status never changes as a _direct_ result of this function —

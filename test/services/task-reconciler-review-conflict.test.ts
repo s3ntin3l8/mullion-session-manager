@@ -54,6 +54,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { MAX_REBASE_ATTEMPTS } = await import("../../src/services/task-auto-rebase.js");
+const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler-shared.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -521,6 +522,8 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     const { app, taskId } = await handedOff({
       task: { reviewRunId: "r", reviewRunIngestedId: "r", lastReviewVerdict: "approved" },
     });
+    // An earlier suite's sweep left a backoff entry under this task id.
+    resetAutoApproveBackoff(taskId);
 
     const row = await tick(app, taskId);
     vi.unstubAllEnvs();
