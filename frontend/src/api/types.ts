@@ -797,6 +797,9 @@ export interface Session {
   /** True when the session's agent supports prompt framing/delivery — the same
    * check POST /api/sessions/:id/queued-prompts performs (#3979). */
   canQueuePrompts?: boolean;
+  /** True when the session's agent writes a transcript the server can read
+   * (GET /api/sessions/:id/transcript). It may not have reported one yet. */
+  hasTranscript?: boolean;
   /** Task Master task owning this session, if any (raw DB column). */
   taskId?: number | null;
   /** True while this session is watching its pull request (#3982/#3983). */

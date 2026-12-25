@@ -181,6 +181,22 @@ the session's status dot and has a menu button with **Open** and the kill
 entries (see "Ending a session"). The desktop dialog has no such tab: there the
 sidebar lists sessions.
 
+**Copying terminal text.** There is no way to select text inside the terminal by
+touch, so the key bar's **Copy text**, a long-press on the terminal and the find
+bar's **View scrollback as text** open a sheet with the text in a read-only box,
+and **Copy all**. It holds the terminal's history, and while a program is on the
+alternate screen the screen as it is now; a program that runs fullscreen all
+along keeps no history.
+
+For such a program, when the agent writes a transcript (Claude Code, Codex), the
+sheet has a **Conversation | Screen** switch and opens on **Conversation**: the
+newest 50 entries of the agent's own transcript, each message headed **You** or
+**Agent** and each tool call on one line, with **Load older** above them. It is
+read when the sheet opens and does not update while it is open. If it cannot be
+read (no transcript reported yet, the session not running, its host unreachable
+or too old), the sheet shows the screen and says why. **Copy all** copies
+whichever is showing.
+
 ## A session opened on the fold or the phone
 
 Between 800 and 1099px (the two halves) and on the phone, the workspace you

@@ -101,6 +101,22 @@ describe("internal routes: session transcript, scrollback, prompt, and wait-outp
         expect(notYet.json()).toMatchObject({ ok: false, status: 409 });
 
         app.pty.emitHookEvent("612", { kind: "cwd_changed", cwd: "/tmp", transcriptPath: file });
+        const tail = await app.inject({
+          method: "GET",
+          url: "/internal/sessions/612/transcript?tail=1&beforeSeq=5000",
+          headers: agentAuth(app),
+        });
+        expect(tail.json()).toMatchObject({
+          ok: true,
+          entries: [{ text: "hello agent" }],
+          older: false,
+        });
+        const both = await app.inject({
+          method: "GET",
+          url: "/internal/sessions/612/transcript?tail=1&afterSeq=0",
+          headers: agentAuth(app),
+        });
+        expect(both.statusCode).toBe(400);
         const res = await app.inject({
           method: "GET",
           url: "/internal/sessions/612/transcript?limit=5&tools=0",

@@ -36,6 +36,12 @@ export interface SubagentTranscriptPage {
   file: string;
 }
 
+// Issue #4383 — a `tail` page of the session's own conversation.
+export interface SessionTranscriptTail extends SubagentTranscriptPage {
+  /** Whether entries before these exist. */
+  older: boolean;
+}
+
 // Issue #3979 — rows from GET/POST/PATCH/DELETE /api/sessions/:id/queued-prompts (#3978).
 export type QueuedPromptStatus =
   "queued" | "delivering" | "delivered" | "expired" | "refused" | "cancelled";
@@ -178,6 +184,13 @@ export const sessionsApi = {
   // the host that runs it. "" when that host no longer holds its output.
   getRenderedScrollback: (id: number) =>
     request<{ text: string }>(`/api/sessions/${id}/scrollback?mode=rendered`),
+
+  // The newest `limit` entries of the session's conversation, or the newest before
+  // `beforeSeq`, in file order.
+  getSessionTranscript: (id: number, limit = 50, beforeSeq?: number) =>
+    request<SessionTranscriptTail>(
+      `/api/sessions/${id}/transcript?tail=1&limit=${limit}${beforeSeq === undefined ? "" : `&beforeSeq=${beforeSeq}`}`,
+    ),
 
   getSubagentTranscript: (id: number, agentId: string, afterSeq = 0, limit = 50) =>
     request<SubagentTranscriptPage>(
