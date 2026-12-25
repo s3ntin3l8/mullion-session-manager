@@ -689,7 +689,7 @@ export function UnifiedBoard({
             api={filterApi}
             projects={projects}
             phone={phone}
-            covered={covered}
+            covered={covered || statsOpen}
             compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}

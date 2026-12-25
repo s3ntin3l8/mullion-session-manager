@@ -237,6 +237,8 @@ describe("factory stats page", () => {
     scroller.scrollTop = 2000;
     act(() => useDashboardStore.getState().setTaskStatsOpen(true));
     expect(scroller.scrollTop).toBe(0);
+    // The covered row is inert, so its host status stops refreshing.
+    expect(scroller.querySelector(".tasks-panel-toolbar--phone")).toHaveAttribute("inert");
     await user.click(await screen.findByRole("button", { name: "Back" }));
     expect(scroller.scrollTop).toBe(2000);
     scroller.remove();
