@@ -53,13 +53,14 @@ const checkbox = (title: string) =>
 function fire(
   target: Element | Document,
   type: string,
-  { x = 50, y = 50, pointerType = "touch", pointerId = 1, isPrimary = true } = {},
+  { x = 50, y = 50, pointerType = "touch", pointerId = 1, isPrimary = true, button = 0 } = {},
 ) {
   const event = new MouseEvent(type, {
     bubbles: true,
     cancelable: true,
     clientX: x,
     clientY: y,
+    button,
   });
   Object.defineProperties(event, {
     pointerType: { value: pointerType },
@@ -123,6 +124,15 @@ describe("hold a card to select it", () => {
     wait(500);
     fire(card("one"), "pointerup", { pointerType: "pen" });
     expect(checkbox("one")).not.toBeNull();
+  });
+
+  it("ignores a pen's barrel button and keeps its context menu", () => {
+    fire(card("one"), "pointerdown", { pointerType: "pen", button: 2 });
+    expect(fire(card("one"), "contextmenu")).toBe(true);
+    wait(500);
+    expect(card("one")).not.toHaveClass("task-card-held");
+    fire(card("one"), "pointerup", { pointerType: "pen", button: 2 });
+    expect(checkbox("one")).toBeNull();
   });
 
   it("leaves a mouse alone", () => {

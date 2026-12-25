@@ -150,7 +150,7 @@ actually about to try, bounded three ways, cheapest first:
 unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
 describes. A trigger clears `placedByHand` on every
 status change, and `doNextAt` when the new status is `reviewing`, `done`,
-`failed`, `cancelled` or `backlog` (migration `0181`): rebuilding the `tasks`
+`failed`, `cancelled` or `backlog` (migration `0182`): rebuilding the `tasks`
 table must recreate it. Marking a task also runs a claim pass for the marked
 tasks at once (`task-claim-request.ts`), not only at the next poll. See [`tasks.md`](tasks.md#lifecycle).
 
