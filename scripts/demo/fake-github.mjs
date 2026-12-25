@@ -238,6 +238,8 @@ function issuesFor(repo) {
     {
       number: 3,
       title: "Orders list is slow with >10k rows",
+      // The epic of the seeded board task (seed.mjs); not listed as an issue itself.
+      parent: 15,
       author: "mira",
       age: 3200,
       labels: ["bug", "mullion-task"],

@@ -1,0 +1,153 @@
+/* A card narrower than 240px lays its details out in three lines (#4385):
+     1. issue and PR, the age on the right;
+     2. project (ellipsised), the epic tag on the right;
+     3. host or placement, then the badges.
+   Wider cards keep the two wrapping rows of task-board.css. The query is on the column
+   body, which is exactly as wide as its cards in every density. */
+.kanban-column-body {
+  container: task-cards / inline-size;
+}
+/* No box of its own: the two meta rows stay the card's flex children. */
+.task-card-details {
+  display: contents;
+}
+.task-card-age-short {
+  display: none;
+}
+
+@container task-cards (max-width: 239.98px) {
+  /* The wrappers drop out, so every detail is a direct item of one wrapping row, sorted
+     into lines by `order` and two full-width breaks. */
+  .task-card-details {
+    --task-line-gap: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+    min-width: 0;
+  }
+  .task-density-compact .task-card-details {
+    --task-line-gap: 3px;
+    column-gap: 4px;
+  }
+  .task-density-comfortable .task-card-details {
+    --task-line-gap: 7px;
+  }
+  .task-card-details > .task-card-meta {
+    display: contents;
+  }
+  .task-card-details::before,
+  .task-card-details::after {
+    content: "";
+    flex-basis: 100%;
+  }
+  .task-card-details::before {
+    order: 1;
+    height: var(--task-line-gap);
+  }
+  .task-card-details::after {
+    order: 3;
+  }
+  /* Line 1: the numbers are never cut; the age takes what is left. */
+  .task-card-details .task-card-issue,
+  .task-card-details .task-card-pr {
+    flex: 0 0 auto;
+  }
+  /* A zero basis: the age can never push itself onto a second line. */
+  .task-card-details .task-card-age {
+    flex: 1 1 0;
+    text-align: right;
+  }
+  .task-card-age-full {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .task-card-age-short {
+    display: inline;
+  }
+
+  /* Line 2. */
+  .task-card-details .task-card-project {
+    order: 2;
+    display: block;
+    flex: 1 1 0;
+  }
+  .task-card-details .task-card-epic {
+    order: 2;
+  }
+  .task-card-epic-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Line 3. The host and agent names give way before a badge takes another line. */
+  .task-card-details .task-card-host,
+  .task-card-details .task-card-agent {
+    order: 4;
+    display: block;
+    flex: 1 1 0;
+    max-width: max-content;
+    min-width: 34px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .task-card-details .task-card-agent {
+    order: 5;
+    min-width: 26px;
+  }
+  .task-card-details .task-card-agent svg {
+    margin-right: 3px;
+    vertical-align: -2px;
+  }
+  .task-card-details :is(.task-card-subissues, .task-card-queue, .task-card-unblocks),
+  .task-card-details :is(.task-card-awaiting-merge, .task-card-superseded),
+  .task-card-details :is(.task-card-archived, .task-card-blocked, .task-card-sync-error),
+  .task-card-details :is(.task-card-donext, .task-card-priority),
+  .task-card-details .task-card-sync-error-text {
+    order: 6;
+  }
+  /* With the project left out, the epic tag would be alone on line 2. */
+  .task-card-one-project .task-card-details .task-card-epic {
+    order: 7;
+  }
+  .task-card-details :is(.task-card-host, .task-card-agent, .task-card-subissues),
+  .task-card-details :is(.task-card-queue, .task-card-unblocks, .task-card-awaiting-merge),
+  .task-card-details :is(.task-card-superseded, .task-card-archived, .task-card-blocked),
+  .task-card-details :is(.task-card-donext, .task-card-priority, .task-card-sync-error),
+  .task-card-one-project .task-card-details .task-card-epic {
+    margin-top: var(--task-line-gap);
+  }
+
+  /* One height and type size for every badge. */
+  .task-card-details :is(.task-card-epic, .task-card-subissues, .task-card-queue),
+  .task-card-details :is(.task-card-unblocks, .task-card-awaiting-merge, .task-card-superseded),
+  .task-card-details :is(.task-card-archived, .task-card-blocked, .task-card-sync-error),
+  .task-card-details :is(.task-card-donext, .task-card-priority) {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 16px;
+    padding-block: 0;
+    padding-inline: 4px;
+    font-size: 0.625rem;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  /* Last, so no `display` above brings these back. */
+  .task-card-details .task-card-meta-spacer,
+  .task-card-details .task-card-host.task-card-host-auto,
+  .task-card-details .task-card-agent.task-card-agent-on-worker,
+  .task-card-one-project .task-card-details .task-card-project {
+    display: none;
+  }
+}

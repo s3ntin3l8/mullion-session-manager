@@ -1524,6 +1524,22 @@
       }
     },
     {
+      "name": "fold-tasks-board-cards",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["fold"],
+      "steps": [
+        { "click": "role=button[name=/^Tasks/] >> nth=0" },
+        { "waitFor": ".task-card-epic" },
+        { "hover": ".task-card:has-text(\"Orders list is slow\") .task-card-title" },
+        { "wait": 1000 }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "fold-tasks-board-views",
       "path": "/",
       "tags": ["check", "audit"],

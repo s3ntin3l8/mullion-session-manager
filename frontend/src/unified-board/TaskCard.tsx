@@ -9,7 +9,7 @@ import { matchSessionPr } from "../github/matchSessionPr.js";
 import { sessionPrDotClass } from "../lib/sidebarStatus.js";
 import { rowClassNameForSeverity } from "../sessionStatus.js";
 import { BlockedIcon, BotIcon, ClockIcon, GitHubIcon, WarningTriangleIcon } from "../ui/icons.js";
-import { formatRelativeAge } from "../relativeTime.js";
+import { formatRelativeAge, formatShortAge } from "../relativeTime.js";
 import { hostDisplayName } from "../lib/hostBadge.js";
 import {
   approvalStateText,
@@ -96,6 +96,7 @@ export function TaskCard({
   checked = false,
   onSelect,
   onStartSelecting,
+  singleProject = false,
 }: {
   task: Task;
   project:
@@ -140,6 +141,8 @@ export function TaskCard({
   onSelect?: (shift: boolean) => void;
   // Ctrl/⌘-click on a card starts the mode with it.
   onStartSelecting?: () => void;
+  // The board is filtered to one project: a narrow card leaves its name out.
+  singleProject?: boolean;
 }) {
   const [dropTarget, setDropTarget] = useState(false);
   // #3194 — a "Start fresh" that the server refused (409: the task is not
@@ -352,7 +355,7 @@ export function TaskCard({
 
   return (
     <div
-      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropTarget ? " kanban-card-drop-target" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}`}
+      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropTarget ? " kanban-card-drop-target" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}${singleProject ? " task-card-one-project" : ""}`}
       style={epicColour ? ({ "--task-epic-colour": epicColour } as CSSProperties) : undefined}
       aria-current={selected ? "true" : undefined}
       // Lets the board find a card again after its layout changes (the
@@ -401,206 +404,229 @@ export function TaskCard({
       <div className="task-card-title" title={task.title}>
         {task.title}
       </div>
-      <div className="task-card-meta task-card-meta-links">
-        {task.issueNumber !== null &&
-          (task.htmlUrl ? (
-            // D2 — was a <span> whose only use of htmlUrl was as a tooltip;
-            // the URL is right there, so make it a real link. Mirrors the PR
-            // badge below, including its suppressClickRef guard, so a drag
-            // that ends on this badge doesn't also navigate.
+      {/* One box for both rows, so a narrow card can regroup them into three lines
+          (task-card-narrow.css). */}
+      <div className="task-card-details">
+        <div className="task-card-meta task-card-meta-links">
+          {task.issueNumber !== null &&
+            (task.htmlUrl ? (
+              // D2 — was a <span> whose only use of htmlUrl was as a tooltip;
+              // the URL is right there, so make it a real link. Mirrors the PR
+              // badge below, including its suppressClickRef guard, so a drag
+              // that ends on this badge doesn't also navigate.
+              <a
+                className="task-card-issue"
+                href={task.htmlUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={openIssueLink}
+              >
+                <GitHubIcon size={11} />#{task.issueNumber}
+              </a>
+            ) : (
+              <span className="task-card-issue">
+                <GitHubIcon size={11} />#{task.issueNumber}
+              </span>
+            ))}
+          {matchedPr && (
             <a
-              className="task-card-issue"
-              href={task.htmlUrl}
+              className="task-card-pr"
+              href={matchedPr.htmlUrl}
               target="_blank"
               rel="noreferrer"
-              onClick={openIssueLink}
+              title={matchedPr.title}
+              // Hermes review, PR #577/#580 — this badge sits inside the
+              // draggable card; a drag started on it still ends with the
+              // trailing post-drop click landing on this anchor.
+              // stopPropagation alone only stops handleClick (the card's own
+              // open-task handler) from firing — it doesn't stop the
+              // anchor's own default navigation, so the PR would still open
+              // in a new tab as an unwanted side effect of the drag. Same
+              // suppressClickRef guard the card's own handleClick uses above.
+              onClick={openPrLink(matchedPr.number)}
             >
-              <GitHubIcon size={11} />#{task.issueNumber}
+              <span className={`github-panel-ci-dot ${sessionPrDotClass(matchedPr.ciStatus)}`} />
+              PR #{matchedPr.number}
             </a>
-          ) : (
-            <span className="task-card-issue">
-              <GitHubIcon size={11} />#{task.issueNumber}
-            </span>
-          ))}
-        {matchedPr && (
-          <a
-            className="task-card-pr"
-            href={matchedPr.htmlUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={matchedPr.title}
-            // Hermes review, PR #577/#580 — this badge sits inside the
-            // draggable card; a drag started on it still ends with the
-            // trailing post-drop click landing on this anchor.
-            // stopPropagation alone only stops handleClick (the card's own
-            // open-task handler) from firing — it doesn't stop the
-            // anchor's own default navigation, so the PR would still open
-            // in a new tab as an unwanted side effect of the drag. Same
-            // suppressClickRef guard the card's own handleClick uses above.
-            onClick={openPrLink(matchedPr.number)}
-          >
-            <span className={`github-panel-ci-dot ${sessionPrDotClass(matchedPr.ciStatus)}`} />
-            PR #{matchedPr.number}
-          </a>
-        )}
-        {!matchedPr && task.prNumber !== null && task.prUrl && (
-          <a
-            className="task-card-pr"
-            href={task.prUrl}
-            target="_blank"
-            rel="noreferrer"
-            onClick={openPrLink(task.prNumber)}
-          >
-            PR #{task.prNumber}
-          </a>
-        )}
-        {/* In this row, which has room to spare: they add no line of their own. */}
-        <TaskQueueBadges task={task} />
-        <span className="task-card-meta-spacer" />
-        {agentName && (
-          <span className="task-card-agent" title={`Agent: ${agentName}`}>
-            <BotIcon size={11} />
-            {agentName}
-          </span>
-        )}
-        {statusAgeLabel && <span className="task-card-age">{statusAgeLabel}</span>}
-      </div>
-      <div className="task-card-meta task-card-meta-context">
-        {project && <span className="task-card-project">{project.name}</span>}
-        {hostChip && (
-          <span className="task-card-host" title={hostChip.title}>
-            {hostChip.label}
-          </span>
-        )}
-        {/* #2841 — the epic is a colour edge on the card plus this tag, not a truncated
-            "↳ parent title" line that repeated on every card. The tag links to the epic
-            issue; the full title is its tooltip. stopPropagation + suppressClickRef for
-            the same drag-then-click reason the issue and PR links use. */}
-        {task.parentIssueNumber !== null && (
-          <a
-            className="task-card-epic"
-            href={epicUrl(task) ?? undefined}
-            target="_blank"
-            rel="noreferrer"
-            title={`Epic: ${task.parentIssueTitle ?? `#${task.parentIssueNumber}`}`}
-            onClick={openEpicLink}
-          >
-            <span className="task-card-epic-dot" aria-hidden="true" />
-            epic #{task.parentIssueNumber}
-          </a>
-        )}
-        {/* Only meaningful when this task is ITSELF someone's parent, which
-            requires the parent to also carry the task label — on the
-            reference install (branchdam) none currently do, so this
-            renders on zero cards there today. Documented so a future
-            reader doesn't mistake that for a bug. */}
-        {task.subIssueTotal !== null && task.subIssueTotal > 0 && (
-          <span className="task-card-subissues" title="Sub-issues completed">
-            {task.subIssueCompleted ?? 0}/{task.subIssueTotal}
-          </span>
-        )}
-        {/* #1015 (archive) — hidden by default (UnifiedBoard.tsx's
-            showArchived toggle), so this badge only ever renders once the
-            user has explicitly asked to see archived tasks. */}
-        {queuePosition !== undefined && (
-          <span
-            className="task-card-queue"
-            title={queuePosition === 1 ? "Next to run" : `Number ${queuePosition} in the queue`}
-          >
-            {queuePosition === 1 ? "Next up" : `Queue #${queuePosition}`}
-          </span>
-        )}
-        {unblocksCount !== undefined && (
-          <span
-            className="task-card-unblocks"
-            title={`Open blocker of ${unblocksCount} unfinished ${unblocksCount === 1 ? "task" : "tasks"}`}
-          >
-            Unblocks {unblocksCount}
-          </span>
-        )}
-        {isAwaitingMerge(task) && (
-          <span
-            className="task-card-awaiting-merge"
-            title={awaitingMergeReason(task, project?.mergeOnApprove)}
-          >
-            PR open — needs merge
-          </span>
-        )}
-        {task.endedSupersededAt &&
-          (task.prNumber !== null && task.prUrl ? (
+          )}
+          {!matchedPr && task.prNumber !== null && task.prUrl && (
             <a
-              className="task-card-superseded"
+              className="task-card-pr"
               href={task.prUrl}
               target="_blank"
               rel="noreferrer"
               onClick={openPrLink(task.prNumber)}
             >
-              {SUPERSEDED_TEXT}
+              PR #{task.prNumber}
             </a>
-          ) : (
-            <span className="task-card-superseded">{SUPERSEDED_TEXT}</span>
-          ))}
-        {task.archivedAt !== null && (
-          <span className="task-card-archived" title="Archived">
-            Archived
-          </span>
-        )}
-        {/* #667 — the `unresolved` case only: a never-yet-checked task and
-            a verified-clear one shouldn't look identical while genuinely
-            different, so this stays a small inline chip in the meta row,
-            muted via a CSS modifier — it's a "wait and see" state, not
-            actionable. `clear` renders nothing here or below: a
-            zero-dependency task's card stays byte-identical to before
-            #667. The `blocked` case is promoted to its own full-width
-            strip below (issue: dependency badges stuck on "Checking
-            dependencies…" + blocked tasks being easy to miss) — a task
-            that will never move on its own until a human notices deserves
-            more than a chip lost in a crowded meta row. Same
-            role="img"/aria-label/aria-hidden treatment as the sync-error
-            badge below, which already carries the resolution of two
-            review rounds on that exact pattern. */}
-        {task.blockedState === "unresolved" && (
-          <span
-            className="task-card-blocked task-card-blocked-unresolved"
-            role="img"
-            title="Checking dependencies…"
-            aria-label="Dependency state not yet checked"
-          >
-            <BlockedIcon size={11} aria-hidden="true" />
-          </span>
-        )}
-        {/* D4 — #485's own detail-only sync-error banner (TaskDetail.tsx)
-            defeats its own stated motivation if a task can be happily
-            in_progress while its GitHub sync is silently broken and nothing
-            on the board says so.
-            Hermes review — this was an icon-only span with no accessible
-            name of its own: the title attribute is a hover-only tooltip, so
-            a screen reader announced an unnamed graphic. aria-label carries
-            the same text as the tooltip; the icon itself is aria-hidden so
-            it isn't announced a second time as an unlabeled image.
-            Independent review — role="img" is the conventional pairing for
-            an aria-label on an icon-conveying-status element like this
-            (vs. a plain span, which has no implicit role for
-            aria-label to attach meaning to on every screen reader). */}
-        {syncError && !workflowHold && (
-          <span
-            className="task-card-sync-error"
-            role="img"
-            title={`GitHub sync: ${syncError}`}
-            aria-label={`GitHub sync error: ${syncError}`}
-          >
-            <WarningTriangleIcon size={11} aria-hidden="true" />
-          </span>
-        )}
-        {/* Hover tooltips don't exist on touch, so the sync error above is
-            otherwise unreadable there. Hidden everywhere except phone
-            (mobile.css); aria-hidden because the icon's aria-label already
-            carries this text. */}
-        {syncError && (
-          <span className="task-card-sync-error-text" aria-hidden="true">
-            {syncError}
-          </span>
-        )}
+          )}
+          {/* In this row on a wide card, which has room to spare: they add no line of their
+              own. A narrow card moves them to its badge line. */}
+          <TaskQueueBadges task={task} />
+          <span className="task-card-meta-spacer" />
+          {agentName && (
+            // The worker row below carries the agent: a narrow card does not repeat it.
+            <span
+              className={`task-card-agent${workerSession ? " task-card-agent-on-worker" : ""}`}
+              title={`Agent: ${agentName}`}
+            >
+              <BotIcon size={11} />
+              {agentName}
+            </span>
+          )}
+          {since && statusAgeLabel && (
+            <span className="task-card-age" title={statusAgeLabel}>
+              {/* A narrow card shows the short form; the full one stays readable. */}
+              <span className="task-card-age-full">{statusAgeLabel}</span>
+              <span className="task-card-age-short" aria-hidden="true">
+                {formatShortAge(Date.parse(since))}
+              </span>
+            </span>
+          )}
+        </div>
+        <div className="task-card-meta task-card-meta-context">
+          {project && <span className="task-card-project">{project.name}</span>}
+          {hostChip && (
+            <span
+              // "auto" is the default, so a narrow card leaves it out.
+              className={`task-card-host${hostChip.label === "auto" ? " task-card-host-auto" : ""}`}
+              title={hostChip.title}
+            >
+              {hostChip.label}
+            </span>
+          )}
+          {/* #2841 — the epic is a colour edge on the card plus this tag, not a truncated
+              "↳ parent title" line that repeated on every card. The tag links to the epic
+              issue; the full title is its tooltip. stopPropagation + suppressClickRef for
+              the same drag-then-click reason the issue and PR links use. */}
+          {task.parentIssueNumber !== null && (
+            <a
+              className="task-card-epic"
+              href={epicUrl(task) ?? undefined}
+              target="_blank"
+              rel="noreferrer"
+              title={`Epic: ${task.parentIssueTitle ?? `#${task.parentIssueNumber}`}`}
+              onClick={openEpicLink}
+            >
+              <span className="task-card-epic-dot" aria-hidden="true" />
+              <span>
+                <span className="task-card-epic-word">epic</span> #{task.parentIssueNumber}
+              </span>
+            </a>
+          )}
+          {/* Only meaningful when this task is ITSELF someone's parent, which
+              requires the parent to also carry the task label — on the
+              reference install (branchdam) none currently do, so this
+              renders on zero cards there today. Documented so a future
+              reader doesn't mistake that for a bug. */}
+          {task.subIssueTotal !== null && task.subIssueTotal > 0 && (
+            <span className="task-card-subissues" title="Sub-issues completed">
+              {task.subIssueCompleted ?? 0}/{task.subIssueTotal}
+            </span>
+          )}
+          {/* #1015 (archive) — hidden by default (UnifiedBoard.tsx's
+              showArchived toggle), so this badge only ever renders once the
+              user has explicitly asked to see archived tasks. */}
+          {queuePosition !== undefined && (
+            <span
+              className="task-card-queue"
+              title={queuePosition === 1 ? "Next to run" : `Number ${queuePosition} in the queue`}
+            >
+              {queuePosition === 1 ? "Next up" : `Queue #${queuePosition}`}
+            </span>
+          )}
+          {unblocksCount !== undefined && (
+            <span
+              className="task-card-unblocks"
+              title={`Open blocker of ${unblocksCount} unfinished ${unblocksCount === 1 ? "task" : "tasks"}`}
+            >
+              Unblocks {unblocksCount}
+            </span>
+          )}
+          {isAwaitingMerge(task) && (
+            <span
+              className="task-card-awaiting-merge"
+              title={awaitingMergeReason(task, project?.mergeOnApprove)}
+            >
+              PR open — needs merge
+            </span>
+          )}
+          {task.endedSupersededAt &&
+            (task.prNumber !== null && task.prUrl ? (
+              <a
+                className="task-card-superseded"
+                href={task.prUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={openPrLink(task.prNumber)}
+              >
+                {SUPERSEDED_TEXT}
+              </a>
+            ) : (
+              <span className="task-card-superseded">{SUPERSEDED_TEXT}</span>
+            ))}
+          {task.archivedAt !== null && (
+            <span className="task-card-archived" title="Archived">
+              Archived
+            </span>
+          )}
+          {/* #667 — the `unresolved` case only: a never-yet-checked task and
+              a verified-clear one shouldn't look identical while genuinely
+              different, so this stays a small inline chip in the meta row,
+              muted via a CSS modifier — it's a "wait and see" state, not
+              actionable. `clear` renders nothing here or below: a
+              zero-dependency task's card stays byte-identical to before
+              #667. The `blocked` case is promoted to its own full-width
+              strip below (issue: dependency badges stuck on "Checking
+              dependencies…" + blocked tasks being easy to miss) — a task
+              that will never move on its own until a human notices deserves
+              more than a chip lost in a crowded meta row. Same
+              role="img"/aria-label/aria-hidden treatment as the sync-error
+              badge below, which already carries the resolution of two
+              review rounds on that exact pattern. */}
+          {task.blockedState === "unresolved" && (
+            <span
+              className="task-card-blocked task-card-blocked-unresolved"
+              role="img"
+              title="Checking dependencies…"
+              aria-label="Dependency state not yet checked"
+            >
+              <BlockedIcon size={11} aria-hidden="true" />
+            </span>
+          )}
+          {/* D4 — #485's own detail-only sync-error banner (TaskDetail.tsx)
+              defeats its own stated motivation if a task can be happily
+              in_progress while its GitHub sync is silently broken and nothing
+              on the board says so.
+              Hermes review — this was an icon-only span with no accessible
+              name of its own: the title attribute is a hover-only tooltip, so
+              a screen reader announced an unnamed graphic. aria-label carries
+              the same text as the tooltip; the icon itself is aria-hidden so
+              it isn't announced a second time as an unlabeled image.
+              Independent review — role="img" is the conventional pairing for
+              an aria-label on an icon-conveying-status element like this
+              (vs. a plain span, which has no implicit role for
+              aria-label to attach meaning to on every screen reader). */}
+          {syncError && !workflowHold && (
+            <span
+              className="task-card-sync-error"
+              role="img"
+              title={`GitHub sync: ${syncError}`}
+              aria-label={`GitHub sync error: ${syncError}`}
+            >
+              <WarningTriangleIcon size={11} aria-hidden="true" />
+            </span>
+          )}
+          {/* Hover tooltips don't exist on touch, so the sync error above is
+              otherwise unreadable there. Hidden everywhere except phone
+              (mobile.css); aria-hidden because the icon's aria-label already
+              carries this text. */}
+          {syncError && (
+            <span className="task-card-sync-error-text" aria-hidden="true">
+              {syncError}
+            </span>
+          )}
+        </div>
       </div>
       {/* Promoted `blocked` strip — see the meta row's own comment above for
           why `unresolved` stays an inline chip and `blocked` gets this
@@ -877,6 +903,7 @@ export function TaskCard({
           session={workerSession ?? undefined}
           role="worker"
           round={task.workerRoundReason ? roundLabel(task.workerRoundReason) : null}
+          agentName={agentName}
           model={task.workerRoundModel}
           theme={theme}
           onOpenSession={onOpenSession}

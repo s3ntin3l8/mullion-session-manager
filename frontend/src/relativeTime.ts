@@ -13,6 +13,12 @@ export function formatRelativeAge(epochMs: number): string {
   return `${deltaDay}d ago`;
 }
 
+// The same age where there is no room for "ago" (a narrow task card).
+export function formatShortAge(epochMs: number): string {
+  const age = formatRelativeAge(epochMs);
+  return age === "just now" ? "now" : age.replace(" ago", "");
+}
+
 // The forward-looking counterpart of formatRelativeAge — "when will this
 // happen" for a deadline in the future (a held-back review's start). A time
 // already reached reads as "any moment" rather than a negative duration.
