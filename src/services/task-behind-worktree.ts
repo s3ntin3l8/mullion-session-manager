@@ -4,8 +4,11 @@
 // as reviewed without anyone having read it.
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
-import { tasks } from "../db/schema.js";
+import { tasks, type projects } from "../db/schema.js";
 import { adoptHostRemoteHead } from "./host-git.js";
+import { resolveGitHubToken } from "./github-integration.js";
+import { getPullRequestByNumber } from "./github-write.js";
+import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { recordGithubSyncError } from "./task-github-sync.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
@@ -85,4 +88,28 @@ export async function sessionReviewedHead(
 ): Promise<string> {
   const { tip, carriesCommits } = await worktreeAheadOfPr(app, task, prHeadSha);
   return tip !== null && !carriesCommits ? tip : prHeadSha;
+}
+
+/**
+ * The pull request head as GitHub has it now, or undefined without a token.
+ * A failed read throws for an auto-approve project, so the review is ingested
+ * on a later tick instead of approving a head nothing compared (#4544).
+ */
+export async function livePrHead(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: typeof projects.$inferSelect,
+  repoRef: GitHubRepoRef,
+): Promise<string | undefined> {
+  if (task.prNumber === null) return undefined;
+  try {
+    const token = await resolveGitHubToken(app, repoRef, "read");
+    if (!token) return undefined;
+    return (await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber))
+      .headSha;
+  } catch (err) {
+    if (project.autoApprove) throw err;
+    app.log.warn({ err, taskId: task.id }, "task reconcile: failed to read the PR head at ingest");
+    return undefined;
+  }
 }
