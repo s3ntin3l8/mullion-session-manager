@@ -1468,23 +1468,24 @@ number of days just before it. A change is shown only when both periods have
 data, and for a median only when each rests on at least 5 tasks. With fewer
 than 5 tasks the page shows the task count instead of a median.
 
-| Number                     | What it is                                                            | Left out                                                                               |
-| -------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Merged per day             | Merged tasks, one value per day; the headline is the period's average | —                                                                                      |
-| Waiting time               | `queued_at` to the task's first session (median, p90)                 | tasks with no session, never queued, or queued again (a retry) after the first session |
-| First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                  |
-| Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                   |
-| Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                      |
-| Had a suggestions round    | Share with a session started for suggestions                          | tasks with no usage record                                                             |
-| Tokens per merged task     | Median of each task's sum over its sessions                           | any task with a session whose usage was never read                                     |
+| Number                     | What it is                                                            | Left out                                                                                        |
+| -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Merged per day             | Merged tasks, one value per day; the headline is the period's average | —                                                                                               |
+| Waiting time               | `queued_at` to the task's first session (median, p90)                 | tasks with no session, never queued, or queued again (a retry) after the first session          |
+| First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                           |
+| Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                            |
+| Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                               |
+| Had a suggestions round    | Share with a session started for suggestions                          | tasks with no usage record                                                                      |
+| Tokens per merged task     | Median of each task's sum over its sessions                           | tasks with no session, or with a session that has no usage record or whose usage was never read |
 
 The first start is the earliest session of the task, because `claimed_at` is
 set again every time a task goes back to a worker.
 
 The fix round counter goes up when a task returns to a worker for review
 findings, a red CI check or PR comments, and when a suggestions round asks for
-another review. Conflict, rebase and suggestions rounds, retries and a human's
-**Send back** do not raise it.
+another review. Conflict and rebase rounds, plain suggestions rounds (unless the
+worker asks for a re-review), retries and a human's **Send back** do not raise
+it.
 
 Tokens keep **new input** (input plus cache writes), **cache reads** and
 **output** apart. The shares by round type and agent are shares of new input

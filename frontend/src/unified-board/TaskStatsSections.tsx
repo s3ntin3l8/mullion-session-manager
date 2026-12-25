@@ -227,7 +227,7 @@ export function TaskStatsSections({ stats }: { stats: TaskStats }) {
           <Share
             label="Merged with no fix round"
             value={current.noFixRound}
-            help="No round spent on review findings, CI or PR comments."
+            help="No round spent on review findings, CI, PR comments or a requested re-review."
           />
           <Share
             label="Had a suggestions round"

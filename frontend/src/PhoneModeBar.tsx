@@ -144,8 +144,6 @@ export function PhoneModeBar({
     // Closed explicitly: RightSidebar closes the view on a mode change, but a
     // tap on the current mode changes nothing.
     store.closeRightSidebar();
-    // A tap on the current mode leads back to the board from the stats page.
-    store.setTaskStatsOpen(false);
     store.setViewMode(mode);
   };
   const onNew = (button: HTMLButtonElement) => {

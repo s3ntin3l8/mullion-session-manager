@@ -226,9 +226,29 @@ describe("factory stats page", () => {
     expect(useDashboardStore.getState().taskStatsOpen).toBe(false);
   });
 
+  it("opens at its top over a scrolled board and restores the position", async () => {
+    const user = userEvent.setup();
+    const scroller = document.createElement("div");
+    scroller.className = "kanban-board-overlay";
+    document.body.append(scroller);
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} phone />, {
+      container: scroller,
+    });
+    scroller.scrollTop = 2000;
+    act(() => useDashboardStore.getState().setTaskStatsOpen(true));
+    expect(scroller.scrollTop).toBe(0);
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    expect(scroller.scrollTop).toBe(2000);
+    scroller.remove();
+  });
+
   it("closes when the board is asked for something else", () => {
     const store = useDashboardStore.getState();
-    for (const leave of [() => store.setViewMode("list"), () => store.setNewTaskFormOpen(true)]) {
+    for (const leave of [
+      () => store.setViewMode("list"),
+      () => store.setViewMode("kanban"),
+      () => store.setNewTaskFormOpen(true),
+    ]) {
       store.setViewMode("kanban");
       store.setTaskStatsOpen(true);
       leave();

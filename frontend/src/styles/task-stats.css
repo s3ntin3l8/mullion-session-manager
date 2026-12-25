@@ -14,6 +14,14 @@
   background: var(--bg);
   font-size: 0.8125rem;
 }
+/* The phone scrolls the whole board in .kanban-board-overlay (mobile.css), so
+   the covered board is cut to one screen: the page opens at its top and scrolls
+   by itself. TaskStatsPage.tsx puts the board's scroll position back. */
+:where(.app[data-tier="phone"]) .kanban-unified[data-stats] {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
 .task-stats-inner {
   display: flex;
   flex-direction: column;

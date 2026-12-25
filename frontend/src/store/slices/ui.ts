@@ -712,7 +712,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         crossLinkReturn: s.viewMode === value ? s.crossLinkReturn : null,
         bellReturn: s.viewMode === value ? s.bellReturn : null,
         newTaskFormOpen: s.viewMode === value ? s.newTaskFormOpen : false,
-        taskStatsOpen: s.viewMode === value ? s.taskStatsOpen : false,
+        // Choosing a mode, the current one included, leads back to the board.
+        taskStatsOpen: false,
       }));
     },
 

@@ -49,12 +49,21 @@ export function TaskStatsPage({
   const backRef = useRef<HTMLButtonElement>(null);
   // Read while rendering: the commit hides the board, the opener with it.
   const [opener] = useState(() => document.activeElement);
+  // On the phone this element scrolls the board, and cutting the board to one
+  // screen (task-stats.css) loses the position. Read before the commit does.
+  const [boardTop] = useState(
+    () => document.querySelector(".kanban-board-overlay")?.scrollTop ?? 0,
+  );
   useEffect(() => {
+    const scroller = document.querySelector(".kanban-board-overlay");
+    if (scroller) scroller.scrollTop = 0;
     backRef.current?.focus();
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      // After the focus, which may scroll the opener into view.
+      if (scroller) scroller.scrollTop = boardTop;
     };
-  }, [opener]);
+  }, [opener, boardTop]);
 
   return (
     <div className="task-stats">
