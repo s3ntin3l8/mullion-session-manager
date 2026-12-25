@@ -54,6 +54,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { MAX_REBASE_ATTEMPTS } = await import("../../src/services/task-auto-rebase.js");
+const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler-shared.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -577,6 +578,18 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     expect(mockBaseAdvanced).not.toHaveBeenCalled();
     expect(row.rebaseOutrunCount).toBe(0);
     expect(row.needsHumanReason).toBe("rebase-exhausted");
+  });
+
+  it("does not judge the round of a failed task that was retried", async () => {
+    const { app, taskId } = await handedOff({
+      task: { status: "failed", branchName: null, completedAt: new Date() },
+    });
+
+    expect((await enqueueRetry(app, taskId)).ok).toBe(true);
+
+    const row = await getTask(app, taskId);
+    expect(row.conflictReturnProgress).toBe(false);
+    expect(row.resumeRoundReason).toBe("conflict");
   });
 
   it.each([true, false])(
