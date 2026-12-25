@@ -2,11 +2,12 @@ import { useState } from "react";
 import type { Project } from "../../api/index.js";
 import { useDashboardStore } from "../../store/index.js";
 import { Eyebrow, TextInput, Toggle } from "../../ui/primitives.js";
+import { ProjectPrioritySelect } from "../../ProjectPrioritySelect.js";
 import { parseMaxTaskWorkers } from "./maxTaskWorkers.js";
 
 // Issue #4215 — auto-claim and the task limit of each project, saved per row.
 
-type ProjectTaskPatch = Partial<Pick<Project, "autoClaim" | "maxConcurrentTasks">>;
+type ProjectTaskPatch = Partial<Pick<Project, "autoClaim" | "maxConcurrentTasks" | "priority">>;
 
 function ProjectRow({ project }: { project: Project }) {
   const updateProject = useDashboardStore((s) => s.updateProject);
@@ -64,6 +65,14 @@ function ProjectRow({ project }: { project: Project }) {
             on={autoClaim}
             ariaLabel={`Auto-claim for ${project.name}`}
             onChange={(v) => save({ autoClaim: v })}
+          />
+        </span>
+        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ color: "var(--dim)" }}>Priority</span>
+          <ProjectPrioritySelect
+            label={`Priority of ${project.name}`}
+            value={project.priority ?? "normal"}
+            onChange={(priority) => save({ priority })}
           />
         </span>
         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>

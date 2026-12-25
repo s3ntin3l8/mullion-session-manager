@@ -42,6 +42,7 @@ export function ProjectEditModal({
       initialMaxAutoReturnRounds={project.maxAutoReturnRounds}
       initialAutoClaim={project.autoClaim}
       initialMaxConcurrentTasks={project.maxConcurrentTasks}
+      initialPriority={project.priority}
       initialConventionalCommitTitles={project.conventionalCommitTitles}
       initialAutoTagRelease={project.autoTagRelease}
       // Issue #1726 / roadmap 8.12 — the project's own placement
@@ -74,6 +75,7 @@ export function ProjectEditModal({
         maxAutoReturnRounds,
         autoClaim,
         maxConcurrentTasks,
+        priority,
         conventionalCommitTitles,
         autoTagRelease,
         createDir,
@@ -102,6 +104,7 @@ export function ProjectEditModal({
           maxAutoReturnRounds,
           autoClaim,
           maxConcurrentTasks,
+          priority,
           conventionalCommitTitles,
           autoTagRelease,
           createDir,

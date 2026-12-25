@@ -67,6 +67,7 @@ const FILLABLE_SETTINGS = [
   "maxAutoReturnRounds",
   "autoClaim",
   "maxConcurrentTasks",
+  "priority",
   "conventionalCommitTitles",
   "autoTagRelease",
   "injectAgentGuide",

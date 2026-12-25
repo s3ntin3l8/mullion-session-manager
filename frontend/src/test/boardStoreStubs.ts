@@ -5,6 +5,7 @@ export const placeTask = vi.fn(
   async (_id: number, _target: object): Promise<string | null> => null,
 );
 export const setDoNext = vi.fn(async (_id: number, _on: boolean) => {});
+export const pushUndo = vi.fn((_message: string, _undo: () => void) => 1);
 // The Tasks-mode board's store surface (#3026) for tests that mock the store
 // wholesale: UnifiedBoard publishes its statuses and consumes the jump request.
 export const boardStoreStubs = {
@@ -23,6 +24,8 @@ export const boardStoreStubs = {
   // #4228 — a drop in Ready or the queue, and the "Do next" mark.
   placeTask,
   setDoNext,
+  // #4490 — the Undo message after a board action.
+  pushUndo,
   requestStatusJump: () => {},
   // #4226 — the saved views; none unless a test's own `settings` has some.
   taskViewRequest: null,

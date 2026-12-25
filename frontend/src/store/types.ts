@@ -189,6 +189,7 @@ export interface ProjectsSlice {
         | "maxAutoReturnRounds"
         | "autoClaim"
         | "maxConcurrentTasks"
+        | "priority"
         | "conventionalCommitTitles"
         | "autoTagRelease"
         | "injectAgentGuide"
@@ -490,6 +491,7 @@ export interface TasksSlice {
       smallModel?: string | null;
       reviewerModel?: string | null;
     },
+    undo?: string,
   ) => Promise<Task>;
   deleteTask: (id: number, opts?: { force?: boolean }) => Promise<void>;
   // #1015 (archive)
@@ -519,15 +521,16 @@ export interface TasksSlice {
     loadError: string | null,
   ) => Promise<number[] | null>;
   // claimed -> ready: takes a queued task out of the queue.
-  unclaimTask: (id: number) => Promise<Task>;
+  unclaimTask: (id: number, undo?: string) => Promise<Task>;
   // A drop in Ready or among the queued cards; resolves to why the card did not
   // land where it was dropped, else null.
   placeTask: (
     id: number,
     target: { beforeTaskId?: number | null; afterTaskId?: number | null },
+    undo?: string,
   ) => Promise<string | null>;
   // Sets or removes the "Do next" mark.
-  setDoNext: (id: number, on: boolean) => Promise<void>;
+  setDoNext: (id: number, on: boolean, undo?: string) => Promise<void>;
   // reviewing -> done: pushes the branch, opens a PR, closes the issue.
   // #1020 — `force` bypasses the tracking-epic warning (#1020 advisory,
   // server returns 409 for an approve that would close a tracking epic with
@@ -1191,6 +1194,10 @@ export interface Toast {
   // not need a second mechanism.
   kind: "info" | "success" | "error";
   message: string;
+  /** A button on the toast; taking it dismisses the toast. */
+  action?: { label: string; run: () => void };
+  /** How long it stays, when its kind's default is not right. */
+  durationMs?: number;
 }
 
 export interface ToastsSlice {
@@ -1198,6 +1205,8 @@ export interface ToastsSlice {
   // Returns the new toast's id so a caller can dismiss it early.
   pushToast: (input: { message: string; kind?: Toast["kind"] }) => number;
   dismissToast: (id: number) => void;
+  // #4490 — "Undo" for the last board action; it replaces the one before.
+  pushUndo: (message: string, undo: () => void) => number;
   clearToasts: () => void;
   // `message` is the actionable headline; `detail` is the raw error text,
   // appended only when it says something the headline does not.

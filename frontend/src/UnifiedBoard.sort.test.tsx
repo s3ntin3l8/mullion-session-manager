@@ -146,7 +146,11 @@ describe("UnifiedBoard Sort by", () => {
     board();
     fireEvent.dragStart(card("five"), drag(4));
     fireEvent.drop(card("thirty"), drag(4));
-    expect(updateTask).toHaveBeenCalledWith(4, { status: "ready", boardOrder: 3 });
+    expect(updateTask).toHaveBeenCalledWith(
+      4,
+      { status: "ready", boardOrder: 3 },
+      expect.any(String),
+    );
     expect(updateTask).toHaveBeenCalledTimes(1);
   });
 

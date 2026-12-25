@@ -61,6 +61,13 @@
     "frontend/src/unified-board/TaskFilterBar.tsx",
     "frontend/src/unified-board/StackedBoard.tsx"
   ],
+  "tasks-epic-next": [
+    "frontend/src/unified-board/EpicDoNext.tsx",
+    "frontend/src/unified-board/TaskLaneHeader.tsx",
+    "frontend/src/unified-board/TaskQueueMarks.tsx",
+    "frontend/src/unified-board/taskLanes.ts",
+    "src/shared/task-queue-order.ts"
+  ],
   "tasks-filter-menu": [
     "frontend/src/unified-board/FilterPopover.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"
@@ -282,6 +289,7 @@
     "frontend/src/taskConfig.ts"
   ],
   "settings-task-master-projects": [
+    "frontend/src/ProjectPrioritySelect.tsx",
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
     "frontend/src/settings/sections/maxTaskWorkers.ts",

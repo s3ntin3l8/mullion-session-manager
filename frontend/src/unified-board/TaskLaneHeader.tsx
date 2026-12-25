@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { isPlainClick } from "../lib/sidebarLinks.js";
+import { EpicDoNext } from "./EpicDoNext.js";
 import type { EpicProgress } from "./taskLanes.js";
 
 // The header over one swimlane when the board is grouped (epic #2847, #2841): the epic's
@@ -12,6 +13,8 @@ export function TaskLaneHeader({
   progress,
   href,
   onOpen,
+  priority = null,
+  epic = null,
 }: {
   title: string;
   count: number;
@@ -21,6 +24,10 @@ export function TaskLaneHeader({
   href: string | null;
   /** Opens the epic in the right sidebar; returns false when it can't (then the href is followed). */
   onOpen?: () => boolean;
+  /** A project lane's priority; only one other than normal is shown. */
+  priority?: "high" | "low" | "normal" | null;
+  /** The epic of an epic lane, for its "Do next" button. */
+  epic?: { repo: string; number: number } | null;
 }) {
   const pct =
     progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
@@ -31,6 +38,12 @@ export function TaskLaneHeader({
     >
       {colour && <span className="task-lane-dot" aria-hidden="true" />}
       <span className="task-lane-title">{title}</span>
+      {(priority === "high" || priority === "low") && (
+        <span className={`task-card-priority task-card-priority-${priority}`}>
+          {priority === "high" ? "High" : "Low"}
+          <span className="visually-hidden"> priority project</span>
+        </span>
+      )}
       {progress && (
         <>
           <span
@@ -62,6 +75,7 @@ export function TaskLaneHeader({
           ↗
         </a>
       )}
+      {epic && <EpicDoNext repo={epic.repo} number={epic.number} />}
       <span className="kanban-column-count">{count}</span>
     </div>
   );

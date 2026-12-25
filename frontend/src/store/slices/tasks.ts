@@ -138,8 +138,8 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       return task;
     },
 
-    updateTask: async (id, patch) => {
-      const task = await api.updateTask(id, patch);
+    updateTask: async (id, patch, undo) => {
+      const task = await (undo ? api.updateTask(id, patch, undo) : api.updateTask(id, patch));
       void get().refreshTasks();
       return task;
     },
@@ -206,17 +206,18 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       return task;
     },
 
-    placeTask: async (id, target) => {
-      const { notice } = await api.placeTask(id, target);
+    placeTask: async (id, target, undo) => {
+      const { notice } = await (undo ? api.placeTask(id, target, undo) : api.placeTask(id, target));
       await get().refreshTasks();
       return notice;
     },
-    setDoNext: async (id, on) => {
-      await (on ? api.markDoNext(id) : api.removeDoNext(id));
+    setDoNext: async (id, on, undo) => {
+      if (!on) await api.removeDoNext(id);
+      else await (undo ? api.markDoNext(id, undo) : api.markDoNext(id));
       await get().refreshTasks();
     },
-    unclaimTask: async (id) => {
-      const task = await api.unclaimTask(id);
+    unclaimTask: async (id, undo) => {
+      const task = await (undo ? api.unclaimTask(id, undo) : api.unclaimTask(id));
       void get().refreshTasks();
       // Said here so the drag and both buttons all say it.
       const { taskMasterEnabled, settings, projects, pushToast } = get();

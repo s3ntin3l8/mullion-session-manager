@@ -75,6 +75,26 @@
   color: var(--r);
 }
 
+.toast-action {
+  flex: none;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-solid);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--seg);
+}
+
+.toast-action:focus-visible {
+  outline: 2px solid var(--accent-solid);
+}
+
 .toast-dismiss {
   display: flex;
   align-items: center;

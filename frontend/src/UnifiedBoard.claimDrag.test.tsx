@@ -171,9 +171,9 @@ describe("UnifiedBoard unclaim by drag", () => {
     expect(column("ready")).toHaveClass("kanban-column-accepting");
     expect(column("backlog")).not.toHaveClass("kanban-column-accepting");
     dropOnHalf(card("later"), drag(3).dataTransfer, "upper");
-    expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(3);
+    expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(3, expect.any(String));
     await vi.waitFor(() =>
-      expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 5 }),
+      expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 5 }, expect.any(String)),
     );
   });
 

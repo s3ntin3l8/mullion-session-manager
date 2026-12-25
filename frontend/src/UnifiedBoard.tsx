@@ -52,6 +52,7 @@ import { PhoneLaneStrip } from "./unified-board/PhoneLaneStrip.js";
 import { usePhoneLaneSwipe } from "./unified-board/usePhoneLaneSwipe.js";
 import { needsYouReason } from "./github/taskMasterSummary.js";
 import { openEpicInSidebar } from "./lib/sidebarLinks.js";
+import { newUndoToken, offerUndo } from "./undoAction.js";
 import { StackedBoard } from "./unified-board/StackedBoard.js";
 import { dragAutoScroll } from "./unified-board/dragAutoScroll.js";
 import { TaskActionBar } from "./unified-board/TaskActionBar.js";
@@ -484,14 +485,21 @@ export function UnifiedBoard({
       return;
     }
     const saveFailed = fail("Failed to save the reordered task");
+    // #4490 — one token for every request of this drop.
+    const token = newUndoToken();
+    const movedOn = () => offerUndo(token, `Moved "${dragged.title}"`);
     // Ready and queued cards go through one endpoint, by neighbour.
     if (!outOfOrder && isQueueStatus(targetStatus)) {
       const { placeTask, unclaimTask } = useDashboardStore.getState();
       const target = dropNeighbour(scope, draggedId, targetStatus, neighbour);
-      const place = () => placeTask(draggedId, target).then(setDragError, saveFailed);
+      const place = () =>
+        placeTask(draggedId, target, token).then((notice) => {
+          setDragError(notice);
+          movedOn();
+        }, saveFailed);
       if (action === "unclaim") {
         // Leave the queue first; only then give the card its place in Ready.
-        unclaimTask(draggedId).then(place, fail("Failed to move the task back to Ready"));
+        unclaimTask(draggedId, token).then(place, fail("Failed to move the task back to Ready"));
       } else void place();
       return;
     }
@@ -499,23 +507,35 @@ export function UnifiedBoard({
       // It joins the end of Ready by itself.
       useDashboardStore
         .getState()
-        .unclaimTask(draggedId)
-        .catch(fail("Failed to move the task back to Ready"));
+        .unclaimTask(draggedId, token)
+        .then(movedOn, fail("Failed to move the task back to Ready"));
       return;
     }
     const targetIndex = outOfOrder
       ? orderTasksForColumn(tasks, targetStatus).length
       : dropIndex(tasks, scope, targetStatus, draggedId, neighbour);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
-    for (const update of updates) {
+    const saves = updates.map((update) => {
       const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
         boardOrder: update.boardOrder,
       };
       if (update.id === draggedId && update.status !== dragged.status) {
         patch.status = update.status as "backlog" | "ready";
       }
-      useDashboardStore.getState().updateTask(update.id, patch).catch(saveFailed);
-    }
+      return useDashboardStore
+        .getState()
+        .updateTask(update.id, patch, token)
+        .then(
+          () => true,
+          (err: unknown) => {
+            saveFailed(err);
+            return false;
+          },
+        );
+    });
+    void Promise.all(saves).then((saved) => {
+      if (saved.includes(true)) movedOn();
+    });
   };
 
   // A card click selects the task and shows its detail (#2843: the board no
@@ -836,6 +856,19 @@ export function UnifiedBoard({
                       {grouped && (
                         <TaskLaneHeader
                           title={lane.title}
+                          priority={
+                            groupBy === "project"
+                              ? (projectsById.get(Number(lane.key))?.priority ?? null)
+                              : null
+                          }
+                          epic={
+                            epicKey !== null && sample?.parentIssueRepo && sample.parentIssueNumber
+                              ? {
+                                  repo: sample.parentIssueRepo,
+                                  number: sample.parentIssueNumber,
+                                }
+                              : null
+                          }
                           count={lane.tasks.length}
                           colour={
                             epicKey !== null ? `var(--lane-${epicColourSlot(epicKey)})` : null

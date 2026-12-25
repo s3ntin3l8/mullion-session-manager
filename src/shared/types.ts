@@ -484,6 +484,15 @@ export interface TaskMoveResult {
   skipped: { taskId: number; reason: string }[];
 }
 
+// #4490 — POST /api/task-undo/:token. `skipped` counts what had changed since.
+export interface TaskUndoResult {
+  restored: number;
+  /** Tasks left alone because they changed since. */
+  skipped: number;
+  /** Epic marks left alone for the same reason. */
+  epicsSkipped: number;
+}
+
 // #4218 — a task's open prerequisites (GET /api/tasks/:id/prerequisites).
 export type TaskPrerequisiteState =
   "underway" | "automatic" | "queueable" | "backlog" | "unavailable";

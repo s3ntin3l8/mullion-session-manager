@@ -81,7 +81,8 @@ const TEXT_COLUMNS = [
   "autoApproveHold",
   // JSON array of open blockers, as task-dependencies.ts writes it.
   "blockedBy",
-  // The epic tag and a chosen host on a board card (fold-tasks-board-cards scene).
+  // The epic a task belongs to and a chosen host, for a board card
+  // (fold-tasks-board-cards and tasks-epic-next scenes).
   "parentIssueRepo",
   "parentIssueTitle",
   "hostOverride",
@@ -93,8 +94,8 @@ const INTEGER_COLUMNS = [
   // The issue a `ci-unfixable` park waits on (the card reads "Waiting for #N").
   "ciBlockerIssue",
   "issueNumber",
-  "prNumber",
   "parentIssueNumber",
+  "prNumber",
   "autoReturnRounds",
   "boardOrder",
   "nudgeCount",

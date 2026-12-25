@@ -237,8 +237,16 @@ describe("unblocks others", () => {
     localStorage.setItem("crs.taskUnblocking", "1");
     renderBoard();
     drag(card("fix(uiux): two"), column("backlog"));
-    expect(updateTask).toHaveBeenCalledWith(2, expect.objectContaining({ status: "backlog" }));
-    expect(updateTask).toHaveBeenCalledWith(2, { status: "backlog", boardOrder: 2 });
+    expect(updateTask).toHaveBeenCalledWith(
+      2,
+      expect.objectContaining({ status: "backlog" }),
+      expect.any(String),
+    );
+    expect(updateTask).toHaveBeenCalledWith(
+      2,
+      { status: "backlog", boardOrder: 2 },
+      expect.any(String),
+    );
   });
 });
 

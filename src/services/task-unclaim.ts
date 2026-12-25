@@ -6,6 +6,7 @@ import { clearDispatchBackoff } from "./task-dispatch.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
+import { recordUndo } from "./task-undo.js";
 
 export type UnclaimTaskOutcome =
   | { ok: true }
@@ -24,30 +25,36 @@ const STARTED: readonly string[] = ["in_progress", "reviewing"];
  * its branch, its worktree and its resume prompt, so the next claim
  * (enqueueTask) resumes the same work.
  */
-export function unclaimTask(app: FastifyInstance, taskId: number): UnclaimTaskOutcome {
+export function unclaimTask(
+  app: FastifyInstance,
+  taskId: number,
+  undo?: string,
+): UnclaimTaskOutcome {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
 
   const updated = app.db.transaction((tx) =>
-    tx
-      .update(tasks)
-      .set({
-        status: "ready",
-        // The back of Ready; the board then moves it to where it was dropped.
-        boardOrder: nextBoardOrder(tx, "ready"),
-        queuedAt: null,
-        failureReason: null,
-        dispatchHeld: false,
-        dispatchFailingSince: null,
-        // A queued retry's wait for a host is queue state too; the next claim
-        // decides the host again.
-        retryHostId: null,
-        retryStrandedOnHost: false,
-      })
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed"), isNull(tasks.sessionId)))
-      .run(),
+    recordUndo(app, tx, undo, [taskId], () =>
+      tx
+        .update(tasks)
+        .set({
+          status: "ready",
+          // The back of Ready; the board then moves it to where it was dropped.
+          boardOrder: nextBoardOrder(tx, "ready"),
+          queuedAt: null,
+          failureReason: null,
+          dispatchHeld: false,
+          dispatchFailingSince: null,
+          // A queued retry's wait for a host is queue state too; the next claim
+          // decides the host again.
+          retryHostId: null,
+          retryStrandedOnHost: false,
+        })
+        .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed"), isNull(tasks.sessionId)))
+        .run(),
+    ),
   );
 
   if (updated.changes === 0) {

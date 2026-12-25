@@ -280,6 +280,8 @@ export interface Project {
   autoClaim: boolean | null;
   // Issue #4215 — the project's task limit; null means none.
   maxConcurrentTasks: number | null;
+  // #4490 — whose tasks go first within one `Priority:`; null means normal.
+  priority?: "high" | "low" | "normal" | null;
   // #761 — off by default: the PR title is the raw task title. On, the
   // worker is asked to write a Conventional Commits title alongside its
   // usual completion signal. Mirrors projects.conventionalCommitTitles.
@@ -1539,6 +1541,10 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   placedByHand: boolean;
   // #4228 — when it was marked "Do next".
   doNextAt: string | null;
+  // #4490 — its project's priority (null = normal), and when its epic was
+  // marked "Do next" (epoch ms).
+  projectPriority?: "high" | "low" | "normal" | null;
+  epicDoNextAt?: number | null;
   // Client-side only: its place in the queue (tasksBoard.ts withQueuePlaces),
   // null for a closed task, which has none.
   queue?: QueuePlace | null;

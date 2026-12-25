@@ -1,3 +1,4 @@
+import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api/index.js";
 import { useIssue, useIssues } from "../hooks/useGitHubData.js";
@@ -518,6 +519,9 @@ function IssueRow({
   );
 }
 
+/** "owner/repo" of an issue's GitHub URL. */
+const repoOfIssueUrl = (url: string) => /\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(url)?.[1] ?? "";
+
 export function IssueDetailView({
   projectId,
   number,
@@ -647,6 +651,8 @@ export function IssueDetailView({
               </div>
             </SidebarSection>
           )}
+          {/* #4490 — shown only when this issue is an epic with tasks here. */}
+          <EpicDoNext repo={repoOfIssueUrl(issue.htmlUrl)} number={issue.number} />
           <div className="gh-detail-actions">
             {action.kind === "task" ? (
               <>

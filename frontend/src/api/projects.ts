@@ -149,6 +149,7 @@ export const projectsApi = {
         | "maxAutoReturnRounds"
         | "autoClaim"
         | "maxConcurrentTasks"
+        | "priority"
         | "conventionalCommitTitles"
         | "autoTagRelease"
         | "injectAgentGuide"

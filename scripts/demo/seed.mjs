@@ -895,8 +895,43 @@ export async function seedDemo({
           ]),
           blockedByCheckedAt: ago(0),
         },
+        // An epic with one Ready and one Backlog task (tasks-epic-next scene).
+        // fake-github lists no issue 31 or 32, so the issue sync leaves them alone.
+        {
+          title: "feat(export): Stream large exports to disk",
+          status: "ready",
+          issueNumber: 31,
+          htmlUrl: issueUrl("orbit-api", 31),
+          parentIssueNumber: 30,
+          parentIssueRepo: `${DEMO_GITHUB_OWNER}/orbit-api`,
+          parentIssueTitle: "Faster order exports",
+        },
+        {
+          title: "feat(export): Show export progress",
+          status: "backlog",
+          issueNumber: 32,
+          htmlUrl: issueUrl("orbit-api", 32),
+          parentIssueNumber: 30,
+          parentIssueRepo: `${DEMO_GITHUB_OWNER}/orbit-api`,
+          parentIssueTitle: "Faster order exports",
+        },
       ],
     }),
+  });
+  // One project ahead of the others, and one epic marked "Do next" (auto-claim
+  // is paused, so the mark queues nothing). The merge base's app has neither:
+  // it refuses the field and has no such route.
+  await api(`/api/projects/${orbitProject.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ priority: "high" }),
+  }).catch((err) => {
+    if (!String(err).includes("-> 400")) throw err;
+  });
+  await api("/api/epic-marks", {
+    method: "POST",
+    body: JSON.stringify({ repo: `${DEMO_GITHUB_OWNER}/orbit-api`, number: 30 }),
+  }).catch((err) => {
+    if (!String(err).includes("-> 404")) throw err;
   });
 
   // Merged tasks for the stats page (tasks-stats scenes), archived so the board

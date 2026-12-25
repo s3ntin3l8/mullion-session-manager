@@ -1,4 +1,7 @@
 import type { WebSocket } from "@fastify/websocket";
+import { eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { tasks } from "../db/schema.js";
 // TaskEvent now physically lives in src/shared/ws-protocol.ts. The frontend
 // previously had no typed mirror of this at all — tasksClient.ts's
 // isTaskWireMessage was a hand-written guard hardcoding a literal list of
@@ -51,4 +54,16 @@ export function getTaskEventSubscriberCountForTests(): number {
 
 export function clearTaskEventSubscribersForTests(): void {
   channel.clearSubscribersForTests();
+}
+
+/** A change to a project's place in the queue touches all its tasks; one event
+ * is enough for a board to read them again. */
+export function announceQueueChange(app: FastifyInstance, projectId: number): void {
+  const row = app.db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.projectId, projectId))
+    .limit(1)
+    .get();
+  if (row) broadcastTaskEvent({ taskId: row.id, projectId, kind: "queue", ts: Date.now() });
 }

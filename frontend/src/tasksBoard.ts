@@ -5,6 +5,7 @@
 // unit-testable without mounting anything.
 import { isSlotWaitDetail } from "../../src/shared/constants.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
+import { resolveTaskPriority } from "../../src/shared/task-priority.js";
 import { queueOrder, type QueuePlace } from "../../src/shared/task-queue-order.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
@@ -162,7 +163,11 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
   }
   // Proposals (issues Mullion's own bot filed) lead the backlog: they wait on a
   // human, and the column shows them under their own heading.
-  const proposed = (t: Task) => (status === "backlog" && t.proposalState === "proposed" ? 0 : 1);
+  // Among them `Priority: high` leads (#4490).
+  const proposed = (t: Task) => {
+    if (status !== "backlog" || t.proposalState !== "proposed") return 2;
+    return resolveTaskPriority(t.body) === "high" ? 0 : 1;
+  };
   return tasks
     .filter((t) => t.status === status)
     .sort((a, b) => proposed(a) - proposed(b) || a.boardOrder - b.boardOrder || a.id - b.id);
