@@ -22,7 +22,8 @@ export type IssueLintRule =
   | "scope"
   | "acceptance-criteria"
   | "out-of-scope"
-  | "bare-reference";
+  | "bare-reference"
+  | "size";
 
 export interface IssueLintFinding {
   rule: IssueLintRule;
@@ -172,9 +173,12 @@ function scopeLines(lines: readonly string[]): string[] {
   return inScope;
 }
 
-/** Whether a `## Scope` section exists and holds at least one list item. */
-function hasScopeItem(lines: readonly string[]): boolean {
-  return scopeLines(lines).some((line) => LIST_ITEM_RE.test(line.trim()));
+/** A larger spec is approved less often at first review and takes longer to merge (#4525). */
+const MAX_SCOPE_ITEMS = 10;
+
+/** How many list items the `## Scope` sections hold, nested ones included. */
+function countScopeItems(lines: readonly string[]): number {
+  return scopeLines(lines).filter((line) => LIST_ITEM_RE.test(line.trim())).length;
 }
 
 /** Every inline code span under `## Scope`. */
@@ -195,7 +199,14 @@ function lintSections(body: string): IssueLintFinding[] {
   const findings: IssueLintFinding[] = [];
   const warn = (rule: IssueLintRule, message: string) =>
     findings.push({ rule, severity: "warning", message });
-  if (!hasScopeItem(lines)) warn("scope", "No `## Scope` section with at least one item.");
+  const scopeItems = countScopeItems(lines);
+  if (scopeItems === 0) warn("scope", "No `## Scope` section with at least one item.");
+  if (scopeItems > MAX_SCOPE_ITEMS) {
+    warn(
+      "size",
+      `\`## Scope\` has ${scopeItems} items, more than ${MAX_SCOPE_ITEMS}: split the issue and order the parts with \`blocked_by\`.`,
+    );
+  }
   if (!hasLabelledLine(lines, /^acceptance criteria\b/i)) {
     warn("acceptance-criteria", "No acceptance criteria.");
   }
