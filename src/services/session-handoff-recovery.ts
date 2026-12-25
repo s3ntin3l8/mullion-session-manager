@@ -18,7 +18,7 @@ import {
 } from "./git-worktree-transfer.js";
 import { resolveBackend } from "./session-backend.js";
 import { untrackSessionGithubAuth } from "./session-github-auth.js";
-import { startSetupRecipe } from "./setup-recipe.js";
+import { clearRunningSetup, startSetupRecipe } from "./setup-recipe.js";
 
 /** How long an import whose response was lost may still be running. */
 export const IMPORT_SETTLE_MS = WORKTREE_IMPORT_TIMEOUT_MS;
@@ -266,8 +266,11 @@ function confirm(app: FastifyInstance, row: HandoffRow, sessionId: number): void
   const [project] = app.db.select().from(projects).where(eq(projects.id, row.projectId)).all();
   app.log.info({ handoffId: row.id, sessionId }, "handoff recovery: the session launched");
   // The create returned before this ran (session-lifecycle.ts).
-  if (session?.status === "active" && session.cwd && project) {
+  if (session?.status === "active" && session.cwd && project?.setupRecipe?.trim()) {
     startSetupRecipe(app, project, { id: sessionId, hostId: row.hostId, cwd: session.cwd });
+  } else {
+    // The create marked the row `running` before the spawn (#4359).
+    clearRunningSetup(app, sessionId, row.projectId);
   }
 }
 

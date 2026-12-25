@@ -39,7 +39,8 @@ not an arbitrary session), and so is the rest of `device`
 (`list/get/action/start/stop/discovered`, plus an emulator `device create`).
 Your own project's dock (`dock list/start/stop/logs/switch`, `dock config
 get/set` / `get_dock_config`/`set_dock_config`) and its setup recipe (`project
-setup` / `get_setup_recipe`/`set_setup_recipe`) are session-reachable too.
+setup` / `get_setup_recipe`/`set_setup_recipe`) are session-reachable too, as
+is waiting for your own setup run (`project setup --wait` / `wait_for_setup`).
 
 **The one caveat that will confuse you if you skip it:** when Mullion's
 authentication is disabled entirely on this host, the socket accepts every

@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { sessions, type projects } from "../db/schema.js";
 import { afterHostRelease, isHostHeld, startBackgroundHostStep } from "./host-holds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -390,6 +390,21 @@ function setStatus(
     .run();
   // A doorbell on the tasks channel (taskId 0 when the session is not a task's):
   // the frontend refetches its sessions list on a `setup` frame.
+  broadcastTaskEvent({ taskId: 0, projectId, kind: "setup", ts: Date.now() });
+}
+
+/** Drops a `running` status that no recipe run stands behind (#4359). Any other
+ * status is left alone. */
+export function clearRunningSetup(
+  app: FastifyInstance,
+  sessionId: number,
+  projectId: number,
+): void {
+  app.db
+    .update(sessions)
+    .set({ setupStatus: null })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.setupStatus, "running")))
+    .run();
   broadcastTaskEvent({ taskId: 0, projectId, kind: "setup", ts: Date.now() });
 }
 
