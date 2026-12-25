@@ -318,9 +318,12 @@ const CHECKS_PERMISSIONS = {
 // READ_PERMISSIONS the rollup only sees check runs the token can read, which
 // is Actions'; a third-party CI's check runs need `checks: read` and a
 // commit status (`POST /statuses` integrations) needs `statuses: read`.
+// `contents: read` is for the commit objects themselves: GraphQL does not
+// return a private repository's commits (the head commit carrying the rollup,
+// a review's `commit { oid }`) to a token without it (#4535).
 // A superset of READ_PERMISSIONS on purpose: it replaces the read token for
 // the PR queries that select the rollup, and those select pull-request data
-// too. Its own set rather than two more keys on READ_PERMISSIONS, for the
+// too. Its own set rather than three more keys on READ_PERMISSIONS, for the
 // reason ISSUES_READ_PERMISSIONS gives: an installation not yet re-approved
 // with the new grants 422s THIS mint alone — resolveChecksReadToken then
 // hands back nothing and the caller keeps the read token (Actions-only CI,
@@ -329,6 +332,7 @@ const CHECKS_READ_PERMISSIONS = {
   ...READ_PERMISSIONS,
   checks: "read",
   statuses: "read",
+  contents: "read",
 } as const;
 
 // Workflow-file pushes: WRITE_PERMISSIONS plus `workflows: write`. Never

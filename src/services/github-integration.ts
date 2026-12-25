@@ -649,7 +649,7 @@ const warnChecksReadRefused = createThrottledWarn(60 * 60_000);
  * `statusCheckRollup` (third-party check runs and commit statuses, not just
  * Actions'), or null. Deliberately no PAT fallback, unlike
  * resolveGitHubToken: every caller already holds a working read token, and
- * on an installation that has not approved `checks`/`statuses` yet (the
+ * on an installation that has not approved `checks`/`statuses`/`contents` yet (the
  * mint 422s, negative-cached like any scope) the right fallback is that
  * token — `resolveChecksReadToken(…) ?? token` — so one ungranted scope
  * never moves the PR reads off the App. With no App configured the read

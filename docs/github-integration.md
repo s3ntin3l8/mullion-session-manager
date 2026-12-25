@@ -232,7 +232,8 @@ Configuring one:
    `Read-only` covers the CI dot and repo-status widget, but not
    dispatching the release-please workflow), **Checks: Read-only** and
    **Commit statuses: Read-only** (#1672 — CI that isn't GitHub Actions; see
-   the **checks-read** set below), and **Metadata: Read-only**
+   the **checks-read** set below, which also needs Contents: Read-only, covered
+   by the Read & write above), and **Metadata: Read-only**
    permissions. No webhook subscription is needed here — that's the
    classic-App webhook path above.
 2. Generate a private key for it and install the App on whichever
@@ -309,8 +310,9 @@ write`, a permission none of the other sets grants, so it is its own set
   installation. (Reading check runs, which the relay does to continue a PR's
   session, works with any token.)
 
-- **checks-read** (#1672) — the **read** set plus Checks: read and Commit
-  statuses: read — used for the PR reads that select the head commit's
+- **checks-read** (#1672) — the **read** set plus Checks: read, Commit
+  statuses: read and Contents: read — used for the PR reads that select the
+  head commit's
   `statusCheckRollup` (the PR poller's review-state enrichment, which feeds the
   PR list's CI dot, and the PR drill-in) and for Task Master's check-run reads.
   **Auto-approve on a private repository needs Checks: read:** the **read** set
@@ -318,15 +320,19 @@ write`, a permission none of the other sets grants, so it is its own set
   grant is approved. Public repositories are readable without it. With only the
   **read** set, that rollup sees just the Actions check runs; a third-party CI's check runs need Checks:
   read, and a commit status (posted through the statuses API, the way many
-  external CI services report) needs Commit statuses: read. It is a separate
-  set, not two more keys on **read**, so an installation that hasn't
+  external CI services report) needs Commit statuses: read. On a private
+  repository, GitHub's GraphQL API returns commits only to a token with
+  Contents: read; without it the head commit's rollup and each review's commit
+  id are missing. It is a separate
+  set, not three more keys on **read**, so an installation that hasn't
   approved them yet 422s this mint alone. **It has no PAT fallback:** a
   failed mint keeps the App's own read token for those reads, which is
   exactly the Actions-only CI of before, rather than moving the PR reads to
   the PAT. To see non-Actions CI on such an install, re-approve the App:
   Settings → Developer settings → GitHub Apps → Permissions & events →
-  Repository permissions → **Checks: Read-only** and **Commit statuses:
-  Read-only**, then accept the update on the installation. The failed mint
+  Repository permissions → **Checks: Read-only**, **Commit statuses:
+  Read-only** and **Contents: Read-only** (or higher), then accept the update
+  on the installation. The failed mint
   is negative-cached like any other scope, so the change shows up once that
   cache entry expires (or after a restart). **One missing permission of the
   set fails the whole token** (Checks: read granted but Commit statuses not is

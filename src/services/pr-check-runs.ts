@@ -125,7 +125,7 @@ function warnUnreadable(
     );
     const needed = missing
       ? missing.map((permission) => `\`${permission}\``).join(" and ")
-      : "both `checks: read` and `statuses: read`";
+      : "all of `checks: read`, `statuses: read` and `contents: read`";
     hint = `. The GitHub App installation needs ${needed} granted and approved`;
   }
   warnUnreadableCheckRuns(
