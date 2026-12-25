@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
 import { checkMigrationJournal } from "../../scripts/check-migration-journal.mjs";
+import { gitEnv } from "../../src/services/git-env.js";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const SCRIPT = path.join(REPO, "scripts/rebase-migrations.mjs");
@@ -28,7 +29,7 @@ describe("rebase-migrations.mjs", () => {
   const read = (name: string) => fs.readFileSync(file(name), "utf8");
   const write = (name: string, data: string) => fs.writeFileSync(file(name), data);
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe", env: gitEnv() });
   const journal = (): Entry[] => JSON.parse(read("drizzle/meta/_journal.json")).entries;
   const run = () => spawnSync(process.execPath, [SCRIPT, "main"], { cwd: root, encoding: "utf8" });
 
@@ -99,8 +100,6 @@ describe("rebase-migrations.mjs", () => {
       }),
     );
     git("init", "-q", "-b", "main");
-    git("config", "user.name", "Test");
-    git("config", "user.email", "test@example.invalid");
     git("config", "core.autocrlf", "false");
     git("add", "-A");
     git("commit", "-qm", "init");
@@ -121,7 +120,7 @@ describe("rebase-migrations.mjs", () => {
   // Rebases onto main until it stops, then resolves the schema the way a
   // worker would.
   function stopRebase(resolved: Column[]): void {
-    expect(spawnSync("git", ["rebase", "main"], { cwd: root }).status).not.toBe(0);
+    expect(spawnSync("git", ["rebase", "main"], { cwd: root, env: gitEnv() }).status).not.toBe(0);
     writeSchema(resolved);
     git("add", "src/db/schema.ts");
   }
@@ -179,7 +178,10 @@ describe("rebase-migrations.mjs", () => {
       ["base", "one"],
     ]);
     expect(run().stderr).toBe("");
-    spawnSync("git", ["-c", "core.editor=true", "rebase", "--continue"], { cwd: root });
+    spawnSync("git", ["-c", "core.editor=true", "rebase", "--continue"], {
+      cwd: root,
+      env: gitEnv(),
+    });
     const all: Column[] = [
       ["base", "from_main"],
       ["base", "one"],
@@ -252,7 +254,7 @@ describe("rebase-migrations.mjs", () => {
   it("changes nothing while the schema has conflict markers", async () => {
     await migrate("0001_feature", [["base", "from_feature"]], 2000);
     await advanceBase();
-    expect(spawnSync("git", ["rebase", "main"], { cwd: root }).status).not.toBe(0);
+    expect(spawnSync("git", ["rebase", "main"], { cwd: root, env: gitEnv() }).status).not.toBe(0);
 
     expectRefusal("conflict markers");
   });

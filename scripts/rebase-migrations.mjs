@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from "node:util";
 import { generateSQLiteDrizzleJson } from "drizzle-kit/api";
 import { tsImport } from "tsx/esm/api";
 import { checkMigrationJournal, migrationNumber } from "./check-migration-journal.mjs";
+import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.mjs";
 
 const SCHEMA = "src/db/schema.ts";
 const JOURNAL = "drizzle/meta/_journal.json";
@@ -32,8 +33,9 @@ class Refusal extends Error {}
 let root = process.cwd();
 
 function git(...args) {
-  return execFileSync("git", args, {
+  return execFileSync("git", [...GIT_NO_AUTO_GC, ...args], {
     cwd: root,
+    env: gitEnv(),
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
