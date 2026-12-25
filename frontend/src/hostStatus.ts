@@ -124,7 +124,8 @@ export function deriveHostStatus(host: Host, click: PingState): HostStatusDispla
     // is actually knowable, and the hollow dim dot says "not there right
     // now" rather than "failed". A fleet of laptops should not look like a
     // fleet of broken machines.
-    if (host.health === "online") return { dot: "on", label: "online", color: "var(--g)" };
+    if (host.health === "online")
+      return { dot: "on", label: "online", color: "var(--status-success-fg)" };
     if (host.health === "degraded") {
       // A degraded host whose channel answered but is full says why (#2702).
       const label = host.healthReason ? host.healthReason : "missed a ping";
@@ -146,6 +147,6 @@ export function deriveHostStatus(host: Host, click: PingState): HostStatusDispla
   return {
     dot: click.status === "online" ? "on" : "off",
     label: click.status,
-    color: click.status === "online" ? "var(--g)" : "var(--r)",
+    color: click.status === "online" ? "var(--status-success-fg)" : "var(--r)",
   };
 }

@@ -82,6 +82,8 @@ import type {
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
 import type { UpdateStatus } from "../../../src/shared/types.js";
+import type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
+export type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
 export type {
@@ -408,6 +410,8 @@ export interface HostUpdateStatus {
   assetUrl: string | null;
   checksumUrl: string | null;
   status: UpdateStatus;
+  // Issue #4351 — the safe update under way, or the last one not dismissed.
+  run?: HostUpdateRun;
 }
 
 // #514 — PUT /api/integrations/github/app's response: it now verifies the

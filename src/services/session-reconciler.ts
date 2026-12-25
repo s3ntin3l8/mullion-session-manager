@@ -1,3 +1,4 @@
+import { isHostHeld } from "./host-holds.js";
 import { captureDockExitReport, isDevServerSession } from "./dock-exit-report.js";
 import { refreshSessionUsage } from "./task-usage.js";
 import type { FastifyInstance } from "fastify";
@@ -119,6 +120,9 @@ export async function reconcileExitedSessions(app: FastifyInstance): Promise<voi
         return;
       }
       noteHostReachable(app.log, hostId, MSG_UNREACHABLE, MSG_BUSY, MSG_REJECTED);
+      // Issue #4351 — flipping a row runs cleanup on the host; the update run
+      // does its own check, and this pass picks the rows up after the release.
+      if (isHostHeld(hostId)) return;
 
       for (const row of rows) {
         try {

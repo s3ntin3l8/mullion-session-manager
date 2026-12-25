@@ -24,7 +24,7 @@ import {
 } from "./task-auto-rebase.js";
 import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-git.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveTaskWorkerHost, isTaskHostHeld, onTaskHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken, type GitHubCredentialSource } from "./github-integration.js";
 import { getPullRequestByNumber, mergePullRequest, deleteRemoteBranch } from "./github-write.js";
@@ -578,7 +578,7 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
     await runTaskStep(app, task.id, async () => {
       // Same hold as processAutoApprovals: not while the approving review is unposted.
-      if (holdsForReviewPost(task)) return;
+      if (holdsForReviewPost(task) || isTaskHostHeld(app, task)) return;
       if (!mergeRetryBackoff.shouldAttempt(task.id, now)) return;
       // #759 — see the draft-PR sweep's own comment.
       if (await isProjectGitHubPaused(app, project)) return;
@@ -595,7 +595,9 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
       // them, so this write carries the memoized SHA over untouched.
       mergeRetryBackoff.record(task.id, now);
 
-      await runTaskWork(app, task.id, () => attemptMerge(app, task, project));
+      await runTaskWork(app, task.id, async () => {
+        await onTaskHost(app, task, () => attemptMerge(app, task, project));
+      });
     });
   }
 }

@@ -1,3 +1,4 @@
+import { isHostHeld } from "./host-holds.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -76,6 +77,7 @@ export async function sweepTaskSessions(app: FastifyInstance, now = Date.now()):
     let ended = 0;
     await Promise.all(
       [...byHost.entries()].map(async ([hostId, group]) => {
+        if (isHostHeld(hostId)) return; // Issue #4351 — after the release
         try {
           // A reachability probe, not a liveness gate: the result is discarded on
           // purpose. A session the host reports `dead` is still ended here, which

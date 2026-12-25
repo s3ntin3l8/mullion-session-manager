@@ -13,7 +13,7 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { computeCiStatus, fetchRunsForHeadChecked } from "./github.js";
 import type { PrCheckRuns } from "./pr-check-runs.js";
 import { resolveSessionsDirWithFallback, resolveBackend } from "./session-backend.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveTaskWorkerHost, onTaskHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import {
@@ -266,9 +266,13 @@ export async function holdConflictingReview(
   resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
   autoReturn: AutoReturn,
 ): Promise<void> {
-  await runTaskWork(app, task.id, () =>
-    resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
-  );
+  // Issue #4351 — one step, from judging the last attempt to the return: none of
+  // it on a held host, and a hold cannot start halfway through.
+  await runTaskWork(app, task.id, async () => {
+    await onTaskHost(app, task, () =>
+      resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
+    );
+  });
 }
 
 async function resolveConflictingReview(

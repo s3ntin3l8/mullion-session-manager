@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { onTaskHost, isTaskHostHeld } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -181,6 +182,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
     rows.map(async ({ task, project }) => {
       await runTaskStep(app, task.id, async () => {
         if (!task.worktreePath || task.prNumber === null) return;
+        if (isTaskHostHeld(app, task)) return;
         // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a
         // Hermes run started in that gap would be stopped by the retry.
         if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) return;
@@ -451,110 +453,114 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
   await Promise.all(
     rows.map(async (row) => {
       await runTaskStep(app, row.task.id, async () => {
-        const { task } = row;
-        const runId = task.reviewRunId;
-        if (runId === null || isUnsentRunId(runId)) return;
-        // A run the provider's rate limit already ended: waiting for the reset.
-        if (task.reviewProviderLimitedRunId === runId) return;
-        const dispatchedMs = task.reviewRunDispatchedAt?.getTime() ?? now;
-        const overdue = now - dispatchedMs >= HERMES_RUN_MAX_MS;
-        try {
-          const poll = await pollTaskReview(app, runId);
+        // Issue #4351 — one step on the host: the verdict is not latched unless the
+        // return to the worker that follows can also be sent.
+        await onTaskHost(app, row.task, async () => {
+          const { task } = row;
+          const runId = task.reviewRunId;
+          if (runId === null || isUnsentRunId(runId)) return;
+          // A run the provider's rate limit already ended: waiting for the reset.
+          if (task.reviewProviderLimitedRunId === runId) return;
+          const dispatchedMs = task.reviewRunDispatchedAt?.getTime() ?? now;
+          const overdue = now - dispatchedMs >= HERMES_RUN_MAX_MS;
+          try {
+            const poll = await pollTaskReview(app, runId);
 
-          if (poll.gone) {
-            const seen = bumpBounded(hermesGonePolls, runId);
-            if (seen < HERMES_GONE_POLLS) return;
+            if (poll.gone) {
+              const seen = bumpBounded(hermesGonePolls, runId);
+              if (seen < HERMES_GONE_POLLS) return;
+              hermesGonePolls.delete(runId);
+              await ingestHermesInconclusive(
+                app,
+                row,
+                runId,
+                "Hermes no longer knows the review run",
+                now,
+              );
+              return;
+            }
             hermesGonePolls.delete(runId);
-            await ingestHermesInconclusive(
-              app,
-              row,
-              runId,
-              "Hermes no longer knows the review run",
-              now,
-            );
-            return;
-          }
-          hermesGonePolls.delete(runId);
 
-          if (!poll.terminal) {
+            if (!poll.terminal) {
+              if (!overdue) return;
+              stopHermesRunQuietly(app, runId);
+              await ingestHermesInconclusive(
+                app,
+                row,
+                runId,
+                "The Hermes review did not finish within 60 minutes",
+                now,
+              );
+              return;
+            }
+
+            const { parsed, reason } = parseTerminalReply(poll, {
+              ignorePrevious: task.lastReviewVerdict === "approved-with-suggestions",
+            });
+            // #4096 — a provider rate limit is an outage, not a review: no verdict,
+            // no round comment and no return to the worker. Hold the run instead.
+            const limit = parsed === null ? classifyProviderLimit(poll, new Date(now)) : null;
+            if (limit !== null) {
+              const held = app.db
+                .update(tasks)
+                .set({
+                  reviewProviderLimitedRunId: runId,
+                  reviewProviderResetAt: limit.resetAt,
+                })
+                .where(
+                  and(
+                    eq(tasks.id, task.id),
+                    eq(tasks.status, "reviewing"),
+                    eq(tasks.reviewRunId, runId),
+                    or(
+                      isNull(tasks.reviewRunIngestedId),
+                      ne(tasks.reviewRunIngestedId, tasks.reviewRunId),
+                    ),
+                  ),
+                )
+                .run();
+              if (held.changes > 0) {
+                app.log.warn(
+                  { taskId: task.id, runId, resetAt: limit.resetAt?.toISOString() ?? null },
+                  "task reconcile: the review provider is rate-limited — review held, not ingested",
+                );
+              }
+              return;
+            }
+            await ingestReviewOutcome(app, {
+              ...row,
+              parsed,
+              finished: poll.status === "completed",
+              noFindingsReason: reason,
+              now,
+              backend: resolveBackend(app, resolveTaskWorkerHost(app, task)),
+              resolvedTaskMaster: resolveTaskMasterConfig(app),
+              latch: { kind: "run", runId },
+              reviewedHeadSha: task.reviewRunHeadSha ?? undefined,
+              cleanupFindingsFile: async () => {},
+            });
+          } catch (err) {
+            // Unreachable or erroring Hermes: keep waiting, unless the cap is up.
+            app.log.warn(
+              { err, taskId: task.id, runId },
+              "task reconcile: Hermes review poll failed",
+            );
             if (!overdue) return;
             stopHermesRunQuietly(app, runId);
             await ingestHermesInconclusive(
               app,
               row,
               runId,
-              "The Hermes review did not finish within 60 minutes",
+              "The Hermes review could not be read within 60 minutes",
               now,
-            );
-            return;
-          }
-
-          const { parsed, reason } = parseTerminalReply(poll, {
-            ignorePrevious: task.lastReviewVerdict === "approved-with-suggestions",
-          });
-          // #4096 — a provider rate limit is an outage, not a review: no verdict,
-          // no round comment and no return to the worker. Hold the run instead.
-          const limit = parsed === null ? classifyProviderLimit(poll, new Date(now)) : null;
-          if (limit !== null) {
-            const held = app.db
-              .update(tasks)
-              .set({
-                reviewProviderLimitedRunId: runId,
-                reviewProviderResetAt: limit.resetAt,
-              })
-              .where(
-                and(
-                  eq(tasks.id, task.id),
-                  eq(tasks.status, "reviewing"),
-                  eq(tasks.reviewRunId, runId),
-                  or(
-                    isNull(tasks.reviewRunIngestedId),
-                    ne(tasks.reviewRunIngestedId, tasks.reviewRunId),
-                  ),
-                ),
-              )
-              .run();
-            if (held.changes > 0) {
+            ).catch((ingestErr: unknown) => {
               app.log.warn(
-                { taskId: task.id, runId, resetAt: limit.resetAt?.toISOString() ?? null },
-                "task reconcile: the review provider is rate-limited — review held, not ingested",
+                { err: ingestErr, taskId: task.id },
+                "task reconcile: Hermes ingest failed",
               );
-            }
-            return;
+            });
           }
-          await ingestReviewOutcome(app, {
-            ...row,
-            parsed,
-            finished: poll.status === "completed",
-            noFindingsReason: reason,
-            now,
-            backend: resolveBackend(app, resolveTaskWorkerHost(app, task)),
-            resolvedTaskMaster: resolveTaskMasterConfig(app),
-            latch: { kind: "run", runId },
-            reviewedHeadSha: task.reviewRunHeadSha ?? undefined,
-            cleanupFindingsFile: async () => {},
-          });
-        } catch (err) {
-          // Unreachable or erroring Hermes: keep waiting, unless the cap is up.
-          app.log.warn(
-            { err, taskId: task.id, runId },
-            "task reconcile: Hermes review poll failed",
-          );
-          if (!overdue) return;
-          stopHermesRunQuietly(app, runId);
-          await ingestHermesInconclusive(
-            app,
-            row,
-            runId,
-            "The Hermes review could not be read within 60 minutes",
-            now,
-          ).catch((ingestErr: unknown) => {
-            app.log.warn(
-              { err: ingestErr, taskId: task.id },
-              "task reconcile: Hermes ingest failed",
-            );
-          });
-        }
+        });
       });
     }),
   );

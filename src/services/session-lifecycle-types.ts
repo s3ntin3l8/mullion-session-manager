@@ -346,6 +346,8 @@ export type CreateSessionResult =
   // the host's Update action. Refused before any worktree or process exists.
   | { ok: false; reason: "host-unsupported"; detail: string }
   | { ok: false; reason: "host-awaiting-approval"; detail: string }
+  // Issue #4351 — the host is held while its agent is updated.
+  | { ok: false; reason: "host-updating"; detail: string }
   // Issue #3588 — a dock session's setup recipe failed or timed out, so its
   // command was not run. `detail` names the outcome and carries the log's tail.
   | { ok: false; reason: "setup-failed"; detail: string }

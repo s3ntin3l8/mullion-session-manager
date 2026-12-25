@@ -8,7 +8,7 @@ import type {
   Host,
   HostConfig,
   HostUpdateStatus,
-  UpdateStatus,
+  HostUpdateRun,
 } from "./types.js";
 
 export const hostsApi = {
@@ -97,10 +97,14 @@ export const hostsApi = {
     request<HostUpdateStatus>(`/api/hosts/${encodeURIComponent(id)}/update`),
 
   applyHostUpdate: (id: string, opts?: { force?: boolean }) =>
-    request<UpdateStatus>(
+    request<HostUpdateRun>(
       `/api/hosts/${encodeURIComponent(id)}/update/apply${opts?.force ? "?force=true" : ""}`,
       {
         method: "POST",
       },
     ),
+
+  // Issue #4351 — forgets a finished update's result.
+  dismissHostUpdateRun: (id: string) =>
+    request<void>(`/api/hosts/${encodeURIComponent(id)}/update/run`, { method: "DELETE" }),
 };

@@ -67,6 +67,7 @@ const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.
 const { HostUnreachableError } = await import("../../src/services/remote-host-errors.js");
 const { PendingReviewReturn } = await import("../../src/db/pending-review-return.js");
 const { reviewReturnDelayMs } = await import("../../src/services/task-review-return-record.js");
+const { holdHost, releaseHost } = await import("../../src/services/host-holds.js");
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -196,6 +197,25 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
       autoReturnRounds: 1,
       pendingReviewReturn: null,
     });
+  });
+
+  it("waits for a host that is being updated, without using an attempt (#4351)", async () => {
+    const { task } = await failedReturn();
+    const before = row(task.id).pendingReviewReturn;
+    const calls = mockTerminate.mock.calls.length;
+    mockTerminate.mockResolvedValue(undefined);
+    holdHost("local", "box");
+    try {
+      later(MINUTE);
+      await reconcileTasks(app);
+      expect(mockTerminate).toHaveBeenCalledTimes(calls);
+      expect(row(task.id).pendingReviewReturn).toEqual(before);
+    } finally {
+      releaseHost("local");
+    }
+
+    await reconcileTasks(app);
+    expect(row(task.id)).toMatchObject({ status: "in_progress", pendingReviewReturn: null });
   });
 
   it("does the same when the spawn fails instead of the terminate", async () => {

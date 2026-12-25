@@ -63,6 +63,8 @@ const { closeDb } = await import("../../src/db/client.js");
 const { pushFinishedRebases, resetRebasePushState } =
   await import("../../src/services/task-rebase-push.js");
 await import("../../src/app.js");
+const { holdHost, releaseHost } = await import("../../src/services/host-holds.js");
+const { LOCAL_HOST_ID } = await import("../../src/services/host-registry.js");
 
 beforeAll(() => vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
 afterAll(() => {
@@ -103,6 +105,19 @@ describe("pushFinishedRebases", () => {
     expect(m.push).toHaveBeenCalledTimes(1);
     expect(m.push.mock.calls[0]![1]).toMatchObject({ id: task.id });
     // Settled: the next tick does not push again.
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the push for after the release while the host is held", async () => {
+    const { app } = await setup("p-rp-held");
+    holdHost(LOCAL_HOST_ID, "box");
+    try {
+      await pushFinishedRebases(app);
+      expect(m.push).not.toHaveBeenCalled();
+    } finally {
+      releaseHost(LOCAL_HOST_ID);
+    }
     await pushFinishedRebases(app);
     expect(m.push).toHaveBeenCalledTimes(1);
   });

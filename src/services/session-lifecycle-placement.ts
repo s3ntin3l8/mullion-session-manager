@@ -145,6 +145,9 @@ export interface SessionPlacement {
 /** Starts (or joins) the clone job for a host the project is not on yet and refuses the create. */
 function preparingCheckout(app: FastifyInstance, project: ProjectRow, hostId: string) {
   const job = startMaterialize(app, project.id, hostId);
+  if (job.reason === "host-updating") {
+    return { ok: false as const, reason: "host-updating" as const, detail: job.detail! };
+  }
   // A job that was already finished by the time we looked (the path landed
   // between the placement read and here) is a refusal the caller just retries.
   return {
@@ -196,7 +199,8 @@ export function resolveSessionPlacement(
   | { ok: true; placement: SessionPlacement }
   | {
       ok: false;
-      reason: "host-unknown-project" | "no-target-host" | "host-awaiting-approval";
+      reason:
+        "host-unknown-project" | "no-target-host" | "host-awaiting-approval" | "host-updating";
       detail: string;
     }
   | { ok: false; reason: "preparing-checkout"; projectId: number; hostId: string; detail: string } {

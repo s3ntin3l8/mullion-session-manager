@@ -2259,6 +2259,30 @@
       "settle": 500
     },
     {
+      "name": "settings-hosts-updating",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=\"Settings\"]"
+        },
+        {
+          "click": ".settings-nav-item:has-text(\"Hosts\")"
+        },
+        {
+          "waitFor": "text=\"Registered hosts\""
+        },
+        {
+          "waitFor": "text=\"Waiting for 2 steps to finish\""
+        },
+        {
+          "waitFor": "text=\"Updated, 1 of 5 sessions lost\""
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-task-master",
       "path": "/",
       "tags": ["check", "audit"],

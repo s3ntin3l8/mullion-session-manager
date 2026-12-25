@@ -1,3 +1,4 @@
+import { claimHostStep, hostUpdatingReason, isHostHeld, withHostSteps } from "./host-holds.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -78,6 +79,8 @@ export type RetryTaskOutcome =
         | "host-cap"
         // Issue #4332 — another dispatch is still creating a worktree there.
         | "host-busy"
+        // Issue #4351 — the retry's host is being updated: a capacity wait.
+        | "host-updating"
         | "project-cap"
         | "no-worktree"
         | "remote-not-supported"
@@ -155,6 +158,14 @@ export async function dispatchQueuedRetry(
   taskId: number,
   hooks: DispatchHooks = {},
 ): Promise<RetryTaskOutcome> {
+  return withHostSteps(() => retryOnHost(app, taskId, hooks));
+}
+
+async function retryOnHost(
+  app: FastifyInstance,
+  taskId: number,
+  hooks: DispatchHooks,
+): Promise<RetryTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
   // Only a queued retry (enqueueRetry in task-retry.ts) is resumed here; a
@@ -206,6 +217,16 @@ export async function dispatchQueuedRetry(
   // Issue #1724 — the host the task's worker ran on, which is where its
   // preserved branch lives.
   const originalHostId = resolveTaskWorkerHost(app, task, { hostId: project.hostId });
+
+  // Issue #4351 — the preserved branch is on a host being updated: wait for
+  // it rather than move elsewhere.
+  if (isHostHeld(originalHostId)) return holdForUpdate(originalHostId);
+
+  function holdForUpdate(hostId: string): RetryTaskOutcome {
+    const detail = hostUpdatingReason(getHostRow(app, hostId)?.name || hostId);
+    holdForWorkerSlot(app, task, detail);
+    return { ok: false, reason: "host-updating", detail };
+  }
 
   // Issue #2596 — read any unread host protocol (bounded) before placement,
   // exactly as the fresh-claim path does.
@@ -262,6 +283,9 @@ export async function dispatchQueuedRetry(
   // was re-placed onto (the branch is on origin there, so it is checked out
   // from origin).
   const workerHostId = decision.hostId;
+  if (!claimHostStep(workerHostId, `retrying task #${task.issueNumber ?? task.id}`)) {
+    return holdForUpdate(workerHostId);
+  }
   // The project root ON THE WORKER'S HOST. Null when the project is not
   // mapped there — and then there is no directory to resume the worktree in,
   // which is a failure rather than something to paper over with the

@@ -1,3 +1,4 @@
+import { onTaskHost } from "../services/session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import {
   getTaskById,
@@ -101,7 +102,13 @@ export function registerTaskReviewRoutes(
       });
     }
 
-    const outcome = await approveTask(app, existing, project, "approve");
+    // Issue #4351 — the promotion pushes from the task's host.
+    const outcome = await onTaskHost(app, existing, () =>
+      approveTask(app, existing, project, "approve"),
+    );
+    if (!outcome) {
+      return reply.conflict("The task's host is being updated, approve again after it");
+    }
     if (!outcome.ok) {
       switch (outcome.reason) {
         case "dirty-tree":
@@ -201,90 +208,97 @@ export function registerTaskReviewRoutes(
       // escape hatch out of a stranded review. (An unreachable host, an exited
       // session, or an agent that takes no typed prompt is handled after the
       // transition, by deliverRejectFeedback.)
-      const worker = await withReviewReturnHeld(app, taskId, () =>
-        readLiveWorkerState(app, existing),
-      );
-      if (worker.kind === "blocked") {
-        const waiting = worker.status.replace(/^awaiting_/, "").replace(/_/g, " ");
-        return reply.conflict(
-          `The task's agent is waiting on a dialog (${waiting}) — answer it, then reject again`,
+      // Issue #4351 — refused before anything changes: a reject that cannot
+      // reach the worker would fail the task.
+      const outcome = await onTaskHost(app, existing, async () => {
+        const worker = await withReviewReturnHeld(app, taskId, () =>
+          readLiveWorkerState(app, existing),
         );
-      }
-      const project = getProjectOr404(existing.projectId);
-      const feedback = request.body.feedback ?? null;
-      let target = existing;
-      if (sendBack) {
-        const reopened = await reopenApprovedTaskForReject(app, existing, project);
-        if (!reopened.ok) return reply.conflict(reopened.reason);
-        target = reopened.task;
-      }
-      const { updated, prepared } = await beginRejectSpell(app, target, project, feedback, {
-        whenUnmerged: sendBack,
-      });
-      if (!updated)
-        return reply.conflict("Task was merged or is no longer in reviewing by the time this ran");
-      recordTaskTransition(app, {
-        taskId,
-        projectId: updated.projectId,
-        from: "reviewing",
-        to: "in_progress",
-        via: "reject",
-      });
-      if (project) {
-        // Deliberately NOT awaited — same request-path latency reasoning
-        // as approve's own sync call above.
-        void syncTaskTransition(app, updated, project, "rejected", {
-          feedback: request.body.feedback,
-        });
-        // Awaited, unlike the sync above: this can change `sessionId` on
-        // the task row, and the response below should reflect that rather
-        // than the pre-reseed snapshot.
-        const reseeded = await deliverRejectFeedback(
-          app,
-          updated,
-          project,
-          feedback,
-          worker,
-          prepared,
-        );
-        if (!reseeded) {
-          // Issue #987 — a re-seed was needed (the previous session had exited,
-          // or could not take the feedback) AND it failed (spawn failure, a
-          // failed terminate, or lost a race).
-          // Leaving the task at "in_progress" here strands it with a dead
-          // session and a stale `sessionId` permanently: nothing else ever
-          // revisits it. Fail it explicitly instead, same CAS-guarded shape
-          // task-reconciler.ts's failReviewingGate/budget-exceeded paths
-          // use. Deliberately NOT calling removeWorktreeIfClean, unlike
-          // those two — a human just wrote real reject feedback onto a
-          // branch that may carry committed work worth a Retry (enqueueRetry,
-          // then dispatchQueuedRetry) picking back up, so the worktree is left in place for that.
-          const failedAt = new Date();
-          const failed = updateTask(
-            app,
-            taskId,
-            {
-              status: "failed",
-              failureReason: "re-seed spawn failed after reject",
-              completedAt: failedAt,
-              resumeSeedPrompt: null,
-            },
-            { whenStatus: "in_progress" },
+        if (worker.kind === "blocked") {
+          const waiting = worker.status.replace(/^awaiting_/, "").replace(/_/g, " ");
+          return reply.conflict(
+            `The task's agent is waiting on a dialog (${waiting}) — answer it, then reject again`,
           );
-          if (failed) {
-            recordTaskTransition(app, {
+        }
+        const project = getProjectOr404(existing.projectId);
+        const feedback = request.body.feedback ?? null;
+        let target = existing;
+        if (sendBack) {
+          const reopened = await reopenApprovedTaskForReject(app, existing, project);
+          if (!reopened.ok) return reply.conflict(reopened.reason);
+          target = reopened.task;
+        }
+        const { updated, prepared } = await beginRejectSpell(app, target, project, feedback, {
+          whenUnmerged: sendBack,
+        });
+        if (!updated)
+          return reply.conflict(
+            "Task was merged or is no longer in reviewing by the time this ran",
+          );
+        recordTaskTransition(app, {
+          taskId,
+          projectId: updated.projectId,
+          from: "reviewing",
+          to: "in_progress",
+          via: "reject",
+        });
+        if (project) {
+          // Deliberately NOT awaited — same request-path latency reasoning
+          // as approve's own sync call above.
+          void syncTaskTransition(app, updated, project, "rejected", {
+            feedback: request.body.feedback,
+          });
+          // Awaited, unlike the sync above: this can change `sessionId` on
+          // the task row, and the response below should reflect that rather
+          // than the pre-reseed snapshot.
+          const reseeded = await deliverRejectFeedback(
+            app,
+            updated,
+            project,
+            feedback,
+            worker,
+            prepared,
+          );
+          if (!reseeded) {
+            // Issue #987 — a re-seed was needed (the previous session had exited,
+            // or could not take the feedback) AND it failed (spawn failure, a
+            // failed terminate, or lost a race).
+            // Leaving the task at "in_progress" here strands it with a dead
+            // session and a stale `sessionId` permanently: nothing else ever
+            // revisits it. Fail it explicitly instead, same CAS-guarded shape
+            // task-reconciler.ts's failReviewingGate/budget-exceeded paths
+            // use. Deliberately NOT calling removeWorktreeIfClean, unlike
+            // those two — a human just wrote real reject feedback onto a
+            // branch that may carry committed work worth a Retry (enqueueRetry,
+            // then dispatchQueuedRetry) picking back up, so the worktree is left in place for that.
+            const failedAt = new Date();
+            const failed = updateTask(
+              app,
               taskId,
-              projectId: project.id,
-              from: "in_progress",
-              to: "failed",
-              via: "reject",
-            });
-            void syncTaskTransition(app, failed, project, "failed");
+              {
+                status: "failed",
+                failureReason: "re-seed spawn failed after reject",
+                completedAt: failedAt,
+                resumeSeedPrompt: null,
+              },
+              { whenStatus: "in_progress" },
+            );
+            if (failed) {
+              recordTaskTransition(app, {
+                taskId,
+                projectId: project.id,
+                from: "in_progress",
+                to: "failed",
+                via: "reject",
+              });
+              void syncTaskTransition(app, failed, project, "failed");
+            }
           }
         }
-      }
-      const final = getTaskById(app, taskId);
-      return final ?? updated;
+        const final = getTaskById(app, taskId);
+        return final ?? updated;
+      });
+      return outcome ?? reply.conflict("The task's host is being updated, reject again after it");
     },
   );
 

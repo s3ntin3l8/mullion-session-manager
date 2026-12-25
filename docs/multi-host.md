@@ -2181,13 +2181,45 @@ error, and the dot recovers on its own once the process comes back up.
 restart flips, so the final phase (`done`/`failed`) is still readable
 immediately after the restart completes.
 
-The primary refuses `POST /api/hosts/:id/update/apply` with `409` if any Task
-Master task in `claimed`, `in_progress`, or `reviewing` is currently running
-on that host (`resolveTaskWorkerHost`), because restarting the agent in the
-middle of a worker's turn interrupts hook delivery and heartbeat tracking.
-Plain interactive sessions do not block the update. Pass `?force=true` (or
-confirm "Update anyway" in Settings → Hosts & SSH bridges) to override the guard
-and restart the agent immediately.
+### Updating a host with work running on it
+
+Sessions run detached from the agent and survive its restart. What a restart
+breaks is a step the primary is running on the host at that moment (creating a
+worktree, starting or stopping a session, pushing, rebasing, cloning).
+`POST /api/hosts/:id/update/apply` therefore answers `202` and starts a run:
+
+1. **Hold.** No new changing step starts on the host.
+2. **Wait** up to 2 minutes for the changing steps already running there.
+3. **Update**, then wait until the agent is connected again on the new version.
+4. **Check** every session, task and interactive, that was alive before.
+5. **Release** the hold.
+
+A launch (worktree plus spawn) counts as one step. Read-only requests go on, as
+do requests that carry no risk when lost: the terminal palette, the background
+resource share, GitHub token refresh and acknowledged attention marks
+(`RISK_FREE_REQUEST_PATHS` in `src/services/host-holds.ts`). Terminal input is
+a stream, not a request, and is not affected. Any other changing request to a
+held host is not sent and fails with `host <name> is being updated`.
+
+While a host is held, placement passes it over for that reason; a task that
+could only run there waits as for a free worker slot, without counting towards
+the 6-hour dispatch give-up. The task and session reconcilers leave its tasks
+and sessions alone until the release, and a session started by hand on it is
+refused. The hold never changes or clears the `drained` setting.
+
+`GET /api/hosts/:id/update` carries the run as `run`: its `phase` (`waiting`,
+`updating`, `checking`, `done`, `failed`), the steps it waits for, and the
+sessions that are `lost` (alive before, dead afterwards) or `unchecked`
+(liveness still unknown after 2 minutes; never counted as lost). The Settings
+row shows the same, until dismissed (`DELETE /api/hosts/:id/update/run`).
+
+If the 2 minutes pass, nothing is updated, and the row lists what is still
+running and offers "Update anyway". `?force=true` skips the wait but still
+holds, checks and releases. A second request during a run answers `409`.
+
+The hold ends after the check, when the update fails, when the agent has not
+come back 10 minutes after the restart began, and when the primary restarts
+(runs are kept in memory only).
 
 **Bootstrapping:** an agent host running a build older than #647 has no
 `/internal/updates/*` routes at all, so the first update attempt against it

@@ -28,6 +28,7 @@ const setupRecipeModule = await import("../../src/services/setup-recipe.js");
 const materialize = await import("../../src/services/checkout-materialize.js");
 const preProvision = await import("../../src/services/pre-provision.js");
 const projectOrigin = await import("../../src/services/project-origin.js");
+const holds = await import("../../src/services/host-holds.js");
 const { detectCheckouts } = await import("../../src/services/host-checkout-detect.js");
 const { parseHostCwds } = await import("../../src/services/placement.js");
 const { parseHostCwdsMeta } = await import("../../src/services/host-cwds-meta.js");
@@ -123,6 +124,7 @@ describe("materializing a checkout", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    holds.resetHostHoldsForTests();
     app.db.delete(sessions).run();
     app.db.delete(projects).run();
     app.db.delete(hosts).where(ne(hosts.id, "local")).run();
@@ -295,6 +297,48 @@ describe("materializing a checkout", () => {
       expect(setup).toHaveBeenCalledTimes(1);
       expect(setup.mock.calls[0][1].id).toBe(project.id);
       expect(setup.mock.calls[0].slice(2)).toEqual([host, REMOTE_CWD]);
+    });
+
+    it("counts a running clone as a step of the host until it ends", async () => {
+      const host = await addHost();
+      const project = addProject(repoDir(ORIGIN));
+      let release: (v: unknown) => void = () => {};
+      vi.spyOn(hostGitModule, "cloneHostCheckout").mockReturnValue(
+        new Promise((r) => (release = r)) as never,
+      );
+      const job = materialize.startMaterialize(app, project.id, host);
+      expect(holds.runningHostSteps(host)).toEqual(["cloning"]);
+      release(cloneOk);
+      await vi.waitFor(() => expect(job.state).toBe("done"));
+      await vi.waitFor(() => expect(holds.runningHostSteps(host)).toEqual([]));
+    });
+
+    it("starts nothing on a held host, and stores no failure for it", async () => {
+      const host = await addHost();
+      const project = addProject(repoDir(ORIGIN));
+      const clone = vi.spyOn(hostGitModule, "cloneHostCheckout");
+      holds.holdHost(host, "box");
+      const job = materialize.startMaterialize(app, project.id, host);
+      expect(job).toMatchObject({ state: "failed", reason: "host-updating" });
+      expect(job.detail).toMatch(/^host .+ is being updated$/);
+      expect(materialize.getMaterializeJob(project.id, host)).toBeUndefined();
+      expect(clone).not.toHaveBeenCalled();
+    });
+
+    it("does not count a clone that a forced update cut off as a failed attempt", async () => {
+      const host = await addHost();
+      const project = addProject(repoDir(ORIGIN));
+      let release: (v: unknown) => void = () => {};
+      vi.spyOn(hostGitModule, "cloneHostCheckout").mockReturnValue(
+        new Promise((r) => (release = r)) as never,
+      );
+      const job = materialize.startMaterialize(app, project.id, host);
+      holds.holdHost(host, "box");
+      release({ ok: false, reason: "unreachable" });
+      await vi.waitFor(() => expect(job.state).toBe("failed"));
+      holds.releaseHost(host);
+      expect(materialize.takeFailedMaterialize(project.id, host)).toBeNull();
+      expect(materialize.getMaterializeJob(project.id, host)).toBeUndefined();
     });
 
     it("keeps the reason and detail of a failed clone, and writes nothing", async () => {

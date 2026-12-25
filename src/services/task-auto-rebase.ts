@@ -1,4 +1,5 @@
 import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
+import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
@@ -10,6 +11,7 @@ import type { SessionInfo } from "./pty-manager.js";
 // (session-lifecycle.ts) precisely so a service can reuse it directly.
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
 import {
+  onTaskHost,
   resolveSessionHostId,
   resolveTaskWorkerHost,
   taskWorkerSessionName,
@@ -444,7 +446,11 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
       try {
         // The hold may stop the worker: a slow kill lets the caller go on.
         await runTaskStep(app, task.id, async () => {
-          await holdRateLimitedRebase(app, task, project, session, null);
+          // Issue #4351 — a held host is left alone, so the worker's stop is
+          // never refused halfway through; the next tick judges it again.
+          await onTaskHost(app, task, () =>
+            holdRateLimitedRebase(app, task, project, session, null),
+          );
         });
       } catch (err) {
         app.log.warn(
@@ -478,6 +484,18 @@ export type RebaseOutcome = "spawned" | "waiting" | "blocked" | "declined";
  * the kind of action that opt-in exists to gate.
  */
 export async function attemptAutoRebase(
+  ...args: Parameters<typeof rebaseOnHost>
+): Promise<RebaseOutcome> {
+  const [app, task] = args;
+  return withHostSteps(async () => {
+    // Issue #4351 — one step, and none of it on a held host.
+    const hostId = resolveTaskWorkerHost(app, task);
+    if (!claimHostStep(hostId, `rebasing task #${task.issueNumber ?? task.id}`)) return "waiting";
+    return rebaseOnHost(...args);
+  });
+}
+
+async function rebaseOnHost(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,

@@ -14,6 +14,7 @@ import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protoco
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
+import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { countWorkersByHost } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
@@ -75,6 +76,8 @@ export interface PlacementCandidate {
    * ineligible for AUTOMATIC placement.
    */
   drained: boolean;
+  /** Issue #4351 — held while its agent is updated: takes nothing until then. */
+  beingUpdated?: boolean;
   /**
    * The host's capacity (issue #1721) — null when the host never reported
    * any. A host with no reading is NOT a failure: it is simply not a
@@ -286,6 +289,9 @@ export interface PlacementDecision {
    * running on the fallback host.
    */
   slotsFull?: string[];
+  /** Issue #4351 — hosts that would be eligible if they were not being
+   * updated, by name, set only when nothing else is. The caller waits. */
+  updating?: string[];
 }
 
 /**
@@ -580,6 +586,24 @@ function decideHost(
           exclusionReason(candidate, context) === taskLimitReason(candidate),
       )
       .map((candidate) => candidate.hostName ?? candidate.hostId);
+    // Issue #4351 — a held host's agent may be restarting, so it is judged as
+    // online and with a reading: what matters is that it could run this.
+    const updating = candidates
+      .filter(
+        (candidate) =>
+          candidate.beingUpdated === true &&
+          exclusionReason(
+            {
+              ...candidate,
+              beingUpdated: false,
+              online: true,
+              taskSlots: undefined,
+              capacity: candidate.capacity ?? ASSUMED_CAPACITY,
+            },
+            context,
+          ) === null,
+      )
+      .map((candidate) => candidate.hostName ?? candidate.hostId);
     return {
       hostId: context.pinnedHostId,
       reason: `no eligible host — fell back to the project's host ${context.pinnedHostId}`,
@@ -587,6 +611,7 @@ function decideHost(
       excluded,
       fellBack: true,
       ...(full.length > 0 ? { slotsFull: full } : {}),
+      ...(updating.length > 0 ? { updating } : {}),
     };
   }
 
@@ -695,6 +720,8 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
   if (platformState === "unknown") {
     return `${describePlatformFlag(context.platforms!)} (this host has not reported its platform)`;
   }
+  // Issue #4351 — ahead of "offline": the agent restarting is the update.
+  if (candidate.beingUpdated) return hostUpdatingReason(candidate.hostName ?? candidate.hostId);
   if (!candidate.online) return "offline";
   if (candidate.drained) return "parked";
   if (capacity === null) return "no capacity reported";
@@ -726,6 +753,9 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
   }
   return null;
 }
+
+/** Stands in for a held host's reading while its agent restarts. */
+const ASSUMED_CAPACITY = { loadAverage1m: 0, logicalCores: 1 } as HostCapacity;
 
 const TASK_LIMIT_MARKER = " is at its task worker limit (";
 
@@ -917,6 +947,8 @@ function collectCandidates(
       // intent, not a teardown: nothing about the host is stopped, and it
       // stays usable for manual placement.
       drained: host.drained,
+      // Issue #4351 — a separate, temporary hold; `drained` stays the user's.
+      beingUpdated: isHostHeld(host.id),
       // The local host's reading is in the context, not here (it is
       // measured live rather than polled).
       capacity: isLocal ? null : (app.hostCapacityTracker?.get(host.id)?.capacity ?? null),
@@ -1253,6 +1285,8 @@ export type TargetPlacementResult =
        * with `transient`.
        */
       slotsFull?: string[];
+      /** Issue #4351 — every host that matches is being updated. */
+      updating?: string[];
     };
 
 /** `host <id>`, `platform <p>`, or `host <id> (platform <p>)` for a target that
@@ -1306,6 +1340,7 @@ function refusalReasons(
   const why = new Set<string>();
   for (const candidate of matching) {
     if (candidate.approved === false) why.add("a matching host is awaiting approval");
+    else if (candidate.beingUpdated) why.add("a matching host is being updated");
     else if (!candidate.online) why.add(notOnlineReason(candidate));
     else if (candidate.drained) why.add("a matching host is parked/drained");
     else if ((candidate.isLocal ? localCapacity : candidate.capacity) === null) {
@@ -1462,6 +1497,15 @@ export function resolveTargetHost(
       detail: `no free worker slot on ${decision.slotsFull.join(", ")}`,
       transient: true,
       slotsFull: decision.slotsFull,
+    };
+  }
+  if (decision.fellBack && decision.updating !== undefined) {
+    // Issue #4351 — a wait like a full host, not a refusal.
+    return {
+      ok: false,
+      detail: hostUpdatingReason(decision.updating.join(", ")),
+      transient: true,
+      updating: decision.updating,
     };
   }
   if (decision.fellBack) {

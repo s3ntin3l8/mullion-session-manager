@@ -1,3 +1,5 @@
+import { HostHeldError } from "./remote-host-errors.js";
+import { afterHostRelease } from "./host-holds.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
@@ -147,6 +149,17 @@ export async function killSession(
   try {
     await resolveBackend(app, hostId).terminate(String(sessionId));
   } catch (err) {
+    // Issue #4351 — a host being updated gets the terminate after the release,
+    // or the session would keep running behind a "killed" row.
+    if (err instanceof HostHeldError) {
+      afterHostRelease(hostId, () =>
+        resolveBackend(app, hostId)
+          .terminate(String(sessionId))
+          .catch((later: unknown) => {
+            app.log.warn({ hostId, sessionId, err: later }, "deferred session terminate failed");
+          }),
+      );
+    }
     // Best-effort: an unreachable host or an agent-side 4xx must never
     // surface as a 500, and the row is already "killed" above regardless —
     // leaving it "active" would mean terminal.ts keeps offering to

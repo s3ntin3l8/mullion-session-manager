@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { startThemeOf } from "./session-start-palette.js";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
-import { projects, sessions, tasks } from "../db/schema.js";
+import { projects, sessions } from "../db/schema.js";
 import { bindingBrowserTarget } from "./browser-binding-target.js";
 import { listSessionBrowserBindings } from "./session-browsers.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveProjectHostId, resolveSessionHostId } from "./session-host.js";
+import { anyHostHeld, isHostHeld, claimHostStep, withHostSteps } from "./host-holds.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { deriveSessionStatus } from "./session-status.js";
 import { getPreviewWorktree } from "./git-worktree.js";
@@ -14,7 +15,6 @@ import { HostRequestError } from "./remote-host-client.js";
 import { isHostBusyError } from "./remote-host-errors.js";
 import { invalidateOwnedScopesCache, type SessionLiveness } from "./session-process.js";
 import { noteHostReachable, warnHostThrottled } from "./host-warn-throttle.js";
-import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 import { getAdapterPromptFraming, getAdapterTranscriptFormat } from "./hook-adapters/index.js";
 
 // Throttled per (host, message) — see host-warn-throttle.ts.
@@ -320,45 +320,27 @@ export function resolveTaskWorkerHost(
   return project?.hostId ?? resolveProjectHostId(app, task.projectId);
 }
 
-/**
- * Lists active Task Master tasks (`claimed`, `in_progress`, `reviewing`)
- * whose worker or reviewer session runs on `hostId`.
- */
-export function listActiveTasksOnHost(
+/** Issue #4351 — whether the host that runs this task is held for an update: a
+ * sweep then takes no changing step for it until the release. */
+export function isTaskHostHeld(
   app: FastifyInstance,
-  hostId: string,
-): Array<{
-  id: number;
-  issueNumber: number | null;
-  projectName: string;
-  status: string;
-}> {
-  const activeTasks = app.db
-    .select({
-      id: tasks.id,
-      issueNumber: tasks.issueNumber,
-      status: tasks.status,
-      sessionId: tasks.sessionId,
-      projectId: tasks.projectId,
-      projectName: projects.name,
-      projectHostId: projects.hostId,
-    })
-    .from(tasks)
-    .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(inArray(tasks.status, [...ACTIVE_TASK_STATUSES]))
-    .all();
+  task: Parameters<typeof resolveTaskWorkerHost>[1],
+): boolean {
+  return anyHostHeld() && isHostHeld(resolveTaskWorkerHost(app, task));
+}
 
-  // `resolveTaskWorkerHost` checks `tasks.sessionId` (the worker), which also
-  // covers the reviewer today because `task-review-spawn.ts` places the
-  // reviewer on `resolveTaskWorkerHost(task)`.
-  return activeTasks
-    .filter((row) => resolveTaskWorkerHost(app, row, { hostId: row.projectHostId }) === hostId)
-    .map((row) => ({
-      id: row.id,
-      issueNumber: row.issueNumber,
-      projectName: row.projectName,
-      status: row.status,
-    }));
+/** Issue #4351 — runs a task's multi-request work as one step on its host, so
+ * an update waits for it. Undefined, with nothing run, while the host is held. */
+export function onTaskHost<T>(
+  app: FastifyInstance,
+  task: Parameters<typeof resolveTaskWorkerHost>[1] & { id: number; issueNumber: number | null },
+  work: () => Promise<T>,
+): Promise<T | undefined> {
+  return withHostSteps(async () => {
+    const hostId = resolveTaskWorkerHost(app, task);
+    if (!claimHostStep(hostId, `working on task #${task.issueNumber ?? task.id}`)) return undefined;
+    return work();
+  });
 }
 
 // Batch size for the inArray lookup below — same value and same reasoning as

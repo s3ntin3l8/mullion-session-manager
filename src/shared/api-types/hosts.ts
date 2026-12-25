@@ -127,6 +127,31 @@ export interface UpdateStatus {
   error?: string;
 }
 
+/** Issue #4351 — a safe update of one agent host, from the hold to its release. */
+export type HostUpdateRunPhase = "waiting" | "updating" | "checking" | "done" | "failed";
+
+export interface HostUpdateRunSession {
+  id: number;
+  name: string;
+}
+
+export interface HostUpdateRun {
+  phase: HostUpdateRunPhase;
+  version: string;
+  /** The changing steps still running: while waiting, and, when `blocked`,
+   * the ones that were still running as the time limit passed. */
+  waitingFor: string[];
+  /** Failed because steps were still running; nothing was updated. */
+  blocked: boolean;
+  error: string | null;
+  /** Sessions alive before the update; null until they were counted. */
+  sessionCount: number | null;
+  /** Alive before and dead afterwards. */
+  lost: HostUpdateRunSession[];
+  /** Their liveness stayed unknown: not the same as lost. */
+  unchecked: HostUpdateRunSession[];
+}
+
 export type HostPairingState = "pending" | "paired" | "expired" | "revoked";
 
 // GET/POST /api/host-pairings (src/routes/host-pairing.ts) — the wire shapes,

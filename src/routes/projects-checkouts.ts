@@ -249,6 +249,7 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
       // A new request is a retry: a failure already shown is not replayed.
       takeFailedMaterialize(projectId, hostId);
       const job = startMaterialize(app, projectId, hostId);
+      if (job.reason === "host-updating") return reply.conflict(job.detail);
       reply.code(202);
       return { state: job.state, cwd: job.cwd, reason: job.reason, detail: job.detail };
     },

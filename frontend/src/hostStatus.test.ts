@@ -52,7 +52,7 @@ describe("deriveHostStatus (issue #246)", () => {
   it("shows green/on for an online heartbeat status", () => {
     const host = makeHost({ health: "online", lastCheckedAt: "2026-01-01T00:00:10.000Z" });
     const display = deriveHostStatus(host, NO_CLICK);
-    expect(display).toEqual({ dot: "on", label: "online", color: "var(--g)" });
+    expect(display).toEqual({ dot: "on", label: "online", color: "var(--status-success-fg)" });
   });
 
   it("shows amber/warn for a degraded heartbeat status", () => {
@@ -103,7 +103,7 @@ describe("deriveHostStatus (issue #246)", () => {
     expect(deriveHostStatus(host, click)).toEqual({
       dot: "on",
       label: "online",
-      color: "var(--g)",
+      color: "var(--status-success-fg)",
     });
   });
 

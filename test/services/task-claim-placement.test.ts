@@ -60,6 +60,7 @@ const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const placementModule = await import("../../src/services/placement.js");
 const hostGitModule = await import("../../src/services/host-git.js");
+const { holdHost, releaseHost } = await import("../../src/services/host-holds.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-claim-placement-test-${process.pid}.db`);
 
@@ -198,6 +199,55 @@ describe("claimTask", () => {
         .all();
       return session;
     }
+
+    // Issue #4351 — a host held for its agent's update.
+    it.each([
+      ["a task that requires it", "Host: MAC", "auto" as const],
+      ["an auto project whose only host it is", null, "auto" as const],
+      ["a project pinned to it", null, "pinned" as const],
+    ])("makes %s wait without a give-up clock, then starts it", async (_name, body, placement) => {
+      const { app, mac, linux, project, task, fakeBackend } = await setup(
+        `held-${placement}-${body === null}`,
+        null,
+        { placement },
+      );
+      app.db
+        .update(projects)
+        .set(
+          placement === "pinned"
+            ? { hostId: mac, cwd: MAC_CWD, hostCwds: null }
+            : { hostCwds: JSON.stringify({ [mac]: MAC_CWD }), hostId: mac, cwd: MAC_CWD },
+        )
+        .where(eq(projects.id, project.id))
+        .run();
+      if (body !== null) {
+        app.db
+          .update(tasks)
+          .set({ body: `Host: ${mac}` })
+          .where(eq(tasks.id, task.id))
+          .run();
+      }
+      void linux;
+      holdHost(mac, "mac");
+
+      const held = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(held).toMatchObject({ ok: false, reason: "placement-held" });
+      expect(getTask(app, task.id)).toMatchObject({
+        status: "claimed",
+        failureReason: expect.stringMatching(/^host .* is being updated$/),
+        dispatchFailingSince: null,
+      });
+      expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
+      // The user's own parking is neither set nor cleared.
+      const [row] = app.db.select().from(hosts).where(eq(hosts.id, mac)).all();
+      expect(row.drained).toBe(false);
+
+      releaseHost(mac);
+      await dispatchClaimedTask(app, task.id);
+      expect(getTask(app, task.id).status).toBe("in_progress");
+      await app.close();
+    });
 
     it("puts a task that requires Platform: darwin on the Mac, though another host is less loaded", async () => {
       const { app, mac, task, fakeBackend } = await setup(

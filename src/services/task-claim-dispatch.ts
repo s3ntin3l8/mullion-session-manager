@@ -1,3 +1,4 @@
+import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -284,6 +285,15 @@ export async function dispatchClaimedTask(
   taskId: number,
   hooks: DispatchHooks = {},
 ): Promise<DispatchTaskOutcome> {
+  // Issue #4351 — the launch is one step on the host it is placed on.
+  return withHostSteps(() => dispatchToHost(app, taskId, hooks));
+}
+
+async function dispatchToHost(
+  app: FastifyInstance,
+  taskId: number,
+  hooks: DispatchHooks,
+): Promise<DispatchTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   // A queued retry (resumeQueued) belongs to dispatchQueuedRetry.
   if (!task || task.status !== "claimed" || task.sessionId !== null || task.resumeQueued) {
@@ -456,6 +466,10 @@ export async function dispatchClaimedTask(
     if (!targeted.ok && targeted.slotsFull !== undefined) {
       return holdSlotWait(workerSlotWaitDetail(targeted.slotsFull));
     }
+    // Issue #4351 — a capacity wait too: no 6h give-up.
+    if (!targeted.ok && targeted.updating !== undefined) {
+      return holdSlotWait(hostUpdatingReason(targeted.updating.join(", ")));
+    }
     if (!targeted.ok && targeted.transient) {
       const requires = `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
       return holdClaim(
@@ -488,6 +502,9 @@ export async function dispatchClaimedTask(
       requiredAgent,
       ...TASK_LAUNCH_NEEDS,
     });
+    if (auto.updating !== undefined) {
+      return holdSlotWait(hostUpdatingReason(auto.updating.join(", ")));
+    }
     if (auto.slotsFull !== undefined) {
       return holdSlotWait(workerSlotWaitDetail(auto.slotsFull));
     }
@@ -514,6 +531,11 @@ export async function dispatchClaimedTask(
   // project yet. The clone is a background job (never held inside this tick):
   // hold the claim while it runs; the next sweep tick re-places and continues
   // once the path exists. A failed job is reported once, as a failed attempt.
+  // Issue #4351 — a pinned project reaches its host without a placement
+  // decision, so the hold is checked here, before anything is sent.
+  if (!claimHostStep(placement.hostId, `starting task #${task.issueNumber ?? task.id}`)) {
+    return holdSlotWait(hostUpdatingReason(hostLabel(app, placement.hostId)));
+  }
   if (placement.needsCheckout) {
     const failedJob = takeFailedMaterialize(project.id, placement.hostId);
     if (failedJob !== null) {
@@ -911,7 +933,11 @@ export async function dispatchClaimedTask(
         await release(reason);
         return { ok: false, reason: "worktree-failed", detail: reason };
       }
-      if (result.reason === "host-unsupported" || result.reason === "host-awaiting-approval") {
+      if (
+        result.reason === "host-unsupported" ||
+        result.reason === "host-awaiting-approval" ||
+        result.reason === "host-updating"
+      ) {
         // Issue #2569 / #3441 — nothing was created; report why the host refused.
         await release(result.detail);
         return { ok: false, reason: "spawn-failed", detail: result.detail };

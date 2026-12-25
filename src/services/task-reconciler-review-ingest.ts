@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { onTaskHost } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { reviewRoundLabel } from "./task-round-label.js";
@@ -216,246 +217,253 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
 
       for (const row of hostRows) {
         await runTaskStep(app, row.task.id, async () => {
-          const { task, session, project } = row;
+          // Issue #4351 — one step on the host: the verdict is not latched unless the
+          // return to the worker that follows can also be sent.
+          await onTaskHost(app, row.task, async () => {
+            const { task, session, project } = row;
 
-          // #2929 — a local null is "not adopted yet". Adopt before ingesting.
-          // Unverifiable retries until the findings grace has elapsed, then
-          // the inconclusive path below runs (same bound main already had).
-          if (
-            await healUntrackedTaskSession(app, {
-              hostId,
-              session,
-              project,
-              liveMap,
-              idleThresholdMs,
-              backend,
-              pastDeadline: now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS,
-              since: task.reviewingAt,
-            })
-          ) {
-            return;
-          }
-
-          // Every row here has a review session — the query inner-joins
-          // `sessions` on `tasks.reviewSessionId`. That matters: unlike the bare
-          // equality this replaced, `hasIngestedCurrentReview` is false for a
-          // task with no review session, so a row that slipped in without one
-          // (an outer join, a hand-built row) would fall through to ingestion.
-          const info = liveMap[String(session.id)];
-          if (hasIngestedCurrentReview(task)) {
-            // An inconclusive verdict latched against this very session may be
-            // superseded by a findings file written after the fact (a human
-            // re-prompted the reviewer once its quota recovered).
-            if (info !== undefined) {
-              await ingestLateFindings(app, {
-                task,
+            // #2929 — a local null is "not adopted yet". Adopt before ingesting.
+            // Unverifiable retries until the findings grace has elapsed, then
+            // the inconclusive path below runs (same bound main already had).
+            if (
+              await healUntrackedTaskSession(app, {
+                hostId,
                 session,
-                info,
+                project,
+                liveMap,
+                idleThresholdMs,
                 backend,
-                ingest: (parsed, finished) =>
-                  ingestReviewOutcome(app, {
-                    task,
-                    project,
-                    parsed,
-                    finished,
-                    noFindingsReason: "",
-                    now,
-                    backend,
-                    resolvedTaskMaster,
-                    latch: { kind: "session", sessionId: session.id },
-                    supersedeInconclusive: true,
-                    cleanupFindingsFile: () =>
-                      unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
-                  }),
-              });
-            }
-            return;
-          }
-
-          if (info === undefined) return;
-          const derived = deriveSessionStatus({
-            dbStatus: session.status,
-            info: defaultDeriveStatusInfo(info),
-          });
-
-          // #760 — genuinely absent/empty (readTaskReviewFindings resolves
-          // `null`) is NOT the same outcome as a read failure (it throws):
-          // the former means "the review really did write nothing, treat as
-          // inconclusive"; the latter (host unreachable, a peer 5xx, a
-          // filesystem permission error, or a 404 from a peer too old to
-          // have this route — version skew) means "we don't actually know
-          // yet" and must `continue` to the next row rather than fall
-          // through and ingest a guess. The pre-#760 local-only version of
-          // this block did NOT make that distinction — a read failure fell
-          // through to `findings = null` exactly like a missing file,
-          // silently risking a false "inconclusive" comment on a real read
-          // error. Fixed here as part of introducing the same read for
-          // remote hosts, where a transient network blip is far more likely
-          // than a local disk read ever failing.
-          let findings: string | null;
-          try {
-            findings = await backend.readTaskReviewFindings(task.id, task.autoReturnRounds);
-          } catch (err) {
-            app.log.warn(
-              { err, taskId: task.id, round: task.autoReturnRounds },
-              "task reconcile: failed to read review findings file — retrying next tick",
-            );
-            return;
-          }
-          // `parseReviewFindings`'s own doc comment: file-existence stopped
-          // being a safe signal the moment `buildReviewPrompt` started asking
-          // for an explicit verdict — `parsed` (not `findings`) is now what
-          // both gates below key off. `parsed === null` covers a missing OR
-          // empty file, i.e. "wrote nothing", never a real "clean" verdict.
-          const parsed =
-            findings !== null
-              ? parseReviewFindings(findings, {
-                  ignorePrevious: task.lastReviewVerdict === "approved-with-suggestions",
-                })
-              : null;
-
-          // Hermes review, PR #576 — a review agent that never derives
-          // "finished" (exits right after its turn instead of staying running,
-          // unlike the worker preamble's own instruction — buildReviewPrompt
-          // now tells it to as well, but this doesn't rely on compliance) was
-          // previously skipped forever: no comment, no auto-return, silent.
-          // "exited" is always a usable signal — a session that has genuinely
-          // exited can't write anything more no matter how long is waited, so
-          // there's nothing left to gain by delaying past it, whether or not
-          // it left a findings file behind. (This also closes a pre-existing
-          // gap this comment used to document: a session that crashed BEFORE
-          // writing anything used to leave `parsed === null` unaccepted here,
-          // and the task just stalled in "reviewing" forever with no comment
-          // at all — "exited" alone now surfaces it as inconclusive instead.)
-          //
-          // Split on whether a findings file was actually read (see
-          // `REVIEW_FINDINGS_GRACE_MS`'s own doc comment for the incident
-          // this split fixes). A REAL file (`parsed !== null`) is trustworthy
-          // the instant `finished` latches — nothing more to wait for. A
-          // MISSING file (`parsed === null`) is NOT immediately trustworthy
-          // as "never coming": `finished` is a hook-confirmed "a turn ended,"
-          // not "the review agent gave up entirely," and the review prompt
-          // now asks for a full verification-gate run before the file is
-          // written. Deliberately NOT re-gated on `finished` for the
-          // grace-elapsed branch below — a review session that's been alive
-          // this long with no findings file and hasn't even reached
-          // "finished" once is itself the failure worth surfacing (a hung or
-          // runaway session), not a reason to keep waiting silently forever.
-          //
-          // Hermes review, PR #754 — grace-elapsed alone isn't enough: a
-          // session with `severity === "busy"` (working/compacting/subagent/
-          // background — session-status.ts's own grouping) is DEMONSTRABLY
-          // still doing something, e.g. genuinely still running the repo's
-          // verification gate past 30 minutes on a slow suite. Ingesting that
-          // as inconclusive would permanently latch `reviewFindingsIngestedSessionId`
-          // out from under a real verdict that's still coming — the exact
-          // dead end this PR exists to fix, just relocated to the 30-minute
-          // mark, and worse than main: main never ingested a still-active
-          // session at all. Only a session that has gone quiet (idle,
-          // blocked on a human, erroring, or genuinely `finished`) past the
-          // grace window, or `exited` outright, is treated as "nothing more
-          // is coming."
-          // Rate-limit grace window (review-agent path) — when the review
-          // session hit a `rate_limit` stop_failure and hasn't yet written a
-          // findings file, give it a few minutes to recover before treating
-          // it as inconclusive. Without this, a review agent that ran out
-          // of subscription quota mid-review posts an inconclusive verdict
-          // and strands the task in `reviewing` indefinitely —
-          // `wantsAutoReturn` below requires `derived.status === "finished"`,
-          // never true for `api_error`, so the normal path's auto-return is
-          // unreachable for this case. The worker path has the matching
-          // check above the main reconcile loop's "-> reviewing" transition.
-          //
-          // Only applies when `parsed === null` (no findings file written
-          // yet) — a real findings file should advance normally, and a wrong
-          // verdict on a real review is worse than a wait. `hasCommitsPastBase`
-          // doesn't apply here: review findings are stored on disk, not on
-          // the worktree branch, so the worker's commit-progress signal
-          // isn't available. Pass `false` (no progress to protect) — the
-          // session's own liveness + the elapsed `REVIEW_FINDINGS_GRACE_MS`
-          // are the safety nets if the grace check mis-fires.
-          //
-          // Capture first (Hermes review, PR #1027) — the rate_limit
-          // classification lives on the task row (`lastRateLimitAt`) so it
-          // survives `PtyManager.clearStaleErrorIfOlderThan` (default 30 min)
-          // clearing the session's in-memory `errorState`. Without capture,
-          // a long grace would silently truncate the moment the session's
-          // error state TTLs. The function returns the timestamp it just
-          // wrote (or null if no write) so the grace check below can use
-          // it without re-reading the task row.
-          if (info !== null && parsed === null && info.errorDetail === "rate_limit") {
-            const capturedAt = await recordRateLimitEvent(app, task.id, info);
-            if (capturedAt !== null) {
-              task.lastRateLimitAt = capturedAt;
-            }
-          }
-          // Hermes review (PR #1027, round 3) — review-agent path needs
-          // the same durable fallback the worker path got in round 2.
-          // The live `isRateLimitGraceActive` check below requires
-          // `errorState === "api_error"`; once `staleErrorSeconds` (default
-          // 30 min) clears the session's error state, a review agent
-          // with `rateLimitGraceMinutes > 30` falls through to
-          // `isUsableSignal` and gets posted as inconclusive — the
-          // truncation round 2 fixed for workers but only on the worker
-          // side. The durable `lastRateLimitAt` column survives the
-          // session TTL, so this fallback covers the long-grace case for
-          // review agents too. Same scope guard as the worker path: the
-          // durable `continue` only applies when there's no live
-          // `api_error` (a fresh non-rate_limit error must still fall
-          // through to the inconclusive path, not be silently graced).
-          if (info !== null && parsed === null && !turnEndedOnApiError(derived.status)) {
-            if (isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) {
+                pastDeadline: now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS,
+                since: task.reviewingAt,
+              })
+            ) {
               return;
             }
-          }
-          if (
-            info !== null &&
-            parsed === null &&
-            isRateLimitGraceActive(
-              { errorState: info.errorState, errorDetail: info.errorDetail },
-              { lastRateLimitAt: task.lastRateLimitAt },
-              { graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes, hasCommitsPastBase: false },
-            )
-          ) {
-            return;
-          }
 
-          const isUsableSignal =
-            parsed !== null
-              ? derived.status === "finished" || derived.status === "exited"
-              : derived.status === "exited" ||
-                (derived.severity !== "busy" &&
-                  now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS);
-          if (!isUsableSignal) return;
+            // Every row here has a review session — the query inner-joins
+            // `sessions` on `tasks.reviewSessionId`. That matters: unlike the bare
+            // equality this replaced, `hasIngestedCurrentReview` is false for a
+            // task with no review session, so a row that slipped in without one
+            // (an outer join, a hand-built row) would fall through to ingestion.
+            const info = liveMap[String(session.id)];
+            if (hasIngestedCurrentReview(task)) {
+              // An inconclusive verdict latched against this very session may be
+              // superseded by a findings file written after the fact (a human
+              // re-prompted the reviewer once its quota recovered).
+              if (info !== undefined) {
+                await ingestLateFindings(app, {
+                  task,
+                  session,
+                  info,
+                  backend,
+                  ingest: (parsed, finished) =>
+                    ingestReviewOutcome(app, {
+                      task,
+                      project,
+                      parsed,
+                      finished,
+                      noFindingsReason: "",
+                      now,
+                      backend,
+                      resolvedTaskMaster,
+                      latch: { kind: "session", sessionId: session.id },
+                      supersedeInconclusive: true,
+                      cleanupFindingsFile: () =>
+                        unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
+                    }),
+                });
+              }
+              return;
+            }
 
-          // Hermes review, PR #754 — wording keyed on `derived.status`
-          // itself, not just "was it exited," so a session ingested via the
-          // grace-elapsed branch above (which — per the comment on
-          // `isUsableSignal` — can be `finished`, `idle`, an `awaiting_*`
-          // block, or an error state, never `busy`) never gets a claim about
-          // what happened to it that isn't true. A killed/crashed session
-          // (`exited`) never "finished" anything; a merely quiet-but-not-
-          // finished session didn't either.
-          const noFindingsReason =
-            derived.status === "exited"
-              ? "Review agent ended without writing a findings file"
-              : derived.status === "finished"
-                ? "Review agent finished but wrote no findings file"
-                : "Review agent produced no findings file within the expected time";
-          await ingestReviewOutcome(app, {
-            task,
-            project,
-            parsed,
-            finished: derived.status === "finished",
-            noFindingsReason,
-            now,
-            backend,
-            resolvedTaskMaster,
-            // The joined session IS `task.reviewSessionId` (see the query's
-            // inner join), which is what the ingest marker has to equal.
-            latch: { kind: "session", sessionId: session.id },
-            cleanupFindingsFile: () =>
-              unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
+            if (info === undefined) return;
+            const derived = deriveSessionStatus({
+              dbStatus: session.status,
+              info: defaultDeriveStatusInfo(info),
+            });
+
+            // #760 — genuinely absent/empty (readTaskReviewFindings resolves
+            // `null`) is NOT the same outcome as a read failure (it throws):
+            // the former means "the review really did write nothing, treat as
+            // inconclusive"; the latter (host unreachable, a peer 5xx, a
+            // filesystem permission error, or a 404 from a peer too old to
+            // have this route — version skew) means "we don't actually know
+            // yet" and must `continue` to the next row rather than fall
+            // through and ingest a guess. The pre-#760 local-only version of
+            // this block did NOT make that distinction — a read failure fell
+            // through to `findings = null` exactly like a missing file,
+            // silently risking a false "inconclusive" comment on a real read
+            // error. Fixed here as part of introducing the same read for
+            // remote hosts, where a transient network blip is far more likely
+            // than a local disk read ever failing.
+            let findings: string | null;
+            try {
+              findings = await backend.readTaskReviewFindings(task.id, task.autoReturnRounds);
+            } catch (err) {
+              app.log.warn(
+                { err, taskId: task.id, round: task.autoReturnRounds },
+                "task reconcile: failed to read review findings file — retrying next tick",
+              );
+              return;
+            }
+            // `parseReviewFindings`'s own doc comment: file-existence stopped
+            // being a safe signal the moment `buildReviewPrompt` started asking
+            // for an explicit verdict — `parsed` (not `findings`) is now what
+            // both gates below key off. `parsed === null` covers a missing OR
+            // empty file, i.e. "wrote nothing", never a real "clean" verdict.
+            const parsed =
+              findings !== null
+                ? parseReviewFindings(findings, {
+                    ignorePrevious: task.lastReviewVerdict === "approved-with-suggestions",
+                  })
+                : null;
+
+            // Hermes review, PR #576 — a review agent that never derives
+            // "finished" (exits right after its turn instead of staying running,
+            // unlike the worker preamble's own instruction — buildReviewPrompt
+            // now tells it to as well, but this doesn't rely on compliance) was
+            // previously skipped forever: no comment, no auto-return, silent.
+            // "exited" is always a usable signal — a session that has genuinely
+            // exited can't write anything more no matter how long is waited, so
+            // there's nothing left to gain by delaying past it, whether or not
+            // it left a findings file behind. (This also closes a pre-existing
+            // gap this comment used to document: a session that crashed BEFORE
+            // writing anything used to leave `parsed === null` unaccepted here,
+            // and the task just stalled in "reviewing" forever with no comment
+            // at all — "exited" alone now surfaces it as inconclusive instead.)
+            //
+            // Split on whether a findings file was actually read (see
+            // `REVIEW_FINDINGS_GRACE_MS`'s own doc comment for the incident
+            // this split fixes). A REAL file (`parsed !== null`) is trustworthy
+            // the instant `finished` latches — nothing more to wait for. A
+            // MISSING file (`parsed === null`) is NOT immediately trustworthy
+            // as "never coming": `finished` is a hook-confirmed "a turn ended,"
+            // not "the review agent gave up entirely," and the review prompt
+            // now asks for a full verification-gate run before the file is
+            // written. Deliberately NOT re-gated on `finished` for the
+            // grace-elapsed branch below — a review session that's been alive
+            // this long with no findings file and hasn't even reached
+            // "finished" once is itself the failure worth surfacing (a hung or
+            // runaway session), not a reason to keep waiting silently forever.
+            //
+            // Hermes review, PR #754 — grace-elapsed alone isn't enough: a
+            // session with `severity === "busy"` (working/compacting/subagent/
+            // background — session-status.ts's own grouping) is DEMONSTRABLY
+            // still doing something, e.g. genuinely still running the repo's
+            // verification gate past 30 minutes on a slow suite. Ingesting that
+            // as inconclusive would permanently latch `reviewFindingsIngestedSessionId`
+            // out from under a real verdict that's still coming — the exact
+            // dead end this PR exists to fix, just relocated to the 30-minute
+            // mark, and worse than main: main never ingested a still-active
+            // session at all. Only a session that has gone quiet (idle,
+            // blocked on a human, erroring, or genuinely `finished`) past the
+            // grace window, or `exited` outright, is treated as "nothing more
+            // is coming."
+            // Rate-limit grace window (review-agent path) — when the review
+            // session hit a `rate_limit` stop_failure and hasn't yet written a
+            // findings file, give it a few minutes to recover before treating
+            // it as inconclusive. Without this, a review agent that ran out
+            // of subscription quota mid-review posts an inconclusive verdict
+            // and strands the task in `reviewing` indefinitely —
+            // `wantsAutoReturn` below requires `derived.status === "finished"`,
+            // never true for `api_error`, so the normal path's auto-return is
+            // unreachable for this case. The worker path has the matching
+            // check above the main reconcile loop's "-> reviewing" transition.
+            //
+            // Only applies when `parsed === null` (no findings file written
+            // yet) — a real findings file should advance normally, and a wrong
+            // verdict on a real review is worse than a wait. `hasCommitsPastBase`
+            // doesn't apply here: review findings are stored on disk, not on
+            // the worktree branch, so the worker's commit-progress signal
+            // isn't available. Pass `false` (no progress to protect) — the
+            // session's own liveness + the elapsed `REVIEW_FINDINGS_GRACE_MS`
+            // are the safety nets if the grace check mis-fires.
+            //
+            // Capture first (Hermes review, PR #1027) — the rate_limit
+            // classification lives on the task row (`lastRateLimitAt`) so it
+            // survives `PtyManager.clearStaleErrorIfOlderThan` (default 30 min)
+            // clearing the session's in-memory `errorState`. Without capture,
+            // a long grace would silently truncate the moment the session's
+            // error state TTLs. The function returns the timestamp it just
+            // wrote (or null if no write) so the grace check below can use
+            // it without re-reading the task row.
+            if (info !== null && parsed === null && info.errorDetail === "rate_limit") {
+              const capturedAt = await recordRateLimitEvent(app, task.id, info);
+              if (capturedAt !== null) {
+                task.lastRateLimitAt = capturedAt;
+              }
+            }
+            // Hermes review (PR #1027, round 3) — review-agent path needs
+            // the same durable fallback the worker path got in round 2.
+            // The live `isRateLimitGraceActive` check below requires
+            // `errorState === "api_error"`; once `staleErrorSeconds` (default
+            // 30 min) clears the session's error state, a review agent
+            // with `rateLimitGraceMinutes > 30` falls through to
+            // `isUsableSignal` and gets posted as inconclusive — the
+            // truncation round 2 fixed for workers but only on the worker
+            // side. The durable `lastRateLimitAt` column survives the
+            // session TTL, so this fallback covers the long-grace case for
+            // review agents too. Same scope guard as the worker path: the
+            // durable `continue` only applies when there's no live
+            // `api_error` (a fresh non-rate_limit error must still fall
+            // through to the inconclusive path, not be silently graced).
+            if (info !== null && parsed === null && !turnEndedOnApiError(derived.status)) {
+              if (isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) {
+                return;
+              }
+            }
+            if (
+              info !== null &&
+              parsed === null &&
+              isRateLimitGraceActive(
+                { errorState: info.errorState, errorDetail: info.errorDetail },
+                { lastRateLimitAt: task.lastRateLimitAt },
+                {
+                  graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
+                  hasCommitsPastBase: false,
+                },
+              )
+            ) {
+              return;
+            }
+
+            const isUsableSignal =
+              parsed !== null
+                ? derived.status === "finished" || derived.status === "exited"
+                : derived.status === "exited" ||
+                  (derived.severity !== "busy" &&
+                    now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS);
+            if (!isUsableSignal) return;
+
+            // Hermes review, PR #754 — wording keyed on `derived.status`
+            // itself, not just "was it exited," so a session ingested via the
+            // grace-elapsed branch above (which — per the comment on
+            // `isUsableSignal` — can be `finished`, `idle`, an `awaiting_*`
+            // block, or an error state, never `busy`) never gets a claim about
+            // what happened to it that isn't true. A killed/crashed session
+            // (`exited`) never "finished" anything; a merely quiet-but-not-
+            // finished session didn't either.
+            const noFindingsReason =
+              derived.status === "exited"
+                ? "Review agent ended without writing a findings file"
+                : derived.status === "finished"
+                  ? "Review agent finished but wrote no findings file"
+                  : "Review agent produced no findings file within the expected time";
+            await ingestReviewOutcome(app, {
+              task,
+              project,
+              parsed,
+              finished: derived.status === "finished",
+              noFindingsReason,
+              now,
+              backend,
+              resolvedTaskMaster,
+              // The joined session IS `task.reviewSessionId` (see the query's
+              // inner join), which is what the ingest marker has to equal.
+              latch: { kind: "session", sessionId: session.id },
+              cleanupFindingsFile: () =>
+                unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
+            });
           });
         });
       }

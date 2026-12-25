@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { isTaskHostHeld } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -215,6 +216,7 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
         await runTaskStep(app, task.id, async () => {
+          if (isTaskHostHeld(app, task)) return;
           if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) return;
           // #759 — per task, so a limit that lands mid-pass counts, and before
           // the attempt is recorded: a paused repository costs no backoff or slot.

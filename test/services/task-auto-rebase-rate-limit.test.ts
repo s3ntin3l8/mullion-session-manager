@@ -92,6 +92,8 @@ const { MinimaxPlanResetReader, setMinimaxPlanResetReader } =
 const lifecycle = await import("../../src/services/session-lifecycle.js");
 const { isTaskBusy } = await import("../../src/services/task-slow-work.js");
 const { tasks, sessions, sessionEvents } = await import("../../src/db/schema.js");
+const { holdHost, releaseHost, resetHostHoldsForTests } =
+  await import("../../src/services/host-holds.js");
 const { MAX_RAPID_REBASE_ABORTS } = await import("../../src/services/worker-rapid-exit.js");
 const { eq } = await import("drizzle-orm");
 
@@ -156,6 +158,7 @@ describe("a rebase worker its provider rate-limited", () => {
   const apps: Array<{ close: () => Promise<unknown> }> = [];
   afterEach(async () => {
     vi.restoreAllMocks();
+    resetHostHoldsForTests();
     await Promise.all(apps.splice(0).map((a) => a.close()));
   });
 
@@ -299,6 +302,29 @@ describe("a rebase worker its provider rate-limited", () => {
     expect(row.rapidExitRetryAfter?.getTime()).toBe(reset.getTime() + 60_000);
     expect(row.rateLimitMessage).toBe(message);
     expect(row.reviewSessionId).toBeNull();
+    expect(terminate).toHaveBeenCalledWith(String(session.id));
+  });
+
+  // Issue #4351 — the stop would be refused on a held host, so nothing changes
+  // until the release.
+  it("leaves a rate-limited rebase on a held host for the next pass", async () => {
+    const { app, task, session, spawnedAt, terminate, stopFailure } = await rebaseTask(
+      "p-rl-held",
+      { reviewing: true },
+    );
+    stopFailure(codexTimeOnly(90 * 60_000).message, spawnedAt.getTime() + 20_000);
+    holdHost("local", "local");
+
+    await reconcileTasks(app);
+
+    expect(getTask(app, task.id).rebaseStartedAt).toEqual(spawnedAt);
+    expect(getTask(app, task.id).rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
+    expect(terminate).not.toHaveBeenCalled();
+
+    releaseHost("local");
+    await reconcileTasks(app);
+
+    expect(getTask(app, task.id).rebaseStartedAt).toBeNull();
     expect(terminate).toHaveBeenCalledWith(String(session.id));
   });
 

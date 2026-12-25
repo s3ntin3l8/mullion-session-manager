@@ -30,7 +30,8 @@ import {
   slowHostSentenceIn,
   unknownOutcomeText,
 } from "../services/remote-host-errors.js";
-import { LOCAL_HOST_ID } from "../services/host-registry.js";
+import { getHostRow, LOCAL_HOST_ID } from "../services/host-registry.js";
+import { claimHostStep, hostUpdatingReason, withHostSteps } from "../services/host-holds.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
 import type { SessionInfo } from "../services/pty-manager.js";
@@ -961,7 +962,11 @@ export async function sessionsRoute(app: FastifyInstance) {
           // online and mapped for the project.
           return reply.conflict(result.detail);
         }
-        if (result.reason === "host-unsupported" || result.reason === "host-awaiting-approval") {
+        if (
+          result.reason === "host-unsupported" ||
+          result.reason === "host-awaiting-approval" ||
+          result.reason === "host-updating"
+        ) {
           // Issue #2569 — the host's agent would drop a field this launch
           // asked for; the detail names it and points at the host's Update.
           // Issue #3441 — an unapproved host refuses direct spawns with 409.
@@ -1122,6 +1127,11 @@ export async function sessionsRoute(app: FastifyInstance) {
       // a path on that host. For a session on the project's own host this is
       // the project's host, as before.
       const srcHostId = resolveSessionHostId(app, row);
+      // Issue #4351 — the worktree and the spawn are one step on that host.
+      if (!claimHostStep(srcHostId, `promoting session ${sessionId}`)) {
+        const name = getHostRow(app, srcHostId)?.name || srcHostId;
+        return reply.conflict(hostUpdatingReason(name));
+      }
       const rootOnSrcHost = projectCwdOnHost(project, srcHostId, parseHostCwds(project.hostCwds));
       // The project's path on that host is only needed to anchor a session that
       // sits inside the project. A session whose own cwd is another repo keeps
@@ -1452,7 +1462,7 @@ export async function sessionsRoute(app: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: PromoteSessionBody }>(
     "/api/sessions/:id/promote",
     { schema: promoteSessionSchema },
-    promoteHandler,
+    (request, reply) => withHostSteps(() => promoteHandler(request, reply)),
   );
 
   // Declines a pending agent-triggered promote request without creating

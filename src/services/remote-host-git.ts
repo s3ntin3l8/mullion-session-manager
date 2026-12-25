@@ -1,4 +1,5 @@
 import type { BaseMergeCheck } from "./git-merge-check.js";
+import { trackHostRequest } from "./host-holds.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
@@ -1019,7 +1020,9 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       if (!hostId || !requestTransport) {
         throw new Error("GitClient requires hostId and requestTransport for importWorktreeState");
       }
-      return importWorktreeStateOverChannel(hostId, requestTransport(), opts);
+      return trackHostRequest(hostId, "POST", "/internal/git-worktree/import", undefined, () =>
+        importWorktreeStateOverChannel(hostId, requestTransport(), opts),
+      );
     },
   };
 }

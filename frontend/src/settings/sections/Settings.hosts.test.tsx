@@ -4,7 +4,7 @@ import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
-import type { Host, HostUpdateStatus } from "../../api/index.js";
+import type { Host, HostUpdateStatus, HostUpdateRun } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch, type RouteTable } from "../../test/mockFetch.js";
 import { resetStore } from "../../test/resetStore.js";
@@ -31,13 +31,11 @@ describe("Settings -> Hosts", () => {
   // text in the row. Individual #647 tests below override an entry before
   // rendering.
   let updateInfoDb: Record<string, HostUpdateStatus>;
-  let updateBlockedTasksDb: Record<
-    string,
-    Array<{ id: number; issueNumber: number | null; projectName: string; status: string }>
-  >;
+  // Issue #4351 — how the next run a POST starts ends up.
+  let updateRunDb: Record<string, HostUpdateRun>;
 
   beforeEach(() => {
-    updateBlockedTasksDb = {};
+    updateRunDb = {};
     hostsDb = [
       {
         id: "remote-1",
@@ -76,6 +74,17 @@ describe("Settings -> Hosts", () => {
   });
 
   /** The fake backend's route table; a test can extend it. */
+  const behind = (): HostUpdateStatus => ({
+    hostVersion: "0.2.18",
+    primaryVersion: "0.2.20",
+    upToDate: false,
+    updatable: true,
+    unavailableReason: null,
+    assetUrl: "https://github.com/x/y/a.tgz",
+    checksumUrl: "https://github.com/x/y/a.tgz.sha256",
+    status: { phase: "idle" },
+  });
+
   function baseRoutes(): RouteTable {
     return {
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
@@ -125,17 +134,26 @@ describe("Settings -> Hosts", () => {
         }),
       "GET /api/hosts/:id/update": ({ params }) => jsonResponse(200, updateInfoDb[params.id]),
       "POST /api/hosts/:id/update/apply": ({ params, query }) => {
-        if (updateBlockedTasksDb[params.id]?.length && query.get("force") !== "true") {
-          return jsonResponse(409, {
-            error: "Cannot update host while 1 Task Master task is running on it",
-            tasks: updateBlockedTasksDb[params.id],
-          });
-        }
-        updateInfoDb[params.id] = {
-          ...updateInfoDb[params.id],
-          status: { phase: "downloading", version: "0.2.20" },
-        };
-        return jsonResponse(202, { phase: "downloading", version: "0.2.20" });
+        const forced = query.get("force") === "true";
+        const run: HostUpdateRun =
+          !forced && updateRunDb[params.id]
+            ? updateRunDb[params.id]
+            : {
+                phase: "updating",
+                version: "0.2.20",
+                waitingFor: [],
+                blocked: false,
+                error: null,
+                sessionCount: null,
+                lost: [],
+                unchecked: [],
+              };
+        updateInfoDb[params.id] = { ...updateInfoDb[params.id], run };
+        return jsonResponse(202, run);
+      },
+      "DELETE /api/hosts/:id/update/run": ({ params }) => {
+        updateInfoDb[params.id] = { ...updateInfoDb[params.id], run: undefined };
+        return new Response(null, { status: 204 });
       },
     };
   }
@@ -477,9 +495,7 @@ describe("Settings -> Hosts", () => {
       // is set synchronously, before the POST resolves), then reflects the
       // agent's real in-flight phase once the response — and the next
       // status poll — land.
-      await waitFor(() =>
-        expect(within(row).getByRole("button", { name: /downloading/ })).toBeDisabled(),
-      );
+      await waitFor(() => expect(within(row).getByText("Updating")).toBeInTheDocument());
     });
 
     it("shows 'update unavailable' with no button when the primary's own release has no asset yet", async () => {
@@ -504,46 +520,75 @@ describe("Settings -> Hosts", () => {
       expect(within(row).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
     });
 
-    it("shows blocking tasks on 409 and retries with ?force=true on 'Update anyway'", async () => {
-      updateInfoDb["remote-1"] = {
-        hostVersion: "0.2.18",
-        primaryVersion: "0.2.20",
-        upToDate: false,
-        updatable: true,
-        unavailableReason: null,
-        assetUrl: "https://github.com/x/y/a.tgz",
-        checksumUrl: "https://github.com/x/y/a.tgz.sha256",
-        status: { phase: "idle" },
+    it("lists the steps only once the time limit passed, and forces on 'Update anyway'", async () => {
+      updateInfoDb["remote-1"] = behind();
+      updateRunDb["remote-1"] = {
+        phase: "failed",
+        version: "0.2.20",
+        waitingFor: ["starting task #274"],
+        blocked: true,
+        error: "Steps were still running",
+        sessionCount: null,
+        lost: [],
+        unchecked: [],
       };
-      updateBlockedTasksDb["remote-1"] = [
-        { id: 1, issueNumber: 274, projectName: "branchdam-mobile", status: "in_progress" },
-      ];
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-row-remote-1");
-      const updateButton = await within(row).findByRole(
-        "button",
-        { name: "Update" },
-        { timeout: UPDATE_STATUS_TIMEOUT },
+      expect(within(row).queryByRole("button", { name: "Update anyway" })).not.toBeInTheDocument();
+      await user.click(
+        await within(row).findByRole(
+          "button",
+          { name: "Update" },
+          { timeout: UPDATE_STATUS_TIMEOUT },
+        ),
       );
-      await user.click(updateButton);
 
-      const prompt = await screen.findByTestId("update-force-prompt");
-      expect(
-        within(prompt).getByText(/#274 · branchdam-mobile \(in_progress\)/),
-      ).toBeInTheDocument();
-
-      await user.click(within(prompt).getByRole("button", { name: "Update anyway" }));
+      expect(await within(row).findByText("starting task #274")).toBeInTheDocument();
+      await user.click(within(row).getByRole("button", { name: "Update anyway" }));
 
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/hosts/remote-1/update/apply?force=true",
         expect.objectContaining({ method: "POST" }),
       );
+      expect(await within(row).findByText("Updating")).toBeInTheDocument();
+      expect(within(row).queryByText("starting task #274")).not.toBeInTheDocument();
+    });
+
+    it("shows a lost session by name until dismissed", async () => {
+      updateInfoDb["remote-1"] = {
+        ...behind(),
+        hostVersion: "0.2.20",
+        upToDate: true,
+        updatable: false,
+        run: {
+          phase: "done",
+          version: "0.2.20",
+          waitingFor: [],
+          blocked: false,
+          error: null,
+          sessionCount: 5,
+          lost: [{ id: 7, name: "fix the parser" }],
+          unchecked: [{ id: 8, name: "shell" }],
+        },
+      };
+      const user = userEvent.setup();
+      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+
+      const row = await screen.findByTestId("host-row-remote-1");
+      expect(
+        await within(row).findByText("Updated, 1 of 5 sessions lost", undefined, {
+          timeout: UPDATE_STATUS_TIMEOUT,
+        }),
+      ).toBeInTheDocument();
+      expect(within(row).getByText("Lost: fix the parser")).toBeInTheDocument();
+      expect(within(row).getByText("Could not be checked: shell")).toBeInTheDocument();
+
+      await user.click(within(row).getByRole("button", { name: "Dismiss" }));
       await waitFor(() =>
-        expect(within(row).getByRole("button", { name: /downloading/ })).toBeDisabled(),
+        expect(within(row).queryByText("Lost: fix the parser")).not.toBeInTheDocument(),
       );
-      expect(screen.queryByTestId("update-force-prompt")).not.toBeInTheDocument();
     });
   });
 });
