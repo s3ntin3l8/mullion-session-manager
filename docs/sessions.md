@@ -303,6 +303,27 @@ management) turns that off, except for a session with running children. An
 ended session has no kill entry. A kill from a list leaves the list open, so
 several sessions can be cleaned up one after another.
 
+### When the host cannot stop it
+
+A kill marks the session as ended even if its host could not stop it: the host
+is offline, restarting, too slow, or answered with an error. The session row
+keeps the stop as owed (`stop_pending_since`) until the host confirms it, also
+across a restart of Mullion.
+
+On the reconcile tick (**Settings → Session management**), Mullion asks the
+session's own host whether it is still running. A session reported as gone is
+settled; a running one is terminated again; no answer, or an unknown one,
+changes nothing. Attempts for one session start about a minute apart and grow to
+30 minutes, with no give-up, and a host gets at most three terminates at once.
+
+After a restart, the first pass also asks each host once about its killed
+sessions created or last attached in the past 14 days, which finds leftovers
+from before the stop was recorded.
+
+When a session is still running after 10 minutes of owed stops, its host's entry
+in **Settings → Hosts** says how many stopped sessions are still running there.
+The count includes only sessions the host has reported as running.
+
 ## Killing a session that has children
 
 A session that spawned child sessions (`parentSessionId`) can be killed two ways,
