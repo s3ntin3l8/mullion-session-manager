@@ -328,7 +328,11 @@ write`, a permission none of the other sets grants, so it is its own set
   Repository permissions → **Checks: Read-only** and **Commit statuses:
   Read-only**, then accept the update on the installation. The failed mint
   is negative-cached like any other scope, so the change shows up once that
-  cache entry expires (or after a restart).
+  cache entry expires (or after a restart). **One missing permission of the
+  set fails the whole token** (Checks: read granted but Commit statuses not is
+  enough), and GitHub does not say which one, so Mullion reads the
+  installation's granted permissions and names the missing ones in a warning
+  (at most once an hour per owner).
 
 The sets are minted and cached independently, so an installation that only
 granted the write set (e.g. one approved before Actions/Metadata were added

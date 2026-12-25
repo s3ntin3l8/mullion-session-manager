@@ -18,9 +18,14 @@
 
 import type { FastifyInstance } from "fastify";
 
-/** A throttled warning. Call it with the key it is throttled by (a task id). */
+/** A throttled warning. Call it with the key it is throttled by (e.g. a task id). */
 export interface ThrottledWarn {
-  (app: FastifyInstance, key: number, fields: Record<string, unknown>, message: string): void;
+  (
+    app: FastifyInstance,
+    key: number | string,
+    fields: Record<string, unknown>,
+    message: string,
+  ): void;
   /** Test-only reset — the state is module-scope and would otherwise leak
    * between test cases. */
   reset(): void;
@@ -33,7 +38,7 @@ export interface ThrottledWarn {
  * @param maxEntries the most keys to remember (the map is in-memory only)
  */
 export function createThrottledWarn(intervalMs: number, maxEntries = 500): ThrottledWarn {
-  const warnedAt = new Map<number, number>();
+  const warnedAt = new Map<number | string, number>();
 
   const warn: ThrottledWarn = (app, key, fields, message) => {
     const now = Date.now();
@@ -46,7 +51,7 @@ export function createThrottledWarn(intervalMs: number, maxEntries = 500): Throt
     // the evicted one would then warn immediately (the throttle degrading
     // toward per-tick logging once the cap is reached).
     if (last === undefined && warnedAt.size >= maxEntries) {
-      let oldestKey: number | undefined;
+      let oldestKey: number | string | undefined;
       let oldestAt = Number.POSITIVE_INFINITY;
       for (const [candidate, at] of warnedAt) {
         if (at < oldestAt) {

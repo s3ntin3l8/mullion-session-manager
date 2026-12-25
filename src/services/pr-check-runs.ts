@@ -30,6 +30,7 @@ import type { FastifyInstance } from "fastify";
 import type { tasks } from "../db/schema.js";
 import { fetchCheckRunsForHead, GitHubApiError, type CheckRunResult } from "./github.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
+import { peekMissingInstallationPermissions } from "./github-app.js";
 import { getConfiguredAppId, resolveChecksReadToken } from "./github-integration.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { createThrottledWarn } from "./throttled-warn.js";
@@ -106,15 +107,27 @@ function warnUnreadable(
   source: PrCheckRunsSource,
 ): void {
   // A 403 that is not a rate limit, with an App configured, is a missing grant:
-  // the `checks-read` mint 422s until the installation has approved it.
+  // the `checks-read` mint 422s until the installation has approved its whole
+  // set, so the one missing permission need not be `checks`.
+  const appId = getConfiguredAppId(app);
   const missingGrant =
     err instanceof GitHubApiError &&
     !(err instanceof GitHubRateLimitError) &&
     err.statusCode === 403 &&
-    getConfiguredAppId(app) !== null;
-  const hint = missingGrant
-    ? ". The GitHub App installation needs `checks: read` granted and approved"
-    : "";
+    appId !== null;
+  let hint = "";
+  if (missingGrant) {
+    const missing = peekMissingInstallationPermissions(
+      appId,
+      "checks-read",
+      repoRef.owner,
+      repoRef.repo,
+    );
+    const needed = missing
+      ? missing.map((permission) => `\`${permission}\``).join(" and ")
+      : "both `checks: read` and `statuses: read`";
+    hint = `. The GitHub App installation needs ${needed} granted and approved`;
+  }
   warnUnreadableCheckRuns(
     app,
     task.id,

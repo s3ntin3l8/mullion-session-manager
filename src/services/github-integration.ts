@@ -12,6 +12,7 @@ import {
   GitHubAppError,
   type InstallationTokenScope,
 } from "./github-app.js";
+import { createThrottledWarn } from "./throttled-warn.js";
 import { DecryptionError } from "./encryption.js";
 import { GitHubApiError } from "./github.js";
 import { githubApiFetch, GitHubRateLimitError } from "./github-fetch.js";
@@ -639,6 +640,10 @@ export async function resolveGitHubToken(
   return pat;
 }
 
+// A refused `checks-read` mint silently degrades CI reads, so say which grant
+// is missing — once per hour per owner, the unit an installation is approved for.
+const warnChecksReadRefused = createThrottledWarn(60 * 60_000);
+
 /**
  * Issue #1672 — the App token that can read a head commit's full
  * `statusCheckRollup` (third-party check runs and commit statuses, not just
@@ -674,15 +679,21 @@ export async function resolveChecksReadToken(
     )) {
       throw err;
     }
-    app.log.debug(
-      {
-        owner: repo.owner,
-        repo: repo.repo,
-        status:
-          err instanceof GitHubApiError ? err.statusCode : (err as { status?: number }).status,
-      },
-      "[github-integration] checks-read token unavailable — CI reads keep the read token",
-    );
+    const status =
+      err instanceof GitHubApiError ? err.statusCode : (err as { status?: number }).status;
+    const fields = { owner: repo.owner, repo: repo.repo, status };
+    const message =
+      "[github-integration] checks-read token unavailable — CI reads keep the read token";
+    if (err instanceof GitHubAppError && status === 422) {
+      warnChecksReadRefused(
+        app,
+        repo.owner.toLowerCase(),
+        { ...fields, missingPermissions: err.missingPermissions },
+        message,
+      );
+    } else {
+      app.log.debug(fields, message);
+    }
     return null;
   }
 }

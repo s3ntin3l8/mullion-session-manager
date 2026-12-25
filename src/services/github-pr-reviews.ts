@@ -61,14 +61,52 @@ export interface ReviewLog {
   debug(obj: object, msg: string): void;
 }
 // Last failure reason that was warned about, so a permanent failure (e.g. a
-// token that can't read these fields) logs once, not every 15s tick.
-const lastWarnedFailure = new Map<QueryKind, string>();
+// token that can't read these fields) logs once, not every 15s tick. Keyed per
+// repository and query kind: one repository's clean answer must not re-arm
+// another's warning.
+const lastWarnedFailure = new Map<string, string>();
+const MAX_DENIED_PATHS = 5;
 
-function noteFailure(log: ReviewLog | undefined, kind: QueryKind, reason: string): void {
-  if (!log || lastWarnedFailure.get(kind) === reason) return;
-  lastWarnedFailure.set(kind, reason);
+interface FailureScope {
+  owner: string;
+  repo: string;
+  kind: QueryKind;
+}
+
+interface GqlError {
+  type?: string;
+  message: string;
+  path?: Array<string | number>;
+}
+
+const failureKey = ({ owner, repo, kind }: FailureScope) => `${owner}/${repo}:${kind}`;
+
+// The fields GitHub refused, e.g. "repository.pullRequests.nodes.commits".
+// List indexes are dropped so every PR's copy of one field counts once.
+function deniedPaths(errors: GqlError[]): string[] {
+  const paths = errors
+    .map((e) => e.path?.filter((part) => typeof part === "string").join("."))
+    .filter((path): path is string => !!path);
+  return [...new Set(paths)].slice(0, MAX_DENIED_PATHS);
+}
+
+function noteFailure(
+  log: ReviewLog | undefined,
+  scope: FailureScope,
+  reason: string,
+  paths: string[] = [],
+): void {
+  const key = failureKey(scope);
+  if (!log || lastWarnedFailure.get(key) === reason) return;
+  lastWarnedFailure.set(key, reason);
   log.warn(
-    { query: kind, reason },
+    {
+      query: scope.kind,
+      owner: scope.owner,
+      repo: scope.repo,
+      reason,
+      ...(paths.length > 0 && { paths }),
+    },
     "[github-pr-reviews] review-state lookup failed; PR phases fall back to last known / unknown",
   );
 }
@@ -185,6 +223,7 @@ export async function graphql<T>(
   // simply retry next tick.
   if (Date.now() < graphqlBackoffUntil) return null;
 
+  const scope = { owner: String(variables.owner), repo: String(variables.repo), kind };
   const sent = { method: "POST", path: "/graphql", authorization: `Bearer ${token}` };
   try {
     assertGitHubRequestAllowed(sent.authorization, sent.path);
@@ -207,7 +246,7 @@ export async function graphql<T>(
     });
   } catch {
     recordGitHubRequest({ ...sent, status: undefined });
-    noteFailure(log, kind, "network");
+    noteFailure(log, scope, "network");
     return null;
   }
 
@@ -215,7 +254,7 @@ export async function graphql<T>(
   noteGitHubBudget(sent.authorization, sent.path, res.headers);
 
   if (res.status === 429 || res.status === 403) {
-    noteFailure(log, kind, `http ${res.status}`);
+    noteFailure(log, scope, `http ${res.status}`);
     const retryAfter = Number(res.headers.get("retry-after"));
     graphqlBackoffUntil =
       Date.now() +
@@ -229,18 +268,20 @@ export async function graphql<T>(
     return null;
   }
   if (!res.ok) {
-    noteFailure(log, kind, `http ${res.status}`);
+    noteFailure(log, scope, `http ${res.status}`);
     return null;
   }
 
-  let json: { data?: T; errors?: Array<{ type?: string; message: string }> };
+  let json: { data?: T; errors?: GqlError[] };
   try {
     json = (await res.json()) as typeof json;
   } catch {
     return null;
   }
-  if (json.errors?.length) noteFailure(log, kind, json.errors[0].type ?? json.errors[0].message);
-  else lastWarnedFailure.delete(kind); // a clean response re-arms this query's warning
+  if (json.errors?.length) {
+    const reason = json.errors[0].type ?? json.errors[0].message;
+    noteFailure(log, scope, reason, deniedPaths(json.errors));
+  } else lastWarnedFailure.delete(failureKey(scope)); // a clean response re-arms this warning
   if (json.errors?.some((e) => e.type === "RATE_LIMITED")) {
     graphqlBackoffUntil = Date.now() + DEFAULT_BACKOFF_MS;
     noteGitHubPause(graphqlBackoffUntil);

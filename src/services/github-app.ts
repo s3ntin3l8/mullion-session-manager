@@ -40,10 +40,14 @@ export class GitHubAppError extends Error {
   // full TTL). Undefined for a failure that never got an HTTP response at
   // all (fetch itself threw, or the AbortSignal timeout fired).
   status?: number;
-  constructor(message: string, status?: number) {
+  // Set on a 422 mint when the installation's grants could be read: the
+  // requested permissions it lacks, e.g. "statuses: read".
+  missingPermissions?: string[];
+  constructor(message: string, status?: number, missingPermissions?: string[]) {
     super(message);
     this.name = "GitHubAppError";
     this.status = status;
+    this.missingPermissions = missingPermissions;
   }
 }
 
@@ -393,6 +397,41 @@ function permissionsForScope(scope: InstallationTokenScope): Record<string, stri
   }
 }
 
+const PERMISSION_RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
+
+/**
+ * The entries of `requested` that `granted` does not cover — absent, or granted
+ * at a lower level (`read` < `write` < `admin`) — as `"name: level"`.
+ */
+export function findMissingPermissions(
+  requested: Readonly<Record<string, string>>,
+  granted: Readonly<Record<string, string>>,
+): string[] {
+  return Object.entries(requested)
+    .filter(([name, level]) => (PERMISSION_RANK[granted[name]] ?? 0) < PERMISSION_RANK[level])
+    .map(([name, level]) => `${name}: ${level}`);
+}
+
+// Best effort: this only improves the message of a mint that already failed, so
+// every failure here is swallowed and reads as "unknown".
+async function readInstallationPermissions(
+  appJwt: string,
+  installationId: number,
+): Promise<Record<string, string> | null> {
+  try {
+    const res = await runAtNormalPriority(() =>
+      githubApiFetch(`/app/installations/${installationId}`, {
+        headers: { Authorization: `Bearer ${appJwt}` },
+      }),
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { permissions?: Record<string, string> };
+    return body.permissions ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Exchanges an App JWT for a short-lived installation token, narrowed to
  * exactly one repository and the minimum permission set the given `scope`
@@ -449,9 +488,9 @@ export async function mintInstallationToken(
     // for scope:"read" specifically until an admin re-approves the App
     // with the wider grant. That's an expected, not-a-bug outcome
     // (getInstallationToken's caller falls back to the PAT), so this
-    // stays a plain GitHubAppError rather than a distinct error class —
-    // the caller can't act on "which permission was missing" differently
-    // from any other mint failure.
+    // stays a plain GitHubAppError rather than a distinct error class.
+    // GitHub does not say which permission is missing;
+    // getInstallationToken works that out from the installation's grants.
     throw new GitHubAppError(
       `GitHub App installation token exchange failed (HTTP ${res.status}) for installation ${installationId} (scope: ${scope})`,
       res.status,
@@ -519,6 +558,8 @@ interface CachedTokenFailure {
   // negative TTL can still tell "permission not granted" (422) from "not
   // installed" (#1790).
   status?: number;
+  // See GitHubAppError.missingPermissions.
+  missingPermissions?: string[];
 }
 const tokenCache = new Map<string, CachedToken | CachedTokenFailure>();
 const CACHE_SAFETY_MARGIN_MS = 60_000;
@@ -695,14 +736,29 @@ export async function getInstallationToken(
     // scope) for the rest of the hour-long TTL over what may have been a
     // momentary GitHub blip.
     const status = err instanceof GitHubAppError ? err.status : undefined;
+    let failure = err;
+    let missingPermissions: string[] | undefined;
+    if (err instanceof GitHubAppError && status === 422) {
+      const granted = await readInstallationPermissions(appJwt, installationId);
+      const missing = granted ? findMissingPermissions(permissionsForScope(scope), granted) : [];
+      if (missing.length > 0) {
+        missingPermissions = missing;
+        failure = new GitHubAppError(
+          `${err.message}: the installation lacks ${missing.join(", ")}`,
+          status,
+          missing,
+        );
+      }
+    }
     if (status !== undefined && status >= 400 && status < 500) {
       tokenCache.set(key, {
         ok: false,
         expiresAt: Date.now() + TOKEN_FAILURE_CACHE_TTL_MS,
         status,
+        missingPermissions,
       });
     }
-    throw err;
+    throw failure;
   }
 }
 
@@ -721,6 +777,22 @@ export function peekInstallationTokenExpiry(
 ): number | undefined {
   const cached = tokenCache.get(cacheKey(appId, scope, owner, repo));
   return cached?.ok && cached.token === token ? cached.expiresAt.getTime() : undefined;
+}
+
+/**
+ * The permissions the installation lacked when the mint for this key last
+ * failed, while that failure is still cached; undefined when unknown.
+ */
+export function peekMissingInstallationPermissions(
+  appId: string,
+  scope: Exclude<InstallationTokenScope, "workflows">,
+  owner: string,
+  repo: string,
+): readonly string[] | undefined {
+  const cached = tokenCache.get(cacheKey(appId, scope, owner, repo));
+  return cached && !cached.ok && cached.expiresAt > Date.now()
+    ? cached.missingPermissions
+    : undefined;
 }
 
 /**
