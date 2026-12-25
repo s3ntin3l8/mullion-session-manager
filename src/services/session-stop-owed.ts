@@ -81,9 +81,7 @@ export function clearStopOwed(app: FastifyInstance, sessionId: number): void {
 }
 
 // The SESSION's host, never just its project's (same rule as the reconciler).
-const sessionHost = sql<
-  string | null
->`coalesce(${sessions.hostId}, ${projects.hostId}, ${LOCAL_HOST_ID})`;
+const sessionHost = sql<string | null>`coalesce(${sessions.hostId}, ${projects.hostId})`;
 
 function killedRows(app: FastifyInstance, ...where: Parameters<typeof and>) {
   return app.db
