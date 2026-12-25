@@ -1,3 +1,4 @@
+import { epicDoNextAtColumn, projectPriorityColumn } from "./task-queue-columns.js";
 import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -45,6 +46,9 @@ const TASK_ROW_COLUMNS = {
   boardOrder: tasks.boardOrder,
   placedByHand: tasks.placedByHand,
   doNextAt: tasks.doNextAt,
+  // #4490 — what the queue order reads beside the task's own columns.
+  projectPriority: projectPriorityColumn,
+  epicDoNextAt: epicDoNextAtColumn,
   sessionId: tasks.sessionId,
   seedDelivered: tasks.seedDelivered,
   reviewSessionId: tasks.reviewSessionId,

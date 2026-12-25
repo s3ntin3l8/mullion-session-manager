@@ -643,3 +643,46 @@
     -webkit-touch-callout: default;
   }
 }
+
+/* #4490 — an epic's "Do next" button and what its mark leaves behind. */
+.epic-donext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  text-transform: none;
+}
+
+.epic-donext-btn {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+
+.epic-donext-btn[aria-pressed="true"] {
+  border-color: var(--accent-solid);
+  color: var(--fg);
+}
+
+.epic-donext-btn:hover {
+  background: var(--seg);
+}
+
+.epic-donext-backlog {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.project-priority-select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chrome);
+  color: var(--fg);
+  font: inherit;
+}

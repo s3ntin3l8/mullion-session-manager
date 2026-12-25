@@ -56,6 +56,7 @@ function storeState() {
     updateTask,
     placeTask,
     createTask: vi.fn(),
+    pushUndo: vi.fn(),
     settings: { sessions: { confirmBeforeKill: false } },
     theme: "dark",
     events: {},
@@ -379,7 +380,7 @@ describe("UnifiedBoard stacked layout", () => {
     const first = document.querySelector('[data-task-id="2"]')!;
     fire(second, "dragstart");
     act(() => dropOnHalf(first, dataTransfer, "upper"));
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(6, { beforeTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(6, { beforeTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 

@@ -501,6 +501,9 @@ export const projects = sqliteTable("projects", {
   // Issue #4215 — the most `in_progress` tasks of this project at once, on top
   // of the global and per-host limits. Null means no project limit.
   maxConcurrentTasks: integer("max_concurrent_tasks"),
+  // #4490 — whose tasks go first within one `Priority:` level: "high" or "low",
+  // null means normal. It lifts no limit or hold.
+  priority: text("priority"),
   // #761 — opt-in per project, same no-install-wide-tier posture as
   // mergeOnApprove/autoApprove above: whether this repo's own commit
   // history follows Conventional Commits is a property of that repo's own
@@ -2846,4 +2849,17 @@ export const taskIssueOrigins = sqliteTable(
     reportedAt: integer("reported_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.issueUrl, table.originTaskId] })],
+);
+
+// #4490 — epics a person marked "Do next", by the epic issue's repo
+// ("owner/name", lower case) and number; see shared/task-queue-order.ts.
+export const epicMarks = sqliteTable(
+  "epic_marks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    repo: text("repo").notNull(),
+    issueNumber: integer("issue_number").notNull(),
+    markedAt: integer("marked_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [uniqueIndex("epic_marks_epic_idx").on(table.repo, table.issueNumber)],
 );

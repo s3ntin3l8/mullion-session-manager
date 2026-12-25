@@ -10,6 +10,7 @@ import { requestDoNextClaim } from "./task-claim-request.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
+import { noteUndoMark, recordUndo } from "./task-undo.js";
 
 type Tx = Pick<FastifyInstance["db"], "select" | "update">;
 
@@ -57,10 +58,11 @@ export function placeTask(
   app: FastifyInstance,
   taskId: number,
   target: QueueDropTarget,
+  undo?: string,
 ): QueueActionOutcome {
   let moved = false;
   let projectId = 0;
-  const outcome = app.db.transaction((tx): QueueActionOutcome => {
+  const run = (tx: Tx): QueueActionOutcome => {
     const [task] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
     if (!task) return { ok: false, reason: "not-found" };
     projectId = task.projectId;
@@ -93,7 +95,8 @@ export function placeTask(
     const placed = placeInColumn(tx, taskId, status, target);
     if (!placed) return refused("The card it was dropped next to has left the column");
     return { ok: true, notice: placed.notice };
-  });
+  };
+  const outcome = app.db.transaction((tx) => recordUndo(app, tx, undo, "open", () => run(tx)));
   if (!outcome.ok) return outcome;
   if (moved) {
     recordTaskTransition(app, { taskId, projectId, from: "backlog", to: "ready", via: "place" });
@@ -107,10 +110,14 @@ export function placeTask(
  * Marks a task "Do next". Marking again keeps the first time. A Backlog task
  * that may move to Ready does so.
  */
-export function markDoNext(app: FastifyInstance, taskId: number): QueueActionOutcome {
+export function markDoNext(
+  app: FastifyInstance,
+  taskId: number,
+  undo?: string,
+): QueueActionOutcome {
   let moved = false;
   let projectId = 0;
-  const outcome = app.db.transaction((tx): QueueActionOutcome => {
+  const run = (tx: Tx): QueueActionOutcome => {
     const [task] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
     if (!task) return { ok: false, reason: "not-found" };
     projectId = task.projectId;
@@ -130,8 +137,10 @@ export function markDoNext(app: FastifyInstance, taskId: number): QueueActionOut
       .where(eq(tasks.id, taskId))
       .run();
     return { ok: true, notice: null };
-  });
+  };
+  const outcome = app.db.transaction((tx) => recordUndo(app, tx, undo, [taskId], () => run(tx)));
   if (!outcome.ok) return outcome;
+  noteUndoMark(app, undo, taskId);
   if (moved) {
     recordTaskTransition(app, { taskId, projectId, from: "backlog", to: "ready", via: "do-next" });
   } else {

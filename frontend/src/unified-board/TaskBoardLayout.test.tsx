@@ -225,7 +225,7 @@ describe("Claimed folded into In progress", () => {
     ];
     renderBoard();
     dragOnto("queued-b", "queued-a", 3);
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 
@@ -397,7 +397,7 @@ describe("blocked stacks", () => {
       dataTransfer,
       "upper",
     );
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 });
@@ -525,7 +525,7 @@ describe("group by", () => {
     ];
     renderBoard();
     dragOnto("first", "second", 1, "lower");
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 
@@ -537,7 +537,7 @@ describe("group by", () => {
     ];
     renderBoard();
     dragOnto("in A", "other A", 1);
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 });

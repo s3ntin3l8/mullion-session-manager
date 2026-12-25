@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ProjectPrioritySelect, type ProjectPriority } from "./ProjectPrioritySelect.js";
 import { TextInput } from "./ui/primitives.js";
 
 function ProjectTaskCheckbox({
@@ -41,6 +42,8 @@ export function ProjectTaskSettingsFields({
   onAutoClaimChange,
   maxConcurrentTasks,
   onMaxConcurrentTasksChange,
+  priority,
+  onPriorityChange,
 }: {
   mergeOnApprove: boolean;
   onMergeOnApproveChange: (value: boolean) => void;
@@ -52,6 +55,8 @@ export function ProjectTaskSettingsFields({
   onAutoClaimChange: (value: boolean) => void;
   maxConcurrentTasks: string;
   onMaxConcurrentTasksChange: (value: string) => void;
+  priority: ProjectPriority;
+  onPriorityChange: (value: ProjectPriority) => void;
 }) {
   return (
     <>
@@ -78,6 +83,14 @@ export function ProjectTaskSettingsFields({
         <span className="create-modal-field-hint">
           The most tasks of this project that run at the same time. The global and host limits still
           apply.
+        </span>
+      </label>
+      <label className="create-modal-field">
+        <span className="create-modal-field-label">Task priority</span>
+        <ProjectPrioritySelect label="Task priority" value={priority} onChange={onPriorityChange} />
+        <span className="create-modal-field-hint">
+          Whose tasks start first among those with the same Priority: line. It lifts no limit and
+          stops no running task.
         </span>
       </label>
       <ProjectTaskCheckbox

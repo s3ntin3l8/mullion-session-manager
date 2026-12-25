@@ -209,7 +209,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
     act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 
@@ -257,7 +257,7 @@ describe("UnifiedBoard task drag-and-drop", () => {
       .querySelector(".kanban-column-body")!;
     readyColumnBody.dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, {});
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, {}, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 
@@ -285,7 +285,11 @@ describe("UnifiedBoard task drag-and-drop", () => {
     expect(backlogColumn.classList.contains("kanban-column-accepting")).toBe(true);
     backlogColumn.dispatchEvent(createDragEvent("drop", dataTransfer));
 
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0, status: "backlog" });
+    expect(updateTask).toHaveBeenCalledWith(
+      1,
+      { boardOrder: 0, status: "backlog" },
+      expect.any(String),
+    );
   });
 
   it("does not persist a drop into a non-drag-editable column (e.g. Done)", () => {
@@ -1018,7 +1022,7 @@ describe("UnifiedBoard run queue", () => {
     }
     fireDragAt("drop", card("running"), drag(3).dataTransfer, pointerY(card("running"), "upper"));
     expect(divider).not.toHaveClass("task-drop-after");
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 }, expect.any(String));
     expect(updateTask).not.toHaveBeenCalled();
   });
 });

@@ -917,6 +917,35 @@
       }
     },
     {
+      "name": "tasks-epic-next",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Display\"]"
+        },
+        {
+          "click": "role=radio[name=\"Epic\"]"
+        },
+        {
+          "click": "role=button[name=\"Display\"]"
+        },
+        {
+          "waitFor": "role=button[name=\"Remove Do next\"]"
+        }
+      ],
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-stats",
       "path": "/",
       "tags": ["check", "audit"],

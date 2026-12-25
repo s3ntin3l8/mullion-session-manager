@@ -1,3 +1,4 @@
+import type { ProjectPriority } from "./ProjectPrioritySelect.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { withCurrentReviewAgent } from "./settings/agentOptions.js";
@@ -91,6 +92,7 @@ export interface CreateProjectModalProps {
     // edits the same two fields).
     autoClaim?: boolean | null;
     maxConcurrentTasks?: number | null;
+    priority?: ProjectPriority;
     // #761 — per-project only, no install-wide tier, same edit-mode-only
     // framing as mergeOnApprove/autoApprove above.
     conventionalCommitTitles?: boolean | null;
@@ -160,6 +162,7 @@ export interface CreateProjectModalProps {
   initialMaxAutoReturnRounds?: number | null;
   initialAutoClaim?: boolean | null;
   initialMaxConcurrentTasks?: number | null;
+  initialPriority?: ProjectPriority | null;
   initialConventionalCommitTitles?: boolean | null;
   initialAutoTagRelease?: boolean | null;
   // Issue #1726 / roadmap 8.12 — the project's placement mode. Defaults to
@@ -212,6 +215,7 @@ export function useCreateProjectModalForm({
   initialMaxAutoReturnRounds = null,
   initialAutoClaim = null,
   initialMaxConcurrentTasks = null,
+  initialPriority = null,
   initialConventionalCommitTitles = null,
   initialAutoTagRelease = null,
   initialPlacement = "pinned",
@@ -310,6 +314,7 @@ export function useCreateProjectModalForm({
   const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
     initialMaxConcurrentTasks === null ? "" : String(initialMaxConcurrentTasks),
   );
+  const [priority, setPriority] = useState<ProjectPriority>(initialPriority ?? "normal");
   const [conventionalCommitTitles, setConventionalCommitTitles] = useState(
     initialConventionalCommitTitles ?? false,
   );
@@ -714,6 +719,7 @@ export function useCreateProjectModalForm({
               ? 0
               : parseMaxTaskWorkers(maxConcurrentTasks)
             : undefined,
+        priority: isEdit && priority !== (initialPriority ?? "normal") ? priority : undefined,
         conventionalCommitTitles: isEdit ? conventionalCommitTitles : undefined,
         autoTagRelease: isEdit ? autoTagRelease : undefined,
         // Issue #1726 / roadmap 8.12 — the placement mode rides along in
@@ -871,6 +877,8 @@ export function useCreateProjectModalForm({
     setAutoClaim,
     maxConcurrentTasks,
     setMaxConcurrentTasks,
+    priority,
+    setPriority,
     mergeOnApprove,
     name,
     nameMade,

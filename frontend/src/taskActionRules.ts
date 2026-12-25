@@ -25,6 +25,12 @@ export const canDoNext = (t: Task) =>
   t.proposalState !== "proposed" &&
   (t.status === "ready" || t.status === "claimed" || canMoveToReady(t));
 
+/** The epic whose "Do next" mark a task carries, when it has none of its own. */
+export function epicOfMark(t: Task): number | null {
+  const open = t.status === "ready" || t.status === "claimed";
+  return open && !t.doNextAt && t.epicDoNextAt != null ? t.parentIssueNumber : null;
+}
+
 /** Has a place in a queue that "Bottom of queue" can change. */
 export const canReorderQueue = (t: Task) =>
   t.status === "backlog" || t.status === "ready" || t.status === "claimed";

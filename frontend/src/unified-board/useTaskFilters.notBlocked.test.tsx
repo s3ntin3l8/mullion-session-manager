@@ -161,6 +161,6 @@ describe("Not blocked quick view", () => {
     act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
     dropOnHalf(cards[1], dataTransfer, "lower");
 
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
   });
 });

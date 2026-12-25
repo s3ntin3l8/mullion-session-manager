@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useDashboardStore } from "./store/index.js";
 import { computeTaskReorder, orderTasksForColumn } from "./tasksBoard.js";
+import { newUndoToken, offerUndo } from "./undoAction.js";
+import { epicOfMark } from "./taskActionRules.js";
 import { ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
 import { TextInput } from "./ui/primitives.js";
@@ -112,15 +114,23 @@ export function TaskActions({
   // #4228 — offered where the mark can be set, and removable wherever it shows.
   const marked = task.doNextAt !== null && task.doNextAt !== undefined;
   const doNext =
-    marked || canDoNext(task) ? (
+    marked || (canDoNext(task) && epicOfMark(task) === null) ? (
       <button
         type="button"
         className="notif-gate-btn"
         disabled={submitting}
         onClick={() => {
           setError(null);
-          setDoNext(task.id, !marked).catch((err: unknown) =>
-            setError(err instanceof ApiError ? err.message : "Could not change Do next"),
+          const fail = (err: unknown) =>
+            setError(err instanceof ApiError ? err.message : "Could not change Do next");
+          if (marked) {
+            setDoNext(task.id, false).catch(fail);
+            return;
+          }
+          const token = newUndoToken();
+          setDoNext(task.id, true, token).then(
+            () => offerUndo(token, `Marked "${task.title}" Do next`),
+            fail,
           );
         }}
       >
@@ -200,6 +210,7 @@ export function TaskActions({
     try {
       const targetIndex = orderTasksForColumn(tasks, status).length;
       const updates = computeTaskReorder(tasks, task.id, status, targetIndex);
+      const token = newUndoToken();
       for (const update of updates) {
         const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
           boardOrder: update.boardOrder,
@@ -207,8 +218,9 @@ export function TaskActions({
         if (update.id === task.id && update.status !== task.status) {
           patch.status = update.status as "backlog" | "ready";
         }
-        await updateTask(update.id, patch);
+        await updateTask(update.id, patch, token);
       }
+      offerUndo(token, `Moved "${task.title}" to ${status === "ready" ? "Ready" : "Backlog"}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to move task");
       void refreshTasks();

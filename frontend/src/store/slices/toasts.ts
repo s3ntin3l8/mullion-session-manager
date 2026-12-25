@@ -25,6 +25,8 @@ let nextToastId = 0;
 // reading. The oldest is dropped past this many.
 const MAX_TOASTS = 5;
 
+const UNDO_LIFETIME_MS = 10_000;
+
 export const createToastsSlice: StateCreator<DashboardState, [], [], ToastsSlice> = (set, get) => ({
   toasts: [],
 
@@ -56,6 +58,22 @@ export const createToastsSlice: StateCreator<DashboardState, [], [], ToastsSlice
 
   dismissToast: (id) => {
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
+
+  pushUndo: (message, undo) => {
+    nextToastId += 1;
+    const id = nextToastId;
+    const toast: Toast = {
+      id,
+      kind: "info",
+      message,
+      action: { label: "Undo", run: undo },
+      durationMs: UNDO_LIFETIME_MS,
+    };
+    set((state) => ({
+      toasts: [...state.toasts.filter((t) => !t.action), toast].slice(-MAX_TOASTS),
+    }));
+    return id;
   },
 
   clearToasts: () => set({ toasts: [] }),

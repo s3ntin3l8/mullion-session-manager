@@ -333,6 +333,14 @@ Matching rules, all ten:
   through — never blocks pickup. If a directive doesn't seem to be taking
   effect, check it's really alone on its own line first.
 
+### `Priority: high` is the path for critical tasks
+
+Use `Priority: high` only for work that cannot wait: a security fix, data loss,
+or something that is broken for users now. It goes ahead of every project,
+including one set to high priority, so do not use it for ordinary work, however
+useful. A proposal (an issue Mullion's own bot filed) with `Priority: high` still
+needs a human Approve, and is never approved automatically.
+
 ### `Manual: true` is the exception, not the default
 
 **Leave `Manual: true` off unless a human genuinely has to weigh in

@@ -199,7 +199,13 @@ describe("batch actions", () => {
     renderBoard();
     const user = await selectAll();
     await user.click(button("Move to Ready 1 of 4"));
-    await waitFor(() => expect(update).toHaveBeenCalledWith(3, { status: "ready", boardOrder: 3 }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        3,
+        { status: "ready", boardOrder: 3 },
+        expect.any(String),
+      ),
+    );
   });
 
   it("asks before acting on more than 20 tasks", async () => {
@@ -221,7 +227,7 @@ describe("batch actions", () => {
     const user = await selectAll();
     await user.click(button("Bottom of queue 3 of 4"));
     expect(await screen.findByText("3 done, 1 skipped, 0 failed")).toBeInTheDocument();
-    expect(moveTasks).toHaveBeenCalledWith([1, 2, 3, 4]);
+    expect(moveTasks).toHaveBeenCalledWith([1, 2, 3, 4], expect.any(String));
   });
 
   it("sets the worker on every editable task", async () => {

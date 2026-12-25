@@ -106,7 +106,7 @@ describe("dropping between cards", () => {
       over(card(onto), id, half);
       expect(lines()).toEqual([line]);
       dropOnHalf(card(onto), drag(id), half);
-      expect(placeTask).toHaveBeenCalledExactlyOnceWith(id, target);
+      expect(placeTask).toHaveBeenCalledExactlyOnceWith(id, target, expect.any(String));
       expect(lines()).toEqual([]);
     },
   );
@@ -165,7 +165,7 @@ describe("dropping between cards", () => {
     start("one", 1);
     dropOnHalf(card("three"), drag(1), "lower");
     // Right after "three", not behind the hidden card below it.
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 3 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 3 }, expect.any(String));
   });
 
   it("counts a closed blocked stack as one item, and an open one per card", () => {
@@ -199,7 +199,7 @@ describe("dropping between cards", () => {
     over(card("b1"), 5, "upper");
     expect(lines()).toEqual([["3 blocked by #7", "before"]]);
     dropOnHalf(card("b2"), drag(5), "upper");
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(5, { beforeTaskId: 3 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(5, { beforeTaskId: 3 }, expect.any(String));
   });
 
   it("draws the line on a member's own edge when it moves inside its stack", () => {
@@ -232,8 +232,8 @@ describe("dropping between cards", () => {
     over(card("proposal"), 3, "upper");
     expect(lines()).toEqual([["first", "before"]]);
     dropOnHalf(card("proposal"), drag(3), "upper");
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0 });
+    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 1 }, expect.any(String));
+    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 0 }, expect.any(String));
   });
 
   it("highlights the column and shows no line where the place does not count", () => {

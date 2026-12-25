@@ -125,7 +125,7 @@ describe("UnifiedBoard Do next", () => {
     renderBoard();
     await user.click(screen.getByRole("button", { name: "Task actions: plain" }));
     await user.click(screen.getByRole("menuitem", { name: "Do next" }));
-    expect(setDoNext).toHaveBeenCalledExactlyOnceWith(1, true);
+    expect(setDoNext).toHaveBeenCalledExactlyOnceWith(1, true, expect.any(String));
   });
 
   it("removes it from the menu, and says when that fails", async () => {
@@ -147,7 +147,7 @@ describe("UnifiedBoard Do next", () => {
     await user.click(screen.getByRole("button", { name: "Select" }));
     await user.click(screen.getByRole("button", { name: /^Select all/ }));
     await user.click(screen.getByRole("button", { name: "Do next 2 of 2" }));
-    await vi.waitFor(() => expect(mark.mock.calls).toEqual([[2], [1]]));
+    await vi.waitFor(() => expect(mark.mock.calls.map((c) => c[0])).toEqual([2, 1]));
   });
 
   it("badges the mark, what is needed for it, its Backlog wait and the priority", () => {
@@ -181,7 +181,7 @@ describe("UnifiedBoard Do next", () => {
     renderBoard();
     fireEvent.dragStart(card("idle"), drag(2));
     dropOnHalf(card("urgent"), drag(2).dataTransfer, "upper");
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(2, { beforeTaskId: 1 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(2, { beforeTaskId: 1 }, expect.any(String));
     expect(await screen.findByText("Priority: low stays below high tasks")).toBeInTheDocument();
   });
 });

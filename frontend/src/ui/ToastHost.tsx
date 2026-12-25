@@ -52,7 +52,7 @@ export function ToastHost() {
 }
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number) => void }) {
-  const lifetime = TOAST_LIFETIME_MS[toast.kind];
+  const lifetime = toast.durationMs ?? TOAST_LIFETIME_MS[toast.kind];
   // The auto-dismiss PAUSES while the pointer is over the toast or the
   // toast holds focus, and resumes with the time that was actually left.
   //
@@ -108,6 +108,18 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
         <WarningTriangleIcon size={14} className="toast-icon" aria-hidden="true" />
       )}
       <span className="toast-message">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          className="toast-action"
+          onClick={() => {
+            onDismiss(toast.id);
+            toast.action?.run();
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
       {/* Icon-only on purpose: the button's accessible name comes from
           aria-label, but its TEXT CONTENT is empty, so it contributes
           nothing to what the live region above announces. A visible "×"

@@ -373,6 +373,7 @@ export function runPerTask(
   targets: readonly Task[],
   allTasks: readonly Task[],
   controls: BatchControls,
+  undo?: string,
 ): Promise<BatchResult> {
   const column = request.kind === "backlog" ? "backlog" : "ready";
   const end = appender(allTasks, column);
@@ -389,14 +390,16 @@ export function runPerTask(
     const send = () => {
       switch (request.kind) {
         case "doNext":
-          return api.markDoNext(id);
+          return undo ? api.markDoNext(id, undo) : api.markDoNext(id);
         case "undoNext":
           return api.removeDoNext(id);
         case "unclaim":
           return api.unclaimTask(id);
         case "backlog":
         case "ready":
-          return api.updateTask(id, { status: column, boardOrder });
+          return undo
+            ? api.updateTask(id, { status: column, boardOrder }, undo)
+            : api.updateTask(id, { status: column, boardOrder });
         case "retry":
           return api.retryTask(id);
         case "archive":
@@ -423,6 +426,7 @@ export function runPerTask(
 export async function runMove(
   selected: readonly Task[],
   controls: BatchControls,
+  undo?: string,
 ): Promise<BatchResult> {
   const byId = new Map(selected.map((t) => [t.id, t]));
   const ordered = [...selected].sort((a, b) => a.boardOrder - b.boardOrder || a.id - b.id);
@@ -447,10 +451,10 @@ export async function runMove(
     }
     try {
       if (sent.length > 0) {
-        const answer = await sendWaiting(
-          () => api.moveTasks(sent.map((t) => t.id)),
-          controls.stopped,
-        );
+        const answer = await sendWaiting(() => {
+          const ids = sent.map((t) => t.id);
+          return undo ? api.moveTasks(ids, undo) : api.moveTasks(ids);
+        }, controls.stopped);
         result.done += answer.moved.length;
         for (const s of answer.skipped) {
           const task = byId.get(s.taskId);

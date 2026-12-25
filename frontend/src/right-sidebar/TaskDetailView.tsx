@@ -13,6 +13,7 @@ import { WorkflowChangeApproval } from "../WorkflowChangeApproval.js";
 import { HeadDivergenceAction } from "../HeadDivergenceAction.js";
 import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
+import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
@@ -569,7 +570,12 @@ export function TaskDetailView({
         <SidebarSection title="Hierarchy" persistKey="task-detail-hierarchy">
           {task.parentIssueNumber !== null && (
             <div className="sb-hier-group">
-              <div className="sb-hier-label">Epic</div>
+              <div className="sb-hier-label">
+                Epic{" "}
+                {task.parentIssueRepo && (
+                  <EpicDoNext repo={task.parentIssueRepo} number={task.parentIssueNumber} />
+                )}
+              </div>
               {relations.parent ? (
                 <TaskRef label={`#${task.parentIssueNumber}`} task={relations.parent} />
               ) : (

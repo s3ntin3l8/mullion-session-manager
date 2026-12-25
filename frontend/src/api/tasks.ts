@@ -14,10 +14,26 @@ import type {
   BlockingAlertsResponse,
   DismissBlockingAlertResponse,
 } from "./blocking-alerts-types.js";
-import type { TaskStats, TaskUsage } from "../../../src/shared/types.js";
+import type { TaskStats, TaskUndoResult, TaskUsage } from "../../../src/shared/types.js";
 import type { TaskStatus } from "../../../src/shared/constants.js";
 
+/** #4490 — names the action a request is part of, so it can be undone. */
+const undoQuery = (undo?: string) => (undo ? `?undo=${undo}` : "");
+
 export const tasksApi = {
+  undoTaskAction: (token: string) =>
+    request<TaskUndoResult>(`/api/task-undo/${token}`, { method: "POST" }),
+  markEpic: (repo: string, number: number, undo?: string) =>
+    request<{ notice: string | null }>(`/api/epic-marks${undoQuery(undo)}`, {
+      method: "POST",
+      body: JSON.stringify({ repo, number }),
+    }),
+  removeEpicMark: (repo: string, number: number) =>
+    request<{ notice: string | null }>(
+      `/api/epic-marks?${new URLSearchParams({ repo, number: String(number) }).toString()}`,
+      { method: "DELETE" },
+    ),
+
   // Phase 2.5 Task Master, Thin Slice (issue #219), extended by Phase 6's
   // task board (6.5/#218) with the optional filters GET /api/tasks now
   // accepts. Always 200s with [] when the feature is disabled or nothing's
@@ -71,7 +87,12 @@ export const tasksApi = {
       smallModel?: string | null;
       reviewerModel?: string | null;
     },
-  ) => request<Task>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+    undo?: string,
+  ) =>
+    request<Task>(`/api/tasks/${id}${undoQuery(undo)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
 
   // Where the worker would run if the task were claimed right now (the Task
   // Details Host row). A NOW reading: load can move it before the claim.
@@ -153,22 +174,29 @@ export const tasksApi = {
     request<TaskPrerequisiteList>(`/api/tasks/prerequisites?taskIds=${ids.join(",")}`),
 
   // To the bottom of each task's own queue (at most 500).
-  moveTasks: (taskIds: number[]) =>
-    request<TaskMoveResult>("/api/tasks/move", {
+  moveTasks: (taskIds: number[], undo?: string) =>
+    request<TaskMoveResult>(`/api/tasks/move${undoQuery(undo)}`, {
       method: "POST",
       body: JSON.stringify({ taskIds, to: "bottom" satisfies TaskMoveTarget }),
     }),
-  unclaimTask: (id: number) => request<Task>(`/api/tasks/${id}/unclaim`, { method: "POST" }),
+  unclaimTask: (id: number, undo?: string) =>
+    request<Task>(`/api/tasks/${id}/unclaim${undoQuery(undo)}`, { method: "POST" }),
 
   // #4228 — a drop next to a neighbouring card; neither is the bottom. `notice`
   // says why the card did not land where it was dropped.
-  placeTask: (id: number, target: { beforeTaskId?: number | null; afterTaskId?: number | null }) =>
-    request<{ notice: string | null }>(`/api/tasks/${id}/place`, {
+  placeTask: (
+    id: number,
+    target: { beforeTaskId?: number | null; afterTaskId?: number | null },
+    undo?: string,
+  ) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/place${undoQuery(undo)}`, {
       method: "POST",
       body: JSON.stringify(target),
     }),
-  markDoNext: (id: number) =>
-    request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "POST" }),
+  markDoNext: (id: number, undo?: string) =>
+    request<{ notice: string | null }>(`/api/tasks/${id}/do-next${undoQuery(undo)}`, {
+      method: "POST",
+    }),
   removeDoNext: (id: number) =>
     request<{ notice: string | null }>(`/api/tasks/${id}/do-next`, { method: "DELETE" }),
 

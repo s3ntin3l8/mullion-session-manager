@@ -582,7 +582,7 @@ describe("project picker", () => {
     dragFirstOntoSecond();
 
     // By neighbour, so the hidden card between them keeps its place.
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
   });
 });
 
@@ -703,7 +703,7 @@ describe("follow the sidebar's project (#2858)", () => {
     dragFirstOntoSecond();
 
     // By neighbour, so the hidden card between them keeps its place.
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
   });
 });
 
@@ -834,7 +834,7 @@ describe("quick views", () => {
     dragFirstOntoSecond();
 
     // By neighbour, so the hidden card between them keeps its place.
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
   });
 
   it("keeps Done visible in the Awaiting merge view even under Hide done", async () => {
@@ -1066,7 +1066,7 @@ describe("Filter menu", () => {
     dragFirstOntoSecond();
 
     // By neighbour, so the hidden card between them keeps its place.
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 }, expect.any(String));
   });
 });
 

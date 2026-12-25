@@ -1,9 +1,11 @@
 // The one order of the queue, for auto-claim, dispatch and the board:
 //   1. "Do next", earliest mark first, each with the tasks it waits for ahead
 //      of it;
+//      A Ready or queued task of a marked epic ranks as marked at the epic's time;
 //   2. `Priority:` high, normal, low;
-//   3. tasks placed by hand, by `boardOrder`;
-//   4. the others by how many open tasks they unblock, `boardOrder`, id.
+//   3. the project's priority high, normal, low;
+//   4. tasks placed by hand, by `boardOrder`;
+//   5. the others by how many open tasks they unblock, `boardOrder`, id.
 // Pure: no database and no DOM.
 
 import { resolveTaskPriority, type TaskPriority } from "./task-priority.js";
@@ -28,12 +30,22 @@ export interface QueueTask {
   /** When it was marked "Do next" (epoch ms). */
   doNextAt: number | null;
   placedByHand: boolean;
+  /** Its project's priority; unset means normal. */
+  projectPriority?: string | null;
+  parentIssueNumber?: number | null;
+  parentIssueRepo?: string | null;
+  /** When its epic was marked "Do next" (epoch ms). */
+  epicDoNextAt?: number | null;
 }
 
 export interface QueuePlace {
   /** Position among all open tasks, 0 first. */
   rank: number;
   priority: TaskPriority;
+  projectPriority: TaskPriority;
+  /** The epic mark this one ranks with, as `epicKeyFor` names it. Null when it
+   * ranks with no mark, or with a task's own. */
+  doNextEpic: string | null;
   /** The marked task whose "Do next" this one ranks with: itself, or one that
    * waits for it. Null when no mark applies. */
   doNextFor: number | null;
@@ -44,6 +56,25 @@ export interface QueuePlace {
 const PRIORITY_RANK: Record<TaskPriority, number> = { high: 0, normal: 1, low: 2 };
 
 const ISSUE_URL_RE = /\/([^/]+)\/([^/]+)\/issues\/\d+$/;
+
+function projectPriorityOf(value: string | null | undefined): TaskPriority {
+  return value === "high" || value === "low" ? value : "normal";
+}
+
+/** One epic's key: "owner/repo#number", lower case. */
+export function epicKeyFor(repo: string, number: number): string {
+  return `${repo}#${number}`.toLowerCase();
+}
+
+/** The mark a task ranks with: its own time, else its epic's while it is Ready or queued. */
+function markOf(task: QueueTask): { at: number; epic: string | null } | null {
+  if (task.doNextAt !== null) return { at: task.doNextAt, epic: null };
+  if (task.status !== "ready" && task.status !== "claimed") return null;
+  if (task.epicDoNextAt == null || !task.parentIssueRepo || task.parentIssueNumber == null) {
+    return null;
+  }
+  return { at: task.epicDoNextAt, epic: epicKeyFor(task.parentIssueRepo, task.parentIssueNumber) };
+}
 
 function issueKey(owner: string, repo: string, number: number): string {
   return `${owner}/${repo}#${number}`.toLowerCase();
@@ -88,6 +119,7 @@ export function queueOrder(
       {
         task,
         priority: resolveTaskPriority(task.body, (value) => onInvalidPriority?.(task.id, value)),
+        projectPriority: projectPriorityOf(task.projectPriority),
         unblocks: waiters.get(task.id)?.size ?? 0,
       },
     ]),
@@ -97,6 +129,7 @@ export function queueOrder(
     const y = entries.get(b.id)!;
     return (
       PRIORITY_RANK[x.priority] - PRIORITY_RANK[y.priority] ||
+      PRIORITY_RANK[x.projectPriority] - PRIORITY_RANK[y.projectPriority] ||
       Number(b.placedByHand) - Number(a.placedByHand) ||
       (a.placedByHand ? 0 : y.unblocks - x.unblocks) ||
       a.boardOrder - b.boardOrder ||
@@ -106,10 +139,13 @@ export function queueOrder(
   const sorted = [...openTasks].sort(unmarkedOrder);
 
   const places = new Map<number, QueuePlace>();
-  const place = (task: QueueTask, doNextFor: number | null) => {
+  const place = (task: QueueTask, doNextFor: number | null, doNextEpic: string | null) => {
+    const entry = entries.get(task.id)!;
     places.set(task.id, {
       rank: places.size,
-      priority: entries.get(task.id)!.priority,
+      priority: entry.priority,
+      projectPriority: entry.projectPriority,
+      doNextEpic,
       doNextFor,
       waitsInBacklog: null,
     });
@@ -118,9 +154,11 @@ export function queueOrder(
   // Blockers first, depth first from each mark. A task is visited once across
   // all marks, so the earliest mark counts and a cycle ends where it closes.
   const visited = new Set<number>();
+  // The sort is stable: tasks of one epic mark keep the order they had.
+  const marks = new Map(sorted.map((t) => [t.id, markOf(t)]));
   const marked = sorted
-    .filter((t) => t.doNextAt !== null)
-    .sort((a, b) => a.doNextAt! - b.doNextAt!);
+    .filter((t) => marks.get(t.id) !== null)
+    .sort((a, b) => marks.get(a.id)!.at - marks.get(b.id)!.at);
   for (const root of marked) {
     if (visited.has(root.id)) continue;
     visited.add(root.id);
@@ -131,14 +169,14 @@ export function queueOrder(
       const blocker = blockersOf.get(top.task.id)?.[top.next++];
       if (!blocker) {
         stack.pop();
-        place(top.task, root.id);
+        place(top.task, root.id, marks.get(root.id)!.epic);
       } else if (!visited.has(blocker.id)) {
         visited.add(blocker.id);
         stack.push({ task: blocker, next: 0 });
       }
     }
   }
-  for (const task of sorted) if (!places.has(task.id)) place(task, null);
+  for (const task of sorted) if (!places.has(task.id)) place(task, null, null);
 
   // Named on every marked task, including one an earlier mark already covered.
   for (const root of marked) {
@@ -155,6 +193,20 @@ export function queueOrder(
     if (backlog) places.get(root.id)!.waitsInBacklog = backlog.id;
   }
   return places;
+}
+
+/** Cards of one group can be ordered by hand among themselves. */
+export function groupRank(place: Pick<QueuePlace, "priority" | "projectPriority">): number {
+  return PRIORITY_RANK[place.priority] * 3 + PRIORITY_RANK[place.projectPriority];
+}
+
+/** Why a card stays `side` the card it was dropped beyond. */
+function outsideNotice(own: QueuePlace, other: QueuePlace, side: "above" | "below"): string {
+  if (other.doNextFor !== null) return `Priority: ${own.priority} stays below Do next tasks`;
+  if (other.priority !== own.priority) {
+    return `Priority: ${own.priority} stays ${side} ${other.priority} tasks`;
+  }
+  return `Project priority ${own.projectPriority} stays ${side} tasks of ${other.projectPriority} priority projects`;
 }
 
 /** The neighbour a card was dropped next to; neither means the bottom. */
@@ -200,11 +252,11 @@ export function planPlacement(
   }
   const inGroup = (t: QueueTask) => {
     const p = places.get(t.id)!;
-    return p.doNextFor === null && p.priority === own.priority;
+    return p.doNextFor === null && groupRank(p) === groupRank(own);
   };
   const ranksAbove = (t: QueueTask) => {
     const p = places.get(t.id)!;
-    return p.doNextFor !== null || PRIORITY_RANK[p.priority] < PRIORITY_RANK[own.priority];
+    return p.doNextFor !== null || groupRank(p) < groupRank(own);
   };
   const group = rest.filter(inGroup);
   const start = rest.filter(ranksAbove).length;
@@ -212,11 +264,9 @@ export function planPlacement(
 
   let notice: string | null = null;
   if (neighbour !== null && index < start) {
-    const above = places.get(rest[start - 1].id)!;
-    const what = above.doNextFor !== null ? "Do next" : above.priority;
-    notice = `Priority: ${own.priority} stays below ${what} tasks`;
+    notice = outsideNotice(own, places.get(rest[start - 1].id)!, "below");
   } else if (neighbour !== null && index > end) {
-    notice = `Priority: ${own.priority} stays above ${places.get(rest[end].id)!.priority} tasks`;
+    notice = outsideNotice(own, places.get(rest[end].id)!, "above");
   }
   const slot = Math.min(Math.max(index, start), end) - start;
   const next = [...group.slice(0, slot), dragged, ...group.slice(slot)];

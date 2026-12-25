@@ -10,6 +10,7 @@ import {
   serializeProjectGitIdentity,
 } from "../services/git-identity.js";
 import path from "node:path";
+import { announceQueueChange } from "../services/task-events.js";
 import {
   deleteProject,
   dockSessionIdsByProject,
@@ -276,6 +277,7 @@ interface UpdateProjectBody {
   // Issue #4215 — null clears either: auto-claim on, no project task limit.
   autoClaim?: boolean | null;
   maxConcurrentTasks?: number | null;
+  priority?: "high" | "normal" | "low" | null;
   // #761 — per-project only, no install-wide tier — same posture as
   // mergeOnApprove/autoApprove above: whether this repo's commit history
   // follows Conventional Commits is a property of that repo, not a
@@ -475,6 +477,7 @@ const updateProjectSchema = {
       autoClaim: { type: ["boolean", "null"] },
       // Checked in the handler: ajv's `coerceTypes` would turn `true` into 1.
       maxConcurrentTasks: {},
+      priority: { type: ["string", "null"], enum: ["high", "normal", "low", null] },
       conventionalCommitTitles: { type: ["boolean", "null"] },
       autoTagRelease: { type: ["boolean", "null"] },
       injectAgentGuide: { type: ["boolean", "null"] },
@@ -1062,6 +1065,7 @@ export async function projectsRoute(app: FastifyInstance) {
         maxAutoReturnRounds,
         autoClaim,
         maxConcurrentTasks,
+        priority,
         conventionalCommitTitles,
         autoTagRelease,
         injectAgentGuide,
@@ -1210,6 +1214,7 @@ export async function projectsRoute(app: FastifyInstance) {
         maxAutoReturnRounds === undefined &&
         autoClaim === undefined &&
         maxConcurrentTasks === undefined &&
+        priority === undefined &&
         conventionalCommitTitles === undefined &&
         autoTagRelease === undefined &&
         injectAgentGuide === undefined &&
@@ -1218,7 +1223,7 @@ export async function projectsRoute(app: FastifyInstance) {
         suppressConventionsInjectionAfterScaffold === undefined
       ) {
         return reply.badRequest(
-          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, autoClaim, maxConcurrentTasks, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
+          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, autoClaim, maxConcurrentTasks, priority, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
         );
       }
 
@@ -1342,6 +1347,8 @@ export async function projectsRoute(app: FastifyInstance) {
         ...(maxAutoReturnRounds !== undefined ? { maxAutoReturnRounds } : {}),
         ...(autoClaim !== undefined ? { autoClaim } : {}),
         ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
+        // "normal" is the default, stored as null.
+        ...(priority !== undefined ? { priority: priority === "normal" ? null : priority } : {}),
         // A human PATCHing this field — on, or explicitly back off — is a
         // deliberate decision that must permanently outrank the
         // release-please auto-enable sweep (project-release-please.ts),
@@ -1369,6 +1376,8 @@ export async function projectsRoute(app: FastifyInstance) {
       // behavior (github-webhook.ts) means re-registering an unchanged
       // repo is a harmless no-op, not a duplicate hook.
       if (cwd !== undefined) await maybeRegisterProjectWebhook(app, updated);
+      // #4490 — the queue order changed: tell the boards.
+      if (priority !== undefined) announceQueueChange(app, updated.id);
       // Issue #1724 — the per-host cwd map, as an OBJECT (see the create
       // handler's own comment).
       const response = {

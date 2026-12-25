@@ -15,6 +15,7 @@ import {
   runSteps,
 } from "./taskBatch.js";
 import type { BatchControls, BatchRequest, BatchResult } from "./taskBatch.js";
+import { newUndoToken, offerUndo } from "../undoAction.js";
 import type { TaskSelection } from "./useTaskSelection.js";
 
 export type BatchJob =
@@ -22,6 +23,18 @@ export type BatchJob =
   // The queue move takes every selected task; the server refuses the rest.
   | { kind: "claim" }
   | { kind: "bottom" };
+
+// The per-task jobs that can be undone, and what their toast says happened.
+const UNDOABLE: Partial<Record<BatchJob["kind"], string>> = {
+  doNext: "to Do next",
+  backlog: "to Backlog",
+  ready: "to Ready",
+};
+
+function offerBatchUndo(token: string, outcome: BatchResult, to: string): void {
+  if (outcome.done === 0) return;
+  offerUndo(token, `Moved ${outcome.done} ${outcome.done === 1 ? "task" : "tasks"} ${to}`);
+}
 
 export interface BatchProgress {
   label: string;
@@ -77,9 +90,14 @@ export function useTaskBatch(selection: TaskSelection, shown: ReadonlySet<number
         const sequence = claimSequence(targets, ticked.chosen, ticked.entries);
         outcome = await runSteps(claimSteps(sequence, all, controls), 1, controls);
       } else if (job.kind === "bottom") {
-        outcome = await runMove(selected, controls);
+        const token = newUndoToken();
+        outcome = await runMove(selected, controls, token);
+        offerBatchUndo(token, outcome, "to the bottom of the queue");
       } else {
-        outcome = await runPerTask(job, targets, all, controls);
+        const moved = UNDOABLE[job.kind];
+        const token = moved === undefined ? undefined : newUndoToken();
+        outcome = await runPerTask(job, targets, all, controls, token);
+        if (token !== undefined) offerBatchUndo(token, outcome, moved!);
         if (job.kind === "unclaim" && outcome.done > 0) noteRequeueRisk(targets);
       }
       setResult(outcome);

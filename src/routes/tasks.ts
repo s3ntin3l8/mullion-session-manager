@@ -26,6 +26,7 @@ import {
 import * as mergeHuman from "../services/task-merge-human.js";
 import { enqueueTask } from "../services/task-claim.js";
 import { unclaimTask } from "../services/task-unclaim.js";
+import { recordUndo, undoTokenOf, type UndoQuery } from "../services/task-undo.js";
 import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
@@ -579,7 +580,7 @@ export async function tasksRoute(app: FastifyInstance) {
   // htmlUrl from the issue on every poll (see task-watcher.ts), so an edit
   // here would be silently reverted within one poll cycle with no error —
   // the issue itself is where a linked task's title/body get edited.
-  app.patch<{ Params: { id: string }; Body: UpdateTaskBody }>(
+  app.patch<{ Params: { id: string }; Body: UpdateTaskBody; Querystring: UndoQuery }>(
     "/api/tasks/:id",
     { schema: updateTaskSchema },
     async (request, reply) => {
@@ -649,7 +650,10 @@ export async function tasksRoute(app: FastifyInstance) {
         patch.reviewAgent = reviewAgent;
       }
 
-      const updated = updateTask(app, taskId, patch);
+      const undo = undoTokenOf(request.query);
+      const updated = app.db.transaction((tx) =>
+        recordUndo(app, tx, undo, [taskId], () => updateTask(app, taskId, patch)),
+      );
       // #488 — the most user-visible transition (drag-to-ready) had no
       // signal of any kind before. Guarded on the status actually changing:
       // this route also carries boardOrder-only PATCHes (drag-to-reorder
@@ -1351,15 +1355,18 @@ export async function tasksRoute(app: FastifyInstance) {
 
   // #4217 — the reverse of claim. Not gated on Task Master being enabled: it
   // only takes work out of the queue.
-  app.post<{ Params: { id: string } }>("/api/tasks/:id/unclaim", async (request, reply) => {
-    const taskId = Number(request.params.id);
-    if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
-    const outcome = unclaimTask(app, taskId);
-    if (!outcome.ok) {
-      return outcome.reason === "not-found" ? reply.notFound() : reply.conflict(outcome.detail);
-    }
-    return selectTaskRow(taskId);
-  });
+  app.post<{ Params: { id: string }; Querystring: UndoQuery }>(
+    "/api/tasks/:id/unclaim",
+    async (request, reply) => {
+      const taskId = Number(request.params.id);
+      if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
+      const outcome = unclaimTask(app, taskId, undoTokenOf(request.query));
+      if (!outcome.ok) {
+        return outcome.reason === "not-found" ? reply.notFound() : reply.conflict(outcome.detail);
+      }
+      return selectTaskRow(taskId);
+    },
+  );
 
   // #483 — retries a "failed" task by queueing a resume on its preserved
   // branch (task-retry.ts's enqueueRetry); the dispatch sweep starts it when a

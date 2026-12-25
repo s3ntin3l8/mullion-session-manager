@@ -15,6 +15,9 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
 import { onClaimRequest } from "./task-claim-request.js";
+import { removeEpicMark } from "./task-epic-mark.js";
+import { startEpicClaims } from "./task-epic-claims.js";
+import { announceHighProposal } from "./task-proposal-notify.js";
 import { readQueuePlaces, sortByPlace } from "./task-claim-order.js";
 import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
 import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
@@ -443,6 +446,7 @@ export function upsertIssueTask(
   if (!existed && row) {
     broadcastTaskEvent({ taskId: row.id, projectId, kind: "ingested", ts: Date.now() });
     if (isProposal) linkFollowUp(app, projectId, issue);
+    if (isProposal) announceHighProposal(app, projectId, issue, undefined);
     return;
   }
 
@@ -506,6 +510,7 @@ export function upsertIssueTask(
 
   // The worker's report of this issue can arrive after its first sighting.
   if (isProposal) linkFollowUp(app, projectId, issue);
+  if (proposed) announceHighProposal(app, projectId, issue, existingRow?.body);
 
   // #1016 — the upsert above never touches `status` on a re-sighting (same
   // "durable subset only" rule the relabel-resurrection comment below
@@ -1185,9 +1190,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     // #4159 — host load, provider quota and rate-limit parks can lower (never
     // raise) how many NEW tasks this sweep takes.
     const pacing = startClaimPacing(app, Math.max(remaining, 1));
+    const epics = startEpicClaims(app, places, maxConcurrent);
 
     for (const row of sortByPlace(ready, places)) {
       if ((doNextOnly || remaining <= 0) && !isDoNext(row.id)) continue;
+      if (epics.full(row.id)) continue;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
       if (row.rateLimitUntil != null && row.rateLimitUntil.getTime() > Date.now()) continue;
@@ -1264,8 +1271,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         // with THIS candidate (not-found/not-ready/archived/no-seed-channel), never
         // a capacity signal, so every failure here is warn-worthy and none
         // of them should stop the sweep the way "cap" used to.
+        const claimedForEpics = epics.claiming(row.id);
         const outcome = await enqueueTask(app, row.id, { auto: true });
         if (outcome.ok) {
+          claimedForEpics();
           remaining--;
           budgets.take(row.projectId);
           await fileOverlap.claimed(row);
@@ -1695,6 +1704,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         continue;
       }
       parentMetaFailures.delete(key);
+      // #4490 — a closed epic's "Do next" mark goes with it.
+      if (summary.state === "closed") removeEpicMark(app, g.repo, g.number);
       const changed = app.db
         .update(tasks)
         .set({

@@ -552,6 +552,8 @@ function CreateProjectModalEditFields({
   autoClaim,
   setAutoClaim,
   maxConcurrentTasks,
+  priority,
+  setPriority,
   setMaxConcurrentTasks,
   mergeOnApprove,
   optionsWithCurrentValue,
@@ -652,6 +654,8 @@ function CreateProjectModalEditFields({
           onAutoClaimChange={setAutoClaim}
           maxConcurrentTasks={maxConcurrentTasks}
           onMaxConcurrentTasksChange={setMaxConcurrentTasks}
+          priority={priority}
+          onPriorityChange={setPriority}
         />
       )}
 

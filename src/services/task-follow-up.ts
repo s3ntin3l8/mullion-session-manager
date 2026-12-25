@@ -13,6 +13,7 @@ import { parseHookMessage } from "./hook-protocol.js";
 import type { TaskIssue } from "./github.js";
 import { hasManualDirective } from "./issue-body-directives.js";
 import { lintIssue } from "./issue-lint.js";
+import { resolveTaskPriority } from "../shared/task-priority.js";
 import { getStoredSettings } from "./settings.js";
 import { AUTO_APPROVED_NIT_SWEEP, approveProposal } from "./task-proposal-approve.js";
 import { proposalContentSha } from "./task-proposal.js";
@@ -167,6 +168,8 @@ export function linkFollowUp(app: FastifyInstance, projectId: number, issue: Tas
     app.db.update(tasks).set({ originTaskId }).where(eq(tasks.id, row.id)).run();
   }
   if (!enabled || !humanBacked(app, originTaskId)) return;
+  // #4490 — `Priority: high` goes ahead of every project, so a person decides.
+  if (resolveTaskPriority(issue.body) === "high") return;
 
   const project = app.db
     .select({ cwd: projects.cwd, hostId: projects.hostId })

@@ -4,6 +4,7 @@
 import { and, isNull, notInArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
+import { epicDoNextAtColumn, projectPriorityColumn } from "./task-queue-columns.js";
 import { parseBlockedBy } from "./task-dependencies.js";
 import { queueOrder, type QueuePlace, type QueueTask } from "../shared/task-queue-order.js";
 
@@ -43,6 +44,10 @@ export function readOpenQueueTasks(db: Pick<FastifyInstance["db"], "select">): Q
       blockedBy: tasks.blockedBy,
       doNextAt: tasks.doNextAt,
       placedByHand: tasks.placedByHand,
+      parentIssueNumber: tasks.parentIssueNumber,
+      parentIssueRepo: tasks.parentIssueRepo,
+      projectPriority: projectPriorityColumn,
+      epicDoNextAt: epicDoNextAtColumn,
     })
     .from(tasks)
     .where(and(notInArray(tasks.status, ["done", "failed", "cancelled"]), isNull(tasks.archivedAt)))

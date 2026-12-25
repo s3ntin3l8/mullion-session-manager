@@ -9,6 +9,9 @@ import {
   removeDoNext,
   type QueueActionOutcome,
 } from "../services/task-queue-place.js";
+import { clearDispatchBackoff } from "../services/task-dispatch.js";
+import { markEpic, removeEpicMark } from "../services/task-epic-mark.js";
+import { applyUndo, undoTokenOf, type UndoQuery } from "../services/task-undo.js";
 import type { QueueDropTarget } from "../shared/task-queue-order.js";
 import type { TaskMoveTarget } from "../shared/types.js";
 
@@ -43,6 +46,21 @@ const moveSchema = {
   },
 };
 
+interface EpicRef {
+  repo: string;
+  number: number;
+}
+
+const epicRefSchema = {
+  type: "object",
+  required: ["repo", "number"],
+  additionalProperties: false,
+  properties: {
+    repo: { type: "string", pattern: "^[^/#\\s]+/[^/#\\s]+$", maxLength: 200 },
+    number: { type: "integer", minimum: 1 },
+  },
+};
+
 const placeSchema = {
   body: {
     type: "object",
@@ -63,10 +81,10 @@ export function registerTaskBatchRoutes(app: FastifyInstance) {
       listPrerequisitesOfTasks(app, [...new Set(request.query.taskIds.split(",").map(Number))]),
   );
 
-  app.post<{ Body: { taskIds: number[]; to: TaskMoveTarget } }>(
+  app.post<{ Body: { taskIds: number[]; to: TaskMoveTarget }; Querystring: UndoQuery }>(
     "/api/tasks/move",
     { schema: moveSchema },
-    async (request) => moveTasks(app, request.body.taskIds),
+    async (request) => moveTasks(app, request.body.taskIds, undoTokenOf(request.query)),
   );
 
   const answer = (reply: FastifyReply, run: (taskId: number) => QueueActionOutcome, id: string) => {
@@ -77,16 +95,46 @@ export function registerTaskBatchRoutes(app: FastifyInstance) {
     return outcome.reason === "not-found" ? reply.notFound() : reply.conflict(outcome.detail);
   };
 
-  app.post<{ Params: { id: string }; Body: QueueDropTarget }>(
+  app.post<{ Params: { id: string }; Body: QueueDropTarget; Querystring: UndoQuery }>(
     "/api/tasks/:id/place",
     { schema: placeSchema },
     async (request, reply) =>
-      answer(reply, (id) => placeTask(app, id, request.body), request.params.id),
+      answer(
+        reply,
+        (id) => placeTask(app, id, request.body, undoTokenOf(request.query)),
+        request.params.id,
+      ),
   );
-  app.post<{ Params: { id: string } }>("/api/tasks/:id/do-next", async (request, reply) =>
-    answer(reply, (id) => markDoNext(app, id), request.params.id),
+  app.post<{ Params: { id: string }; Querystring: UndoQuery }>(
+    "/api/tasks/:id/do-next",
+    async (request, reply) =>
+      answer(reply, (id) => markDoNext(app, id, undoTokenOf(request.query)), request.params.id),
   );
   app.delete<{ Params: { id: string } }>("/api/tasks/:id/do-next", async (request, reply) =>
     answer(reply, (id) => removeDoNext(app, id), request.params.id),
   );
+
+  app.post<{ Body: EpicRef; Querystring: UndoQuery }>(
+    "/api/epic-marks",
+    { schema: { body: epicRefSchema } },
+    async (request, reply) => {
+      const { repo, number } = request.body;
+      const outcome = markEpic(app, repo, number, undoTokenOf(request.query));
+      if (outcome.ok) return { notice: outcome.notice };
+      return outcome.reason === "not-found" ? reply.notFound() : reply.conflict(outcome.detail);
+    },
+  );
+  app.delete<{ Querystring: EpicRef }>(
+    "/api/epic-marks",
+    { schema: { querystring: epicRefSchema } },
+    async (request) => {
+      removeEpicMark(app, request.query.repo, request.query.number);
+      return { notice: null };
+    },
+  );
+
+  app.post<{ Params: { token: string } }>("/api/task-undo/:token", async (request, reply) => {
+    const result = applyUndo(app, request.params.token, clearDispatchBackoff);
+    return result ?? reply.notFound("This can no longer be undone");
+  });
 }

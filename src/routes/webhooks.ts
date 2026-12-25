@@ -22,6 +22,7 @@ import { invalidatePrDetail } from "../services/github-pr-detail.js";
 import { listBlockingIssues } from "../services/github-write.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { upsertIssueTask } from "../services/task-watcher.js";
+import { removeEpicMark } from "../services/task-epic-mark.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { pickRepoOwners, repoKey as repoKeyOf, resolveRepoKeys } from "../services/repo-key.js";
 import {
@@ -465,6 +466,8 @@ export async function webhookRoutes(app: FastifyInstance) {
                   // removed is the task label — an issue can have other
                   // labels come and go with no relevance here.
                   if (action === "unlabeled" && payload.label?.name !== taskLabel) break;
+                  // #4490 — a closed epic's "Do next" mark goes with it.
+                  if (action === "closed") removeEpicMark(app, `${owner}/${repo}`, issue.number);
                   const projectRef = matchedProjects.find((p) => p.id === projectId);
                   if (projectRef) {
                     const task = findTaskByIssue(app, projectId, issue.number);

@@ -288,18 +288,56 @@ waiting for a free concurrency slot. It never holds a session; see the
      waits for ahead of it (see "Do next" below);
   2. the issue body's `Priority:` directive: `high`, then `normal` (also what a
      body without the line means), then `low`;
-  3. tasks placed by hand (a card dropped in Ready or among the queued ones), in
+  3. the project's priority: `high`, `normal` (the default), `low`. So a
+     `Priority: high` task of a low project starts before a normal task of a
+     high project;
+  4. tasks placed by hand (a card dropped in Ready or among the queued ones), in
      the order they were put;
-  4. the others by how many open tasks (not `done`, `failed`, `cancelled` or
+  5. the others by how many open tasks (not `done`, `failed`, `cancelled` or
      archived) are `blocked_by` this task's issue, most first, as last read from
      GitHub;
-  5. their position at the end of the column (`boardOrder`), then task id.
+  6. their position at the end of the column (`boardOrder`), then task id.
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
   first match wins. Any other value counts as `normal` and is logged once per
   task and value per process; after 1000 such warnings, one line says the rest
   are suppressed. A card with `high` or `low` shows it as a badge.
+
+- **When to use `Priority: high`** (#4490): security fixes, data loss, and
+  something that is broken for users now. It goes ahead of every project, so it
+  is not for ordinary work. A proposal with it is listed first among the
+  proposals, sends a push notification that says so, and still needs a human
+  Approve: it is never approved automatically as a follow-up.
+
+- **Project priority** (#4490) is `high`, `normal` or `low`, set in Edit project
+  or Settings → Task Master. It orders tasks within one `Priority:` level. It
+  lifts no limit or hold and stops no running task. A board grouped by project
+  shows a priority other than normal in the lane's header.
+
+- **Do next for an epic** (#4490) marks an epic: in its lane header when the
+  board is grouped by epic, at the epic link in a task's detail, and in the
+  epic's own view in the right sidebar (`POST`/`DELETE /api/epic-marks`). The
+  mark is stored per repository and issue number. Every Ready or queued task of
+  the epic, tasks added later included, ranks as marked at that time, and so do
+  the tasks they wait for; among themselves they keep the normal order, and a
+  task marked by itself keeps its own time. While the slots are full they are
+  queued like other marked tasks, but no more tasks wait in the queue for one
+  epic than there are worker slots in total (`maxConcurrent`). Only the epic's
+  direct tasks count, not those of sub-epics. Backlog tasks are not moved; the
+  marker says how many are left there. The mark is removed by hand, or when the
+  epic is closed. Its cards read "Do next", name the epic in the tooltip and
+  point there instead of offering removal.
+
+- **Undo** (#4490): after a drop, "Do next" (task or epic), "Bottom of queue" and
+  a move between Backlog and Ready, a message offers **Undo** for 10 seconds; it
+  stays while focused or hovered. Undo restores the earlier status, position,
+  hand-placed flag and mark in one transaction. A task that has changed since (a
+  worker started, a sweep or another browser moved it) is left alone, and the
+  message says how many could not be restored. A task the claim pass queued
+  because of the mark, and that has not started, goes back too. A second action
+  replaces the message. Claiming, retrying and archiving have no undo. The
+  record is in memory, so a restart ends it.
 
 - **Do next** (#4228) puts a task above all others, together with what it waits
   for, directly or through other tasks. It is in a card's ⋯ menu, the task
@@ -820,7 +858,8 @@ The strip is on every layout, phone included.
   progress, puts it exactly there: it and the cards above it in its group (same
   `Priority:`, not "Do next") are stored as placed by hand
   (`POST /api/tasks/:id/place`, by neighbouring card, so cards a filter hides
-  keep their order). A drop outside that group lands at the nearest place inside
+  keep their order). The group is also limited to projects of the same
+  priority. A drop outside that group lands at the nearest place inside
   it, and the board says why; "Do next" cards keep the order they were marked in.
   Claiming (by hand, by auto-claim or by Retry)
   puts a task at the back of the Claimed queue with an automatic position, and
