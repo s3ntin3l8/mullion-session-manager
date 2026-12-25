@@ -2,8 +2,10 @@
 // their sessions and usage, so the page has two periods to compare while the
 // board stays as it was. Demo instance only (routes/demo-fixtures.ts).
 import type { FastifyInstance } from "fastify";
+import { eq } from "drizzle-orm";
 import { sessions, sessionUsage, tasks } from "../db/schema.js";
 import type { UsageRoundReason } from "../shared/api-types/tasks.js";
+import { mergeRecordedSet } from "./task-merge-human.js";
 
 const MINUTE = 60_000;
 /** Merged tasks per day, today first: two weeks, so the period before has data. */
@@ -29,12 +31,15 @@ export function insertDemoStats(app: FastifyInstance, projectId: number, now: nu
             queuedAt: new Date(start - (2 + (n % 11) * 4) * MINUTE),
             reviewingAt: new Date(reviewing),
             completedAt: at,
-            mergedAt: at,
-            archivedAt: at,
             autoReturnRounds: fixed ? 1 : 0,
           })
           .returning()
           .get();
+        // Recorded as merged the way every real merge is.
+        tx.update(tasks)
+          .set(mergeRecordedSet(at, { archivedAt: at }))
+          .where(eq(tasks.id, task.id))
+          .run();
         const rounds: Array<{ roundReason: UsageRoundReason; reviewer?: boolean }> = [
           { roundReason: "claim" },
           { roundReason: "review", reviewer: true },

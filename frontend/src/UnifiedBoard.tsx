@@ -326,7 +326,8 @@ export function UnifiedBoard({
   useEffect(() => {
     if (!statusJump || statusJump.nonce === jumpHandledRef.current) return;
     jumpHandledRef.current = statusJump.nonce;
-    useDashboardStore.getState().setTaskStatsOpen(false);
+    const stats = useDashboardStore.getState();
+    if (stats.taskStatsOpen) stats.setTaskStatsOpen(false);
     if (stacked || phone) return;
     // Optional call: jsdom has no scrollIntoView.
     // With Group by there is one lane per epic or project, so one column per

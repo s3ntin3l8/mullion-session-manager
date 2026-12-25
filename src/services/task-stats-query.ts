@@ -4,7 +4,12 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, gte, type SQL } from "drizzle-orm";
 import { sessions, sessionUsage, tasks } from "../db/schema.js";
 import type { TaskStats } from "../shared/api-types/task-stats.js";
-import { computeTaskStats, statsCutoff, type StatsSessionRow } from "./task-stats.js";
+import {
+  computeTaskStats,
+  statsCutoff,
+  type StatsSessionRow,
+  type StatsTaskRow,
+} from "./task-stats.js";
 
 export function getTaskStats(
   app: FastifyInstance,
@@ -24,8 +29,8 @@ export function getTaskStats(
     })
     .from(tasks)
     .where(and(...wanted))
-    .all()
-    .map((row) => ({ ...row, mergedAt: row.mergedAt! }));
+    // The `gte` above already leaves out every unmerged task.
+    .all() as StatsTaskRow[];
 
   const sessionRows: StatsSessionRow[] = app.db
     .select({ taskId: tasks.id, startedAt: sessions.createdAt, usage: sessionUsage })
