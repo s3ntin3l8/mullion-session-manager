@@ -194,7 +194,8 @@
      now wraps onto its own line; that's a layout consequence of fixing the
      zoom, not a regression. */
   .tasks-panel-new-project,
-  .tasks-panel-new-title {
+  .tasks-panel-new-title,
+  .tasks-panel-new-brief textarea.ui-input {
     font-size: 1rem;
   }
 
@@ -1018,7 +1019,7 @@
   }
 
   /* The new-task form: a field row at touch height, then Create. */
-  .tasks-panel-new-form :is(input, select, .ui-dropdown-field) {
+  .tasks-panel-new-form :is(input, select, .ui-dropdown-field, .settings-segmented-btn) {
     min-height: 44px;
   }
   .tasks-panel-new-submit {

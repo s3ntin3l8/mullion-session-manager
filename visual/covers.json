@@ -68,6 +68,7 @@
     "frontend/src/unified-board/taskLanes.ts",
     "src/shared/task-queue-order.ts"
   ],
+  "tasks-new-plan": ["frontend/src/unified-board/NewTaskForm.tsx"],
   "tasks-filter-menu": [
     "frontend/src/unified-board/FilterPopover.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"

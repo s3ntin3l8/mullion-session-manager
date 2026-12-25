@@ -946,6 +946,36 @@
       }
     },
     {
+      "name": "tasks-new-plan",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"New task\"]"
+        },
+        {
+          "click": "role=radio[name=\"Plan\"]"
+        },
+        {
+          "fill": ".tasks-panel-new-brief textarea",
+          "value": "Let me snooze a task for a day, so it leaves the board until then."
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-stats",
       "path": "/",
       "tags": ["check", "audit"],
