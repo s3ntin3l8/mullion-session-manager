@@ -444,7 +444,8 @@ describe("terminal route (/ws/terminal)", () => {
     await waitUntil(() => messages.length > 3);
     expect(JSON.parse(messages[3].toString("utf8"))).toMatchObject({ cols: 130, rows: 50 });
     expect(ws.readyState).toBe(WebSocket.OPEN);
-    expect((await fetch(`http://127.0.0.1:${port}/api/projects`)).status).toBe(200);
+    // Not fetch(): its kept-alive connection can hold app.close() open past the test timeout.
+    expect((await app.inject("/api/projects")).statusCode).toBe(200);
     expect(
       debug.mock.calls.filter(([message]) => String(message).includes("resize failed")),
     ).toHaveLength(1);
