@@ -78,6 +78,7 @@ function Harness({
         facetsShown={facets}
         creating={false}
         onToggleCreate={() => {}}
+        onOpenStats={() => {}}
         createTask={async () => {}}
         onCreated={() => {}}
         clearDoneTasks={async () => ({ deleted: [], failed: [], branches: [], remaining: 0 })}

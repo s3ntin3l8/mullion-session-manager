@@ -917,6 +917,56 @@
       }
     },
     {
+      "name": "tasks-stats",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Stats\"]"
+        },
+        {
+          "waitFor": ".task-stats-figures"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
+      "name": "tasks-stats-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-bar button:has-text(\"More\")"
+        },
+        {
+          "click": ".phone-more-row:has-text(\"Stats\")"
+        },
+        {
+          "waitFor": ".task-stats-figures"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-phone",
       "path": "/",
       "tags": ["presentation", "check", "audit"],

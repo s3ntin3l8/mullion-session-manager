@@ -2206,6 +2206,8 @@ export const tasks = sqliteTable(
   // only ever constrains GitHub-linked rows, never local ones.
   (table) => [
     uniqueIndex("tasks_project_id_issue_number_unique").on(table.projectId, table.issueNumber),
+    // #4484 — GET /api/tasks/stats reads the tasks merged in a period.
+    index("tasks_merged_at_idx").on(table.mergedAt),
   ],
 );
 

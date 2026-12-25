@@ -872,6 +872,15 @@ export async function seedDemo({
     }),
   });
 
+  // Merged tasks for the stats page (tasks-stats scenes), archived so the board
+  // does not list them. Like the devices below, a 404 is the merge base's app.
+  await api("/api/demo/fixtures/stats", {
+    method: "POST",
+    body: JSON.stringify({ projectId: auroraProject.id }),
+  }).catch((err) => {
+    if (!String(err).includes("-> 404")) throw err;
+  });
+
   // Settings → Devices: an Android emulator, a physical phone and an iOS
   // Simulator. The demo has no adb or Xcode; the backend answers the hosts and
   // simulator routes from fixtures when MULLION_DEMO is set (settings-devices scene).

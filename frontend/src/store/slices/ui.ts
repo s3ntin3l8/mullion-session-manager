@@ -369,6 +369,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     bellReturn: null,
     bellReopenSeq: 0,
     newTaskFormOpen: false,
+    taskStatsOpen: false,
     kanbanOrder: {},
     launcherRequest: null,
     openSessionRequest: null,
@@ -711,6 +712,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         crossLinkReturn: s.viewMode === value ? s.crossLinkReturn : null,
         bellReturn: s.viewMode === value ? s.bellReturn : null,
         newTaskFormOpen: s.viewMode === value ? s.newTaskFormOpen : false,
+        taskStatsOpen: s.viewMode === value ? s.taskStatsOpen : false,
       }));
     },
 
@@ -766,6 +768,12 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     },
     setNewTaskFormOpen: (open) => {
       if (get().newTaskFormOpen !== open) set({ newTaskFormOpen: open });
+      // The form is on the board, which the stats page covers.
+      if (open) get().setTaskStatsOpen(false);
+    },
+
+    setTaskStatsOpen: (open) => {
+      if (get().taskStatsOpen !== open) set({ taskStatsOpen: open });
     },
 
     setKanbanColumnOrder: (columnId, order) => {

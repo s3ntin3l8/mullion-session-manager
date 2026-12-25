@@ -14,7 +14,7 @@ import type {
   BlockingAlertsResponse,
   DismissBlockingAlertResponse,
 } from "./blocking-alerts-types.js";
-import type { TaskUsage } from "../../../src/shared/types.js";
+import type { TaskStats, TaskUsage } from "../../../src/shared/types.js";
 import type { TaskStatus } from "../../../src/shared/constants.js";
 
 export const tasksApi = {
@@ -132,6 +132,13 @@ export const tasksApi = {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
+
+  // #4484 — factory stats over the tasks merged in the last `days` days.
+  getTaskStats: (params: { days: 7 | 30; projectId?: number; timeZone: string }) => {
+    const q = new URLSearchParams({ days: String(params.days), timeZone: params.timeZone });
+    if (params.projectId !== undefined) q.set("projectId", String(params.projectId));
+    return request<TaskStats>(`/api/tasks/stats?${q.toString()}`);
+  },
 
   // #4177 — a task's sessions, their rounds and token usage.
   getTaskUsage: (id: number) => request<TaskUsage>(`/api/tasks/${id}/usage`),

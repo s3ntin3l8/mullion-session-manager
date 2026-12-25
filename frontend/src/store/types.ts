@@ -858,6 +858,9 @@ export interface UiSlice {
    *  not the board, so the phone's tab bar "New" entry and the board's own
    *  New task button reach the same form. */
   newTaskFormOpen: boolean;
+  /** Whether the factory stats page covers the Tasks board (#4484). In the
+   *  store so the phone's "More" sheet can open it. */
+  taskStatsOpen: boolean;
   // Local-only presentation order for Kanban cards within a column (issue
   // #211) — there's no backend field for card order in Phase 1 (a session
   // has no `position` column, unlike workspaces/groups), so this is kept as
@@ -1045,6 +1048,7 @@ export interface UiSlice {
   foldHalvesActive: boolean;
   setFoldHalvesActive: (active: boolean) => void;
   setNewTaskFormOpen: (open: boolean) => void;
+  setTaskStatsOpen: (open: boolean) => void;
   // Replaces one severity sub-group's whole order array (UnifiedBoard.tsx's
   // ad-hoc lane computes the new array via kanban.ts's computeKanbanReorder,
   // reusing reorder.ts's computeReorder for the actual reindex math) —
