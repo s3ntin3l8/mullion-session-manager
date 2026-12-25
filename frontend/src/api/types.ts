@@ -1878,6 +1878,10 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   archivedAt: string | null;
   // #4337 — set when the task ended `done` as superseded: PR closed, nothing to merge.
   endedSupersededAt: string | null;
+  // #4516 — the merged PR that closed this task's issue instead of its own.
+  supersededByPrNumber: number | null;
+  // #4516 — above 0: its own PR is left open, merging it would change that many files.
+  supersededLeftoverFiles: number | null;
 }
 
 // LOG_LEVELS is a runtime value, so it is shared through

@@ -284,6 +284,8 @@ const TASK_ROW_COLUMNS = {
   mergedAt: tasks.mergedAt,
   archivedAt: tasks.archivedAt,
   endedSupersededAt: tasks.endedSupersededAt,
+  supersededByPrNumber: tasks.supersededByPrNumber,
+  supersededLeftoverFiles: tasks.supersededLeftoverFiles,
   // Every column the shared task type names must be selected here.
 } satisfies Record<keyof (TaskWorkerSlot & TaskWorkerRound), unknown> & Record<string, unknown>;
 

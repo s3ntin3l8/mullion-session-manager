@@ -1,5 +1,5 @@
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
-import { SUPERSEDED_TEXT } from "./unified-board/awaitingMerge.js";
+import { supersededText } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
@@ -289,7 +289,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       return { lead: "The review is running. Approval is automatic when it passes." };
     }
     case "done":
-      if (task.endedSupersededAt) return { lead: `${SUPERSEDED_TEXT}.` };
+      if (task.endedSupersededAt) return { lead: `${supersededText(task)}.` };
       if (task.mergeError) {
         return {
           lead: `Approved, but the merge failed: ${task.mergeError}. Fix it on GitHub or merge by hand.`,
@@ -410,13 +410,16 @@ export function hasStripActions(task: Task): boolean {
 
 /** State of a task's external (Hermes) review run; null when it has none. An
  *  unsent run (dispatch gave up) never ran; a run is finished once its
- *  verdict was ingested (reviewRunIngestedId === reviewRunId). */
-export type ReviewRunState = "running" | "finished" | "unsent";
+ *  verdict was ingested (reviewRunIngestedId === reviewRunId). A run whose
+ *  task ended without that is stopped: its verdict is never taken in. */
+export type ReviewRunState = "running" | "finished" | "unsent" | "stopped";
 
 export function reviewRunState(
-  task: Pick<Task, "reviewRunId" | "reviewRunIngestedId" | "reviewRunUnsent">,
+  task: Pick<Task, "status" | "reviewRunId" | "reviewRunIngestedId" | "reviewRunUnsent">,
 ): ReviewRunState | null {
   if (task.reviewRunId === null) return null;
   if (task.reviewRunUnsent) return "unsent";
-  return task.reviewRunIngestedId === task.reviewRunId ? "finished" : "running";
+  if (task.reviewRunIngestedId === task.reviewRunId) return "finished";
+  const ended = task.status === "done" || task.status === "failed" || task.status === "cancelled";
+  return ended ? "stopped" : "running";
 }

@@ -210,6 +210,8 @@ export async function endReviewingTask(
   // When GitHub says the PR merged, so the archive timestamp is the merge's,
   // not the (possibly minutes later) moment a sweep noticed it.
   mergedAt?: Date | null,
+  // Superseded with the PR already closed: there is no leftover PR to settle.
+  prClosed = false,
 ): Promise<boolean> {
   // Whatever happens below, the task is no longer waiting out a grace window:
   // it either ends here or already left `reviewing` (a lost CAS).
@@ -234,7 +236,12 @@ export async function endReviewingTask(
             status: "done" as const,
             ...mergeRecordedSet(mergedAt ?? now, { archivedAt: mergedAt ?? now }),
           }
-        : { ...common, status: "done" as const, endedSupersededAt: now };
+        : {
+            ...common,
+            status: "done" as const,
+            endedSupersededAt: now,
+            supersededLeftoverFiles: prClosed ? 0 : null,
+          };
 
   const [updated] = app.db
     .update(tasks)
@@ -320,7 +327,7 @@ export async function endReviewingOnPrState(
   // mid-window, and each read costs several git subprocesses. A branch that
   // empties during the window therefore ends `done` at expiry.
   if ((opening || expired) && (await branchHasNothingToMerge(app, task))) {
-    return endReviewingTask(app, task, project, "superseded");
+    return endReviewingTask(app, task, project, "superseded", null, true);
   }
   if (!expired) {
     if (opening) {

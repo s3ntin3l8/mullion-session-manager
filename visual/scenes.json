@@ -851,6 +851,12 @@
         },
         {
           "waitFor": "[data-testid=\"task-detail-view\"] .task-detail-awaiting-merge"
+        },
+        {
+          "click": ".left-rail-modes [aria-label=\"Tasks\"], .left-rail-modes [aria-label^=\"Tasks, \"]"
+        },
+        {
+          "waitFor": ".task-card-superseded:has-text(\"Done through #35\")"
         }
       ],
       "emphasis": {

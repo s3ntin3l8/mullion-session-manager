@@ -130,6 +130,8 @@ async function reopen(
       reviewingAt: new Date(),
       completedAt: null,
       endedSupersededAt: null,
+      supersededByPrNumber: null,
+      supersededLeftoverFiles: null,
       mergeRequestedAt: null,
       mergeError: null,
       mergeOverrideHeadSha: null,

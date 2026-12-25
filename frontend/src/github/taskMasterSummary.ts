@@ -1,4 +1,5 @@
 import type { Task } from "../api/types.js";
+import { supersededText } from "../unified-board/awaitingMerge.js";
 import {
   approvalStateText,
   holdNeedsPerson,
@@ -56,6 +57,10 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }
   if (t.status === "failed") return { reason: t.failureReason ?? "failed", kind: "failed" };
+  // Landed through another PR, but its own still holds changes (#4516).
+  if (t.status === "done" && t.endedSupersededAt && t.supersededLeftoverFiles) {
+    return { reason: supersededText(t), kind: "stopped" };
+  }
   // A parked red CI check names itself even while an approval is held (that is when
   // it happens), so it comes before the approval line.
   if (isCiHoldReason(t.needsHumanReason) && t.autoReturnCapAnnouncedAt) {

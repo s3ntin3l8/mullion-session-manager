@@ -17,6 +17,8 @@ import { mergeRecordedSet } from "../services/task-merge-human.js";
 import { cleanupMergedTaskBranch } from "../services/task-approve.js";
 import { closeIssueOnMerge } from "../services/task-github-sync.js";
 import { endReviewingOnPrState } from "../services/task-review-end.js";
+import { syncClosedIssue } from "../services/task-landed-elsewhere.js";
+import { noteLeftoverPrClosed } from "../services/task-leftover-pr.js";
 import { invalidateMergedPrs } from "../services/github-merged-prs.js";
 import { invalidatePrDetail } from "../services/github-pr-detail.js";
 import { listBlockingIssues } from "../services/github-write.js";
@@ -27,7 +29,6 @@ import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { pickRepoOwners, repoKey as repoKeyOf, resolveRepoKeys } from "../services/repo-key.js";
 import {
   FAILURE_REASON_ISSUE_CLOSED,
-  syncClosedIssueToLocal,
   syncUnlabeledIssueToLocal,
 } from "../services/task-github-sync.js";
 import { resumeCiBlockedTasks } from "../services/task-ci-blocker.js";
@@ -330,6 +331,9 @@ export async function webhookRoutes(app: FastifyInstance) {
             // read the worktree's diff, and a webhook must answer fast.
             if (prAction === "closed" && typeof pr === "object" && "number" in pr) {
               const prNumber = pr.number;
+              if (typeof prNumber === "number" && !("merged" in pr && pr.merged === true)) {
+                noteLeftoverPrClosed(app, projectId, prNumber);
+              }
               const reviewing =
                 typeof prNumber === "number"
                   ? findReviewingTaskByPr(app, projectId, prNumber)
@@ -495,7 +499,7 @@ export async function webhookRoutes(app: FastifyInstance) {
                                 projectRefArg,
                                 FAILURE_REASON_ISSUE_CLOSED,
                               )
-                            : syncClosedIssueToLocal(app, task, projectRefArg)
+                            : syncClosedIssue(app, task, projectRefArg)
                           : syncUnlabeledIssueToLocal(app, task, projectRefArg);
                       syncPromise.catch((err) => {
                         app.log.warn(

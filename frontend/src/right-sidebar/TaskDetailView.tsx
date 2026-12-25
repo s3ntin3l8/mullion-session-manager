@@ -64,7 +64,12 @@ import { TaskRounds } from "./TaskRounds.js";
 
 const BODY_COLLAPSED_CHARS = 280;
 
-const HERMES_LABEL = { running: "running", finished: "finished", unsent: "not sent" } as const;
+const HERMES_LABEL = {
+  running: "running",
+  finished: "finished",
+  unsent: "not sent",
+  stopped: "stopped",
+} as const;
 
 function SessionPill({
   role,

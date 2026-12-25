@@ -1399,6 +1399,22 @@ non-Abandon-path task) are not gated either way.
   comment. Otherwise (or for a tracking epic with open sub-issues) the issue
   stays open with a comment saying why. Details:
   [`tasks-internals.md`](tasks-internals.md#superseded-tasks-and-their-issue-4338).
+- **Done through another PR** (`done`) — an issue is often closed by a
+  different pull request than its task's own: one stacked on it, or one whose
+  review took the follow-up in. When another merged PR closed the issue and the
+  task's PR is still open, the task gets `endedSupersededAt` and
+  `supersededByPrNumber`, and the card and detail say "Done through #N" with a
+  link. Its own PR is then compared with the current base branch. Merging it
+  would change no file: Mullion closes it with a comment naming the PR that
+  landed the work, and keeps the branch. It would still change files: it stays
+  open, the text ends "#M still has changes to 1 file", and the task needs a
+  person until that PR is merged or closed. A lookup or comparison that fails,
+  or that GitHub cannot answer yet, closes nothing and is retried by a later
+  sweep. An approved task whose own PR is closed with no change beyond its base
+  ends the same way, without a needs-a-human flag; closed with changes left, it
+  is flagged `pr-closed` as before. An issue closed by hand, with no merged PR,
+  changes none of this. A `done`, `failed` or `cancelled` task shows an
+  untaken external review run as "stopped", not "running".
 - **Reject** (`reviewing → in_progress`) — sends the task back to the
   worker with the human's feedback text as its prompt. The worktree and
   session are left alone by default (the agent may still be watching); if

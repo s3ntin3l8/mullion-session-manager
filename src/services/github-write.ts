@@ -264,7 +264,12 @@ export async function getMergedClosingPullRequest(
     repository: {
       issue: {
         closedByPullRequestsReferences: {
-          nodes: Array<{ number: number; merged: boolean; mergedAt: string | null }>;
+          nodes: Array<{
+            number: number;
+            merged: boolean;
+            mergedAt: string | null;
+            repository?: { nameWithOwner: string };
+          }>;
         } | null;
       } | null;
     } | null;
@@ -274,14 +279,18 @@ export async function getMergedClosingPullRequest(
       repository(owner: $owner, name: $repo) {
         issue(number: $number) {
           closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
-            nodes { number merged mergedAt }
+            nodes { number merged mergedAt repository { nameWithOwner } }
           }
         }
       }
     }`,
     { owner, repo, number: issueNumber },
   );
-  const hit = data.repository?.issue?.closedByPullRequestsReferences?.nodes.find((n) => n.merged);
+  // A PR in another repository can close an issue; its number means nothing here.
+  const here = `${owner}/${repo}`.toLowerCase();
+  const hit = data.repository?.issue?.closedByPullRequestsReferences?.nodes.find(
+    (n) => n.merged && (n.repository?.nameWithOwner.toLowerCase() ?? here) === here,
+  );
   return hit ? { number: hit.number, mergedAt: hit.mergedAt } : null;
 }
 

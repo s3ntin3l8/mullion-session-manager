@@ -302,6 +302,8 @@ export async function reopenApprovedTaskForReject(
       reviewingAt: new Date(),
       completedAt: null,
       endedSupersededAt: null,
+      supersededByPrNumber: null,
+      supersededLeftoverFiles: null,
       mergeRequestedAt: null,
       mergeError: null,
       mergeOverrideHeadSha: null,

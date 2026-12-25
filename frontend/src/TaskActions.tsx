@@ -12,7 +12,8 @@ import { OverflowIcon } from "./ui/icons.js";
 import {
   awaitingMergeReason,
   isAwaitingMerge,
-  SUPERSEDED_TEXT,
+  supersededLink,
+  supersededText,
   isMergeUnconfirmed,
 } from "./unified-board/awaitingMerge.js";
 import { taskReReviewEligible } from "./github/prNextStep.js";
@@ -386,14 +387,15 @@ export function TaskActions({
   }
 
   if (task.status === "done" && task.endedSupersededAt) {
+    const link = supersededLink(task);
     return (
       <div className="task-detail-actions">
         <div className="task-detail-actions-status">
           <span className="task-detail-hint">
-            <strong>{SUPERSEDED_TEXT}.</strong>{" "}
-            {task.prUrl && (
-              <a href={task.prUrl} target="_blank" rel="noreferrer">
-                PR #{task.prNumber}
+            <strong>{supersededText(task)}.</strong>{" "}
+            {link && (
+              <a href={link.url} target="_blank" rel="noreferrer">
+                PR #{link.number}
               </a>
             )}
           </span>
