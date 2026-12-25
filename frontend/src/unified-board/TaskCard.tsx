@@ -708,14 +708,14 @@ export function TaskCard({
           {quotaExhaustedText(task)}
         </div>
       )}
-      {/* #4158 — auto-claim holds it until the named task is finished. */}
+      {/* #4158 — held until the named task is finished. */}
       {isFileOverlapHeld(task) && (
         <div className="task-card-dispatch-reason" title={task.failureReason ?? undefined}>
           <ClockIcon size={11} />
           {task.failureReason}
         </div>
       )}
-      {task.status === "claimed" && task.failureReason && (
+      {task.status === "claimed" && task.failureReason && !isFileOverlapHeld(task) && (
         <div className="task-card-dispatch-reason" title={task.failureReason}>
           <ClockIcon size={11} />
           Not dispatched yet

@@ -14,9 +14,11 @@ import { getStoredSettings } from "./settings.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
 /**
- * #4158 — auto-claim holds a ready task whose issue names a file that an
- * in-flight task names or has changed, so two workers do not edit the same
- * file at once. Only `autoClaimReadyTasks` asks; a manual claim never does.
+ * #4158 — a task whose issue names a file that another task names or has
+ * changed waits, so two workers do not edit the same file at once. Asked twice:
+ * by `autoClaimReadyTasks` before it queues a ready task
+ * (`createFileOverlapGate`), and by dispatch before it starts a queued fresh
+ * claim, manual or automatic (`createStartedOverlapGate`, #4354).
  */
 
 // An extension starts with a letter, so `filelength@v0.3.0` is no file.
@@ -199,6 +201,20 @@ export function fileOverlapHoldReason(
   return `${FILE_OVERLAP_HOLD_PREFIX}task #${holder.taskId}${issue} ${what}`;
 }
 
+/** The named files that can cause a hold. */
+function countedPaths(body: string | null, ignore: string[]): string[] {
+  return extractNamedPaths(body).filter(
+    (path) => !ignore.some((pattern) => matchesPathPattern(path, pattern)),
+  );
+}
+
+/** Why a task naming `named` must wait for this holder, or null. */
+function holderReason(holder: Holder, named: string[]): string | null {
+  const shared = named.filter((path) => holder.files.has(path));
+  if (shared.length === 0 && !(holder.unreadable && named.length > 0)) return null;
+  return fileOverlapHoldReason(holder, shared);
+}
+
 export interface FileOverlapCandidate {
   id: number;
   projectId: number;
@@ -269,27 +285,20 @@ export async function createFileOverlapGate(
   claimed(task: FileOverlapCandidate): Promise<void>;
 }> {
   const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
-  // The named files that can cause a hold.
-  const countedPaths = (body: string | null) =>
-    extractNamedPaths(body).filter(
-      (path) => !fileOverlapIgnore.some((pattern) => matchesPathPattern(path, pattern)),
-    );
   // No git calls at all while no candidate names such a file.
-  const active = avoidFileOverlap && candidates.some((c) => countedPaths(c.body).length > 0);
+  const active =
+    avoidFileOverlap && candidates.some((c) => countedPaths(c.body, fileOverlapIgnore).length > 0);
   const holders = active ? await loadHolders(app) : [];
 
   return {
     /** True when the task must wait; records why on its row. */
     check(task) {
       let reason: string | null = null;
-      const named = countedPaths(task.body);
+      const named = countedPaths(task.body, fileOverlapIgnore);
       for (const holder of holders) {
         if (holder.projectId !== task.projectId) continue;
-        const shared = named.filter((path) => holder.files.has(path));
-        if (shared.length > 0 || (holder.unreadable && named.length > 0)) {
-          reason = fileOverlapHoldReason(holder, shared);
-          break;
-        }
+        reason = holderReason(holder, named);
+        if (reason !== null) break;
       }
       recordHold(app, task, reason);
       return reason !== null;
@@ -299,6 +308,102 @@ export async function createFileOverlapGate(
       if (!active) return;
       const [row] = selectHolderRows(app, eq(tasks.id, task.id));
       if (row) holders.push(await holderFor(app, row));
+    },
+  };
+}
+
+/**
+ * Writes (or with `null` clears) a queued task's hold reason. A hold is a plain
+ * wait: it ends any give-up clock, and only a hold reason is ever cleared.
+ */
+export function recordQueuedOverlapHold(
+  app: FastifyInstance,
+  task: { id: number; projectId: number },
+  reason: string | null,
+): void {
+  const current = app.db
+    .select({ status: tasks.status, failureReason: tasks.failureReason })
+    .from(tasks)
+    .where(eq(tasks.id, task.id))
+    .get();
+  if (current?.status !== "claimed" || current.failureReason === reason) return;
+  if (reason === null && !current.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)) return;
+  app.db
+    .update(tasks)
+    .set({ failureReason: reason, dispatchHeld: false, dispatchFailingSince: null })
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+    .run();
+  if (reason !== null) app.log.info({ taskId: task.id }, `task dispatch: ${reason}`);
+  broadcastTaskEvent({
+    taskId: task.id,
+    projectId: task.projectId,
+    kind: "dispatch",
+    ts: Date.now(),
+  });
+}
+
+export interface StartedOverlapGate {
+  /**
+   * The hold reason from what has been read so far, `null` when the task may
+   * start, `undefined` while a started task's files are still unread. Reads no
+   * git, so dispatch can ask it inside its reservation transaction.
+   */
+  peek(task: FileOverlapCandidate): string | null | undefined;
+  /** Reads what is missing, then answers. */
+  check(task: FileOverlapCandidate): Promise<string | null>;
+}
+
+/**
+ * #4354 — the holds for queued tasks, one per dispatch sweep. Only **started**
+ * tasks (`in_progress`, `reviewing`) hold, so queued tasks never wait for each
+ * other. Who has started is asked again every time, so a task dispatched
+ * earlier in the sweep counts and a finished one releases; each holder's files
+ * are read once.
+ */
+export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGate {
+  const reads = new Map<number, Promise<void>>();
+  const holders = new Map<number, Holder>();
+  const startedRows = (projectId: number) =>
+    selectHolderRows(
+      app,
+      and(
+        eq(tasks.projectId, projectId),
+        inArray(tasks.status, ["in_progress", "reviewing"]),
+        isNull(tasks.archivedAt),
+      ),
+    );
+  const namedBy = (task: FileOverlapCandidate) => {
+    const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
+    return avoidFileOverlap ? countedPaths(task.body, fileOverlapIgnore) : [];
+  };
+
+  const peek: StartedOverlapGate["peek"] = (task) => {
+    const named = namedBy(task);
+    if (named.length === 0) return null;
+    for (const row of startedRows(task.projectId)) {
+      const holder = holders.get(row.id);
+      if (!holder) return undefined;
+      const reason = holderReason(holder, named);
+      if (reason !== null) return reason;
+    }
+    return null;
+  };
+
+  return {
+    peek,
+    async check(task) {
+      for (;;) {
+        const answer = peek(task);
+        if (answer !== undefined) return answer;
+        for (const row of startedRows(task.projectId)) {
+          let read = reads.get(row.id);
+          if (!read) {
+            read = holderFor(app, row).then((holder) => void holders.set(row.id, holder));
+            reads.set(row.id, read);
+          }
+          await read;
+        }
+      }
     },
   };
 }

@@ -30,10 +30,13 @@ export function taskStepIndex(task: Pick<Task, "status">): number | null {
   }
 }
 
-/** True for a ready task auto-claim holds because another task is changing a
- * file its issue names (the reason is on `failureReason`). */
+/** True for a ready or queued task that waits because another task is changing
+ * a file its issue names (the reason is on `failureReason`). */
 export function isFileOverlapHeld(task: Pick<Task, "status" | "failureReason">): boolean {
-  return task.status === "ready" && !!task.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX);
+  return (
+    (task.status === "ready" || task.status === "claimed") &&
+    !!task.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)
+  );
 }
 
 /** Which half of a rate-limit park the card is showing. */
@@ -255,6 +258,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       };
     }
     case "claimed":
+      if (isFileOverlapHeld(task)) return { lead: `${task.failureReason}.` };
       if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };
       return task.sessionId === null
         ? { lead: "Queued. Waiting for a free slot." }

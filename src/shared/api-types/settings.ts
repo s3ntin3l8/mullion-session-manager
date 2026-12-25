@@ -830,7 +830,8 @@ export interface AppSettings {
     // human created or approved (issue #4170). Off by default.
     autoApproveFollowUps: boolean;
     // Auto-claim holds a ready task whose issue names a file an in-flight task
-    // names or has changed. A manual claim is never held.
+    // names or has changed. A queued claim, manual or automatic, is held again
+    // at dispatch while a started task holds the file.
     avoidFileOverlap: boolean;
     // Repo-relative path patterns (`*`, `**`) that never cause that hold;
     // empty = every file counts.

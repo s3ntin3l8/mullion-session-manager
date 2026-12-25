@@ -83,6 +83,7 @@ import {
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
+import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
 // below can tell it from a failed attempt's reason.
@@ -311,6 +312,16 @@ export async function dispatchClaimedTask(
   // Issue #2364 — before any worktree, placement or session work.
   const held = await blockedHold(app, task, project);
   if (held) return held;
+
+  // #4354 — after the blocker gate, so an open blocker is the reason shown.
+  const fileOverlap = hooks.fileOverlap ?? createStartedOverlapGate(app);
+  const holdForOverlap = (detail: string): DispatchTaskOutcome => {
+    recordQueuedOverlapHold(app, task, detail);
+    return { ok: false, reason: "file-overlap-held", detail };
+  };
+  const overlapped = await fileOverlap.check(task);
+  if (overlapped !== null) return holdForOverlap(overlapped);
+  recordQueuedOverlapHold(app, task, null);
 
   const seedCapable = commandSupportsSeed(command);
 
@@ -571,55 +582,71 @@ export async function dispatchClaimedTask(
 
   const taskMasterConfig = resolveTaskMasterConfig(app);
   const maxConcurrent = taskMasterConfig.maxConcurrent;
-  const reservation = app.db.transaction((tx) => {
-    const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (!current || current.status !== "claimed" || current.sessionId !== null) {
-      return { reserved: false as const };
-    }
-    const inFlight = tx
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
-      .all();
-    if (inFlight.length >= maxConcurrent) {
-      return { reserved: false as const, capped: true as const };
-    }
-    // Issue #4215 — the project limit, then the review limit, between the global
-    // and the host one. Project first: a full project's task then keeps the
-    // project wait, which never counts as an occupied global slot.
-    const projectFull = projectSlotRefusal(tx, current.projectId);
-    if (projectFull !== null) return { reserved: false as const, projectFull };
-    // Issue #4239 — fresh starts only: dispatchQueuedRetry does not ask.
-    const reviewFull = reviewCapReached(app);
-    if (reviewFull !== null) return { reserved: false as const, reviewFull };
-    // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
-    // still answers "cap". Counted here, in the transaction that records the
-    // slot (`workerHostId`), so two dispatches cannot both see the host free.
-    const hostFull = hostSlotRefusal(tx, placement.hostId);
-    if (hostFull !== null) return { reserved: false as const, hostFull };
-    // Issue #4332 — one worktree create per host at a time. After the limits,
-    // so a full host still records its capacity wait.
-    if (hooks.isHostBusy?.(placement.hostId)) {
-      return { reserved: false as const, hostBusy: true as const };
-    }
-    tx.update(tasks)
-      .set({
-        status: "in_progress",
-        claimedAt: new Date(),
-        ...NO_LOST_CONNECTION,
-        startedAt: new Date(),
-        workerHostId: placement.hostId,
-        // A capacity wait ends with the reservation that resolves it.
-        ...(isSlotWaitDetail(current.failureReason)
-          ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
-          : {}),
-      })
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
-      .run();
-    return { reserved: true as const };
-  });
+  const reserve = () =>
+    app.db.transaction((tx) => {
+      const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
+      if (!current || current.status !== "claimed" || current.sessionId !== null) {
+        return { reserved: false as const };
+      }
+      const inFlight = tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
+        .all();
+      if (inFlight.length >= maxConcurrent) {
+        return { reserved: false as const, capped: true as const };
+      }
+      // #4354 — asked again with the slot: another task may have started while
+      // this dispatch was placing itself.
+      const overlap = fileOverlap.peek(current);
+      if (overlap !== null) return { reserved: false as const, overlap: { reason: overlap } };
+      // Issue #4215 — the project limit, then the review limit, between the global
+      // and the host one. Project first: a full project's task then keeps the
+      // project wait, which never counts as an occupied global slot.
+      const projectFull = projectSlotRefusal(tx, current.projectId);
+      if (projectFull !== null) return { reserved: false as const, projectFull };
+      // Issue #4239 — fresh starts only: dispatchQueuedRetry does not ask.
+      const reviewFull = reviewCapReached(app);
+      if (reviewFull !== null) return { reserved: false as const, reviewFull };
+      // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
+      // still answers "cap". Counted here, in the transaction that records the
+      // slot (`workerHostId`), so two dispatches cannot both see the host free.
+      const hostFull = hostSlotRefusal(tx, placement.hostId);
+      if (hostFull !== null) return { reserved: false as const, hostFull };
+      // Issue #4332 — one worktree create per host at a time. After the limits,
+      // so a full host still records its capacity wait.
+      if (hooks.isHostBusy?.(placement.hostId)) {
+        return { reserved: false as const, hostBusy: true as const };
+      }
+      tx.update(tasks)
+        .set({
+          status: "in_progress",
+          claimedAt: new Date(),
+          ...NO_LOST_CONNECTION,
+          startedAt: new Date(),
+          workerHostId: placement.hostId,
+          // A capacity wait ends with the reservation that resolves it.
+          ...(isSlotWaitDetail(current.failureReason)
+            ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
+            : {}),
+        })
+        .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+        .run();
+      return { reserved: true as const };
+    });
+  let reservation = reserve();
+  // A task started whose files are not read yet: read them and ask again.
+  while ("overlap" in reservation && reservation.overlap?.reason === undefined) {
+    // The row as it is now: an edited issue may name other files.
+    const [current] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+    await fileOverlap.check(current ?? task);
+    reservation = reserve();
+  }
 
   if (!reservation.reserved) {
+    if ("overlap" in reservation && reservation.overlap?.reason !== undefined) {
+      return holdForOverlap(reservation.overlap.reason);
+    }
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
     }

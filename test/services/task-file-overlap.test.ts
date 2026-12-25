@@ -303,7 +303,7 @@ describe("auto-claim file-overlap hold", () => {
     expect(getTask(id).failureReason).toBe(RATE_LIMIT_PARK_REASON);
   });
 
-  it("does not block a manual claim", async () => {
+  it("does not refuse a manual claim (dispatch holds it, #4354)", async () => {
     const projectId = insertProject();
     insertTask(projectId, { status: "in_progress", body: "`src/a.ts`" });
     const held = insertTask(projectId, {

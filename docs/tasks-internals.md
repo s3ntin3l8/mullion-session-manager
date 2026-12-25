@@ -37,7 +37,17 @@ candidate (`task-file-overlap.ts`).
 - The skipped task stays `ready` with `Held for file overlap: …` in
   `failureReason`, which the card shows. The next sweep after the holder is
   finished clears it.
-- A manual claim ignores the hold. The resume of a rate-limit park does not:
+- A claim, manual or automatic, is held again at dispatch
+  (`dispatchClaimedTask`, `#4354`): the task stays `claimed` with the same
+  reason, takes no slot, delays nothing behind it and has no backoff or give-up
+  clock. Only **started** tasks (`in_progress`, `reviewing`) hold here, so two
+  queued tasks never wait for each other: the first in claim order starts and
+  then holds the second. It starts by itself once the holder is finished, also
+  while auto-claim is paused. An open GitHub blocker is reported first. A sweep
+  reads each holder's changed files once. A queued retry (`resumeQueued`) is not
+  held: it finishes existing work. Turning the setting off is the way to
+  override.
+- The resume of a rate-limit park is held by auto-claim:
   once its reset has passed it is held like any other, and keeps its place as a
   resume (also while auto-claim is paused) when the hold ends.
 
