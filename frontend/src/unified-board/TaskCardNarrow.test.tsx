@@ -79,6 +79,14 @@ describe("narrow task card", () => {
     expect(screen.getByRole("button", { name: /^worker.*agent claude/ })).toBeInTheDocument();
   });
 
+  it("names the worker row's agent from its session when the task has none", () => {
+    card(
+      { status: "in_progress", sessionId: 5, agentCommand: null },
+      { session: makeSession({ id: 5, command: "codex --full-auto" }) },
+    );
+    expect(screen.getByRole("button", { name: /^worker.*agent codex/ })).toBeInTheDocument();
+  });
+
   it("keeps the agent on a card with no worker session", () => {
     const c = card({ agentCommand: "claude" });
     expect(c.querySelector(".task-card-agent")).not.toHaveClass("task-card-agent-on-worker");

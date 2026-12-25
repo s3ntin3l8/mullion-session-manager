@@ -134,7 +134,7 @@ describe("UnifiedBoard nested task session strip", () => {
     renderExpanded(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
     expect(document.querySelector(".task-card-session-strip")?.textContent).toBe(
-      "worker · Working",
+      "worker · Working, agent claude",
     );
     // Ad-hoc lane must report no sessions — the linked one is nested on its
     // task's card instead.
@@ -184,7 +184,10 @@ describe("UnifiedBoard nested task session strip", () => {
     ]);
     // Hermes review — the role also needs to be in the VISIBLE text (which is
     // also the button's accessible name), not just in a title.
-    expect(strips.map((s) => s.textContent)).toEqual(["worker · Working", "review · Idle"]);
+    expect(strips.map((s) => s.textContent)).toEqual([
+      "worker · Working, agent claude",
+      "review · Idle",
+    ]);
   });
 
   it("renders a muted 'ended' chip when the linked session is no longer in sessions", () => {
@@ -293,7 +296,7 @@ describe("task session strip round label (#4177)", () => {
     ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
 
-    expect(strips()).toEqual([`${name} · Working`, "review · Idle"]);
+    expect(strips()).toEqual([`${name} · Working, agent claude`, "review · Idle"]);
     expect(screen.getByTitle(`${name}: Working · claude-opus`)).toBeInTheDocument();
     expect(screen.getByTitle("review: Idle")).toBeInTheDocument();
   });

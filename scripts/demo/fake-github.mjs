@@ -238,8 +238,6 @@ function issuesFor(repo) {
     {
       number: 3,
       title: "Orders list is slow with >10k rows",
-      // The epic of the seeded board task (seed.mjs); not listed as an issue itself.
-      parent: 15,
       author: "mira",
       age: 3200,
       labels: ["bug", "mullion-task"],
@@ -251,10 +249,22 @@ function issuesFor(repo) {
       age: 700,
       labels: ["enhancement"],
     },
+    // The epic of the seeded board task (seed.mjs). Served by number only, so no
+    // issue list or open count gains a row.
+    {
+      number: 15,
+      title: "Make the orders API fast",
+      author: "mira",
+      age: 3400,
+      labels: ["enhancement"],
+      children: [3],
+      listed: false,
+    },
   ];
 }
 
 const isOpen = (i) => (i.state ?? "open") === "open";
+const isListed = (i) => isOpen(i) && i.listed !== false;
 
 const LABEL_COLORS = {
   bug: "d73a4a",
@@ -570,7 +580,7 @@ export async function startFakeGithub({
       return json(res, {
         default_branch: "main",
         private: false,
-        open_issues_count: repo.issues.filter(isOpen).length + repo.pulls.length,
+        open_issues_count: repo.issues.filter(isListed).length + repo.pulls.length,
         permissions: { push: true, maintain: false, admin: false },
       });
 
@@ -581,7 +591,7 @@ export async function startFakeGithub({
       // Only open issues, whatever `state` asks for (closed fixtures exist for
       // the sub-issue card, not the list).
       const issues = repo.issues.filter(
-        (i) => isOpen(i) && wanted.every((l) => i.labels.includes(l)),
+        (i) => isListed(i) && wanted.every((l) => i.labels.includes(l)),
       );
       // The unlabelled list is what getRepoStatus reads: PRs show up in it
       // too, marked by `pull_request`.

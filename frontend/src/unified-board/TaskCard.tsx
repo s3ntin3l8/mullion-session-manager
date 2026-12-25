@@ -903,7 +903,8 @@ export function TaskCard({
           session={workerSession ?? undefined}
           role="worker"
           round={task.workerRoundReason ? roundLabel(task.workerRoundReason) : null}
-          agentName={agentName}
+          // A task row with no agent command still gets its worker row named.
+          agentName={agentName ?? (workerSession ? commandToBinary(workerSession.command) : null)}
           model={task.workerRoundModel}
           theme={theme}
           onOpenSession={onOpenSession}
