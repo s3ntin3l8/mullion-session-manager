@@ -24,8 +24,6 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
-const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
-
 describe("task batch routes", () => {
   setupTasksRouteTestLifecycle("tasks-batch-route-test");
 
@@ -57,59 +55,43 @@ describe("task batch routes", () => {
   const move = (app: TestApp, taskIds: number[], to: string) =>
     POST(app, "/api/tasks/move", { taskIds, to });
 
-  it("moves to the top and bottom, keeping the tasks' own order", async () => {
+  it("moves to the bottom, keeping the tasks' own order", async () => {
     const { app, add } = await setup();
     const ids: number[] = [];
     for (let i = 0; i < 4; i++) ids.push((await add({ boardOrder: i })).id);
     const [a, b, c, d] = ids;
 
-    expect((await move(app, [d, b], "top")).statusCode).toBe(200);
-    expect(order(app, "ready")).toEqual([b, d, a, c]);
-    await move(app, [a, b], "bottom");
-    expect(order(app, "ready")).toEqual([d, c, b, a]);
+    expect((await move(app, [b, a], "bottom")).statusCode).toBe(200);
+    expect(order(app, "ready")).toEqual([c, d, a, b]);
   });
 
-  it("moves each task within its own status and reports the rest as skipped", async () => {
+  it("moves each status's own tasks and reports the rest", async () => {
     const { app, add } = await setup();
-    const r1 = await add({ boardOrder: 0 });
+    const r1 = await add({ boardOrder: 0, placedByHand: true });
     const r2 = await add({ boardOrder: 1 });
     const b1 = await add({ status: "backlog", boardOrder: 0 });
     const b2 = await add({ status: "backlog", boardOrder: 1 });
-    const q1 = await add({ status: "claimed", boardOrder: 0 });
-    const q2 = await add({ status: "claimed", boardOrder: 1 });
     const done = await add({ status: "done", boardOrder: 7 });
 
-    const res = await move(app, [r2.id, b2.id, q2.id, done.id, 9999], "top");
-    expect(res.json().moved).toEqual([r2.id, b2.id, q2.id]);
+    const res = await move(app, [r1.id, b1.id, done.id, 9999], "bottom");
+    expect(res.json().moved).toEqual([r1.id, b1.id]);
     expect(res.json().skipped).toEqual([
       { taskId: done.id, reason: expect.stringContaining("status: done") },
       { taskId: 9999, reason: "Task not found" },
     ]);
     expect(order(app, "ready")).toEqual([r2.id, r1.id]);
     expect(order(app, "backlog")).toEqual([b2.id, b1.id]);
-    expect(order(app, "claimed")).toEqual([q2.id, q1.id]);
-  });
-
-  it("makes the dispatch sweep start a task moved to the top first", async () => {
-    const { app, add } = await setup();
-    const first = await add({ status: "claimed", boardOrder: 0 });
-    const second = await add({ status: "claimed", boardOrder: 1 });
-    await move(app, [second.id], "top");
-
-    app.config.MULLION_TASK_MAX_CONCURRENT = 1;
-    await dispatchQueuedTasks(app);
-    const status = (id: number) =>
-      app.db.select().from(tasks).where(eq(tasks.id, id)).all()[0].status;
-    expect(status(second.id)).toBe("in_progress");
-    expect(status(first.id)).toBe("claimed");
+    const placed = app.db.select().from(tasks).where(eq(tasks.id, r1.id)).get()!.placedByHand;
+    expect(placed).toBe(false);
   });
 
   it("refuses an empty, oversized or misspelled move", async () => {
     const { app } = await setup();
-    expect((await move(app, [], "top")).statusCode).toBe(400);
+    expect((await move(app, [], "bottom")).statusCode).toBe(400);
     expect((await move(app, [1], "middle")).statusCode).toBe(400);
     const many = Array.from({ length: 501 }, (_, i) => i + 1);
-    expect((await move(app, many, "top")).statusCode).toBe(400);
+    expect((await move(app, many, "bottom")).statusCode).toBe(400);
+    expect((await move(app, [1], "top")).statusCode).toBe(400);
   });
 
   const blocker = (number: number) => ({

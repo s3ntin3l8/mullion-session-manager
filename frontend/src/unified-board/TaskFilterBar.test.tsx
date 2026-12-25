@@ -25,6 +25,7 @@ import {
   boardStoreStubs,
   resetNewTaskFormStub,
   useNewTaskFormTick,
+  placeTask,
 } from "../test/boardStoreStubs.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
@@ -580,10 +581,8 @@ describe("project picker", () => {
 
     dragFirstOntoSecond();
 
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    // By neighbour, so the hidden card between them keeps its place.
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });
 });
 
@@ -703,10 +702,8 @@ describe("follow the sidebar's project (#2858)", () => {
 
     dragFirstOntoSecond();
 
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    // By neighbour, so the hidden card between them keeps its place.
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });
 });
 
@@ -836,10 +833,8 @@ describe("quick views", () => {
 
     dragFirstOntoSecond();
 
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    // By neighbour, so the hidden card between them keeps its place.
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });
 
   it("keeps Done visible in the Awaiting merge view even under Hide done", async () => {
@@ -1070,10 +1065,8 @@ describe("Filter menu", () => {
 
     dragFirstOntoSecond();
 
-    expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 0 });
-    expect(updateTask).toHaveBeenCalledWith(2, { boardOrder: 1 });
-    expect(updateTask).toHaveBeenCalledWith(1, { boardOrder: 2 });
-    expect(updateTask).toHaveBeenCalledTimes(3);
+    // By neighbour, so the hidden card between them keeps its place.
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });
 });
 

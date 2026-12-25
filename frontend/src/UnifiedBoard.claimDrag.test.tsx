@@ -6,7 +6,7 @@ import { UnifiedBoard } from "./UnifiedBoard.js";
 import { ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
 import { makeProject, makeTask } from "./test/fixtures.js";
-import { boardStoreStubs } from "./test/boardStoreStubs.js";
+import { boardStoreStubs, placeTask } from "./test/boardStoreStubs.js";
 
 let tasks: Task[];
 let taskMasterEnabled: boolean;
@@ -171,8 +171,9 @@ describe("UnifiedBoard unclaim by drag", () => {
     expect(column("backlog")).not.toHaveClass("kanban-column-accepting");
     fireEvent.drop(card("later"), drag(3));
     expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(3);
-    await vi.waitFor(() => expect(updateTask).toHaveBeenCalledWith(3, { boardOrder: 1 }));
-    expect(updateTask).toHaveBeenCalledWith(5, { boardOrder: 2 });
+    await vi.waitFor(() =>
+      expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 5 }),
+    );
   });
 
   it("writes no order when the unclaim is refused, and shows why", async () => {
@@ -181,6 +182,6 @@ describe("UnifiedBoard unclaim by drag", () => {
     fireEvent.dragStart(card("queued-a"), drag(2));
     fireEvent.drop(column("ready"), drag(2));
     expect(await screen.findByText("This task has already started")).toBeInTheDocument();
-    expect(updateTask).not.toHaveBeenCalled();
+    expect(placeTask).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,10 @@
 import { useEffect, useReducer } from "react";
+import { vi } from "vitest";
+
+export const placeTask = vi.fn(
+  async (_id: number, _target: object): Promise<string | null> => null,
+);
+export const setDoNext = vi.fn(async (_id: number, _on: boolean) => {});
 // The Tasks-mode board's store surface (#3026) for tests that mock the store
 // wholesale: UnifiedBoard publishes its statuses and consumes the jump request.
 export const boardStoreStubs = {
@@ -14,6 +20,9 @@ export const boardStoreStubs = {
   // #4386 — the phone board refreshes the hosts while it is on screen.
   refreshHosts: async () => {},
   setBoardStatuses: () => {},
+  // #4228 — a drop in Ready or the queue, and the "Do next" mark.
+  placeTask,
+  setDoNext,
   requestStatusJump: () => {},
   // #4226 — the saved views; none unless a test's own `settings` has some.
   taskViewRequest: null,

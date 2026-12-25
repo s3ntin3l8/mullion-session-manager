@@ -969,6 +969,8 @@
   .task-card-epic,
   .task-card-queue,
   .task-card-unblocks,
+  .task-card-donext,
+  .task-card-priority,
   .task-card-superseded,
   .task-card-awaiting-merge {
     font-size: 0.75rem;

@@ -506,6 +506,27 @@
   cursor: pointer;
   user-select: none;
 }
+/* #4228 — the card's ⋯ menu sits beside the title, taking no line of its own. */
+.task-card-menu {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+.task-card:has(.task-card-menu) .task-card-title {
+  padding-right: 22px;
+}
+.task-card-menu-btn {
+  opacity: 0.6;
+}
+.task-card-menu-btn:hover,
+.task-card-menu-btn:focus-visible {
+  opacity: 1;
+}
+.task-card-donext {
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+}
 .task-card-selecting .task-card-title {
   padding-right: 24px;
 }

@@ -40,6 +40,8 @@ function makeTask(overrides: Partial<Task>): Task {
     htmlUrl: null,
     status: "backlog",
     boardOrder: 0,
+    placedByHand: false,
+    doNextAt: null,
     sessionId: null,
     workerHostId: null,
     workerRoundReason: null,

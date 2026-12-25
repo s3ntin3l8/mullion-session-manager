@@ -231,6 +231,8 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     htmlUrl: null,
     status: "ready",
     boardOrder: 0,
+    placedByHand: false,
+    doNextAt: null,
     sessionId: null,
     workerHostId: null,
     workerRoundReason: null,

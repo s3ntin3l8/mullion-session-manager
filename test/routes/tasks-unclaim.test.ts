@@ -9,7 +9,7 @@ import {
   setupTasksRouteTestLifecycle,
   type TestApp,
 } from "../helpers/tasks-routes-harness.js";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { tasks } from "../../src/db/schema.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
@@ -21,6 +21,7 @@ vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 const { dispatchClaimedTask } = await import("../../src/services/task-claim.js");
 const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
 const { unclaimTask } = await import("../../src/services/task-unclaim.js");
+const { claimOrderFromDb } = await import("../../src/services/task-claim-order.js");
 
 // Issue #4217 — the board's claim position and the route back out of the queue.
 describe("claim position and unclaim (issue #4217)", () => {
@@ -48,14 +49,11 @@ describe("claim position and unclaim (issue #4217)", () => {
   const claim = (app: TestApp, id: number, payload?: Record<string, unknown>) =>
     POST(app, `/api/tasks/${id}/claim`, payload);
   const unclaim = (app: TestApp, id: number) => POST(app, `/api/tasks/${id}/unclaim`);
+  // The order dispatch takes them in; `boardOrder` alone is not it.
   const queue = (app: TestApp) =>
-    app.db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(eq(tasks.status, "claimed"))
-      .orderBy(asc(tasks.boardOrder), asc(tasks.id))
-      .all()
-      .map((t) => t.id);
+    claimOrderFromDb(app, app.db.select().from(tasks).where(eq(tasks.status, "claimed")).all()).map(
+      (t) => t.id,
+    );
 
   it("places the task directly before beforeTaskId, even between equal boardOrders", async () => {
     const { app, add } = await setup();

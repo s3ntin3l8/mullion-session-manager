@@ -14,7 +14,8 @@ import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { pollRunwayQuota } from "./runway-quarantine.js";
 import { enqueueTask } from "./task-claim.js";
-import { claimOrderFromDb } from "./task-claim-order.js";
+import { onClaimRequest } from "./task-claim-request.js";
+import { readQueuePlaces, sortByPlace } from "./task-claim-order.js";
 import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
 import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
@@ -1115,6 +1116,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // those (and only those) once their reset has passed, behind the same gates.
   async function autoClaimReadyTasks(
     githubContext: Map<number, { owner: string; repo: string; token: string }>,
+    // #4228 — an on-demand pass: only "Do next" tasks and what they wait for.
+    { doNextOnly = false } = {},
   ): Promise<Set<number>> {
     // Task ids this pass itself called refreshTaskBlockers on this tick,
     // regardless of outcome — handed back to resolveStaleTaskBlockers so it
@@ -1156,12 +1159,18 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
     const occupied = countOccupiedSlots(app);
     let remaining = maxConcurrent - occupied;
-    if (remaining <= 0) {
+    // #4228 — a "Do next" task, and what it waits for, is queued even while the
+    // slots are full, so dispatch takes it when one frees. Every other hold
+    // below still applies, and dispatch alone enforces `maxConcurrent`.
+    const places: ReturnType<typeof readQueuePlaces> =
+      ready.length === 0 ? new Map() : readQueuePlaces(app);
+    const isDoNext = (taskId: number) => places.get(taskId)?.doNextFor != null;
+    if (remaining <= 0 && !ready.some((row) => isDoNext(row.id))) {
       app.log.debug(
         { occupied, maxConcurrent },
         "[task-watcher] at capacity, skipping auto-claim sweep entirely",
       );
-      clearClaimPacing(app);
+      if (!doNextOnly) clearClaimPacing(app);
       return refreshedThisSweep;
     }
 
@@ -1175,10 +1184,10 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     let cappedOut = false;
     // #4159 — host load, provider quota and rate-limit parks can lower (never
     // raise) how many NEW tasks this sweep takes.
-    const pacing = startClaimPacing(app, remaining);
+    const pacing = startClaimPacing(app, Math.max(remaining, 1));
 
-    for (const row of claimOrderFromDb(app, ready)) {
-      if (remaining <= 0) break;
+    for (const row of sortByPlace(ready, places)) {
+      if ((doNextOnly || remaining <= 0) && !isDoNext(row.id)) continue;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
       if (row.rateLimitUntil != null && row.rateLimitUntil.getTime() > Date.now()) continue;
@@ -1272,7 +1281,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       }
     }
 
-    pacing.finish();
+    // An on-demand pass saw only some candidates, so it keeps the last reading.
+    if (!doNextOnly) pacing.finish();
 
     if (cappedOut) {
       app.log.warn(
@@ -1719,6 +1729,35 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     }
   }
 
+  // One claim pass at a time, so that two cannot both count the same free slot.
+  let claimChain: Promise<unknown> = Promise.resolve();
+  function claimSerially(...args: Parameters<typeof autoClaimReadyTasks>) {
+    const pass = claimChain.then(() => autoClaimReadyTasks(...args));
+    claimChain = pass.catch(() => {});
+    return pass;
+  }
+
+  // The last poll's, for an on-demand pass's dependency checks.
+  let lastGithubContext: Parameters<typeof autoClaimReadyTasks>[0] = new Map();
+  let claimRequested = false;
+  const stopClaimRequests = onClaimRequest(app, () => {
+    // One waiting pass covers every mark made before it starts.
+    if (claimRequested) return;
+    claimRequested = true;
+    void claimChain
+      .then(() => {
+        claimRequested = false;
+        if (!resolveTaskMasterConfig(app).enabled) return;
+        return runAsGitHubCaller("task-watcher", () =>
+          claimSerially(lastGithubContext, { doNextOnly: true }),
+        );
+      })
+      .catch((err: unknown) => {
+        claimRequested = false;
+        app.log.error({ err }, "[task-watcher] Do next claim pass failed");
+      });
+  });
+
   // Every GitHub request of a sweep is counted as this watcher's (#4253).
   const pollOnce = (): Promise<void> => runAsGitHubCaller("task-watcher", sweepOnce);
 
@@ -1795,7 +1834,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // roadmap's local-board-works-regardless-of-GitHub decision means
       // auto-claim shouldn't silently stop working just because ingest
       // has nothing to do this sweep.
-      const refreshedByClaimPath = await autoClaimReadyTasks(githubContext);
+      lastGithubContext = githubContext;
+      const refreshedByClaimPath = await claimSerially(githubContext);
       // Periodic dispatch backstop (task-claim queueing, rate-limit-storm
       // fix) — task-dispatch.ts's opportunistic hook (off every
       // recordTaskTransition) handles the common case in near-real-time;
@@ -1862,6 +1902,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     interval = setInterval(pollOnce, pollIntervalMs);
     interval.unref();
     return () => {
+      stopClaimRequests();
       if (interval) clearInterval(interval);
     };
   }
@@ -1922,6 +1963,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   sweepTimer.unref();
 
   return () => {
+    stopClaimRequests();
     for (const t of initialTimers) clearTimeout(t);
     if (sweepTimer) clearTimeout(sweepTimer);
     if (interval) clearInterval(interval);

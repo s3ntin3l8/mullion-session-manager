@@ -3330,7 +3330,9 @@ button.github-panel-row.gh-issue-row {
 
 /* A queued task's place in line (#4148), and how many tasks it blocks (#4224). */
 .task-card-queue,
-.task-card-unblocks {
+.task-card-unblocks,
+.task-card-donext,
+.task-card-priority {
   font-size: 0.625rem;
   padding: 1px 6px;
   border-radius: 8px;

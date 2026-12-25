@@ -1,3 +1,4 @@
+import type { QueuePlace } from "../../../src/shared/task-queue-order.js";
 // Local (frontend-only) API response/request shapes — split out of the
 // former flat frontend/src/api.ts (PR 22 of the refactoring roadmap). The
 // types that used to be hand-mirrored 1:1 copies of a backend declaration
@@ -1534,6 +1535,13 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // Render/ordering tier within a status column — local-only, never pushed
   // to GitHub. See tasksBoard.ts.
   boardOrder: number;
+  // #4228 — dropped here by a person (Ready and queued tasks).
+  placedByHand: boolean;
+  // #4228 — when it was marked "Do next".
+  doNextAt: string | null;
+  // Client-side only: its place in the queue (tasksBoard.ts withQueuePlaces),
+  // null for a closed task, which has none.
+  queue?: QueuePlace | null;
   sessionId: number | null;
   // Whether the worker's most recent spawn (claim/auto-claim/retry)
   // actually delivered an initial prompt as argv (see task-claim.ts's own

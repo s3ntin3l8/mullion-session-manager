@@ -428,7 +428,7 @@ function prDetailNode(pr, repoName) {
 
 // The one blocked task seed.mjs plants. Issue 8 itself is not listed below, so
 // the issue sync leaves that row alone.
-const BLOCKED_BY = { "orbit-api#8": [3] };
+const BLOCKED_BY = { "orbit-api#8": [3], "aurora-web#13": [11] };
 
 function issueJson(i, repoName, withHtml, apiBase) {
   const url = `https://github.com/${DEMO_GITHUB_OWNER}/${repoName}/issues/${i.number}`;

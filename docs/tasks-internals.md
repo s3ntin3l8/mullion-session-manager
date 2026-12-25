@@ -145,9 +145,14 @@ actually about to try, bounded three ways, cheapest first:
    all blocked — deferred, never permanently skipped, logged when hit.
 
 `autoClaimReadyTasks` and the dispatch sweep order their candidates with
-`claimOrder` (`task-claim-order.ts`): `Priority:`, `boardOrder`, how many open
-tasks each one unblocks, then `id`. The last-but-one key reads the stored
-`blockedBy` this section describes. See [`tasks.md`](tasks.md#lifecycle).
+`queueOrder` (`shared/task-queue-order.ts`, read by `task-claim-order.ts`):
+"Do next", `Priority:`, hand-placed positions, how many open tasks each one
+unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
+describes. A trigger clears `placedByHand` on every
+status change, and `doNextAt` when the new status is `reviewing`, `done`,
+`failed`, `cancelled` or `backlog` (migration `0180`): rebuilding the `tasks`
+table must recreate it. Marking a task also runs a claim pass for the marked
+tasks at once (`task-claim-request.ts`), not only at the next poll. See [`tasks.md`](tasks.md#lifecycle).
 
 The dispatch sweep waits for a dispatch only until it has reserved its slot
 (#4332), so a slow worktree create on one host does not delay the others, and
