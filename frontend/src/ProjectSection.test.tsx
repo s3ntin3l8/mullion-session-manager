@@ -146,6 +146,20 @@ describe("ProjectSection ahead/behind badge (issue #433 scope A)", () => {
     expect(container.querySelector(".project-git-sync.stale")).toBeTruthy();
   });
 
+  it("shows a detached HEAD's distance from the default branch", () => {
+    const { container } = renderSection(statusWith({ branch: "70488f4", detached: { behind: 9 } }));
+    const badge = container.querySelector(".project-git-sync");
+    expect(badge?.textContent).toBe("↓9");
+    expect(badge?.getAttribute("title")).toBe(
+      "70488f4 (detached HEAD): 9 behind the default branch (as of last fetch)",
+    );
+  });
+
+  it("renders no badge for a detached HEAD with nothing to compare against", () => {
+    const { container } = renderSection(statusWith({ detached: { behind: null } }));
+    expect(container.querySelector(".project-git-sync")).toBeNull();
+  });
+
   it("includes the 'as of last fetch' caveat in the title", () => {
     const { container } = renderSection(statusWith({ behind: 3 }));
     const badge = container.querySelector(".project-git-sync");

@@ -85,6 +85,11 @@ export interface GitStatus {
   hash: string | null;
   ahead: number;
   behind: number;
+  /** Set only at a detached HEAD, where git reports no ahead/behind and both
+   * stay 0. `behind` counts the commits HEAD lacks from the remote's default
+   * branch as of the last fetch, or is `null` when that can't be told. Absent
+   * on a branch, and from a host agent too old to send it. */
+  detached?: { behind: number | null };
   files: GitFileStatus[];
   isClean: boolean;
   hasConflicts: boolean;

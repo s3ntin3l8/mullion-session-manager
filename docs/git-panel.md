@@ -72,7 +72,8 @@ remote-host support uses.
 
 The right sidebar's Source Control view (`right-sidebar/GitSidebarView.tsx`,
 parts in `git/`) is the only Git UI that is replacing this panel (the panel is
-retired separately). Its header shows the branch, ahead/behind, the remote-host
+retired separately). Its header shows the branch, ahead/behind (at a detached
+HEAD: how far it is behind the default branch, with Pull off), the remote-host
 label, **Fetch** / **Pull**, a **clone-health** check (dot = last verdict; a
 damaged clone shows the repair plan and a confirmed **Repair**, #1896), an
 **Auto-fetch** toggle and the open-repo-on-GitHub link. Sections:

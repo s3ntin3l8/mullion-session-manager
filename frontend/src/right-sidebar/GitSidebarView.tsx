@@ -6,6 +6,7 @@ import { BranchesSection } from "../git/BranchesSection.js";
 import { HostPullControls } from "../git/HostPullControls.js";
 import { ChangesSection } from "../git/ChangesSection.js";
 import { isDefaultBranchName, pullReasonMessage } from "../git/gitReasons.js";
+import { commitsBehind, pullBlockedReason } from "../git/gitSync.js";
 import { PruneView } from "../git/PruneView.js";
 import { healthDot, useBranchData, useCloneHealth } from "../git/useSourceControl.js";
 import { useRepoUrl } from "../git/useRepoUrl.js";
@@ -205,11 +206,11 @@ export function GitSidebarView({
   const subtitle = status ? (
     <>
       <span className="mono">{status.branch}</span>
-      {(status.ahead > 0 || status.behind > 0) && (
+      {(status.ahead > 0 || commitsBehind(status) > 0) && (
         <>
           {" · "}
           {status.ahead > 0 && <span className="gh-add">↑{status.ahead}</span>}{" "}
-          {status.behind > 0 && <span className="gh-del">↓{status.behind}</span>}
+          {commitsBehind(status) > 0 && <span className="gh-del">↓{commitsBehind(status)}</span>}
         </>
       )}
       {!status.isClean && ` · ${status.files.length} changed`}
@@ -235,12 +236,12 @@ export function GitSidebarView({
           {
             key: "pull",
             label:
-              status && status.behind === 0
-                ? "Pull (already up to date)"
+              status && pullBlockedReason(status)
+                ? `Pull (${pullBlockedReason(status)})`
                 : "Pull (fast-forward from tracking branch)",
             icon: PullIcon,
             onClick: () => void doPull(),
-            disabled: busy || !status || status.behind === 0,
+            disabled: busy || !status || pullBlockedReason(status) !== null,
           },
           {
             key: "health",

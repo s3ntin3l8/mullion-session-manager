@@ -66,6 +66,13 @@ describe("projectActions", () => {
       disabled: false,
       title: "Pull 1 commit from tracking branch",
     });
-    expect(gitPullState(local, { behind: 0 } as GitStatus).disabled).toBe(true);
+    expect(gitPullState(local, { behind: 0 } as GitStatus)).toEqual({
+      disabled: true,
+      title: "Already up to date with tracking branch",
+    });
+    expect(gitPullState(local, { behind: 0, detached: { behind: 9 } } as GitStatus)).toEqual({
+      disabled: true,
+      title: "Cannot pull in a detached HEAD state.",
+    });
   });
 });

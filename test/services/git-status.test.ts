@@ -222,6 +222,31 @@ describe("getGitStatus", () => {
     expect(status?.behind).toBe(1);
   });
 
+  it("counts a detached HEAD against the remote's default branch", async () => {
+    const source = path.join(tmpDir, "source");
+    initRepo(source);
+    fs.writeFileSync(path.join(source, "a.txt"), "a");
+    commitAll(source, "initial");
+    const workdir = path.join(tmpDir, "workdir");
+    git(tmpDir, ["clone", source, workdir]);
+    expect(await getGitStatus(workdir)).not.toHaveProperty("detached");
+
+    git(workdir, ["checkout", "--detach"]);
+    fs.writeFileSync(path.join(source, "b.txt"), "b");
+    commitAll(source, "upstream-only");
+    git(workdir, ["fetch"]);
+    const fresh = () => getGitStatus(workdir, { forceFresh: true });
+    // ahead/behind stay git's own (none here): they gate Pull, which needs a branch.
+    expect(await fresh()).toMatchObject({ ahead: 0, behind: 0, detached: { behind: 1 } });
+
+    // No origin/HEAD: falls back to origin/main.
+    git(workdir, ["remote", "set-head", "origin", "--delete"]);
+    expect((await fresh())?.detached).toEqual({ behind: 1 });
+
+    git(workdir, ["remote", "remove", "origin"]);
+    expect((await fresh())?.detached).toEqual({ behind: null });
+  });
+
   it("caches results for CACHE_TTL_MS, avoiding a re-spawn on every call", async () => {
     initRepo(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
