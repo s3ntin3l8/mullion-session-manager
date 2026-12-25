@@ -1,11 +1,12 @@
-// The record of a review return that failed (#4327): how it is written, when it
-// still applies, and what the board is told. The retry pass that consumes it is
+// The record of an auto-return that failed (#4327, #4488): how it is written,
+// when it still applies, when the next attempt is due, and what the board is
+// told. The retry pass that consumes it is
 // task-review-return.ts; this half is separate so the auto-return module can use
 // it without importing that pass (which imports auto-return).
 
 import { eq, isNull, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { PendingReviewReturn } from "../db/pending-review-return.js";
+import { PendingReviewReturn, type AutoReturnReason } from "../db/pending-review-return.js";
 import { tasks } from "../db/schema.js";
 import type { PendingReviewReturnView } from "../shared/types.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -76,50 +77,104 @@ export function sameReviewConditions(review: ReviewRef): SQL[] {
   ];
 }
 
-/** Do the record's findings still belong to the task's current, ingested review? */
+/**
+ * Does the record still apply? A replayed one (see `replay`) also needs its
+ * review to be the task's current, ingested one; the others only need the task
+ * to be in review, so a newer review does not reset their count.
+ */
 export function isReturnCurrent(
   record: PendingReviewReturn,
   task: Omit<PendingReturnRow, "pendingReviewReturn">,
 ): boolean {
+  // A merge is recorded before the status follows it.
+  if (task.status !== "reviewing" || task.mergedAt || task.archivedAt) return false;
+  if (record.replay === false) return true;
   return (
-    task.status === "reviewing" &&
-    // A merge is recorded before the status follows it.
-    !task.mergedAt &&
-    !task.archivedAt &&
-    task.lastReviewVerdict === "changes-requested" &&
+    task.lastReviewVerdict ===
+      (record.reason === "suggestions" ? "approved-with-suggestions" : "changes-requested") &&
     hasIngestedCurrentReview(task) &&
     isSameReview(record, task)
   );
 }
 
+/** May the next attempt start now? */
+export function isReturnDue(app: FastifyInstance, record: PendingReviewReturn): boolean {
+  if (record.stopped) return false;
+  if (record.awaitingHost && !isHostNotOnline(app, record.hostId)) return true;
+  return Date.now() >= record.nextAttemptAt;
+}
+
+/** The return an attempt wants to make, as far as the record keeps it. */
+export interface ReturnAttempt {
+  reason: AutoReturnReason;
+  seedPrompt: string;
+  roundStartHeadSha: string | null;
+  /** Nothing will raise this return again (see `replay`). */
+  replay: boolean;
+}
+
+/** Which of two returns the record keeps the content of: a waiting replayed one
+ * is not displaced by one its trigger can raise again. */
+function recordContent(
+  prior: PendingReviewReturn | null,
+  review: typeof tasks.$inferSelect,
+  attempt: ReturnAttempt,
+) {
+  if (prior && !attempt.replay && prior.replay !== false) {
+    const { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId } = prior;
+    return { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId };
+  }
+  return {
+    ...attempt,
+    reviewSessionId: review.reviewSessionId,
+    reviewRunId: review.reviewRunId,
+  };
+}
+
 /**
- * The columns the rollback of a failed "review" return adds. `previous` is the
- * row the attempt started from (its record, if this was a retry); `review` is
- * the row read after ingest, which names the review the prompt came from.
+ * A replayed return that arrives while an earlier failure is still waiting: its
+ * prompt is kept for the next attempt, the counts and the schedule unchanged.
+ */
+export function deferredReturnRecord(
+  waiting: PendingReviewReturn,
+  review: typeof tasks.$inferSelect,
+  attempt: ReturnAttempt,
+): PendingReviewReturn {
+  return new PendingReviewReturn({ ...waiting, ...recordContent(waiting, review, attempt) });
+}
+
+/**
+ * The columns the rollback of a failed return adds. `previous` is the row the
+ * attempt started from (its record, if this was a retry); `review` is the row
+ * read after ingest, which names the review the prompt came from.
  */
 export function pendingReturnPatch(
   app: FastifyInstance,
   previous: typeof tasks.$inferSelect,
   review: typeof tasks.$inferSelect,
-  failure: { seedPrompt: string; roundStartHeadSha: string | null; hostTransient: boolean },
-): { pendingReviewReturn: PendingReviewReturn; needsHumanReason?: "review-return-failed" } {
+  failure: ReturnAttempt & { hostTransient: boolean },
+): {
+  pendingReviewReturn: PendingReviewReturn | null;
+  needsHumanReason?: "review-return-failed";
+} {
   const now = Date.now();
   const before =
-    previous.pendingReviewReturn && isSameReview(previous.pendingReviewReturn, review)
+    previous.pendingReviewReturn && isReturnCurrent(previous.pendingReviewReturn, previous)
       ? previous.pendingReviewReturn
       : null;
+  // The conflict gate parks the task instead of retrying: record nothing, and
+  // put back another trigger's record as it was.
+  if (failure.reason === "conflict") return { pendingReviewReturn: before };
   const hostId = resolveTaskWorkerHost(app, previous);
   const notOnline = isHostNotOnline(app, hostId);
   const unreachable = failure.hostTransient || notOnline;
   const attempts = (before?.attempts ?? 0) + 1;
   const reachableFailures = (before?.reachableFailures ?? 0) + (unreachable ? 0 : 1);
   const stopped = reachableFailures >= MAX_REACHABLE_RETURN_FAILURES;
+  const { hostTransient: _hostTransient, ...attempt } = failure;
   return {
     pendingReviewReturn: new PendingReviewReturn({
-      seedPrompt: failure.seedPrompt,
-      roundStartHeadSha: failure.roundStartHeadSha,
-      reviewSessionId: review.reviewSessionId,
-      reviewRunId: review.reviewRunId,
+      ...recordContent(before, review, attempt),
       hostId,
       firstFailedAt: before?.firstFailedAt ?? now,
       nextAttemptAt: now + reviewReturnDelayMs(attempts),
@@ -141,14 +196,33 @@ export type PendingReturnRow = ReviewHandleRow & {
   pendingReviewReturn: PendingReviewReturn | null;
 };
 
-/** Replaces the raw record with the three facts the board shows; no prompt. */
+/** Replaces the raw record with the facts the board shows; no prompt. */
 export function withPendingReviewReturn<T extends PendingReturnRow>(
   app: FastifyInstance,
   row: T,
-): Omit<T, "pendingReviewReturn"> & { pendingReviewReturn: PendingReviewReturnView | null } {
+): Omit<T, "pendingReviewReturn"> & {
+  pendingReviewReturn: PendingReviewReturnView | null;
+  /** The host of a return whose attempts have stopped. */
+  returnFailedHostId: string | null;
+  /** Its trigger, when that was not a review's changes-requested. */
+  returnFailedReason: AutoReturnReason | null;
+} {
   const { pendingReviewReturn: record, ...rest } = row;
-  if (!record || record.stopped || !isReturnCurrent(record, row)) {
-    return { ...rest, pendingReviewReturn: null };
+  if (!record || !isReturnCurrent(record, row)) {
+    return {
+      ...rest,
+      pendingReviewReturn: null,
+      returnFailedHostId: null,
+      returnFailedReason: null,
+    };
+  }
+  if (record.stopped) {
+    return {
+      ...rest,
+      pendingReviewReturn: null,
+      returnFailedHostId: record.hostId,
+      returnFailedReason: record.reason && record.reason !== "review" ? record.reason : null,
+    };
   }
   const status =
     record.hostId === LOCAL_HOST_ID
@@ -156,12 +230,15 @@ export function withPendingReviewReturn<T extends PendingReturnRow>(
       : app.hostHeartbeatTracker?.getHealth(record.hostId).status;
   return {
     ...rest,
+    returnFailedHostId: null,
+    returnFailedReason: null,
     pendingReviewReturn: {
       since: new Date(record.firstFailedAt).toISOString(),
       hostId: record.hostId,
       // Before the first ping after a restart, the last failure is all there is.
       hostUnreachable:
         status === undefined || status === "pending" ? record.hostUnreachable : status !== "online",
+      ...(record.reason && record.reason !== "review" ? { reason: record.reason } : {}),
     },
   };
 }

@@ -852,6 +852,8 @@ async function ingestReviewOutcome(
     await autoReturnTask(app, task, project, {
       reason: "suggestions",
       seedPrompt: suggestionsPrompt,
+      // Nothing re-reads an ingested review: a failed restart keeps the prompt.
+      expectedReview: { reviewSessionId: task.reviewSessionId, reviewRunId: task.reviewRunId },
       // The row still carries the previous spell's head: this ingest already
       // wrote the head the worker is about to build on.
       roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,

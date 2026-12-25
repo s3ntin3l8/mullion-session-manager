@@ -269,10 +269,16 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       );
       if (phase) return { lead: `${phase}.` };
       if (task.needsHumanReason === "review-return-failed") {
-        return { lead: "A human decides: re-review, approve or reject." };
+        return {
+          lead: "A human decides: Send back tries the worker again, or re-review or approve.",
+        };
       }
       if (task.pendingReviewReturn) {
-        return { lead: "The worker gets the review's findings once it can be restarted." };
+        return {
+          lead: task.pendingReviewReturn.reason
+            ? "The worker gets the feedback once it can be restarted."
+            : "The worker gets the review's findings once it can be restarted.",
+        };
       }
       if (task.approvalState === "awaiting-human") {
         return { lead: "Reviewed. Approve to merge, or reject to send it back to the worker." };

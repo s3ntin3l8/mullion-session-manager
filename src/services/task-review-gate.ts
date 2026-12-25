@@ -34,8 +34,8 @@ type AutoReturn = (
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
-  opts: { reason: "conflict"; seedPrompt: string },
-) => Promise<{ ok: boolean }>;
+  opts: { reason: "conflict"; seedPrompt: () => Promise<string> },
+) => Promise<{ ok: boolean; skipped?: boolean }>;
 
 /** `resolveReviewCi`'s verdict for a PR that conflicts with its base (#3339). */
 type ReviewConflict = { conflict: { baseRef: string } };
@@ -311,6 +311,17 @@ const PARKED_SUFFIX = " (Mullion will not retry automatically)";
 
 function parkConflict(app: FastifyInstance, task: typeof tasks.$inferSelect, message: string) {
   recordMergeError(app, task.id, `${message}${PARKED_SUFFIX}`, "rebase-exhausted");
+  // #4488 — a parked task is a human's: drop another trigger's waiting record, or
+  // the board would go on announcing a retry that may never come. A replayed one
+  // is still retried by its own pass, and a stopped one announces none.
+  const record = app.db
+    .select({ pending: tasks.pendingReviewReturn })
+    .from(tasks)
+    .where(eq(tasks.id, task.id))
+    .get()?.pending;
+  if (record?.replay === false && !record.stopped) {
+    app.db.update(tasks).set({ pendingReviewReturn: null }).where(eq(tasks.id, task.id)).run();
+  }
 }
 
 function isParkedForHuman(task: typeof tasks.$inferSelect): boolean {
@@ -364,18 +375,20 @@ async function returnConflictingPrToWorker(
     );
     return;
   }
-  const workerHostId = resolveTaskWorkerHost(app, task);
-  const sessionsDir = await resolveSessionsDirWithFallback(app, resolveBackend(app, workerHostId), {
-    taskId: task.id,
-    hostId: workerHostId,
-  });
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const reason = project.autoApprove
-    ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
-    : "Automatic rebase is off for this project.";
-  const returned = await autoReturn(app, task, project, {
-    reason: "conflict",
-    seedPrompt: buildMergeConflictPrompt({
+  const { worktreePath, agentCommand } = task;
+  // Built only if the attempt goes ahead: it asks the worker's host.
+  const seedPrompt = async () => {
+    const workerHostId = resolveTaskWorkerHost(app, task);
+    const sessionsDir = await resolveSessionsDirWithFallback(
+      app,
+      resolveBackend(app, workerHostId),
+      { taskId: task.id, hostId: workerHostId },
+    );
+    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
+    const reason = project.autoApprove
+      ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
+      : "Automatic rebase is off for this project.";
+    return buildMergeConflictPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -383,24 +396,25 @@ async function returnConflictingPrToWorker(
         siblings: issueContext?.siblings,
       },
       branchName: task.branchName ?? deriveTaskBranchName(task),
-      worktreePath: task.worktreePath,
+      worktreePath,
       budgetMinutes: resolvedTaskMaster.budgetMinutes,
       commitTitlePath: project.conventionalCommitTitles
         ? taskCommitTitlePath(sessionsDir, task.id)
         : undefined,
-      agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "conflict"),
+      agentCommand,
+      delegation: resolveWorkerDelegation(app, agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       baseRef,
       reason,
-    }),
-  });
+    });
+  };
+  const returned = await autoReturn(app, task, project, { reason: "conflict", seedPrompt });
   if (returned.ok) {
     app.log.info(
       { taskId: task.id, prNumber: task.prNumber },
       "task reconcile: conflicting PR sent back to its worker before review dispatch",
     );
-  } else {
+  } else if (!returned.skipped) {
     // The return rolled back (e.g. the reseed could not spawn): park after one
     // try rather than repeating it every tick.
     parkConflict(

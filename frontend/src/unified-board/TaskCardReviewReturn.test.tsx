@@ -100,6 +100,45 @@ describe("a review return whose restart failed (#4327)", () => {
       { needsHumanReason: "review-return-failed" as const },
       "Changes requested, could not restart the worker, needs a human",
     ],
+    [
+      "the retries are used up and the host is known",
+      { needsHumanReason: "review-return-failed" as const, returnFailedHostId: "h1" },
+      "needs a human on Mac. Send back tries again.",
+    ],
+    [
+      "the retries of another trigger are used up",
+      { needsHumanReason: "review-return-failed" as const, lastReviewVerdict: "clean" as const },
+      "Could not restart the worker, needs a human. Send back tries again.",
+    ],
+    [
+      "another trigger stopped on a task whose review asked for changes",
+      { needsHumanReason: "review-return-failed" as const, returnFailedReason: "ci" as const },
+      "Could not restart the worker, needs a human. Send back tries again.",
+    ],
+    [
+      "another trigger waits for the host",
+      {
+        pendingReviewReturn: {
+          since,
+          hostId: "h1",
+          hostUnreachable: true,
+          reason: "ci" as const,
+        },
+      },
+      "Waiting for Mac to restart the worker",
+    ],
+    [
+      "another trigger is retrying",
+      {
+        pendingReviewReturn: {
+          since,
+          hostId: "h1",
+          hostUnreachable: false,
+          reason: "pr-comment" as const,
+        },
+      },
+      "Retrying the worker",
+    ],
   ])("says so and is not faded when %s", (_name, overrides, text) => {
     const card = renderCard(overrides);
     expect(screen.getByTestId("review-return")).toHaveTextContent(text);
@@ -127,5 +166,10 @@ describe("how a pending return is counted (#4327)", () => {
     });
     expect(taskNextStep(waiting).lead).toContain("once it can be restarted");
     expect(taskNextStep(failed).lead).toContain("A human decides");
+    const other = makeTask({
+      status: "reviewing",
+      pendingReviewReturn: { ...pending, reason: "ci" },
+    });
+    expect(taskNextStep(other).lead).toContain("gets the feedback");
   });
 });

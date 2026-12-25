@@ -14,7 +14,15 @@ import { recordTaskTransition } from "./task-state.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
-import { pendingReturnPatch, sameReviewConditions } from "./task-review-return-record.js";
+import {
+  deferredReturnRecord,
+  isReturnCurrent,
+  isReturnDue,
+  isReviewReturnHeld,
+  pendingReturnPatch,
+  sameReviewConditions,
+} from "./task-review-return-record.js";
+import type { AutoReturnReason } from "../db/pending-review-return.js";
 
 // #772's roadmap follow-up — a task's auto-return budget was previously
 // hardcoded to exactly one round, gated on a changes-requested review
@@ -24,7 +32,7 @@ import { pendingReturnPatch, sameReviewConditions } from "./task-review-return-r
 // across a growing list of triggers (review feedback here; a red
 // CI check and an unresolved PR review comment are later triggers on the
 // same model — see the roadmap plan).
-export type AutoReturnReason = "review" | "ci" | "pr-comment" | "suggestions" | "conflict";
+export type { AutoReturnReason };
 
 // `via` naming for recordTaskTransition — kept distinct from
 // AutoReturnReason itself (rather than reusing the reason string directly)
@@ -119,13 +127,18 @@ export async function resolveRoundStartHeadSha(
  * task back in "reviewing", invisible to the liveness/budget checks that
  * only run against "claimed"/"in_progress". For a level-triggered reason
  * ("ci", "pr-comment" — re-evaluated against live external state every
- * sweep) this also acts as a natural retry: the next tick calls this
- * function again as long as the underlying condition persists, with no
- * separate retry/backoff mechanism needed. "review" is edge-triggered on a
- * findings file appearing (already unlinked and ingest-marked by the time
- * this runs), so the same rollback write stores the prompt in
- * `pendingReviewReturn` and `processPendingReviewReturns`
- * (task-review-return.ts) calls this function again with it (#4327).
+ * sweep) the next tick calls this function again as long as the underlying
+ * condition persists. A return from a review's ingest is edge-triggered
+ * (the findings file is already unlinked and ingest-marked by the time this
+ * runs), so `processPendingReviewReturns` (task-review-return.ts) calls this
+ * function again with the stored prompt (#4327).
+ *
+ * Every failed re-seed writes `pendingReviewReturn` in that same rollback
+ * (#4488): a call made before the next attempt is due, or after the attempts
+ * have stopped, returns `{ ok: false, skipped: true }` without writing a
+ * transition or asking the host for anything. A "conflict" return is never
+ * retried from a record (its caller parks on a real failure), so it only counts
+ * against a record another trigger already left.
  *
  * This closes the INDEFINITE version of that exposure (a re-seed that fails
  * outright and returns), but on its own did not close the WINDOW between
@@ -192,7 +205,9 @@ export async function autoReturnTask(
   project: typeof projects.$inferSelect,
   opts: {
     reason: AutoReturnReason;
-    seedPrompt: string;
+    /** A function is only called once the attempt is known to go ahead, so a
+     * skipped one does none of the work of building the prompt. */
+    seedPrompt: string | (() => Promise<string>);
     carryApproval?: boolean;
     /**
      * The commit this spell starts from. The review-ingest caller passes the
@@ -203,15 +218,14 @@ export async function autoReturnTask(
      */
     roundStartHeadSha?: string | null;
     /**
-     * A "review" return: the review its prompt came from. The forward write
-     * requires it to still be the task's, so a review armed while the prompt
-     * was being built or the worktree read wins.
+     * A return from a review's ingest: the review its prompt came from. The
+     * forward write requires it to still be the task's, so a review armed while
+     * the prompt was being built or the worktree read wins. Its presence also
+     * says nothing else will raise this return again.
      */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
-    /** A retry: asked right before the forward write, to yield to a human. */
-    isHeld?: () => boolean;
   },
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; skipped?: boolean }> {
   // A suggestions round (an approved review's leftover nits) spends nothing:
   // it's not a fix-up the cap is rationing, and it must stay possible even on
   // a task that has used every round it had. It also marks the approval as
@@ -221,6 +235,39 @@ export async function autoReturnTask(
   // was dispatched) spends nothing either: no review ran, so no fix-up round
   // was used. Unlike a suggestions round it carries no approval — the head the
   // worker pushes has never been reviewed.
+  const readRow = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
+  const replay = opts.expectedReview !== undefined;
+  // #4488 — an earlier attempt failed and the next is not due (or none will
+  // be): nothing is written and the host is not asked for anything.
+  const early = readRow();
+  const waiting = early.pendingReviewReturn;
+  if (waiting && isReturnCurrent(waiting, early) && !isReturnDue(app, waiting)) {
+    if (replay && typeof opts.seedPrompt === "string") {
+      app.db
+        .update(tasks)
+        .set({
+          pendingReviewReturn: deferredReturnRecord(waiting, early, {
+            reason: opts.reason,
+            seedPrompt: opts.seedPrompt,
+            roundStartHeadSha: opts.roundStartHeadSha ?? null,
+            replay,
+          }),
+        })
+        .where(
+          and(
+            eq(tasks.id, task.id),
+            eq(tasks.status, "reviewing"),
+            ...sameReviewConditions(opts.expectedReview!),
+          ),
+        )
+        .run();
+    }
+    return { ok: false, skipped: true };
+  }
+  // A due retry yields to a human's Approve or Send back that is still at work.
+  if (waiting && isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
+  const seedPrompt =
+    typeof opts.seedPrompt === "string" ? opts.seedPrompt : await opts.seedPrompt();
   const spendsRound = opts.reason !== "suggestions" && opts.reason !== "conflict";
   const roundAfter = task.autoReturnRounds + (spendsRound ? 1 : 0);
   // #3807 — freeze the head this spell starts from. Ingest and a human-push
@@ -230,7 +277,12 @@ export async function autoReturnTask(
   // covered) is only the fallback when the worktree cannot be read. Null
   // is a recorded "unknown", not the previous spell's head left in place.
   const roundStartHeadSha = await resolveRoundStartHeadSha(app, task, opts.roundStartHeadSha);
-  if (opts.isHeld?.()) return { ok: false };
+  // The row the failure's count continues from. Held is asked again: an action
+  // can have started during the awaits above.
+  const previous = readRow();
+  if (previous.pendingReviewReturn && isReviewReturnHeld(app, task.id)) {
+    return { ok: false, skipped: true };
+  }
   const updated = app.db
     .update(tasks)
     .set({
@@ -268,7 +320,7 @@ export async function autoReturnTask(
       // #3809 — every reason keeps its seed, so a rate-limit park's resume
       // (dispatchQueuedRetry) replays this round instead of a retry prompt.
       // Cleared when the round ends (handoffInProgressWorker).
-      resumeSeedPrompt: opts.seedPrompt,
+      resumeSeedPrompt: seedPrompt,
       resumeRoundReason: opts.reason,
       // A suggestions round starts its rapid-exit ledger over, for every
       // caller that seeds one (nits and approved comment batches alike), and
@@ -276,7 +328,7 @@ export async function autoReturnTask(
       // backoff stamp is shared with the rebase consumer, so it is cleared too.
       ...(opts.reason === "suggestions"
         ? {
-            suggestionsSeedPrompt: opts.seedPrompt,
+            suggestionsSeedPrompt: seedPrompt,
             suggestionsRapidExits: 0,
             rapidExitRetryAfter: null,
             rateLimitMessage: null,
@@ -322,7 +374,7 @@ export async function autoReturnTask(
     app,
     task,
     project,
-    opts.seedPrompt,
+    seedPrompt,
     `task auto-return (${opts.reason})`,
     {
       force: true,
@@ -361,18 +413,17 @@ export async function autoReturnTask(
         needsHumanReason: task.needsHumanReason,
         ciHoldNote: task.ciHoldNote,
         ciBlockerIssue: task.ciBlockerIssue,
-        pendingReviewReturn: task.pendingReviewReturn,
         baseConflictRepeats: task.baseConflictRepeats,
         baseConflictRepeatAt: task.baseConflictRepeatAt,
         baseConflictRepeatTurnEnd: task.baseConflictRepeatTurnEnd,
-        // #4327 — "review" is edge-triggered, so this is what retries it.
-        ...(opts.reason === "review"
-          ? pendingReturnPatch(app, task, current, {
-              seedPrompt: opts.seedPrompt,
-              roundStartHeadSha,
-              hostTransient,
-            })
-          : {}),
+        // #4327, #4488 — spaces and counts the next attempts.
+        ...pendingReturnPatch(app, previous, current, {
+          reason: opts.reason,
+          seedPrompt,
+          roundStartHeadSha,
+          replay,
+          hostTransient,
+        }),
         // Issue #1357 — claimedAt rolls back too: a failed re-seed means no
         // new spell actually started, so the clock the budget check reads
         // must not have moved either. Same "roll back together" reasoning

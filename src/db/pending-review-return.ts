@@ -1,10 +1,21 @@
-// The `tasks.pending_review_return` column (#4327): a changes-requested review
-// whose worker could not be restarted, kept so the reconciler can try again.
+// The `tasks.pending_review_return` column (#4327, #4488): an auto-return whose
+// worker could not be restarted, kept to space and count the next attempts.
 
 import { customType } from "drizzle-orm/sqlite-core";
 
+/** Why a task is sent back to its worker. */
+export type AutoReturnReason = "review" | "ci" | "pr-comment" | "suggestions" | "conflict";
+
 export interface PendingReviewReturnData {
-  /** The review-feedback prompt the restarted worker is to receive. */
+  /** The trigger of the kept return; absent on rows that predate #4488: "review". */
+  reason?: AutoReturnReason;
+  /**
+   * Nothing re-raises this return (it came from a review's one ingest), so the
+   * reconciler sends `seedPrompt` again. False: the trigger is still true on a
+   * later tick and builds its own. Absent means true.
+   */
+  replay?: boolean;
+  /** The prompt the restarted worker is to receive. */
   seedPrompt: string;
   roundStartHeadSha: string | null;
   /** The ingested review the prompt came from: a session or an external run. */
@@ -32,7 +43,9 @@ export interface PendingReviewReturnData {
  * that answers with a raw task row cannot put it on the wire.
  */
 export class PendingReviewReturn implements PendingReviewReturnData {
-  /** The review-feedback prompt the restarted worker is to receive. */
+  declare reason?: AutoReturnReason;
+  declare replay?: boolean;
+  /** The prompt the restarted worker is to receive. */
   declare seedPrompt: string;
   declare roundStartHeadSha: string | null;
   /** The ingested review the prompt came from: a session or an external run. */

@@ -1825,9 +1825,13 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
   // null when it is not waiting. Optional: an older backend does not send it.
   waitKind?: TaskWaitKind | null;
-  // #4327 — set while a changes-requested review's findings have not reached
-  // the worker because restarting it failed.
+  // #4327, #4488 — set while the worker is still to be restarted for an
+  // auto-return (review findings, CI, PR comments) after a failed restart.
   pendingReviewReturn?: PendingReviewReturnView | null;
+  // #4488 — the worker's host, once those restart attempts have stopped.
+  returnFailedHostId?: string | null;
+  // #4488 — and what the worker was being restarted for, unless a review.
+  returnFailedReason?: string | null;
   blockedState: "clear" | "blocked" | "unresolved";
   blockers: TaskBlocker[];
   // #701 — GitHub sub-issue hierarchy, display-only (never gates claiming,

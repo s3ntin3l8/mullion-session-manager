@@ -280,22 +280,36 @@ export function reviewPhaseText(
   return null;
 }
 
-/** #4327 — the card and task-detail line for a changes-requested review whose
- * findings have not reached the worker; null when the task has none. */
+/** #4327, #4488 — the card and task-detail line for a worker that has not been
+ * restarted for the feedback waiting on it; null when the task has none. */
 export function reviewReturnText(
   task: {
     status: string;
     needsHumanReason: NeedsHumanReason | null;
-    pendingReviewReturn?: { hostId: string; hostUnreachable: boolean } | null;
+    lastReviewVerdict?: string | null;
+    pendingReviewReturn?: { hostId: string; hostUnreachable: boolean; reason?: string } | null;
+    returnFailedHostId?: string | null;
+    returnFailedReason?: string | null;
   },
   hostName: (hostId: string) => string,
 ): string | null {
   if (task.status !== "reviewing") return null;
   if (task.needsHumanReason === "review-return-failed") {
-    return `Changes requested, ${needsHumanText(task.needsHumanReason)}, needs a human`;
+    const what = needsHumanText(task.needsHumanReason);
+    const lead =
+      !task.returnFailedReason && task.lastReviewVerdict === "changes-requested"
+        ? `Changes requested, ${what}`
+        : what[0]!.toUpperCase() + what.slice(1);
+    const where = task.returnFailedHostId ? ` on ${hostName(task.returnFailedHostId)}` : "";
+    return `${lead}, needs a human${where}. Send back tries again.`;
   }
   const pending = task.pendingReviewReturn;
   if (!pending) return null;
+  if (pending.reason) {
+    return pending.hostUnreachable
+      ? `Waiting for ${hostName(pending.hostId)} to restart the worker`
+      : "Retrying the worker";
+  }
   return pending.hostUnreachable
     ? `Changes requested, waiting for ${hostName(pending.hostId)} to send them to the worker`
     : "Changes requested, retrying the worker";

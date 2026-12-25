@@ -1199,11 +1199,13 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 
 - `cap`, `no-progress`, `finding-persisted` — the review loop stopped (round
   cap, a worker that came back unchanged, the same finding open twice).
-- `review-return-failed` — the review asked for changes and Mullion could not
-  restart the worker, five times with its host reachable. Re-review, approve or
-  reject the task. While it is still retrying, the card says "Changes requested,
-  retrying the worker", or "waiting for `<host>` to send them to the worker"
-  while the host is unreachable (retried without limit).
+- `review-return-failed` — Mullion could not restart the worker for feedback
+  waiting on it (review findings or suggestions, new PR comments, a failed
+  check), five times with its host reachable. The card names the host. Use
+  **Send back** to try again, or re-review or approve the task. While it is
+  still retrying, the card says "retrying the worker", or that it is waiting for
+  `<host>` while the host is unreachable (retried without limit). Retries are
+  one minute after the first failure, doubling up to 15 minutes.
 - `ci-unfixable`, `ci-still-red` — a CI check is red, re-running it did not clear
   it, and the card names the check. `ci-unfixable`: the worker was sent
   back for it and reported that no change to the PR can fix it (an upstream advisory
