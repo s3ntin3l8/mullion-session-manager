@@ -1,16 +1,20 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   allocateLoopbackPort,
   IdbCompanion,
+  killStaleIdbCompanions,
   parseStaleCompanionPids,
   StderrRingBuffer,
   type IdbCompanionSpawn,
 } from "../../../src/services/device-drivers/idb-companion.js";
 // grpc-js's own table of channel keys; it drops an unknown key silently.
 import { recognizedOptions } from "@grpc/grpc-js/build/src/channel-options.js";
+import { pinnedPath } from "../../helpers/pinned-path.js";
 import {
   createIdbGrpcClient,
   IDB_CHANNEL_OPTIONS,
@@ -354,5 +358,26 @@ describe("IdbCompanion", () => {
 
     expect(await waitForPidDead(staleChildA.pid!)).toBe(true);
     expect(isPidAlive(otherChildB.pid!)).toBe(true);
+  });
+
+  it("finds a stale companion behind more than 1 MiB of other processes", async () => {
+    const args = [FAKE_COMPANION_SCRIPT, "--udid", UDID_A, "--grpc-port", "1"];
+    const stale = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    trackedChildren.push(stale);
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "idb-ps-"));
+    // The companion's line comes last, so it is only seen if all of it is read.
+    fs.writeFileSync(
+      path.join(binDir, "ps"),
+      `#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\0' x\nprintf '\\n%s\\n' '${stale.pid} ${process.execPath} ${args.join(" ")}'\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", pinnedPath(binDir));
+    try {
+      await killStaleIdbCompanions(UDID_A, FAKE_EXEC_PATH);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+    expect(await waitForPidDead(stale.pid!)).toBe(true);
   });
 });
