@@ -19,13 +19,32 @@ describe("SetupBadge", () => {
   });
 
   it.each([
-    ["running", "setup running"],
-    ["ok", "setup ok"],
-    ["failed", "setup failed"],
-    ["timeout", "setup timed out"],
+    ["running", "installing dependencies"],
+    ["ok", "dependencies ok"],
+    ["failed", "dependency install failed"],
+    ["timeout", "dependency install timed out"],
   ] as const)("labels a %s recipe", (status, label) => {
     render(<SetupBadge sessionId={1} status={status} />);
     expect(screen.getByRole("button", { name: new RegExp(label) })).toHaveTextContent(label);
+  });
+
+  it.each([
+    ["failed", true],
+    ["timeout", true],
+    ["ok", false],
+    ["running", false],
+  ] as const)("a %s run says the agent can install them itself: %s", async (status, said) => {
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(jsonResponse(200, { content: "log", truncated: false })),
+    );
+    const note = "The agent keeps running and can install them itself.";
+    const user = userEvent.setup();
+    render(<SetupBadge sessionId={1} status={status} />);
+    const badge = screen.getByRole("button");
+    expect(badge.title.includes(note)).toBe(said);
+    await user.click(badge);
+    await screen.findByText("log");
+    expect(screen.queryByText(note) !== null).toBe(said);
   });
 
   it("opens the log on click, flags a truncated tail, and closes", async () => {
@@ -35,7 +54,7 @@ describe("SetupBadge", () => {
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
     render(<SetupBadge sessionId={7} status="failed" />);
-    await user.click(screen.getByRole("button", { name: /setup failed/ }));
+    await user.click(screen.getByRole("button", { name: /dependency install failed/ }));
     expect(await screen.findByText("npm ERR! boom")).toBeInTheDocument();
     expect(screen.getByText("Showing the end of the log.")).toBeInTheDocument();
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/sessions/7/setup-log");
@@ -47,13 +66,13 @@ describe("SetupBadge", () => {
     vi.stubGlobal("fetch", () => Promise.resolve(jsonResponse(404, { message: "nope" })));
     const user = userEvent.setup();
     const { unmount } = render(<SetupBadge sessionId={7} status="running" />);
-    await user.click(screen.getByRole("button", { name: /setup running/ }));
+    await user.click(screen.getByRole("button", { name: /installing dependencies/ }));
     expect(await screen.findByText(/No log yet/)).toBeInTheDocument();
     unmount();
 
     vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
     render(<SetupBadge sessionId={8} status="failed" />);
-    await user.click(screen.getByRole("button", { name: /setup failed/ }));
+    await user.click(screen.getByRole("button", { name: /dependency install failed/ }));
     expect(await screen.findByText("Couldn't load the setup log.")).toBeInTheDocument();
   });
 });
@@ -70,7 +89,7 @@ describe("TaskSessionSlot", () => {
         onOpenSession={onOpenSession}
       />,
     );
-    await user.click(screen.getByRole("button", { name: /setup failed/ }));
+    await user.click(screen.getByRole("button", { name: /dependency install failed/ }));
     expect(onOpenSession).not.toHaveBeenCalled();
   });
 });

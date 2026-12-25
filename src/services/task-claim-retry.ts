@@ -687,6 +687,7 @@ async function retryOnHost(
         worktreePath: worktree.path,
         budgetMinutes: taskMasterConfig.budgetMinutes,
         mode: "retry",
+        hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
         reusedWorktree: worktree.reused === true,
         agentCommand: command,
         delegation: resolveWorkerDelegation(app, command, task),

@@ -650,6 +650,14 @@
   border-radius: 6px;
   padding: 3px 7px;
   cursor: pointer;
+  /* #4359 — the setup badge's label takes its own line in a narrow lane
+     rather than squeezing the agent's status away. */
+  flex-wrap: wrap;
+}
+.task-card-session-strip .setup-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* The strip's one keyboard control: a real <button> (the setup badge, itself a
    button, sits beside it, not inside it), reset so it renders as the strip

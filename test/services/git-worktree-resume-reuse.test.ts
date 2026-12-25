@@ -54,6 +54,7 @@ describe("buildWorkerPrompt reusedWorktree", () => {
     branchName: "mullion/task-1-t",
     worktreePath: "/tmp/wt",
     budgetMinutes: 0,
+    hasSetupRecipe: false,
   } as unknown as Parameters<typeof buildWorkerPrompt>[0];
 
   it("mentions uncommitted changes only when the retry adopted a leftover worktree", () => {

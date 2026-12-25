@@ -452,6 +452,18 @@ async function createSessionRecordInner(
   // within a second of it (terminal-query-reply.ts).
   if (palette.answer) setSessionPalette(String(created.id), palette.answer);
 
+  // Issue #4359 — the program starts before the recipe does (below), and a
+  // worker may ask to wait for it at once: the row says `running` before the
+  // spawn, so that wait does not answer `none`.
+  const setupCwd = !dockSetup.waited && (rb.cutWorktree || params.ownedWorktree) ? cwd : undefined;
+  if (setupCwd !== undefined && project.setupRecipe?.trim()) {
+    app.db
+      .update(sessions)
+      .set({ setupStatus: "running" })
+      .where(eq(sessions.id, created.id))
+      .run();
+  }
+
   if (handoff && params.seedPrompt !== undefined) {
     try {
       await resolveBackend(app, placementHost).stashSeed(String(created.id), params.seedPrompt);
@@ -508,8 +520,8 @@ async function createSessionRecordInner(
   // by it and a failure only flags the session. A Task Master retry/resume
   // reuses an existing tree and passes neither, so it does not re-run.
   // A dock session already waited for its recipe above (#3588).
-  if (!dockSetup.waited && cwd !== undefined && (rb.cutWorktree || params.ownedWorktree)) {
-    startSetupRecipe(app, project, { id: created.id, hostId: placementHost, cwd });
+  if (setupCwd !== undefined) {
+    startSetupRecipe(app, project, { id: created.id, hostId: placementHost, cwd: setupCwd });
   }
 
   return {
@@ -1166,6 +1178,11 @@ async function spawnOrRollback(
       // stays too: the session may be live on the host, and
       // refreshSessionGithubAuth is what re-sends its renewed credential.
       rb.done = true;
+      // No recipe starts for a kept row (a handoff's recovery starts its own),
+      // so it must not read `running` for ever.
+      if (rb.handoffId === undefined) {
+        app.db.update(sessions).set({ setupStatus: null }).where(eq(sessions.id, sessionId)).run();
+      }
       // Counted from the failure: the agent may still be starting it.
       settle(SPAWN_SETTLE_MS);
       app.log.warn(

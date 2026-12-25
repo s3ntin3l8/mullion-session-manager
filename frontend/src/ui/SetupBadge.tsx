@@ -10,11 +10,17 @@ import { ThemedPortal } from "./ThemedPortal.js";
 // Clicking it opens the recipe's log. A failed or timed-out recipe never
 // blocks the session; this is only the flag that says so.
 const LABELS: Record<SetupStatus, string> = {
-  running: "setup running",
-  ok: "setup ok",
-  failed: "setup failed",
-  timeout: "setup timed out",
+  running: "installing dependencies",
+  ok: "dependencies ok",
+  failed: "dependency install failed",
+  timeout: "dependency install timed out",
 };
+
+const UNBLOCKED_NOTE = "The agent keeps running and can install them itself.";
+
+function noteFor(status: SetupStatus): string | null {
+  return status === "failed" || status === "timeout" ? UNBLOCKED_NOTE : null;
+}
 
 export function SetupBadgeLabel({ status }: { status: SetupStatus }) {
   return LABELS[status];
@@ -29,12 +35,13 @@ export function SetupBadge({
 }) {
   const [open, setOpen] = useState(false);
   if (!status) return null;
+  const note = noteFor(status);
   return (
     <>
       <button
         type="button"
         className={`setup-badge setup-badge-${status}`}
-        title={`${LABELS[status]} — view the log`}
+        title={`${LABELS[status]} — view the log${note ? `. ${note}` : ""}`}
         aria-label={`${LABELS[status]}, view the setup log`}
         onClick={(e) => {
           e.stopPropagation();
@@ -89,6 +96,7 @@ function SetupLogModal({
   }, [sessionId, status]);
   return (
     <Modal title="Setup log" subtitle={LABELS[status]} onClose={onClose}>
+      {noteFor(status) && <div>{noteFor(status)}</div>}
       {error ? (
         <div>{error}</div>
       ) : log === null ? (

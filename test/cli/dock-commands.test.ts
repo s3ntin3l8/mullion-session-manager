@@ -342,3 +342,42 @@ describe("mullion project setup (#3592)", () => {
     expect(client.request).not.toHaveBeenCalled();
   });
 });
+
+describe("mullion project setup --wait (#4359)", () => {
+  it.each([
+    ["ok", 0],
+    ["none", 0],
+    ["failed", 1],
+    ["timeout", 1],
+    ["running", 1],
+  ])("exits for %s with %i", async (status, code) => {
+    const client = fakeClient();
+    client.request = vi.fn(async () => ({ status, timedOut: status === "running" }));
+    expect(await runCommand(["project", "setup", "--wait"], { client, io: fakeIo() })).toBe(code);
+    expect(client.request).toHaveBeenCalledWith("projects.wait_setup", {}, { timeoutMs: 615_000 });
+  });
+
+  it("passes --timeout and --session, and refuses the other flags", async () => {
+    const client = fakeClient();
+    client.request = vi.fn(async () => ({ status: "ok", timedOut: false }));
+    const io = fakeIo();
+    await runCommand(["project", "setup", "--wait", "--timeout", "5", "--session", "8"], {
+      client,
+      io,
+    });
+    expect(client.request).toHaveBeenCalledWith(
+      "projects.wait_setup",
+      { timeoutMs: 5000, sessionId: "8" },
+      { timeoutMs: 20_000 },
+    );
+    for (const bad of [
+      ["--wait", "3"],
+      ["--wait", "--set", "npm ci"],
+      ["--wait", "--clear"],
+      ["--wait", "--run"],
+      ["--timeout", "5"],
+    ]) {
+      expect(await runCommand(["project", "setup", ...bad], { client, io })).toBe(2);
+    }
+  });
+});

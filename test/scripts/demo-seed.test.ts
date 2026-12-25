@@ -480,3 +480,26 @@ describe("seedDemo remote host", () => {
     await expect(seedWith("POST /api/demo/fixtures/hosts -> 500")).rejects.toThrow("-> 500");
   });
 });
+
+describe("seedDemo failed setup run", () => {
+  it("makes the tasks-setup-failed worker only where the app can link it", async () => {
+    for (const [probe, sessions] of [
+      ["-> 400", 1],
+      ["-> 404", 0],
+    ] as const) {
+      const root = mkdtempSync(path.join(dir, "seed-"));
+      const calls: { url: string; body: string }[] = [];
+      const api = async (url: string, init?: { body?: string }) => {
+        calls.push({ url, body: init?.body ?? "" });
+        if (url === "/api/demo/fixtures/setup-failed" && init?.body === "{}") {
+          throw new Error(`POST ${url} ${probe}`);
+        }
+        return { id: 1, taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 } };
+      };
+      await seedDemo({ api, root });
+      expect(
+        calls.filter((c) => c.url === "/api/sessions" && c.body.includes("Compress the orders")),
+      ).toHaveLength(sessions);
+    }
+  });
+});

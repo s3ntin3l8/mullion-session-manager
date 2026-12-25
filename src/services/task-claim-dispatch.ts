@@ -866,6 +866,7 @@ async function dispatchToHost(
       worktreePath: predictedWorktreePath,
       budgetMinutes: taskMasterConfig.budgetMinutes,
       mode: "claim",
+      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       agentCommand: command,
       delegation: resolveWorkerDelegation(app, command, task),
       issueLabel: app.config.MULLION_TASK_LABEL,

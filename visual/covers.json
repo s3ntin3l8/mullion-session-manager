@@ -155,6 +155,7 @@
     "frontend/src/WorkflowChangeApproval.tsx",
     "frontend/src/workflowChange.ts"
   ],
+  "tasks-setup-failed": ["frontend/src/ui/SetupBadge.tsx"],
   "tasks-connection-lost": ["frontend/src/unified-board/TaskCard.tsx"],
   "attention": [
     "frontend/src/NotificationBell.tsx",

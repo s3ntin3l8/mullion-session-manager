@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
+  attachDemoFailedSetup,
   DEMO_SIMULATORS,
   insertDemoDevices,
   insertDemoRemoteHost,
@@ -202,6 +203,32 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
         }),
       );
       return reply.code(201).send({ tasks: created });
+    },
+  );
+
+  // A task's worker session with a failed setup run, for the
+  // "tasks-setup-failed" scene. Fixed status: the body only names the rows.
+  app.post<{ Body: { taskId: number; sessionId: number } }>(
+    "/api/demo/fixtures/setup-failed",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["taskId", "sessionId"],
+          additionalProperties: false,
+          properties: {
+            taskId: { type: "integer", minimum: 1 },
+            sessionId: { type: "integer", minimum: 1 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { taskId, sessionId } = request.body;
+      if (!attachDemoFailedSetup(app, taskId, sessionId)) {
+        return reply.notFound("task or session not found");
+      }
+      return reply.code(204).send();
     },
   );
 

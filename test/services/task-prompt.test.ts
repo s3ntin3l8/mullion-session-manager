@@ -27,6 +27,7 @@ const BASE = {
   branchName: "mullion/task-42",
   worktreePath: "/srv/repo/.mullion-worktrees/mullion-task-42",
   budgetMinutes: 120,
+  hasSetupRecipe: false,
 };
 
 describe("buildTaskMasterPreamble", () => {
@@ -830,6 +831,7 @@ describe("buildSuggestionsPrompt", () => {
     branchName: "mullion/task-1",
     worktreePath: BASE.worktreePath,
     budgetMinutes: 60,
+    hasSetupRecipe: false,
     agentCommand: "claude",
     suggestions: "- [suggestion] **a.ts:1** — rename x",
     rereviewRequestPath: "/sessions/task-1.rereview.99",
@@ -852,6 +854,7 @@ describe("buildCiFailurePrompt", () => {
     branchName: "mullion/task-1",
     worktreePath: BASE.worktreePath,
     budgetMinutes: 60,
+    hasSetupRecipe: false,
     agentCommand: "claude",
     ci: { headSha: "abc1234", status: "failure" as const, runs: [] },
   };
@@ -957,6 +960,7 @@ describe("buildRebasePrompt (#2102)", () => {
     branchName: "mullion/task-1",
     worktreePath: BASE.worktreePath,
     budgetMinutes: 60,
+    hasSetupRecipe: false,
     agentCommand: "claude",
     baseRef: "main",
   });
@@ -1039,5 +1043,20 @@ describe("buildReviewPrompt follow-up round", () => {
 
   it("is a first review when there is no prior round", () => {
     expect(buildReviewPrompt(base)).not.toContain("FOLLOW-UP");
+  });
+});
+
+describe("the dependency sentence (#4359)", () => {
+  it("names the wait command when the project has a setup recipe", () => {
+    const out = buildTaskMasterPreamble({ ...BASE, hasSetupRecipe: true });
+    expect(out).toContain("`mullion project setup --wait`");
+    expect(out).toContain("do not start an");
+    expect(out).not.toContain("A fresh worktree");
+  });
+
+  it("keeps the install-it-yourself wording without one", () => {
+    const out = buildTaskMasterPreamble(BASE);
+    expect(out).toContain("A fresh worktree\n  has no installed dependencies");
+    expect(out).not.toContain("project setup --wait");
   });
 });

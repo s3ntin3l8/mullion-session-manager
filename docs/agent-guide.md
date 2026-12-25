@@ -133,7 +133,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `task push` / `push_task_branch`                                                                         | full or session; own task only                                            |
 | `dock start/stop/list` (`docks.*`)                                                                       | full or session; own project only                                         |
 | `dock config get/set` / `get_dock_config` / `set_dock_config`                                            | full or session; own project only                                         |
-| `project setup` / `get_setup_recipe` / `set_setup_recipe`                                                | full or session; own project only                                         |
+| `project setup` / `get_setup_recipe` / `set_setup_recipe` / `wait_for_setup`                             | full or session; own project only                                         |
 | `file read/write/ls` / `read_project_file` / `write_project_file`                                        | full or session; own project; no `.env`/`.env.*` at session scope         |
 | `list_project_files` / `search_project_files`                                                            | full or session; own project only                                         |
 | `files.mkdir` / `files.delete` (socket only)                                                             | **full only**                                                             |
@@ -348,6 +348,13 @@ none). Add `--run` / `run: true` to also run it once in your session's directory
 on its host; the reply's `run` has the outcome, exit code and log tail, and the
 run replaces your session's setup log and badge. It waits for the recipe (up to 15
 minutes).
+
+Where the project has a recipe, Mullion runs it in your fresh worktree while you
+work. **Do not install dependencies in parallel**: before the first command that
+needs them, run `mullion project setup --wait [--timeout <seconds>]` (MCP
+`wait_for_setup`). On `ok`, do not reinstall; on `failed`, `timeout` or `none`,
+check whether they are there and install them if not; on `running` (the wait's
+own limit passed), wait again. It exits 0 only for `ok` and `none`.
 
 `start` runs the control's command, env and cwd from `.crs/dock.json`, a file in
 your own checkout that you can edit — no new capability beyond the shell you

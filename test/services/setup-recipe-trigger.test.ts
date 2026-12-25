@@ -64,7 +64,7 @@ describe("setup recipe trigger", () => {
     );
     const status = (id: number) =>
       app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0]?.setupStatus ?? null;
-    return { app, project, status };
+    return { app, project, status, backend };
   }
 
   async function until(check: () => boolean): Promise<void> {
@@ -84,6 +84,38 @@ describe("setup recipe trigger", () => {
     expect(status(res.row.id)).toBe("running");
     await until(() => status(res.row.id) === "ok");
     expect(fs.existsSync(path.join(wt, "installed.marker"))).toBe(true);
+    await app.close();
+  });
+
+  it("says `running` before the program starts, so an early wait cannot miss it (#4359)", async () => {
+    const { app, project, status, backend } = await setup("true");
+    const atSpawn: (string | null)[] = [];
+    backend.spawn.mockImplementation(async (...args: unknown[]) => {
+      atSpawn.push(status(Number((args[0] as { id: string }).id)));
+      return {};
+    });
+    const res = await createSessionRecord(app, {
+      projectId: project.id,
+      command: "bash",
+      worktree: { baseRef: "main" },
+    });
+    if (!res.ok) throw new Error("create failed");
+    expect(atSpawn).toEqual(["running"]);
+    await until(() => status(res.row.id) === "ok");
+    await app.close();
+  });
+
+  it("does not leave a kept row `running` when the spawn's outcome is unknown (#4359)", async () => {
+    const { app, project, status, backend } = await setup("true");
+    backend.spawn.mockRejectedValue(Object.assign(new Error("closed"), { outcomeUnknown: true }));
+    const res = await createSessionRecord(app, {
+      projectId: project.id,
+      command: "bash",
+      worktree: { baseRef: "main" },
+    });
+    if (res.ok || res.reason !== "outcome-unknown") throw new Error("expected outcome-unknown");
+    const rows = app.db.select().from(sessions).where(eq(sessions.projectId, project.id)).all();
+    expect(rows.map((r) => status(r.id))).toEqual([null]);
     await app.close();
   });
 

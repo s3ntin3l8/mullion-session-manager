@@ -254,8 +254,17 @@ runs for you:
   starts without its own badge).
 - **Agent sessions don't wait:** an agent session starts at once and the recipe
   runs beside it.
-- **Status and log:** the session's tab and its task card show a **setup running /
-  ok / failed / timed out** badge (`sessions.setup_status`); clicking it opens the
+- **Waiting for it (#4359):** a worker must not install dependencies while the
+  recipe runs: two installs in one folder break each other. `mullion project setup
+--wait [--timeout <seconds>]` (MCP `wait_for_setup`) returns when the session's
+  run has settled: `{status, timedOut, logTail?}`, with `status` `ok`, `failed`,
+  `timeout`, `running` (only when the wait's own limit passed) or `none` (no run
+  for this session). The CLI exits 0 for `ok` and `none`, non-zero otherwise. A
+  session waits only for itself; full scope names one (`--session <id>`). Task
+  Master's worker prompt says to use it when the project has a recipe.
+- **Status and log:** the session's tab and its task card show an **installing
+  dependencies / dependencies ok / dependency install failed / dependency install
+  timed out** badge (`sessions.setup_status`); clicking it opens the
   log, which lives on the session's host at `<sessionsDir>/<sessionId>.setup.log`
   (`GET /api/sessions/:id/setup-log`). A failed or timed-out recipe never kills or
   blocks an agent session — it is only flagged.

@@ -20,25 +20,37 @@
  * code and the log's tail. The session is the caller's own at session scope; at
  * full scope `sessionId` is required. The log key is the session id, so the run
  * replaces that session's own setup log, and its setup status badge follows.
+ *
+ * `projects.wait_setup` (#4359) waits for a session's setup run to settle, so a
+ * worker does not start a second install beside it. Session scope is always the
+ * caller's own session (a `sessionId` in the body is refused); full scope names
+ * one. It polls `sessions.setup_status` between timers and holds nothing else.
  */
 import { and, eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
-import { extractIdField, resolveTargetProjectId } from "../services/control-session-authority.js";
+import {
+  extractIdField,
+  resolveTargetProjectId,
+  sessionRowIsActive,
+} from "../services/control-session-authority.js";
 import {
   executionContextErrorStatus,
   resolveExecutionContext,
 } from "../services/execution-context.js";
+import { resolveSessionHostId } from "../services/session-live-info.js";
 import {
   SETUP_RECIPE_MAX_LENGTH,
   readSessionSetupLog,
   runSetupOnHost,
   type SetupStatus,
 } from "../services/setup-recipe.js";
+import { parseWaitTimeout } from "../services/session-wait.js";
 import { broadcastTaskEvent } from "../services/task-events.js";
 import {
   buildAuthHeaders,
   injectAndShape,
   jsonHeaders,
+  MAX_WAITS_PER_CONNECTION,
   type OpContext,
   type OpSpec,
   type ReplyPayload,
@@ -199,6 +211,71 @@ async function setSetupRecipe(ctx: OpContext): Promise<ReplyPayload> {
   };
 }
 
+/** How often a pending wait re-reads the setup status. */
+export const SETUP_WAIT_POLL_MS = 1000;
+
+/** Resolves after `ms`, or at once on abort. Leaves no timer or listener. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
+}
+
+/** Null when nobody is left to reply to (the caller disconnected). */
+async function waitSetup(ctx: OpContext): Promise<ReplyPayload | null> {
+  const { app, conn, body } = ctx;
+  if (conn.scope === "session" && body?.sessionId !== undefined) {
+    return bad(403, "'sessionId' is not accepted at session scope: it waits for your own setup");
+  }
+  const target = conn.scope === "session" ? conn.sessionId! : extractIdField(body, "sessionId");
+  if (target === null) return bad(400, "'sessionId' is required at full scope");
+  const sessionId = Number(target);
+  if (!Number.isInteger(sessionId)) return bad(400, "Invalid session id");
+  const timeout = parseWaitTimeout(body?.timeoutMs);
+  if (!timeout.ok) return bad(400, timeout.error);
+  if ((conn.activeWaits ?? 0) >= MAX_WAITS_PER_CONNECTION) {
+    return bad(429, "too many pending waits on this connection");
+  }
+
+  const read = () => app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  const controller = new AbortController();
+  const offClose = conn.onClose(() => controller.abort());
+  conn.activeWaits = (conn.activeWaits ?? 0) + 1;
+  try {
+    const deadline = Date.now() + timeout.timeoutMs;
+    for (;;) {
+      // A session-scoped waiter must stay active for the whole wait.
+      if (conn.scope === "session" && !sessionRowIsActive(app, conn.sessionId!)) {
+        return bad(403, "this session is no longer active");
+      }
+      const row = read();
+      if (!row) return bad(404, "session not found");
+      const status = (row.setupStatus ?? "none") as SetupStatus | "none";
+      const left = deadline - Date.now();
+      if (status !== "running" || left <= 0) {
+        const result: Record<string, unknown> = { status, timedOut: status === "running" };
+        if (status === "failed" || status === "timeout") {
+          const log = await readSessionSetupLog(app, resolveSessionHostId(app, row), sessionId);
+          result.logTail = (log?.content ?? "").slice(-DRY_RUN_LOG_TAIL_CHARS);
+        }
+        return controller.signal.aborted ? null : { ok: true, status: 200, result };
+      }
+      await pause(Math.min(SETUP_WAIT_POLL_MS, left), controller.signal);
+      if (controller.signal.aborted) return null;
+    }
+  } finally {
+    conn.activeWaits -= 1;
+    offClose();
+  }
+}
+
 export const setupRecipeOps: Record<string, OpSpec> = {
   "projects.get_setup_recipe": {
     scopes: ["full", "session"],
@@ -211,6 +288,13 @@ export const setupRecipeOps: Record<string, OpSpec> = {
         headers: buildAuthHeaders(ctx.app),
       });
       ctx.reply(shape(reply, project.id));
+    },
+  },
+  "projects.wait_setup": {
+    scopes: ["full", "session"],
+    handler: async (ctx) => {
+      const reply = await waitSetup(ctx);
+      if (reply) ctx.reply(reply);
     },
   },
   "projects.set_setup_recipe": {

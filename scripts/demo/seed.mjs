@@ -979,6 +979,49 @@ export async function seedDemo({
       ],
     }),
   });
+  // A running task whose worker's setup run failed (tasks-setup-failed
+  // scene). Archived, so no other scene's board or lists show it.
+  const setupRun = await api("/api/demo/fixtures/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId: orbitProject.id,
+      tasks: [
+        {
+          title: "feat(export): Compress the orders export",
+          status: "in_progress",
+          agent: "claude",
+          branchName: "feat/export-gzip",
+          archivedAt: ago(1),
+        },
+      ],
+    }),
+  });
+  // Its worker is a session of its own, made only where the app can link it
+  // to the task: a linked session leaves the sidebar, and an unlinked one would
+  // show in every other scene. An app with the route refuses the empty probe
+  // with 400; the merge base has no such route.
+  const canLinkSetupRun = await api("/api/demo/fixtures/setup-failed", {
+    method: "POST",
+    body: "{}",
+  }).then(
+    () => false,
+    (err) => String(err).includes("-> 400"),
+  );
+  if (canLinkSetupRun) {
+    const setupWorker = await api("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({
+        projectId: orbitProject.id,
+        command: ordersScriptPath,
+        name: "Compress the orders export",
+      }),
+    });
+    await api("/api/demo/fixtures/setup-failed", {
+      method: "POST",
+      body: JSON.stringify({ taskId: setupRun.tasks?.[0]?.id, sessionId: setupWorker.id }),
+    });
+  }
+
   // One project ahead of the others, and one epic marked "Do next" (auto-claim
   // is paused, so the mark queues nothing). The merge base's app has neither:
   // it refuses the field and has no such route.

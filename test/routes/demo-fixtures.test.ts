@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { tasks } from "../../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { sessions, tasks } from "../../src/db/schema.js";
 
 // MULLION_DEMO registers the demo-only fixture routes; without it they must
 // not exist at all (src/routes/demo-fixtures.ts).
@@ -331,6 +332,30 @@ describe("demo fixture routes", () => {
     expect(res.statusCode).toBe(201);
     const list = await app.inject("/api/sessions/4242/html-items");
     expect(list.json()).toMatchObject([{ id: 1, title: "Login attempts per minute" }]);
+    await app.close();
+  });
+
+  it("links a task to a session and marks that session's setup failed", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+    const sessionId = Number(
+      app.db.insert(sessions).values({ projectId, command: "claude" }).run().lastInsertRowid,
+    );
+    const taskId = Number(
+      app.db.insert(tasks).values({ projectId, title: "t", status: "in_progress" }).run()
+        .lastInsertRowid,
+    );
+    const post = (payload: object) =>
+      app.inject({ method: "POST", url: "/api/demo/fixtures/setup-failed", payload });
+    expect((await post({ taskId: 999999, sessionId })).statusCode).toBe(404);
+    expect((await post({ taskId, sessionId })).statusCode).toBe(204);
+    expect(app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()).toMatchObject({
+      setupStatus: "failed",
+    });
+    expect(app.db.select().from(tasks).where(eq(tasks.id, taskId)).get()).toMatchObject({
+      sessionId,
+    });
     await app.close();
   });
 });

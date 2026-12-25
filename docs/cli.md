@@ -251,6 +251,11 @@ $M browser screenshot $S --out /tmp/shot.png
   waits for the recipe (up to 15 minutes), replaces the session's setup log and
   status, and at full scope needs the global `--session <id>`. MCP:
   `get_setup_recipe` / `set_setup_recipe`.
+- `project setup --wait [--timeout <seconds>]` — waits for your session's setup
+  run to settle (#4359; default 600, max 3600) and prints
+  `{status, timedOut, logTail?}`. Exit code 0 for `ok` and `none`, 1 otherwise.
+  At full scope the global `--session <id>` names the session. MCP:
+  `wait_for_setup`.
 - `project tooling <id> [--briefing <path|->] [--skill <path|->] [--reviewer <path|->]`
   — the read and write halves have different scope requirements. Without
   any of the write flags, this **reads** the project's `project_tooling` row

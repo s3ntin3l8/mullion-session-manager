@@ -852,6 +852,7 @@ async function ingestReviewOutcome(
       agentCommand: task.agentCommand,
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
       issueLabel: app.config.MULLION_TASK_LABEL,
+      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       suggestions: renderReviewFindingsMarkdown(parsed!, "worker-prompt"),
       rereviewRequestPath: taskRereviewRequestPath(
         sessionsDir,
@@ -892,6 +893,7 @@ async function ingestReviewOutcome(
     agentCommand: task.agentCommand,
     delegation: resolveWorkerDelegation(app, task.agentCommand, task, "review"),
     issueLabel: app.config.MULLION_TASK_LABEL,
+    hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
     // Rendered, not the raw findings-file content — `shouldAutoReturn`
     // guarantees `parsed !== null` here, but `parsed` may be JSON; the
     // worker should read prose, not the wire format Mullion parses.

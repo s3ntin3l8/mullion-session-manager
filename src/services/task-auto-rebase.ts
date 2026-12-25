@@ -812,6 +812,7 @@ async function rebaseOnHost(
     agentCommand: task.agentCommand,
     delegation: resolveWorkerDelegation(app, task.agentCommand, task, "rebase"),
     issueLabel: app.config.MULLION_TASK_LABEL,
+    hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
   });
   const result = await createSessionRecord(app, {
     projectId: project.id,

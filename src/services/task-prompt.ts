@@ -36,6 +36,10 @@
  * makes the wording directly unit-testable.
  */
 
+import {
+  FRESH_WORKTREE_DEPENDENCY_LINES,
+  SETUP_RECIPE_DEPENDENCY_LINES,
+} from "./task-prompt-dependencies.js";
 import path from "node:path";
 
 import { getAdapterDelegationHint } from "./hook-adapters/index.js";
@@ -257,6 +261,9 @@ export interface WorkerPreambleOptions {
    * between rounds (a fix-up round's type may differ from the initial
    * round's), so this is intentionally NOT claim-only. */
   commitTitlePath?: string;
+  /** Issue #4359 — the project has a setup recipe, which Mullion runs beside a
+   * fresh worktree's worker: the preamble says to wait for it, not to install. */
+  hasSetupRecipe: boolean;
   /**
    * The resolved agent command this worker will run under — the ONLY thing
    * the delegation clause below needs, and deliberately passed as an opaque
@@ -329,6 +336,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     agentCommand,
     delegation,
     issueLabel,
+    hasSetupRecipe,
   } = opts;
 
   const lines = [
@@ -384,13 +392,7 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     "  CLAUDE.md / AGENTS.md / README document (lint, typecheck, tests, formatting),",
     "  not just the test suite. Mullion opens the pull request AFTER your turn ends,",
     "  so you never see CI's result: do not claim CI is green. Report only what you",
-    "  actually ran, and say so plainly if you skipped something. A fresh worktree",
-    "  has no installed dependencies: if the checks need them, install them with the",
-    "  repo's own package manager and lockfile (for example `npm ci`), never with",
-    "  sudo or the system package manager. A syntax-only check, or a check command",
-    "  that failed to start, does not count as a check. If a check truly cannot run",
-    "  here, record it on a `Not run locally:` line instead of reporting the work",
-    "  as verified.",
+    ...(hasSetupRecipe ? SETUP_RECIPE_DEPENDENCY_LINES : FRESH_WORKTREE_DEPENDENCY_LINES),
     "- Do only what the issue's Scope (and, in a follow-up round, the instructions",
     "  given for that round) asks for. Do not add features, files, docs or refactors",
     "  it does not mention; whatever the repo's own rules and gate require for this",

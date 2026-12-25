@@ -70,6 +70,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "projects.set_setup_recipe",
   "projects.set_tooling",
   "projects.spawn_targets",
+  "projects.wait_setup",
   "reviews.request",
   "reviews.status",
   "reviews.stop",
