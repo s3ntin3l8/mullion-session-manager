@@ -74,15 +74,24 @@ describe("app.close() with a response still being sent", () => {
       raw = reply.raw;
       return reply.type("text/plain").send(body);
     });
+    app.get("/test/small", () => "ok");
     const agent = new http.Agent({ keepAlive: true });
+    // Holds a second connection, idle at close time: the shield must skip it.
+    const idleAgent = new http.Agent({ keepAlive: true });
     const shutdown: { closed?: Promise<void> } = {};
     cleanup = async () => {
       agent.destroy();
+      idleAgent.destroy();
       await (shutdown.closed ?? app.close());
     };
 
     await app.listen({ port: 0, host: "127.0.0.1" });
     const { port } = app.server.address() as AddressInfo;
+
+    await new Promise<void>((resolve, reject) => {
+      const options = { host: "127.0.0.1", port, path: "/test/small", agent: idleAgent };
+      http.get(options, (small) => small.resume().on("end", resolve)).on("error", reject);
+    });
 
     // No "data" listener yet, so the client stops reading.
     const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
