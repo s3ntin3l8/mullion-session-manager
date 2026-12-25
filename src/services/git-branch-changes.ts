@@ -22,6 +22,11 @@ export interface BranchChangesQuery {
 export interface BranchChanges {
   key: string;
   files: string[] | null;
+  /**
+   * Added plus deleted lines per file in `files`, `null` for a binary change or
+   * a deleted file. Absent from an agent that predates it.
+   */
+  changedLines?: Record<string, number | null>;
 }
 
 /**
@@ -47,5 +52,10 @@ export async function readBranchChanges(query: BranchChangesQuery): Promise<Bran
   const from =
     defaultRef !== null && (await isAncestorOf(dir, baseSha, defaultRef)) ? defaultRef : baseSha;
   const files = await listBranchChangedFiles(dir, from, head);
-  return files === null ? null : { key, files };
+  if (files === null) return null;
+  return {
+    key,
+    files: files.map((file) => file.path),
+    changedLines: Object.fromEntries(files.map((file) => [file.path, file.changedLines])),
+  };
 }

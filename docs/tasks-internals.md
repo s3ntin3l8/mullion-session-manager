@@ -24,13 +24,22 @@ candidate (`task-file-overlap.ts`).
   names, and counts, only the shared files that are left. An empty list counts
   every file.
 - **A task in flight touches** the files its issue names plus those its branch
-  changed (`git diff --name-only <base_sha>...HEAD`, cached per head). Once the
+  changed (below), leaving out small changes. A file the issue names counts
+  whatever the size of its change. A file only the branch changed counts when
+  the branch changed more than 30 lines in it (added plus deleted), the change
+  is binary, the file is deleted, or it matches `**/_journal.json` or
+  `**/migrations/**`. The reason names, and counts, only the files that cause
+  the hold.
+- **The branch's changes** are read with
+  `git diff --raw --numstat <base_sha>...HEAD`, cached with their sizes per
+  head. Once the
   default branch contains `base_sha`, the diff starts from the default branch
   instead, so a rebased branch does not hold everything merged since. A kept
   branch with no worktree is read from the project checkout. A worktree on a
   remote host is read by its agent (`/internal/git-changed-files`); when the
   host is unreachable, or its agent predates that route, only the named files
-  count.
+  count. An agent that reports the files without their sizes has every listed
+  file counted.
 - When that diff cannot be read, the task holds every candidate that names a
   file that is not ignored (with its last diff still counted), and the failure is
   logged.

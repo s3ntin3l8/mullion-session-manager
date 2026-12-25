@@ -45,6 +45,7 @@ describe("GET /internal/git-changed-files (#4317)", () => {
   it("lists the worktree's changes, and skips the diff for a known head", async () => {
     const first = await get({ cwd, worktree: cwd, base });
     expect(first.json().changes.files).toEqual(["a.ts"]);
+    expect(first.json().changes.changedLines).toEqual({ "a.ts": 1 });
     const { key } = first.json().changes;
 
     const again = await get({ cwd, worktree: cwd, base, known: key });

@@ -817,25 +817,50 @@ export async function removeWorktreeIfClean(
   return removed ? { removed: true } : { removed: false, reason: "remove-failed" };
 }
 
+export interface BranchChangedFile {
+  path: string;
+  /** Added plus deleted lines; `null` for a binary change or a deleted file. */
+  changedLines: number | null;
+}
+
 /**
- * Repo-relative paths that `head` changed since its merge base with `base`
- * (committed work only), a rename listed as both paths. `null` when the diff
- * could not be read.
+ * The files that `head` changed since its merge base with `base` (committed
+ * work only), a rename listed as both paths. `null` when the diff could not be
+ * read.
  */
 export async function listBranchChangedFiles(
   worktreePath: string,
   base: string,
   head = "HEAD",
-): Promise<string[] | null> {
+): Promise<BranchChangedFile[] | null> {
   if (!isSafeAbsolutePath(worktreePath)) return null;
+  // `--raw` says which files were deleted, `--numstat` how much changed.
   const result = await runGit(worktreePath, [
     "diff",
-    "--name-only",
+    "--raw",
+    "--numstat",
     "-z",
     "--no-renames",
     `${base}...${head}`,
   ]);
-  return result.code === 0 ? result.stdout.split("\0").filter(Boolean) : null;
+  if (result.code !== 0) return null;
+  const fields = result.stdout.split("\0").filter(Boolean);
+  const deleted = new Set<string>();
+  const files: BranchChangedFile[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    // A raw entry is `:<modes> <shas> <status>`, then its path in the next field.
+    if (fields[i].startsWith(":")) {
+      const path = fields[++i];
+      if (fields[i - 1].endsWith(" D")) deleted.add(path);
+      continue;
+    }
+    // A numstat entry is `<added>\t<deleted>\t<path>`, with `-` counts for binary.
+    const [added, removed, ...rest] = fields[i].split("\t");
+    const path = rest.join("\t");
+    const uncounted = added === "-" || deleted.has(path);
+    files.push({ path, changedLines: uncounted ? null : Number(added) + Number(removed) });
+  }
+  return files;
 }
 
 export interface CommitWipChangesResult {
