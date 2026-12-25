@@ -4,6 +4,17 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 
+// Well inside Fastify's 72 s keepAliveTimeout.
+async function outcomeOf(closed: Promise<void>): Promise<string> {
+  let timer: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([
+    closed.then(() => "closed"),
+    new Promise<string>((resolve) => (timer = setTimeout(resolve, 5_000, "still open"))),
+  ]);
+  clearTimeout(timer);
+  return outcome;
+}
+
 // #4504 — a real listening socket, since app.inject() has no connection to keep
 // alive.
 describe("app.close() with a response still being sent", () => {
@@ -50,13 +61,45 @@ describe("app.close() with a response still being sent", () => {
     body.end(rest);
 
     await expect(received).resolves.toBe(`first;${rest}`);
-    // Well inside Fastify's 72 s keepAliveTimeout.
-    let timer: NodeJS.Timeout | undefined;
-    const outcome = await Promise.race([
-      shutdown.closed.then(() => "closed"),
-      new Promise<string>((resolve) => (timer = setTimeout(resolve, 5_000, "still open"))),
-    ]);
-    clearTimeout(timer);
-    expect(outcome).toBe("closed");
+    expect(await outcomeOf(shutdown.closed)).toBe("closed");
+  }, 30_000);
+
+  // #4509
+  it("does not cut off a response that has ended but is not yet flushed", async () => {
+    const app = await buildApp();
+    // Far more than loopback buffers hold while the client is not reading.
+    const body = "x".repeat(32 * 1024 * 1024);
+    let raw: http.ServerResponse | undefined;
+    app.get("/test/big", (_request, reply) => {
+      raw = reply.raw;
+      return reply.type("text/plain").send(body);
+    });
+    const agent = new http.Agent({ keepAlive: true });
+    const shutdown: { closed?: Promise<void> } = {};
+    cleanup = async () => {
+      agent.destroy();
+      await (shutdown.closed ?? app.close());
+    };
+
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const { port } = app.server.address() as AddressInfo;
+
+    // No "data" listener yet, so the client stops reading.
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/test/big", agent }, resolve).on("error", reject);
+    });
+    expect(raw).toMatchObject({ writableEnded: true, writableFinished: false });
+
+    shutdown.closed = app.close();
+    await expect.poll(() => app.server.listening).toBe(false);
+
+    let length = 0;
+    await new Promise<void>((resolve, reject) => {
+      response.on("data", (chunk: Buffer) => (length += chunk.length));
+      response.on("end", resolve);
+      response.on("error", reject);
+    });
+    expect(length).toBe(body.length);
+    expect(await outcomeOf(shutdown.closed)).toBe("closed");
   }, 30_000);
 });
