@@ -83,7 +83,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
         label="Avoid file overlap"
         desc={
           "Do not auto-claim a ready task whose issue names a file that a task in progress or in" +
-          " review names or has changed. You can still claim it manually." +
+          " review names or has changed. A task you claim waits in the queue until the file is free." +
           (resolved.enabled ? "" : " Nothing is held while Task Master is off.")
         }
       >

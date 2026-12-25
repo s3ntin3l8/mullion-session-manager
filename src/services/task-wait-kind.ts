@@ -28,7 +28,8 @@ export function taskWaitKind(row: WaitKindRow, now = Date.now()): TaskWaitKind |
   if (row.blockedState === "blocked") return "blocker";
   if (row.blockedState === "unresolved") return "blocker-check";
   if (row.rateLimitUntil !== null && row.rateLimitUntil.getTime() > now) return "limit";
-  // #4158 — the one ready-task hold that leaves a reason of its own.
+  // #4158 — the one ready-task hold that leaves a reason of its own. The same
+  // reason on a claimed task (#4354) is `other` through the checks below.
   if (row.status === "ready") {
     return row.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX) ? "other" : null;
   }

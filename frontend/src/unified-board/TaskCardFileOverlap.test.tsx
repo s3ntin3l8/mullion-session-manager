@@ -73,4 +73,14 @@ describe("a file-overlap hold (#4158)", () => {
     expect(taskNextStep(held).lead).toBe(`${REASON}.`);
     expect(queuePositions([held]).size).toBe(0);
   });
+
+  it("shows a queued task's hold as a wait, not as a failed start", () => {
+    const queued = makeTask({ id: 1, status: "claimed", failureReason: REASON });
+    tasks = [queued];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+    expect(screen.queryByText(/Not dispatched yet/)).not.toBeInTheDocument();
+    // The detail's sentence.
+    expect(taskNextStep(queued).lead).toBe(`${REASON}.`);
+  });
 });

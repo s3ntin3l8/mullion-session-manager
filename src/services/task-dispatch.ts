@@ -24,6 +24,12 @@ import { tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
+import { dependencyGate } from "./task-dependencies.js";
+import {
+  createStartedOverlapGate,
+  recordQueuedOverlapHold,
+  type StartedOverlapGate,
+} from "./task-file-overlap.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
 import { refreshReviewCapHolds } from "./task-review-cap.js";
@@ -203,12 +209,16 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
       boardOrder: tasks.boardOrder,
       issueNumber: tasks.issueNumber,
       htmlUrl: tasks.htmlUrl,
+      blockedBy: tasks.blockedBy,
+      dependencyCount: tasks.dependencyCount,
     })
     .from(tasks)
     .where(eq(tasks.status, "claimed"))
     .all();
 
-  for (const queuedTask of claimOrderFromDb(app, queued)) {
+  const fileOverlap = createStartedOverlapGate(app);
+  const ordered = claimOrderFromDb(app, queued);
+  for (const [index, queuedTask] of ordered.entries()) {
     const { id: taskId, resumeQueued } = queuedTask;
     if (isTaskBusy(taskId) || isBackedOff(taskId, now)) continue;
 
@@ -244,7 +254,10 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
       .from(tasks)
       .where(inArray(tasks.status, ["in_progress"]))
       .all().length;
-    if (inFlight >= maxConcurrent) return;
+    if (inFlight >= maxConcurrent) {
+      await refreshOverlapHolds(app, fileOverlap, ordered.slice(index));
+      return;
+    }
 
     // A queued retry resumes its preserved branch (task-retry.ts) instead of
     // cutting a fresh worktree. Its failures are terminal — the row is
@@ -261,6 +274,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
     let stop = false;
     const waited = runTaskWork(app, taskId, () => {
       settled = dispatch(app, taskId, {
+        fileOverlap,
         isHostBusy: (hostId) => pending.hostIds.has(hostId),
         onReserved: (hostId) => {
           reservedHost = hostId;
@@ -293,6 +307,25 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
     if (reservedHost !== null) started.push(done);
     // Left behind by the race; a failure is logged through `settled` above.
     void waited.catch(() => {});
+  }
+}
+
+/** #4354 — the sweep is at capacity, but the hold reason of each task it did
+ * not reach stays current. A blocked task keeps its blocker's text. */
+async function refreshOverlapHolds(
+  app: FastifyInstance,
+  fileOverlap: StartedOverlapGate,
+  rest: (Parameters<typeof dependencyGate>[0] & {
+    id: number;
+    projectId: number;
+    issueNumber: number | null;
+    body: string | null;
+    resumeQueued: boolean;
+  })[],
+): Promise<void> {
+  for (const task of rest) {
+    if (task.resumeQueued || isTaskBusy(task.id) || dependencyGate(task) !== "clear") continue;
+    recordQueuedOverlapHold(app, task, await fileOverlap.check(task));
   }
 }
 
@@ -432,6 +465,12 @@ function handleOutcome(
     // never "stop": it holds no slot and must not delay a later unblocked
     // task. No backoff and no give-up clock: it records no transition,
     // and a blocker can stay open for days.
+    return;
+  }
+  if (outcome.reason === "file-overlap-held") {
+    // Issue #4354 — a started task holds a file this one names. A plain return,
+    // never "stop": it holds no slot and must not delay a later task. No
+    // backoff and no give-up clock: the holder can take days.
     return;
   }
   if (outcome.reason === "placement-held") {

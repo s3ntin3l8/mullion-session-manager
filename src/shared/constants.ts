@@ -360,9 +360,10 @@ export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider res
 // task-file-overlap.ts — FILE_OVERLAP_HOLD_PREFIX (#4158)
 // ---------------------------------------------------------------------------
 //
-// Starts the failureReason of a `ready` task that auto-claim holds because an
-// in-flight task is changing a file its issue names. The card shows it, and the
-// board gives such a task no queue number. One string, both sides.
+// Starts the failureReason of a task held because another task is changing a
+// file its issue names: a `ready` task that auto-claim holds, or a `claimed`
+// one that dispatch holds (#4354). The card shows it, and the board gives such a
+// task no queue number. One string, both sides.
 export const FILE_OVERLAP_HOLD_PREFIX = "Held for file overlap: ";
 
 // ---------------------------------------------------------------------------
