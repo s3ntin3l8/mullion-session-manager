@@ -1450,6 +1450,10 @@ export const tasks = sqliteTable(
         // the worker was asked to commit and did not. Cleared when a later
         // auto-approve finds the tree clean.
         "dirty-worktree",
+        // #4523 — the worktree left the task's branch and could not be put
+        // back; `ciHoldNote` says where it is and what to do. Nothing is pushed,
+        // reviewed or started until it is on the branch again.
+        "off-branch",
         // Review dispatch is held while the worktree and PR heads diverge.
         "head-diverged",
         // #4327, #4488 — the worker could not be restarted for an auto-return
@@ -1471,6 +1475,8 @@ export const tasks = sqliteTable(
     // the same park for a check whose latest run was CANCELLED, after re-runs of
     // the run that owns it did not clear it; `ciHoldNote` names the checks.
     // `code-scanning-alerts`'s note names the checks and their output titles.
+    // `off-branch` (#4523) keeps its note here too: where the worktree is and
+    // what to do about it.
     ciHoldNote: text("ci_hold_note"),
     // `ci-unfixable` only: the open issue in the task's own repo that tracks the
     // root cause the worker cited as `Tracked in #N` (confirmed through the API

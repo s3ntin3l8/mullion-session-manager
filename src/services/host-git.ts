@@ -18,6 +18,7 @@ import { getGitStatus, isGitRepo, type GitStatus } from "./git-status.js";
 import { listBranches, resolveDefaultBaseRefWithFetch, resolveCommitSha } from "./git-refs.js";
 import type { GitBranchInfo } from "../shared/types.js";
 import { pushBranch } from "./git-push.js";
+import { reattachTaskBranch, type ReattachResult } from "./git-reattach-task-branch.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import { rebaseRemoteBranch, type RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
@@ -338,6 +339,23 @@ export async function resolveHostCommitContainment(
     return { ok: true, value: await readCommitContainment(cwd, sha) };
   }
   return viaGit(app, hostId, (client) => client.git.commitContainment(cwd, sha));
+}
+
+/**
+ * Puts the task worktree at `cwd` back on `branch` — `reattachTaskBranch`
+ * locally, `/internal/git-reattach-task-branch` remotely (an older agent is
+ * `unsupported`).
+ */
+export async function reattachHostTaskBranch(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  branch: string,
+): Promise<HostGitResult<ReattachResult>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await reattachTaskBranch(cwd, branch) };
+  }
+  return viaGit(app, hostId, (client) => client.git.reattachTaskBranch(cwd, branch));
 }
 
 /**

@@ -150,3 +150,12 @@ describe("an auto-approve hold", () => {
     expect(taskNeedsYou(t({ ...held, autoApproveHold: "ci-pending" }))).toBeNull();
   });
 });
+
+// #4523
+describe("an off-branch worktree", () => {
+  it("is a needs-you task with the short reason", () => {
+    expect(
+      taskNeedsYou(t({ status: "reviewing", needsHumanReason: "off-branch", ciHoldNote: "long" })),
+    ).toEqual({ reason: "the worktree is not on the task's branch", kind: "stopped" });
+  });
+});

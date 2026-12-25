@@ -74,6 +74,8 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/git-worktree/remove-listed",
   "/internal/git-worktree/prune-metadata",
   "/internal/git-worktree/import",
+  // May move the task branch and re-point the worktree's HEAD (#4523).
+  "/internal/git-reattach-task-branch",
   // A branch preview's prep (#3428): ensure-branch may fetch a ref into the
   // repo, clear-stale force-removes a worktree. (preview-port only probes.)
   "/internal/git-ensure-branch",

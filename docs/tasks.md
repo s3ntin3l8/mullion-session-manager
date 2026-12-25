@@ -1298,6 +1298,11 @@ the threads are gone, the status settles, the merge error changes, or the PR
 merges. The first two are set whatever the task's status (`reviewing` or
 `done`); the last two are set on a `done` task.
 
+- `off-branch` — the task's worktree is not on the task's branch and could not
+  be put back (another branch, diverged, behind, or an unfinished rebase or
+  merge), so a commit there would not reach the pull request. Nothing is pushed,
+  reviewed or started. The task detail names the commit and what to do; fix the
+  worktree, then use **Send back**.
 - `dirty-worktree` — a follow-up round already had commits past base, so it
   could leave `in_progress` with uncommitted edits still in the worktree. The
   worker is asked to commit its work and delete scratch files (twice, the same

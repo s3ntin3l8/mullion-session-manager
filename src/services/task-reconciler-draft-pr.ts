@@ -33,6 +33,8 @@ async function maybeOpenDraftPR(
   project: typeof projects.$inferSelect,
   compared?: ComparedPush,
 ): Promise<string | null> {
+  // #4523 — the branch does not hold the worker's commit: push nothing.
+  if (task.needsHumanReason === "off-branch") return null;
   const hostId = resolveTaskWorkerHost(app, task);
   const result = await openDraftPRForTask(app, task, project, hostId, compared);
   if (!result.ok && result.reason === "push-forbidden") {

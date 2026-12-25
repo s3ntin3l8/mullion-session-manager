@@ -367,3 +367,16 @@ describe("rateLimitParkStripText with a project's auto-claim off (#4215)", () =>
     );
   });
 });
+
+// #4523
+describe("taskNextStep for an off-branch worktree", () => {
+  it("asks a human to put the worktree back, then send back", () => {
+    const task = {
+      status: "reviewing",
+      needsHumanReason: "off-branch",
+      reviewPhase: null,
+      reviewFindings: null,
+    } as unknown as Task;
+    expect(taskNextStep(task).lead).toContain("Send back");
+  });
+});

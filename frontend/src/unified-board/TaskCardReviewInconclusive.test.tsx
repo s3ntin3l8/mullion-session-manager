@@ -185,3 +185,21 @@ describe("automatic retry notice for a first inconclusive review", () => {
     expect(screen.queryByTestId("inconclusive-retry-notice")).toBeNull();
   });
 });
+
+// #4523
+it("shows the short off-branch reason on the card, with the note as its tooltip", () => {
+  tasks = [
+    makeTask({
+      id: 1,
+      status: "reviewing",
+      autoReturnRounds: 2,
+      needsHumanReason: "off-branch",
+      ciHoldNote: "The worktree is on a detached HEAD at abc1234.",
+    }),
+  ];
+  render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+  const line = screen.getByTestId("off-branch-needs-human");
+  expect(line).toHaveTextContent("the worktree is not on the task's branch, needs a human");
+  expect(line).toHaveAttribute("title", "The worktree is on a detached HEAD at abc1234.");
+  expect(screen.queryByText(/Round \d/)).toBeNull();
+});

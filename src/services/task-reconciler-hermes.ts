@@ -181,6 +181,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
   await Promise.all(
     rows.map(async ({ task, project }) => {
       await runTaskStep(app, task.id, async () => {
+        if (task.needsHumanReason === "off-branch") return; // #4523
         if (!task.worktreePath || task.prNumber === null) return;
         if (isTaskHostHeld(app, task)) return;
         // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a

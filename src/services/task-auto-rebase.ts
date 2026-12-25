@@ -1,3 +1,4 @@
+import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
 import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
@@ -627,6 +628,14 @@ async function rebaseOnHost(
     );
   }
   rebaseHeldSince.delete(task.id);
+
+  // #4523 — the worktree is removed and recreated below: a commit off the
+  // branch must be on it first, or no worker starts and no attempt is spent.
+  const { note } = await reattachBeforeRound(app, task, { conflictRound: true });
+  if (note !== null) {
+    parkOffBranch(app, task, note);
+    return "declined";
+  }
 
   // task.branchName should always be set by this point (Retry resets a
   // failed task with no branch to "ready" rather than resuming it, so a task

@@ -1,3 +1,4 @@
+import type { ReattachResult } from "./git-reattach-task-branch.js";
 import type { BaseMergeCheck } from "./git-merge-check.js";
 import { trackHostRequest } from "./host-holds.js";
 import {
@@ -880,6 +881,14 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         `/internal/git-head-divergence${q(cwd)}&branch=${encodeURIComponent(branch)}&sha=${encodeURIComponent(sha)}${base}`,
         undefined,
         GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    reattachTaskBranch(cwd: string, branch: string): Promise<ReattachResult> {
+      return request(
+        "/internal/git-reattach-task-branch",
+        jsonPost({ cwd, branch }),
+        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
       );
     },
 

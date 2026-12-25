@@ -816,6 +816,16 @@ export function TaskCard({
           {task.needsHumanReason === "ci-unfixable" && task.ciBlockerIssue ? "" : ", needs a human"}
         </div>
       )}
+      {task.needsHumanReason === "off-branch" && (
+        <div
+          className="task-card-review-round task-card-review-round-capped"
+          role="status"
+          data-testid="off-branch-needs-human"
+          title={task.ciHoldNote || undefined}
+        >
+          {needsHumanText(task.needsHumanReason, task.ciHoldNote, "short")}, needs a human
+        </div>
+      )}
       {task.status === "reviewing" && task.needsHumanReason === "review-inconclusive" && (
         <div
           className="task-card-review-round task-card-review-round-capped"
@@ -844,6 +854,7 @@ export function TaskCard({
         !task.approvalState &&
         !returnText &&
         task.needsHumanReason !== "review-inconclusive" &&
+        task.needsHumanReason !== "off-branch" &&
         !isCiHoldReason(task.needsHumanReason) && (
           <div
             className={

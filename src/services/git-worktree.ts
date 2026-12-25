@@ -112,7 +112,7 @@ const MAX_REF_COMPONENT_LENGTH = 200;
 // conservative safe set down to "-" — a cosmetically-mangled branch name is
 // fine; a `git worktree add -b` that fails to parse its own generated branch
 // argument is not.
-function sanitizeRefComponent(value: string): string {
+export function sanitizeRefComponent(value: string): string {
   const cleaned = value
     .slice(0, MAX_REF_COMPONENT_LENGTH)
     .replace(/[^A-Za-z0-9_.-]+/g, "-")
@@ -734,7 +734,7 @@ const TASK_WORKTREE_PREFIX = "mullion-task-";
 // `attemptAutoRebase` resume in-flight failed tasks stranded at deploy
 // time (the stored `branchName` is whatever was written at claim, no DB
 // migration rewrites it).
-const TASK_BRANCH_NAME_RE = /^mullion\/task-\d+(-.+)?$/;
+export const TASK_BRANCH_NAME_RE = /^mullion\/task-\d+(-.+)?$/;
 
 /**
  * The single source of truth for the branch name a Task Master task gets

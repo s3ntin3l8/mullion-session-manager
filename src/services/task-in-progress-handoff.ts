@@ -19,6 +19,7 @@ import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { isApprovingVerdict, parseCommitTitle } from "./task-prompt.js";
 import { CLEARED_REVIEW_RUN, hasReviewHandle } from "./task-review-handle.js";
 import { rereviewRequestKey } from "./task-review-signals.js";
+import { reattachBeforeRound } from "./task-off-branch.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { recordTaskTransition } from "./task-state.js";
@@ -74,7 +75,11 @@ export async function handoffInProgressWorker(args: {
     openDraftPr,
   } = args;
 
-  const gate = await checkReviewingGate(app, task, project, info, hostId);
+  // #4523 — before the gate reads HEAD and before anything is pushed. A
+  // refusal goes to reviewing for a human, with no gate, push or review.
+  const offBranch = (await reattachBeforeRound(app, task)).note;
+  const gate: ReviewingGate =
+    offBranch !== null ? { ok: true } : await checkReviewingGate(app, task, project, info, hostId);
   if (!gate.ok) {
     // #3553 — nudged, or waiting on a nudge already sent. Stay put.
     if ("held" in gate) return;
@@ -98,6 +103,7 @@ export async function handoffInProgressWorker(args: {
   // #4352 — a conflict round whose head conflicts again goes back to the live
   // worker. Not for a dirty tree, which already goes to a human.
   if (
+    offBranch === null &&
     !gate.needsHumanReason &&
     (await holdForBaseConflict(app, task, info, hostId, derivedStatus, now))
   ) {
@@ -137,6 +143,7 @@ export async function handoffInProgressWorker(args: {
   // An escape-hatch re-review spends a round like any other review fix-up.
   let rereviewRequested = false;
   let carryApproval =
+    offBranch === null &&
     task.approvalCarriedAt !== null &&
     hasReviewHandle(task) &&
     task.lastReviewVerdictAt !== null &&
@@ -280,6 +287,10 @@ export async function handoffInProgressWorker(args: {
       // #3553 — wins over the rapid-exit reason: the uncommitted files are
       // what a human has to deal with.
       ...(gate.needsHumanReason ? { needsHumanReason: gate.needsHumanReason } : {}),
+      // #4523 — wins over both: nothing of this round can be delivered.
+      ...(offBranch !== null
+        ? { needsHumanReason: "off-branch" as const, ciHoldNote: offBranch }
+        : {}),
       // #761 — `?? task.prTitle`, not a bare overwrite: a later round that
       // doesn't rewrite the title file must not erase an earlier round's
       // good title.
@@ -326,6 +337,6 @@ export async function handoffInProgressWorker(args: {
     await syncTaskTransition(app, transitionedTask, project, "reviewing", {
       diffStat: await computeTaskDiffStat(app, task, project),
     });
-    await openDraftPr(app, transitionedTask, project);
+    if (offBranch === null) await openDraftPr(app, transitionedTask, project);
   }
 }

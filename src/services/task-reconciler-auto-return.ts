@@ -1,6 +1,7 @@
 // Auto-return: sending a reviewing task back to its worker, split out of
 // task-reconciler.ts (#3686). Shared by every auto-return trigger.
 
+import { parkOffBranch } from "./task-off-branch.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
@@ -265,6 +266,8 @@ export async function autoReturnTask(
     }
     return { ok: false, skipped: true };
   }
+  // #4523 — held until the worktree is back on the branch; nothing is spent.
+  if (readRow().needsHumanReason === "off-branch") return { ok: false, skipped: true };
   // A due retry yields to a human's Approve or Send back that is still at work.
   if (waiting && isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
   const seedPrompt =
@@ -371,6 +374,7 @@ export async function autoReturnTask(
   const reviewInFlight = !hasIngestedCurrentReview(current);
 
   let hostTransient = false;
+  let offBranch: string | undefined;
   // force: true — nobody is watching an automated auto-return round the way
   // a human reviewing a reject is; see reseedTaskIfSessionExited's own doc
   // comment on why force is the right default for every unattended caller.
@@ -386,6 +390,7 @@ export async function autoReturnTask(
       roundReason: opts.reason,
       onFailure: (failure) => {
         hostTransient = failure.hostTransient;
+        offBranch = failure.offBranch;
       },
     },
   );
@@ -467,6 +472,7 @@ export async function autoReturnTask(
       )
       .run();
     if (rolledBack.changes > 0) {
+      if (offBranch !== undefined) parkOffBranch(app, task, offBranch);
       recordTaskTransition(app, {
         taskId: task.id,
         projectId: project.id,

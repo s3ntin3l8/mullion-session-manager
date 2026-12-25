@@ -1,3 +1,4 @@
+import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { claimHostStep, hostUpdatingReason, isHostHeld, withHostSteps } from "./host-holds.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -604,6 +605,17 @@ async function retryOnHost(
       return { ok: false, reason: "worktree-failed" };
     }
     const backend = resolveBackend(app, workerHostId);
+    // #4523 — a kept worktree on a detached HEAD is not adopted below, and one
+    // that cannot go back on the branch holds the retry for a human. A retry
+    // moved to another host has no kept worktree there.
+    if (decision.kind !== "replace") {
+      const { note } = await reattachBeforeRound(app, { ...reservation.task, branchName });
+      if (note !== null) {
+        await release(note);
+        parkOffBranch(app, task, note);
+        return { ok: false, reason: "worktree-failed", detail: note };
+      }
+    }
     try {
       // Issue #3194 — a re-placed retry checks the branch out FROM ORIGIN:
       // the branch lives on the ORIGINAL host, so this host has never seen it.

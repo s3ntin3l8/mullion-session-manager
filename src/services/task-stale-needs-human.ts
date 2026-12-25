@@ -23,6 +23,7 @@ import { readPrCheckRuns } from "./pr-check-runs.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
+import { clearOffBranchHold } from "./task-off-branch.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -193,13 +194,32 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
     )
     .all();
 
-  const live = new Set(rows.map((r) => r.task.id));
+  // `off-branch` (#4523) asks the worktree, not GitHub, and may have no PR yet.
+  const offBranch = app.db
+    .select()
+    .from(tasks)
+    .where(
+      and(
+        eq(tasks.status, "reviewing"),
+        isNull(tasks.archivedAt),
+        eq(tasks.needsHumanReason, "off-branch"),
+      ),
+    )
+    .all();
+
+  const live = new Set([...rows.map((r) => r.task.id), ...offBranch.map((t) => t.id)]);
   for (const id of staleCheckedAt.keys()) {
     if (!live.has(id)) staleCheckedAt.delete(id);
   }
 
   const now = Date.now();
   let checked = 0;
+  for (const task of offBranch) {
+    const last = staleCheckedAt.get(task.id);
+    if (last !== undefined && now - last < STALE_CHECK_INTERVAL_MS) continue;
+    staleCheckedAt.set(task.id, now);
+    await clearOffBranchHold(app, task);
+  }
   for (const { task, project } of rows) {
     if (checked >= MAX_STALE_CHECKS_PER_SWEEP) return;
     const last = staleCheckedAt.get(task.id);

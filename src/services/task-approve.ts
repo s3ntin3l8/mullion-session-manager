@@ -7,6 +7,7 @@
 // HTTP-status mapper over this function's own discriminated-union outcome;
 // see routes/tasks.ts's approve handler for that mapping.
 import type { FastifyInstance } from "fastify";
+import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { and, eq, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
@@ -35,6 +36,7 @@ export type ApproveOutcome =
       ok: false;
       reason:
         | "no-worktree"
+        | "off-branch"
         | "dirty-tree"
         | "no-token"
         | "no-repo"
@@ -82,6 +84,13 @@ async function promoteAndComplete(
   project: ProjectRow,
   via: "approve" | "auto-approve",
 ): Promise<ApproveOutcome> {
+  // #4523 — a commit off the branch would be left out of the merge and then
+  // lost with the worktree.
+  const { note } = await reattachBeforeRound(app, task);
+  if (note !== null) {
+    parkOffBranch(app, task, note);
+    return { ok: false, reason: "off-branch", detail: note };
+  }
   const promotion = await promoteTaskToPR(app, task, project, resolveTaskWorkerHost(app, task));
   if (!promotion.ok) return promotion;
 
@@ -110,10 +119,12 @@ async function promoteAndComplete(
       // Read from the column, not `task`: a return can fail during the promote.
       needsHumanReason: sql<
         string | null
-      >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${
+      >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch') THEN NULL ELSE ${
         task.needsHumanReason === "review-post-failed" ? sql`NULL` : clearMergeNeedsHumanReason
       } END`,
       pendingReviewReturn: null,
+      // The branch check above passed, so an `off-branch` hold and its note end.
+      ...(task.needsHumanReason === "off-branch" ? { ciHoldNote: null } : {}),
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })
