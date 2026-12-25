@@ -50,7 +50,7 @@ import type { ScopeBackend } from "./scope/types.js";
 import { buildLaunchPlan } from "./launch-plan.js";
 import { TitleChangeDebouncer } from "./title-change-debouncer.js";
 import { loadOrCreateHookToken } from "./hook-token.js";
-import { isGenuineUserInput } from "./terminal-input-classify.js";
+import { isGenuineUserInput, isInterruptKey } from "./terminal-input-classify.js";
 import { HOOK_HANDLERS, type SessionHookContext } from "./hook-handlers.js";
 import { noteHookForAnswerStart } from "./answer-start-offsets.js";
 // Re-exported so existing importers (src/routes/agents.ts, this module's own
@@ -1390,6 +1390,7 @@ export class SessionRuntime {
     // identity has done no work yet.
     this.attention.workFinishedAt = null;
     this.agentPromptAt = null;
+    this.attention.turnOpen = false;
     this.attention.turnEndPingSent = false;
     this.attention.backgroundTasks = [];
     this.attention.backgroundTasksAt = null;
@@ -1852,6 +1853,22 @@ export class SessionRuntime {
   }
 
   /**
+   * Whether the agent is in a turn and not waiting on anyone. False for an
+   * agent without hooks, and after a restart until its next hook.
+   */
+  get agentInTurn(): boolean {
+    return (
+      this.attention.turnOpen &&
+      this.permissionState !== "pending" &&
+      this.planState !== "pending" &&
+      this.questionState !== "pending" &&
+      this.elicitationState !== "pending" &&
+      this.promoteState !== "pending" &&
+      this.gates.state !== "waiting"
+    );
+  }
+
+  /**
    * Issue #1734 — records Codex's session rollout file path, as reported by
    * the `SessionStart` hook's `transcript_path`.
    *
@@ -2190,6 +2207,9 @@ export class SessionRuntime {
       // end hook.
       const toolWasInFlight = this.toolInFlight !== null;
       this.toolInFlight = null;
+      // An interrupted turn fires no turn-end hook either. Any other key
+      // leaves the turn open: typing to a working agent does not stop it.
+      if (isInterruptKey(data)) this.attention.turnOpen = false;
       this.stateFile.schedule();
       // EXCEPT the attention-clearing itself while gateState === "waiting"
       // (concurrent-gates investigation, live session 566 on branchDAM): a
@@ -2656,6 +2676,7 @@ export class SessionRuntime {
    */
   endAgentTurn(): void {
     this.agentPromptAt = null;
+    this.attention.turnOpen = false;
     // The cancelled turn's tool call reports no end either.
     this.toolInFlight = null;
     this.stateFile.schedule();

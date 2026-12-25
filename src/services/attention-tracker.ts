@@ -116,6 +116,9 @@ export class AttentionTracker {
   // Issue #4360 — the last hook that showed the agent loop running. Never
   // cleared: a reader compares it against the time of a failure.
   turnResumedAt: number | null = null;
+  // #4344 — whether that loop is still running: set with `turnResumedAt`,
+  // cleared by whatever ends or cancels the turn.
+  turnOpen = false;
   // Issue #1735 — who authored the CURRENT turn, as Claude Code's
   // `UserPromptSubmit` reports it (`user`, `sdk`, `system`, `loop_wakeup`,
   // `schedule_wakeup`, `poll_event`).

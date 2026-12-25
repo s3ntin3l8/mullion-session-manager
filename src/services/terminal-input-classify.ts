@@ -62,3 +62,14 @@ export function isGenuineUserInput(data: string): boolean {
   }
   return remainder.length > 0;
 }
+
+// Escape (once or twice, as opencode wants it) and Ctrl-C, as plain bytes or in
+// the kitty keyboard protocol, where a key release must not count.
+const INTERRUPT_KEY =
+  // eslint-disable-next-line no-control-regex -- matching control bytes is the point
+  /^(?:\x1b{1,2}|\x03|\x1b\[27(?:;\d+(?::1)?)?u|\x1b\[99;(?:5|69|133|197)(?::1)?u)$/;
+
+/** Whether this input is a key that cancels an agent's turn. */
+export function isInterruptKey(data: string): boolean {
+  return INTERRUPT_KEY.test(data);
+}

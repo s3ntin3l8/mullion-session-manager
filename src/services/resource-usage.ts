@@ -117,6 +117,8 @@ export interface ResourceSampler {
   isRunning(): boolean;
   latest(): ResourceReading | null;
   average(spanMs: number): ResourceAverage;
+  /** Called after each sample, and when the last background session ends. */
+  onSample(listener: () => void): () => void;
   stop(): void;
 }
 
@@ -140,6 +142,17 @@ export function createResourceSampler(deps: ResourceSamplerDependencies): Resour
   let stopped = false;
   /** Bumped by disarm(), so a sample that outlives it is thrown away. */
   let generation = 0;
+  const listeners = new Set<() => void>();
+
+  function notify(): void {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (err) {
+        deps.onError?.(err);
+      }
+    }
+  }
 
   function disarm(): void {
     clearInterval(timer);
@@ -154,6 +167,7 @@ export function createResourceSampler(deps: ResourceSamplerDependencies): Resour
     const sessionIds = deps.backgroundSessionIds();
     if (sessionIds.length === 0) {
       disarm();
+      notify();
       return;
     }
     sampling = true;
@@ -173,6 +187,7 @@ export function createResourceSampler(deps: ResourceSamplerDependencies): Resour
         readings = readings.filter((r) => r.atMs > atMs - RESOURCE_HISTORY_MS);
       }
       previous = next;
+      notify();
     } catch (err) {
       deps.onError?.(err);
     } finally {
@@ -190,6 +205,10 @@ export function createResourceSampler(deps: ResourceSamplerDependencies): Resour
     isRunning: () => timer !== undefined,
     latest: () => readings.at(-1) ?? null,
     average: (spanMs) => averageReadings(readings, spanMs, now()),
+    onSample(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     stop() {
       stopped = true;
       disarm();

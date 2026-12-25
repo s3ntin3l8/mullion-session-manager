@@ -1,10 +1,15 @@
+import os from "node:os";
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { createResourceSampler, type ResourceSampler } from "../services/resource-usage.js";
+import { createResourceManager, type ResourceManager } from "../services/resource-manager.js";
+import { currentBackgroundShare } from "../services/background-pool.js";
+import { getAvailableHostCores } from "../services/host-resources.js";
 
 declare module "fastify" {
   interface FastifyInstance {
     resourceUsage: ResourceSampler;
+    resourceManager: ResourceManager;
   }
 }
 
@@ -17,11 +22,24 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     onError: (err) => app.log.debug({ err }, "could not sample background sessions"),
   });
   app.decorate("resourceUsage", sampler);
+  const manager = createResourceManager({
+    sampler,
+    logicalCores: () => getAvailableHostCores(),
+    sessionIds: () => app.pty.backgroundSessionIds(),
+    inTurn: (id) => app.pty.agentInTurn(id),
+    share: () => currentBackgroundShare(app),
+    totalMemoryBytes: () => os.totalmem(),
+    // macOS counts only unused pages as free, not what it can reclaim.
+    freeMemoryBytes: () => (process.platform === "darwin" ? null : os.freemem()),
+    log: app.log,
+  });
+  app.decorate("resourceManager", manager);
   const unsubscribe = app.pty.onBackgroundSpawn(() => sampler.sync());
   // A session adopted before this plugin registered has already spawned.
   app.addHook("onReady", async () => sampler.sync());
   app.addHook("onClose", () => {
     unsubscribe();
+    manager.stop();
     sampler.stop();
   });
 });

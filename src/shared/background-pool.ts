@@ -4,6 +4,8 @@
 
 export const DEFAULT_BACKGROUND_CPU_PERCENT = 70;
 export const DEFAULT_BACKGROUND_MEMORY_PERCENT = 70;
+/** How much of the host background sessions may use while the rest is idle (#4344). */
+export const DEFAULT_BACKGROUND_BORROW_PERCENT = 90;
 export const MIN_BACKGROUND_PERCENT = 10;
 export const MAX_BACKGROUND_PERCENT = 100;
 
