@@ -120,8 +120,7 @@ function recordContent(
   review: typeof tasks.$inferSelect,
   attempt: ReturnAttempt,
 ) {
-  // A conflict return has no retry of its own: it never takes over a record.
-  if (prior && (attempt.reason === "conflict" || (!attempt.replay && prior.replay !== false))) {
+  if (prior && !attempt.replay && prior.replay !== false) {
     const { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId } = prior;
     return { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId };
   }
@@ -163,9 +162,9 @@ export function pendingReturnPatch(
     previous.pendingReviewReturn && isReturnCurrent(previous.pendingReviewReturn, previous)
       ? previous.pendingReviewReturn
       : null;
-  // The conflict gate parks the task instead of retrying, so there is nothing
-  // to record unless another trigger is already waiting.
-  if (failure.reason === "conflict" && !before) return { pendingReviewReturn: null };
+  // The conflict gate parks the task instead of retrying: record nothing, and
+  // put back another trigger's record as it was.
+  if (failure.reason === "conflict") return { pendingReviewReturn: before };
   const hostId = resolveTaskWorkerHost(app, previous);
   const notOnline = isHostNotOnline(app, hostId);
   const unreachable = failure.hostTransient || notOnline;

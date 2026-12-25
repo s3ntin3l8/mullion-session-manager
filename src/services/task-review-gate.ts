@@ -311,6 +311,17 @@ const PARKED_SUFFIX = " (Mullion will not retry automatically)";
 
 function parkConflict(app: FastifyInstance, task: typeof tasks.$inferSelect, message: string) {
   recordMergeError(app, task.id, `${message}${PARKED_SUFFIX}`, "rebase-exhausted");
+  // #4488 — a parked task is a human's: drop another trigger's waiting record, or
+  // the board would go on announcing a retry that may never come. A replayed one
+  // is still retried by its own pass, and a stopped one announces none.
+  const record = app.db
+    .select({ pending: tasks.pendingReviewReturn })
+    .from(tasks)
+    .where(eq(tasks.id, task.id))
+    .get()?.pending;
+  if (record?.replay === false && !record.stopped) {
+    app.db.update(tasks).set({ pendingReviewReturn: null }).where(eq(tasks.id, task.id)).run();
+  }
 }
 
 function isParkedForHuman(task: typeof tasks.$inferSelect): boolean {

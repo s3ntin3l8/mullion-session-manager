@@ -1341,7 +1341,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
 - **A return whose restart failed is spaced, counted and capped** (`#4327`,
   `#4488`). When `reseedTaskIfSessionExited` fails (a terminate or spawn error),
   `autoReturnTask`'s rollback — the write that restores `reviewing` — also stores
-  `tasks.pendingReviewReturn`, for **every** reason: the reason, the seed prompt,
+  `tasks.pendingReviewReturn`, for **every** reason but `conflict` (below): the reason, the seed prompt,
   `roundStartHeadSha`, the ingested review's session or run id, the first
   failure's time, the failure counts and the next attempt's time. `autoReturnTask`
   reads it before anything else: until the attempt is due, or once the attempts
@@ -1370,8 +1370,9 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
     falls due.
   - `conflict` has no retry: the gate that raises it parks the task
     (`rebase-exhausted`) when the restart really fails, so the failure leaves no
-    record of its own. It only counts against a record another trigger already
-    left, keeping that record's content. A skipped conflict return (another
+    record of its own, and another trigger's record is not counted against.
+    Parking drops such a waiting record unless it is a replayed one (still
+    retried by its own pass) or a stopped one. A skipped conflict return (another
     record not due, stopped, or held) parks nothing; the gate asks again on a
     later tick.
 

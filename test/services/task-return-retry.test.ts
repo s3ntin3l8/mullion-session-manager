@@ -270,6 +270,27 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     expect(row.mergeError).toBeNull();
   });
 
+  it("drops another return's record when a failed conflict restart parks the task", async () => {
+    const { app, taskId } = await triggered("ci");
+    await tick(app, taskId);
+    m.mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+    m.mockFetchCheckRunsForHead.mockResolvedValue([]);
+    m.mockGetPullRequestByNumber.mockResolvedValue(
+      mockPr({ mergeable: false, mergeableState: "dirty" }),
+    );
+    await unreviewed(app, taskId);
+    later(MINUTE);
+    const row = await tick(app, taskId);
+    expect(mockTerminate).toHaveBeenCalledTimes(2);
+    expect(row).toMatchObject({
+      status: "reviewing",
+      pendingReviewReturn: null,
+      needsHumanReason: "rebase-exhausted",
+    });
+    const shown = (await app.inject({ url: `/api/tasks/${taskId}` })).json();
+    expect(shown.pendingReviewReturn).toBeNull();
+  });
+
   it.each([
     ["changes-requested", "in_progress"],
     ["approved", "reviewing"],
