@@ -34,6 +34,7 @@ import {
   useNewTaskFormTick,
   placeTask,
 } from "./test/boardStoreStubs.js";
+import { fireDragAt, layOutColumns, pointerY } from "./test/dropLayout.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
 // UnifiedBoard reads value fields via a useShallow-grouped selector (the P1
@@ -1004,20 +1005,19 @@ describe("UnifiedBoard run queue", () => {
     expect(card("running")).toHaveAttribute("draggable", "false");
   });
 
-  it("refuses a drop on a running card and takes one on the Queued divider", () => {
-    // queued-a, not the last one: a drop that reached the column would move it.
-    fireEvent.dragStart(card("queued-a"), drag(2));
-    // Not prevented means the browser will not deliver a drop there.
-    expect(fireEvent.dragOver(card("running"), drag(2))).toBe(true);
-    fireEvent.drop(card("running"), drag(2));
-    expect(updateTask).not.toHaveBeenCalled();
-
+  it("takes a drop on a running card as the front of the queue, shown at the divider", () => {
+    fireEvent.dragStart(card("queued-b"), drag(3));
+    layOutColumns();
     const divider = screen.getByText("Queued (top runs next)");
-    expect(fireEvent.dragOver(divider, drag(3))).toBe(false);
-    expect(divider).toHaveClass("kanban-card-drop-target");
-    fireEvent.dragLeave(divider);
-    expect(divider).not.toHaveClass("kanban-card-drop-target");
-    fireEvent.drop(divider, drag(3));
+    for (const target of [card("running"), divider]) {
+      expect(fireDragAt("dragOver", target, drag(3).dataTransfer, pointerY(target, "lower"))).toBe(
+        false,
+      );
+      expect(divider).toHaveClass("task-drop-after");
+      expect(card("running").className).not.toContain("drop");
+    }
+    fireDragAt("drop", card("running"), drag(3).dataTransfer, pointerY(card("running"), "upper"));
+    expect(divider).not.toHaveClass("task-drop-after");
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
     expect(updateTask).not.toHaveBeenCalled();
   });

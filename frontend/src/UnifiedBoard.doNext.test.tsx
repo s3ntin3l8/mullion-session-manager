@@ -11,6 +11,7 @@ import shared from "../../test/fixtures/queue-order.json";
 import { orderTasksForColumn, queuePositions, withQueuePlaces } from "./tasksBoard.js";
 import { makeProject, makeTask } from "./test/fixtures.js";
 import { boardStoreStubs, placeTask, setDoNext } from "./test/boardStoreStubs.js";
+import { dropOnHalf } from "./test/dropLayout.js";
 
 let tasks: Task[];
 const refreshTasks = vi.fn(async () => {});
@@ -179,7 +180,7 @@ describe("UnifiedBoard Do next", () => {
     placeTask.mockResolvedValueOnce("Priority: low stays below high tasks");
     renderBoard();
     fireEvent.dragStart(card("idle"), drag(2));
-    fireEvent.drop(card("urgent"), drag(2));
+    dropOnHalf(card("urgent"), drag(2).dataTransfer, "upper");
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(2, { beforeTaskId: 1 });
     expect(await screen.findByText("Priority: low stays below high tasks")).toBeInTheDocument();
   });

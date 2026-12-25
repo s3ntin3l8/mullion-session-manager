@@ -603,3 +603,43 @@
     padding-right: 36px;
   }
 }
+
+/* ───────── Drop line and hold to select (#4489) ───────── */
+/* Drawn in the gap, out of flow, so no card moves when it appears. */
+.task-stack,
+.kanban-queue-divider {
+  position: relative;
+}
+.task-drop-before::before,
+.task-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-solid);
+  pointer-events: none;
+}
+.task-drop-before::before {
+  top: -6px;
+}
+.task-drop-after::after {
+  bottom: -6px;
+}
+.task-card-held {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 1px;
+}
+/* A hold selects the card, so it must not select text or open a callout.
+   Links keep theirs. */
+@media (pointer: coarse) {
+  .task-card {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .task-card a {
+    -webkit-touch-callout: default;
+  }
+}

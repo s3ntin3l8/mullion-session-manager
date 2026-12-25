@@ -7,6 +7,7 @@ import { ApiError } from "./api/index.js";
 import type { Task } from "./api/index.js";
 import { makeProject, makeTask } from "./test/fixtures.js";
 import { boardStoreStubs, placeTask } from "./test/boardStoreStubs.js";
+import { dropOnHalf } from "./test/dropLayout.js";
 
 let tasks: Task[];
 let taskMasterEnabled: boolean;
@@ -86,8 +87,7 @@ describe("UnifiedBoard claim by drag", () => {
   ])("claims a Ready card dropped on %s", (_where, target, beforeTaskId) => {
     renderBoard();
     fireEvent.dragStart(card("waiting"), drag(4));
-    fireEvent.dragOver(target(), drag(4));
-    fireEvent.drop(target(), drag(4));
+    dropOnHalf(target(), drag(4).dataTransfer, "upper");
     expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId });
     expect(updateTask).not.toHaveBeenCalled();
   });
@@ -96,7 +96,8 @@ describe("UnifiedBoard claim by drag", () => {
   function layOut(bottoms: number[]) {
     const rows = column("in_progress").querySelector(".kanban-column-body")!.children;
     bottoms.forEach((bottom, i) => {
-      vi.spyOn(rows[i], "getBoundingClientRect").mockReturnValue({ bottom } as DOMRect);
+      const top = i === 0 ? 0 : bottoms[i - 1];
+      vi.spyOn(rows[i], "getBoundingClientRect").mockReturnValue({ top, bottom } as DOMRect);
     });
   }
   // jsdom has no DragEvent, so the pointer position is set on the event itself.
@@ -169,7 +170,7 @@ describe("UnifiedBoard unclaim by drag", () => {
     fireEvent.dragStart(card("queued-b"), drag(3));
     expect(column("ready")).toHaveClass("kanban-column-accepting");
     expect(column("backlog")).not.toHaveClass("kanban-column-accepting");
-    fireEvent.drop(card("later"), drag(3));
+    dropOnHalf(card("later"), drag(3).dataTransfer, "upper");
     expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(3);
     await vi.waitFor(() =>
       expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 5 }),

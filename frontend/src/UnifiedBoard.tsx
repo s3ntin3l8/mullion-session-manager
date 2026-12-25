@@ -13,7 +13,7 @@ import {
   FRONT_OF_QUEUE,
   dropAction,
   computeTaskReorder,
-  absoluteDropIndex,
+  dropIndex,
   PHONE_SEGMENTS,
   foldClaimedCounts,
   openingPhoneSegment,
@@ -53,6 +53,7 @@ import { usePhoneLaneSwipe } from "./unified-board/usePhoneLaneSwipe.js";
 import { needsYouReason } from "./github/taskMasterSummary.js";
 import { openEpicInSidebar } from "./lib/sidebarLinks.js";
 import { StackedBoard } from "./unified-board/StackedBoard.js";
+import { dragAutoScroll } from "./unified-board/dragAutoScroll.js";
 import { TaskActionBar } from "./unified-board/TaskActionBar.js";
 import { selectableIds } from "./unified-board/taskSelection.js";
 import { useTaskSelection } from "./unified-board/useTaskSelection.js";
@@ -245,10 +246,9 @@ export function UnifiedBoard({
   // filter is currently hiding. #610 considered and cut a project filter for exactly
   // this hazard ("the drag/reorder math indexes against the rendered list, not the
   // full store list, and filtering would silently corrupt boardOrder on drop") —
-  // applyDrop's use of absoluteDropIndex below is what closes that gap: it translates
-  // a filtered TaskColumn's own rendered index back into the equivalent index against
-  // the full, unfiltered column before computeTaskReorder ever sees it, whatever
-  // combination of filters produced `visibleTasks`.
+  // applyDrop closes that gap: a TaskColumn reports a drop by its neighbouring task,
+  // and dropIndex finds that neighbour in the full, unfiltered column before
+  // computeTaskReorder ever sees it, whatever filters produced `visibleTasks`.
   // The project the right sidebar follows, for the project picker's "follow" option (#2858).
   const followedProjectId = useDashboardStore((s) => s.followedProjectId);
   const filterApi = useTaskFilters(
@@ -425,12 +425,8 @@ export function UnifiedBoard({
   const draggingTask =
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 
-  // `visibleIndex` is whatever TaskColumn rendered a drop against — an
-  // index into `orderTasksForColumn(visibleTasks, targetStatus)`, since
-  // that's the (possibly filtered) list it was handed. computeTaskReorder
-  // itself must still run against the FULL `tasks`, so absoluteDropIndex
-  // translates the index first; see its own doc comment in tasksBoard.ts
-  // for why, and why that's provably a no-op when no filter is active.
+  // `before` is what the column reported: the task the card goes before, null for
+  // below the last card shown, or FRONT_OF_QUEUE.
   // `scope` is the task list the dropped-on column rendered from: every visible task,
   // or one lane's tasks when the board is grouped. `laneKey` is that lane's key (null
   // when ungrouped). In progress also lists Claimed tasks, so a queued card's reorder
@@ -438,7 +434,7 @@ export function UnifiedBoard({
   const applyDrop = (
     draggedId: number,
     columnId: TaskStatus,
-    visibleIndex: number,
+    before: number | null,
     scope: typeof visibleTasks = visibleTasks,
     laneKey: string | null = null,
   ) => {
@@ -458,26 +454,24 @@ export function UnifiedBoard({
     // No optimistic move: a refused claim leaves the card in Ready.
     if (action === "claim") {
       // Out of queue order the queued cards name no place: only a drop on
-      // or above the running ones (FRONT_OF_QUEUE included) keeps the front.
-      const running = scope.filter((t) => t.status === "in_progress").length;
+      // or above the running ones (FRONT_OF_QUEUE) keeps the front.
       useDashboardStore
         .getState()
         .claimTask(draggedId, {
           beforeTaskId:
-            (sorted || unblockSort) && visibleIndex >= running
+            (sorted || unblockSort) && before !== FRONT_OF_QUEUE
               ? null
-              : claimBeforeId(tasks, scope, visibleIndex),
+              : claimBeforeId(tasks, scope, draggedId, before),
         })
         .catch(fail("Failed to claim task"));
       return;
     }
-    let targetStatus = columnId;
-    let columnIndex = visibleIndex;
-    if (columnId === "in_progress") {
-      const running = scope.filter((t) => t.status === "in_progress").length;
-      targetStatus = "claimed";
-      columnIndex = Math.max(0, visibleIndex - running);
-    }
+    const targetStatus = columnId === "in_progress" ? "claimed" : columnId;
+    // The front of a queued column is before its first queued card.
+    const neighbour =
+      before === FRONT_OF_QUEUE
+        ? (orderTasksForColumn(tasks, targetStatus).find((t) => t.id !== draggedId)?.id ?? null)
+        : before;
     // Where the shown order is not the queue order a drop cannot reorder, and a
     // move to another column goes to the end of it.
     const outOfOrder = sorted || unblockSort !== undefined;
@@ -493,7 +487,7 @@ export function UnifiedBoard({
     // Ready and queued cards go through one endpoint, by neighbour.
     if (!outOfOrder && isQueueStatus(targetStatus)) {
       const { placeTask, unclaimTask } = useDashboardStore.getState();
-      const target = dropNeighbour(scope, draggedId, targetStatus, columnIndex);
+      const target = dropNeighbour(scope, draggedId, targetStatus, neighbour);
       const place = () => placeTask(draggedId, target).then(setDragError, saveFailed);
       if (action === "unclaim") {
         // Leave the queue first; only then give the card its place in Ready.
@@ -511,7 +505,7 @@ export function UnifiedBoard({
     }
     const targetIndex = outOfOrder
       ? orderTasksForColumn(tasks, targetStatus).length
-      : absoluteDropIndex(tasks, scope, targetStatus, columnIndex);
+      : dropIndex(tasks, scope, targetStatus, draggedId, neighbour);
     const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
     for (const update of updates) {
       const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
@@ -679,6 +673,9 @@ export function UnifiedBoard({
       // The board stays laid out but hidden under the stats page, so its
       // filters and scroll positions are still there on the way back.
       data-stats={statsOpen || undefined}
+      onDragOverCapture={(e) => {
+        if (draggingId !== null) dragAutoScroll(e.target, e.clientY);
+      }}
     >
       <div className="kanban-unified-main">
         {!tasksLoaded && (
@@ -803,10 +800,10 @@ export function UnifiedBoard({
                         draggingTask !== null &&
                         dropAction(draggingTask.status, section.id, taskMasterEnabled) !== "refuse"
                       }
-                      claimDrop={section.id === "in_progress" && draggingTask?.status === "ready"}
+                      draggingId={draggingId}
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
-                      onDrop={(draggedId, index) => applyDrop(draggedId, section.id, index)}
+                      onDrop={(draggedId, before) => applyDrop(draggedId, section.id, before)}
                       queuePositions={queue}
                       unblocks={filterApi.unblocks}
                       sortedByUnblocks={sortedByUnblocks}
@@ -880,16 +877,14 @@ export function UnifiedBoard({
                               tasks={columnTasks}
                               taskMasterEnabled={taskMasterEnabled}
                               acceptsDrop={acceptsDrop}
-                              claimDrop={
-                                column.id === "in_progress" && draggingTask?.status === "ready"
-                              }
+                              draggingId={draggingId}
                               onOpen={(task) => openTask(task.id)}
                               onOpenSession={onOpenSession}
-                              onDrop={(draggedId, index) =>
+                              onDrop={(draggedId, before) =>
                                 applyDrop(
                                   draggedId,
                                   column.id,
-                                  index,
+                                  before,
                                   lane.tasks,
                                   grouped ? lane.key : null,
                                 )

@@ -981,11 +981,31 @@ approval` (generic on purpose, no title: a notification tray is outside the
   | Any but running  | its own column          | Reorder (`POST /api/tasks/:id/place`)   |
   | Anything else    | (running cards: always) | Refused                                 |
 
+  **Where the card lands.** While a card is dragged over a list, a line marks the
+  gap it will land in: above a card from its upper half, below it from its lower
+  half. The card lands there whichever way it was dragged. When a filter hides
+  cards, it lands next to the visible neighbour the line is drawn at: before the
+  card under the line, or, below the last card shown, directly after that one.
+  - No line shows directly above or below the dragged card, and a drop there
+    asks the server nothing.
+  - A closed blocked stack is one item. In an open stack each card counts, but a
+    card from outside the stack shows above or below the whole stack at its
+    ends; dropped between two members it takes that place in the order, while
+    the stack stays together on screen.
+  - In In progress the line appears only among queued cards. Above or on the
+    running cards it sits at the "Queued" divider, which means the front of the
+    whole queue.
+  - In Backlog nothing lands among the proposals.
+  - Where the board shows another order than the queue ("Sort by", "Unblocks
+    others"), a move to another column highlights the column and shows no line.
+    A refused drop shows neither.
+  - A list scrolls while a card is held near its upper or lower edge.
+
   A claim by drag is the same claim as the button's, plus a place in the queue
-  (`beforeTaskId`): dropped on a queued card, or in the gap above it, it goes
-  before that one; above or on the running cards (the column header included),
-  or on the "Queued" divider, to the front; in the empty space under the cards,
-  to the back. If the task it was to go before has started
+  (`beforeTaskId`): the line's place; above or on the running cards (the column
+  header included), or on the "Queued" divider, the front; in the empty space
+  under the cards, after the last card shown. If the task it was to go before
+  has started
   by then, it goes to the back. A refused claim leaves the card in Ready and
   shows the server's message. While Task Master is off, In progress takes no
   Ready card and the board says so during the drag. A blocked task can be
@@ -1000,7 +1020,8 @@ approval` (generic on purpose, no title: a notification tray is outside the
 
   `boardOrder` has no GitHub representation, so it's editable regardless of
   status; for `ready` and `claimed` it is the queue order (see "Queue order"
-  above). Dragging is not available on the phone layout; use the buttons.
+  above). The phone shows one lane at a time, so a drag there moves a card within
+  what is on screen; use the buttons to move it to another lane.
 
 - Clicking a card opens its detail in the right sidebar's Tasks view (the
   board has no drawer of its own; see "The Tasks sidebar" below), and the
@@ -1394,7 +1415,22 @@ non-Abandon-path task) are not gated either way.
 **Select** in the board's filter row (on the phone too) turns on selection mode:
 each card shows a checkbox, a click anywhere on a card toggles it instead of
 opening it, and dragging is off. Ctrl/⌘-click on a card starts the mode with that
-card. Shift-click takes the range within one column, as shown. **Select all**
+card.
+
+**On a touch screen or with a pen**, hold a card for half a second without
+moving and let go: the mode starts with that card, and tapping other cards adds
+or removes them. The card is outlined (and the device vibrates, where the
+browser can) once the hold is recognised. Moving more than 10 px drags the card
+instead, and a drag that moved never ends in selecting. It works on running
+cards and proposals too. Scrolling, swiping between the phone's lanes or a
+second finger cancels it, and a hold on a link or button in the card keeps its
+own behaviour. A mouse uses Ctrl/⌘-click.
+
+Neither the hold nor the drop line has been tried on a real or emulated
+**Android** or **iOS** device yet: both are covered by tests that replay the
+events those browsers are documented to send.
+
+Shift-click takes the range within one column, as shown. **Select all**
 takes every task the current filters show, cards in closed blocked stacks and
 folded sections included (not the columns "Hide done" folds); each column header
 has the same for its column. A task a filter change hides, or one that leaves the
