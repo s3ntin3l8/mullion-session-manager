@@ -202,6 +202,15 @@ export function ChevronLeftIcon(props: IconProps) {
   );
 }
 
+export function StatsIcon(props: IconProps) {
+  return (
+    <Svg strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M4 4v16h16" />
+      <path d="M9 16v-4M14 16V8M19 16v-6" />
+    </Svg>
+  );
+}
+
 export function FolderIcon(props: IconProps) {
   return (
     <Svg strokeWidth={1.6} {...props}>

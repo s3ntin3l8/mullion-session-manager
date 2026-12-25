@@ -67,6 +67,7 @@ const NOT_A_TASKS_WRITE = [
   "services/task-reconciler-merge.ts#finishTaskForMergedPr",
   "services/task-reconciler-pr-state.ts#fetchPrLifecycle",
   "services/task-reconciler-pr-state.ts#endReviewingFromPr",
+  "services/task-stats-query.ts#getTaskStats",
   "services/task-store.ts#TASK_ROW_COLUMNS",
 ];
 
@@ -96,7 +97,7 @@ describe("merge-recording sites", () => {
     fs.rmSync(dir, { recursive: true });
   });
 
-  it("find the six known sites (guards the pattern against going blind)", () => {
+  it("find the seven known sites (guards the pattern against going blind)", () => {
     const users = files
       .filter((f) => fs.readFileSync(f, "utf8").includes("mergeRecordedSet"))
       .map((f) => path.relative(SRC, f))
@@ -104,6 +105,8 @@ describe("merge-recording sites", () => {
     expect(users).toEqual([
       "routes/tasks.ts",
       "routes/webhooks.ts",
+      // Demo seeding only (#4484): its merged rows are recorded the same way.
+      "services/demo-stats-fixtures.ts",
       "services/task-github-sync.ts",
       "services/task-merged.ts",
       "services/task-reconciler-merge.ts",

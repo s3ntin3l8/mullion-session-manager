@@ -72,6 +72,16 @@
     "frontend/src/unified-board/TaskFilterBar.tsx",
     "frontend/src/unified-board/TaskFilterPanels.tsx"
   ],
+  "tasks-stats": [
+    "frontend/src/unified-board/TaskStatsPage.tsx",
+    "frontend/src/unified-board/TaskStatsSections.tsx",
+    "frontend/src/unified-board/taskStatsText.ts"
+  ],
+  "tasks-stats-phone": [
+    "frontend/src/unified-board/TaskStatsPage.tsx",
+    "frontend/src/unified-board/TaskStatsSections.tsx",
+    "frontend/src/unified-board/taskStatsText.ts"
+  ],
   "tasks-slots": [
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/taskSlots.ts",

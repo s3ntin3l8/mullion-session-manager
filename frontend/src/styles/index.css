@@ -48,6 +48,8 @@
 @import "./task-board.css";
 /* New section — appended last so it cannot reorder any earlier rule (#3009). */
 @import "./left-rail.css";
+/* New section — appended last so it cannot reorder any earlier rule (#4484). */
+@import "./task-stats.css";
 /* New section — appended last so it cannot reorder any earlier rule (#3013). */
 @import "./session-launcher.css";
 @import "./launcher-projects.css";

@@ -3,13 +3,21 @@ import type { ReactNode } from "react";
 import type { ClearDoneResult } from "../api/index.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
 import { SearchInput } from "../ui/primitives.js";
-import { CheckIcon, CloseIcon, FilterIcon, PlusIcon, SidebarToggleIcon } from "../ui/icons.js";
+import {
+  CheckIcon,
+  CloseIcon,
+  FilterIcon,
+  PlusIcon,
+  SidebarToggleIcon,
+  StatsIcon,
+} from "../ui/icons.js";
 import { ClearDoneControl } from "./ClearDoneControl.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { NewTaskForm } from "./NewTaskForm.js";
 import { PhoneHostStatus } from "./PhoneHostStatus.js";
 import { QuickViewMenu } from "./QuickViewMenu.js";
 import { TaskSlotsControl } from "./TaskSlotsControl.js";
+import { useSlotsConfig } from "./useSlotsConfig.js";
 import { DisplayMenuPanel, ProjectPickerPanel } from "./TaskFilterPanels.js";
 import { TaskFilterSections } from "./TaskFilterSections.js";
 import { TaskViewsPanel } from "./TaskViewsPanel.js";
@@ -74,6 +82,7 @@ export function TaskFilterBar({
   facetsShown,
   creating,
   onToggleCreate,
+  onOpenStats,
   createTask,
   onCreated,
   clearDoneTasks,
@@ -91,6 +100,8 @@ export function TaskFilterBar({
   facetsShown: boolean;
   creating: boolean;
   onToggleCreate: () => void;
+  /** Open the factory stats page (#4484). The phone's entry is its "More" sheet. */
+  onOpenStats: () => void;
   createTask: (projectId: number, title: string) => Promise<unknown>;
   onCreated: () => void;
   clearDoneTasks: (opts?: {
@@ -191,9 +202,22 @@ export function TaskFilterBar({
       )}
     </>
   );
+  const slotsShown = useSlotsConfig() !== null;
+  const statsBtn = (
+    <button type="button" className="task-pop-btn task-stats-btn" onClick={onOpenStats}>
+      <StatsIcon size={14} aria-hidden="true" />
+      Stats
+    </button>
+  );
   // A local-only install has no host filter to set, so its host rows are not buttons.
   const onPickHost = api.showHostFacet ? (hostId: string) => api.setHosts([hostId]) : undefined;
-  const slotsControl = <TaskSlotsControl onPickHost={onPickHost} />;
+  const slotsControl = (
+    <TaskSlotsControl
+      onPickHost={onPickHost}
+      // The compact toolbar has no room for the button, so its panel carries it.
+      onOpenStats={compact !== null ? onOpenStats : undefined}
+    />
+  );
   // One box per layout: in the toolbar row, or first in the phone's filter sheet.
   const searchBox = (
     <SearchInput
@@ -452,6 +476,7 @@ export function TaskFilterBar({
         </FilterPopover>
         <Fragment key="select">{selectControls}</Fragment>
         <Fragment key="slots">{slotsControl}</Fragment>
+        <Fragment key="stats">{statsBtn}</Fragment>
       </div>
       <Fragment key="new">{newBtn}</Fragment>
     </>
@@ -462,6 +487,7 @@ export function TaskFilterBar({
   const compactEnd = (
     <>
       {slotsControl}
+      {!slotsShown && statsBtn}
       {newBtn}
     </>
   );

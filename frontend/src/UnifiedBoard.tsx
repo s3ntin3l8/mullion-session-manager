@@ -29,6 +29,7 @@ import { ApiError } from "./api/index.js";
 import { LayersIcon } from "./ui/icons.js";
 import { EmptyStateNote } from "./ui/EmptyState.js";
 import { TaskFilterBar } from "./unified-board/TaskFilterBar.js";
+import { TaskStatsPage } from "./unified-board/TaskStatsPage.js";
 import { TaskFacetsPanel } from "./unified-board/TaskFacetsPanel.js";
 import { useTaskFilters } from "./unified-board/useTaskFilters.js";
 import { NO_EPIC, facetsOpen } from "./unified-board/taskFilters.js";
@@ -184,6 +185,7 @@ export function UnifiedBoard({
   const storeSelectedTaskId = useDashboardStore((s) => s.selectedTaskId);
   const selectedTaskId =
     selectedTaskIdProp === undefined ? storeSelectedTaskId : selectedTaskIdProp;
+  const statsOpen = useDashboardStore((s) => s.taskStatsOpen);
 
   // P1 perf fix — was a single bare `useDashboardStore()` (whole-store
   // subscription). `refreshTasks`/`updateTask`/`createTask`/`deleteSession`/
@@ -324,6 +326,8 @@ export function UnifiedBoard({
   useEffect(() => {
     if (!statusJump || statusJump.nonce === jumpHandledRef.current) return;
     jumpHandledRef.current = statusJump.nonce;
+    const stats = useDashboardStore.getState();
+    if (stats.taskStatsOpen) stats.setTaskStatsOpen(false);
     if (stacked || phone) return;
     // Optional call: jsdom has no scrollIntoView.
     // With Group by there is one lane per epic or project, so one column per
@@ -658,7 +662,14 @@ export function UnifiedBoard({
     );
 
   return (
-    <div className="kanban-unified" ref={rootRef} data-board-layout={stacked ? "stacked" : "lanes"}>
+    <div
+      className="kanban-unified"
+      ref={rootRef}
+      data-board-layout={stacked ? "stacked" : "lanes"}
+      // The board stays laid out but hidden under the stats page, so its
+      // filters and scroll positions are still there on the way back.
+      data-stats={statsOpen || undefined}
+    >
       <div className="kanban-unified-main">
         {!tasksLoaded && (
           <span className="visually-hidden" role="status">
@@ -678,11 +689,12 @@ export function UnifiedBoard({
             api={filterApi}
             projects={projects}
             phone={phone}
-            covered={covered}
+            covered={covered || statsOpen}
             compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}
             onToggleCreate={() => useDashboardStore.getState().setNewTaskFormOpen(!creating)}
+            onOpenStats={() => useDashboardStore.getState().setTaskStatsOpen(true)}
             createTask={(projectId, title) =>
               useDashboardStore.getState().createTask(projectId, title)
             }
@@ -912,6 +924,14 @@ export function UnifiedBoard({
         }
         onSessionEnded={onSessionEnded}
       />
+      {statsOpen && (
+        <TaskStatsPage
+          projects={projects}
+          initialProjectId={activeProjectIds.length === 1 ? activeProjectIds[0]! : null}
+          phone={phone}
+          onBack={() => useDashboardStore.getState().setTaskStatsOpen(false)}
+        />
+      )}
     </div>
   );
 }

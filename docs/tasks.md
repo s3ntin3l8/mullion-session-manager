@@ -1451,6 +1451,48 @@ this copy must never start a worker of its own. Three things follow:
   only a GitHub-linked task has. That matters because Unarchive clears only `archivedAt` — an
   unarchived superseded copy is claimable, and must not be left sitting in `ready`.
 
+## Factory stats
+
+The **Stats** button on the board, next to the worker slots, opens a page that
+adds up every merged task. Where the toolbar has no room for the button (a
+narrow board) it is in the worker slots panel, and on the phone it is in the
+**More** sheet. It offers 7 or 30 days and one project or all, starting with the
+board's project when exactly one is filtered; no other board filter applies. It
+loads when opened and when a choice changes, and does not poll. The numbers come
+from `GET /api/tasks/stats?days=7|30&projectId=&timeZone=`.
+
+A task belongs to the day its `merged_at` falls on in the reader's time zone,
+archived tasks included. The period is the last 7 or 30 calendar days, today
+included, so today is still filling up. The "previous" numbers cover the same
+number of days just before it. A change is shown only when both periods have
+data, and for a median only when each rests on at least 5 tasks. With fewer
+than 5 tasks the page shows the task count instead of a median.
+
+| Number                     | What it is                                                            | Left out                                                                                        |
+| -------------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Merged per day             | Merged tasks, one value per day; the headline is the period's average | —                                                                                               |
+| Waiting time               | `queued_at` to the task's first session (median, p90)                 | tasks with no session, never queued, or queued again (a retry) after the first session          |
+| First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                           |
+| Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                            |
+| Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                               |
+| Had a suggestions round    | Share with a session started for suggestions                          | tasks with no usage record                                                                      |
+| Tokens per merged task     | Median of each task's sum over its sessions                           | tasks with no session, or with a session that has no usage record or whose usage was never read |
+
+The first start is the earliest session of the task, because `claimed_at` is
+set again every time a task goes back to a worker.
+
+The fix round counter goes up when a task returns to a worker for review
+findings, a red CI check or PR comments, and when a suggestions round asks for
+another review. Conflict and rebase rounds, plain suggestions rounds (unless the
+worker asks for a re-review), retries and a human's **Send back** do not raise
+it.
+
+Tokens keep **new input** (input plus cache writes), **cache reads** and
+**output** apart. The shares by round type and agent are shares of new input
+plus output, over the same tasks as the medians. Usage is recorded for
+`claude` and `codex` only, so a task with a session of another agent counts as
+unknown, not as zero. An external Hermes review has no session and no tokens.
+
 ## Agent selection
 
 Two independent choices are resolved per task, most-specific tier wins:

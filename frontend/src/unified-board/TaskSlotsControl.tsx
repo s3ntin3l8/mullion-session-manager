@@ -7,6 +7,7 @@ import { useOpenTask } from "../hooks/useOpenTask.js";
 import { usePolling } from "../hooks/usePolling.js";
 import { BURST_WORD } from "../lib/hostStatusWords.js";
 import { useDashboardStore } from "../store/index.js";
+import { StatsIcon } from "../ui/icons.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { computeTaskSlots, countTaskSlots } from "./taskSlots.js";
 import { useSlotsConfig } from "./useSlotsConfig.js";
@@ -25,21 +26,26 @@ const CPU_TITLE =
  */
 export function TaskSlotsControl({
   onPickHost,
+  onOpenStats,
 }: {
   /** Narrow the board to one host. Unset = there is no host filter to set. */
   onPickHost?: (hostId: string) => void;
+  /** Set where the toolbar has no Stats button of its own (#4484). */
+  onOpenStats?: () => void;
 }) {
   const config = useSlotsConfig();
   if (!config) return null;
-  return <SlotsButton config={config} onPickHost={onPickHost} />;
+  return <SlotsButton config={config} onPickHost={onPickHost} onOpenStats={onOpenStats} />;
 }
 
 function SlotsButton({
   config,
   onPickHost,
+  onOpenStats,
 }: {
   config: ResolvedTaskMasterConfig;
   onPickHost?: (hostId: string) => void;
+  onOpenStats?: () => void;
 }) {
   const tasks = useDashboardStore((s) => s.tasks);
   const { used, max, waitingForHost } = useMemo(
@@ -76,7 +82,14 @@ function SlotsButton({
       label={label}
       className={`task-slots${tone}`}
     >
-      {(close) => <TaskSlotsPanel config={config} onPickHost={onPickHost} close={close} />}
+      {(close) => (
+        <TaskSlotsPanel
+          config={config}
+          onPickHost={onPickHost}
+          onOpenStats={onOpenStats}
+          close={close}
+        />
+      )}
     </FilterPopover>
   );
 }
@@ -85,10 +98,12 @@ function SlotsButton({
 export function TaskSlotsPanel({
   config,
   onPickHost,
+  onOpenStats,
   close,
 }: {
   config: ResolvedTaskMasterConfig;
   onPickHost?: (hostId: string) => void;
+  onOpenStats?: () => void;
   close: () => void;
 }) {
   const { tasks, hosts } = useDashboardStore(
@@ -129,6 +144,19 @@ export function TaskSlotsPanel({
         <span>{slots.waiting} waiting</span>
         <span>{slots.autoClaimPaused ? "Auto-claim paused" : "Auto-claim on"}</span>
       </div>
+      {onOpenStats && (
+        <button
+          type="button"
+          className="task-pop-btn task-stats-btn"
+          onClick={() => {
+            close();
+            onOpenStats();
+          }}
+        >
+          <StatsIcon size={14} aria-hidden="true" />
+          Stats
+        </button>
+      )}
       <SlotsMeter label="All worker slots" used={slots.used} max={slots.max} />
       <ul className="task-slots-hosts" aria-label="Hosts">
         {slots.hosts.map((row) => (

@@ -11,6 +11,7 @@ import {
   ChevronRightIcon,
   GearIcon,
   GridIcon,
+  StatsIcon,
   LayersIcon,
   OverflowIcon,
   PlusIcon,
@@ -330,6 +331,21 @@ export function PhoneMoreSheet({
             }}
           />
         ))}
+        <button
+          type="button"
+          className="phone-more-row"
+          onClick={() => {
+            onClose();
+            const store = useDashboardStore.getState();
+            store.closeRightSidebar();
+            store.setViewMode("kanban");
+            store.setTaskStatsOpen(true);
+          }}
+        >
+          <StatsIcon size={17} aria-hidden="true" />
+          <span className="phone-more-label">Stats</span>
+          <ChevronRightIcon size={14} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="phone-more-row"
