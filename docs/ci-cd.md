@@ -457,8 +457,9 @@ repo-wide consistency checks and the whitespace/conflict/secret checks. The
   holder while waiting, and can be bypassed with `MULLION_NO_GATE_LOCK=1`.
   Locally, vitest also caps its worker pool at `availableParallelism()/3`
   (min 2) unless `VITEST_MAX_WORKERS` is set, which always wins. In
-  CI the Linux backend shards use one worker per core; the frontend and Windows
-  jobs keep Vitest's default.
+  CI, Linux jobs that use the root `vitest.config.ts` (the backend shards, and
+  the small backend runs in `lint-and-test` and `scaffold-bwrap-latest`) use one
+  worker per core; the frontend and Windows jobs keep Vitest's default.
 - **`npm run check:patch-coverage`** — the ≥75% patch-coverage rule, the
   same floor Codecov reports as `codecov/patch` on the PR. It is a thin
   wrapper (`scripts/check-patch-coverage-hook.mjs`) over the same
