@@ -3,7 +3,8 @@ import type { DragEvent } from "react";
 import type { Project, Session, Task, TaskStatus } from "../api/index.js";
 import type { ResolvedTheme } from "../store/index.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
-import { FRONT_OF_QUEUE } from "../tasksBoard.js";
+import { DIVIDER_KEY, planDrop, readDropRows, stackLineKey } from "./dropPlacement.js";
+import type { DropLine } from "./dropPlacement.js";
 import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
 import type { ColumnItem } from "./taskLanes.js";
@@ -12,23 +13,6 @@ import { SelectColumn } from "./SelectColumn.js";
 import { shownColumnIds } from "./taskSelection.js";
 import type { TaskSelection } from "./useTaskSelection.js";
 import { Skeleton } from "../ui/Skeleton.js";
-
-// Where a claim dropped on the column itself (header, padding, a gap) lands:
-// before the first thing that ends below the pointer, or at the end.
-function claimDropIndex(column: Element, clientY: number, tasks: Task[]): number {
-  const rows = column.querySelector(".kanban-column-body")?.children ?? [];
-  for (const row of rows) {
-    if (row.getBoundingClientRect().bottom <= clientY) continue;
-    if (row.classList.contains("kanban-queue-divider")) return FRONT_OF_QUEUE;
-    const taskId = row.getAttribute("data-task-id");
-    const index =
-      taskId === null
-        ? Number(row.getAttribute("data-drop-index") ?? tasks.length)
-        : tasks.findIndex((t) => t.id === Number(taskId));
-    return index === -1 ? tasks.length : index;
-  }
-  return tasks.length;
-}
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
@@ -58,7 +42,7 @@ export function TaskColumn({
   headless = false,
   status,
   queuePositions,
-  claimDrop = false,
+  draggingId = null,
   unblocks,
   sortedByUnblocks = false,
   sorted = false,
@@ -74,7 +58,9 @@ export function TaskColumn({
   acceptsDrop: boolean;
   onOpen: (task: Task) => void;
   onOpenSession: (session: Session) => void;
-  onDrop: (draggedId: number, index: number) => void;
+  // `before` is the task the card goes before: null for the end of the list,
+  // FRONT_OF_QUEUE for the front of the queue.
+  onDrop: (draggedId: number, before: number | null) => void;
   onDragBegin: (id: number) => void;
   onDragFinish: () => void;
   // #746 — the hide-done board filter collapses this column to header-only
@@ -98,9 +84,8 @@ export function TaskColumn({
   status?: TaskStatus;
   // Computed over the whole board, not this column's (possibly filtered) list.
   queuePositions?: ReadonlyMap<number, number>;
-  // The dragged card is being claimed, so running cards take the drop (it means
-  // "front of the queue"); they refuse any other.
-  claimDrop?: boolean;
+  // The card being dragged, anywhere on the board.
+  draggingId?: number | null;
   // Also over the whole board: how many tasks each one is an open blocker of.
   unblocks?: ReadonlyMap<number, number>;
   // `tasks` is in dependent-count order, which a blocked stack would break.
@@ -111,7 +96,13 @@ export function TaskColumn({
   // The board is filtered to exactly one project.
   singleProject?: boolean;
 }) {
-  const [dropTarget, setDropTarget] = useState(false);
+  // What a drag over this column shows: a line where the order counts, else the
+  // column highlighted.
+  const [indicator, setIndicator] = useState<{ line: DropLine | null; highlight: boolean } | null>(
+    null,
+  );
+  // Adjusted while rendering: the next drag must not start with this one's line.
+  if (indicator && !acceptsDrop) setIndicator(null);
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
   // stack is a view of the list, not state anyone else reads.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(new Set());
@@ -133,6 +124,24 @@ export function TaskColumn({
 
   const acceptsDrag = (e: DragEvent<HTMLDivElement>) =>
     acceptsDrop && e.dataTransfer.types.includes(TASK_DRAG_MIME);
+
+  // Under "Sort by" and "Unblocks others" the cards are not in queue order, so
+  // the place a card is dropped at does not count.
+  const placeCounts = !sorted && !sortedByUnblocks;
+  const planAt = (column: Element, clientY: number, dragged: number | null) => {
+    const body = column.querySelector(".kanban-column-body");
+    return planDrop(
+      body ? readDropRows(body) : { rows: [], dividerBottom: null },
+      clientY,
+      dragged,
+      placeCounts,
+    );
+  };
+  const lineOn = (key: string) => (indicator?.line?.key === key ? indicator.line.edge : undefined);
+  const lineClass = (key: string) => {
+    const edge = lineOn(key);
+    return edge ? ` task-drop-${edge}` : "";
+  };
 
   // Issue: a blocked task's own on-card badge is easy to miss while
   // scrolling past it — a column-level count makes "how many of these can I
@@ -183,7 +192,7 @@ export function TaskColumn({
     );
   }
 
-  const renderCard = (task: Task, index: number, inStack = false) => (
+  const renderCard = (task: Task, inStack = false) => (
     <TaskCard
       key={task.id}
       task={task}
@@ -192,17 +201,15 @@ export function TaskColumn({
       reviewSession={task.reviewSessionId !== null ? sessionsById.get(task.reviewSessionId) : null}
       theme={theme}
       taskMasterEnabled={taskMasterEnabled}
-      acceptsDrop={acceptsDrop}
       onOpen={() => onOpen(task)}
       onOpenSession={onOpenSession}
-      onReorder={(draggedId) => onDrop(draggedId, index)}
       onDragBegin={() => onDragBegin(task.id)}
       onDragFinish={onDragFinish}
       selected={selectedTaskId === task.id}
       inStack={inStack}
       queuePosition={queuePositions?.get(task.id)}
       unblocksCount={unblocks?.get(task.id)}
-      refusesDrop={task.status === "in_progress" && !claimDrop}
+      dropEdge={lineOn(String(task.id))}
       selecting={selecting}
       checked={selection?.ids.has(task.id)}
       onSelect={(shift) => selection?.click(task.id, shift, shownColumnIds(items, openStacks))}
@@ -211,8 +218,7 @@ export function TaskColumn({
     />
   );
 
-  // In progress lists running tasks, then queued ones. The divider between them
-  // is also the drop target for "front of the queue".
+  // In progress lists running tasks, then queued ones, with a divider between.
   const runningCount = tasks.filter((t) => t.status === "in_progress").length;
   const firstQueued = items.findIndex(
     (item) => (item.kind === "card" ? item.task : item.members[0].task).status === "claimed",
@@ -220,24 +226,8 @@ export function TaskColumn({
   const queueDivider = (
     <div
       key="queue-divider"
-      className="kanban-column-subhead kanban-queue-divider"
+      className={`kanban-column-subhead kanban-queue-divider${lineClass(DIVIDER_KEY)}`}
       data-group="queued"
-      onDragOver={(e) => {
-        if (!acceptsDrag(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.currentTarget.classList.add("kanban-card-drop-target");
-      }}
-      onDragLeave={(e) => e.currentTarget.classList.remove("kanban-card-drop-target")}
-      onDrop={(e) => {
-        e.currentTarget.classList.remove("kanban-card-drop-target");
-        if (!acceptsDrag(e)) return;
-        const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME));
-        if (!Number.isFinite(draggedId)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onDrop(draggedId, FRONT_OF_QUEUE);
-      }}
     >
       Queued (top runs next)
     </div>
@@ -258,24 +248,16 @@ export function TaskColumn({
       item.blockers.length > 1 ? ` +${item.blockers.length - 1}` : ""
     }`;
     return (
-      <div key={`stack:${item.key}`} className="task-stack" data-drop-index={item.firstIndex}>
-        <div
-          className="task-stack-head"
-          // A card dragged onto the summary lands before the stack's first member.
-          onDragOver={(e) => {
-            if (!acceptsDrag(e)) return;
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onDrop={(e) => {
-            if (!acceptsDrag(e)) return;
-            const draggedId = Number(e.dataTransfer.getData(TASK_DRAG_MIME));
-            if (!Number.isFinite(draggedId)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            onDrop(draggedId, item.firstIndex);
-          }}
-        >
+      <div
+        key={`stack:${item.key}`}
+        className={`task-stack${lineClass(stackLineKey(item.key))}`}
+        // Read by dropPlacement.ts.
+        data-stack-key={item.key}
+        data-first-task-id={item.members[0].task.id}
+        data-proposed={item.members[0].task.proposalState === "proposed" ? "" : undefined}
+        data-running={item.members[0].task.status === "in_progress" ? "" : undefined}
+      >
+        <div className="task-stack-head">
           <button
             type="button"
             className="task-stack-summary"
@@ -305,7 +287,7 @@ export function TaskColumn({
         </div>
         {open && (
           <div className="task-stack-cards">
-            {item.members.map((m) => renderCard(m.task, m.index, true))}
+            {item.members.map((m) => renderCard(m.task, true))}
           </div>
         )}
       </div>
@@ -319,24 +301,43 @@ export function TaskColumn({
       onDragOver={(e) => {
         if (!acceptsDrag(e)) return;
         e.preventDefault();
-        setDropTarget(true);
+        const line = placeCounts
+          ? (planAt(e.currentTarget, e.clientY, draggingId)?.line ?? null)
+          : null;
+        // Moving within a column that cannot be reordered is refused: show nothing.
+        const highlight = placeCounts
+          ? tasks.length === 0
+          : !tasks.some((t) => t.id === draggingId);
+        setIndicator((prev) =>
+          prev &&
+          prev.highlight === highlight &&
+          prev.line?.key === line?.key &&
+          prev.line?.edge === line?.edge
+            ? prev
+            : { line, highlight },
+        );
       }}
-      onDragLeave={() => setDropTarget(false)}
+      onDragLeave={(e) => {
+        // Crossing from one child to another is not leaving the column.
+        const to = e.relatedTarget;
+        if (to instanceof Node && e.currentTarget.contains(to)) return;
+        setIndicator(null);
+      }}
       onDrop={(e) => {
-        setDropTarget(false);
+        setIndicator(null);
         if (!acceptsDrag(e)) return;
         e.preventDefault();
         const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
         const draggedId = Number(idStr);
         if (!idStr || !Number.isFinite(draggedId)) return;
-        onDrop(
-          draggedId,
-          claimDrop ? claimDropIndex(e.currentTarget, e.clientY, tasks) : tasks.length,
-        );
+        const plan = planAt(e.currentTarget, e.clientY, draggedId);
+        if (plan) onDrop(draggedId, plan.before);
       }}
     >
       {!headless && header}
-      <div className={`kanban-column-body${dropTarget ? " kanban-card-drop-target" : ""}`}>
+      <div
+        className={`kanban-column-body${indicator?.highlight ? " kanban-card-drop-target" : ""}`}
+      >
         {pending ? (
           <>
             <Skeleton height={72} radius={9} />
@@ -346,8 +347,7 @@ export function TaskColumn({
           <div className="kanban-column-empty">No tasks</div>
         ) : (
           items.map((item, i) => {
-            const node =
-              item.kind === "card" ? renderCard(item.task, item.index) : renderStack(item);
+            const node = item.kind === "card" ? renderCard(item.task) : renderStack(item);
             // Not under "Unblocks others" or "Sort by": the cards are not in queue
             // order there.
             if (!sortedByUnblocks && !sorted && runningCount > 0 && i === firstQueued) {

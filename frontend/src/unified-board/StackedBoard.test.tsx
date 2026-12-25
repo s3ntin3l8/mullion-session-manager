@@ -11,6 +11,7 @@ import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Project, Session, Task } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 import { STORAGE_KEYS } from "../lib/persistedState.js";
+import { dropOnHalf } from "../test/dropLayout.js";
 
 let tasks: Task[];
 let projects: Project[];
@@ -377,8 +378,7 @@ describe("UnifiedBoard stacked layout", () => {
     const second = document.querySelector('[data-task-id="6"]')!;
     const first = document.querySelector('[data-task-id="2"]')!;
     fire(second, "dragstart");
-    fire(first, "dragover");
-    fire(first, "drop");
+    act(() => dropOnHalf(first, dataTransfer, "upper"));
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(6, { beforeTaskId: 2 });
     expect(updateTask).not.toHaveBeenCalled();
   });

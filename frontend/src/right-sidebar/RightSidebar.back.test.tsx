@@ -281,10 +281,8 @@ describe("opening on the phone", () => {
         reviewSession={null}
         theme="dark"
         taskMasterEnabled
-        acceptsDrop={false}
         onOpen={() => {}}
         onOpenSession={() => {}}
-        onReorder={() => {}}
         onDragBegin={() => {}}
         onDragFinish={() => {}}
       />,

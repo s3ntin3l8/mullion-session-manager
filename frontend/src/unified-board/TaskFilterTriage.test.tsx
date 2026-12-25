@@ -8,6 +8,7 @@ import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Project, Task } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 import { boardStoreStubs } from "../test/boardStoreStubs.js";
+import { dropOnHalf } from "../test/dropLayout.js";
 
 let projects: Project[];
 let tasks: Task[];
@@ -85,8 +86,7 @@ function drag(source: HTMLElement, target: HTMLElement) {
     },
   };
   act(() => void fireEvent.dragStart(source, { dataTransfer }));
-  act(() => void fireEvent.dragOver(target, { dataTransfer }));
-  act(() => void fireEvent.drop(target, { dataTransfer }));
+  act(() => dropOnHalf(target, dataTransfer, "upper"));
 }
 
 const epic = (parentIssueNumber: number, parentIssueTitle: string) => ({

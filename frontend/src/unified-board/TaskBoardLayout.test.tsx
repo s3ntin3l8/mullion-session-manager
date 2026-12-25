@@ -22,6 +22,8 @@ import type {
 } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 import { boardStoreStubs, placeTask } from "../test/boardStoreStubs.js";
+import { dropOnHalf } from "../test/dropLayout.js";
+import type { Half } from "../test/dropLayout.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
 // UnifiedBoard reads value fields via a useShallow-grouped selector (the P1
@@ -173,10 +175,10 @@ const cardByTitle = (title: string) =>
   screen.getByText(title, { selector: ".task-card-title" }).closest<HTMLElement>(".task-card")!;
 
 /** Drags the card titled `from` onto the card titled `to`. */
-function dragOnto(from: string, to: string, id: number) {
+function dragOnto(from: string, to: string, id: number, half: Half = "upper") {
   const dataTransfer = createDataTransfer({ "application/x-mullion-task": String(id) });
   act(() => cardByTitle(from).dispatchEvent(createDragEvent("dragstart", dataTransfer)));
-  cardByTitle(to).dispatchEvent(createDragEvent("drop", dataTransfer));
+  dropOnHalf(cardByTitle(to), dataTransfer, half);
 }
 
 const epicA = {
@@ -388,10 +390,13 @@ describe("blocked stacks", () => {
     renderBoard();
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
     act(() => cardByTitle("free").dispatchEvent(createDragEvent("dragstart", dataTransfer)));
-    within(column("Ready"))
-      .getByRole("button", { name: /3 blocked by #7/ })
-      .closest(".task-stack-head")!
-      .dispatchEvent(createDragEvent("drop", dataTransfer));
+    dropOnHalf(
+      within(column("Ready"))
+        .getByRole("button", { name: /3 blocked by #7/ })
+        .closest(".task-stack")!,
+      dataTransfer,
+      "upper",
+    );
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: 2 });
     expect(updateTask).not.toHaveBeenCalled();
   });
@@ -519,7 +524,7 @@ describe("group by", () => {
       makeTask({ id: 2, status: "ready", title: "second", boardOrder: 2, ...epicA }),
     ];
     renderBoard();
-    dragOnto("first", "second", 1);
+    dragOnto("first", "second", 1, "lower");
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
     expect(updateTask).not.toHaveBeenCalled();
   });

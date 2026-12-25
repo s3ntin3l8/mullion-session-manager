@@ -6,6 +6,7 @@ import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Task } from "../api/index.js";
 import { makeProject, makeTask } from "../test/fixtures.js";
 import { boardStoreStubs, resetNewTaskFormStub, placeTask } from "../test/boardStoreStubs.js";
+import { dropOnHalf } from "../test/dropLayout.js";
 
 let tasks: Task[];
 const updateTask = vi.fn(async () => makeTask({}));
@@ -67,6 +68,9 @@ function createDataTransfer(data: Record<string, string> = {}): DataTransfer {
     },
     getData(type) {
       return map.get(type) ?? "";
+    },
+    get types() {
+      return [...map.keys()] as readonly string[];
     },
     dropEffect: "none" as DataTransfer["dropEffect"],
     effectAllowed: "all" as DataTransfer["effectAllowed"],
@@ -155,7 +159,7 @@ describe("Not blocked quick view", () => {
 
     const dataTransfer = createDataTransfer({ "application/x-mullion-task": "1" });
     act(() => cards[0].dispatchEvent(createDragEvent("dragstart", dataTransfer)));
-    cards[1].dispatchEvent(createDragEvent("drop", dataTransfer));
+    dropOnHalf(cards[1], dataTransfer, "lower");
 
     expect(placeTask).toHaveBeenCalledExactlyOnceWith(1, { afterTaskId: 2 });
   });

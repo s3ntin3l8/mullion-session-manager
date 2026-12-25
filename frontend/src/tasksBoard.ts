@@ -89,27 +89,33 @@ export function dropAction(
   return "refuse";
 }
 
-/** The index the "Queued" divider drops at: above everything in its column. */
+/** The drop target "front of the queue": before everything queued, hidden tasks included. */
 export const FRONT_OF_QUEUE = -1;
 
+/** The last card a column shows, the dragged one aside. */
+function lastShown(scope: Task[], status: TaskStatus, draggedId: number): Task | undefined {
+  return orderTasksForColumn(scope, status)
+    .filter((t) => t.id !== draggedId)
+    .at(-1);
+}
+
 /**
- * The queued task a claim dropped at `visibleIndex` of the In progress column
- * goes before, or null for the back of the queue. `scope` is the list that
- * column rendered from (filtered, or one lane). A drop above or on the running
- * cards, or on the divider, is the front of the whole queue, hidden tasks
- * included.
+ * The queued task a claim goes before, or null for the back of the queue.
+ * `before` is what the column reported: a queued task, FRONT_OF_QUEUE, or null
+ * for below the last card of `scope`, the list it rendered from (filtered, or
+ * one lane).
  */
 export function claimBeforeId(
   allTasks: Task[],
   scope: Task[],
-  visibleIndex: number,
+  draggedId: number,
+  before: number | null,
 ): number | null {
-  const running = orderTasksForColumn(scope, "in_progress").length;
-  const target =
-    visibleIndex < running
-      ? orderTasksForColumn(allTasks, "claimed")[0]
-      : orderTasksForColumn(scope, "claimed")[visibleIndex - running];
-  return target?.id ?? null;
+  const queued = orderTasksForColumn(allTasks, "claimed");
+  if (before === FRONT_OF_QUEUE) return queued[0]?.id ?? null;
+  if (before !== null) return before;
+  const last = lastShown(scope, "claimed", draggedId);
+  return last ? (queued[queued.indexOf(last) + 1]?.id ?? null) : null;
 }
 
 const isOpen = (t: Task) =>
@@ -360,60 +366,41 @@ export function computeTaskReorder(
   }));
 }
 
-// A project filter renders a column from a subset of `tasks` (see
-// UnifiedBoard.tsx's `visibleTasks`), but computeTaskReorder above must
-// still run against the FULL, unfiltered column — it reindexes every task
-// in the target bucket, including ones a filter is currently hiding, and
-// running it against only the visible subset would silently drop those
-// hidden tasks' boardOrder right off the end of the column. TaskColumn's
-// own onDrop only ever hands back an index into whatever list it rendered
-// (`unified-board/TaskColumn.tsx`), so a filtered drop needs that visible
-// index translated into what it would have been against the full column
-// before it reaches computeTaskReorder.
-//
-// This does NOT correct computeReorder's own index semantics (`reorder.ts`'s
-// bucketOf excludes the dragged item before splicing at `targetIndex`) — it
-// reproduces them. `full` here, like `visibleTasks` passed in, still
-// includes the dragged task; an anchor-id lookup against it therefore lands
-// on the exact same index computeTaskReorder already expects when no filter
-// is active, by construction (visibleTasks === full then, so
-// `full.findIndex(anchor) === visibleIndex` trivially). Do not try to also
-// account for the dragged item's own position — that's computeReorder's
-// job, not this one's.
-export function absoluteDropIndex(
+// A filter or a lane renders a column from a subset of `tasks`, but
+// computeTaskReorder above runs against the FULL column (it reindexes hidden
+// tasks too). So a drop is given by its neighbour, and translated here into the
+// index computeReorder expects: a place in the column without the dragged card,
+// in its own (boardOrder, id) order. `before` null is below the last card of
+// `scope`, the list the column rendered from.
+export function dropIndex(
   allTasks: Task[],
-  visibleTasks: Task[],
+  scope: Task[],
   targetStatus: TaskStatus,
-  visibleIndex: number,
+  draggedId: number,
+  before: number | null,
 ): number {
-  const full = orderTasksForColumn(allTasks, targetStatus);
-  const visibleColumn = orderTasksForColumn(visibleTasks, targetStatus);
-  if (visibleIndex >= visibleColumn.length) return full.length;
-  const anchor = visibleColumn[visibleIndex];
-  const found = full.findIndex((t) => t.id === anchor.id);
-  return found === -1 ? full.length : found;
+  const bucket = allTasks
+    .filter((t) => t.status === targetStatus && t.id !== draggedId)
+    .sort((a, b) => a.boardOrder - b.boardOrder || a.id - b.id);
+  const anchor = before ?? lastShown(scope, targetStatus, draggedId)?.id;
+  const found = bucket.findIndex((t) => t.id === anchor);
+  if (found === -1) return bucket.length;
+  return before === null ? found + 1 : found;
 }
 
 /**
- * What a drop at `visibleIndex` of a Ready or queued column lands next to, as
- * the place endpoint takes it; empty is the bottom. `scope` is the list that
- * column rendered from. Dragged downwards, a card lands after the one it was
- * dropped on, else before it.
+ * A drop on a Ready or queued column as the place endpoint takes it: before a
+ * task, or after the last one shown. Empty is the bottom.
  */
 export function dropNeighbour(
   scope: Task[],
   draggedId: number,
   targetStatus: TaskStatus,
-  visibleIndex: number,
+  before: number | null,
 ): { beforeTaskId?: number; afterTaskId?: number } {
-  const column = orderTasksForColumn(scope, targetStatus);
-  const from = column.findIndex((t) => t.id === draggedId);
-  const target = column[Math.max(0, visibleIndex)];
-  if (!target) return {};
-  if (target.id === draggedId) return { beforeTaskId: draggedId };
-  return from !== -1 && from < visibleIndex
-    ? { afterTaskId: target.id }
-    : { beforeTaskId: target.id };
+  if (before !== null) return { beforeTaskId: before };
+  const last = lastShown(scope, targetStatus, draggedId);
+  return last ? { afterTaskId: last.id } : {};
 }
 
 // Phone board: four segments instead of one chip per status. Active folds In

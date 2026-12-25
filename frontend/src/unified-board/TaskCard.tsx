@@ -47,6 +47,7 @@ import {
 } from "../taskStatusModel.js";
 import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
 import { TaskCardMenu, TaskQueueBadges } from "./TaskQueueMarks.js";
+import { useHoldToSelect } from "./useHoldToSelect.js";
 
 function parseLintFindings(raw: string | null | undefined): string[] {
   try {
@@ -67,8 +68,8 @@ function blockerLabel(b: TaskBlocker): string {
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — a single task card in the
-// board's kanban columns (TaskColumn.tsx). Owns its own drag-to-reorder
-// wiring and nested worker/review session strips (TaskSessionSlot.tsx).
+// board's kanban columns (TaskColumn.tsx). Owns its own drag source (the
+// column decides where a drop lands) and nested worker/review session strips (TaskSessionSlot.tsx).
 /** The card's worker-nudge note: nudges sent this spell over the cap. */
 function nudgeNoteText(task: Pick<Task, "nudgeCount" | "nudgeLimit">): string {
   return `Nudged the worker to continue (${task.nudgeCount}/${task.nudgeLimit})`;
@@ -81,17 +82,15 @@ export function TaskCard({
   reviewSession,
   theme,
   taskMasterEnabled,
-  acceptsDrop,
   onOpen,
   onOpenSession,
-  onReorder,
   onDragBegin,
   onDragFinish,
   selected = false,
   inStack = false,
   queuePosition,
   unblocksCount,
-  refusesDrop = false,
+  dropEdge,
   selecting = false,
   checked = false,
   onSelect,
@@ -117,10 +116,8 @@ export function TaskCard({
   reviewSession: Session | undefined | null;
   theme: ResolvedTheme;
   taskMasterEnabled: boolean;
-  acceptsDrop: boolean;
   onOpen: () => void;
   onOpenSession: (session: Session) => void;
-  onReorder: (draggedId: number) => void;
   onDragBegin: () => void;
   onDragFinish: () => void;
   // #2841 — the task the sidebar detail is showing (#2842 wires it); rings the card.
@@ -133,18 +130,18 @@ export function TaskCard({
   // How many unfinished tasks this one is an open blocker of (taskFilters.ts
   // unblockCounts); unset for none.
   unblocksCount?: number;
-  // A running card is not a queue position: it takes no drop.
-  refusesDrop?: boolean;
+  // Where the drop line of a drag over this column sits, if on this card.
+  dropEdge?: "before" | "after";
   // The board's multi-select: while on, a click anywhere on the card toggles it.
   selecting?: boolean;
   checked?: boolean;
   onSelect?: (shift: boolean) => void;
-  // Ctrl/⌘-click on a card starts the mode with it.
+  // Ctrl/⌘-click, or a hold on touch, starts the mode with this card.
   onStartSelecting?: () => void;
   // The board is filtered to one project: a narrow card leaves its name out.
   singleProject?: boolean;
 }) {
-  const [dropTarget, setDropTarget] = useState(false);
+  const hold = useHoldToSelect(selecting ? undefined : onStartSelecting);
   // #3194 — a "Start fresh" that the server refused (409: the task is not
   // waiting for a host any more) has to say so on the card; the promise is
   // not dropped silently.
@@ -195,10 +192,11 @@ export function TaskCard({
     e.dataTransfer.setData(TASK_DRAG_MIME, String(task.id));
     e.dataTransfer.effectAllowed = "move";
     suppressClickRef.current = true;
-    onDragBegin();
+    hold.onDragStart(onDragBegin);
   };
 
-  const handleDragEnd = () => {
+  const handleDragEnd = (e: DragEvent<HTMLDivElement>) => {
+    hold.onDragEnd(e);
     onDragFinish();
     setTimeout(() => {
       suppressClickRef.current = false;
@@ -206,7 +204,7 @@ export function TaskCard({
   };
 
   const handleClick = () => {
-    if (suppressClickRef.current) return;
+    if (suppressClickRef.current || hold.swallowsClick()) return;
     onOpen();
   };
 
@@ -237,7 +235,11 @@ export function TaskCard({
   // Capture, so no link or button inside the card acts while selecting.
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
-    if (selecting) {
+    // The release of a hold: it must not open the task, or untick it again.
+    if (hold.swallowsClick()) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (selecting) {
       if (target.closest(".task-card-check")) return;
       e.preventDefault();
       e.stopPropagation();
@@ -252,29 +254,6 @@ export function TaskCard({
       e.stopPropagation();
       onStartSelecting();
     }
-  };
-
-  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!acceptsDrop || !e.dataTransfer.types.includes(TASK_DRAG_MIME)) return;
-    // Stopped but not prevented: the browser shows "no drop" here.
-    if (refusesDrop) return e.stopPropagation();
-    e.preventDefault();
-    e.stopPropagation();
-    setDropTarget(true);
-  };
-
-  const onDrop = (e: DragEvent<HTMLDivElement>) => {
-    setDropTarget(false);
-    if (!acceptsDrop) return;
-    // Or the drop bubbles to the column, which appends to the end of the queue.
-    if (refusesDrop) return e.stopPropagation();
-    const idStr = e.dataTransfer.getData(TASK_DRAG_MIME);
-    const draggedId = Number(idStr);
-    if (!idStr || !Number.isFinite(draggedId)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (draggedId === task.id) return;
-    onReorder(draggedId);
   };
 
   // #4327 — findings still to be sent, or given up on.
@@ -355,17 +334,19 @@ export function TaskCard({
 
   return (
     <div
-      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropTarget ? " kanban-card-drop-target" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}${singleProject ? " task-card-one-project" : ""}`}
+      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropEdge ? ` task-drop-${dropEdge}` : ""}${hold.held ? " task-card-held" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}${singleProject ? " task-card-one-project" : ""}`}
       style={epicColour ? ({ "--task-epic-colour": epicColour } as CSSProperties) : undefined}
       aria-current={selected ? "true" : undefined}
       // Lets the board find a card again after its layout changes (the
       // stacked switch keeps the selected card in view and moves it, #3011).
       data-task-id={task.id}
+      // Read by dropPlacement.ts.
+      data-proposed={isProposal ? "" : undefined}
+      data-running={task.status === "in_progress" ? "" : undefined}
       draggable={!selecting && !isProposal && task.status !== "in_progress"}
       onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDragLeave={() => setDropTarget(false)}
-      onDrop={onDrop}
+      onPointerDown={hold.onPointerDown}
+      onContextMenu={hold.onContextMenu}
       onDragEnd={handleDragEnd}
       onClick={handleClick}
       onClickCapture={onClickCapture}
