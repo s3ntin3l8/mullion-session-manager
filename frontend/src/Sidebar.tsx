@@ -38,7 +38,7 @@ import {
   WorkspacePinScopeContext,
   useActiveWorkspacePinnedIds,
 } from "./hooks/useWorkspacePinnedProjects.js";
-import { taskLinkedSessionIds } from "./boardLanes.js";
+import { collectTaskSessionIds } from "./boardLanes.js";
 import {
   buildHierarchicalRows,
   coordinatedOnlyProjectIds,
@@ -265,7 +265,7 @@ export function Sidebar({
   // may still want to glance at or attach to it directly without
   // navigating into the task view first, so it's a toggle, not a hard
   // exclusion.
-  const taskSessionIds = useMemo(() => taskLinkedSessionIds(tasks), [tasks]);
+  const taskSessionIds = useMemo(() => collectTaskSessionIds(tasks, sessions), [tasks, sessions]);
 
   // Issue #1877 — null means "do not scope" (the phone tier, and desktop
   // until App knows the workspace). An array is the panel-derived project
@@ -361,7 +361,7 @@ export function Sidebar({
   // applied (kind === "terminal", not killed, hideEndedSessions), with TWO
   // additions — an explicitly-selected "Exited" chip bypasses
   // hideEndedSessions for its own selection, and showTaskSessions governs
-  // whether a task-linked session is visible at all. Without the exited
+  // whether a task session is visible at all. Without the exited
   // carve-out, hideEndedSessions=on would make the Exited chip permanently
   // return zero rows, which is the "conflict" the task explicitly asks this
   // PR to avoid; this makes the two *compose* instead — the Settings toggle

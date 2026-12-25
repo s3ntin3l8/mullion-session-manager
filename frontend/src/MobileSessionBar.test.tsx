@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { DockviewApi, IDockviewPanel } from "dockview";
 import { MobileSessionBar } from "./MobileSessionBar.js";
+import { makeSession } from "./test/fixtures.js";
 
 const renameSession = vi.fn();
 // The app-wide failure channel (store/slices/toasts.ts) — the rejected
@@ -222,6 +223,22 @@ describe("MobileSessionBar", () => {
     expect(within(sheet).getByText("Git")).toBeInTheDocument();
     // Session 1 has `attention`, so it is also pinned under "Needs you".
     expect(within(sheet).getByRole("heading", { name: /Needs you/ })).toBeInTheDocument();
+  });
+
+  it("leaves out a replaced task session, unless a pane holds it (#4402)", async () => {
+    const [shell, , codex] = storeState.sessions as unknown[];
+    storeState.showTaskSessions = false;
+    storeState.sessions = [
+      shell,
+      codex,
+      makeSession({ id: 2, projectId: 10, command: "open worker", taskId: 7 }),
+      makeSession({ id: 90, projectId: 10, command: "replaced worker", taskId: 7 }),
+    ];
+    renderBar();
+    await userEvent.setup().click(screen.getByRole("button", { name: /shell/ }));
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).queryByText("replaced worker")).toBeNull();
+    expect(within(sheet).getAllByText("open worker").length).toBeGreaterThan(0);
   });
 
   it("opens a session that isn't open through onOpenSession, not the dockview panel path", async () => {

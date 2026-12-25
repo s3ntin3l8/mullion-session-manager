@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { noteHostReachable } from "./host-warn-throttle.js";
@@ -7,12 +7,12 @@ import { resolveBackend, warnHostError } from "./session-backend.js";
 import { killSession } from "./session-lifecycle.js";
 import { runTaskStep } from "./task-slow-work.js";
 
-// #2804 — a Task Master session (worker, review, rebase worker) is only ever hidden
-// from the sidebar through the task's CURRENT sessionId/reviewSessionId, and only
-// ended by the paths that transition the task. A spawn path that replaces or
-// unlinks a session without killing it, and every archive/merge path, leaves a live,
+// #2804 — a Task Master session (worker, review, rebase worker) is only ever ended
+// by the paths that transition the task. A spawn path that replaces or unlinks a
+// session without killing it, and every archive/merge path, leaves a live,
 // promptable session behind. This sweep is the safety net for both, whatever path
-// caused them.
+// caused them. It also dismisses a replaced session that has already exited
+// (#4402), which would otherwise stay listed for good.
 
 /**
  * An unlinked session younger than this is left alone: its row is inserted `active`
@@ -33,15 +33,19 @@ interface Candidate {
   taskId: number;
   hostId: string;
   reason: Reason;
+  exited: boolean;
 }
 
 let sweeping = false;
 
 /**
- * Ends Task Master sessions that must no longer be running:
+ * Ends Task Master sessions that must no longer be running, and dismisses ended
+ * ones that nothing uses:
  *  - `unlinked`: spawned by a task (`sessions.task_id`) but referenced by no task's
  *    `sessionId`/`reviewSessionId`, past TASK_ORPHAN_GRACE_MS. A human's session in a
- *    task worktree carries no `task_id` and is never touched.
+ *    task worktree carries no `task_id` and is never touched. An `exited` one is
+ *    marked `killed` too (nothing to terminate); a linked `exited` session stays,
+ *    since its task may resume it.
  *  - `archived-task`: still linked, but the task is archived (merged or done and
  *    cleared, or a superseded copy archived while still in progress), so nothing can
  *    use the session any more. Same grace as above, so a spawn racing an archive is
@@ -87,11 +91,17 @@ export async function sweepTaskSessions(app: FastifyInstance, now = Date.now()):
           await runTaskStep(app, c.taskId, async () => {
             // The candidate list predates the host round trip: an unarchive or a relink
             // may have landed since, so confirm this one is still due before killing.
-            if (findCandidates(app, Date.now(), c.sessionId).length === 0) return;
-            app.log.warn(
-              { sessionId: c.sessionId, taskId: c.taskId, hostId, reason: c.reason },
-              "task orphan sweep: ending a task session that should no longer be running",
-            );
+            const [due] = findCandidates(app, Date.now(), c.sessionId);
+            if (due === undefined) return;
+            const fields = { sessionId: c.sessionId, taskId: c.taskId, hostId, reason: due.reason };
+            if (due.exited) {
+              app.log.info(fields, "task orphan sweep: dismissing an ended task session");
+            } else {
+              app.log.warn(
+                fields,
+                "task orphan sweep: ending a task session that should no longer be running",
+              );
+            }
             try {
               // null: the row is gone, nothing was ended.
               if ((await killSession(app, c.sessionId, "detach")) !== null) ended += 1;
@@ -121,12 +131,12 @@ function findCandidates(app: FastifyInstance, now: number, onlySessionId?: numbe
   const only = onlySessionId === undefined ? undefined : eq(sessions.id, onlySessionId);
 
   const unlinked = app.db
-    .select({ id: sessions.id, taskId: sessions.taskId, hostId: host })
+    .select({ id: sessions.id, taskId: sessions.taskId, hostId: host, status: sessions.status })
     .from(sessions)
     .leftJoin(projects, eq(sessions.projectId, projects.id))
     .where(
       and(
-        eq(sessions.status, "active"),
+        inArray(sessions.status, ["active", "exited"]),
         eq(sessions.kind, "terminal"),
         isNotNull(sessions.taskId),
         lt(sessions.createdAt, cutoff),
@@ -143,6 +153,7 @@ function findCandidates(app: FastifyInstance, now: number, onlySessionId?: numbe
       taskId: row.taskId!,
       hostId: row.hostId ?? LOCAL_HOST_ID,
       reason: "unlinked",
+      exited: row.status === "exited",
     });
   }
 
@@ -168,6 +179,7 @@ function findCandidates(app: FastifyInstance, now: number, onlySessionId?: numbe
       taskId: row.taskId,
       hostId: row.hostId ?? LOCAL_HOST_ID,
       reason: "archived-task",
+      exited: false,
     });
   }
   return [...byId.values()];

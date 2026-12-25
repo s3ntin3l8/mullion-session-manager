@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   taskLinkedSessionIds,
+  collectTaskSessionIds,
   adhocSessionsByColumn,
   LANE_COLUMN_ORDER,
   ADHOC_MAX_DOTS,
@@ -156,5 +157,38 @@ describe("adhocSummary", () => {
       dots: [],
       text: "",
     });
+  });
+});
+
+describe("collectTaskSessionIds (#4402)", () => {
+  it("includes a session with a taskId that its task no longer links", () => {
+    const tasks = [makeTask({ id: 7, sessionId: 2 })];
+    const sessions = [makeSession({ id: 1, taskId: 7 }), makeSession({ id: 2, taskId: 7 })];
+    expect(collectTaskSessionIds(tasks, sessions)).toEqual(new Set([1, 2]));
+  });
+
+  it("includes a linked session without a taskId", () => {
+    const tasks = [makeTask({ id: 7, sessionId: 1 })];
+    expect(collectTaskSessionIds(tasks, [makeSession({ id: 1, taskId: null })])).toEqual(
+      new Set([1]),
+    );
+  });
+
+  it("leaves out a session with neither", () => {
+    expect(collectTaskSessionIds([], [makeSession({ id: 1 })])).toEqual(new Set());
+  });
+
+  it("includes a session whose task no longer exists", () => {
+    expect(collectTaskSessionIds([], [makeSession({ id: 1, taskId: 99 })])).toEqual(new Set([1]));
+  });
+
+  it("keeps a replaced session out of the ad-hoc lane", () => {
+    const sessions = [makeSession({ id: 1, taskId: 7, status: "exited" }), makeSession({ id: 2 })];
+    const columns = adhocSessionsByColumn(sessions, collectTaskSessionIds([], sessions), false);
+    expect(
+      Object.values(columns)
+        .flat()
+        .map((s) => s.id),
+    ).toEqual([2]);
   });
 });

@@ -144,6 +144,53 @@ describe("sweepTaskSessions (#2804)", () => {
     expect(status(review.id)).toBe("active");
   });
 
+  it("dismisses an exited unlinked session, without a warning (#4402)", async () => {
+    const { app, terminate, addSession, addTask, status } = await setup();
+    const info = vi.spyOn(app.log, "info");
+    const warn = vi.spyOn(app.log, "warn");
+    const task = addTask();
+    const exited = addSession({ taskId: task.id, status: "exited" });
+
+    expect(await sweepTaskSessions(app)).toBe(1);
+
+    expect(status(exited.id)).toBe("killed");
+    expect(terminate).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: exited.id }),
+      "task orphan sweep: dismissing an ended task session",
+    );
+  });
+
+  it("leaves exited sessions that are linked, fresh or not a task's (#4402)", async () => {
+    const { app, addSession, addTask, status } = await setup();
+    const task = addTask({ status: "reviewing" });
+    const worker = addSession({ taskId: task.id, status: "exited" });
+    const review = addSession({ taskId: task.id, status: "exited" });
+    app.db
+      .update(tasks)
+      .set({ sessionId: worker.id, reviewSessionId: review.id })
+      .where(eq(tasks.id, task.id))
+      .run();
+    const fresh = addSession({ taskId: task.id, status: "exited", createdAt: new Date() });
+    const human = addSession({ taskId: null, status: "exited" });
+
+    expect(await sweepTaskSessions(app)).toBe(0);
+
+    for (const row of [worker, review, fresh, human]) expect(status(row.id)).toBe("exited");
+  });
+
+  it("keeps an exited session on an unreachable host for a later tick (#4402)", async () => {
+    const { app, addSession, addTask, status } = await setup();
+    app.db.insert(hosts).values({ id: "remote-exited", name: "remote-exited" }).run();
+    const task = addTask();
+    const remote = addSession({ taskId: task.id, status: "exited", hostId: "remote-exited" });
+
+    expect(await sweepTaskSessions(app)).toBe(0);
+
+    expect(status(remote.id)).toBe("exited");
+  });
+
   it("never touches a human's session in a task worktree (no task_id)", async () => {
     const { app, terminate, addSession, status } = await setup();
     const human = addSession({

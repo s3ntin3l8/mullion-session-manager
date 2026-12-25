@@ -20,12 +20,24 @@ export function taskLinkedSessionIds(tasks: Task[]): Set<number> {
   return ids;
 }
 
+// Every session that counts as a task's, for the views that hide or set them
+// apart (#4402): one Task Master spawned (`taskId`, which stays when the task
+// moves on to a new worker) or one a task links to (sessions created before
+// that column existed).
+export function collectTaskSessionIds(tasks: Task[], sessions: Session[]): Set<number> {
+  const ids = taskLinkedSessionIds(tasks);
+  for (const session of sessions) {
+    if (session.taskId != null) ids.add(session.id);
+  }
+  return ids;
+}
+
 // KanbanBoard.tsx's own session grouping (issue #211), minus task-owned
 // sessions. Filters are reproduced exactly as that component applied them —
 // `kind === "terminal"` only (dock sessions are persistent per-project
 // background monitors, not cards to triage), drop `status === "killed"`, and
 // honor `hideEndedSessions` — with the task-linked exclusion applied BEFORE
-// calling columnForSession, so a task-linked session is never double-
+// calling columnForSession, so a task session is never double-
 // counted between its own card and the lane. The one thing this does NOT
 // account for is a session whose project has since been deleted —
 // UnifiedBoard.tsx skips rendering that card (same "nothing sensible to
@@ -34,7 +46,7 @@ export function taskLinkedSessionIds(tasks: Task[]): Set<number> {
 // that rare edge case, same tradeoff KanbanBoard.tsx accepted.
 export function adhocSessionsByColumn(
   sessions: Session[],
-  linkedSessionIds: ReadonlySet<number>,
+  taskSessionIds: ReadonlySet<number>,
   hideEndedSessions: boolean,
 ): Record<KanbanColumnId, Session[]> {
   const map: Record<KanbanColumnId, Session[]> = {
@@ -48,7 +60,7 @@ export function adhocSessionsByColumn(
     if (session.kind !== "terminal") continue;
     if (session.status === "killed") continue;
     if (hideEndedSessions && session.status === "exited") continue;
-    if (linkedSessionIds.has(session.id)) continue;
+    if (taskSessionIds.has(session.id)) continue;
     map[columnForSession(session)].push(session);
   }
   return map;
