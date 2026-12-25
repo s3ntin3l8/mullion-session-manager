@@ -179,7 +179,12 @@ describe("a session review of a worktree behind the pull request (#4468)", () =>
 
 describe("auto-approve after the head moved during a session review (#4544)", () => {
   /** A spawned reviewer's clean verdict on an auto-approve project with green CI. */
-  async function cleanReview(cwd: string, spawnHead: string, headAtIngest: string) {
+  async function cleanReview(
+    cwd: string,
+    spawnHead: string,
+    headAtIngest: string,
+    beforeIngest?: () => void,
+  ) {
     const app = await h.openApp();
     mockPr(spawnHead);
     mockFetchRunsForHead.mockResolvedValue(h.ciRun("success"));
@@ -203,6 +208,9 @@ describe("auto-approve after the head moved during a session review (#4544)", ()
     mockGetPRsStatus.mockReturnValue({ prs: [{ number: 9, headSha: spawnHead }] });
     h.writeFindings(app, taskId, 0, CLEAN_JSON);
     h.mockFinishedSessionIds(app, reviewer);
+    // Long enough ago that an inherited CI wait would already have run out.
+    await h.setTask(app, taskId, { reviewingAt: new Date(0), inconclusiveReviewRearmCount: 1 });
+    beforeIngest?.();
     await reconcileTasks(app);
     return { app, taskId, reviewer };
   }
@@ -218,8 +226,47 @@ describe("auto-approve after the head moved during a session review (#4544)", ()
     expect(row.reviewSessionId).not.toBeNull();
     expect(row.reviewSessionId).not.toBe(reviewer);
     expect(row.autoReturnRounds).toBe(0);
+    expect(row.reviewingAt!.getTime()).toBeGreaterThan(0);
+    expect(row.inconclusiveReviewRearmCount).toBe(0);
     // The new reviewer reads the new head.
     expect(head(cwd)).toBe(prHead);
+  });
+
+  it.each([
+    [
+      "the pull request cannot be read",
+      () => mockGetPullRequestByNumber.mockRejectedValue(new Error("404")),
+    ],
+    ["there is no token", () => mockResolveGitHubToken.mockResolvedValue(null)],
+    ["there is no repository", () => mockResolveRepoRef.mockResolvedValue(null)],
+  ])("leaves the verdict unrecorded while %s, then ingests it", async (_name, breakRead) => {
+    const { cwd, behind, prHead } = behindWorktree();
+    const { app, taskId, reviewer } = await cleanReview(cwd, behind, prHead, breakRead);
+
+    let row = await h.getTask(app, taskId);
+    expect(row.lastReviewVerdict).toBeNull();
+    expect(row.reviewSessionId).toBe(reviewer);
+    expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+
+    mockPr(prHead);
+    await reconcileTasks(app);
+    row = await h.getTask(app, taskId);
+    expect(row.lastReviewVerdict).toBe("approved");
+    expect(row.lastReviewedHeadSha).toBe(behind);
+    expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+  });
+
+  it("leaves the verdict unrecorded while the worktree cannot be compared", async () => {
+    const { cwd, behind } = behindWorktree();
+    const { app, taskId, reviewer } = await cleanReview(cwd, behind, behind, () => {
+      fixtureGit(cwd, ["checkout", "--detach"]);
+      fixtureGit(cwd, ["branch", "-D", BRANCH]);
+    });
+
+    const row = await h.getTask(app, taskId);
+    expect(row.lastReviewVerdict).toBeNull();
+    expect(row.reviewSessionId).toBe(reviewer);
+    expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
   });
 
   it("approves when the reviewed commit is the head", async () => {

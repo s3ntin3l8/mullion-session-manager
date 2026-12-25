@@ -258,8 +258,8 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                   session,
                   info,
                   backend,
-                  ingest: (parsed, finished) =>
-                    ingestReviewOutcome(app, {
+                  ingest: async (parsed, finished) => {
+                    const result = await ingestReviewOutcome(app, {
                       task,
                       project,
                       parsed,
@@ -272,7 +272,10 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                       supersedeInconclusive: true,
                       cleanupFindingsFile: () =>
                         unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
-                    }),
+                    });
+                    // A throw keeps the late file unconsumed, so it is retried.
+                    if (result === "deferred") throw new Error("the reviewed head is unknown");
+                  },
                 });
               }
               return;
@@ -494,6 +497,9 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
  * head the poller last saw is used. `cleanupFindingsFile` runs once the
  * outcome is durable, and also when a concurrent decision beat this write to
  * it.
+ *
+ * Returns "deferred", having written nothing, when an approval on an
+ * auto-approve project cannot yet be compared with the PR head (#4544).
  */
 async function ingestReviewOutcome(
   app: FastifyInstance,
@@ -513,7 +519,7 @@ async function ingestReviewOutcome(
     supersedeInconclusive?: boolean;
     cleanupFindingsFile: () => Promise<void>;
   },
-): Promise<void> {
+): Promise<"deferred" | void> {
   const {
     task,
     project,
@@ -615,13 +621,26 @@ async function ingestReviewOutcome(
     // #4544 — an approval is about to be trusted for a merge, and the cache can
     // lag a push made while the reviewer was working.
     const approving = latch.kind === "session" && isApprovingVerdict(verdict);
-    if (approving && repoRef) {
-      prHeadSha = (await livePrHead(app, task, project, repoRef)) ?? prHeadSha;
+    // Auto-approve would merge on this verdict, so neither read may be guessed.
+    const mustCompare = approving && project.autoApprove;
+    const deferIngest = (unknown: string): "deferred" => {
+      app.log.warn(
+        { taskId: task.id },
+        `task reconcile: ${unknown} is unknown — the approving review is ingested on a later tick`,
+      );
+      return "deferred";
+    };
+    if (approving) {
+      const live = repoRef ? await livePrHead(app, task, repoRef) : null;
+      if (live === null && mustCompare) return deferIngest("the pull request head");
+      prHeadSha = live ?? prHeadSha;
     }
     reviewedHeadSha = prHeadSha;
     // #4468 — a session reviewer read the worktree, not the pull request.
     if (prHeadSha !== undefined && latch.kind === "session") {
-      reviewedHeadSha = await sessionReviewedHead(app, task, prHeadSha);
+      const covered = await sessionReviewedHead(app, task, prHeadSha);
+      if (covered === null && mustCompare) return deferIngest("the reviewed commit");
+      reviewedHeadSha = covered ?? prHeadSha;
       headMoved = approving && reviewedHeadSha !== prHeadSha;
     }
   }
@@ -792,6 +811,9 @@ async function ingestReviewOutcome(
             reviewSeedDelivered: null,
             reviewSpawnClaimedAt: null,
             ...CLEARED_REVIEW_RUN,
+            // The new round gets its own CI wait and inconclusive re-arm.
+            reviewingAt: new Date(now),
+            inconclusiveReviewRearmCount: 0,
           }
         : {}),
       ...(announcingCap

@@ -4,7 +4,7 @@
 // as reviewed without anyone having read it.
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
-import { tasks, type projects } from "../db/schema.js";
+import { tasks } from "../db/schema.js";
 import { adoptHostRemoteHead } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
@@ -80,36 +80,34 @@ export async function holdForBehindWorktree(
 /**
  * The commit a session review covered, given the pull request head at ingest:
  * the worktree's own tip when it lacks that head (it moved during the review).
+ * Null when the worktree could not be read. A task with no worktree or branch
+ * has nothing to compare, ever, so it keeps the pull request head.
  */
 export async function sessionReviewedHead(
   app: FastifyInstance,
   task: TaskRow,
   prHeadSha: string,
-): Promise<string> {
+): Promise<string | null> {
+  if (!task.worktreePath || !task.branchName) return prHeadSha;
   const { tip, carriesCommits } = await worktreeAheadOfPr(app, task, prHeadSha);
-  return tip !== null && !carriesCommits ? tip : prHeadSha;
+  if (tip === null) return null;
+  return carriesCommits ? prHeadSha : tip;
 }
 
-/**
- * The pull request head as GitHub has it now, or undefined without a token.
- * A failed read throws for an auto-approve project, so the review is ingested
- * on a later tick instead of approving a head nothing compared (#4544).
- */
+/** The pull request head as GitHub has it now, or null when it could not be read. */
 export async function livePrHead(
   app: FastifyInstance,
   task: TaskRow,
-  project: typeof projects.$inferSelect,
   repoRef: GitHubRepoRef,
-): Promise<string | undefined> {
-  if (task.prNumber === null) return undefined;
+): Promise<string | null> {
+  if (task.prNumber === null) return null;
   try {
     const token = await resolveGitHubToken(app, repoRef, "read");
-    if (!token) return undefined;
+    if (!token) return null;
     return (await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber))
       .headSha;
   } catch (err) {
-    if (project.autoApprove) throw err;
     app.log.warn({ err, taskId: task.id }, "task reconcile: failed to read the PR head at ingest");
-    return undefined;
+    return null;
   }
 }

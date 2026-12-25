@@ -210,6 +210,25 @@ describe("late review findings after an inconclusive ingest", () => {
     expect(getTask(app, task.id).lastReviewVerdict).toBe("approved");
   });
 
+  it("retries a late approval whose PR head could not be read (#4544)", async () => {
+    const { app, task } = await setup();
+    await app.inject({
+      method: "PATCH",
+      url: `/api/projects/${task.projectId}`,
+      payload: { autoApprove: true },
+    });
+    mockGetPullRequestByNumber.mockRejectedValueOnce(new Error("502"));
+    writeFindings(app, task.id, JSON.stringify({ verdict: "approved", summary: "Late OK." }));
+
+    await reconcileTasks(app);
+    expect(getTask(app, task.id).lastReviewVerdict).toBe("inconclusive");
+
+    await reconcileTasks(app);
+    expect(getTask(app, task.id).lastReviewVerdict).toBe("approved");
+    // The file shares one database: keep this auto-approve row out of later sweeps.
+    await setTask(app, task.id, { status: "failed" });
+  });
+
   it("leaves the verdict inconclusive for an unstructured late file and posts nothing", async () => {
     const { app, task } = await setup();
     writeFindings(app, task.id, "Looks fine to me, no blocking issues.");

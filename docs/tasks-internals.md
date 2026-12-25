@@ -2306,9 +2306,11 @@ approving verdict) and the recorded commit differs from the PR head, the ingest
 write also clears the review handle, so a fresh review of the new head starts
 and auto-approve never acts on this verdict. No round is spent and no
 suggestions round is sent. The head is read live for this (`livePrHead`): the
-poller's cache can lag the push. On an auto-approve project a failed read leaves
-the verdict unrecorded until a later tick. A push after ingest, a review by an
-external run, and a carried approval are not covered.
+poller's cache can lag the push. On an auto-approve project, while the live head
+or the worktree comparison is unknown (no token or repository, a failed read, an
+unreachable host), that task's verdict is left unrecorded with a warning and
+read again on a later tick; other tasks are not affected. A push after ingest, a
+review by an external run, and a carried approval are not covered.
 
 **Stale-worktree resync.** A branch moved from outside its worktree (a rebase
 done in another checkout) leaves HEAD following the ref while the index and
