@@ -89,6 +89,33 @@ export interface HostCapacity {
    * capacity accounting is explicitly not attempted (issue #1721).
    */
   sessions: { tracked: number; alive: number };
+  /**
+   * What the host's resource manager decided (#4344). These are calculated
+   * values that no limit applies yet. Absent without background sessions, and
+   * from an agent built before this.
+   */
+  resources?: HostResources;
+}
+
+export interface HostResources {
+  /** Cores for all background sessions together. */
+  coresForAll: number;
+  guaranteedCores: number;
+  /** The most that may be borrowed, never below `guaranteedCores`. */
+  borrowCores: number;
+  /** Busy cores of everything but the background sessions; null when unknown. */
+  otherBusyCores: number | null;
+  /** Per background session id. */
+  sessions: Record<string, HostSessionResources>;
+}
+
+export interface HostSessionResources {
+  /** Cores it used on average lately; null when unknown. */
+  busyCores: number | null;
+  share: number;
+  /** Test workers it should start. */
+  workers: number;
+  working: boolean;
 }
 
 /** The capacity report as it travels over the wire, with its age stamp. */

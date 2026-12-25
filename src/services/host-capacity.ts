@@ -40,6 +40,7 @@ export function measureHostCapacity(
   dependencies: CapacityDependencies = defaultDependencies,
 ): HostCapacity {
   const sessions = app.pty?.list() ?? [];
+  const resources = app.resourceManager?.current();
   return {
     platform: dependencies.platform(),
     logicalCores: dependencies.availableParallelism(),
@@ -49,6 +50,7 @@ export function measureHostCapacity(
       tracked: sessions.length,
       alive: sessions.filter((session) => session.alive).length,
     },
+    ...(resources ? { resources } : {}),
   };
 }
 

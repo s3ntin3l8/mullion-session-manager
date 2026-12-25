@@ -793,7 +793,9 @@ export`/`import --standalone`, re-keying the imported session to the
 Each host, primary and agent alike, measures how much CPU its background
 sessions (Task Master workers and child sessions) and everything else use
 (`services/resource-usage.ts`, registered by `plugins/resource-usage.ts`).
-Nothing is limited or shown from these numbers yet.
+Nothing is limited or shown from these numbers yet. The resource manager
+(`services/resource-manager.ts`) calculates each session's share from them, see
+[sessions.md](sessions.md#each-background-sessions-share-calculated-not-applied-yet).
 
 A reading covers one interval, 5 s long (10 s on macOS):
 

@@ -1325,6 +1325,11 @@ export class PtyManager {
     return this.sessions.get(id);
   }
 
+  /** Whether the session's agent is in a turn, as its hooks report it. */
+  agentInTurn(id: string): boolean {
+    return this.withSession(id, false, (session) => session.agentInTurn);
+  }
+
   /** Called after a background session's spawn settles. Returns the unsubscribe. */
   onBackgroundSpawn(listener: () => void): () => void {
     this.backgroundSpawnListeners.add(listener);

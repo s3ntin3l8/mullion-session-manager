@@ -367,6 +367,50 @@ host's channel connects, so an offline or restarted host catches up; until then
 a restarted agent uses 70%. An agent build without the route keeps 70% until it
 is updated. macOS and Windows have no such limit.
 
+### Each background session's share (calculated, not applied yet)
+
+Each host also calculates how many cores its background sessions should get
+together and each one's share (`services/resource-manager.ts`, evaluated after
+each [resource reading](architecture.md#resource-readings)). **These values are
+not applied yet:** no limit and no environment variable follows from them. The
+host capacity report carries them as `resources`, absent while no background
+session runs.
+
+With N the logical cores, G the guaranteed cores (the "Background CPU" percent
+above), B the most that may be borrowed (90% of N rounded down, never below G;
+there is no setting for it yet) and F the busy cores of everything else:
+
+**Cores for all background sessions.** The target is `floor(N - F - 0.1 * N)`,
+kept between G and B; with F unknown it is G. The value starts at G. It is
+lowered at once, going by the average of F over the last 10 s. It is raised only
+after the target has been above it for 30 s without a break, and then to the
+lowest target of those 30 s.
+
+| 28 cores, 70% guaranteed, 90% borrowing | Cores for all |
+| --------------------------------------- | ------------- |
+| Everything else idle                    | 25            |
+| Everything else uses 5 cores            | 20            |
+| Everything else uses 8 cores            | 19            |
+
+**Share of each session.** A session is _working_ when its agent is in a turn,
+or when it used at least 0.5 cores on average over the last 15 s. An agent
+waiting for a permission, an answer or its next prompt is not in a turn. Only an
+agent with hooks can be in one; for the others, and for any session right after
+a server restart, only the measured use counts.
+
+- `fair` = cores for all / number of working sessions.
+- A working session leaves `fair - min(fair, its use + 1)` unused; the extra
+  core is headroom. With its use unknown it leaves nothing.
+- A working session's share is `fair` plus what the other working sessions leave
+  unused.
+- A session that is not working gets `fair` as if it were one more working
+  session.
+
+**Number of test workers.** The share rounded down, calculated with at most G
+cores for all, so that a test run keeps its workers when borrowed cores are
+taken back. At most one worker per GB of memory still available to background
+sessions (not counted on macOS), at least 2, at most N.
+
 ## The subagent registry
 
 Each session record lists its subagents in `subagents[]`, next to the running

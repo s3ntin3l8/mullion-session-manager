@@ -637,6 +637,8 @@ export class SessionRuntime {
   activityStreakStart: number | null = null;
   // ms-epoch of the last agent prompt (beginAgentTurn); see agentTurnInFlight.
   protected agentPromptAt: number | null = null;
+  // Set while the hooks say a turn is running; see agentInTurn.
+  private hookTurnOpen = false;
   // Lazily-built, then reused for every hook message — see emitHookEvent().
   // The hook-driven state fields that facade proxies onto (HookContextSource
   // in session-hook-context.ts: liveCwd/liveBranch, the gate/promote/
@@ -1390,6 +1392,7 @@ export class SessionRuntime {
     // identity has done no work yet.
     this.attention.workFinishedAt = null;
     this.agentPromptAt = null;
+    this.hookTurnOpen = false;
     this.attention.turnEndPingSent = false;
     this.attention.backgroundTasks = [];
     this.attention.backgroundTasksAt = null;
@@ -1849,6 +1852,33 @@ export class SessionRuntime {
         this.hookNow = prevNow;
       }
     }
+    this.trackHookTurn(message, now);
+  }
+
+  /** Follows `turnResumedAt`, which the handlers set, and closes it when the turn ends. */
+  private trackHookTurn(message: HookMessage, now: number): void {
+    const ended =
+      message.kind === "stop_failure" ||
+      message.kind === "session_end" ||
+      (message.kind === "progress" && (message as { phase?: string }).phase === "done");
+    if (ended) this.hookTurnOpen = false;
+    else if (this.attention.turnResumedAt === now) this.hookTurnOpen = true;
+  }
+
+  /**
+   * Whether the agent is in a turn and not waiting on anyone. False for an
+   * agent without hooks, and after a restart until its next hook.
+   */
+  get agentInTurn(): boolean {
+    return (
+      this.hookTurnOpen &&
+      this.permissionState !== "pending" &&
+      this.planState !== "pending" &&
+      this.questionState !== "pending" &&
+      this.elicitationState !== "pending" &&
+      this.promoteState !== "pending" &&
+      this.gates.state !== "waiting"
+    );
   }
 
   /**
@@ -2656,6 +2686,7 @@ export class SessionRuntime {
    */
   endAgentTurn(): void {
     this.agentPromptAt = null;
+    this.hookTurnOpen = false;
     // The cancelled turn's tool call reports no end either.
     this.toolInFlight = null;
     this.stateFile.schedule();

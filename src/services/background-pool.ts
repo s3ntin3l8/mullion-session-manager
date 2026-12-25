@@ -16,8 +16,21 @@ export interface BackgroundShare {
   memoryPercent: number;
 }
 
+// What was last applied to this host, for the resource manager.
+const applied = new WeakMap<object, BackgroundShare>();
+
+export function currentBackgroundShare(app: FastifyInstance): BackgroundShare {
+  return (
+    applied.get(app.pty) ?? {
+      cpuPercent: DEFAULT_BACKGROUND_CPU_PERCENT,
+      memoryPercent: DEFAULT_BACKGROUND_MEMORY_PERCENT,
+    }
+  );
+}
+
 /** Applies a share to THIS process's host. */
 export function applyBackgroundShare(app: FastifyInstance, share: BackgroundShare): Promise<void> {
+  applied.set(app.pty, share);
   return app.pty.applyBackgroundPool(
     computeBackgroundPool({
       totalCores: getAvailableHostCores(),
