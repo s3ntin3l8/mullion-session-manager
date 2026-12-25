@@ -134,6 +134,7 @@ function setup(enabled = true) {
       fileChangeQueue: Promise.resolve(),
       toolInFlight: null,
       turnResumedAt: null,
+      turnOpen: false,
       gitIgnoreDirCache: new Map(),
       gateState: "idle",
       gatePrompt: null,

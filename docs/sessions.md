@@ -384,7 +384,8 @@ there is no setting for it yet) and F the busy cores of everything else:
 kept between G and B; with F unknown it is G. The value starts at G. It is
 lowered at once, going by the average of F over the last 10 s. It is raised only
 after the target has been above it for 30 s without a break, and then to the
-lowest target of those 30 s.
+lowest target of those 30 s. A changed setting that moves the value itself
+applies at once and starts the 30 s over.
 
 | 28 cores, 70% guaranteed, 90% borrowing | Cores for all |
 | --------------------------------------- | ------------- |
@@ -394,7 +395,8 @@ lowest target of those 30 s.
 
 **Share of each session.** A session is _working_ when its agent is in a turn,
 or when it used at least 0.5 cores on average over the last 15 s. An agent
-waiting for a permission, an answer or its next prompt is not in a turn. Only an
+waiting for a permission, an answer or its next prompt is not in a turn, and
+Escape or Ctrl-C typed into its terminal ends one. Only an
 agent with hooks can be in one; for the others, and for any session right after
 a server restart, only the measured use counts.
 

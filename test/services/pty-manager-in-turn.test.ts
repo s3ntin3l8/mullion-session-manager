@@ -54,6 +54,41 @@ describe("agentInTurn (#4344)", () => {
     expect(session.agentInTurn).toBe(false);
   });
 
+  it.each(["\x1b", "\x1b\x1b", "\x03", "\x1b[27u", "\x1b[99;5u"])(
+    "ends with %j typed into the terminal",
+    (key) => {
+      const session = newSession();
+      emit(session, { kind: "turn_start" }, 1_000);
+      session.write(key);
+      expect(session.agentInTurn).toBe(false);
+      emit(session, { kind: "tool_done", tool: "Bash" }, 2_000);
+      expect(session.agentInTurn).toBe(true);
+    },
+  );
+
+  it("goes on while the user types to it", () => {
+    const session = newSession();
+    emit(session, { kind: "turn_start" }, 1_000);
+    session.write("also run the tests\r");
+    session.write("\x1b[A");
+    expect(session.agentInTurn).toBe(true);
+  });
+
+  it("stays ended for a later hook of the same millisecond", () => {
+    const session = newSession();
+    emit(session, { kind: "turn_start" }, 1_000);
+    emit(session, { kind: "progress", phase: "done" }, 1_000);
+    emit(session, { kind: "notification", message: "waiting" }, 1_000);
+    expect(session.agentInTurn).toBe(false);
+  });
+
+  it("ends with the agent's process", () => {
+    const session = newSession();
+    emit(session, { kind: "turn_start" }, 1_000);
+    emit(session, { kind: "session_end", reason: "exit" }, 2_000);
+    expect(session.agentInTurn).toBe(false);
+  });
+
   it("is false for a session this process does not track", () => {
     expect(new PtyManager({ sessionsDir }).agentInTurn("nope")).toBe(false);
   });

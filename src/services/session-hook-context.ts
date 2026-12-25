@@ -264,6 +264,12 @@ export function buildHookContext(
     set turnResumedAt(v) {
       session.attention.turnResumedAt = v;
     },
+    get turnOpen() {
+      return session.attention.turnOpen;
+    },
+    set turnOpen(v) {
+      session.attention.turnOpen = v;
+    },
     get lastTurnEndedAt() {
       return session.attention.lastTurnEndedAt;
     },

@@ -4,6 +4,7 @@ import {
   availableMemoryBytes,
   createResourceManager,
   decide,
+  nextPool,
   sessionShares,
   workerNumber,
   type DecisionInput,
@@ -85,6 +86,15 @@ describe("cores for all background sessions", () => {
     const pool = { cores: 25, raise: null };
     expect(decide(input({ borrowPercent: 75 }), pool).resources.coresForAll).toBe(21);
     expect(decide(input({ cpuPercent: 100 }), pool).resources.coresForAll).toBe(28);
+  });
+
+  it("starts a raise over when a setting raises the cores under it", () => {
+    // 28 * 90% - 5.2 = 20, waited for since t=0.
+    const raising = { cores: 19, raise: { sinceMs: 0, lowestTarget: 20 } };
+    const changed = nextPool(raising, 25, 22, 25, 10_000);
+    expect(changed).toEqual({ cores: 22, raise: { sinceMs: 10_000, lowestTarget: 25 } });
+    expect(nextPool(changed, 25, 22, 25, 30_000).cores).toBe(22);
+    expect(nextPool(changed, 25, 22, 25, 40_000).cores).toBe(25);
   });
 
   it.each([

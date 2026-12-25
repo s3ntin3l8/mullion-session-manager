@@ -144,6 +144,7 @@ export interface SessionHookContext {
   currentTodo: { content: string; status: string } | null;
   lastTurnEndedAt: number | null;
   turnResumedAt: number | null;
+  turnOpen: boolean;
   turnEndPingSent: boolean;
   /**
    * Issue #1735 — who authored the current turn, as the CLI's turn-start
@@ -528,6 +529,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         }
       }
       if (progress.phase !== "done") ctx.turnResumedAt = ctx.now;
+      ctx.turnOpen = progress.phase !== "done";
       // Any progress signal (thinking/generating/done) proves the agent
       // loop is alive and advancing — a previous tool failure was either
       // handled or superseded by the agent's own recovery, so the error
@@ -742,6 +744,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     (ctx, message) => {
       const sf = message as StopFailureHookMessage;
       ctx.toolInFlight = null;
+      ctx.turnOpen = false;
       ctx.errorState = "api_error";
       ctx.errorAt = ctx.now;
       // Rich statuses — the short, stable label (see errorType's doc
@@ -867,6 +870,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
     (ctx, message) => {
       const se = message as SessionEndHookMessage;
       ctx.toolInFlight = null;
+      ctx.turnOpen = false;
       ctx.endedReason = se.reason;
       ctx.exitCode = se.exitCode ?? null;
       ctx.interruptSubagents(ctx.now);
@@ -1011,6 +1015,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.errorDetail = null;
       ctx.lastTurnEndedAt = null;
       ctx.turnResumedAt = ctx.now;
+      ctx.turnOpen = true;
       // Issue #3970 — the previous turn's final message is superseded.
       ctx.lastAssistantMessage = null;
       // Issue #1735 — the "the work is done" signal is released with the
@@ -1254,6 +1259,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // parked inside one of those while an unrelated tool_done arrives.
       const td = message as ToolDoneHookMessage;
       ctx.turnResumedAt = ctx.now;
+      ctx.turnOpen = true;
       if (ctx.toolInFlight !== null) {
         ctx.toolInFlight = null;
         ctx.markStateDirty();

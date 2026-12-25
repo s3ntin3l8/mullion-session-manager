@@ -87,8 +87,10 @@ export function nextPool(
   // A changed setting applies at once.
   const cores = Math.min(borrow, Math.max(guaranteed, previous?.cores ?? guaranteed));
   if (target <= cores) return { cores: target, raise: null };
-  const sinceMs = previous?.raise?.sinceMs ?? nowMs;
-  const lowestTarget = Math.min(target, previous?.raise?.lowestTarget ?? target);
+  // A raise under way was measured against other cores: it starts over.
+  const raise = previous?.cores === cores ? previous.raise : null;
+  const sinceMs = raise?.sinceMs ?? nowMs;
+  const lowestTarget = Math.min(target, raise?.lowestTarget ?? target);
   if (nowMs - sinceMs >= RESOURCE_THRESHOLDS.raiseAfterMs) {
     return { cores: lowestTarget, raise: null };
   }

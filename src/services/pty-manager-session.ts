@@ -50,7 +50,7 @@ import type { ScopeBackend } from "./scope/types.js";
 import { buildLaunchPlan } from "./launch-plan.js";
 import { TitleChangeDebouncer } from "./title-change-debouncer.js";
 import { loadOrCreateHookToken } from "./hook-token.js";
-import { isGenuineUserInput } from "./terminal-input-classify.js";
+import { isGenuineUserInput, isInterruptKey } from "./terminal-input-classify.js";
 import { HOOK_HANDLERS, type SessionHookContext } from "./hook-handlers.js";
 import { noteHookForAnswerStart } from "./answer-start-offsets.js";
 // Re-exported so existing importers (src/routes/agents.ts, this module's own
@@ -637,8 +637,6 @@ export class SessionRuntime {
   activityStreakStart: number | null = null;
   // ms-epoch of the last agent prompt (beginAgentTurn); see agentTurnInFlight.
   protected agentPromptAt: number | null = null;
-  // Set while the hooks say a turn is running; see agentInTurn.
-  private hookTurnOpen = false;
   // Lazily-built, then reused for every hook message — see emitHookEvent().
   // The hook-driven state fields that facade proxies onto (HookContextSource
   // in session-hook-context.ts: liveCwd/liveBranch, the gate/promote/
@@ -1392,7 +1390,7 @@ export class SessionRuntime {
     // identity has done no work yet.
     this.attention.workFinishedAt = null;
     this.agentPromptAt = null;
-    this.hookTurnOpen = false;
+    this.attention.turnOpen = false;
     this.attention.turnEndPingSent = false;
     this.attention.backgroundTasks = [];
     this.attention.backgroundTasksAt = null;
@@ -1852,17 +1850,6 @@ export class SessionRuntime {
         this.hookNow = prevNow;
       }
     }
-    this.trackHookTurn(message, now);
-  }
-
-  /** Follows `turnResumedAt`, which the handlers set, and closes it when the turn ends. */
-  private trackHookTurn(message: HookMessage, now: number): void {
-    const ended =
-      message.kind === "stop_failure" ||
-      message.kind === "session_end" ||
-      (message.kind === "progress" && (message as { phase?: string }).phase === "done");
-    if (ended) this.hookTurnOpen = false;
-    else if (this.attention.turnResumedAt === now) this.hookTurnOpen = true;
   }
 
   /**
@@ -1871,7 +1858,7 @@ export class SessionRuntime {
    */
   get agentInTurn(): boolean {
     return (
-      this.hookTurnOpen &&
+      this.attention.turnOpen &&
       this.permissionState !== "pending" &&
       this.planState !== "pending" &&
       this.questionState !== "pending" &&
@@ -2220,6 +2207,9 @@ export class SessionRuntime {
       // end hook.
       const toolWasInFlight = this.toolInFlight !== null;
       this.toolInFlight = null;
+      // An interrupted turn fires no turn-end hook either. Any other key
+      // leaves the turn open: typing to a working agent does not stop it.
+      if (isInterruptKey(data)) this.attention.turnOpen = false;
       this.stateFile.schedule();
       // EXCEPT the attention-clearing itself while gateState === "waiting"
       // (concurrent-gates investigation, live session 566 on branchDAM): a
@@ -2686,7 +2676,7 @@ export class SessionRuntime {
    */
   endAgentTurn(): void {
     this.agentPromptAt = null;
-    this.hookTurnOpen = false;
+    this.attention.turnOpen = false;
     // The cancelled turn's tool call reports no end either.
     this.toolInFlight = null;
     this.stateFile.schedule();
