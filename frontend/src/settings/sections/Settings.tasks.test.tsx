@@ -69,6 +69,20 @@ describe("Settings -> Task Master", () => {
     expect(screen.getByText("60s")).toBeInTheDocument();
   });
 
+  it("edits the Feature build budget and PATCHes the hours once committed", async () => {
+    const user = userEvent.setup();
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+
+    const row = await screen.findByText("Feature build budget");
+    const input = row.closest(".settings-row")?.querySelector("input[type=number]");
+    expect(input).toHaveValue(24);
+    await user.clear(input as HTMLInputElement);
+    await user.type(input as HTMLInputElement, "8");
+    await user.tab();
+
+    expect(useDashboardStore.getState().settings.taskMaster.featureBudgetHours).toBe(8);
+  });
+
   it("toggles Enable Task Master and PATCHes the effective on/off state, not a boolean", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);

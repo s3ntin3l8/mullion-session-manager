@@ -48,6 +48,8 @@ const TASK_ROW_COLUMNS = {
   doNextAt: tasks.doNextAt,
   // #4619 — read by the board and by deriveApprovalState.
   featureMode: tasks.featureMode,
+  featureStopKind: tasks.featureStopKind,
+  featureStopNote: tasks.featureStopNote,
   // #4490 — what the queue order reads beside the task's own columns.
   projectPriority: projectPriorityColumn,
   epicDoNextAt: epicDoNextAtColumn,

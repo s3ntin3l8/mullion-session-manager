@@ -50,7 +50,7 @@ import type { ScopeBackend } from "./scope/types.js";
 import { buildLaunchPlan } from "./launch-plan.js";
 import { TitleChangeDebouncer } from "./title-change-debouncer.js";
 import { loadOrCreateHookToken } from "./hook-token.js";
-import { isGenuineUserInput, isInterruptKey } from "./terminal-input-classify.js";
+import { isGenuineUserInput, isInterruptKey, isSubmitInput } from "./terminal-input-classify.js";
 import { HOOK_HANDLERS, type SessionHookContext } from "./hook-handlers.js";
 import { noteHookForAnswerStart } from "./answer-start-offsets.js";
 // Re-exported so existing importers (src/routes/agents.ts, this module's own
@@ -808,6 +808,8 @@ export class SessionRuntime {
   // paste or decline, never an automated terminal-protocol reply (OSC colour answers,
   // DEC 997 theme pushes). The "is a human typing here" signal for queued prompts.
   lastGenuineUserInputAt: number | null = null;
+  /** #4620 — when a person last submitted (Enter), not merely pressed a key. */
+  lastSubmitAt: number | null = null;
   // B9 — WS->PTY backpressure. Bytes written to ptyProcess.write() within
   // the current WRITE_BACKPRESSURE_WINDOW_MS window; reset to 0 whenever a
   // write() call lands outside that window. See write()'s own doc comment
@@ -2218,6 +2220,7 @@ export class SessionRuntime {
     //
     if (isGenuineUserInput(data)) {
       this.lastGenuineUserInputAt = Date.now();
+      if (isSubmitInput(data)) this.lastSubmitAt = this.lastGenuineUserInputAt;
       // Issue #4197 — an Escape/Ctrl-C that interrupts a tool may fire no
       // end hook.
       const toolWasInFlight = this.toolInFlight !== null;

@@ -28,6 +28,7 @@ describe("resolveTaskMaster", () => {
       workerStartTimeoutMinutes: 10,
       maxAutoReturnRounds: 10,
       maxInReview: 0,
+      featureBudgetHours: 24,
     });
   });
 

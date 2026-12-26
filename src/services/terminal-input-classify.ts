@@ -73,3 +73,14 @@ const INTERRUPT_KEY =
 export function isInterruptKey(data: string): boolean {
   return INTERRUPT_KEY.test(data);
 }
+
+// Enter on its own or ending a chunk (not Alt+Enter, a newline), plain or in the
+// kitty keyboard protocol. A bracketed paste ends in its closing marker.
+const SUBMIT_KEY =
+  // eslint-disable-next-line no-control-regex -- matching control bytes is the point
+  /(?:(?<!\x1b)\r\n?|\x1b\[13(?:;1(?::1)?)?u)$/;
+
+/** Whether this input submits what was typed. */
+export function isSubmitInput(data: string): boolean {
+  return SUBMIT_KEY.test(data);
+}

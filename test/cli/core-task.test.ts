@@ -22,4 +22,24 @@ describe("runCommand", () => {
       expect(client.request).toHaveBeenCalledWith("tasks.push", { sessionId: "7" });
     });
   });
+
+  describe("task stop / done (issue #4620)", () => {
+    it("sends the kind and note, and done nothing", async () => {
+      const client = fakeClient({ request: vi.fn(async () => ({ ok: true })) });
+      const io = fakeIo();
+      await runCommand(["task", "stop", "--kind", "plan", "--note", "read it"], { client, io });
+      expect(client.request).toHaveBeenCalledWith("tasks.stop", { kind: "plan", note: "read it" });
+      await runCommand(["task", "done"], { client, io });
+      expect(client.request).toHaveBeenCalledWith("tasks.done", {});
+    });
+
+    it("targets an explicit --session", async () => {
+      const client = fakeClient({ request: vi.fn(async () => ({ ok: true })) });
+      const io = fakeIo();
+      await runCommand(["--session", "7", "task", "stop"], { client, io });
+      expect(client.request).toHaveBeenCalledWith("tasks.stop", { sessionId: "7" });
+      await runCommand(["--session", "7", "task", "done"], { client, io });
+      expect(client.request).toHaveBeenCalledWith("tasks.done", { sessionId: "7" });
+    });
+  });
 });

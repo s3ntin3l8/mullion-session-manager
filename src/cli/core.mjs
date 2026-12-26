@@ -178,6 +178,8 @@ Commands:
   task archive <id>
   task unarchive <id>
   task push        push your Task Master branch through Mullion (gated; never git push)
+  task stop        feature build: wait for a person (--kind plan|preview|question --note <text>)
+  task done        feature build: declare the feature finished
   issue lint --title <t> --body-file <path> [--label <l>]...
                                check an issue against the Task Master authoring rules (exit 1
                                on an error) before "gh issue create"

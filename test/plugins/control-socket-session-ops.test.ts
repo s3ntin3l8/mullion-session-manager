@@ -391,6 +391,31 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
   });
 
+  // #4620 — a feature build's orchestrator, pinned to its own session.
+  describe.each([
+    ["tasks.stop", "task-stop", { kind: "plan", note: "read it" }],
+    ["tasks.done", "task-done", {}],
+  ])("%s", (op, route, body) => {
+    it("session scope: reaches its own route and refuses another session", async () => {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
+      const injectSpy = vi.spyOn(app, "inject");
+      const socket = await sessionScopeSocket(app!, hookToken);
+      socket.write(`${JSON.stringify({ id: 1, op, body })}\n`);
+      await waitForReply(socket);
+      expect(
+        injectedOptions(injectSpy).find((o) => o.url === `/api/sessions/${sessionId}/${route}`),
+      ).toBeDefined();
+      socket.write(
+        `${JSON.stringify({ id: 2, op, body: { ...body, sessionId: otherSessionId } })}\n`,
+      );
+      expect((await waitForReply(socket)).status).toBe(403);
+      socket.destroy();
+    });
+  });
+
   describe("repo and branch targeting", () => {
     // Each op forwards only the target fields the caller set, as the
     // route's own body/query, so the route's schema is the one validator.

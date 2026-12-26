@@ -68,6 +68,7 @@ export interface ResolvedTaskMasterConfig {
   // #4239 — fresh tasks wait while this many are in review or running their
   // first worker round. 0 = no limit.
   maxInReview: number;
+  featureBudgetHours: number;
 }
 
 /** What `tasks.workflowChange` holds while a push waits on the operator. */
@@ -908,6 +909,10 @@ export interface AppSettings {
     // #4239 — fresh tasks wait while this many are in review or running their
     // first worker round. 0 = no limit.
     maxInReview: number;
+    // #4620 — the time budget of a feature build, in place of `budgetMinutes`.
+    // 0 = no limit. No env counterpart. Waiting for a person or a rate limit
+    // is not counted.
+    featureBudgetHours: number;
   };
 }
 

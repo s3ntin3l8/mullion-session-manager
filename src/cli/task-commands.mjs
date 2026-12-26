@@ -5,6 +5,7 @@
 const TASK_LIST_SPEC = { status: "string", project: "string", archived: "boolean" };
 const TASK_LAUNCH_SPEC = { agent: "string", "review-agent": "string" };
 const TASK_CLOSE_SPEC = { reason: "string" };
+const TASK_STOP_SPEC = { kind: "string", note: "string" };
 
 export function createTaskCommands({ extractFlags, requireOne, taskPushTimeoutMs }) {
   async function runTaskLaunch(client, args, op) {
@@ -75,6 +76,22 @@ export function createTaskCommands({ extractFlags, requireOne, taskPushTimeoutMs
       client.requestTimeoutMs = taskPushTimeoutMs;
       const result = await client.request("tasks.push", body);
       return { json: result, text: `pushed; pull request: ${result.prUrl}` };
+    },
+    // #4620 — a feature build's orchestrator says why its turn ends.
+    async stop(client, args, opts) {
+      const { flags } = extractFlags(args, TASK_STOP_SPEC);
+      const body = {};
+      if (flags.kind !== undefined) body.kind = flags.kind;
+      if (flags.note !== undefined) body.note = flags.note;
+      if (opts.session !== undefined) body.sessionId = opts.session;
+      const result = await client.request("tasks.stop", body);
+      return { json: result, text: "waiting for a person; end your turn" };
+    },
+    async done(client, _args, opts) {
+      const body = {};
+      if (opts.session !== undefined) body.sessionId = opts.session;
+      const result = await client.request("tasks.done", body);
+      return { json: result, text: "recorded; end your turn" };
     },
   };
 }

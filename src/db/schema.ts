@@ -1206,6 +1206,21 @@ export const tasks = sqliteTable(
     // #4619 — this task builds its whole epic (task-feature-hold.ts holds the
     // sub-issues). A trigger clears it when the task is cancelled.
     featureMode: integer("feature_mode", { mode: "boolean" }).notNull().default(false),
+    // #4620 — what a feature build's orchestrator declared, and the waits it is
+    // in (task-feature-turn.ts). All cleared by a trigger when the task leaves
+    // `in_progress`. `featureStopAt` set: it waits for a person.
+    featureStopKind: text("feature_stop_kind", { enum: ["plan", "preview", "question"] }),
+    featureStopNote: text("feature_stop_note"),
+    featureStopAt: integer("feature_stop_at", { mode: "timestamp_ms" }),
+    // `mullion task done`; counts only for the worker round it was called in.
+    featureDoneAt: integer("feature_done_at", { mode: "timestamp_ms" }),
+    // When Mullion last typed into the orchestrator: a turn that ended before
+    // this is not evaluated again.
+    featurePromptedAt: integer("feature_prompted_at", { mode: "timestamp_ms" }),
+    // Set: waiting out a rate limit until then. `featureLimitSeenAt` is the
+    // failure already handled, so one failure is prompted once.
+    featureLimitUntil: integer("feature_limit_until", { mode: "timestamp_ms" }),
+    featureLimitSeenAt: integer("feature_limit_seen_at", { mode: "timestamp_ms" }),
     // Set once claimed — links this task to the currently/most-recently
     // spawned worker session. Cascades to null (not delete) on session
     // removal since the task record itself should survive a killed session
@@ -1473,6 +1488,9 @@ export const tasks = sqliteTable(
         // #4327, #4488 — the worker could not be restarted for an auto-return
         // after repeated tries with the host reachable.
         "review-return-failed",
+        // #4620 — a feature build's orchestrator waits for a person
+        // (`featureStopKind`/`featureStopNote` say what for).
+        "feature-stop",
       ],
     }),
     // #4327, #4488 — an auto-return whose worker restart failed; it spaces and

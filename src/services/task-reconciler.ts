@@ -35,6 +35,8 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { evaluateBudgetSalvage } from "./task-budget-salvage.js";
 import { decideInProgressRateLimit, reviewingGateCompareSha } from "./task-in-progress-grace.js";
 import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
+import { hasDeclaredDone, isFeaturePaused, taskBudgetMinutes } from "./task-feature-turn.js";
+import { isFeatureWorkerWaiting, sweepFeatureWorker } from "./task-feature-worker.js";
 import { processConflictReturns } from "./task-conflict-return.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
 // warnings, instead of a copy per lookup.
@@ -303,7 +305,6 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
     // Settings UI follow-up) — see task-config.ts's doc comment. Resolved
     // once per pass and reused below for maybeSpawnReviewAgent's own gate.
     const resolvedTaskMaster = resolveTaskMasterConfig(app);
-    const budgetMinutes = resolvedTaskMaster.budgetMinutes;
 
     // Grouped by the host that RUNS the session — the worker's own host,
     // which after placement is not necessarily the project's host (#1724).
@@ -342,6 +343,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
           await runTaskStep(app, row.task.id, async () => {
             const { task, session, project } = row;
             const now = new Date();
+            const budgetMinutes = taskBudgetMinutes(task, resolvedTaskMaster);
 
             // Issue #4351 — status was read above; every step below waits for
             // the release of a host that is being updated.
@@ -377,7 +379,11 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
               // (checkReviewingGate re-verifies the commits there).
               let salvage = false;
               let failureSuffix = ""; // #3111 / #2459 — why, beyond the budget
-              if (spent && task.status === "in_progress") {
+              // #4620 — a feature build is salvaged only once it said "done".
+              if (spent && task.featureMode) {
+                const liveInfo = liveMap[String(session.id)];
+                salvage = hasDeclaredDone(task) && !!liveInfo && liveInfo.workFinishedAt !== null;
+              } else if (spent && task.status === "in_progress") {
                 const liveInfo = liveMap[String(session.id)];
                 if (liveInfo) {
                   // Shell-tail / finished salvage, including the commits read.
@@ -402,6 +408,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
               if (
                 spent &&
                 !salvage &&
+                !isFeaturePaused(task) &&
                 !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
               ) {
                 // #3552 — a suggestions round already has an approved head.
@@ -475,7 +482,11 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
             // Nudge, then fail early, a worker whose turn is in flight with no
             // output past WORKER_STALL_MS (and no outstanding background job or
             // rate-limit grace).
-            const stall = await nudgeStalledWorker(app, task, info, now);
+            // #4620 — a feature build that waits is silent on purpose.
+            const stall =
+              task.featureMode && (await isFeatureWorkerWaiting(app, task))
+                ? ({ action: "none" } as const)
+                : await nudgeStalledWorker(app, task, info, now);
             if (stall.action === "nudged") return;
             if (stall.action === "fail") {
               await failActiveTaskWithDiagnostics(app, {
@@ -518,6 +529,38 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
                 !(budgetMinutes > 0 && isBudgetSpent(task, budgetMinutes)) &&
                 sessionUsesCpu(app, hostId, session.id),
             );
+            // #4620 — a feature build ends turns to wait, so it has its own rule.
+            if (task.featureMode) {
+              if (task.status === "in_progress" && resolvedTaskMaster.enabled && info !== null) {
+                await sweepFeatureWorker({
+                  app,
+                  task,
+                  session,
+                  info,
+                  derivedStatus: derived.status,
+                  shellTail,
+                  connectionGivenUp: connection === "give-up",
+                  graceMinutes: resolvedTaskMaster.rateLimitGraceMinutes,
+                  now,
+                  handoff: () =>
+                    handoffInProgressWorker({
+                      app,
+                      task,
+                      session,
+                      project,
+                      backend,
+                      info,
+                      hostId,
+                      now,
+                      shellTail,
+                      derivedStatus: derived.status,
+                      checkReviewingGate,
+                      openDraftPr: pushForReview,
+                    }),
+                });
+              }
+              return;
+            }
             if (
               task.status === "in_progress" &&
               (connection === "give-up" ||

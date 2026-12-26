@@ -10,6 +10,7 @@ import { tasks } from "../db/schema.js";
 import { TASK_WORKER_STATUSES } from "./session-adopt.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { isFeaturePaused } from "./task-feature-turn.js";
 import { DEFAULT_SETTINGS, getStoredSettings } from "./settings.js";
 
 /** Written with every new `claimedAt`: the new spell has its full budget, and
@@ -47,6 +48,9 @@ export function countBudgetTime(app: FastifyInstance, taskId: number, now: Date)
       status: tasks.status,
       used: tasks.budgetUsedMs,
       checkedAt: tasks.budgetCheckedAt,
+      featureMode: tasks.featureMode,
+      featureStopAt: tasks.featureStopAt,
+      featureLimitUntil: tasks.featureLimitUntil,
     })
     .from(tasks)
     .where(eq(tasks.id, taskId))
@@ -56,7 +60,9 @@ export function countBudgetTime(app: FastifyInstance, taskId: number, now: Date)
   const elapsed = row.checkedAt === null ? 0 : now.getTime() - row.checkedAt.getTime();
   // A pass that read its clock before the last one wrote adds nothing.
   if (row.checkedAt !== null && elapsed <= 0) return row.used;
-  const used = row.used + Math.min(elapsed, maxCountedGapMs(app));
+  // #4620 — a feature build waiting for a person or a rate limit only moves the
+  // stamp, so the wait is not counted once it ends.
+  const used = isFeaturePaused(row) ? row.used : row.used + Math.min(elapsed, maxCountedGapMs(app));
   app.db
     .update(tasks)
     .set({ budgetUsedMs: used, budgetCheckedAt: now })

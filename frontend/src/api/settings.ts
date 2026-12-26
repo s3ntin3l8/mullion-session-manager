@@ -348,6 +348,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     reviewProviderAutoRetry: false,
     maxAutoReturnRounds: 10,
     maxInReview: 0,
+    featureBudgetHours: 24,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
     roundModels: {},

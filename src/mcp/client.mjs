@@ -865,6 +865,16 @@ export class MullionClient {
     return this.reviewOp("tasks.push", {}, TASK_PUSH_REQUEST_TIMEOUT_MS);
   }
 
+  /** Makes this session's feature build wait for a person (#4620). */
+  async stopFeatureTask(kind, note) {
+    return this.reviewOp("tasks.stop", { kind, note });
+  }
+
+  /** Declares this session's feature build finished (#4620). */
+  async finishFeatureTask() {
+    return this.reviewOp("tasks.done", {});
+  }
+
   /** Lists Task Master tasks, optionally filtered by status or projectId (#3165). */
   listTasks({ status, projectId, archived } = {}) {
     const body = {};
