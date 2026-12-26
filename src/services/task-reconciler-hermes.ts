@@ -35,7 +35,7 @@ import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { ingestReviewOutcome } from "./task-reconciler-review-ingest.js";
-import { REVIEW_SPAWN_CLAIM_STALE_MS } from "./task-reconciler-review-spawn.js";
+import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
 import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
 // ---------------------------------------------------------------------------
@@ -230,6 +230,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
               eq(tasks.status, "reviewing"),
               isNull(tasks.reviewSessionId),
               isNull(tasks.reviewRunId),
+              reviewerChoiceUnchanged(task), // #4624
               or(
                 isNull(tasks.reviewSpawnClaimedAt),
                 lt(tasks.reviewSpawnClaimedAt, new Date(now - REVIEW_SPAWN_CLAIM_STALE_MS)),

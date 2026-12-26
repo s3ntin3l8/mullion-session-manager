@@ -1,34 +1,55 @@
 // Which task-level choices PATCH /api/tasks/:id may still change: the agents,
-// the models (#2491) and the host (Task Details → Host). All three are locked
-// on one rule — once a worker has claimed the task, the configuration it was
-// started with is the record — so they are checked together here.
+// the models (#2491) and the host (Task Details → Host). Once a worker has
+// claimed the task, the configuration it was started with is the record, so
+// they are checked together here. The reviewer is the exception (#4624): it is
+// resolved at every review start, so it stays editable between reviews.
 import type { FastifyInstance } from "fastify";
+import type { tasks } from "../db/schema.js";
 import { getHostRow } from "./host-registry.js";
-import { hasModelFields, type TaskModelPatchBody } from "./task-model-patch.js";
+import { isReviewInFlight } from "./task-reviewer-choice.js";
+import type { TaskModelPatchBody } from "./task-model-patch.js";
 
 /** Statuses in which a task's agents, models and host may be edited. */
 const EDITABLE_STATUSES: readonly string[] = ["backlog", "ready", "failed", "cancelled"];
+/** Statuses in which only the reviewer and its model may be edited. */
+const REVIEWER_ONLY_STATUSES: readonly string[] = ["claimed", "in_progress", "reviewing"];
 
 export type TaskConfigEditRefusal = { kind: "conflict" | "bad-request"; message: string };
 
 export function taskConfigEditRefusal(
   app: FastifyInstance,
-  existing: { status: string; branchName: string | null },
+  existing: typeof tasks.$inferSelect,
   body: TaskModelPatchBody & {
     agent?: string | null;
     reviewAgent?: string | null;
     hostOverride?: string | null;
   },
 ): TaskConfigEditRefusal | null {
-  const agents = body.agent !== undefined || body.reviewAgent !== undefined;
-  const models = hasModelFields(body);
+  const worker = body.agent !== undefined;
+  const workerModels = body.model !== undefined || body.smallModel !== undefined;
+  const reviewer = body.reviewAgent !== undefined;
+  const reviewerModel = body.reviewerModel !== undefined;
   const host = body.hostOverride !== undefined;
-  if ((agents || models || host) && !EDITABLE_STATUSES.includes(existing.status)) {
-    const what = agents ? "agents" : models ? "models" : "the host";
-    return {
-      kind: "conflict",
-      message: `Cannot edit ${what} for a task in status "${existing.status}"`,
-    };
+  const any = worker || workerModels || reviewer || reviewerModel || host;
+  if (any && !EDITABLE_STATUSES.includes(existing.status)) {
+    const reviewerEditable = REVIEWER_ONLY_STATUSES.includes(existing.status);
+    if (!reviewerEditable || worker || workerModels || host) {
+      // Where the reviewer is editable, name the locked choice that was sent.
+      const agents = worker || (!reviewerEditable && reviewer);
+      const models = workerModels || (!reviewerEditable && reviewerModel);
+      const what = agents ? "agents" : models ? "models" : "the host";
+      return {
+        kind: "conflict",
+        message: `Cannot edit ${what} for a task in status "${existing.status}"`,
+      };
+    }
+    if (isReviewInFlight(existing)) {
+      return {
+        kind: "conflict",
+        message:
+          "Cannot change the reviewer while a review is running or starting — wait for it or stop it",
+      };
+    }
   }
   // A failed task with a branch is retried by RESUMING that branch on the host
   // it ran on (task-retry-host.ts): a different host there would only make the

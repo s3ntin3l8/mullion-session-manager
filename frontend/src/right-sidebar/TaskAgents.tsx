@@ -12,7 +12,13 @@ import {
   withCurrentReviewAgent,
 } from "../settings/agentOptions.js";
 import { useDashboardStore } from "../store/index.js";
-import { canChooseHost, isAgentConfigEditable, resolveTaskAgents } from "../taskActionRules.js";
+import {
+  canChooseHost,
+  isAgentConfigEditable,
+  isReviewerEditable,
+  isReviewerOnlyStatus,
+  resolveTaskAgents,
+} from "../taskActionRules.js";
 import { TaskModelControls } from "../TaskModelControls.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { Dropdown } from "../ui/primitives.js";
@@ -22,7 +28,8 @@ import { Dropdown } from "../ui/primitives.js";
 // the effective value and where it comes from, and "Edit" unfolds the
 // dropdowns in place (the old panel's Agent, Review agent, Model, Small model
 // and Reviewer model). Collapsed by default, so the dropdowns exist only when
-// the user asks for them. Editable in the same statuses as before.
+// the user asks for them. Once a worker has claimed the task only the Reviewer
+// part stays editable, between reviews (#4624).
 
 const UNSET_AGENT = "";
 const EDITOR_ID = "sb-agent-editor";
@@ -63,7 +70,9 @@ export function TaskAgents({ task }: { task: Task }) {
   const [preview, setPreview] = useState<TaskPlacementPreview | null>(null);
 
   const editable = isAgentConfigEditable(task);
-  const unfolded = open && editable;
+  const reviewerEditable = isReviewerEditable(task);
+  const reviewerOnly = reviewerEditable && !editable;
+  const unfolded = open && reviewerEditable;
   useEffect(() => {
     if (!toggled.current) return;
     if (unfolded)
@@ -196,37 +205,44 @@ export function TaskAgents({ task }: { task: Task }) {
     }
   };
 
+  const editButton = (
+    <button
+      type="button"
+      ref={editRef}
+      className="sb-link sb-agent-edit"
+      aria-expanded={false}
+      aria-controls={EDITOR_ID}
+      onClick={() => {
+        toggled.current = true;
+        setOpen(true);
+      }}
+    >
+      Edit
+    </button>
+  );
+
   return (
     <div className="sb-agents" ref={rootRef} tabIndex={-1}>
-      {!unfolded && (
+      {(!unfolded || reviewerOnly) && (
         <dl className="sb-kv">
           <dt>Worker</dt>
           <dd>
             {workerName}
             {workerModel ? ` · ${workerModel}` : ""}{" "}
             <SourceTag source={sourceOf(task.agent, task.issueAgent)} />
-            {editable && (
-              <button
-                type="button"
-                ref={editRef}
-                className="sb-link sb-agent-edit"
-                aria-expanded={false}
-                aria-controls={EDITOR_ID}
-                onClick={() => {
-                  toggled.current = true;
-                  setOpen(true);
-                }}
-              >
-                Edit
-              </button>
-            )}
+            {editable && editButton}
           </dd>
-          <dt>Reviewer</dt>
-          <dd>
-            {reviewerName}
-            {reviewerModel ? ` · ${reviewerModel}` : ""}{" "}
-            <SourceTag source={sourceOf(task.reviewAgent, task.issueReviewAgent)} />
-          </dd>
+          {!unfolded && (
+            <>
+              <dt>Reviewer</dt>
+              <dd>
+                {reviewerName}
+                {reviewerModel ? ` · ${reviewerModel}` : ""}{" "}
+                <SourceTag source={sourceOf(task.reviewAgent, task.issueReviewAgent)} />
+                {reviewerOnly && editButton}
+              </dd>
+            </>
+          )}
           <dt>Host</dt>
           <dd title={host.title}>
             {host.detailsLabel ?? host.label}
@@ -250,34 +266,42 @@ export function TaskAgents({ task }: { task: Task }) {
       )}
       {!editable && (
         <p className="sb-dim sb-agent-lock">
-          Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change.
+          {!isReviewerOnlyStatus(task)
+            ? "Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change."
+            : reviewerEditable
+              ? "The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
+              : "The worker and host are locked, and a review is running or starting. Wait for it or stop it to change the reviewer."}
         </p>
       )}
       {unfolded && (
         <div className="sb-agent-editor" id={EDITOR_ID} ref={editorRef}>
-          <div className="sb-agent-grp">Worker</div>
-          <div className="sb-agent-fld">
-            <span className="sb-agent-lbl">Agent</span>
-            <Dropdown
-              small
-              ariaLabel="Worker agent"
-              value={task.agent ?? UNSET_AGENT}
-              onChange={(val) => save({ agent: val === UNSET_AGENT ? null : val })}
-              options={withCurrent(
-                [{ value: UNSET_AGENT, label: unsetAgentLabel }, ...agentOptions],
-                task.agent ?? UNSET_AGENT,
-              )}
-            />
-          </div>
-          <TaskModelControls
-            task={task}
-            workerAgent={workerAgent}
-            reviewerAgent={reviewerAgent}
-            settings={settings}
-            onUpdate={(patch) => updateTask(task.id, patch)}
-            section="worker"
-            variant="sidebar"
-          />
+          {editable && (
+            <>
+              <div className="sb-agent-grp">Worker</div>
+              <div className="sb-agent-fld">
+                <span className="sb-agent-lbl">Agent</span>
+                <Dropdown
+                  small
+                  ariaLabel="Worker agent"
+                  value={task.agent ?? UNSET_AGENT}
+                  onChange={(val) => save({ agent: val === UNSET_AGENT ? null : val })}
+                  options={withCurrent(
+                    [{ value: UNSET_AGENT, label: unsetAgentLabel }, ...agentOptions],
+                    task.agent ?? UNSET_AGENT,
+                  )}
+                />
+              </div>
+              <TaskModelControls
+                task={task}
+                workerAgent={workerAgent}
+                reviewerAgent={reviewerAgent}
+                settings={settings}
+                onUpdate={(patch) => updateTask(task.id, patch)}
+                section="worker"
+                variant="sidebar"
+              />
+            </>
+          )}
           <div className="sb-agent-grp">Reviewer</div>
           <div className="sb-agent-fld">
             <span className="sb-agent-lbl">Agent</span>
@@ -310,7 +334,7 @@ export function TaskAgents({ task }: { task: Task }) {
               variant="sidebar"
             />
           )}
-          {multiHost && !hostChoosable && (
+          {editable && multiHost && !hostChoosable && (
             <>
               <div className="sb-agent-grp">Host</div>
               <p className="sb-dim sb-agent-hint">
