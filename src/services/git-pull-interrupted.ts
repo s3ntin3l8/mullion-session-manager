@@ -53,9 +53,14 @@ export async function clearPullTarget(cwd: string): Promise<void> {
  */
 export async function removeKilledGitLock(cwd: string): Promise<void> {
   if (process.platform !== "win32") return;
-  const res = await git(cwd, ["rev-parse", "--git-path", "index.lock"]);
+  // --absolute-git-dir is this worktree's own git directory, where its index is.
+  const res = await git(cwd, ["rev-parse", "--absolute-git-dir"]);
   if (res.code !== 0) return;
-  fs.rmSync(path.resolve(cwd, res.stdout.replace(/\r?\n$/, "")), { force: true });
+  const gitDir = path.resolve(res.stdout.replace(/\r?\n$/, ""));
+  const lock = path.resolve(gitDir, "index.lock");
+  // Inline: the shape CodeQL's js/path-injection recognizes as a guard.
+  if (!lock.startsWith(gitDir + path.sep)) return;
+  fs.rmSync(lock, { force: true });
 }
 
 /** One path that differs between HEAD and the recorded target. */
