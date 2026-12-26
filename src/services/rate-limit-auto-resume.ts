@@ -27,6 +27,7 @@ import {
   parseStopFailureReset,
   readRateLimitReset,
   readStopFailureMessage,
+  readStopFailureResetAt,
 } from "./rate-limit-reset.js";
 import type { QueuedMessage, SessionMessageQueue } from "./session-message-queue.js";
 import { getStoredSettings } from "./settings.js";
@@ -183,6 +184,7 @@ export function startRateLimitAutoResume(
     const reset =
       parseStopFailureReset({
         message: readStopFailureMessage(event.payload),
+        resetAt: readStopFailureResetAt(event.payload),
         at: event.ts,
       }) ?? readRateLimitReset(app, sessionId, currentTime).reset;
 

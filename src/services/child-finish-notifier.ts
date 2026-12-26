@@ -27,6 +27,7 @@ import {
   parseStopFailureReset,
   readSessionRateLimitReset,
   readStopFailureMessage,
+  readStopFailureResetAt,
 } from "./rate-limit-reset.js";
 import { turnEndedOnApiError, type SessionStatus } from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
@@ -570,6 +571,7 @@ export function startChildFinishNotifier(
     // The event first: its `session_events` row is written a few seconds late.
     const stated = parseStopFailureReset({
       message: readStopFailureMessage(event.payload),
+      resetAt: readStopFailureResetAt(event.payload),
       at: event.ts,
     });
     if (stated !== null) return stated.getTime() > Date.now() ? stated : null;

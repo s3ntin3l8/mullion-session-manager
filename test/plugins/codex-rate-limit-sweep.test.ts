@@ -107,6 +107,30 @@ describe("detectCodexRateLimits (issue #1734)", () => {
     expect(sessionId).toBe("17341");
   });
 
+  it("adds the reset it resolved in this host's zone as resetAt (#4609)", async () => {
+    const app = await buildTestApp();
+    await app.ready();
+    app.pty.getOrCreate({ id: "17349", cwd: "/tmp", command: "bash", cols: 80, rows: 24 });
+    const path = writeRollout(
+      rolloutWithError({
+        message: "You've hit your usage limit, try again at 8:00 PM.",
+        codex_error_info: "usage_limit_exceeded",
+      }),
+    );
+    app.pty.setCodexTranscriptPath("17349", path);
+
+    const emitSpy = vi.spyOn(app.pty, "emitHookEvent");
+    await detectCodexRateLimits(app);
+
+    const [, message] = emitSpy.mock.calls[0] as [string, StopFailureHookMessage];
+    // Anchored to the turn's completion, and the end of the stated local minute.
+    const completed = new Date(1792791556 * 1000);
+    const expected = new Date(completed);
+    expected.setHours(20, 1, 0, 0);
+    if (expected <= completed) expected.setDate(expected.getDate() + 1);
+    expect(message.resetAt).toBe(expected.toISOString());
+  });
+
   it("emits nothing for a codex turn that failed for another reason", async () => {
     // A server error is not a quota failure. Reporting it as one would park
     // the task in a rate-limit grace window that will never clear.

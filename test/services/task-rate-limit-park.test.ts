@@ -17,7 +17,9 @@ vi.mock("node:child_process", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, sessions, sessionEvents } = await import("../../src/db/schema.js");
+const { tasks, sessions, sessionEvents, hosts, projects } = await import("../../src/db/schema.js");
+const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { defaultDeriveStatusInfo } = await import("../../src/services/session-status.js");
 const { enqueueTask } = await import("../../src/services/task-claim.js");
 const { parkRateLimitedTask, PARKABLE_RATE_LIMIT_STATUSES } =
   await import("../../src/services/task-rate-limit-park.js");
@@ -214,6 +216,55 @@ describe("parkRateLimitedTask (#2940)", () => {
       socket.destroy();
       await app.close();
     }
+  });
+
+  // #4609 — the remote host resolved the reset in its own zone, so the text,
+  // read in this process's zone, must not decide the park time.
+  it("parks a remote worker until its event's resetAt through the reconciler tick", async () => {
+    vi.spyOn(githubSync, "syncTaskTransition").mockResolvedValue(undefined);
+    const { app, session, projectId, load } = await setup("unused");
+    vi.spyOn(app.pty, "codexTranscriptPathSessions").mockReturnValue([]);
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { taskMaster: { enabled: "on" } },
+    });
+    app.db.insert(hosts).values({ id: "mac", name: "mac" }).run();
+    app.db.update(projects).set({ hostId: "mac" }).where(eq(projects.id, projectId)).run();
+    app.db.update(sessions).set({ hostId: "mac" }).where(eq(sessions.id, session.id)).run();
+    const info = {
+      ...defaultDeriveStatusInfo(null),
+      alive: true,
+      errorState: "api_error",
+      errorDetail: "rate_limit",
+      errorAt: Date.now(),
+    };
+    vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
+      liveStatus: vi.fn().mockResolvedValue({ [String(session.id)]: info }),
+      terminate: vi.fn().mockResolvedValue(undefined),
+    } as unknown as ReturnType<typeof sessionBackendModule.resolveBackend>);
+    const reset = new Date(Date.now() + 3 * 3_600_000);
+    reset.setMilliseconds(0);
+    app.db
+      .insert(sessionEvents)
+      .values({
+        sessionId: session.id,
+        seq: 1,
+        kind: "stop_failure",
+        ts: Date.now(),
+        payload: JSON.stringify({
+          error: "You've hit your usage limit, try again at 8:00 PM.",
+          errorType: "rate_limit",
+          resetAt: reset.toISOString(),
+        }),
+      })
+      .run();
+
+    await reconcileTasks(app);
+
+    expect(load().status).toBe("ready");
+    expect(load().rateLimitUntil?.toISOString()).toBe(reset.toISOString());
+    await app.close();
   });
 
   it("leaves the task in grace when the message has no future reset", async () => {

@@ -4142,6 +4142,32 @@ inside this window, the per-task time budget does not force-fail the
 worker (#2930); the budget is the backstop again once grace has elapsed,
 not during it.
 
+**How each CLI's limit is detected.** Every source runs on the host that owns
+the session, so all of them work the same on the primary and on an agent host
+(#4609). The `stop_failure` event then reaches the primary over the host's event
+stream.
+
+| CLI         | Source of the `stop_failure`                                                                                                              | Where it runs                                           |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Claude Code | Hard limit: the `StopFailure` hook (`forwarder-core.mjs`). Soft limit, which fires no hook: the transcript line (`claude-usage-limit.ts`) | Hook on any host; the transcript read by the host sweep |
+| Codex       | No hook for a failed turn: the rollout file (`codex-rate-limit.ts`)                                                                       | Host sweep                                              |
+| agy         | The `Stop` hook's `RESOURCE_EXHAUSTED` text (`forwarder-core.mjs`)                                                                        | Hook on any host                                        |
+| opencode    | Its plugin's turn-failure event (`opencode-plugin.js`)                                                                                    | Plugin on any host                                      |
+| mcode       | The terminal title and painted error (`mcode-rate-limit.ts`)                                                                              | The session's own PTY output, on any host               |
+
+The host sweep is `runHostSessionSweeps` (`host-session-sweeps.ts`), called by
+the primary's reconcile timer and by an agent host's own 30-second timer. It also
+runs the stale-error and stale-state sweeps; an agent host uses the default
+`sessions.staleErrorSeconds` and `sessions.staleBusySeconds`, the primary the
+stored ones. A new file-based check belongs there. The reported turn is latched
+in the session's state file, so a restart does not report it twice.
+
+Codex prints the reset as a wall-clock time without a zone, so the host that
+read it resolves it and sends `resetAt` (ISO 8601) with the message.
+`parseStopFailureReset` prefers that over the text; an older agent host sends
+none and the text is read in the primary's zone. Asking MiniMax for a plan's
+reset still works for local sessions only.
+
 Parking until the provider's reset is `parkRateLimitedTask`
 (`task-rate-limit-park.ts`): when the latest `stop_failure` that states a reset
 names a future one, the worker is killed and the task goes `ready` with

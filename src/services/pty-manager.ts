@@ -411,6 +411,17 @@ export class Session extends SessionRuntime {
   /** Issue #1734 — see getReportedCodexRateLimitTurnId. */
   setReportedCodexRateLimitTurnId(turnId: string | null): void {
     this.reportedCodexRateLimitTurnId = turnId;
+    this.stateFile.schedule();
+  }
+
+  /** #3806 — the transcript line already reported as a soft usage limit. */
+  getReportedClaudeUsageLimitId(): string | null {
+    return this.reportedClaudeUsageLimitId;
+  }
+
+  setReportedClaudeUsageLimitId(id: string): void {
+    this.reportedClaudeUsageLimitId = id;
+    this.stateFile.schedule();
   }
 
   /**
@@ -1392,7 +1403,7 @@ export class PtyManager {
   }
 
   /** Rich statuses — the TTL backstop's entry point, called from the
-   * existing 30s reconciler timer (src/plugins/pty.ts). Local-only by
+   * periodic sweeps (host-session-sweeps.ts, both roles). Local-only by
    * construction: `this.sessions` only ever tracks sessions this process's
    * PtyManager owns, same scope as list()/get() above — a remote host's own
    * sessions are its own PtyManager's problem. Returns the ids actually
