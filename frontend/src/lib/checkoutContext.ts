@@ -28,6 +28,34 @@ export function hasOwnCheckout(
   );
 }
 
+/** The host name to show beside an open file, or null when there is only one
+ * host it could be on. `checkout` is a session id, a host id or neither. */
+export function fileHostName(
+  state: {
+    projects: readonly Project[];
+    sessions: readonly Session[];
+    hosts: readonly Pick<Host, "id" | "name">[];
+  },
+  projectId: number,
+  checkout: number | string | undefined,
+): string | null {
+  const project = state.projects.find((p) => p.id === projectId);
+  if (!project) return null;
+  const session =
+    typeof checkout === "number" ? state.sessions.find((s) => s.id === checkout) : undefined;
+  const hostId =
+    typeof checkout === "string"
+      ? checkout
+      : session
+        ? sessionHostId(session, project)
+        : project.hostId;
+  const several = Object.entries(project.hostCwds ?? {}).some(
+    ([id, cwd]) => id !== project.hostId && cwd.trim() !== "",
+  );
+  if (!several && hostId === project.hostId) return null;
+  return state.hosts.find((h) => h.id === hostId)?.name ?? hostId;
+}
+
 /** A stable key for one execution context. */
 export function contextKey(
   projectId: number,

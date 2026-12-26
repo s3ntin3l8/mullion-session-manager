@@ -215,10 +215,7 @@
     "frontend/src/git/graphLayout.ts",
     "frontend/src/git/historyRefs.ts"
   ],
-  "files": [
-    "frontend/src/right-sidebar/FilesSidebarView.tsx",
-    "frontend/src/right-sidebar/CheckoutChip.tsx"
-  ],
+  "files": ["frontend/src/right-sidebar/FilesSidebarView.tsx"],
   "workspace-picker": ["frontend/src/WorkspaceSwitcher.tsx"],
   "devices-view": [
     "frontend/src/right-sidebar/DevicesSidebarView.tsx",

@@ -7,6 +7,7 @@
 // badge hooks in views-badges.ts.
 import type { ComponentType, SVGProps } from "react";
 import type { Device, Session } from "../api/index.js";
+import type { CheckoutRef } from "../api/target.js";
 import type { CheckoutChoice } from "../hooks/useCheckoutTarget.js";
 import type { LayoutBand } from "../lib/layoutTierTypes.js";
 import type { SettingsSection } from "../settings/settingsSections.js";
@@ -23,7 +24,7 @@ export type RailBadge =
 export interface RightSidebarActions {
   onOpenGit: (projectId: number) => void;
   onOpenFileEditor: (projectId: number) => void;
-  onOpenFile: (projectId: number, path: string, sessionId?: number) => void;
+  onOpenFile: (projectId: number, path: string, checkout?: CheckoutRef) => void;
   onOpenAgentRules: (projectId: number) => void;
   onOpenProjectBriefing: (projectId: number) => void;
   onOpenProjectSetup: (projectId: number) => void;

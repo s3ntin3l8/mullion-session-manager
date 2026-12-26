@@ -6,6 +6,8 @@
 export interface FilePathGone {
   projectId: number;
   sessionId: number | undefined;
+  /** Set for a named host's checkout. */
+  hostId?: string;
   path: string;
 }
 

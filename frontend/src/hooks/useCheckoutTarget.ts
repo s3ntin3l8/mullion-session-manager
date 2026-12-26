@@ -6,10 +6,7 @@ import { useFollowedCheckoutSession } from "./useFollowedCheckoutSession.js";
 // checkout, or the project's checkout on a named host. One choice for both
 // views, so they never disagree about where they are looking.
 export type CheckoutSelection =
-  | { kind: "session" }
-  | { kind: "default" }
-  /** Source Control only: Files shows the project's default checkout for it. */
-  | { kind: "host"; hostId: string };
+  { kind: "session" } | { kind: "default" } | { kind: "host"; hostId: string };
 
 export interface CheckoutChoice {
   /** The session whose checkout is focused, whether or not it is shown. */

@@ -8,6 +8,8 @@ export interface FileDragPayload {
   projectId: number;
   /** The session whose checkout the tree is rooted at; null = the project's own. */
   sessionId: number | null;
+  /** The host the tree's files are on. */
+  hostId?: string;
   /** Path relative to the tree root. */
   path: string;
   kind: "file" | "dir";
@@ -59,7 +61,8 @@ export function readFileDrag(dt: DataTransfer): FileDragPayload | null {
       typeof parsed.path === "string" &&
       (parsed.kind === "file" || parsed.kind === "dir") &&
       typeof parsed.rootCwd === "string" &&
-      (parsed.sessionId === null || typeof parsed.sessionId === "number")
+      (parsed.sessionId === null || typeof parsed.sessionId === "number") &&
+      (parsed.hostId === undefined || typeof parsed.hostId === "string")
     ) {
       return parsed as FileDragPayload;
     }

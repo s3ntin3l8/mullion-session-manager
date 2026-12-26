@@ -8,7 +8,6 @@ import { hasDirtyFileUnder, useDirtyFilesVersion } from "../lib/dirtyFiles.js";
 import { endFileDrag, startFileDrag, type FileDragPayload } from "../lib/fileDrag.js";
 import { emitFilePathGone } from "../lib/filePathEvents.js";
 import { joinRel } from "../lib/fileTreeMove.js";
-import { contextKey, sessionHostId } from "../lib/checkoutContext.js";
 import { joinAbs } from "../lib/posixPath.js";
 import { useDashboardStore } from "../store/index.js";
 import { KebabMenu, type KebabMenuItem } from "../ui/KebabMenu.js";
@@ -16,7 +15,7 @@ import { GitBadge } from "../ui/GitBadge.js";
 import { TreeUploadInputs } from "../ui/TreeUploadInputs.js";
 import { UploadStatus } from "../ui/UploadStatus.js";
 import { api, ApiError } from "../api/index.js";
-import { sessionTarget } from "../api/target.js";
+import { checkoutRef, refTarget } from "../api/target.js";
 import type { ProjectDirEntry } from "../api/index.js";
 import {
   ChevronDownIcon,
@@ -26,7 +25,8 @@ import {
   FolderIcon,
   RefreshIcon,
 } from "../ui/icons.js";
-import { CheckoutChip } from "./CheckoutChip.js";
+import { CheckoutPicker } from "./CheckoutPicker.js";
+import { useViewCheckout } from "./useViewCheckout.js";
 import { SidebarHeader } from "./SidebarHeader.js";
 import { VIEW_TITLES } from "./viewTitles.js";
 import { EmptyStateNote } from "../ui/EmptyState.js";
@@ -49,7 +49,8 @@ const BLOCKED_TITLE = "Save or discard your changes first";
 
 // A lazily loaded file tree for the right sidebar. It follows the focused
 // session: for a session in its own git worktree, or on another host, the tree
-// is that checkout's (what the agent is editing), otherwise the project's. A
+// is that checkout's (what the agent is editing), otherwise the project's. The
+// picker under the header can also show the project's checkout on any host. A
 // checkout the backend can't root the tree at is shown as unavailable — never
 // replaced by another checkout's files. A click on a file opens
 // it in an editor-only panel; every row has a ⋯ menu (also on right-click) for
@@ -75,36 +76,40 @@ export function FilesSidebarView({
   const [menuRow, setMenuRow] = useState<string | null>(null);
 
   // Which checkout the tree shows: the followed session's, unless the user
-  // chose the project's default (the choice is the parent's, shared with the
-  // Source Control view).
-  const sessionId = checkoutSessionId ?? undefined;
-  const project = useDashboardStore((s) => s.projects.find((p) => p.id === projectId));
-  const sessionHost = useDashboardStore((s) => {
-    if (sessionId === undefined) return null;
-    const session = s.sessions.find((x) => x.id === sessionId);
-    return session && project ? sessionHostId(session, project) : null;
-  });
+  // picked another (the choice is the parent's, shared with Source Control).
+  const view = useViewCheckout(
+    projectId,
+    checkoutChoice?.followedSessionId ?? checkoutSessionId,
+    checkoutChoice,
+  );
+  const { sessionId, namedHost, hostId } = view;
+  const checkout = checkoutRef(sessionId, namedHost);
   // The host is part of the root's identity: the same path on two hosts is two trees.
-  const rootKey = contextKey(projectId, sessionId, sessionHost ?? project?.hostId ?? "");
+  const rootKey = view.key;
+  // A chosen host that is offline or drained is not asked at all.
+  const offline = view.unavailable === null ? null : `Host ${view.hostName} is ${view.unavailable}`;
   // Set when the checkout's root can't be listed.
   const [rootError, setRootError] = useState<{ key: string; message: string } | null>(null);
-  const unavailable = rootError?.key === rootKey ? rootError.message : null;
-  const projectCwd = useDashboardStore((s) => s.projects.find((p) => p.id === projectId)?.cwd);
+  const unavailable = offline ?? (rootError?.key === rootKey ? rootError.message : null);
+  const projectCwd = useDashboardStore((s) => {
+    const project = s.projects.find((p) => p.id === projectId);
+    return namedHost === undefined ? project?.cwd : project?.hostCwds?.[namedHost];
+  });
   const sessionCwd = useDashboardStore((s) =>
     sessionId === undefined ? undefined : s.sessions.find((x) => x.id === sessionId)?.cwd,
   );
   const rootCwd = (sessionId === undefined ? projectCwd : sessionCwd) ?? null;
-  const decorate = useTreeGitDecorations(projectId, sessionId);
+  const decorate = useTreeGitDecorations(projectId, checkout, view.hostStatus?.status?.files);
   // A listing that resolves after the followed project/checkout changed
   // belongs to the old one and must not land in the new one's tree.
   const activeRoot = useRef(rootKey);
   useDirtyFilesVersion(); // re-render when a file gains/loses unsaved edits
-  const blocked = (path: string) => hasDirtyFileUnder(projectId, sessionId, path);
+  const blocked = (path: string) => hasDirtyFileUnder(projectId, checkout, path);
 
   const loadDir = useCallback(
     async (dirPath: string) => {
       try {
-        const listing = await api.listProjectFiles(projectId, dirPath, sessionTarget(sessionId));
+        const listing = await api.listProjectFiles(projectId, dirPath, refTarget(checkout));
         if (activeRoot.current !== rootKey) return;
         setDirs((prev) => ({
           ...prev,
@@ -127,7 +132,7 @@ export function FilesSidebarView({
         setError(err instanceof ApiError ? err.message : "Couldn't list files");
       }
     },
-    [projectId, sessionId, rootKey],
+    [projectId, checkout, rootKey],
   );
 
   // Start over whenever the followed project or checkout changes.
@@ -140,8 +145,8 @@ export function FilesSidebarView({
     setNewEntry(null);
     setRenaming(null);
     setCreating(false);
-    void loadDir("");
-  }, [rootKey, loadDir]);
+    if (offline === null) void loadDir("");
+  }, [rootKey, loadDir, offline]);
 
   const expandedRef = useRef(expanded);
   useEffect(() => {
@@ -168,16 +173,19 @@ export function FilesSidebarView({
     if (!open && !dirs[dirPath]) void loadDir(dirPath);
   };
 
-  const { run: refresh, busy: refreshing } = useBusyAction(() =>
+  const { run: refresh, busy: refreshing } = useBusyAction(async () => {
+    if (offline !== null) return;
+    // A host's status is only read on demand, so the marks refresh here too.
+    if (namedHost !== undefined) refreshGitStatuses(namedHost);
     // Re-list everything that is currently open.
-    Promise.all([...expanded].map((dirPath) => loadDir(dirPath))),
-  );
+    await Promise.all([...expanded].map((dirPath) => loadDir(dirPath)));
+  });
 
   // Folders whose contents changed: re-list the open ones, and drop the cached
   // listing of a closed one so expanding it later doesn't show stale rows.
   const relist = useCallback(
     (changed: string[]) => {
-      refreshGitStatuses(); // a rename/move/delete changed the working tree
+      refreshGitStatuses(checkout); // a rename/move/delete changed the working tree
       // The edit was made in a checkout that is no longer on screen.
       if (activeRoot.current !== rootKey) return;
       for (const dirPath of changed) {
@@ -189,7 +197,7 @@ export function FilesSidebarView({
           });
       }
     },
-    [loadDir, rootKey],
+    [loadDir, rootKey, checkout],
   );
 
   // A file or folder (and everything under it) is gone from `path`: drop its
@@ -199,20 +207,26 @@ export function FilesSidebarView({
       const under = (k: string) => k === path || k.startsWith(`${path}/`);
       // The editors that were open on it are bound to the checkout the edit
       // ran in, which may no longer be the one shown.
-      emitFilePathGone({ projectId, sessionId, path });
+      emitFilePathGone({ projectId, sessionId, hostId: namedHost, path });
       if (activeRoot.current !== rootKey) return;
       setDirs((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !under(k))));
       setExpanded((prev) => new Set([...prev].filter((k) => !under(k))));
       setSelectedDir((cur) => (under(cur) ? "" : cur));
     },
-    [projectId, sessionId, rootKey],
+    [projectId, sessionId, namedHost, rootKey],
   );
 
-  const mutations = useFileTreeMutations({ projectId, sessionId, onChanged: relist });
+  const mutations = useFileTreeMutations({
+    projectId,
+    sessionId,
+    hostId: namedHost,
+    onChanged: relist,
+  });
 
   const tree = useTreeUploads({
     projectId,
     sessionId,
+    hostId: namedHost,
     dirs,
     expanded,
     selectedDir,
@@ -220,7 +234,7 @@ export function FilesSidebarView({
     loadDir,
     onTruncated: () =>
       setError("That folder is too large to upload in one go — some files were left out"),
-    onBatchDone: refreshGitStatuses,
+    onBatchDone: () => refreshGitStatuses(checkout),
   });
 
   const moveInto = useCallback(
@@ -240,7 +254,7 @@ export function FilesSidebarView({
     onUpload: tree.onUpload,
     onTruncated: tree.onTruncated,
     move: {
-      tree: { projectId, sessionId: sessionId ?? null },
+      tree: { projectId, sessionId: sessionId ?? null, hostId },
       canMove: (drag) => !blocked(drag.path),
       onMove: (drag, toDir) => void moveInto(drag, toDir),
     },
@@ -251,6 +265,7 @@ export function FilesSidebarView({
   });
 
   const startCreate = (kind: "file" | "dir", inDir = selectedDir) => {
+    if (unavailable !== null) return;
     // Make sure the target folder is visible so the new entry shows up there.
     setSelectedDir(inDir);
     if (!expanded.has(inDir)) expandDir(inDir);
@@ -270,23 +285,17 @@ export function FilesSidebarView({
     setCreating(true);
     try {
       if (newEntry.kind === "file") {
-        await api.writeProjectFile(
-          projectId,
-          target,
-          "",
-          { create: true },
-          sessionTarget(sessionId),
-        );
+        await api.writeProjectFile(projectId, target, "", { create: true }, refTarget(checkout));
       } else {
-        await api.mkdirProjectDir(projectId, target, sessionTarget(sessionId));
+        await api.mkdirProjectDir(projectId, target, refTarget(checkout));
       }
       // The followed project changed mid-request: the new tree owns the view.
       if (activeRoot.current !== forRoot) return;
       setNewEntry(null);
       setError(null);
       await loadDir(selectedDir);
-      refreshGitStatuses();
-      if (newEntry.kind === "file") actions.onOpenFile(projectId, target, sessionId);
+      refreshGitStatuses(checkout);
+      if (newEntry.kind === "file") actions.onOpenFile(projectId, target, checkout);
     } catch (err) {
       if (activeRoot.current !== forRoot) return;
       setError(err instanceof ApiError ? err.message : "Couldn't create it");
@@ -323,7 +332,7 @@ export function FilesSidebarView({
 
   const download = (path: string) => {
     const a = document.createElement("a");
-    a.href = api.projectFileDownloadUrl(projectId, path, sessionTarget(sessionId));
+    a.href = api.projectFileDownloadUrl(projectId, path, refTarget(checkout));
     a.download = "";
     document.body.appendChild(a);
     a.click();
@@ -393,7 +402,7 @@ export function FilesSidebarView({
       {
         key: "open",
         label: "Open",
-        onClick: () => actions.onOpenFile(projectId, entryPath, sessionId),
+        onClick: () => actions.onOpenFile(projectId, entryPath, checkout),
       },
       { key: "download", label: "Download", onClick: () => download(entryPath) },
       ...copyItems,
@@ -455,7 +464,7 @@ export function FilesSidebarView({
                 title={unopenable ? "Symlink to outside the project — can't be opened" : undefined}
                 onClick={() => {
                   setSelectedDir(dirPath);
-                  actions.onOpenFile(projectId, entryPath, sessionId);
+                  actions.onOpenFile(projectId, entryPath, checkout);
                 }}
               >
                 <FileTextIcon size={13} />
@@ -478,6 +487,7 @@ export function FilesSidebarView({
                     startFileDrag(e.dataTransfer, {
                       projectId,
                       sessionId: sessionId ?? null,
+                      hostId,
                       path: entryPath,
                       kind: isDir ? "dir" : "file",
                       rootCwd,
@@ -575,7 +585,7 @@ export function FilesSidebarView({
           },
         ]}
       />
-      <CheckoutChip projectId={projectId} sessionId={checkoutSessionId} choice={checkoutChoice} />
+      <CheckoutPicker ariaLabel="Checkout" {...view.picker} />
       {unavailable !== null && (
         <EmptyStateNote>This checkout isn&apos;t available: {unavailable}</EmptyStateNote>
       )}

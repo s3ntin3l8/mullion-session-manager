@@ -39,7 +39,7 @@ export function useTreeDropTarget(opts: {
   onUpload: (items: UploadItem[], targetDir: string) => void;
   onTruncated?: () => void;
   move?: {
-    tree: { projectId: number; sessionId: number | null };
+    tree: { projectId: number; sessionId: number | null; hostId?: string };
     /** Extra veto, e.g. a file with unsaved edits. */
     canMove?: (drag: FileDragPayload, toDir: string) => boolean;
     onMove: (drag: FileDragPayload, toDir: string) => void;

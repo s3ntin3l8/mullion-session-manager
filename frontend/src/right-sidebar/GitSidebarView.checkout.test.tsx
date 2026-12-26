@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GitSidebarView } from "./GitSidebarView.js";
-import { CheckoutChip } from "./CheckoutChip.js";
 import { useCheckoutTarget } from "../hooks/useCheckoutTarget.js";
 import { useDashboardStore } from "../store/index.js";
 import { api } from "../api/index.js";
@@ -95,7 +94,6 @@ function Harness() {
         checkoutChoice={choice}
         actions={actions}
       />
-      <CheckoutChip projectId={1} sessionId={checkoutSessionId} choice={choice} />
     </>
   );
 }
@@ -222,11 +220,6 @@ describe("Source Control checkout picker", () => {
     expect(picker()).toHaveTextContent("macbook · feat/live");
     choose("default");
     expect(picker()).toHaveTextContent("Primary · main");
-  });
-
-  it("says in the Files chip that a named host is not shown there", async () => {
-    await chooseMac();
-    expect(screen.getByText(/Files can't show macbook yet/)).toBeInTheDocument();
   });
 
   it("starts sessions on the chosen host and leaves out what only the project's has", async () => {

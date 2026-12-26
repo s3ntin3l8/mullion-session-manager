@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { pickDropdownOption } from "../test/dropdown.js";
 import userEvent from "@testing-library/user-event";
 import { FilesSidebarView } from "./FilesSidebarView.js";
 import { api, ApiError } from "../api/index.js";
@@ -437,18 +438,17 @@ describe("FilesSidebarView", () => {
       });
     });
 
-    it("lists the session's checkout, labels it, and opens files in it", async () => {
+    it("lists the session's checkout, names it, and opens files in it", async () => {
       const user = userEvent.setup();
       render(<FilesSidebarView projectId={4} checkoutSessionId={9} actions={actions} />);
       await screen.findByText("README.md");
       expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", { sessionId: 9 });
-      expect(screen.getByText("local · feat-x")).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: "Checkout" })).toHaveTextContent("local");
       await user.click(screen.getByText("README.md"));
       expect(actions.onOpenFile).toHaveBeenCalledWith(4, "README.md", 9);
     });
 
     it("offers the project default checkout as an explicit choice", async () => {
-      const user = userEvent.setup();
       const onChange = vi.fn();
       const choice = { followedSessionId: 9, selection: { kind: "session" as const }, onChange };
       const { rerender } = render(
@@ -460,7 +460,7 @@ describe("FilesSidebarView", () => {
         />,
       );
       await screen.findByText("README.md");
-      await user.click(screen.getByRole("button", { name: "Show project default" }));
+      pickDropdownOption(screen.getByRole("combobox", { name: "Checkout" }), "default");
       expect(onChange).toHaveBeenCalledWith({ kind: "default" });
       // The parent resolves the choice to the project's own checkout.
       rerender(
@@ -472,8 +472,7 @@ describe("FilesSidebarView", () => {
         />,
       );
       await waitFor(() => expect(api.listProjectFiles).toHaveBeenLastCalledWith(4, "", undefined));
-      expect(screen.getByText("local · Project default")).toBeTruthy();
-      await user.click(screen.getByRole("button", { name: "Show session checkout" }));
+      pickDropdownOption(screen.getByRole("combobox", { name: "Checkout" }), "session");
       expect(onChange).toHaveBeenLastCalledWith({ kind: "session" });
     });
 
@@ -544,11 +543,10 @@ describe("FilesSidebarView", () => {
       unsubscribe();
     });
 
-    it("shows no chip for a session in the project's own checkout", async () => {
+    it("shows no picker when there is only the project's own checkout", async () => {
       render(<FilesSidebarView projectId={4} checkoutSessionId={null} actions={actions} />);
       await screen.findByText("README.md");
-      expect(screen.getByText("local · Project default")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Show project default" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Checkout" })).toBeNull();
     });
   });
 
@@ -565,7 +563,7 @@ describe("FilesSidebarView", () => {
       render(<FilesSidebarView projectId={4} checkoutSessionId={9} actions={actions} />);
       await screen.findByText("README.md");
       expect(api.listProjectFiles).toHaveBeenCalledWith(4, "", { sessionId: 9 });
-      expect(screen.getByText("Mac mini · app")).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: "Checkout" })).toHaveTextContent("Mac mini");
     });
   });
 
@@ -802,6 +800,7 @@ describe("FilesSidebarView", () => {
       expect(JSON.parse(dt.getData("application/x-mullion-file"))).toEqual({
         projectId: 4,
         sessionId: null,
+        hostId: "local",
         path: "README.md",
         kind: "file",
         rootCwd: "/work/app",
