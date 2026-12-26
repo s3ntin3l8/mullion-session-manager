@@ -6,6 +6,7 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { sessions, tasks } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
+import { CLEARED_BUDGET } from "./task-budget.js";
 import {
   effectivePlacementRequirement,
   serializePlacementRequirement,
@@ -127,6 +128,7 @@ async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: numb
     .set({
       status: "claimed",
       claimedAt: null,
+      ...CLEARED_BUDGET,
       startedAt: null,
       failureDiagnostics: null,
       dispatchHeld: false,
