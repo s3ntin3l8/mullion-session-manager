@@ -23,6 +23,7 @@ function task(over: Partial<typeof tasks.$inferSelect> = {}) {
     lastReviewVerdict: "changes-requested",
     lastReviewVerdictAt: VERDICT_AT,
     lastReviewedHeadSha: "aaa",
+    reviewCoveredHeadSha: "aaa",
     claimedAt: new Date("2025-12-31T00:00:00Z"),
     ...over,
   } as typeof tasks.$inferSelect;
@@ -33,6 +34,14 @@ describe("priorRoundFor", () => {
     const prior = priorRoundFor(task(), "bbb");
     expect(prior).toMatchObject({ reviewedSha: "aaa", approved: false });
     expect(prior!.findings).toContain("Round 2");
+  });
+
+  it("keeps the covered head as the base when a re-arm stamped the new one", () => {
+    expect(priorRoundFor(task({ lastReviewedHeadSha: "bbb" }), "bbb")?.reviewedSha).toBe("aaa");
+  });
+
+  it("is undefined when no covered head was recorded — a full review", () => {
+    expect(priorRoundFor(task({ reviewCoveredHeadSha: null }), "bbb")).toBeUndefined();
   });
 
   it("marks an approved-with-suggestions round as approved", () => {

@@ -41,6 +41,7 @@ vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegratio
 vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
+const lifecycle = await import("../../src/services/session-lifecycle.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -59,6 +60,7 @@ const {
 
 const START = "startaaa";
 const PUSHED = "pushedbb";
+const PUSHED_AGAIN = "pushedcc";
 
 const changes = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -125,6 +127,7 @@ describe("reconcileTasks — the review after a human push", () => {
       roundOwesCommit: true,
       roundStartHeadSha: START,
       lastReviewedHeadSha: START,
+      reviewCoveredHeadSha: START,
       lastReviewVerdict: "changes-requested",
       lastReviewVerdictAt: new Date(Date.now() - 120_000),
       reviewFindings:
@@ -192,6 +195,9 @@ describe("reconcileTasks — the review after a human push", () => {
     const { app, taskId } = await parkedAfterEmptyRound("hermes");
     const rearmed = await humanPushes(app, taskId);
     expect(rearmed.reviewRunId).toBe("run-1");
+    expect(mockDispatchTaskReview.mock.calls.at(-1)?.[1]).toMatchObject({
+      target: { headSha: PUSHED, baseSha: START },
+    });
 
     // The auto-returned worker must not read as finished in this same tick.
     mockFinishedSessionIds(app);
@@ -209,6 +215,67 @@ describe("reconcileTasks — the review after a human push", () => {
       humanPushRearmed: false,
     });
     expect(sentPrompt()).toContain("NEW-FINDING");
+  });
+
+  // #4630 — the re-arm stamps the pushed head, which must not become the delta base.
+  it("names the head the previous review covered as the delta base, and re-arms once", async () => {
+    const create = vi.spyOn(lifecycle, "createSessionRecord");
+    // The cap is spent, so the verdict on the first push parks the task again.
+    const { app, taskId } = await parkedAfterEmptyRound("claude", 1);
+    const reviewPrompt = () => String(create.mock.calls.at(-1)?.[1].initialPrompt);
+    // No branch: the reviewed commit is the pull request head.
+    await setTask(app, taskId, { branchName: null });
+    await humanPushes(app, taskId);
+    expect(reviewPrompt()).toContain(`git diff ${START}..HEAD`);
+    expect(await sessionVerdict(app, taskId, STILL_OPEN)).toMatchObject({
+      needsHumanReason: "cap",
+      reviewCoveredHeadSha: PUSHED,
+    });
+
+    prAt(PUSHED_AGAIN);
+    await reconcileTasks(app);
+
+    expect(reviewPrompt()).toContain(`git diff ${PUSHED}..HEAD`);
+    expect(reviewPrompt()).not.toContain(`git diff ${PUSHED_AGAIN}`);
+    const rearmed = await getTask(app, taskId);
+    expect(rearmed).toMatchObject({
+      lastReviewedHeadSha: PUSHED_AGAIN,
+      reviewCoveredHeadSha: PUSHED,
+    });
+    const spawned = create.mock.calls.length;
+    mockFinishedSessionIds(app);
+
+    await reconcileTasks(app);
+
+    expect(create.mock.calls.length).toBe(spawned);
+    expect((await getTask(app, taskId)).reviewSessionId).toBe(rearmed.reviewSessionId);
+    create.mockRestore();
+  });
+
+  it("does not record a covered head when the reviewed commit cannot be read", async () => {
+    const { app, taskId } = await parkedAfterEmptyRound();
+    await humanPushes(app, taskId);
+    await setTask(app, taskId, { branchName: "mullion/task-unreadable" });
+
+    const row = await sessionVerdict(app, taskId, STILL_OPEN);
+
+    expect(row).toMatchObject({
+      lastReviewedHeadSha: PUSHED,
+      reviewCoveredHeadSha: START,
+    });
+  });
+
+  it("asks for a full review when no covered head was recorded", async () => {
+    const create = vi.spyOn(lifecycle, "createSessionRecord");
+    const { app, taskId } = await parkedAfterEmptyRound();
+    await setTask(app, taskId, { reviewCoveredHeadSha: null });
+
+    await humanPushes(app, taskId);
+
+    const prompt = String(create.mock.calls.at(-1)?.[1].initialPrompt);
+    expect(prompt).not.toContain("FOLLOW-UP");
+    expect(prompt).not.toContain("git diff pushedbb..");
+    create.mockRestore();
   });
 
   it("still parks the next worker round when it adds no commit", async () => {

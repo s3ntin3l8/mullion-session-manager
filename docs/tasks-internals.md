@@ -1042,7 +1042,10 @@ an all-`suggestion` review is _approved_ and its suggestions are applied once
 with no re-review — or, all `docs`/`nit`, collected instead (see tasks.md,
 "Collected nits") — though one tagged `kind: "defect"` counts as a
 `warning`), how a follow-up round is a delta review of the range
-since the last reviewed commit, what an `approved` verdict should mean, and the constraint of verifying
+since the last reviewed commit (`reviewCoveredHeadSha`, written only when a
+verdict is ingested — not `lastReviewedHeadSha`, which a human-push re-arm
+stamps with a head nobody has read; with none recorded the review is a full
+one), what an `approved` verdict should mean, and the constraint of verifying
 a diff from inside the worker's own live worktree without dirtying it. It
 gates on the review prompt's own opening line, excludes the worker's prompt
 shape, and is deliberately self-contained: it does not depend on or
