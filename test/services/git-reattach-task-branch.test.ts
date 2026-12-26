@@ -156,7 +156,8 @@ describe("reattachTaskBranch", () => {
     // The main checkout, a folder with no .git of its own, and a missing one.
     const broken = path.join(repo, ".mullion-worktrees", "broken", "mullion-task-7-off-branch");
     fs.mkdirSync(broken, { recursive: true });
-    for (const target of [repo, broken, path.join(repo, "gone")]) {
+    const missing = path.join(repo, "gone", path.basename(worktree));
+    for (const target of [repo, broken, missing]) {
       expect((await reattachTaskBranch(target, branch)).outcome).toBe("unknown");
     }
     expect((await reattachTaskBranch(worktree, "main")).outcome).toBe("unknown");

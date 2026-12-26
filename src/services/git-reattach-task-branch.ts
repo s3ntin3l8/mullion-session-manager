@@ -95,7 +95,6 @@ export async function reattachTaskBranch(
     if (!isSafeAbsolutePath(worktreePath) || !TASK_BRANCH_NAME_RE.test(branch)) {
       return unknown("not a task worktree path and branch");
     }
-    if (!existsSync(worktreePath)) return unknown("the worktree does not exist");
     const gitDir = await taskWorktreeGitDir(worktreePath, branch);
     if (gitDir === null) return unknown("not the task's own worktree");
 
