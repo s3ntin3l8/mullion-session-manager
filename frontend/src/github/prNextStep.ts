@@ -25,7 +25,7 @@ export interface NextStep {
 
 /** What the step needs to know about the PR's Task Master task, when it has one. */
 export interface StepTask {
-  task: Pick<Task, "status" | "rebaseStartedAt" | "mergeError">;
+  task: Pick<Task, "status" | "rebaseStartedAt" | "mergeError" | "mergeWaiting">;
   /** The task's own worker session is alive. */
   workerLive: boolean;
 }
@@ -40,7 +40,7 @@ function taskHandoff(phase: PrPhase | undefined, { task, workerLive }: StepTask)
   if (task.status === "done" && phase === "conflicts") {
     const label = task.rebaseStartedAt
       ? "Auto-rebase in progress"
-      : task.mergeError
+      : task.mergeError && !task.mergeWaiting
         ? "Auto-rebase will retry"
         : "Auto-rebase will fix conflicts";
     return { kind: "none", label, disabled: true };

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `merge_waiting` integer DEFAULT false NOT NULL;

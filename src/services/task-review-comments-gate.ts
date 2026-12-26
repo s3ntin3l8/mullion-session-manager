@@ -73,7 +73,7 @@ export async function readAllReviewComments(
   }
   app.db
     .update(tasks)
-    .set({ mergeError: null, needsHumanReason: clearMergeNeedsHumanReason })
+    .set({ mergeError: null, mergeWaiting: false, needsHumanReason: clearMergeNeedsHumanReason })
     .where(
       and(
         eq(tasks.id, task.id),

@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import type { PrReviewThreadsResult } from "./github-write.js";
@@ -72,6 +72,9 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     endedSupersededAt: null,
     supersededByPrNumber: null,
     supersededLeftoverFiles: null,
+    // A hold that only waited is moot now; a recorded failure is left to the sweep.
+    mergeError: sql<string | null>`CASE WHEN merge_waiting THEN NULL ELSE merge_error END`,
+    mergeWaiting: false,
     needsHumanReason: clearNeedsHumanOnMerge,
     reviewPostPending: clearReviewPostFailedMarker,
     pendingReviewReturn: null,
@@ -81,6 +84,8 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     endedSupersededAt: null;
     supersededByPrNumber: null;
     supersededLeftoverFiles: null;
+    mergeError: SQL<string | null>;
+    mergeWaiting: false;
     needsHumanReason: typeof clearNeedsHumanOnMerge;
     reviewPostPending: typeof clearReviewPostFailedMarker;
     pendingReviewReturn: null;
@@ -107,6 +112,7 @@ export const CLEARED_NEEDS_HUMAN = {
  * hold, so a cleared hold must not leave it armed for the next. */
 export const CLEARED_MERGE_ERROR = {
   mergeError: null,
+  mergeWaiting: false,
   mergeBlockedThreads: null,
   mergeOverrideHeadSha: null,
   needsHumanReason: clearMergeNeedsHumanReason,
@@ -119,6 +125,7 @@ export function clearedFor(reason: string | null | undefined) {
     ...(reason === "review-post-failed"
       ? {
           mergeError: null,
+          mergeWaiting: false,
           mergeBlockedThreads: null,
           mergeOverrideHeadSha: null,
           ...CLEARED_NEEDS_HUMAN,
@@ -143,11 +150,14 @@ export function recordMergeError(
   message: string,
   needsHumanReason?: MergeNeedsHumanReason,
   blockedThreads?: MergeBlockedThreads | null,
+  // The hold needs nobody: the merge happens by itself once what it waits for is done.
+  waiting = false,
 ): void {
   app.db
     .update(tasks)
     .set({
       mergeError: message,
+      mergeWaiting: waiting,
       // A recorded hold replaces the one a "Merge anyway" answered: it must not stay
       // armed for whatever the PR reads as next on the same head.
       mergeOverrideHeadSha: null,

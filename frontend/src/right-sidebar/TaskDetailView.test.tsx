@@ -62,6 +62,7 @@ const task = (o: Partial<Task>): Task => {
     completedAt: null,
     mergedAt: null,
     mergeError: null,
+    mergeWaiting: false,
     releaseError: null,
     ...o,
   } as unknown as Task;

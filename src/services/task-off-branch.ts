@@ -2,7 +2,7 @@
 // host before a round's commit is pushed and before a worker is started again,
 // and hold the task for a human (`needsHumanReason: "off-branch"`) when the
 // worktree cannot be put back on the task's branch.
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { reattachTaskBranch, type ReattachResult } from "./git-reattach-task-branch.js";
@@ -97,7 +97,13 @@ export function parkOffBranch(
 ): void {
   const updated = app.db
     .update(tasks)
-    .set({ needsHumanReason: "off-branch", ciHoldNote: note })
+    .set({
+      needsHumanReason: "off-branch",
+      ciHoldNote: note,
+      // A merge hold that only waited needs a person now: say why in its place.
+      mergeError: sql<string | null>`CASE WHEN merge_waiting THEN ${note} ELSE merge_error END`,
+      mergeWaiting: false,
+    })
     .where(eq(tasks.id, task.id))
     .run();
   if (updated.changes > 0) {

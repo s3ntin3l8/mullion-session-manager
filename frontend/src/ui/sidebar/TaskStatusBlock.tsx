@@ -45,12 +45,19 @@ export function TaskStatusBlock({
   const projectAutoClaimOff = useDashboardStore(
     (s) => s.projects?.find((p) => p.id === task.projectId)?.autoClaim === false,
   );
+  const projectMergesOnApprove = useDashboardStore(
+    (s) => s.projects?.find((p) => p.id === task.projectId)?.mergeOnApprove === true,
+  );
   const badge = taskStatusBadge(task);
   const since = statusSince(task);
   const sinceMs = since ? Date.parse(since) : NaN;
   const attention = needsYouReason(task);
   const step = taskStepIndex(task);
-  const next = taskNextStep(task, { autoClaimPaused, projectAutoClaimOff });
+  const next = taskNextStep(task, {
+    autoClaimPaused,
+    projectAutoClaimOff,
+    projectMergesOnApprove,
+  });
   return (
     <div className="sb-taskstatus" data-testid="task-status-block">
       <div className="sb-taskstatus-head">

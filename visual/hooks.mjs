@@ -651,6 +651,29 @@ async function stubOverlapHold(context) {
   );
 }
 
+// An approved task whose merge only waits for a check (#4565), a copy of the
+// seed's merge-pending one. Added in these scenes' browser context only: a seeded
+// task would show on every other board scene too.
+async function stubWaitingMerge(context) {
+  await patchGet(context, "/api/tasks", (tasks) => {
+    const base = tasks.find((t) => t.title === "Tighten the session cookie flags");
+    if (!base) return tasks;
+    const waiting = {
+      ...base,
+      id: 990,
+      title: "Show the running version on the about page",
+      issueNumber: null,
+      htmlUrl: null,
+      prNumber: 36,
+      prUrl: base.prUrl.replace(/\d+$/, "36"),
+      branchName: "feat/about-version",
+      mergeError: "Waiting for 1 check: visual / visual-check",
+      mergeWaiting: true,
+    };
+    return [...tasks, waiting];
+  });
+}
+
 // The demo's remote host never connects and no project has a path on it, so
 // the handoff dialog would list it as unable to take the session. Here it is
 // online, has Codex, and aurora-web has a checkout there.
@@ -882,6 +905,9 @@ async function stubConversation(context) {
 
 export async function beforeScene({ context, page, scene, cfg }) {
   await patchHosts(context); // first: a scene's own call below replaces it
+  if (/^tasks-(merge-pending|groups|groups-phone)$/.test(scene.name)) {
+    await stubWaitingMerge(context);
+  }
   if (/^terminal-copy(-conversation)?-phone$/.test(scene.name)) await stubFullscreenTerminal(page);
   if (scene.name === "terminal-copy-conversation-phone") await stubConversation(context);
   // These scenes' cards sit in groups that start folded (#4495).

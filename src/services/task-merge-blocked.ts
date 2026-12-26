@@ -29,7 +29,7 @@
 
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
-import { isRedCheckConclusion, isPassingCheckConclusion, type CheckRunResult } from "./github.js";
+import { isRedCheckConclusion, isPassingCheckConclusion } from "./github.js";
 import {
   resolveMullionReviewLogins,
   resolveReviewerToken,
@@ -49,6 +49,7 @@ import {
   type MergeBlockedThreads,
   type MergeNeedsHumanReason,
 } from "./task-merge-human.js";
+import { checkNames, onlyRunningChecks, waitingChecksMessage } from "./task-merge-checks.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { STALE_BASE_NOTE_SUFFIX } from "./task-merge-stale-base.js";
 import { settleWorkflowConflict } from "./task-merge-workflow.js";
@@ -58,28 +59,6 @@ import { isApprovingVerdict } from "./task-prompt.js";
 /** The message a blocked PR falls back to when no check explains it either. */
 const UNEXPLAINED_BLOCKED_MESSAGE =
   "GitHub blocks the merge without giving a reason — look at the pull request on GitHub";
-
-const MAX_NAMED_CHECKS = 5;
-
-/** Names the checks a blocked PR waits for: red, pending or cancelled. */
-function waitingChecksMessage(runs: CheckRunResult[]): string | null {
-  const names = [
-    ...new Set(
-      checkNames(
-        runs,
-        (run) =>
-          run.conclusion === null ||
-          run.conclusion === "cancelled" ||
-          isRedCheckConclusion(run.conclusion),
-      ),
-    ),
-  ];
-  if (names.length === 0) return null;
-  const more = names.length - MAX_NAMED_CHECKS;
-  return `Waiting for ${names.length} check${names.length === 1 ? "" : "s"}: ${names
-    .slice(0, MAX_NAMED_CHECKS)
-    .join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-}
 
 /** What the unexplained-hold log line reports — never the token itself. */
 type UnexplainedHold = {
@@ -100,13 +79,6 @@ type UnexplainedHold = {
 // Per app rather than per module: task ids are only unique within one database.
 const loggedHolds = new WeakMap<FastifyInstance, Set<string>>();
 const MAX_LOGGED_HOLDS = 500;
-
-function checkNames(runs: CheckRunResult[], matches: (run: CheckRunResult) => boolean): string[] {
-  return runs
-    .filter(matches)
-    .map((run) => run.name)
-    .sort();
-}
 
 /**
  * A hold nothing explains can be on a PR GitHub shows another login as
@@ -475,6 +447,15 @@ export async function holdBlockedPullRequest(
     runs.every((run) => run.conclusion === null || isPassingCheckConclusion(run.conclusion))
       ? task.mergeError
       : null;
-  recordMergeError(app, task.id, refreshNote ?? message, needsHumanReason, blockedDetail);
+  // Only when every other cause was ruled out by a read that answered, and no
+  // stalled status replaced the message.
+  const waiting =
+    reviewDecision !== undefined &&
+    threadsRead &&
+    !explainedByReview &&
+    needsHumanReason === undefined &&
+    message === fallback &&
+    onlyRunningChecks(runs);
+  recordMergeError(app, task.id, refreshNote ?? message, needsHumanReason, blockedDetail, waiting);
   return "held";
 }

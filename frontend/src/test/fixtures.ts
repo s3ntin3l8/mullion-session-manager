@@ -269,6 +269,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     ...TASK_DERIVED_DEFAULTS,
     mergeRequestedAt: null,
     mergeError: null,
+    mergeWaiting: false,
     mergeBlockedThreads: null,
     releaseRequestedAt: null,
     releaseError: null,

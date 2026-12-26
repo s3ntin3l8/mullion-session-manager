@@ -112,6 +112,7 @@ async function promoteAndComplete(
       // never has yet.
       mergeRequestedAt: project.mergeOnApprove ? new Date() : null,
       mergeError: null,
+      mergeWaiting: false,
       mergeOverrideHeadSha: null,
       // A human approving past a failed approving-review post acts on the hold
       // (holdsForReviewPost); leave it set and processMergeRequests would skip

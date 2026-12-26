@@ -77,6 +77,22 @@ describe("taskGroup", () => {
   });
 });
 
+describe("a merge hold that only waits (#4565)", () => {
+  const hold = { prNumber: 1, mergeError: "Waiting for 1 check: e2e" };
+
+  it("waits for its merge instead of needing you", () => {
+    const task = done({ ...hold, mergeWaiting: true });
+    expect(taskGroup(task)).toBe("waiting-merge");
+    expect(matchesQuickView(task, "needs-me")).toBe(false);
+  });
+
+  it("is a failed merge when it is not waiting", () => {
+    const task = done(hold);
+    expect(taskGroup(task)).toBe("merge-failed");
+    expect(matchesQuickView(task, "needs-me")).toBe(true);
+  });
+});
+
 describe("columnGroups", () => {
   it("puts every task in exactly one group, in board order, keeping the list's order", () => {
     const tasks = [

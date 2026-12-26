@@ -56,6 +56,7 @@ const TEXT_COLUMNS = [
   "assignee",
   "failureReason",
   "mergeError",
+  "mergeWaiting",
   "mergeBlockedThreads",
   "releaseError",
   "reviewFindings",

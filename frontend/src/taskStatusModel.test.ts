@@ -35,6 +35,7 @@ function task(over: Partial<Task> = {}): Task {
     blockers: [],
     failureReason: null,
     mergeError: null,
+    mergeWaiting: false,
     releaseError: null,
     sessionId: null,
     mergedAt: null,
@@ -144,6 +145,26 @@ describe("taskNextStep", () => {
     ).toBe("Merged, but the release failed: tag exists.");
     expect(taskNextStep(task({ status: "done", prNumber: 4 })).lead).toMatch(/waiting for a merge/);
     expect(taskNextStep(task({ status: "done" })).lead).toMatch(/Nothing left/);
+    const waiting = task({
+      status: "done",
+      prNumber: 4,
+      mergeError: "Waiting for 1 check: e2e",
+      mergeWaiting: true,
+      mergeRequestedAt: null,
+    });
+    expect(taskNextStep(waiting).lead).toBe("Approved. Waiting for 1 check: e2e.");
+    const merges = "Approved. Waiting for 1 check: e2e. It merges by itself when they pass.";
+    expect(taskNextStep(waiting, { projectMergesOnApprove: true }).lead).toBe(merges);
+    expect(taskNextStep({ ...waiting, mergeRequestedAt: "x" }).lead).toBe(merges);
+    const lead = (mergeError: string) =>
+      taskNextStep({ ...waiting, mergeError }, { projectMergesOnApprove: true }).lead;
+    expect(lead("Branch was behind main — an auto-rebase attempt is in progress")).toMatch(
+      /once the rebase is done\.$/,
+    );
+    // The note of a refreshed branch waits on its checks, whatever its files are named.
+    expect(lead("main changed 1 file (rebase.ts): updated the branch, waiting for checks")).toMatch(
+      /when they pass\.$/,
+    );
     expect(taskNextStep(task({ status: "failed", failureReason: "boom" })).lead).toBe("boom");
   });
 });

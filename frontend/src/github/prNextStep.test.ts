@@ -48,6 +48,7 @@ describe("nextStep", () => {
       status: "reviewing" as const,
       rebaseStartedAt: null,
       mergeError: null,
+      mergeWaiting: false,
       ...over,
     });
 
@@ -83,6 +84,10 @@ describe("nextStep", () => {
       expect(nextStep("conflicts", 0, done({ mergeError: "conflicts" }))).toMatchObject({
         label: "Auto-rebase will retry",
         disabled: true,
+      });
+      const waiting = done({ mergeError: "Waiting for 1 check: e2e", mergeWaiting: true });
+      expect(nextStep("conflicts", 0, waiting)).toMatchObject({
+        label: "Auto-rebase will fix conflicts",
       });
       expect(nextStep("conflicts", 0, done())).toMatchObject({
         label: "Auto-rebase will fix conflicts",

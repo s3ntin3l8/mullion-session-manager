@@ -308,7 +308,9 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
       { name: "test", status: "in_progress", conclusion: null },
     ]);
 
-    expect((await tick(app, taskId)).mergeError).toBe(note);
+    const row = await tick(app, taskId);
+    expect(row.mergeError).toBe(note);
+    expect(row.mergeWaiting).toBe(true);
   });
 });
 

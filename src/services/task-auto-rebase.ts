@@ -562,7 +562,14 @@ async function rebaseOnHost(
       // BEFORE the attempts cap below: if this is the last allowed attempt
       // and it's still in flight, it should be allowed to finish, not be
       // reported as "gave up" while it may yet succeed.
-      recordMergeError(app, task.id, "Conflicts with main — an auto-rebase attempt is in progress");
+      recordMergeError(
+        app,
+        task.id,
+        "Conflicts with main — an auto-rebase attempt is in progress",
+        undefined,
+        null,
+        true,
+      );
       return "waiting";
     }
   }
@@ -893,6 +900,7 @@ async function rebaseOnHost(
       rapidExitRetryAfter: null,
       rateLimitMessage: null,
       mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
+      mergeWaiting: true,
     })
     .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["done", "reviewing"])))
     .run();
