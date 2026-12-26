@@ -39,6 +39,32 @@ describe("demo fixture routes", () => {
     await app.close();
   });
 
+  it("store mergeWaiting as the boolean the fixture asked for", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/tasks",
+      payload: {
+        projectId,
+        tasks: [
+          { title: "Failed merge", status: "done", mergeWaiting: false },
+          { title: "Waiting merge", status: "done", mergeWaiting: true },
+        ],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+
+    const rows = app.db.select().from(tasks).where(eq(tasks.projectId, projectId)).all();
+    expect(Object.fromEntries(rows.map((r) => [r.title, r.mergeWaiting]))).toEqual({
+      "Failed merge": false,
+      "Waiting merge": true,
+    });
+    await app.close();
+  });
+
   it("insert tasks in states the REST API refuses, with timestamps as dates", async () => {
     process.env.MULLION_DEMO = "true";
     const app = await buildApp();

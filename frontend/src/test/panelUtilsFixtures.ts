@@ -219,6 +219,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     ...TASK_DERIVED_DEFAULTS,
     mergeRequestedAt: null,
     mergeError: null,
+    mergeWaiting: false,
     releaseRequestedAt: null,
     releaseError: null,
     rebaseStartedAt: null,

@@ -1689,6 +1689,10 @@ export const tasks = sqliteTable(
     // separate column from githubSyncError, which clearGithubSyncError would
     // otherwise clobber independently of this sweep's own state.
     mergeError: text("merge_error"),
+    // `mergeError` is a hold that needs nobody (running checks, a rebase in
+    // progress), not a failure. Written by recordMergeError and cleared wherever
+    // `mergeError` is.
+    mergeWaiting: integer("merge_waiting", { mode: "boolean" }).notNull().default(false),
     // JSON `MergeBlockedThreads` (task-merge-human.ts): which foreign review
     // threads block the merge, written with `needsHumanReason =
     // "blocked-threads"`. Only meaningful while that reason is set; null when

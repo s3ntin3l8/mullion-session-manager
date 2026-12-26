@@ -281,6 +281,7 @@ function withAutoReturnCapped<
     reviewProviderResetAt: Date | null;
     status: string;
     mergeError: string | null;
+    mergeWaiting: boolean;
     ciFailureKind: string | null;
     ciManualRerunHeadSha: string | null;
     lastReviewedHeadSha: string | null;

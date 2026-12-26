@@ -198,6 +198,8 @@ export interface TaskNextStepOptions {
   /** The task's project has auto-claim off: nothing starts its ready tasks,
    * a rate-limit park included. */
   projectAutoClaimOff?: boolean;
+  /** The task's project merges on approval. */
+  projectMergesOnApprove?: boolean;
 }
 
 const PROJECT_AUTO_CLAIM_OFF = "Auto-claim is off for this project. Start it yourself.";
@@ -299,6 +301,15 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
     }
     case "done":
       if (task.endedSupersededAt) return { lead: `${supersededText(task)}.` };
+      if (task.mergeError && task.mergeWaiting) {
+        const merges = opts.projectMergesOnApprove === true || task.mergeRequestedAt !== null;
+        // Cosmetic only: a rebase does not "pass"; every other waiting hold is on checks.
+        const until = task.mergeError.endsWith("auto-rebase attempt is in progress")
+          ? "once the rebase is done"
+          : "when they pass";
+        const then = merges ? ` It merges by itself ${until}.` : "";
+        return { lead: `Approved. ${task.mergeError}.${then}` };
+      }
       if (task.mergeError) {
         return {
           lead: `Approved, but the merge failed: ${task.mergeError}. Fix it on GitHub or merge by hand.`,

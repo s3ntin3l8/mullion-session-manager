@@ -3181,12 +3181,20 @@ superseded runs (`cancel-in-progress` in `.github/workflows/ci-cd.yml` and
 `visual.yml`), so a cancelled check on a head is an ordinary state, not an
 exotic one. Both arms therefore re-run nothing, spend no budget
 (`coverageReuploadCount` stays 0) and keep their OWN message — the `unstable`
-arm's "A non-required check is failing or still running", the `blocked` arm's
-"Required checks are red or still pending" — instead of naming a stuck status
+arm's "A non-required check is failing or still running" (or "Waiting for N
+checks: …" while checks only run), the `blocked` arm's "Required checks are red
+or still pending" — instead of naming a stuck status
 and telling the human to re-upload the coverage by hand, which is the wrong
 lever for a cancelled check. The two questions have two predicates:
 `isPassingCheckConclusion` (`github.ts`) asks whether a check satisfies the
 merge gate, `isRedCheckConclusion` asks whether it is red.
+
+**A hold that only waits is flagged (`tasks.merge_waiting`, `#4565`).**
+`recordMergeError` stores it with the message, and every write of `mergeError`
+sets or clears it; the frontend reads it as `mergeWaiting` rather than parsing
+the message. It is true only when the check list was read, something is still
+queued or running, nothing is red or cancelled and nothing else holds the merge,
+or while an automatic rebase works on a conflict.
 
 Only the LATEST run of each check name counts towards "green"
 (`latestCheckRunsByName`, `github.ts`): a head can carry several runs of one

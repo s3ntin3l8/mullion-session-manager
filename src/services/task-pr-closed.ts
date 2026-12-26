@@ -70,6 +70,7 @@ async function endAsSupersededIfEmpty(
       supersededLeftoverFiles: 0,
       mergeRequestedAt: null,
       mergeError: null,
+      mergeWaiting: false,
       needsHumanReason: sql<
         string | null
       >`CASE WHEN needs_human_reason = ${PR_CLOSED_REASON} THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
@@ -124,7 +125,7 @@ export async function flagClosedUnmergedDoneTask(
   const message = closedMessage(task.prNumber);
   const { changes } = app.db
     .update(tasks)
-    .set({ needsHumanReason: PR_CLOSED_REASON, mergeError: message })
+    .set({ needsHumanReason: PR_CLOSED_REASON, mergeError: message, mergeWaiting: false })
     .where(
       and(
         eq(tasks.id, task.id),
@@ -142,7 +143,7 @@ export async function flagClosedUnmergedDoneTask(
     // the reason with no message, so put it back.
     app.db
       .update(tasks)
-      .set({ mergeError: message })
+      .set({ mergeError: message, mergeWaiting: false })
       .where(
         and(
           eq(tasks.id, task.id),

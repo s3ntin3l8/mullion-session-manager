@@ -221,6 +221,7 @@ export async function endReviewingTask(
   const common = {
     rebaseStartedAt: null,
     mergeError: null,
+    mergeWaiting: false,
     needsHumanReason: sql<
       string | null
     >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch') THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
@@ -239,6 +240,8 @@ export async function endReviewingTask(
             ...common,
             status: "done" as const,
             ...mergeRecordedSet(mergedAt ?? now, { archivedAt: mergedAt ?? now }),
+            // Ending the review drops any merge error, not only a waiting one.
+            mergeError: null,
           }
         : {
             ...common,

@@ -1324,6 +1324,13 @@
       "when": 1798246689894,
       "tag": "0188_clever_pet_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "6",
+      "when": 1798250793845,
+      "tag": "0189_swift_blue_blade",
+      "breakpoints": true
     }
   ]
 }

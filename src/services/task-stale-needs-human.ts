@@ -74,6 +74,7 @@ function clearReason(
       ? {
           needsHumanReason: null,
           mergeError: null,
+          mergeWaiting: false,
           mergeBlockedThreads: null,
           mergeOverrideHeadSha: null,
         }

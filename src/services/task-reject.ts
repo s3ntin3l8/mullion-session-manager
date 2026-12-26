@@ -307,6 +307,7 @@ export async function reopenApprovedTaskForReject(
       supersededLeftoverFiles: null,
       mergeRequestedAt: null,
       mergeError: null,
+      mergeWaiting: false,
       mergeOverrideHeadSha: null,
       staleBaseRefreshes: 0,
       rebaseStartedAt: null,

@@ -69,7 +69,7 @@ export function taskGroup(t: Task): TaskGroupId | null {
     case "reviewing":
       return reviewingGroup(t);
     case "done":
-      if ((t.mergeError && !isMergeUnconfirmed(t)) || needsYouReason(t) !== null)
+      if ((t.mergeError && !t.mergeWaiting && !isMergeUnconfirmed(t)) || needsYouReason(t) !== null)
         return "merge-failed";
       return isAwaitingMerge(t) ? "waiting-merge" : "done";
     default:

@@ -700,9 +700,11 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
 
   // One situation, one message: the "needs merge" line carries the reason (or,
   // for a request the sweep is working, what it is waiting for) and the PR link.
-  // A recorded mergeError is shown once below, as the error it is.
+  // A recorded mergeError is shown once below, as the error it is; a hold that
+  // only waits is not one, and stays on this line.
+  const waitingHold = task.mergeWaiting ? task.mergeError : null;
   const awaitingReason = task.mergeError
-    ? null
+    ? waitingHold
     : pending
       ? "Merge pending — landing once the branch is up to date and checks are green"
       : awaitingMergeReason(task, mergeOnApprove);
@@ -815,7 +817,7 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
       )}
       {/* The trailing button joins the row; the errors take the lines below it. */}
       {trailing}
-      {task.mergeError && !merged && !unconfirmed && (
+      {task.mergeError && !task.mergeWaiting && !merged && !unconfirmed && (
         <span className="task-detail-error">{task.mergeError}</span>
       )}
       {task.releaseError && <span className="task-detail-error">{task.releaseError}</span>}

@@ -360,4 +360,11 @@ describe("TaskActions on an approved task whose merge is pending", () => {
     expect(screen.getByText("PR is blocked")).toHaveClass("task-detail-error");
     expect(screen.queryByText(/Merge pending/)).not.toBeInTheDocument();
   });
+
+  it("shows a hold that only waits on the status line, not as an error", () => {
+    const mergeError = "Waiting for 1 check: e2e";
+    render(<TaskActions task={{ ...pendingTask, mergeError, mergeWaiting: true }} />);
+    expect(screen.getByText(/Waiting for 1 check: e2e/)).not.toHaveClass("task-detail-error");
+    expect(screen.getByText(/needs merge/).parentElement).toHaveTextContent(mergeError);
+  });
 });

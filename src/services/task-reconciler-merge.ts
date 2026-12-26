@@ -35,6 +35,7 @@ import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { flagClosedUnmergedDoneTask } from "./task-pr-closed.js";
 import { classifyMergeReadiness } from "./merge-readiness.js";
 import { unstableHeldReason } from "./task-merge-override.js";
+import { onlyRunningChecks, waitingChecksMessage } from "./task-merge-checks.js";
 import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
@@ -220,6 +221,9 @@ async function rebaseBehindPullRequest(
       app,
       task.id,
       `Branch was behind ${pr.baseRef} — an auto-rebase attempt is in progress`,
+      undefined,
+      null,
+      true,
     );
     return "waiting";
   }
@@ -450,7 +454,10 @@ async function attemptMerge(
           redChecks: redUnstable,
         });
         if (reopened === "reopened") return;
-        const heldReason = unstableHeldReason(redUnstable);
+        const heldReason =
+          redUnstable.length > 0
+            ? unstableHeldReason(redUnstable)
+            : (waitingChecksMessage(unstableCheckRuns) ?? unstableHeldReason([]));
         // #2904 — a non-Actions status (codecov's `codecov/patch`) that stays
         // `pending` on a green head holds the PR forever, and the red-check
         // path cannot see it (it is pending, not red, and has no workflow run
@@ -470,7 +477,9 @@ async function attemptMerge(
           // that is what `unstable` means, so the status can be named.
           statusNoun: "the non-required check",
         });
-        recordMergeError(app, task.id, coverage.message, coverage.reason);
+        // A stalled status replaces the message; an unread list is empty.
+        const waiting = coverage.message === heldReason && onlyRunningChecks(unstableCheckRuns);
+        recordMergeError(app, task.id, coverage.message, coverage.reason, null, waiting);
         return;
       }
       case "dirty": {

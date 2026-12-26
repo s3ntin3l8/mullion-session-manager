@@ -76,6 +76,7 @@ export async function settleIfLandedElsewhere(
       // Nothing of this task's is waiting to be merged by the sweep any more.
       mergeRequestedAt: null,
       mergeError: null,
+      mergeWaiting: false,
       mergeBlockedThreads: null,
       mergeOverrideHeadSha: null,
       rebaseStartedAt: null,

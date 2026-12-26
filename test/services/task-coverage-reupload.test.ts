@@ -449,9 +449,10 @@ describe("#2904 — a non-Actions status stuck pending after green CI", () => {
       expect(row.coverageReuploadHeadSha).toBeNull();
       // Not a provider stall: nobody is flagged for it.
       expect(row.needsHumanReason).toBeNull();
-      // The arm's own message stands, and it names no stuck status.
-      expect(row.mergeError).toBe("A non-required check is failing or still running");
-      expect(row.mergeError).not.toContain("codecov/patch");
+      // The arm's own message stands (it names what has not passed), and it
+      // is not the stall's wording.
+      expect(row.mergeError).toMatch(/^Waiting for 2 checks: /);
+      expect(row.mergeWaiting).toBe(false);
     } finally {
       // Closed even when an assertion fails: a leaked app keeps the hooks
       // socket bound, and the NEXT test cannot even build one.

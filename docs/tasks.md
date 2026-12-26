@@ -915,7 +915,7 @@ The strip is on every layout, phone included.
   |           | On hold                   | all the rest: file overlap, a usage limit, blockers not checked yet                                      |
   |           | Blocked                   | waiting for a blocker (blocked stacks stay here)                                                         |
   | Done      | Merge failed or needs you | a failed merge, or a task "Needs me" shows (an unconfirmed merge counts, as it does there)               |
-  |           | Waiting for merge         | those the "Awaiting merge" quick view shows                                                              |
+  |           | Waiting for merge         | those the "Awaiting merge" quick view shows, a merge that only waits for running checks or a rebase too  |
   |           | Done                      | all the rest                                                                                             |
 
   Changes or rebase is matched before Waiting for CI or merge. Backlog

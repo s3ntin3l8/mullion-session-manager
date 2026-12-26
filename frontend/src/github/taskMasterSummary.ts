@@ -104,7 +104,8 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
       kind: "stopped",
     };
   }
-  if (t.mergeError) return { reason: `merge failed: ${t.mergeError}`, kind: "failed" };
+  if (t.mergeError && !t.mergeWaiting)
+    return { reason: `merge failed: ${t.mergeError}`, kind: "failed" };
   if (t.releaseError) return { reason: `release failed: ${t.releaseError}`, kind: "failed" };
   return null;
 }
