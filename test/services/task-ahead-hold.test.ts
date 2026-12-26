@@ -9,8 +9,10 @@ import {
   createSessionAndTaskWithBase,
   getTask,
   gitStatus,
+  ciRun,
   mockFinishedSessionIds,
   mockPr,
+  mockSessionInfo,
   openApp,
   setTask,
 } from "../helpers/task-reconciler-harness.js";
@@ -20,6 +22,8 @@ const fake = vi.hoisted(() => ({
   prFiles: vi.fn(),
   rebase: vi.fn(),
   baseRef: vi.fn(),
+  sha: vi.fn(),
+  unpushed: vi.fn(),
 }));
 
 vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
@@ -41,6 +45,15 @@ vi.mock("../../src/services/git-branch-changes.js", () => ({ readBranchChanges: 
 vi.mock("../../src/services/git-branch-ops.js", async (io) => ({
   ...(await io<object>()),
   rebaseBranch: fake.rebase,
+  operationInProgress: async () => false,
+}));
+vi.mock("../../src/services/task-worktree-ahead.js", async (io) => ({
+  ...(await io<object>()),
+  worktreeAheadOfPr: fake.unpushed,
+}));
+vi.mock("../../src/services/git-refs.js", async (io) => ({
+  ...(await io<object>()),
+  resolveCommitSha: fake.sha,
 }));
 vi.mock("../../src/services/task-pr-base-changes.js", async (io) => ({
   ...(await io<object>()),
@@ -51,6 +64,7 @@ const { reconcileTasks, resetDraftPrRetryBackoff } =
   await import("../../src/services/task-reconciler.js");
 const { deriveApprovalState, deriveReviewPhase } =
   await import("../../src/services/task-approval-state.js");
+const { pushFinishedRebases } = await import("../../src/services/task-rebase-push.js");
 const { MAX_AHEAD_HOLD_MS } = await import("../../src/services/task-ahead-hold.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -63,6 +77,10 @@ const {
   mockGetPullRequestByNumber,
   mockFetchCheckRunsForHead,
   mockGetPullRequestReviewDecision,
+  mockHermesUsable,
+  mockDispatchTaskReview,
+  mockPromoteTaskToPR,
+  mockFetchRunsForHead,
 } = reconcilerMocks;
 
 setupReconcilerTestLifecycle("task-ahead-hold");
@@ -89,6 +107,11 @@ beforeEach(() => {
     .mockResolvedValue(new Set(["internal/match.go", "internal/poller.go", "other.go"]));
   fake.rebase.mockReset().mockResolvedValue({ ok: true });
   fake.baseRef.mockReset().mockResolvedValue({ ok: true, value: { baseRef: "origin/main" } });
+  fake.sha.mockReset().mockResolvedValue("sha-new");
+  // What the real comparison answers for a worktree that does not exist.
+  fake.unpushed
+    .mockReset()
+    .mockResolvedValue({ ahead: false, tip: null, carriesCommits: false, sameTree: false });
 });
 
 /** B's worker has just finished its turn; A is approved and waits for its merge. */
@@ -256,6 +279,108 @@ describe("hold before the push for an approved task", () => {
     expect((await tick(app, taskId)).aheadHoldNote).toBeNull();
     expect(pushes(taskId)).toBe(2);
     expect(fake.rebase).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps holding when a failed check of the task ahead was re-run", async () => {
+    // GitHub lists the newest run of a name first; the old attempt stays.
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "CI", conclusion: null },
+      { name: "CI", conclusion: "failure" },
+    ]);
+    const { app, taskId } = await scenario();
+    await tick(app, taskId);
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(0);
+  });
+
+  it("names a single shared file the same way", async () => {
+    fake.prFiles.mockResolvedValue(new Set(["internal/match.go"]));
+    const { app, taskId } = await scenario();
+    expect((await tick(app, taskId)).aheadHoldNote).toBe(
+      "Waiting for #9 to merge first (both change match.go)",
+    );
+  });
+
+  describe("no other pass acts on a held task", () => {
+    /** B has a PR (11) that is ready; only the ahead PR (9) still waits. */
+    async function heldWithPr(patch: Partial<typeof tasks.$inferInsert> = {}) {
+      mockGetPullRequestByNumber.mockImplementation(async (_t, _o, _r, number: number) =>
+        mockPr({ number, mergeableState: number === 9 ? "unknown" : "clean" }),
+      );
+      // Green CI, so that only the hold stands between the task and a review.
+      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+      const built = await scenario();
+      await setTask(built.app, built.taskId, {
+        prNumber: 11,
+        prUrl: "https://github.com/o/r/pull/11",
+        branchName: "mullion/task-b",
+        ...patch,
+      });
+      return built;
+    }
+
+    async function expectStillHeld(app: TestApp, taskId: number) {
+      await tick(app, taskId);
+      const row = await tick(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.aheadHoldNote).toContain("Waiting for #9");
+      expect(pushes(taskId)).toBe(0);
+      return row;
+    }
+
+    it("spawns no review agent", async () => {
+      const { app, taskId } = await heldWithPr({ reviewAgent: "claude" });
+      expect((await expectStillHeld(app, taskId)).reviewSessionId).toBeNull();
+    });
+
+    it("dispatches no Hermes review", async () => {
+      mockHermesUsable.mockReturnValue(true);
+      const { app, taskId } = await heldWithPr({ reviewAgent: "hermes" });
+      await expectStillHeld(app, taskId);
+      expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+    });
+
+    /** Held first, then the handle a suggestions round keeps for its carried approval. */
+    async function heldWithCarriedApproval() {
+      fake.unpushed.mockResolvedValue({ ahead: true });
+      const built = await heldWithPr();
+      await tick(built.app, built.taskId);
+      // The review session is the worker's finished one: any real row will do.
+      const { sessionId, projectId } = await getTask(built.app, built.taskId);
+      await setTask(built.app, built.taskId, {
+        reviewSessionId: sessionId,
+        reviewFindingsIngestedSessionId: sessionId,
+        lastReviewVerdict: "clean",
+        approvalCarriedAt: new Date(),
+        workflowApprovedSha: "sha-new",
+      });
+      built.app.db
+        .update(projects)
+        .set({ autoApprove: true })
+        .where(eq(projects.id, projectId))
+        .run();
+      return built;
+    }
+
+    it("neither auto-approves it nor pushes its head as unpushed", async () => {
+      mockPromoteTaskToPR.mockResolvedValue({ ok: true, prUrl: "u", prNumber: 11 });
+      const { app, taskId } = await heldWithCarriedApproval();
+      await expectStillHeld(app, taskId);
+      expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
+    });
+
+    it("does not push its finished rebase", async () => {
+      const { app, taskId } = await heldWithPr();
+      await tick(app, taskId);
+      await setTask(app, taskId, {
+        rebaseSpawnHeadSha: "sha-head",
+        rebaseStartedAt: new Date(Date.now() - 60_000),
+      });
+      mockSessionInfo(app, { workFinishedAt: Date.now() });
+      await pushFinishedRebases(app);
+      expect(pushes(taskId)).toBe(0);
+      expect((await getTask(app, taskId)).aheadHoldNote).toContain("Waiting for #9");
+    });
   });
 
   it("does not start a hold under a review that is already running", async () => {

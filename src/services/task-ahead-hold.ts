@@ -10,7 +10,7 @@ import { readBranchChanges } from "./git-branch-changes.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber, getPullRequestReviewDecision } from "./github-write.js";
-import { isRedCheckConclusion } from "./github.js";
+import { isRedCheckConclusion, latestCheckRunsByName } from "./github.js";
 import { resolveHostBaseRef, resolveHostBranchChanges, resolveRepoRef } from "./host-git.js";
 import { parseHostCwds } from "./host-cwds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -102,7 +102,11 @@ async function readAhead(
         pr.headSha,
         "ahead-hold",
       );
-      if (!checks.ok || checks.runs.some((run) => isRedCheckConclusion(run.conclusion))) {
+      // A superseded run stays on the head: only the latest of each name counts.
+      if (
+        !checks.ok ||
+        latestCheckRunsByName(checks.runs).some((run) => isRedCheckConclusion(run.conclusion))
+      ) {
         return stuck;
       }
     }
@@ -187,8 +191,7 @@ async function findTaskAhead(
 function holdNote(prNumber: number, shared: string[]): string {
   const names = shared.slice(0, MAX_NAMED_FILES).map((f) => path.posix.basename(f));
   if (shared.length > MAX_NAMED_FILES) names.push("…");
-  const verb = shared.length === 1 ? "change" : "both change";
-  return `Waiting for #${prNumber} to merge first (${verb} ${names.join(", ")})`;
+  return `Waiting for #${prNumber} to merge first (both change ${names.join(", ")})`;
 }
 
 /**
@@ -205,7 +208,10 @@ async function rebaseOntoBase(
   if (!task.worktreePath) return false;
   try {
     const hostId = resolveTaskWorkerHost(app, task);
-    const base = await resolveHostBaseRef(app, project.hostId, project.cwd);
+    // Read where the rebase runs: a placed task's project host may be offline.
+    const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+    if (cwd === null) return false;
+    const base = await resolveHostBaseRef(app, hostId, cwd);
     if (!base.ok || base.value.baseRef === "HEAD") return false;
     const result = await resolveBackend(app, hostId).rebaseBranch(
       task.worktreePath,
