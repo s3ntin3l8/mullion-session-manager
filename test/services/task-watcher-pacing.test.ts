@@ -9,11 +9,21 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as HostCapacityModule from "../../src/services/host-capacity.js";
+import type * as HostLoadModule from "../../src/services/host-load.js";
 import type * as RunwayQuarantineModule from "../../src/services/runway-quarantine.js";
 
-const load = vi.hoisted(() => ({ perCore: 0 }));
-// test/setup.ts pins this off for every other suite.
+const load = vi.hoisted(() => ({ perCore: 0, measured: false, container: false }));
+// test/setup.ts pins both off for every other suite.
 vi.unmock("../../src/services/task-claim-pacing-load.js");
+vi.mock("../../src/services/host-container.js", () => ({
+  inLinuxContainer: () => load.container,
+}));
+// No sampler: a real sample taken before a test stubs os.cpus would make the
+// reading depend on how long the run took and how busy this machine was.
+vi.mock("../../src/services/host-load.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof HostLoadModule>()),
+  startHostLoadSampling: () => () => {},
+}));
 // The poll would drop the seeded quota reading: no Runway is configured here.
 vi.mock("../../src/services/runway-quarantine.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RunwayQuarantineModule>();
@@ -23,13 +33,17 @@ vi.mock("../../src/services/host-capacity.js", async (importOriginal) => {
   const actual = await importOriginal<typeof HostCapacityModule>();
   return {
     ...actual,
-    measureHostCapacity: vi.fn(() => ({
-      platform: "linux",
-      logicalCores: 4,
-      loadAverage1m: load.perCore * 4,
-      memory: { totalBytes: 2, freeBytes: 1 },
-      sessions: { tracked: 0, alive: 0 },
-    })),
+    measureHostCapacity: vi.fn((app) =>
+      load.measured
+        ? actual.measureHostCapacity(app)
+        : {
+            platform: "linux",
+            logicalCores: 4,
+            loadAverage1m: load.perCore * 4,
+            memory: { totalBytes: 2, freeBytes: 1 },
+            sessions: { tracked: 0, alive: 0 },
+          },
+    ),
   };
 });
 vi.mock("../../src/services/task-dispatch.js", () => ({
@@ -91,6 +105,9 @@ describe("auto-claim pacing (#4159)", () => {
     cleanup = null;
     vi.useRealTimers();
     load.perCore = 0;
+    load.measured = false;
+    load.container = false;
+    vi.restoreAllMocks();
     resetRunwayQuarantine();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
@@ -159,6 +176,34 @@ describe("auto-claim pacing (#4159)", () => {
     expect(statuses(ready)).toEqual(["claimed", "claimed", "claimed", "ready"]);
     expect(ready.map((id) => claimPacingReason(app, id))).toEqual([null, null, null, null]);
   });
+
+  it.each([
+    [0.5, ["claimed", "claimed", "claimed"]],
+    [0.96, ["ready", "ready", "ready"]],
+  ])(
+    "in a container, ignores the load average with %s of the cores busy (#4563)",
+    async (busy, expected) => {
+      const { ready } = setup();
+      load.measured = true;
+      load.container = true;
+      const platform = process.platform;
+      Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+      const times = { user: busy * 100_000, nice: 0, sys: 0, irq: 0, idle: (1 - busy) * 100_000 };
+      vi.spyOn(os, "cpus").mockReturnValue(
+        Array.from({ length: 4 }, () => ({ times }) as os.CpuInfo),
+      );
+      vi.spyOn(os, "availableParallelism").mockReturnValue(4);
+      vi.spyOn(os, "loadavg").mockReturnValue([1000, 1000, 1000]);
+
+      try {
+        await runOneSweep();
+      } finally {
+        Object.defineProperty(process, "platform", { value: platform, configurable: true });
+      }
+
+      expect(statuses(ready)).toEqual(expected);
+    },
+  );
 
   it("does not pace a queued round, which is work already started", async () => {
     const { projectId, ready } = setup(1);

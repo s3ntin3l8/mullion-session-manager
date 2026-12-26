@@ -1,7 +1,7 @@
 import os from "node:os";
 import type { FastifyInstance } from "fastify";
 import type { HostCapacity } from "../shared/types.js";
-import { hostLoad1m } from "./host-load.js";
+import { hostBusyCores1m, hostLoad1m, hostLoadSource } from "./host-load.js";
 export type { HostCapacity, HostCapacityReport } from "../shared/types.js";
 
 /**
@@ -13,6 +13,8 @@ export interface CapacityDependencies {
   platform: () => string;
   availableParallelism: () => number;
   loadavg: () => number[];
+  busyCores: () => number | null;
+  loadSource: () => "loadavg" | "busy-cores";
   totalmem: () => number;
   freemem: () => number;
 }
@@ -21,6 +23,8 @@ const defaultDependencies: CapacityDependencies = {
   platform: () => process.platform,
   availableParallelism: () => os.availableParallelism(),
   loadavg: () => [hostLoad1m()],
+  busyCores: () => hostBusyCores1m(),
+  loadSource: () => hostLoadSource(),
   totalmem: () => os.totalmem(),
   freemem: () => os.freemem(),
 };
@@ -45,6 +49,8 @@ export function measureHostCapacity(
     platform: dependencies.platform(),
     logicalCores: dependencies.availableParallelism(),
     loadAverage1m: dependencies.loadavg()[0] ?? 0,
+    busyCores1m: dependencies.busyCores(),
+    loadSource: dependencies.loadSource(),
     memory: { totalBytes: dependencies.totalmem(), freeBytes: dependencies.freemem() },
     sessions: {
       tracked: sessions.length,

@@ -6,7 +6,9 @@ import type { FastifyInstance } from "fastify";
 import { measureHostCapacity } from "./host-capacity.js";
 
 /** Null when the core count is unknown, so there is nothing to compare with. */
-export function primaryLoadPerCore(app: FastifyInstance): number | null {
-  const { loadAverage1m, logicalCores } = measureHostCapacity(app);
-  return logicalCores > 0 ? loadAverage1m / logicalCores : null;
+export function primaryLoad(
+  app: FastifyInstance,
+): { loadPerCore: number; loadSource?: "loadavg" | "busy-cores" } | null {
+  const { loadAverage1m, logicalCores, loadSource } = measureHostCapacity(app);
+  return logicalCores > 0 ? { loadPerCore: loadAverage1m / logicalCores, loadSource } : null;
 }

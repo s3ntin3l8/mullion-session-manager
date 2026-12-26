@@ -13,8 +13,10 @@ export interface HostPacingSignal {
   hostId: string;
   /** The host's name for the reason text; null for the primary's own host. */
   name: string | null;
-  /** 1-minute load average per core, from a fresh capacity report only. */
+  /** 1-minute load per core, from a fresh capacity report only. */
   loadPerCore: number;
+  /** What the load was read from; unset for an agent that does not say. */
+  loadSource?: "loadavg" | "busy-cores";
 }
 
 export interface AgentPacingSignal {
@@ -46,6 +48,12 @@ export interface ClaimPacing {
   agents: Map<string, ClaimAllowance>;
 }
 
+/**
+ * The most busy cores per core a host is claimed onto. Busy cores cannot exceed
+ * the core count, so the default limit of 1 would almost never be reached.
+ */
+const MAX_BUSY_CORES_PER_CORE = 0.95;
+
 export function claimPacing(
   signals: ClaimPacingSignals,
   settings: ClaimPacingSettings,
@@ -53,7 +61,11 @@ export function claimPacing(
   const remaining = Math.max(0, signals.remaining);
   const hosts = new Map<string, ClaimAllowance>();
   for (const host of signals.hosts) {
-    if (host.loadPerCore < settings.maxLoadPerCore) continue;
+    const max =
+      host.loadSource === "busy-cores"
+        ? Math.min(settings.maxLoadPerCore, MAX_BUSY_CORES_PER_CORE)
+        : settings.maxLoadPerCore;
+    if (host.loadPerCore < max) continue;
     const where = host.name === null ? "host" : `host ${host.name}`;
     hosts.set(host.hostId, {
       allowed: 0,

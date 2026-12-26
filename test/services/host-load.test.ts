@@ -3,11 +3,18 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 
 import {
   busyCores,
+  hostBusyCores1m,
   hostLoad1m,
+  hostLoadSource,
   startHostLoadSampling,
   HOST_LOAD_SAMPLE_INTERVAL_MS,
   type CpuSnapshot,
 } from "../../src/services/host-load.js";
+
+const container = vi.hoisted(() => ({ on: false }));
+vi.mock("../../src/services/host-container.js", () => ({
+  inLinuxContainer: () => container.on,
+}));
 
 const core = (busy: number, idle: number) => ({ user: busy, nice: 0, sys: 0, irq: 0, idle });
 const cores = (count: number, busy: number, idle: number): CpuSnapshot =>
@@ -64,12 +71,14 @@ describe("hostLoad1m and its sampler", () => {
     setPlatform("win32");
     times = cores(4, 1000, 3000);
     vi.spyOn(os, "cpus").mockImplementation(() => times.map((t) => ({ times: t }) as os.CpuInfo));
+    vi.spyOn(os, "availableParallelism").mockReturnValue(4);
   });
 
   afterEach(() => {
     for (const stop of stops) stop();
     stops = [];
     setPlatform(realPlatform);
+    container.on = false;
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -112,6 +121,16 @@ describe("hostLoad1m and its sampler", () => {
     expect(hostLoad1m()).toBeCloseTo(1);
   });
 
+  it("never reads more busy cores than a CPU quota allows, sampled or since boot", () => {
+    vi.spyOn(os, "availableParallelism").mockReturnValue(2);
+    times = cores(4, 3000, 1000);
+    expect(hostLoad1m()).toBe(2);
+    start();
+    tick(1);
+    expect(hostLoad1m()).toBe(2);
+    expect(hostBusyCores1m()).toBe(2);
+  });
+
   it("returns 0, not NaN, when the counters are empty", () => {
     times = cores(4, 0, 0);
     expect(hostLoad1m()).toBe(0);
@@ -136,11 +155,32 @@ describe("hostLoad1m and its sampler", () => {
     expect(handle.hasRef()).toBe(false);
   });
 
-  it("starts no timer on Linux, and reads os.loadavg() there", () => {
+  it("has no busy-cores reading until a sample covers enough time", () => {
+    expect(hostBusyCores1m()).toBeNull();
+    start();
+    work(1, 16);
+    expect(hostBusyCores1m()).toBeNull();
+    tick(1);
+    expect(hostBusyCores1m()).toBeCloseTo(4);
+  });
+
+  it("samples busy cores on Linux, where the load stays os.loadavg()", () => {
     setPlatform("linux");
     vi.spyOn(os, "loadavg").mockReturnValue([1.5, 0, 0]);
     start();
-    expect(vi.getTimerCount()).toBe(0);
+    tick(0.5);
+    expect(hostBusyCores1m()).toBeCloseTo(2);
+    expect(hostLoadSource()).toBe("loadavg");
     expect(hostLoad1m()).toBe(1.5);
+  });
+
+  it("reads busy cores as the load in a Linux container", () => {
+    setPlatform("linux");
+    container.on = true;
+    vi.spyOn(os, "loadavg").mockReturnValue([1000, 0, 0]);
+    start();
+    tick(0.5);
+    expect(hostLoadSource()).toBe("busy-cores");
+    expect(hostLoad1m()).toBeCloseTo(2);
   });
 });

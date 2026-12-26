@@ -32,6 +32,12 @@ export interface HostSlots {
   limit: number | null;
   running: Task[];
   cpu: MeterValue;
+  /** Load per core, shown under CPU; null where the host has no load average to add. */
+  load: string | null;
+  /** The host reports only a load, as older agents do, so `cpu` is load per core. */
+  cpuFromLoad: boolean;
+  /** CPU or load per core is high enough to warn about. */
+  busy: boolean;
   memory: MeterValue;
   /** Set when the CPU and memory reading is too old to be current: its age. */
   staleAge: string | null;
@@ -61,13 +67,46 @@ function clampPercent(value: number): number {
   return Math.min(100, Math.max(0, value));
 }
 
-/** Load per core. Windows reports a constant 0, which is "no reading", not "idle". */
-function cpuValue(host: Host): MeterValue {
-  const capacity = host.capacity;
-  if (!capacity || !(capacity.logicalCores > 0)) return UNKNOWN;
-  if (capacity.platform === "win32" && capacity.loadAverage1m === 0) return UNKNOWN;
+/** Usage from which a host is warned about. Busy cores cannot exceed 100%. */
+const BUSY_CPU_PERCENT = 95;
+
+type CpuReading = Pick<HostSlots, "cpu" | "load" | "cpuFromLoad" | "busy">;
+
+/**
+ * An older agent sends no busy cores, so its CPU is the load per core; on
+ * Windows its constant 0 is "no reading", not "idle".
+ */
+function loadAsCpu(capacity: NonNullable<Host["capacity"]>): CpuReading {
+  const reading = { load: null, cpuFromLoad: true, busy: false, cpu: UNKNOWN };
+  if (capacity.platform === "win32" && capacity.loadAverage1m === 0) return reading;
   const percent = Math.round((capacity.loadAverage1m / capacity.logicalCores) * 100);
-  return { percent: clampPercent(percent), text: `${percent}%` };
+  return {
+    ...reading,
+    cpu: { percent: clampPercent(percent), text: `${percent}%` },
+    busy: percent >= 100,
+  };
+}
+
+function cpuReading(host: Host): CpuReading {
+  const capacity = host.capacity;
+  if (!capacity || !(capacity.logicalCores > 0)) {
+    return { cpu: UNKNOWN, load: null, cpuFromLoad: true, busy: false };
+  }
+  const busyCores = capacity.busyCores1m;
+  if (busyCores === undefined) return loadAsCpu(capacity);
+  const percent =
+    busyCores === null ? null : clampPercent((busyCores / capacity.logicalCores) * 100);
+  const perCore =
+    capacity.loadSource === "loadavg" ? capacity.loadAverage1m / capacity.logicalCores : null;
+  return {
+    cpu:
+      percent === null
+        ? UNKNOWN
+        : { percent: Math.round(percent), text: `${Math.round(percent)}%` },
+    load: perCore === null ? null : `${perCore.toFixed(1)} per core`,
+    cpuFromLoad: false,
+    busy: (percent !== null && percent >= BUSY_CPU_PERCENT) || (perCore !== null && perCore >= 1),
+  };
 }
 
 function memoryValue(host: Host, text: string | null): MeterValue {
@@ -110,7 +149,7 @@ export function computeHostSlots(
         used: mine.length,
         limit: host.maxConcurrentTasks ?? null,
         running: mine,
-        cpu: cpuValue(host),
+        ...cpuReading(host),
         memory: memoryValue(host, capacity.memory),
         staleAge:
           capacity.known && capacity.stale
@@ -149,17 +188,16 @@ export interface HostDot {
   /** Why it is not green, in the words the accessible name uses; null when it is. */
   reason: string | null;
   offline: boolean;
-  /** CPU load of 100% per core or more, in a current reading. */
+  /** A current reading that warns: see `HostSlots.busy`. */
   overloaded: boolean;
 }
 
-export function hostDot(row: Pick<HostSlots, "host" | "name" | "cpu" | "staleAge">): HostDot {
-  const { host, name, cpu, staleAge } = row;
+export function hostDot(row: Pick<HostSlots, "host" | "name" | "busy" | "staleAge">): HostDot {
+  const { host, name, busy, staleAge } = row;
   const { display, parked } = namedHostStatus(host);
   const offline = display?.dot === "off";
   const grey = offline || parked;
-  // MeterValue.percent is capped at 100, so 100 means "100% or more".
-  const overloaded = !grey && staleAge === null && cpu.percent !== null && cpu.percent >= 100;
+  const overloaded = !grey && staleAge === null && busy;
   let reason: string | null = null;
   if (offline) reason = "offline";
   else if (parked) reason = "parked";

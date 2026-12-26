@@ -406,7 +406,7 @@ export async function buildApp() {
   // to re-arm after a sleep, and an agent needs to revalidate its
   // credential (which may have been rotated while it slept).
   await app.register(suspendWatcherPlugin);
-  // Both roles; only Windows samples (os.loadavg() reports nothing there).
+  // Both roles: every host samples its busy CPU cores.
   await app.register(hostLoadPlugin);
 
   // Issue #1006 — the frontend's global 429 gate (frontend/src/api/client.ts)
