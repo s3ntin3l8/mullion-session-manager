@@ -280,6 +280,22 @@ describe("an idle_prompt after a turn that already ended", () => {
     expect(count()).toEqual({ pings: 1, completed: 1 });
   });
 
+  it("does not end it again while the human types a draft", async () => {
+    const { session, at, count } = await startedSession();
+    at(10, stop);
+    session.write("a draft");
+    at(70, idlePrompt);
+    expect(count()).toEqual({ pings: 1, completed: 1 });
+  });
+
+  it("ends a prompted turn that sent neither turn_start nor Stop", async () => {
+    const { session, at, count } = await startedSession();
+    at(10, stop);
+    session.beginAgentTurn();
+    at(70, idlePrompt);
+    expect(count()).toEqual({ pings: 2, completed: 2 });
+  });
+
   it("ends a turn whose Stop never arrived", async () => {
     const { session, at, count } = await startedSession();
     at(70, idlePrompt);
