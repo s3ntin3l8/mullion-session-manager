@@ -11,7 +11,7 @@ import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { killSession } from "./session-lifecycle.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
-import { sessionReviewedHead } from "./task-behind-worktree.js";
+import { livePrHead, sessionReviewedHead } from "./task-behind-worktree.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import { TASK_REVIEW_STATUS } from "./session-adopt.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
@@ -43,6 +43,7 @@ import {
   taskRereviewRequestPath,
   parseReviewFindings,
   renderReviewFindingsMarkdown,
+  isApprovingVerdict,
 } from "./task-prompt.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -257,8 +258,8 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                   session,
                   info,
                   backend,
-                  ingest: (parsed, finished) =>
-                    ingestReviewOutcome(app, {
+                  ingest: async (parsed, finished) => {
+                    const result = await ingestReviewOutcome(app, {
                       task,
                       project,
                       parsed,
@@ -271,7 +272,10 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                       supersedeInconclusive: true,
                       cleanupFindingsFile: () =>
                         unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
-                    }),
+                    });
+                    // A throw keeps the late file unconsumed, so it is retried.
+                    if (result === "deferred") throw new Error("the reviewed head is unknown");
+                  },
                 });
               }
               return;
@@ -493,6 +497,9 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
  * head the poller last saw is used. `cleanupFindingsFile` runs once the
  * outcome is durable, and also when a concurrent decision beat this write to
  * it.
+ *
+ * Returns "deferred", having written nothing, when an approval on an
+ * auto-approve project cannot yet be compared with the PR head (#4544).
  */
 async function ingestReviewOutcome(
   app: FastifyInstance,
@@ -512,7 +519,7 @@ async function ingestReviewOutcome(
     supersedeInconclusive?: boolean;
     cleanupFindingsFile: () => Promise<void>;
   },
-): Promise<void> {
+): Promise<"deferred" | void> {
   const {
     task,
     project,
@@ -591,10 +598,57 @@ async function ingestReviewOutcome(
   const stall =
     wantsAutoReturn && !capReached ? await detectReviewStall(app, task, project, parsed!) : null;
   const shouldAutoReturn = wantsAutoReturn && !capReached && stall === null;
+  // #737 — one local, not two independent `parsed?.verdict ??
+  // "inconclusive"` expressions: this is both the durable column
+  // value AND the verdict `postReviewFindingsComment` maps onto a
+  // gating review event below, and they can't be allowed to drift.
+  const verdict = parsed?.verdict ?? "inconclusive";
+  // Issue #1039 — the PR head SHA this round's ingested findings are
+  // actually about, read from the existing github-pr-poller.ts cache (an
+  // approving session review also reads it live, below). Best-effort:
+  // a cache miss (poller hasn't hit this repo yet, or no prNumber)
+  // just leaves the column at its previous value, same as any other
+  // best-effort lookup in this loop. A reviewer that was told which head to
+  // review (a run) already knows the answer, which is more exact than whatever
+  // the poller has cached by now.
+  let reviewedHeadSha: string | undefined = input.reviewedHeadSha;
+  // The pull request has commits this session's approval never covered.
+  let headMoved = false;
+  if (reviewedHeadSha === undefined && task.prNumber !== null) {
+    const repoRef = await resolveRepoRef(app, project);
+    const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
+    let prHeadSha = cached?.prs.find((p) => p.number === task.prNumber)?.headSha;
+    // #4544 — an approval is about to be trusted for a merge, and the cache can
+    // lag a push made while the reviewer was working.
+    const approving = latch.kind === "session" && isApprovingVerdict(verdict);
+    // Auto-approve would merge on this verdict, so neither read may be guessed.
+    const mustCompare = approving && project.autoApprove;
+    const deferIngest = (unknown: string): "deferred" => {
+      app.log.warn(
+        { taskId: task.id },
+        `task reconcile: ${unknown} is unknown — the approving review is ingested on a later tick`,
+      );
+      return "deferred";
+    };
+    if (approving) {
+      const live = repoRef ? await livePrHead(app, task, repoRef) : null;
+      if (live === null && mustCompare) return deferIngest("the pull request head");
+      prHeadSha = live ?? prHeadSha;
+    }
+    reviewedHeadSha = prHeadSha;
+    // #4468 — a session reviewer read the worktree, not the pull request.
+    if (prHeadSha !== undefined && latch.kind === "session") {
+      const covered = await sessionReviewedHead(app, task, prHeadSha);
+      if (covered === null && mustCompare) return deferIngest("the reviewed commit");
+      reviewedHeadSha = covered ?? prHeadSha;
+      headMoved = approving && reviewedHeadSha !== prHeadSha;
+    }
+  }
   // Docs and nit suggestions are collected for a later sweep, not applied: the
   // verdict then proceeds like a plain approval. An unfinished run is held for a
   // human, so nothing is collected from it.
   const nits =
+    !headMoved &&
     (latch.kind === "session" || finished) &&
     parsed?.verdict === "approved-with-suggestions" &&
     resolvedTaskMaster.enabled
@@ -612,6 +666,7 @@ async function ingestReviewOutcome(
   // auto-return (a finished review, a worker that can take a seed) but
   // NOT capped — the round it sends costs nothing.
   const wantsSuggestionsRound =
+    !headMoved &&
     nits === null &&
     finished &&
     parsed !== null &&
@@ -647,11 +702,6 @@ async function ingestReviewOutcome(
   // autoReturnTask's own CAS runs, that second CAS simply fails and
   // autoReturnTask returns `{ ok: false }` — no round is spent, no
   // transition is recorded.
-  // #737 — one local, not two independent `parsed?.verdict ??
-  // "inconclusive"` expressions: this is both the durable column
-  // value AND the verdict `postReviewFindingsComment` maps onto a
-  // gating review event below, and they can't be allowed to drift.
-  const verdict = parsed?.verdict ?? "inconclusive";
   // Issue #1038 — folded into this same durable write, not a
   // follow-up write after the GitHub comment post below: this column
   // is the ground truth "the machine actually stopped" signal the
@@ -674,30 +724,12 @@ async function ingestReviewOutcome(
   // output is being ingested (isUsableSignal above), so `capReached`
   // alone already means "a capped task's findings were just
   // ingested" — no separate ingest-pointer comparison needed here.
-  const announcingCap = (capReached || stall !== null) && !wantsSuggestionsRound;
+  const announcingCap = (capReached || stall !== null) && !wantsSuggestionsRound && !headMoved;
   const needsHumanReason: "cap" | ReviewStallReason | null = announcingCap
     ? capReached
       ? "cap"
       : stall
     : null;
-  // Issue #1039 — the PR head SHA this round's ingested findings are
-  // actually about, read from the existing github-pr-poller.ts cache
-  // (zero-cost, no GitHub call from this reconcile tick). Best-effort:
-  // a cache miss (poller hasn't hit this repo yet, or no prNumber)
-  // just leaves the column at its previous value, same as any other
-  // best-effort lookup in this loop. A reviewer that was told which head to
-  // review (a run) already knows the answer, which is more exact than whatever
-  // the poller has cached by now.
-  let reviewedHeadSha: string | undefined = input.reviewedHeadSha;
-  if (reviewedHeadSha === undefined && task.prNumber !== null) {
-    const repoRef = await resolveRepoRef(app, project);
-    const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
-    reviewedHeadSha = cached?.prs.find((p) => p.number === task.prNumber)?.headSha;
-    // #4468 — a session reviewer read the worktree, not the pull request.
-    if (reviewedHeadSha !== undefined && latch.kind === "session") {
-      reviewedHeadSha = await sessionReviewedHead(app, task, reviewedHeadSha);
-    }
-  }
   // #756 — a task that wanted another round but had none left gets one
   // extra sentence folded into the SAME comment, rather than a second
   // post: today's single-comment-per-round shape stays exactly that,
@@ -770,6 +802,20 @@ async function ingestReviewOutcome(
       // Task 409707 — anchors reannounceInconclusiveReviewsAfterGrace's
       // grace window; see that column's own doc comment in schema.ts.
       lastReviewVerdictAt: new Date(now),
+      // #4544 — a new review round for the head this one did not cover, armed
+      // like any other. The ingest marker above no longer matches, so nothing
+      // reads this verdict as the current review's. Spends no round.
+      ...(headMoved
+        ? {
+            reviewSessionId: null,
+            reviewSeedDelivered: null,
+            reviewSpawnClaimedAt: null,
+            ...CLEARED_REVIEW_RUN,
+            // The new round gets its own CI wait and inconclusive re-arm.
+            reviewingAt: new Date(now),
+            inconclusiveReviewRearmCount: 0,
+          }
+        : {}),
       ...(announcingCap
         ? { autoReturnCapAnnouncedAt: new Date(), needsHumanReason }
         : staleReviewFlagPatch(task)),
@@ -814,6 +860,19 @@ async function ingestReviewOutcome(
   // if it were fresh.
   await cleanupFindingsFile();
   if (nits) recordCollectedNits(app, task, nits);
+  if (headMoved && latch.kind === "session") {
+    app.log.info(
+      { taskId: task.id, reviewedHeadSha },
+      "task reconcile: the PR head moved during the review — starting a fresh review",
+    );
+    // The reviewer is an idle TUI that the write above just unlinked.
+    void killSession(app, latch.sessionId).catch((err) => {
+      app.log.warn(
+        { err, taskId: task.id, reviewSessionId: latch.sessionId },
+        "task reconcile: failed to kill the superseded review session",
+      );
+    });
+  }
   // A freshly ingested verdict deserves an immediate auto-approve
   // attempt, not the wait built up by earlier rounds' not-yet-eligible
   // visits.
