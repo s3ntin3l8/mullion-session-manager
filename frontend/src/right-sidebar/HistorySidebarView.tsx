@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { GitHistorySection } from "../git/GitHistorySection.js";
 import type { HistoryScope } from "../api/types.js";
 import { useDashboardStore } from "../store/index.js";
-import { Dropdown } from "../ui/primitives.js";
+import { CheckoutPicker } from "./CheckoutPicker.js";
 import { SidebarHeader } from "./SidebarHeader.js";
 import { VIEW_TITLES } from "./viewTitles.js";
 import type { RightSidebarViewProps } from "./views.js";
@@ -74,17 +74,12 @@ export function HistorySidebarView({ projectId }: RightSidebarViewProps) {
             : []
         }
       />
-      {others.length > 0 && (
-        <div className="history-worktree-filter">
-          <Dropdown
-            small
-            ariaLabel="Worktree filter"
-            value={value}
-            onChange={(next) => setSelection({ projectId, cwd: next, scope })}
-            options={options}
-          />
-        </div>
-      )}
+      <CheckoutPicker
+        ariaLabel="Worktree filter"
+        value={value}
+        onChange={(next) => setSelection({ projectId, cwd: next, scope })}
+        options={options}
+      />
       <GitHistorySection
         projectId={projectId}
         cwd={value || undefined}

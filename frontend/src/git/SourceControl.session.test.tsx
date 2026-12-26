@@ -80,7 +80,9 @@ describe("Source Control follows the session checkout", () => {
     render(view(9));
     await file("remote-only.ts");
     expect(screen.queryAllByText("project-only.ts")).toHaveLength(0);
-    expect(screen.getByText("Mac mini · repo · feat/remote")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Checkout" })).toHaveTextContent(
+      "Mac mini · feat/remote · 2 behind · 1 changed",
+    );
   });
 
   it("switches between two checkouts that share a path", async () => {
@@ -91,7 +93,9 @@ describe("Source Control follows the session checkout", () => {
     expect(screen.queryAllByText("remote-only.ts")).toHaveLength(0);
     rerender(view(10));
     await file("worktree-only.ts");
-    expect(screen.getByText("Primary · feat-x · feat/x")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Checkout" })).toHaveTextContent(
+      "Primary · feat/x · 1 changed",
+    );
   });
 
   it("diffs and edits files in the session's checkout", async () => {
@@ -142,11 +146,5 @@ describe("Source Control follows the session checkout", () => {
     // ...but is still there when the user returns to it.
     rerender(view(9));
     expect(await screen.findByText(/uncommitted changes/)).toBeInTheDocument();
-  });
-
-  it("labels the project-level sections as the project's repository", async () => {
-    render(view(9));
-    await file("remote-only.ts");
-    expect(screen.getByText(/Branches, worktrees and auto-fetch below are/)).toBeInTheDocument();
   });
 });

@@ -17,20 +17,20 @@
   ],
   "git-panel": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
-    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/right-sidebar/CheckoutPicker.tsx",
+    "frontend/src/right-sidebar/useViewCheckout.ts",
     "frontend/src/git/BranchesSection.tsx",
     "frontend/src/git/ChangesSection.tsx",
     "frontend/src/git/WorktreesSection.tsx",
-    "frontend/src/git/HostPullControls.tsx",
     "frontend/src/git/useSourceControl.ts"
   ],
   "git-diff": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
-    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/right-sidebar/CheckoutPicker.tsx",
+    "frontend/src/right-sidebar/useViewCheckout.ts",
     "frontend/src/git/BranchesSection.tsx",
     "frontend/src/git/ChangesSection.tsx",
     "frontend/src/git/WorktreesSection.tsx",
-    "frontend/src/git/HostPullControls.tsx",
     "frontend/src/git/useSourceControl.ts",
     "frontend/src/DiffView.tsx",
     "frontend/src/CommentableDiff.tsx",
@@ -39,11 +39,11 @@
   ],
   "git-diff-comment": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
-    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/right-sidebar/CheckoutPicker.tsx",
+    "frontend/src/right-sidebar/useViewCheckout.ts",
     "frontend/src/git/BranchesSection.tsx",
     "frontend/src/git/ChangesSection.tsx",
     "frontend/src/git/WorktreesSection.tsx",
-    "frontend/src/git/HostPullControls.tsx",
     "frontend/src/git/useSourceControl.ts",
     "frontend/src/DiffView.tsx",
     "frontend/src/CommentableDiff.tsx",
@@ -174,11 +174,11 @@
   "phone-more": ["frontend/src/PhoneModeBar.tsx"],
   "phone-sidebar-view": [
     "frontend/src/right-sidebar/GitSidebarView.tsx",
-    "frontend/src/right-sidebar/CheckoutChip.tsx",
+    "frontend/src/right-sidebar/CheckoutPicker.tsx",
+    "frontend/src/right-sidebar/useViewCheckout.ts",
     "frontend/src/git/BranchesSection.tsx",
     "frontend/src/git/ChangesSection.tsx",
     "frontend/src/git/WorktreesSection.tsx",
-    "frontend/src/git/HostPullControls.tsx",
     "frontend/src/git/useSourceControl.ts"
   ],
   "phone-inbox": [
@@ -203,6 +203,7 @@
   "terminal-motion": ["frontend/src/MobileSessionBar.tsx", "frontend/src/MobileKeyBar.tsx"],
   "history": [
     "frontend/src/right-sidebar/HistorySidebarView.tsx",
+    "frontend/src/right-sidebar/CheckoutPicker.tsx",
     "frontend/src/git/GitHistorySection.tsx",
     "frontend/src/git/HistoryGraph.tsx",
     "frontend/src/git/graphLayout.ts",

@@ -24,11 +24,24 @@ describe("useCheckoutTarget", () => {
 
   it("honours an explicit project-default choice until another session is focused", () => {
     const { result } = renderHook(() => useCheckoutTarget(4));
-    act(() => result.current.choice.onChange(true));
+    act(() => result.current.choice.onChange({ kind: "default" }));
     expect(result.current.checkoutSessionId).toBeNull();
-    expect(result.current.choice).toMatchObject({ followedSessionId: 9, projectDefault: true });
+    expect(result.current.choice).toMatchObject({
+      followedSessionId: 9,
+      selection: { kind: "default" },
+    });
     act(() => useDashboardStore.setState({ activePanelId: "session-10" }));
     expect(result.current.checkoutSessionId).toBe(10);
-    expect(result.current.choice.projectDefault).toBe(false);
+    expect(result.current.choice.selection).toEqual({ kind: "session" });
+  });
+
+  it("holds a named host until the project changes", () => {
+    const { result, rerender } = renderHook(({ id }) => useCheckoutTarget(id), {
+      initialProps: { id: 4 as number | null },
+    });
+    act(() => result.current.choice.onChange({ kind: "host", hostId: "mac" }));
+    expect(result.current.checkoutSessionId).toBeNull();
+    rerender({ id: 5 });
+    expect(result.current.choice.selection).toEqual({ kind: "session" });
   });
 });

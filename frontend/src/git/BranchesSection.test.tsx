@@ -124,7 +124,7 @@ describe("BranchesSection — Pull (issue #3068)", () => {
         kind: "success",
       }),
     );
-    expect(m.pullProjectGitBranch).toHaveBeenCalledWith(1, "in-wt");
+    expect(m.pullProjectGitBranch).toHaveBeenCalledWith(1, "in-wt", undefined);
     expect(m.postProjectGitPull).not.toHaveBeenCalled();
     expect(onReload).toHaveBeenCalled();
   });
@@ -178,7 +178,7 @@ describe("BranchesSection — Pull (issue #3068)", () => {
         kind: "success",
       }),
     );
-    expect(m.postProjectGitPull).toHaveBeenCalledWith(1);
+    expect(m.postProjectGitPull).toHaveBeenCalledWith(1, undefined);
     expect(m.pullProjectGitBranch).not.toHaveBeenCalled();
   });
 

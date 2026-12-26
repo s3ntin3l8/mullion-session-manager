@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { api } from "../api/index.js";
 import { sessionTarget } from "../api/target.js";
 import { BranchDetail } from "../git/BranchDetail.js";
 import { BranchesSection } from "../git/BranchesSection.js";
-import { HostPullControls } from "../git/HostPullControls.js";
 import { ChangesSection } from "../git/ChangesSection.js";
 import {
   INTERRUPTED_PULL_MESSAGE,
@@ -19,14 +18,14 @@ import { useRepoUrl } from "../git/useRepoUrl.js";
 import { WorktreesSection } from "../git/WorktreesSection.js";
 import { PromoteDialog } from "../PromoteDialog.js";
 import { useMullionLinks } from "../hooks/useMullionLinks.js";
-import { contextKey, sessionHostId } from "../lib/checkoutContext.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
 import { PullIcon, RefreshIcon, CheckIcon } from "../ui/icons.js";
 import { Toggle } from "../ui/primitives.js";
 import { Button } from "../ui/sidebar/index.js";
-import { CheckoutChip } from "./CheckoutChip.js";
+import { CheckoutPicker } from "./CheckoutPicker.js";
+import { useViewCheckout } from "./useViewCheckout.js";
 import { SidebarHeader } from "./SidebarHeader.js";
 import { VIEW_TITLES } from "./viewTitles.js";
 import type { RightSidebarViewProps } from "./views.js";
@@ -75,19 +74,18 @@ export function GitSidebarView({
   }, [branchRequest, pruneRequest]);
 
   const project = useDashboardStore((s) => s.projects.find((p) => p.id === projectId));
-  const hosts = useDashboardStore((s) => s.hosts);
-  // The changes and the fetch/pull follow the focused session's checkout (and
-  // its host); branches, worktrees and clone health are the project repository's.
-  const sessionId = checkoutSessionId ?? undefined;
-  const status = useDashboardStore((s) =>
+  // Everything below reads and changes the checkout chosen in the picker.
+  const checkout = useViewCheckout(
+    projectId,
+    checkoutChoice?.followedSessionId ?? checkoutSessionId,
+    checkoutChoice,
+  );
+  const { sessionId, namedHost, target, otherHostId, hostName, unavailable } = checkout;
+  const ctxKey = checkout.key;
+  const storeStatus = useDashboardStore((s) =>
     sessionId === undefined ? s.gitStatuses[projectId] : s.sessionGitStatuses[sessionId],
   );
-  const sessionHost = useDashboardStore((s) => {
-    const session = sessionId === undefined ? null : s.sessions.find((x) => x.id === sessionId);
-    const proj = s.projects.find((p) => p.id === projectId);
-    return session && proj ? sessionHostId(session, proj) : null;
-  });
-  const ctxKey = contextKey(projectId, sessionId, sessionHost ?? "");
+  const status = namedHost === undefined ? storeStatus : checkout.hostStatus?.status;
   const sessions = useDashboardStore((s) => s.sessions);
   const requestOpenSession = useDashboardStore((s) => s.requestOpenSession);
   const declinePromote = useDashboardStore((s) => s.declinePromote);
@@ -101,8 +99,8 @@ export function GitSidebarView({
     (s) => s.settings.sessions.gitAutoFetchIntervalSeconds > 0,
   );
   const repoUrl = useRepoUrl(projectId);
-  const links = useMullionLinks(projectId);
-  const data = useBranchData(projectId);
+  const links = useMullionLinks(projectId, { hostId: otherHostId });
+  const data = useBranchData(projectId, target, unavailable === null);
 
   // A fetch or pull belongs to the checkout it was started in: it runs against
   // that session's host, writes its result to that checkout's status, and only
@@ -114,7 +112,9 @@ export function GitSidebarView({
   const syncError = syncErr?.key === ctxKey ? syncErr.message : null;
   const [promoteOpen, setPromoteOpen] = useState(false);
 
+  // A named host's status is re-read by the refresh trigger, not stored.
   const writeStatus = async (forSession: number | undefined = sessionId) => {
+    if (namedHost !== undefined) return;
     const next = await api.getProjectGitStatus(
       projectId,
       { fresh: true },
@@ -132,11 +132,17 @@ export function GitSidebarView({
     data.reload();
   }, [projectId, data]);
 
-  const health = useCloneHealth(projectId, () => {
-    // The repair rewrites the index; re-read what is on screen.
-    void writeStatus().catch(() => undefined);
-    reloadAll();
-  });
+  const health = useCloneHealth(
+    projectId,
+    () => {
+      // The repair rewrites the index; re-read what is on screen.
+      void writeStatus().catch(() => undefined);
+      // A named host's status is only re-read by the trigger.
+      if (namedHost !== undefined) useDashboardStore.getState().bumpGitRefreshTrigger();
+      reloadAll();
+    },
+    target,
+  );
 
   const doFetch = async () => {
     const key = ctxKey;
@@ -144,7 +150,9 @@ export function GitSidebarView({
     setPending({ key, kind: "fetch" });
     setSyncErr(null);
     try {
-      await fetchProjectGit(projectId, forSession);
+      await (namedHost === undefined
+        ? fetchProjectGit(projectId, forSession)
+        : fetchProjectGit(projectId, undefined, namedHost));
       await writeStatus(forSession);
       reloadAll();
     } catch (err) {
@@ -160,7 +168,9 @@ export function GitSidebarView({
     setPending({ key, kind: "pull" });
     setSyncErr(null);
     try {
-      const result = await pullProjectGit(projectId, forSession);
+      const result = await (namedHost === undefined
+        ? pullProjectGit(projectId, forSession)
+        : pullProjectGit(projectId, undefined, namedHost));
       if (result.pulled) {
         await writeStatus(forSession);
         reloadAll();
@@ -175,19 +185,19 @@ export function GitSidebarView({
   };
 
   const effectiveAutoFetch = autoFetch ?? globalAutoFetch;
-  const isRemote = project != null && project.hostId !== LOCAL_HOST_ID;
-  const hostName = isRemote
-    ? (hosts.find((h) => h.id === project.hostId)?.name ?? project.hostId)
-    : null;
+  const isRemote = checkout.hostId !== LOCAL_HOST_ID && project != null;
   const pendingPromote = sessions.find(
     (s) => s.projectId === projectId && s.status !== "killed" && s.promoteState === "pending",
   );
 
-  if (page.kind === "branch" && data.kind === "ready") {
+  if (page.kind === "branch" && data.kind === "ready" && !unavailable) {
     return (
       <div className="git-sidebar-view">
         <BranchDetail
+          key={ctxKey}
           projectId={projectId}
+          target={target}
+          checkoutHostId={otherHostId}
           name={page.name}
           entry={links.byBranch.get(page.name)}
           isDefault={isDefaultBranchName(page.name, data.data.defaultBranch)}
@@ -197,11 +207,13 @@ export function GitSidebarView({
       </div>
     );
   }
-  if (page.kind === "prune") {
+  if (page.kind === "prune" && !unavailable) {
     return (
       <div className="git-sidebar-view">
         <PruneView
+          key={ctxKey}
           projectId={projectId}
+          target={target}
           onBack={() => go({ kind: "list" })}
           onDone={() => {
             reloadAll();
@@ -213,7 +225,9 @@ export function GitSidebarView({
   }
 
   const busy = fetching || pulling || health.repairing;
-  const subtitle = status ? (
+  // The picker names the host; without one a remote project still says where it is.
+  const onHost = sessionId === undefined && namedHost === undefined && isRemote ? hostName : null;
+  const subtitle = unavailable ? undefined : status ? (
     <>
       <span className="mono">{status.branch}</span>
       {(status.ahead > 0 || commitsBehind(status) > 0) && (
@@ -224,10 +238,10 @@ export function GitSidebarView({
         </>
       )}
       {!status.isClean && ` · ${status.files.length} changed`}
-      {sessionId === undefined && hostName && ` · on ${hostName}`}
+      {onHost && ` · on ${onHost}`}
     </>
-  ) : sessionId === undefined && hostName ? (
-    `on ${hostName}`
+  ) : onHost ? (
+    `on ${onHost}`
   ) : undefined;
 
   return (
@@ -241,7 +255,7 @@ export function GitSidebarView({
             label: fetching ? "Fetching…" : "Fetch",
             icon: RefreshIcon,
             onClick: () => void doFetch(),
-            disabled: busy,
+            disabled: busy || unavailable !== null,
           },
           {
             key: "pull",
@@ -251,7 +265,7 @@ export function GitSidebarView({
                 : "Pull (fast-forward from tracking branch)",
             icon: PullIcon,
             onClick: () => void doPull(),
-            disabled: busy || !status || pullBlockedReason(status) !== null,
+            disabled: busy || unavailable !== null || !status || pullBlockedReason(status) !== null,
           },
           {
             key: "health",
@@ -260,7 +274,7 @@ export function GitSidebarView({
               : "Check clone health (read-only; looks for damage from a background git gc)",
             icon: CheckIcon,
             onClick: () => void health.check(),
-            disabled: health.checking || health.repairing,
+            disabled: unavailable !== null || health.checking || health.repairing,
             dot: healthDot(health),
           },
         ]}
@@ -276,126 +290,149 @@ export function GitSidebarView({
             : []
         }
       />
-      <CheckoutChip projectId={projectId} sessionId={checkoutSessionId} choice={checkoutChoice} />
+      <CheckoutPicker ariaLabel="Checkout" {...checkout.picker} />
       <div className="sc-scroll">
-        <HostPullControls project={project} />
-        {sessionId !== undefined && (
-          <div className="sc-note">
-            Changes and the toolbar fetch/pull use this session&apos;s checkout. Branches, worktrees
-            and auto-fetch below are the project&apos;s repository.
-          </div>
-        )}
-        <div className="sc-autofetch">
-          <Toggle
-            size="small"
-            on={effectiveAutoFetch}
-            ariaLabel="Auto-fetch"
-            onChange={(v) => void toggleAutoFetch(projectId, v)}
-          />
-          <span>Auto-fetch</span>
-          {autoFetch === null ? (
-            <span className="sc-dim" title="Inherited from global settings">
-              (global)
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="sc-link"
-              title="Reset to the global default"
-              onClick={() => void toggleAutoFetch(projectId, null)}
-            >
-              reset
-            </button>
-          )}
-        </div>
-
-        {pendingPromote && project && (
-          <div className="sc-callout sc-callout--warn" role="status">
-            <b>Promote requested</b> by{" "}
-            <span className="mono">{pendingPromote.name ?? `session ${pendingPromote.id}`}</span> —
-            move the session into a worktree.
-            <div className="sc-callout-cta">
-              <Button size="sm" variant="primary" onClick={() => setPromoteOpen(true)}>
-                Review…
-              </Button>
-              <Button size="sm" onClick={() => void declinePromote(pendingPromote.id)}>
-                Decline
-              </Button>
-            </div>
-          </div>
-        )}
-        <Presence when={Boolean(promoteOpen && pendingPromote && project)}>
-          {promoteOpen && pendingPromote && project && (
-            <PromoteDialog
-              session={pendingPromote}
-              project={project}
-              onClose={() => setPromoteOpen(false)}
-              onPromoted={(s) => requestOpenSession(s.id)}
-            />
-          )}
-        </Presence>
-
-        {syncError && (
-          <div className="sc-row-error" role="alert">
-            {syncError}
-          </div>
-        )}
-        {syncError === INTERRUPTED_PULL_MESSAGE && (
-          <FinishPull
-            key={ctxKey}
-            projectId={projectId}
-            sessionId={sessionId}
-            onDone={(message) => {
-              setSyncErr(message ? { key: ctxKey, message } : null);
-              void writeStatus(sessionId).catch(() => undefined);
-              reloadAll();
-            }}
-          />
-        )}
-        <CloneHealthNotes health={health} busy={fetching || pulling} />
-
-        <ChangesSection
-          projectId={projectId}
-          sessionId={checkoutSessionId}
-          onEditFile={(path) => actions.onOpenFile(projectId, path, sessionId)}
-        />
-
-        {data.kind === "loading" && <div className="sc-empty">Loading branches…</div>}
-        {data.kind === "none" && (
-          <div className="sc-empty">
-            {isRemote ? "Branches are not available for this host." : "Not a git repository."}
-          </div>
-        )}
-        {data.kind === "error" && (
+        {unavailable ? (
           <div className="sc-unreachable" role="alert">
-            <b>{isRemote ? `Host ${hostName} is unreachable` : "Could not load branches"}</b>
-            <span>
-              {isRemote ? "Branches and worktrees can’t be listed right now." : data.message}
-            </span>
-            <Button size="sm" onClick={data.reload}>
-              Retry
-            </Button>
+            <b>
+              Host {hostName} is {unavailable}
+            </b>
+            <span>Nothing can be read from its checkout until it is back.</span>
           </div>
-        )}
-        {data.kind === "ready" && (
+        ) : (
           <>
-            <BranchesSection
+            <div className="sc-autofetch">
+              <Toggle
+                size="small"
+                on={effectiveAutoFetch}
+                ariaLabel="Auto-fetch"
+                onChange={(v) => void toggleAutoFetch(projectId, v)}
+              />
+              <span>Auto-fetch</span>
+              {autoFetch === null ? (
+                <span className="sc-dim" title="Inherited from global settings">
+                  (global)
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="sc-link"
+                  title="Reset to the global default"
+                  onClick={() => void toggleAutoFetch(projectId, null)}
+                >
+                  reset
+                </button>
+              )}
+            </div>
+
+            {pendingPromote && project && (
+              <div className="sc-callout sc-callout--warn" role="status">
+                <b>Promote requested</b> by{" "}
+                <span className="mono">
+                  {pendingPromote.name ?? `session ${pendingPromote.id}`}
+                </span>{" "}
+                — move the session into a worktree.
+                <div className="sc-callout-cta">
+                  <Button size="sm" variant="primary" onClick={() => setPromoteOpen(true)}>
+                    Review…
+                  </Button>
+                  <Button size="sm" onClick={() => void declinePromote(pendingPromote.id)}>
+                    Decline
+                  </Button>
+                </div>
+              </div>
+            )}
+            <Presence when={Boolean(promoteOpen && pendingPromote && project)}>
+              {promoteOpen && pendingPromote && project && (
+                <PromoteDialog
+                  session={pendingPromote}
+                  project={project}
+                  onClose={() => setPromoteOpen(false)}
+                  onPromoted={(s) => requestOpenSession(s.id)}
+                />
+              )}
+            </Presence>
+
+            {syncError && (
+              <div className="sc-row-error" role="alert">
+                {syncError}
+              </div>
+            )}
+            {otherHostId !== undefined && (
+              <div className="sc-note">Auto-fetch applies to the project&apos;s own checkout.</div>
+            )}
+            {syncError === INTERRUPTED_PULL_MESSAGE && (
+              <FinishPull
+                key={ctxKey}
+                projectId={projectId}
+                sessionId={sessionId}
+                hostId={namedHost}
+                onDone={(message) => {
+                  setSyncErr(message ? { key: ctxKey, message } : null);
+                  void writeStatus(sessionId).catch(() => undefined);
+                  reloadAll();
+                }}
+              />
+            )}
+            <CloneHealthNotes health={health} busy={fetching || pulling} />
+
+            <ChangesSection
+              key={`changes:${ctxKey}`}
               projectId={projectId}
-              branches={data.data.branches}
-              worktrees={data.data.worktrees}
-              defaultBranch={data.data.defaultBranch}
-              links={links}
-              onOpenBranch={(name) => go({ kind: "branch", name })}
-              onPrune={() => go({ kind: "prune" })}
-              onReload={reloadAll}
+              sessionId={sessionId ?? null}
+              host={
+                namedHost === undefined
+                  ? undefined
+                  : {
+                      hostId: namedHost,
+                      status: checkout.hostStatus?.status,
+                      error: checkout.hostStatus?.error ?? null,
+                    }
+              }
+              onEditFile={(path) => actions.onOpenFile(projectId, path, sessionId)}
             />
-            <WorktreesSection
-              projectId={projectId}
-              worktrees={data.data.worktrees}
-              branches={data.data.branches}
-              links={links}
-              onReload={reloadAll}
-            />
+
+            {data.kind === "loading" && <div className="sc-empty">Loading branches…</div>}
+            {data.kind === "none" && (
+              <div className="sc-empty">
+                {isRemote ? "Branches are not available for this host." : "Not a git repository."}
+              </div>
+            )}
+            {data.kind === "error" && (
+              <div className="sc-unreachable" role="alert">
+                <b>{isRemote ? `Host ${hostName} is unreachable` : "Could not load branches"}</b>
+                <span>
+                  {isRemote ? "Branches and worktrees can’t be listed right now." : data.message}
+                </span>
+                <Button size="sm" onClick={data.reload}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {data.kind === "ready" && (
+              <Fragment key={ctxKey}>
+                <BranchesSection
+                  projectId={projectId}
+                  target={target}
+                  otherHostId={otherHostId}
+                  branches={data.data.branches}
+                  worktrees={data.data.worktrees}
+                  defaultBranch={data.data.defaultBranch}
+                  links={links}
+                  onOpenBranch={(name) => go({ kind: "branch", name })}
+                  onPrune={() => go({ kind: "prune" })}
+                  onReload={reloadAll}
+                />
+                <WorktreesSection
+                  projectId={projectId}
+                  otherHostId={otherHostId}
+                  worktrees={data.data.worktrees}
+                  branches={data.data.branches}
+                  links={links}
+                  onReload={reloadAll}
+                />
+              </Fragment>
+            )}
           </>
         )}
       </div>

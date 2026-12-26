@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "../api/index.js";
+import type { CheckoutTarget } from "../api/target.js";
 import type { GitBranchInfo, PROrWithChecks, GitWorktreeInfo } from "../api/types.js";
 import { PHASE_LABEL } from "../github/prPhase.js";
 import { describeError } from "../lib/describeError.js";
@@ -60,6 +61,10 @@ function branchTone(
 
 export interface BranchesSectionProps {
   projectId: number;
+  /** The chosen checkout; omitted = the project's own. */
+  target?: CheckoutTarget;
+  /** Set when that checkout is on another host than the project's own. */
+  otherHostId?: string;
   branches: readonly GitBranchInfo[];
   worktrees: readonly GitWorktreeInfo[];
   defaultBranch: string | null | undefined;
@@ -72,6 +77,8 @@ export interface BranchesSectionProps {
 /** Search, grouped branch rows with Mullion links, hover actions, and the Prune entry. */
 export function BranchesSection({
   projectId,
+  target,
+  otherHostId,
   branches,
   worktrees,
   defaultBranch,
@@ -127,7 +134,7 @@ export function BranchesSection({
   // the server never has an unmerged/task refusal left to bounce back.
   const deleteBranch = async (name: string) => {
     try {
-      const result = await api.deleteProjectGitBranch(projectId, name, true);
+      const result = await api.deleteProjectGitBranch(projectId, name, true, target);
       if (result.deleted) {
         setError(name, null);
         refreshGitEverywhere(projectId);
@@ -149,13 +156,13 @@ export function BranchesSection({
     setMoving(true);
     const outcome =
       kind === "pull"
-        ? await runBranchPull(projectId, b)
+        ? await runBranchPull(projectId, b, target)
         : await runBranchOp(
             projectId,
             () =>
               kind === "checkout"
-                ? api.checkoutProjectGitBranch(projectId, name)
-                : api.rebaseProjectGitBranch(projectId),
+                ? api.checkoutProjectGitBranch(projectId, name, target)
+                : api.rebaseProjectGitBranch(projectId, undefined, target),
             kind === "checkout" ? () => `Checked out ${name}.` : rebaseNotice,
           );
     setMoving(false);
@@ -175,7 +182,7 @@ export function BranchesSection({
     if (opening.has(flightKey)) return;
     setOpening((prev) => new Set(prev).add(flightKey));
     try {
-      await openSessionOn(projectId, { branch: name });
+      await openSessionOn(projectId, { branch: name }, otherHostId);
       setError(name, null);
     } catch (err) {
       setError(name, { message: describeError(err, "Could not start a session.") });
@@ -216,6 +223,7 @@ export function BranchesSection({
       {creating && (
         <NewBranchForm
           projectId={projectId}
+          target={target}
           defaultFrom={
             defaultBranch?.replace(/^refs\/remotes\//, "") ??
             branches.find((b) => b.isCurrent)?.name ??
@@ -394,28 +402,38 @@ export function BranchesSection({
                     >
                       <PlayTriangleIcon size={13} />
                     </IconButton>
-                    <IconButton
-                      label={
-                        branchPreview.installing.has(`branch:${b.name}`)
-                          ? INSTALLING_LABEL
-                          : `${entry?.preview ? "Open preview" : "Preview this branch"}${previewHostNote}`
-                      }
-                      onClick={() =>
-                        void branchPreview.open(
-                          { kind: "branch", branch: b.name, isCurrent: b.isCurrent },
-                          entry?.preview,
-                        )
-                      }
-                      disabled={branchPreview.starting.has(`branch:${b.name}`)}
-                    >
-                      <GlobeIcon size={13} />
-                    </IconButton>
-                    <IconButton
-                      label="View in History"
-                      onClick={() => openRightSidebarHistory(projectId, `branch:${b.name}`)}
-                    >
-                      <HistoryIcon size={13} />
-                    </IconButton>
+                    {/* Both are the project's own checkout's: on another host
+                        they would run or show something else. */}
+                    {otherHostId === undefined && (
+                      <>
+                        <IconButton
+                          label={
+                            branchPreview.installing.has(`branch:${b.name}`)
+                              ? INSTALLING_LABEL
+                              : `${entry?.preview ? "Open preview" : "Preview this branch"}${previewHostNote}`
+                          }
+                          onClick={() =>
+                            void branchPreview.open(
+                              {
+                                kind: "branch",
+                                branch: b.name,
+                                isCurrent: !target && b.isCurrent,
+                              },
+                              entry?.preview,
+                            )
+                          }
+                          disabled={branchPreview.starting.has(`branch:${b.name}`)}
+                        >
+                          <GlobeIcon size={13} />
+                        </IconButton>
+                        <IconButton
+                          label="View in History"
+                          onClick={() => openRightSidebarHistory(projectId, `branch:${b.name}`)}
+                        >
+                          <HistoryIcon size={13} />
+                        </IconButton>
+                      </>
+                    )}
                     {/* One arm-and-confirm, always forced: the title says what is
                         at stake, so a refusal-then-Force second round trip adds
                         nothing. A task-owned branch is deletable too — the

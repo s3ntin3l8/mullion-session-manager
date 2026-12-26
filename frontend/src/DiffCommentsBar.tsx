@@ -251,15 +251,18 @@ export function DiffCommentsBar({
   );
 }
 
-/** The bar for the checkout a surface shows: that session's, or the project's default. */
+/** The bar for the checkout a surface shows: that session's, the project's on a
+ * named host, or the project's default. */
 export function CheckoutCommentsBar({
   projectId,
   sessionId,
+  hostId,
 }: {
   projectId: number;
   sessionId?: number | null;
+  hostId?: string;
 }) {
-  const key = useCheckoutKey(projectId, sessionId);
+  const key = useCheckoutKey(projectId, sessionId, hostId);
   return key === null ? null : (
     <DiffCommentsBar key={key} checkoutKey={key} projectId={projectId} />
   );

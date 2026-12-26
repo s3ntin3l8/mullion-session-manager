@@ -87,7 +87,7 @@ names exactly that list. A remote host needs an agent with
 
 The right sidebar's Source Control view (`right-sidebar/GitSidebarView.tsx`,
 parts in `git/`) is the only Git UI that is replacing this panel (the panel is
-retired separately). Its header shows the branch, ahead/behind (at a detached
+retired separately). A checkout picker under the header chooses which checkout the whole view works on, including the project's checkout on another host ([`multi-host.md`](multi-host.md), "Files and Source Control follow the focused session"). Its header shows the branch, ahead/behind (at a detached
 HEAD: how far it is behind the default branch, with Pull off), the remote-host
 label, **Fetch** / **Pull**, a **clone-health** check (dot = last verdict; a
 damaged clone shows the repair plan and a confirmed **Repair**, #1896), an

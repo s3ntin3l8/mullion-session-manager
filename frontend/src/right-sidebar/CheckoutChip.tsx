@@ -9,9 +9,9 @@ export interface CheckoutChipProps {
   choice?: CheckoutChoice;
 }
 
-// The compact "where am I looking" label shared by Files and Source Control:
-// host · checkout · branch, plus the explicit switch between the followed
-// session's checkout and the project's default one.
+// The Files view's compact "where am I looking" label: host · checkout ·
+// branch, plus the explicit switch between the followed session's checkout and
+// the project's default one. (Source Control has the CheckoutPicker instead.)
 export function CheckoutChip({ projectId, sessionId, choice }: CheckoutChipProps) {
   const project = useDashboardStore((s) => s.projects.find((p) => p.id === projectId));
   const session = useDashboardStore((s) =>
@@ -25,23 +25,38 @@ export function CheckoutChip({ projectId, sessionId, choice }: CheckoutChipProps
   if (!project) return null;
   const info = describeCheckout(project, session, hosts, branch);
   const followed = choice?.followedSessionId ?? null;
+  const selection = choice?.selection;
+  // Source Control can be on a named host, which this view does not follow yet.
+  const namedHost =
+    selection?.kind === "host" && selection.hostId !== project.hostId
+      ? (hosts.find((h) => h.id === selection.hostId)?.name ?? selection.hostId)
+      : null;
   return (
-    <div className="files-root-chip" data-host={info.hostId}>
-      <span
-        className="files-root-chip-label"
-        title={info.cwd ? `${info.cwd} on ${info.hostName}` : info.hostName}
-      >
-        {info.label}
-      </span>
-      {followed !== null && choice && (
-        <button
-          type="button"
-          className="git-panel-fetch-btn"
-          onClick={() => choice.onChange(!choice.projectDefault)}
+    <>
+      <div className="files-root-chip" data-host={info.hostId}>
+        <span
+          className="files-root-chip-label"
+          title={info.cwd ? `${info.cwd} on ${info.hostName}` : info.hostName}
         >
-          {choice.projectDefault ? "Show session checkout" : "Show project default"}
-        </button>
+          {info.label}
+        </span>
+        {followed !== null && choice && (
+          <button
+            type="button"
+            className="git-panel-fetch-btn"
+            onClick={() =>
+              choice.onChange({ kind: selection?.kind === "session" ? "default" : "session" })
+            }
+          >
+            {selection?.kind === "session" ? "Show project default" : "Show session checkout"}
+          </button>
+        )}
+      </div>
+      {namedHost && (
+        <div className="sc-note">
+          Files can&apos;t show {namedHost} yet: this is the project default.
+        </div>
       )}
-    </div>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { GitFileStatus } from "../api/index.js";
+import type { GitFileStatus, GitStatus } from "../api/index.js";
 import { ProjectFileDiff } from "../SourceControlSection.js";
 import { CheckoutCommentsBar } from "../DiffCommentsBar.js";
 import { useDashboardStore } from "../store/index.js";
@@ -19,16 +19,28 @@ export interface ChangesSectionProps {
   projectId: number;
   /** The session whose checkout the changes are read from; null = the project's default. */
   sessionId?: number | null;
+  /** The project's checkout on a named host, whose status the store does not
+   * hold. Its files cannot be opened in the editor from here. */
+  host?: { hostId: string; status: GitStatus | null | undefined; error: string | null };
   onEditFile: (path: string) => void;
 }
 
 /** The working-tree changes, one SidebarRow per file with the inline diff. */
-export function ChangesSection({ projectId, sessionId = null, onEditFile }: ChangesSectionProps) {
-  const status = useDashboardStore((s) =>
+export function ChangesSection({
+  projectId,
+  sessionId = null,
+  host,
+  onEditFile,
+}: ChangesSectionProps) {
+  const storeStatus = useDashboardStore((s) =>
     sessionId === null ? s.gitStatuses[projectId] : s.sessionGitStatuses[sessionId],
   );
   // Problems are tracked per project; a session's checkout has none of its own.
-  const problem = useDashboardStore((s) => (sessionId === null ? s.gitProblems[projectId] : null));
+  const storeProblem = useDashboardStore((s) =>
+    sessionId === null ? s.gitProblems[projectId] : null,
+  );
+  const status = host ? host.status : storeStatus;
+  const problem = host ? null : storeProblem;
   // The open diff belongs to the checkout it was opened in.
   const [expanded, setExpanded] = useState<{
     projectId: number;
@@ -50,11 +62,17 @@ export function ChangesSection({ projectId, sessionId = null, onEditFile }: Chan
           Showing the last known status. {problem.message}
         </div>
       )}
-      {!status ? (
+      {host?.error ? (
+        <div className="sc-row-error" role="alert">
+          {host.error}
+        </div>
+      ) : host && status === undefined ? (
+        <div className="sc-empty">Loading changes…</div>
+      ) : !status ? (
         <div className="sc-empty">
           {problem
             ? problem.message
-            : sessionId === null
+            : sessionId === null && !host
               ? "Not a git repository."
               : "No git status for this checkout (not a repository, or its host is unreachable)."}
         </div>
@@ -77,7 +95,7 @@ export function ChangesSection({ projectId, sessionId = null, onEditFile }: Chan
                 meta={<span className="mono">{file.path}</span>}
                 trailing={<StatusChip tone={STATUS_TONE[file.status]}>{file.status}</StatusChip>}
                 actions={
-                  file.status !== "D" && !isDirectory ? (
+                  file.status !== "D" && !isDirectory && !host ? (
                     <IconButton label={`Edit ${file.path}`} onClick={() => onEditFile(file.path)}>
                       <FileTextIcon size={13} />
                     </IconButton>
@@ -97,6 +115,7 @@ export function ChangesSection({ projectId, sessionId = null, onEditFile }: Chan
                 <ProjectFileDiff
                   projectId={projectId}
                   sessionId={sessionId ?? undefined}
+                  hostId={host?.hostId}
                   filePath={file.path}
                 />
               )}
@@ -104,7 +123,7 @@ export function ChangesSection({ projectId, sessionId = null, onEditFile }: Chan
           );
         })
       )}
-      <CheckoutCommentsBar projectId={projectId} sessionId={sessionId} />
+      <CheckoutCommentsBar projectId={projectId} sessionId={sessionId} hostId={host?.hostId} />
       {status?.hasConflicts && (
         <div className="sc-row-error" role="alert">
           This checkout has unresolved merge conflicts.

@@ -732,6 +732,41 @@ async function stubProjectPull(context) {
   );
 }
 
+// git-panel (#4551): aurora-web also checked out on "mac-mini", online, far
+// behind and dirty, so Source Control shows its checkout picker.
+async function stubCheckoutPicker(context) {
+  await patchHosts(context, (hosts) =>
+    hosts.map((host) => (host.id === DEMO_REMOTE_HOST_ID ? { ...host, health: "online" } : host)),
+  );
+  await patchGet(context, "/api/projects", (projects) =>
+    projects.map((project) =>
+      project.name === "aurora-web"
+        ? { ...project, hostCwds: { ...project.hostCwds, [DEMO_REMOTE_HOST_ID]: project.cwd } }
+        : project,
+    ),
+  );
+  await context.route(
+    (url) =>
+      /^\/api\/projects\/\d+\/git-status$/.test(url.pathname) &&
+      url.searchParams.get("hostId") === DEMO_REMOTE_HOST_ID,
+    (route) =>
+      route.fulfill({
+        json: {
+          branch: "main",
+          hash: "3f9a1c2",
+          ahead: 0,
+          behind: 507,
+          files: ["package.json", "src/index.ts", "src/server.ts"].map((path) => ({
+            path,
+            status: "M",
+          })),
+          isClean: false,
+          hasConflicts: false,
+        },
+      }),
+  );
+}
+
 // The worker slots panel (tasks-slots, tasks-slots-phone): this machine with
 // room, a full "mac-mini" with a task waiting for it, and an offline laptop.
 // One of each reading (#4563): this machine is a container (CPU only), the
@@ -944,6 +979,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   if (scene.name === "session-handoff-host") await stubHandoffHost(context);
   if (scene.name === "project-git-pull") await stubProjectPull(context);
+  if (scene.name === "git-panel") await stubCheckoutPicker(context);
   if (scene.name === "tasks-phone" || scene.name === "tasks-selection-phone") {
     await stubPhoneHosts(context, { remoteOffline: false });
   }

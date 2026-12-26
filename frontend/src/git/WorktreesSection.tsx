@@ -28,6 +28,8 @@ interface RowError {
 
 export interface WorktreesSectionProps {
   projectId: number;
+  /** Set when the chosen checkout is on another host than the project's own. */
+  otherHostId?: string;
   worktrees: readonly GitWorktreeInfo[];
   branches: readonly GitBranchInfo[];
   links: MullionLinks;
@@ -37,6 +39,7 @@ export interface WorktreesSectionProps {
 /** Worktrees with live session pills, PR phase, "Open session here" and remove. */
 export function WorktreesSection({
   projectId,
+  otherHostId,
   worktrees,
   branches,
   links,
@@ -60,6 +63,7 @@ export function WorktreesSection({
     setOpening(new Set());
   }
 
+  const hostTarget = otherHostId === undefined ? undefined : { hostId: otherHostId };
   const prByBranch = useMemo(() => new Map((prs ?? []).map((p) => [p.headBranch, p])), [prs]);
   const branchByName = useMemo(() => new Map(branches.map((b) => [b.name, b])), [branches]);
 
@@ -83,7 +87,7 @@ export function WorktreesSection({
     setPruning(true);
     setPruneErrorState(null);
     try {
-      await api.pruneProjectGitWorktrees(projectId);
+      await api.pruneProjectGitWorktrees(projectId, hostTarget);
       refreshGitEverywhere(projectId);
       onReload();
     } catch (err) {
@@ -95,7 +99,13 @@ export function WorktreesSection({
 
   const remove = async (path: string, force = false) => {
     try {
-      const result = await api.removeProjectGitWorktree(projectId, path, force);
+      const result = await api.removeProjectGitWorktree(
+        projectId,
+        path,
+        force,
+        undefined,
+        hostTarget,
+      );
       if (result.removed) {
         setError(path, null);
         refreshGitEverywhere(projectId);
@@ -116,7 +126,7 @@ export function WorktreesSection({
     if (opening.has(path)) return;
     setOpening((prev) => new Set(prev).add(path));
     try {
-      await openSessionOn(projectId, { cwd: path });
+      await openSessionOn(projectId, { cwd: path }, otherHostId);
       setError(path, null);
     } catch (err) {
       setError(path, { message: describeError(err, "Could not start a session.") });
