@@ -38,7 +38,8 @@ vi.mock("../../src/services/host-git.js", async (importOriginal) => {
 
 // Imported after the mocks: it pulls in node:child_process.
 const { git } = await import("../helpers/off-branch-repo.js");
-const { checkTaskWorktree } = await import("../../src/services/git-task-worktree.js");
+const { checkTaskWorktree, repairTaskWorktree } =
+  await import("../../src/services/git-task-worktree.js");
 const { deriveWorktreePath } = await import("../../src/services/git-worktree.js");
 const { reseedTaskIfSessionExited } = await import("../../src/services/task-reseed.js");
 
@@ -266,5 +267,29 @@ describe("checkTaskWorktree (#4379)", () => {
     const link = path.join(t.cwd, ".mullion-worktrees", "link");
     fs.symlinkSync(t.worktree, link);
     expect(await checkTaskWorktree(link, t.cwd)).toEqual({ state: "usable" });
+  });
+
+  it("does not look into or move a folder outside .mullion-worktrees", async () => {
+    const t = fixture();
+    const outside = path.join(t.cwd, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "f"), "x");
+    expect(await checkTaskWorktree(outside, t.cwd)).toEqual({
+      state: "broken",
+      content: "files",
+      entries: [],
+    });
+    expect(await repairTaskWorktree(t.cwd, outside, "mullion/task-1-x")).toEqual({
+      outcome: "failed",
+      detail: "it is not the folder of this task's worktree",
+    });
+    expect(fs.readdirSync(outside)).toEqual(["f"]);
+  });
+
+  it("does not call a broken folder usable when the project folder is gone", async () => {
+    const t = fixture();
+    const gone = path.join(t.cwd, "no-such-project");
+    const worktree = path.join(gone, ".mullion-worktrees", "w");
+    expect(await checkTaskWorktree(worktree, gone)).toEqual({ state: "no-repository" });
   });
 });

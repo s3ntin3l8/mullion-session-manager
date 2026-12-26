@@ -62,15 +62,26 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** The folder, resolved, when it is inside the project's `.mullion-worktrees/`,
+ * else null. Task worktrees are nowhere else, and nothing outside it is read or
+ * renamed. */
+function insideTaskWorktrees(projectCwd: string, worktreePath: string): string | null {
+  const root = path.join(path.resolve(projectCwd), ".mullion-worktrees") + path.sep;
+  const folder = path.resolve(worktreePath);
+  return folder.startsWith(root) ? folder : null;
+}
+
 async function inRepository(cwd: string): Promise<boolean> {
-  if (!existsSync(cwd)) return false;
+  // `git -C ""` answers for this process's own directory.
+  if (cwd === "") return false;
   const res = await runGitResult({
     cwd,
     args: ["rev-parse", "--git-dir"],
     timeoutMs: GIT_TIMEOUT_MS,
   });
   // Only git saying so counts: a timeout must not wave a broken folder through.
-  return !(res.code !== null && res.code !== 0 && /not a git repository/i.test(res.stderr));
+  const no = /not a git repository|cannot change to [^\n]*no such file or directory/i;
+  return !(res.code !== null && res.code !== 0 && no.test(res.stderr));
 }
 
 export async function checkTaskWorktree(
@@ -89,18 +100,23 @@ async function inspectFolder(
   if (!isSafeAbsolutePath(worktreePath)) {
     return { state: "unknown", detail: "not an absolute path" };
   }
+  if (projectCwd !== undefined && comparable(worktreePath) === comparable(projectCwd)) {
+    return { state: "broken", content: "main-checkout" };
+  }
+  // A host with no recorded path for the project: the folder's place says it.
+  const project = projectCwd ?? path.dirname(path.dirname(worktreePath));
+  const folder = insideTaskWorktrees(project, worktreePath);
+  // Not looked into: the repair refuses it, so nothing starts there.
+  if (folder === null) return { state: "broken", content: "files", entries: [] };
   let entries: string[];
   try {
-    if (projectCwd !== undefined && comparable(worktreePath) === comparable(projectCwd)) {
-      return { state: "broken", content: "main-checkout" };
-    }
-    const stat = lstatSync(worktreePath, { throwIfNoEntry: false });
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
     if (stat === undefined) return { state: "broken", content: "missing" };
     // A symlink to a directory is followed; anything else is in the way.
-    if (!stat.isDirectory() && !(stat.isSymbolicLink() && existsSync(worktreePath))) {
+    if (!stat.isDirectory() && !(stat.isSymbolicLink() && existsSync(folder))) {
       return { state: "broken", content: "files", entries: [] };
     }
-    entries = readdirSync(worktreePath);
+    entries = readdirSync(folder);
   } catch (err) {
     return { state: "unknown", detail: errorText(err) };
   }
@@ -113,7 +129,7 @@ async function inspectFolder(
   // Without its own `.git`, git would answer for a repository above it.
   if (!entries.includes(".git")) return broken;
   const res = await runGitResult({
-    cwd: worktreePath,
+    cwd: folder,
     args: ["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"],
     timeoutMs: GIT_TIMEOUT_MS,
   });
@@ -124,7 +140,7 @@ async function inspectFolder(
   }
   const [top, gitDir, commonDir] = res.stdout.split("\n").map((line) => line.trim());
   if (!top || !gitDir || !commonDir) return { state: "unknown", detail: "unexpected git output" };
-  const of = (p: string) => comparable(path.resolve(worktreePath, p));
+  const of = (p: string) => comparable(path.resolve(folder, p));
   // A linked worktree keeps its git directory apart from the common one.
   return of(top) === of(".") && of(gitDir) !== of(commonDir) ? { state: "usable" } : broken;
 }
@@ -163,19 +179,21 @@ export async function repairTaskWorktree(
     if (found.state === "usable") {
       return { outcome: "ready", path: worktreePath, branch: branchName };
     }
+    const folder = insideTaskWorktrees(cwd, worktreePath);
     if (
+      folder === null ||
       found.content === "main-checkout" ||
       !isSafeAbsolutePath(cwd) ||
       !TASK_BRANCH_NAME_RE.test(branchName) ||
-      comparable(worktreePath) !== comparable(deriveWorktreePath(cwd, branchName))
+      comparable(folder) !== comparable(deriveWorktreePath(cwd, branchName))
     ) {
       return { outcome: "failed", detail: "it is not the folder of this task's worktree" };
     }
     let movedTo: string | undefined;
     if (found.content === "files") {
-      const aside = asideName(worktreePath, opts.now ?? new Date());
+      const aside = asideName(folder, opts.now ?? new Date());
       try {
-        renameSync(worktreePath, aside);
+        renameSync(folder, aside);
         movedTo = aside;
         // A `.git` FILE names the registration the new worktree is about to
         // take again: git in the old folder would then act on the live branch.
