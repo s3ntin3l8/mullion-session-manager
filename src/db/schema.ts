@@ -830,6 +830,9 @@ export const sessions = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date()),
     lastAttachedAt: integer("last_attached_at", { mode: "timestamp" }),
+    // #4487 — set with "killed" while the host has not confirmed the stop;
+    // session-stop-owed.ts retries until it does. NULL = nothing owed.
+    stopPendingSince: integer("stop_pending_since", { mode: "timestamp" }),
     skipPermissions: integer("skip_permissions", { mode: "boolean" }).notNull().default(false),
     // Phase 5 (Track B, issue #193 5.3b) — set only for a session an agent
     // spawned via sessions.spawn_child, never by a launcher/dock/promote. One

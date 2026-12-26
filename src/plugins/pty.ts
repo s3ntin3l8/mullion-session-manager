@@ -25,6 +25,7 @@ import {
 } from "../services/ssh-agent-socket.js";
 import { recordSessionsDir } from "../services/sessions-dir-history.js";
 import { reconcileExitedSessions } from "../services/session-reconciler.js";
+import { retryOwedStops } from "../services/session-stop-owed.js";
 import { reconcileHandoffs } from "../services/session-handoff-recovery.js";
 import { prunePortPreviews } from "../services/browser-destinations.js";
 import { adoptActiveTaskSessions } from "../services/session-adopt.js";
@@ -948,6 +949,11 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       // reconcile; it skips records another pass still holds.
       reconcileHandoffs(app).catch((err) => {
         app.log.error({ err }, "handoff recovery failed");
+      });
+      // #4487 — killed sessions whose host has not confirmed the stop. Its own
+      // pass, for the same reason; it skips hosts an earlier one still holds.
+      retryOwedStops(app).catch((err) => {
+        app.log.error({ err }, "owed session stop pass failed");
       });
       if (!sessionReconcileRunning) {
         sessionReconcileRunning = true;

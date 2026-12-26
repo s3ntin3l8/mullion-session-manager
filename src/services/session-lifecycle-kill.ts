@@ -5,6 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import { cleanupPreviewWorktree } from "./git-worktree.js";
 import { resolveBackend } from "./session-backend.js";
+import { clearStopOwed, whileStopping } from "./session-stop-owed.js";
 import { refreshSessionUsage } from "./task-usage.js";
 import { reclaimSessionWorktree } from "./session-worktree-reclaim.js";
 import { untrackSessionGithubAuth } from "./session-github-auth.js";
@@ -117,7 +118,7 @@ export async function killSession(
   // flip to "exited".
   const [updated] = app.db
     .update(sessions)
-    .set({ status: "killed" })
+    .set({ status: "killed", stopPendingSince: new Date() })
     .where(and(eq(sessions.id, sessionId), eq(sessions.status, "active")))
     .returning()
     .all();
@@ -142,38 +143,41 @@ export async function killSession(
     return dismissed ?? row;
   }
 
-  // #4176 — a task session's last usage read, before terminate drops the
-  // transcript's path.
-  await refreshSessionUsage(app, sessionId);
-
-  try {
+  const terminate = async () => {
     await resolveBackend(app, hostId).terminate(String(sessionId));
-  } catch (err) {
-    // Issue #4351 — a host being updated gets the terminate after the release,
-    // or the session would keep running behind a "killed" row.
-    if (err instanceof HostHeldError) {
-      afterHostRelease(hostId, () =>
-        resolveBackend(app, hostId)
-          .terminate(String(sessionId))
-          .catch((later: unknown) => {
+    clearStopOwed(app, sessionId);
+  };
+
+  await whileStopping(app, sessionId, async () => {
+    // #4176 — a task session's last usage read, before terminate drops the
+    // transcript's path.
+    await refreshSessionUsage(app, sessionId);
+
+    try {
+      await terminate();
+    } catch (err) {
+      // Issue #4351 — a host being updated gets the terminate after the release,
+      // or the session would keep running behind a "killed" row.
+      if (err instanceof HostHeldError) {
+        afterHostRelease(hostId, () =>
+          terminate().catch((later: unknown) => {
             app.log.warn({ hostId, sessionId, err: later }, "deferred session terminate failed");
           }),
+        );
+      }
+      // Best-effort: an unreachable host or an agent-side 4xx must never
+      // surface as a 500, and the row is already "killed" above regardless —
+      // leaving it "active" would mean terminal.ts keeps offering to
+      // re-attach to a master this call couldn't actually confirm was
+      // stopped. The master may still be running: the row keeps
+      // `stopPendingSince`, and session-stop-owed.ts stops it once the host
+      // can.
+      app.log.warn(
+        { hostId, sessionId, err },
+        "session terminate: host call failed, marking killed anyway",
       );
     }
-    // Best-effort: an unreachable host or an agent-side 4xx must never
-    // surface as a 500, and the row is already "killed" above regardless —
-    // leaving it "active" would mean terminal.ts keeps offering to
-    // re-attach to a master this call couldn't actually confirm was
-    // stopped. Tradeoff: if the host was genuinely unreachable (not just a
-    // 4xx), its dtach master may still be running while this row now reads
-    // "killed" — a killed row is never re-offered for reattach and the
-    // reconciler doesn't revive one, so that master would be orphaned until
-    // an operator notices.
-    app.log.warn(
-      { hostId, sessionId, err },
-      "session terminate: host call failed, marking killed anyway",
-    );
-  }
+  });
 
   // `show_html` items live on the primary even for a remote-host session, so
   // the host's own terminate() never removes them. After terminate(), so the

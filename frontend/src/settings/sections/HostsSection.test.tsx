@@ -134,6 +134,15 @@ describe("HostsSection", () => {
     expect(screen.getByText("2 leaked browsers")).toBeInTheDocument();
   });
 
+  it("says how many stopped sessions are still running on a host (issue #4487)", () => {
+    stubFetch({});
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h", name: "ctr", stillRunningSessions: 3 })],
+    });
+    render(<HostsSection />);
+    expect(screen.getByText("3 stopped sessions still running")).toBeInTheDocument();
+  });
+
   it("shows each host's Mullion and agent CLI versions, and flags one older than the primary's (issue #3812)", () => {
     stubFetch({});
     useDashboardStore.setState({

@@ -12,6 +12,7 @@ import { HostUpdateRunStatus } from "./HostUpdateRun.js";
 import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { HostUpdateUnavailable } from "./HostUpdateUnavailable.js";
 import { HostUpdateFailure } from "./HostUpdateFailure.js";
+import { HostStillRunning } from "./HostStillRunning.js";
 import { currentUpdateFailure } from "./updateFailureText.js";
 import { showSlowInstallHint, SLOW_INSTALL_HINT, updatePhaseText } from "../updatePhaseText.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
@@ -598,6 +599,7 @@ export function HostsSection() {
               <>
                 local · <HostCapacityLine host={localHost} />
                 <HostAgentVersionsLine host={localHost} />
+                <HostStillRunning host={localHost} />
               </>
             ) : (
               "local"
@@ -734,6 +736,7 @@ export function HostsSection() {
                     <HostAgentVersionsLine host={host} />
                     <HostProtocolLine host={host} />
                     <HostSessionEnvDetail host={host} />
+                    <HostStillRunning host={host} />
                     {(host.leakedBrowsers ?? 0) > 0 && (
                       <>
                         {" · "}

@@ -72,6 +72,9 @@ export interface Host {
   // Issue #2641 — browsers left running on this host after the primary gave up
   // closing them. Absent from an older primary.
   leakedBrowsers?: number;
+  // Issue #4487 — stopped sessions still running on this host. Absent from an
+  // older primary.
+  stillRunningSessions?: number;
   // Issue #3435 — newest unacknowledged `replaced` identity event within 30
   // days, else null. Absent from an older primary.
   recentIdentityReplacement?: HostRecentIdentityReplacement | null;

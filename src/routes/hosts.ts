@@ -30,6 +30,7 @@ import { isBackgroundPercent, DEFAULT_BACKGROUND_CPU_PERCENT } from "../shared/b
 import { syncBackgroundPool } from "../services/background-pool.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
 import { resolveBackend } from "../services/session-backend.js";
+import { countStillRunningByHost } from "../services/session-stop-owed.js";
 import {
   abortHostUpdateRuns,
   dismissHostUpdateRun,
@@ -221,6 +222,7 @@ export async function hostsRoute(app: FastifyInstance) {
     for (const leak of listLeakedBrowserCloses(app)) {
       leakedByHost.set(leak.hostId, (leakedByHost.get(leak.hostId) ?? 0) + 1);
     }
+    const stillRunning = countStillRunningByHost(app);
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
     // Issue #3812 — the primary's own CLI versions are the reference for the
@@ -315,6 +317,8 @@ export async function hostsRoute(app: FastifyInstance) {
         // Issue #2641 — browsers still running on this host that the primary
         // could not close and stopped retrying.
         leakedBrowsers: leakedByHost.get(host.id) ?? 0,
+        // Issue #4487 — killed sessions still running on this host.
+        stillRunningSessions: stillRunning.get(host.id) ?? 0,
         // Issue #3435 — newest unacknowledged identity replacement within 30 days.
         recentIdentityReplacement: recentReplacements.get(host.id) ?? null,
         // Issue #3441 — peer address recorded when a pending host enrolled/paired.
