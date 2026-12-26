@@ -1,6 +1,7 @@
 import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from "vitest";
 import Fastify from "fastify";
 import { eq } from "drizzle-orm";
+import { setTimeout as delay } from "node:timers/promises";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { projects, sessions, tasks } from "../../src/db/schema.js";
@@ -54,6 +55,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       stepWaitMs: 2_000,
       stepPollMs: 5,
       restartMs: 2_000,
+      updateMaxMs: 10_000,
       restartPollMs: 5,
       livenessMs: 100,
       livenessPollMs: 5,
@@ -401,6 +403,63 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       expect(run.phase).toBe("failed");
       expect(run.error).toMatch(error);
       expect(isHostHeld(hostId)).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps updating while the agent reports installing, past the restart limit", async () => {
+    Object.assign(hostUpdateTimings, { restartMs: 500 });
+    const { app, hostId, close } = await setup();
+    try {
+      agentState.versionAfterApply = "0.0.1";
+      agentState.updatePhase = "installing";
+      await apply(app, hostId);
+
+      await delay(1_200);
+      expect(await runOf(app, hostId)).toMatchObject({ phase: "updating", error: null });
+      expect(isHostHeld(hostId)).toBe(true);
+
+      // Restarting, with no running update to report: the limit counts from the
+      // last report, not from the apply request.
+      agentState.updatePhase = "idle";
+      await delay(100);
+      agentState.version = appVersion;
+      expect((await finished(app, hostId)).phase).toBe("done");
+    } finally {
+      await close();
+    }
+  });
+
+  it("fails an agent that reports installing forever at the upper limit", async () => {
+    Object.assign(hostUpdateTimings, { restartMs: 300, updateMaxMs: 1_200 });
+    const { app, hostId, close } = await setup();
+    try {
+      agentState.versionAfterApply = "0.0.1";
+      agentState.updatePhase = "installing";
+      const started = Date.now();
+      await apply(app, hostId);
+
+      const run = await finished(app, hostId);
+      expect(run.error).toMatch(/did not come back/);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1_200);
+      expect(isHostHeld(hostId)).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("does not wait longer for a running update an earlier run left behind", async () => {
+    Object.assign(hostUpdateTimings, { restartMs: 100, updateMaxMs: 60_000 });
+    const { app, hostId, close } = await setup();
+    try {
+      agentState.versionAfterApply = "0.0.1";
+      agentState.updatePhase = "installing";
+      // The apply writes no new status.
+      agentState.onApply = () => (agentState.updatedAt = 0);
+      await apply(app, hostId);
+
+      expect((await finished(app, hostId)).error).toMatch(/did not come back/);
     } finally {
       await close();
     }
