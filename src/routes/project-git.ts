@@ -27,8 +27,12 @@ import { getProjectById, getProjectsByIds, type ProjectRow } from "../services/p
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { resolveSessionCwdTargets } from "../services/session-cwd-targets.js";
-import { loadScopedProject } from "../services/session-git-scope.js";
-import { parseHostCwds } from "../services/host-cwds.js";
+import {
+  BOTH_TARGETS_MESSAGE,
+  loadScopedProject,
+  replyUnsupportedOnAgent,
+  type GitTargetRequest,
+} from "../services/session-git-scope.js";
 import type { HostGitResult, HostHistoryValue } from "../services/host-git.js";
 import {
   resolveHostGitCommit,
@@ -585,7 +589,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   // shows a project's own working-tree diff). Exactly one of the two must be
   // given; everything past cwd resolution is shared with the sessionId path.
   app.get<{
-    Querystring: { sessionId?: string; projectId?: string; path?: string; base?: string };
+    Querystring: GitTargetRequest & { projectId?: string; path?: string; base?: string };
   }>(
     "/api/projects/git-file-diff",
     {
@@ -598,6 +602,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
           properties: {
             sessionId: { type: "string" },
             projectId: { type: "string" },
+            hostId: { type: "string", minLength: 1 },
             path: { type: "string" },
             base: { type: "string" },
           },
@@ -605,15 +610,18 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
-      const { sessionId: sessionIdRaw, projectId: projectIdRaw } = request.query;
+      const { sessionId: sessionIdRaw, projectId: projectIdRaw, hostId } = request.query;
       const filePath = request.query.path;
       const base = request.query.base;
       if (!filePath || filePath.includes("..")) return reply.badRequest("Invalid path");
+      if (hostId !== undefined && sessionIdRaw !== undefined) {
+        return reply.badRequest(BOTH_TARGETS_MESSAGE);
+      }
       if ((sessionIdRaw == null) === (projectIdRaw == null)) {
         return reply.badRequest("Provide exactly one of sessionId or projectId");
       }
 
-      let target: { hostId: string; cwd: string };
+      let target: { hostId: string; cwd: string; targetId?: string };
       if (sessionIdRaw != null) {
         const sessionId = Number(sessionIdRaw);
         if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid sessionId");
@@ -623,9 +631,15 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
       } else {
         const projectId = Number(projectIdRaw);
         if (!Number.isInteger(projectId)) return reply.badRequest("Invalid projectId");
-        const project = getProjectById(app.db, projectId);
-        if (!project) return reply.notFound("Project not found");
-        target = { hostId: project.hostId, cwd: project.cwd };
+        if (hostId === undefined) {
+          const project = getProjectById(app.db, projectId);
+          if (!project) return reply.notFound("Project not found");
+          target = { hostId: project.hostId, cwd: project.cwd };
+        } else {
+          const scoped = await loadScopedProject(app, projectId, { hostId }, reply);
+          if (!scoped) return reply;
+          target = scoped;
+        }
       }
 
       if (target.hostId !== LOCAL_HOST_ID) {
@@ -641,6 +655,11 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
             { hostId: target.hostId, sessionId: sessionIdRaw, projectId: projectIdRaw, err },
             "git-file-diff: remote host unavailable",
           );
+          // A named host must say so: "no changes" would be a wrong answer.
+          if (hostId !== undefined && target.targetId !== undefined) {
+            if (replyUnsupportedOnAgent(err, hostId, target.hostId, reply)) return reply;
+            return reply.serviceUnavailable(hostUnreachableText(target.hostId, err));
+          }
           return { patch: null };
         }
       }
@@ -684,14 +703,14 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   // cache still does its job for that path. Local only for now — a remote-
   // hosted project's Fetch button still shows the agent's own cached read
   // (same limitation Source Control's handleFetch already had).
-  app.get<{ Params: { id: string }; Querystring: { sessionId?: string; fresh?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: GitTargetRequest & { fresh?: string } }>(
     "/api/projects/:id/git-status",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       if (project.hostId === LOCAL_HOST_ID) {
@@ -737,7 +756,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   // as /git-status.
   app.get<{
     Params: { id: string };
-    Querystring: { sessionId?: string; detail?: string; hostId?: string };
+    Querystring: GitTargetRequest & { detail?: string };
   }>(
     "/api/projects/:id/git-branches",
     { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
@@ -745,21 +764,8 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const { hostId, sessionId } = request.query;
-      if (hostId !== undefined && sessionId !== undefined) {
-        return reply.badRequest("Specify either hostId or sessionId, not both");
-      }
-      const scoped = await loadScopedProject(app, projectId, sessionId, reply);
-      if (!scoped) return reply;
-      // Issue #3620 — `hostId` lists the branches of the project's checkout
-      // on THAT host (the Dock's "Run on" another host): the project's own
-      // host's local branches are not what that host can check out.
-      let project = scoped;
-      if (hostId !== undefined && hostId !== scoped.hostId) {
-        const cwdOnHost = parseHostCwds(scoped.hostCwds)[hostId];
-        if (!cwdOnHost) return reply.badRequest("Host is not a checkout of this project");
-        project = { ...scoped, hostId, cwd: cwdOnHost };
-      }
+      const project = await loadScopedProject(app, projectId, request.query, reply);
+      if (!project) return reply;
 
       // Issue #442 — opt-in isMerged enrichment (extra base-resolution +
       // `git branch --merged` spawns), set only by Source Control's own
@@ -842,6 +848,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
     Params: { id: string };
     Querystring: {
       sessionId?: string;
+      hostId?: string;
       cwd?: string;
       skip?: string;
       limit?: string;
@@ -850,7 +857,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   }>("/api/projects/:id/git-log", gitLogRateLimit, async (request, reply) => {
     const projectId = Number(request.params.id);
     if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-    const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+    const project = await loadScopedProject(app, projectId, request.query, reply);
     if (!project) return reply;
     const cwd = await resolveGitLogCwd(project, request.query.cwd);
     if (cwd === "forbidden") return reply.badRequest("cwd is not one of this project's worktrees");
@@ -900,12 +907,12 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
 
   app.get<{
     Params: { id: string; sha: string };
-    Querystring: { sessionId?: string; cwd?: string };
+    Querystring: GitTargetRequest & { cwd?: string };
   }>("/api/projects/:id/git-commit/:sha", gitLogRateLimit, async (request, reply) => {
     const projectId = Number(request.params.id);
     if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
     if (!isValidSha(request.params.sha)) return reply.badRequest("Invalid commit id");
-    const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+    const project = await loadScopedProject(app, projectId, request.query, reply);
     if (!project) return reply;
     const cwd = await resolveGitLogCwd(project, request.query.cwd);
     if (cwd === "forbidden") return reply.badRequest("cwd is not one of this project's worktrees");
@@ -931,7 +938,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
 
   app.get<{
     Params: { id: string; sha: string };
-    Querystring: { sessionId?: string; cwd?: string; path?: string };
+    Querystring: GitTargetRequest & { cwd?: string; path?: string };
   }>("/api/projects/:id/git-commit/:sha/file", gitLogRateLimit, async (request, reply) => {
     const projectId = Number(request.params.id);
     if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
@@ -939,7 +946,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
     if (!isValidSha(request.params.sha) || !file || !isSafeRepoPath(file)) {
       return reply.badRequest("Invalid commit id or path");
     }
-    const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+    const project = await loadScopedProject(app, projectId, request.query, reply);
     if (!project) return reply;
     const cwd = await resolveGitLogCwd(project, request.query.cwd);
     if (cwd === "forbidden") return reply.badRequest("cwd is not one of this project's worktrees");

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { api, ApiError } from "../api/index.js";
+import { sessionTarget } from "../api/target.js";
 import { baseName, parentOf } from "../lib/fileTreeMove.js";
 
 export type MutationResult<T = unknown> = ({ ok: true } & T) | { ok: false; error: string };
@@ -37,7 +38,7 @@ export function useFileTreeMutations(opts: {
       const parent = parentOf(from);
       const to = parent === "" ? name : `${parent}/${name}`;
       try {
-        await api.renameProjectPath(projectId, from, to, sessionId);
+        await api.renameProjectPath(projectId, from, to, sessionTarget(sessionId));
       } catch (err) {
         return { ok: false, error: describe(err, name, parent, "Failed to rename") };
       }
@@ -53,7 +54,7 @@ export function useFileTreeMutations(opts: {
       const name = baseName(from);
       const to = toDir === "" ? name : `${toDir}/${name}`;
       try {
-        await api.renameProjectPath(projectId, from, to, sessionId);
+        await api.renameProjectPath(projectId, from, to, sessionTarget(sessionId));
       } catch (err) {
         return { ok: false, error: describe(err, name, toDir, "Failed to move") };
       }
@@ -66,7 +67,7 @@ export function useFileTreeMutations(opts: {
   const remove = useCallback(
     async (path: string): Promise<MutationResult> => {
       try {
-        await api.deleteProjectPath(projectId, path, sessionId);
+        await api.deleteProjectPath(projectId, path, sessionTarget(sessionId));
       } catch (err) {
         return { ok: false, error: describe(err, baseName(path), null, "Failed to delete") };
       }

@@ -8,6 +8,7 @@ import {
   parseRetryAfterMs,
   request,
 } from "./client.js";
+import { withTarget, type CheckoutTarget } from "./target.js";
 import type {
   ProjectDirListing,
   ProjectFileContent,
@@ -16,29 +17,28 @@ import type {
   ProjectSearchListing,
 } from "./types.js";
 
-function sessionQuery(sessionId: number | undefined): string {
-  return sessionId === undefined ? "" : `&sessionId=${sessionId}`;
-}
-
 export const filesApi = {
-  // Every call takes an optional trailing `sessionId`: the editor is then
-  // rooted at that session's cwd (a worktree session's own checkout) instead
-  // of the project's.
-  listProjectFiles: (projectId: number, dirPath = "", sessionId?: number) =>
+  // Every project call takes an optional `target` (see ./target.ts): the editor
+  // is then rooted at that session's cwd (a worktree session's own checkout) or
+  // at the project's checkout on that host, instead of at the project's own.
+  listProjectFiles: (projectId: number, dirPath = "", target?: CheckoutTarget) =>
     request<ProjectDirListing>(
-      `/api/projects/${projectId}/files?path=${encodeURIComponent(dirPath)}${sessionQuery(sessionId)}`,
+      withTarget(`/api/projects/${projectId}/files?path=${encodeURIComponent(dirPath)}`, target),
     ),
 
-  readProjectFile: (projectId: number, filePath: string, sessionId?: number) =>
+  readProjectFile: (projectId: number, filePath: string, target?: CheckoutTarget) =>
     request<ProjectFileContent>(
-      `/api/projects/${projectId}/file?path=${encodeURIComponent(filePath)}${sessionQuery(sessionId)}`,
+      withTarget(`/api/projects/${projectId}/file?path=${encodeURIComponent(filePath)}`, target),
     ),
 
   // Size + mtime only (no content): what an open editor polls to notice that the
   // file changed on disk — an agent edited it — without re-reading it.
-  statProjectFile: (projectId: number, filePath: string, sessionId?: number) =>
+  statProjectFile: (projectId: number, filePath: string, target?: CheckoutTarget) =>
     request<ProjectFileStat>(
-      `/api/projects/${projectId}/file/stat?path=${encodeURIComponent(filePath)}${sessionQuery(sessionId)}`,
+      withTarget(
+        `/api/projects/${projectId}/file/stat?path=${encodeURIComponent(filePath)}`,
+        target,
+      ),
     ),
 
   // Read-only: a file outside the project under one of Settings'
@@ -57,55 +57,58 @@ export const filesApi = {
     filePath: string,
     content: string,
     opts: { expectedMtimeMs?: number; create?: boolean } = {},
-    sessionId?: number,
+    target?: CheckoutTarget,
   ) =>
     request<ProjectFileWriteResult>(`/api/projects/${projectId}/file`, {
       method: "PUT",
-      body: JSON.stringify({ path: filePath, content, ...opts, sessionId }),
+      body: JSON.stringify({ path: filePath, content, ...opts, ...target }),
     }),
 
   // Creates one folder; the parent must exist. 409 if the path is taken.
-  mkdirProjectDir: (projectId: number, dirPath: string, sessionId?: number) =>
+  mkdirProjectDir: (projectId: number, dirPath: string, target?: CheckoutTarget) =>
     request<{ path: string }>(`/api/projects/${projectId}/files/mkdir`, {
       method: "POST",
-      body: JSON.stringify({ path: dirPath, sessionId }),
+      body: JSON.stringify({ path: dirPath, ...target }),
     }),
 
   // Renames/moves within the project; 409 if the destination exists.
-  renameProjectPath: (projectId: number, from: string, to: string, sessionId?: number) =>
+  renameProjectPath: (projectId: number, from: string, to: string, target?: CheckoutTarget) =>
     request<{ path: string }>(`/api/projects/${projectId}/files/rename`, {
       method: "POST",
-      body: JSON.stringify({ from, to, sessionId }),
+      body: JSON.stringify({ from, to, ...target }),
     }),
 
   // Deletes a file, a symlink (the link itself), or an EMPTY folder (409
   // code "not_empty" otherwise).
-  deleteProjectPath: (projectId: number, entryPath: string, sessionId?: number) =>
+  deleteProjectPath: (projectId: number, entryPath: string, target?: CheckoutTarget) =>
     request<{ path: string }>(
-      `/api/projects/${projectId}/file?path=${encodeURIComponent(entryPath)}${sessionQuery(sessionId)}`,
+      withTarget(`/api/projects/${projectId}/file?path=${encodeURIComponent(entryPath)}`, target),
       { method: "DELETE" },
     ),
 
   // Fuzzy filename search (dotfiles included; .git / node_modules skipped).
-  searchProjectFiles: (projectId: number, query: string, sessionId?: number) =>
+  searchProjectFiles: (projectId: number, query: string, target?: CheckoutTarget) =>
     request<ProjectSearchListing>(
-      `/api/projects/${projectId}/files/search?q=${encodeURIComponent(query)}${sessionQuery(sessionId)}`,
+      withTarget(`/api/projects/${projectId}/files/search?q=${encodeURIComponent(query)}`, target),
     ),
 
   // The browser's own download manager streams this to disk — the session
   // cookie rides along on a plain same-origin navigation, so no blob is built
   // in memory, whatever the file size.
-  projectFileDownloadUrl: (projectId: number, filePath: string, sessionId?: number) =>
-    `/api/projects/${projectId}/files/download?path=${encodeURIComponent(filePath)}${sessionQuery(sessionId)}`,
+  projectFileDownloadUrl: (projectId: number, filePath: string, target?: CheckoutTarget) =>
+    withTarget(
+      `/api/projects/${projectId}/files/download?path=${encodeURIComponent(filePath)}`,
+      target,
+    ),
 
   // Raw bytes into memory — for previews of small files (an image), never for
   // a download.
   fetchProjectFileBlob: async (
     projectId: number,
     filePath: string,
-    opts: { sessionId?: number; type?: string; signal?: AbortSignal; maxBytes?: number } = {},
+    opts: { target?: CheckoutTarget; type?: string; signal?: AbortSignal; maxBytes?: number } = {},
   ): Promise<Blob> => {
-    const res = await fetch(filesApi.projectFileDownloadUrl(projectId, filePath, opts.sessionId), {
+    const res = await fetch(filesApi.projectFileDownloadUrl(projectId, filePath, opts.target), {
       credentials: "same-origin",
       signal: opts.signal,
     });
@@ -125,7 +128,7 @@ export const filesApi = {
     filePath: string,
     file: File,
     opts: {
-      sessionId?: number;
+      target?: CheckoutTarget;
       mkdirs?: boolean;
       onProgress?: (loaded: number, total: number) => void;
       signal?: AbortSignal;
@@ -136,7 +139,10 @@ export const filesApi = {
       const mkdirs = opts.mkdirs ? "&mkdirs=1" : "";
       xhr.open(
         "POST",
-        `/api/projects/${projectId}/files/upload?path=${encodeURIComponent(filePath)}${mkdirs}${sessionQuery(opts.sessionId)}`,
+        withTarget(
+          `/api/projects/${projectId}/files/upload?path=${encodeURIComponent(filePath)}${mkdirs}`,
+          opts.target,
+        ),
       );
       xhr.setRequestHeader("Content-Type", "application/octet-stream");
       xhr.upload.onprogress = (e) => {

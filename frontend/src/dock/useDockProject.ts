@@ -583,7 +583,12 @@ export function useDockProject(
   } | null>(null);
   const [targetRefsAttempt, setTargetRefsAttempt] = useState(0);
   useAsyncData(
-    () => api.getProjectGitBranches(projectId, false, remoteTargetHostId),
+    () =>
+      api.getProjectGitBranches(
+        projectId,
+        false,
+        remoteTargetHostId === undefined ? undefined : { hostId: remoteTargetHostId },
+      ),
     (refs) => setTargetRefs({ hostId: remoteTargetHostId!, refs: refs ?? null, failed: false }),
     () => setTargetRefs({ hostId: remoteTargetHostId!, refs: null, failed: true }),
     [projectId, remoteTargetHostId, targetRefsAttempt],

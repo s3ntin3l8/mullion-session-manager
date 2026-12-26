@@ -56,9 +56,29 @@ describe("filesApi transfer", () => {
     expect(filesApi.projectFileDownloadUrl(3, "a b/c&d.txt")).toBe(
       "/api/projects/3/files/download?path=a%20b%2Fc%26d.txt",
     );
-    expect(filesApi.projectFileDownloadUrl(3, "x", 9)).toBe(
+    expect(filesApi.projectFileDownloadUrl(3, "x", { sessionId: 9 })).toBe(
       "/api/projects/3/files/download?path=x&sessionId=9",
     );
+  });
+
+  it("names a host checkout in the query of reads and the body of writes", async () => {
+    expect(filesApi.projectFileDownloadUrl(3, "x", { hostId: "mac / 1" })).toBe(
+      "/api/projects/3/files/download?path=x&hostId=mac%20%2F%201",
+    );
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const last = () => fetchMock.mock.calls.at(-1) as [string, RequestInit | undefined];
+    await filesApi.listProjectFiles(3, "src", { hostId: "mac" });
+    expect(last()[0]).toBe("/api/projects/3/files?path=src&hostId=mac");
+    await filesApi.writeProjectFile(3, "a", "c", { create: true }, { hostId: "mac" });
+    expect(JSON.parse(String(last()[1]?.body))).toEqual({
+      path: "a",
+      content: "c",
+      create: true,
+      hostId: "mac",
+    });
+    await filesApi.renameProjectPath(3, "a", "b", { sessionId: 9 });
+    expect(JSON.parse(String(last()[1]?.body))).toEqual({ from: "a", to: "b", sessionId: 9 });
   });
 
   describe("uploadProjectFile", () => {
@@ -68,7 +88,7 @@ describe("filesApi transfer", () => {
       vi.stubGlobal("XMLHttpRequest", FakeXhr);
       const onProgress = vi.fn();
       const p = filesApi.uploadProjectFile(3, "d/a.bin", file, {
-        sessionId: 7,
+        target: { sessionId: 7 },
         mkdirs: true,
         onProgress,
       });
@@ -155,7 +175,7 @@ describe("filesApi transfer", () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response("<svg/>", { status: 200 }));
       vi.stubGlobal("fetch", fetchMock);
       const blob = await filesApi.fetchProjectFileBlob(3, "i.svg", {
-        sessionId: 2,
+        target: { sessionId: 2 },
         type: "image/svg+xml",
       });
       expect(fetchMock.mock.calls[0]![0]).toBe(

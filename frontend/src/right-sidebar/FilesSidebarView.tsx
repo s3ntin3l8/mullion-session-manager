@@ -16,6 +16,7 @@ import { GitBadge } from "../ui/GitBadge.js";
 import { TreeUploadInputs } from "../ui/TreeUploadInputs.js";
 import { UploadStatus } from "../ui/UploadStatus.js";
 import { api, ApiError } from "../api/index.js";
+import { sessionTarget } from "../api/target.js";
 import type { ProjectDirEntry } from "../api/index.js";
 import {
   ChevronDownIcon,
@@ -103,7 +104,7 @@ export function FilesSidebarView({
   const loadDir = useCallback(
     async (dirPath: string) => {
       try {
-        const listing = await api.listProjectFiles(projectId, dirPath, sessionId);
+        const listing = await api.listProjectFiles(projectId, dirPath, sessionTarget(sessionId));
         if (activeRoot.current !== rootKey) return;
         setDirs((prev) => ({
           ...prev,
@@ -269,9 +270,15 @@ export function FilesSidebarView({
     setCreating(true);
     try {
       if (newEntry.kind === "file") {
-        await api.writeProjectFile(projectId, target, "", { create: true }, sessionId);
+        await api.writeProjectFile(
+          projectId,
+          target,
+          "",
+          { create: true },
+          sessionTarget(sessionId),
+        );
       } else {
-        await api.mkdirProjectDir(projectId, target, sessionId);
+        await api.mkdirProjectDir(projectId, target, sessionTarget(sessionId));
       }
       // The followed project changed mid-request: the new tree owns the view.
       if (activeRoot.current !== forRoot) return;
@@ -316,7 +323,7 @@ export function FilesSidebarView({
 
   const download = (path: string) => {
     const a = document.createElement("a");
-    a.href = api.projectFileDownloadUrl(projectId, path, sessionId);
+    a.href = api.projectFileDownloadUrl(projectId, path, sessionTarget(sessionId));
     a.download = "";
     document.body.appendChild(a);
     a.click();

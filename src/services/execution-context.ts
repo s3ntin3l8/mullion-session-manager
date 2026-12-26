@@ -19,7 +19,9 @@ import { HostRequestError } from "./remote-host-client.js";
 import { isRemoteWorktree } from "./remote-worktree-cache.js";
 
 export type ExecutionContextRef =
-  { projectId: number; sessionId: number } | { projectId: number; projectDefault: true };
+  | { projectId: number; sessionId: number }
+  | { projectId: number; hostId: string }
+  | { projectId: number; projectDefault: true };
 
 export type ExecutionContextErrorCode =
   "invalid_context" | "host_unavailable" | "host_awaiting_approval" | "unsupported";
@@ -38,6 +40,8 @@ export interface ExecutionContext {
   cwd: string;
   /** The project's checkout on `hostId`, or `cwd` itself for a sibling worktree. */
   checkoutRoot: string;
+  /** `project-default`: no session, so the project's checkout on `hostId`
+   * (its own host unless the request named one). */
   source: "session" | "project-default";
 }
 
@@ -51,6 +55,13 @@ const fail = (code: ExecutionContextErrorCode, message: string): ExecutionContex
 
 function pathFlavour(platform: string | null): "win32" | "posix" {
   return platform === "win32" ? "win32" : "posix";
+}
+
+/** The path rules of `hostId` (local = this process, else `hosts.platform`). */
+export function hostPathRules(app: FastifyInstance, hostId: string): typeof path.posix {
+  const platform =
+    hostId === LOCAL_HOST_ID ? process.platform : (getHostRow(app, hostId)?.platform ?? null);
+  return pathFlavour(platform) === "win32" ? path.win32 : path.posix;
 }
 
 function isWithin(p: typeof path.posix, root: string, candidate: string): boolean {
@@ -107,7 +118,15 @@ export async function resolveExecutionContext(
     hostId = resolveSessionHostId(app, session);
   }
 
+  const namedHost = "hostId" in ref;
+  if (namedHost) hostId = ref.hostId;
+
   const host = getHostRow(app, hostId);
+  const root = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const noCheckout = () => fail("invalid_context", `The project has no checkout on host ${hostId}`);
+  // A host the request named that is unknown, or holds no checkout, is a bad
+  // request whatever else is true of it — never a reason to use another host.
+  if (namedHost && (!host || root === null)) return noCheckout();
   if (!host || (hostId !== LOCAL_HOST_ID && !host.machineCredentialEnc)) {
     return fail("host_unavailable", `Host ${hostId} is not available`);
   }
@@ -118,10 +137,7 @@ export async function resolveExecutionContext(
     hostId === LOCAL_HOST_ID ? pathFlavour(process.platform) : pathFlavour(host.platform);
   const p = flavour === "win32" ? path.win32 : path.posix;
 
-  const root = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
-  if (root === null) {
-    return fail("invalid_context", `The project has no checkout on host ${hostId}`);
-  }
+  if (root === null) return noCheckout();
   if (!session) {
     return {
       ok: true,

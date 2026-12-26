@@ -487,9 +487,11 @@ export async function listWorktrees(
 
 /** True when `candidate` IS one of `worktreePaths`, or is nested below one
  * of them — never a bare string-prefix compare (`/repo-2` must not match a
- * `worktreePaths` entry of `/repo`). Both sides are `path.resolve`d first so
- * a `..`-free but non-canonical path (e.g. a trailing slash) still matches
- * correctly.
+ * `worktreePaths` entry of `/repo`). The comparison is `rules.relative`, with
+ * the path rules of the host the paths are on: it normalizes both sides (a
+ * trailing slash still matches), and `path.win32` also ignores case and takes
+ * either separator. Pass those rules for a path on another host; the default is
+ * this process's own.
  *
  * Known, accepted tradeoff (flagged in review — see PR #335): a `candidate`
  * inside a git SUBMODULE of one of these worktrees has its own separate
@@ -501,14 +503,15 @@ export async function listWorktrees(
  * branch-tracking purposes would be the wrong call anyway — it's a distinct
  * repository with its own independent branch/HEAD — so this is the correct
  * side to fail on, not just an unhandled gap. */
-export function isWithinAnyWorktree(candidate: string, worktreePaths: string[]): boolean {
-  const resolvedCandidate = path.resolve(candidate);
+export function isWithinAnyWorktree(
+  candidate: string,
+  worktreePaths: string[],
+  /** The path rules of the host the paths are on; this process's by default. */
+  rules: typeof path.posix = path,
+): boolean {
   return worktreePaths.some((worktreePath) => {
-    const resolvedWorktree = path.resolve(worktreePath);
-    return (
-      resolvedCandidate === resolvedWorktree ||
-      resolvedCandidate.startsWith(resolvedWorktree + path.sep)
-    );
+    const rel = rules.relative(worktreePath, candidate);
+    return rel !== ".." && !rel.startsWith(".." + rules.sep) && !rules.isAbsolute(rel);
   });
 }
 

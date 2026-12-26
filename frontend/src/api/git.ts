@@ -2,6 +2,7 @@
 // per-session. Split out of the former flat frontend/src/api.ts (PR 22 of
 // the refactoring roadmap).
 import { request } from "./client.js";
+import { withTarget, type CheckoutTarget, type HostTarget } from "./target.js";
 import type {
   GitBranchesResult,
   GitBranchDrilldown,
@@ -22,16 +23,16 @@ import type {
 } from "./types.js";
 import type { GitStatus, GitDiffStats } from "../../../src/shared/types.js";
 
-function sessionQuery(sessionId: number | undefined): string {
-  return sessionId === undefined ? "" : `?sessionId=${sessionId}`;
-}
-
+// Every per-project call takes a trailing `target` (see ./target.ts): a
+// session's checkout, the project's checkout on a named host, or neither for
+// the project's own. The server never falls back from a target it cannot reach.
 export const gitApi = {
   // Commit history for the Git sidebar. undefined (204) when the project
   // isn't a local git repo. `cwd` scopes to one of the project's worktrees.
   getProjectGitLog: (
     projectId: number,
     opts: { skip?: number; limit?: number; scope?: HistoryScope; cwd?: string } = {},
+    target?: CheckoutTarget,
   ) => {
     const params = new URLSearchParams();
     if (opts.skip) params.set("skip", String(opts.skip));
@@ -40,20 +41,32 @@ export const gitApi = {
     if (opts.cwd) params.set("cwd", opts.cwd);
     const qs = params.toString();
     return request<GitLogResponse | undefined>(
-      `/api/projects/${projectId}/git-log${qs ? `?${qs}` : ""}`,
+      withTarget(`/api/projects/${projectId}/git-log${qs ? `?${qs}` : ""}`, target),
     );
   },
 
-  getProjectGitCommit: (projectId: number, sha: string, cwd?: string) =>
+  getProjectGitCommit: (projectId: number, sha: string, cwd?: string, target?: CheckoutTarget) =>
     request<GitCommitDetail | undefined>(
-      `/api/projects/${projectId}/git-commit/${sha}${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+      withTarget(
+        `/api/projects/${projectId}/git-commit/${sha}${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`,
+        target,
+      ),
     ),
 
-  getProjectGitCommitFile: (projectId: number, sha: string, path: string, cwd?: string) =>
+  getProjectGitCommitFile: (
+    projectId: number,
+    sha: string,
+    path: string,
+    cwd?: string,
+    target?: CheckoutTarget,
+  ) =>
     request<{ patch: string } | undefined>(
-      `/api/projects/${projectId}/git-commit/${sha}/file?path=${encodeURIComponent(path)}${
-        cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""
-      }`,
+      withTarget(
+        `/api/projects/${projectId}/git-commit/${sha}/file?path=${encodeURIComponent(path)}${
+          cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""
+        }`,
+        target,
+      ),
     ),
 
   // undefined for the 204 "not applicable" response (see src/shared/types.ts's
@@ -61,17 +74,14 @@ export const gitApi = {
   // backend's ~5s git-status cache — pass it only for an explicit user
   // "Fetch" action (SourceControlSection), never the 4s
   // live-refresh poll, which should keep benefiting from that cache.
-  // `sessionId` (issue #2570) reads that session's host and checkout instead of
-  // the project's default one; the server never falls back to the latter.
-  getProjectGitStatus: (projectId: number, opts: { fresh?: boolean; sessionId?: number } = {}) => {
-    const params = new URLSearchParams();
-    if (opts.fresh) params.set("fresh", "1");
-    if (opts.sessionId !== undefined) params.set("sessionId", String(opts.sessionId));
-    const qs = params.toString();
-    return request<GitStatus | undefined>(
-      `/api/projects/${projectId}/git-status${qs ? `?${qs}` : ""}`,
-    );
-  },
+  getProjectGitStatus: (
+    projectId: number,
+    opts: { fresh?: boolean } = {},
+    target?: CheckoutTarget,
+  ) =>
+    request<GitStatus | undefined>(
+      withTarget(`/api/projects/${projectId}/git-status${opts.fresh ? "?fresh=1" : ""}`, target),
+    ),
 
   // Batch git-status for the sidebar's live-refresh loop: replaces N
   // parallel per-project requests with a single request. Returns
@@ -101,17 +111,10 @@ export const gitApi = {
   // defaults to off so store.ts's refreshGitRefs call site (the 60s
   // background poll) stays literally unchanged and keeps paying for
   // exactly the one for-each-ref spawn it always has.
-  // `hostId` (#3620) lists the project's checkout on that host instead of on
-  // its own one (the Dock's "Run on" another host).
-  getProjectGitBranches: (projectId: number, detail?: boolean, hostId?: string) => {
-    const params = [
-      ...(detail ? ["detail=1"] : []),
-      ...(hostId !== undefined ? [`hostId=${encodeURIComponent(hostId)}`] : []),
-    ];
-    return request<GitBranchesResult | undefined>(
-      `/api/projects/${projectId}/git-branches${params.length > 0 ? `?${params.join("&")}` : ""}`,
-    );
-  },
+  getProjectGitBranches: (projectId: number, detail?: boolean, target?: CheckoutTarget) =>
+    request<GitBranchesResult | undefined>(
+      withTarget(`/api/projects/${projectId}/git-branches${detail ? "?detail=1" : ""}`, target),
+    ),
 
   // Batch branches + open-PR list (issue #1007): replaces store/slices/
   // git.ts's former one-request-pair-per-project fan-out (22 requests for
@@ -127,18 +130,17 @@ export const gitApi = {
   },
 
   // Manual git fetch trigger — runs `git fetch origin` for this project now.
-  // `sessionId` runs it on that session's host and checkout (issue #2570).
-  postProjectGitFetch: (projectId: number, sessionId?: number) =>
+  postProjectGitFetch: (projectId: number, target?: CheckoutTarget) =>
     request<{ success: boolean; error?: string }>(
-      `/api/projects/${projectId}/git-fetch${sessionQuery(sessionId)}`,
+      withTarget(`/api/projects/${projectId}/git-fetch`, target),
       { method: "POST" },
     ),
 
   // Issue #1851 — a READ-ONLY health check on this project's clone: has a
   // background `git gc` damaged it? It never mutates anything — the repair
   // stays a deliberate, operator-run action.
-  postProjectGitHealth: (projectId: number) =>
-    request<CloneHealth>(`/api/projects/${projectId}/git-health`, {
+  postProjectGitHealth: (projectId: number, target?: CheckoutTarget) =>
+    request<CloneHealth>(withTarget(`/api/projects/${projectId}/git-health`, target), {
       method: "POST",
     }),
 
@@ -146,29 +148,30 @@ export const gitApi = {
   // do. Without `confirm` the server returns the plan and touches nothing;
   // with it, the repair runs (it moves files inside .git/objects and
   // rewrites the worktree indexes), so the caller confirms it explicitly.
-  postProjectGitRepair: (projectId: number, body: { confirm?: boolean } = {}) =>
-    request<RepairPlan | RepairOutcome>(`/api/projects/${projectId}/git-repair`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+  postProjectGitRepair: (
+    projectId: number,
+    body: { confirm?: boolean } = {},
+    target?: CheckoutTarget,
+  ) =>
+    request<RepairPlan | RepairOutcome>(
+      withTarget(`/api/projects/${projectId}/git-repair`, target),
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
 
   // Issue #745 — Manual fast-forward git pull trigger (`git merge --ff-only @{u}`).
-  postProjectGitPull: (projectId: number, sessionId?: number, hostId?: string) => {
-    if (sessionId !== undefined && hostId !== undefined) {
-      throw new Error("Choose either a session checkout or a host checkout.");
-    }
-    const query =
-      hostId === undefined ? sessionQuery(sessionId) : `?hostId=${encodeURIComponent(hostId)}`;
-    return request<GitPullResult>(`/api/projects/${projectId}/git-pull${query}`, {
+  postProjectGitPull: (projectId: number, target?: CheckoutTarget) =>
+    request<GitPullResult>(withTarget(`/api/projects/${projectId}/git-pull`, target), {
       method: "POST",
-    });
-  },
+    }),
 
   // Issue #1672 — the guarded checkout / create / rebase of the project's own
   // checkout. A refusal (dirty tree, active session, conflicting rebase —
   // aborted, with its files) is a 200 `{ ok: false, reason }`, not a throw.
-  checkoutProjectGitBranch: (projectId: number, branch: string) =>
-    request<GitBranchOpResult>(`/api/projects/${projectId}/git-checkout`, {
+  checkoutProjectGitBranch: (projectId: number, branch: string, target?: CheckoutTarget) =>
+    request<GitBranchOpResult>(withTarget(`/api/projects/${projectId}/git-checkout`, target), {
       method: "POST",
       body: JSON.stringify({ branch }),
     }),
@@ -176,14 +179,15 @@ export const gitApi = {
   createProjectGitBranch: (
     projectId: number,
     body: { name: string; from: string; checkout?: boolean },
+    target?: CheckoutTarget,
   ) =>
-    request<GitBranchOpResult>(`/api/projects/${projectId}/git-branch-create`, {
+    request<GitBranchOpResult>(withTarget(`/api/projects/${projectId}/git-branch-create`, target), {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
-  rebaseProjectGitBranch: (projectId: number, onto?: string) =>
-    request<GitBranchOpResult>(`/api/projects/${projectId}/git-rebase`, {
+  rebaseProjectGitBranch: (projectId: number, onto?: string, target?: CheckoutTarget) =>
+    request<GitBranchOpResult>(withTarget(`/api/projects/${projectId}/git-rebase`, target), {
       method: "POST",
       body: JSON.stringify(onto ? { onto } : {}),
     }),
@@ -191,8 +195,8 @@ export const gitApi = {
   // Issue #3068 — fast-forward one branch from its upstream, wherever it is
   // checked out (or only its ref, when nowhere). A refusal is a 200
   // `{ ok: false, reason }`, like the other guarded branch operations.
-  pullProjectGitBranch: (projectId: number, branch: string) =>
-    request<GitBranchOpResult>(`/api/projects/${projectId}/git-branch-pull`, {
+  pullProjectGitBranch: (projectId: number, branch: string, target?: CheckoutTarget) =>
+    request<GitBranchOpResult>(withTarget(`/api/projects/${projectId}/git-branch-pull`, target), {
       method: "POST",
       body: JSON.stringify({ branch }),
     }),
@@ -200,16 +204,24 @@ export const gitApi = {
   // Issue #442 — Source Control manual branch deletion. `deleted: false` with a
   // `reason` is a normal 200 response (a git-level refusal), not a thrown
   // ApiError — only a genuine HTTP error (4xx/5xx) throws.
-  deleteProjectGitBranch: (projectId: number, name: string, force?: boolean) =>
-    request<DeleteBranchResponse>(`/api/projects/${projectId}/git-branch-delete`, {
-      method: "POST",
-      body: JSON.stringify({ name, force }),
-    }),
+  deleteProjectGitBranch: (
+    projectId: number,
+    name: string,
+    force?: boolean,
+    target?: CheckoutTarget,
+  ) =>
+    request<DeleteBranchResponse>(
+      withTarget(`/api/projects/${projectId}/git-branch-delete`, target),
+      {
+        method: "POST",
+        body: JSON.stringify({ name, force }),
+      },
+    ),
 
   // A3 — one branch's drilldown. undefined (204) on a remote-host project.
-  getProjectGitBranch: (projectId: number, name: string) =>
+  getProjectGitBranch: (projectId: number, name: string, target?: CheckoutTarget) =>
     request<GitBranchDrilldown | undefined>(
-      `/api/projects/${projectId}/git-branch?name=${encodeURIComponent(name)}`,
+      withTarget(`/api/projects/${projectId}/git-branch?name=${encodeURIComponent(name)}`, target),
     ),
 
   // A3 — local-only prune. `dryRun` previews; `confirm` deletes `names`, each
@@ -217,34 +229,43 @@ export const gitApi = {
   pruneProjectGitBranches: (
     projectId: number,
     body: { dryRun?: boolean; confirm?: boolean; names?: string[] },
+    target?: CheckoutTarget,
   ) =>
-    request<GitBranchPruneResult | undefined>(`/api/projects/${projectId}/git-branch-prune`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request<GitBranchPruneResult | undefined>(
+      withTarget(`/api/projects/${projectId}/git-branch-prune`, target),
+      { method: "POST", body: JSON.stringify(body) },
+    ),
 
   // Issue #442 — Source Control manual worktree removal. Same "refusal is a 200,
   // not a throw" shape as deleteProjectGitBranch above. `sessionId` (issue
   // #2026) names the ended session that owns the worktree: the server then
   // runs the removal on THAT session's host, against the repository the
-  // worktree was cut from, and marks it reclaimed once it is gone.
+  // worktree was cut from, and marks it reclaimed once it is gone. That owner
+  // is not a target; a named host is, and the server refuses the two together.
   removeProjectGitWorktree: (
     projectId: number,
     worktreePath: string,
     force?: boolean,
     sessionId?: number,
+    target?: HostTarget,
   ) =>
-    request<RemoveWorktreeResult>(`/api/projects/${projectId}/git-worktree-remove`, {
-      method: "POST",
-      body: JSON.stringify({ worktreePath, force, sessionId }),
-    }),
+    request<RemoveWorktreeResult>(
+      withTarget(`/api/projects/${projectId}/git-worktree-remove`, target),
+      {
+        method: "POST",
+        body: JSON.stringify({ worktreePath, force, sessionId }),
+      },
+    ),
 
   // Issue #442 — Source Control "Prune stale" button (`git worktree prune` only —
   // never removes a worktree that still exists on disk).
-  pruneProjectGitWorktrees: (projectId: number) =>
-    request<{ pruned: boolean }>(`/api/projects/${projectId}/git-worktree-prune`, {
-      method: "POST",
-    }),
+  pruneProjectGitWorktrees: (projectId: number, target?: HostTarget) =>
+    request<{ pruned: boolean }>(
+      withTarget(`/api/projects/${projectId}/git-worktree-prune`, target),
+      {
+        method: "POST",
+      },
+    ),
 
   // Batch diff stats (issue #202, greenfield) — same batching motivation and
   // shape as getProjectGitStatuses's sessionIds above, but session-only
@@ -272,15 +293,15 @@ export const gitApi = {
   getProjectGitFileDiff: (
     projectId: number,
     path: string,
-    sessionId?: number,
-  ): Promise<GitFileDiffResponse> =>
-    // A session's diff is that session's checkout on its host; the route takes
-    // exactly one of projectId / sessionId.
-    sessionId === undefined
-      ? request<GitFileDiffResponse>(
-          `/api/projects/git-file-diff?projectId=${projectId}&path=${encodeURIComponent(path)}`,
-        )
-      : request<GitFileDiffResponse>(
-          `/api/projects/git-file-diff?sessionId=${sessionId}&path=${encodeURIComponent(path)}`,
-        ),
+    target?: CheckoutTarget,
+  ): Promise<GitFileDiffResponse> => {
+    // The route takes exactly one of projectId / sessionId: a session's diff is
+    // that session's checkout on its host, a host's is the project's on it.
+    const owner =
+      target?.sessionId !== undefined ? `sessionId=${target.sessionId}` : `projectId=${projectId}`;
+    const url = `/api/projects/git-file-diff?${owner}&path=${encodeURIComponent(path)}`;
+    return request<GitFileDiffResponse>(
+      target?.hostId === undefined ? url : withTarget(url, target),
+    );
+  },
 };

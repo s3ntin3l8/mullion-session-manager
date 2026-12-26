@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
+import { sessionTarget } from "../../api/target.js";
 import type {
   GitBranchesResult,
   GitHubPRsStatus,
@@ -314,7 +315,7 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
 
   // Manual git fetch for a project — runs `git fetch origin` now.
   fetchProjectGit: async (projectId: number, sessionId?: number) => {
-    await api.postProjectGitFetch(projectId, sessionId);
+    await api.postProjectGitFetch(projectId, sessionTarget(sessionId));
     get().bumpGitRefreshTrigger();
   },
 
@@ -347,9 +348,13 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
     hostId?: string,
     deferRefresh?: boolean,
   ) => {
-    const res = await (hostId === undefined
-      ? api.postProjectGitPull(projectId, sessionId)
-      : api.postProjectGitPull(projectId, sessionId, hostId));
+    if (sessionId !== undefined && hostId !== undefined) {
+      throw new Error("Choose either a session checkout or a host checkout.");
+    }
+    const res = await api.postProjectGitPull(
+      projectId,
+      hostId === undefined ? sessionTarget(sessionId) : { hostId },
+    );
     if (!deferRefresh) get().bumpGitRefreshTrigger();
     return res;
   },

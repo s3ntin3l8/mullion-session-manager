@@ -27,7 +27,6 @@ import { removeListedCheckout } from "../services/checkout-removal.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
   findTaskIdByBranch,
-  getProjectById,
   getSessionById,
   listActiveSessionsWithProject,
   listTaskWorktreeRefs,
@@ -51,7 +50,13 @@ import { isHostTransientError } from "../services/remote-host-errors.js";
 import { resolveBackend } from "../services/session-backend.js";
 import { resolveSessionHostId } from "../services/session-live-info.js";
 import { forwardHostRequestError } from "../services/host-error-reply.js";
-import { loadScopedProject, replyUnsupportedOnAgent } from "../services/session-git-scope.js";
+import {
+  BOTH_TARGETS_MESSAGE,
+  loadScopedProject,
+  replyUnsupportedOnAgent,
+  type GitTargetRequest,
+} from "../services/session-git-scope.js";
+import { hostPathRules } from "../services/execution-context.js";
 import {
   claimReclaimSlot,
   recordReclaimed,
@@ -62,7 +67,7 @@ import { runGitFetch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
 import { runGitPull } from "../services/git-pull.js";
-import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
+import { parseHostCwds } from "../services/placement.js";
 import {
   isWithinAnyWorktree,
   listWorktrees,
@@ -74,7 +79,6 @@ import { planPrune } from "../services/branch-merge-state.js";
 import type { RemoveListedWorktreeResult } from "../services/git-worktree.js";
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { RESUMABLE_TASK_STATUSES, sessionsUsingWorktree } from "../services/worktree-usage.js";
-import path from "node:path";
 import { resolveProjectGitBranches } from "./project-git.js";
 import type { ProjectGitBranchesResult } from "./project-git.js";
 
@@ -93,21 +97,28 @@ function branchClaimedByResumableTask(
   return findTaskIdByBranch(app.db, projectId, branchName, RESUMABLE_TASK_STATUSES);
 }
 
+/** Whether two absolute paths name one directory, by the host's path rules. */
+function isSameDir(app: FastifyInstance, hostId: string, a: string, b: string): boolean {
+  return hostPathRules(app, hostId).relative(a, b) === "";
+}
+
 /** Resumable tasks retain a durable reference even after their worker ends. */
 function taskSessionsUnderWorktree(
   app: FastifyInstance,
-  project: { id: number },
+  project: { id: number; hostId: string },
   worktreePath: string,
 ): number[] {
   const matched = new Set<number>();
-  const resolvedTarget = path.resolve(worktreePath);
   const taskRows = listTaskWorktreeRefs(app.db, project.id, RESUMABLE_TASK_STATUSES);
   for (const t of taskRows) {
     if (
       t.sessionId !== null &&
       t.worktreePath !== null &&
-      path.resolve(t.worktreePath) === resolvedTarget
+      isSameDir(app, project.hostId, t.worktreePath, worktreePath)
     ) {
+      // The same path on another host is another directory.
+      const session = getSessionById(app.db, t.sessionId);
+      if (session && resolveSessionHostId(app, session) !== project.hostId) continue;
       matched.add(t.sessionId);
     }
   }
@@ -121,7 +132,7 @@ function taskSessionsUnderWorktree(
  * at or below `project.cwd`, but not inside one of its linked worktrees
  * (`.mullion-worktrees/…`, `.wt/…` live below the checkout yet have their
  * own HEAD and index, which these operations never touch). A session with
- * no cwd of its own runs in its project's cwd, so it counts.
+ * no cwd of its own runs in its project's checkout on its host, so it counts.
  *
  * Matched by directory and host, not by `projectId`: two project rows may
  * point at one clone (see git-clone-busy.ts), and a session of the other
@@ -137,21 +148,28 @@ function sessionsInProjectCheckout(
   exceptSessionId?: number,
 ): number[] {
   const rows = listActiveSessionsWithProject(app.db);
+  const rules = hostPathRules(app, project.hostId);
   const matched: number[] = [];
   for (const row of rows) {
     if (row.id === exceptSessionId) continue;
     // NULL inherits the project's host — resolveSessionHostId (session-live-info.ts).
     const hostId = row.hostId ?? row.projectHostId;
     if (hostId !== project.hostId) continue;
-    let effectiveCwd = row.cwd ?? row.projectCwd;
+    // With no cwd of its own a session runs in its project's checkout on the
+    // host it is on, which is not `projects.cwd` on another host.
+    let effectiveCwd =
+      row.cwd ??
+      (hostId === row.projectHostId
+        ? row.projectCwd
+        : (parseHostCwds(row.projectHostCwds)[hostId] ?? null));
     if (hostId === LOCAL_HOST_ID) {
       const liveCwd = app.pty.get(String(row.id))?.liveCwd;
       if (liveCwd && isGitRepo(liveCwd)) effectiveCwd = liveCwd;
     }
     if (
       effectiveCwd &&
-      isWithinAnyWorktree(effectiveCwd, [project.cwd]) &&
-      !isWithinAnyWorktree(effectiveCwd, linkedWorktreePaths)
+      isWithinAnyWorktree(effectiveCwd, [project.cwd], rules) &&
+      !isWithinAnyWorktree(effectiveCwd, linkedWorktreePaths, rules)
     ) {
       matched.push(row.id);
     }
@@ -196,14 +214,14 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   //
   // The doctor lives in src/services/git-doctor.ts so the CLI
   // (scripts/git-doctor.mjs) and this route share one implementation.
-  app.post<{ Params: { id: string }; Querystring: { sessionId?: string } }>(
+  app.post<{ Params: { id: string }; Querystring: GitTargetRequest }>(
     "/api/projects/:id/git-health",
     { schema: gitFetchParamsSchema, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       if (project.hostId === LOCAL_HOST_ID) {
@@ -246,7 +264,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   };
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { confirm?: boolean };
   }>(
     "/api/projects/:id/git-repair",
@@ -255,7 +273,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       // The plan is a READ. Only the confirmed repair mutates anything, and
@@ -295,8 +313,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
             confirm: true,
           });
         } catch (err) {
-          if (replyUnsupportedOnAgent(err, request.query.sessionId, project.hostId, reply))
-            return reply;
+          if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
           return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "the repair"));
         }
       } finally {
@@ -305,14 +322,14 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
     },
   );
 
-  app.post<{ Params: { id: string }; Querystring: { sessionId?: string } }>(
+  app.post<{ Params: { id: string }; Querystring: GitTargetRequest }>(
     "/api/projects/:id/git-fetch",
     { schema: gitFetchParamsSchema, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       // The clone is claimed for the fetch, so a manual Fetch cannot land
@@ -334,8 +351,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
           if (result.success) recordFetchSuccess(project.hostId, project.cwd);
           return result;
         } catch (err) {
-          if (replyUnsupportedOnAgent(err, request.query.sessionId, project.hostId, reply))
-            return reply;
+          if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
           return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "the git fetch"));
         }
       } finally {
@@ -364,46 +380,35 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // One click sends one request per checkout (#4519), all into this one per-IP
   // bucket, so the max has to hold a fleet's fan-out and its retries. Two pulls
   // of the same checkout are still refused by the busy-clone claim below.
-  app.post<{ Params: { id: string }; Querystring: { sessionId?: string; hostId?: string } }>(
+  app.post<{ Params: { id: string }; Querystring: GitTargetRequest }>(
     "/api/projects/:id/git-pull",
     { schema: gitPullParamsSchema, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const { hostId, sessionId } = request.query;
-      if (hostId !== undefined && sessionId !== undefined) {
-        return reply.badRequest("Specify either hostId or sessionId, not both");
-      }
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
-
-      const targetHostId = hostId ?? project.hostId;
-      const targetCwd =
-        hostId === undefined
-          ? project.cwd
-          : projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
-      if (!targetCwd) return reply.badRequest("Host is not a checkout of this project");
 
       // The clone is claimed for the pull: it fetches and merges, and the
       // merge writes the index the repair rewrites (issue #1896).
-      if (isCloneBusy(targetHostId, targetCwd)) {
+      if (isCloneBusy(project.hostId, project.cwd)) {
         return reply.conflict("A git operation is already running for this repository.");
       }
-      markCloneBusy(targetHostId, targetCwd);
+      markCloneBusy(project.hostId, project.cwd);
       try {
-        if (targetHostId === LOCAL_HOST_ID) {
-          return await runGitPull(targetCwd);
+        if (project.hostId === LOCAL_HOST_ID) {
+          return await runGitPull(project.cwd);
         }
 
         try {
-          return await getRemoteHostClient(app, targetHostId).git.pull(targetCwd);
+          return await getRemoteHostClient(app, project.hostId).git.pull(project.cwd);
         } catch (err) {
-          if (replyUnsupportedOnAgent(err, sessionId ?? hostId, targetHostId, reply)) return reply;
-          return reply.serviceUnavailable(hostFailMsg(app, targetHostId, err, "git pull"));
+          if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
+          return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "git pull"));
         }
       } finally {
-        releaseClone(targetHostId, targetCwd);
+        releaseClone(project.hostId, project.cwd);
       }
     },
   );
@@ -429,7 +434,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   };
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { name: string; force?: boolean };
   }>(
     "/api/projects/:id/git-branch-delete",
@@ -441,7 +446,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       const { name, force } = request.body;
@@ -477,8 +482,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       try {
         return await backend.deleteBranch(project.cwd, name, { force });
       } catch (err) {
-        if (replyUnsupportedOnAgent(err, request.query.sessionId, project.hostId, reply))
-          return reply;
+        if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
         return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "git branch delete"));
       }
     },
@@ -500,7 +504,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
 
   async function runGuardedBranchOp(
     projectId: number,
-    sessionId: string | undefined,
+    query: GitTargetRequest,
     reply: FastifyReply,
     opts: { movesHead: boolean; label: string },
     op: (
@@ -508,8 +512,9 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       project: ProjectRow,
     ) => Promise<GitBranchOpResult>,
   ): Promise<GitBranchOpResult | FastifyReply> {
-    const project = await loadScopedProject(app, projectId, sessionId, reply);
+    const project = await loadScopedProject(app, projectId, query, reply);
     if (!project) return reply;
+    const { sessionId } = query;
     if (isCloneBusy(project.hostId, project.cwd)) {
       return { ok: false, reason: "busy", detail: "A git operation is already running" };
     }
@@ -524,8 +529,9 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
                 ?.worktrees ?? null);
         // A project may itself be rooted in a linked worktree: that one is
         // the checkout being guarded, not a neighbour to exclude.
+        const rules = hostPathRules(app, project.hostId);
         const linked = (worktrees ?? [])
-          .filter((w) => !w.isMain && !isWithinAnyWorktree(project.cwd, [w.path]))
+          .filter((w) => !w.isMain && !isWithinAnyWorktree(project.cwd, [w.path], rules))
           .map((w) => w.path);
         const sid = sessionId === undefined ? undefined : Number(sessionId);
         const sessionIds = sessionsInProjectCheckout(app, project, linked, sid);
@@ -545,7 +551,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
           .send({ message: `Host ${project.hostId} is busy`, retryable: true });
       }
       if (!(err instanceof HostUnreachableError || err instanceof HostRequestError)) throw err;
-      if (replyUnsupportedOnAgent(err, sessionId, project.hostId, reply)) return reply;
+      if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
       return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, `git ${opts.label}`));
     } finally {
       releaseClone(project.hostId, project.cwd);
@@ -554,7 +560,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
 
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { branch: string };
   }>(
     "/api/projects/:id/git-checkout",
@@ -573,7 +579,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
     async (request, reply) =>
       runGuardedBranchOp(
         Number(request.params.id),
-        request.query.sessionId,
+        request.query,
         reply,
         { movesHead: true, label: "checkout" },
         (backend, project) => backend.checkoutBranch(project.cwd, request.body.branch),
@@ -582,7 +588,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
 
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { name: string; from: string; checkout?: boolean };
   }>(
     "/api/projects/:id/git-branch-create",
@@ -607,7 +613,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       // Creating a branch alone moves nothing; switching to it does.
       return runGuardedBranchOp(
         Number(request.params.id),
-        request.query.sessionId,
+        request.query,
         reply,
         { movesHead: checkout === true, label: "branch create" },
         (backend, project) => backend.createBranch(project.cwd, name, from, { checkout }),
@@ -617,7 +623,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
 
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { onto?: string };
   }>(
     "/api/projects/:id/git-rebase",
@@ -635,7 +641,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
     async (request, reply) =>
       runGuardedBranchOp(
         Number(request.params.id),
-        request.query.sessionId,
+        request.query,
         reply,
         { movesHead: true, label: "rebase" },
         (backend, project) => backend.rebaseBranch(project.cwd, request.body?.onto),
@@ -659,7 +665,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // unreadable worktree list or session check refuses rather than proceeds.
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { branch: string };
   }>(
     "/api/projects/:id/git-branch-pull",
@@ -677,8 +683,8 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
     },
     async (request, reply) => {
       const { branch } = request.body;
-      const sessionId = request.query.sessionId;
-      const project = await loadScopedProject(app, Number(request.params.id), sessionId, reply);
+      const { sessionId } = request.query;
+      const project = await loadScopedProject(app, Number(request.params.id), request.query, reply);
       if (!project) return reply;
       if (isCloneBusy(project.hostId, project.cwd)) {
         const busy: GitBranchOpResult = {
@@ -743,7 +749,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
             .send({ message: `Host ${project.hostId} is busy`, retryable: true });
         }
         if (!(err instanceof HostUnreachableError || err instanceof HostRequestError)) throw err;
-        if (replyUnsupportedOnAgent(err, sessionId, project.hostId, reply)) return reply;
+        if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
         return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "git branch pull"));
       } finally {
         releaseClone(project.hostId, project.cwd);
@@ -754,7 +760,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // A3 — one branch's drilldown: upstream / base ahead-behind, the commits
   // only it has, worktree, task claim and PR. Local projects only (a remote
   // host's git is behind the agent; History on remote hosts is A4's seam).
-  app.get<{ Params: { id: string }; Querystring: { sessionId?: string; name?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: GitTargetRequest & { name?: string } }>(
     "/api/projects/:id/git-branch",
     { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request, reply) => {
@@ -762,7 +768,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
       const name = request.query.name;
       if (!name || !isPlainBranchName(name)) return reply.badRequest("Invalid branch name");
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
       if (project.hostId !== LOCAL_HOST_ID) {
         reply.code(204);
@@ -810,7 +816,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   };
   app.post<{
     Params: { id: string };
-    Querystring: { sessionId?: string };
+    Querystring: GitTargetRequest;
     Body: { dryRun?: boolean; confirm?: boolean; names?: string[] };
   }>(
     "/api/projects/:id/git-branch-prune",
@@ -821,7 +827,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
-      const project = await loadScopedProject(app, projectId, request.query.sessionId, reply);
+      const project = await loadScopedProject(app, projectId, request.query, reply);
       if (!project) return reply;
 
       const { dryRun, names } = request.body ?? {};
@@ -915,6 +921,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   };
   app.post<{
     Params: { id: string };
+    Querystring: { hostId?: string };
     Body: { worktreePath: string; force?: boolean; sessionId?: number };
   }>(
     "/api/projects/:id/git-worktree-remove",
@@ -926,12 +933,15 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = getProjectById(app.db, projectId);
-      if (!project) return reply.notFound();
-
       const { worktreePath, force, sessionId } = request.body;
+      const { hostId } = request.query;
+      if (hostId !== undefined && sessionId !== undefined) {
+        return reply.badRequest(BOTH_TARGETS_MESSAGE);
+      }
+      const project = await loadScopedProject(app, projectId, { hostId }, reply);
+      if (!project) return reply;
 
-      // Where the removal runs: the project's host and checkout, or — for a
+      // Where the removal runs: the project's checkout (on the named host), or — for a
       // session's own worktree — the session's host and the repository the
       // worktree was cut from.
       let target: { id: number; hostId: string; cwd: string } = project;
@@ -944,7 +954,8 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         if (!owner.worktreeBranch || !owner.worktreeRepoCwd || !owner.cwd) {
           return reply.badRequest("This session does not own a worktree");
         }
-        if (path.resolve(owner.cwd) !== path.resolve(worktreePath)) {
+        const ownerHostId = resolveSessionHostId(app, owner);
+        if (!isSameDir(app, ownerHostId, owner.cwd, worktreePath)) {
           return reply.badRequest("worktreePath is not this session's worktree");
         }
         if (owner.worktreeReclaimedAt) return { removed: false, reason: "not-listed" };
@@ -954,7 +965,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
         }
         target = {
           id: project.id,
-          hostId: resolveSessionHostId(app, owner),
+          hostId: ownerHostId,
           cwd: owner.worktreeRepoCwd,
         };
       }
@@ -964,7 +975,7 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       // effective cwd under it, which would otherwise report a confusing
       // "sessions-active" for what removeListedWorktree itself already
       // refuses as "is-main" regardless of force).
-      const isMainWorktreeTarget = path.resolve(worktreePath) === path.resolve(target.cwd);
+      const isMainWorktreeTarget = isSameDir(app, target.hostId, worktreePath, target.cwd);
 
       // Live-session guard — same force-overrides-as-UX-safety-net posture
       // as the task-branch guard above (Hermes review on PR #505): the
@@ -1062,20 +1073,22 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // Issue #442 — Source Control "Prune stale" button: clears administrative
   // metadata for worktrees whose directory is already gone (`git worktree
   // prune`). Never removes a worktree that still exists on disk.
-  app.post<{ Params: { id: string } }>(
+  app.post<{ Params: { id: string }; Querystring: { hostId?: string } }>(
     "/api/projects/:id/git-worktree-prune",
     { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const projectId = Number(request.params.id);
       if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
 
-      const project = getProjectById(app.db, projectId);
-      if (!project) return reply.notFound();
+      const { hostId } = request.query;
+      const project = await loadScopedProject(app, projectId, { hostId }, reply);
+      if (!project) return reply;
 
       const backend = resolveBackend(app, project.hostId);
       try {
         return await backend.pruneWorktreeMetadata(project.cwd);
       } catch (err) {
+        if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
         return reply.serviceUnavailable(
           hostFailMsg(app, project.hostId, err, "the worktree prune"),
         );

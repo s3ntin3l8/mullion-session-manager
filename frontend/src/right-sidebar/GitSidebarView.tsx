@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { api } from "../api/index.js";
+import { sessionTarget } from "../api/target.js";
 import { BranchDetail } from "../git/BranchDetail.js";
 import { BranchesSection } from "../git/BranchesSection.js";
 import { HostPullControls } from "../git/HostPullControls.js";
@@ -109,7 +110,11 @@ export function GitSidebarView({
   const [promoteOpen, setPromoteOpen] = useState(false);
 
   const writeStatus = async (forSession: number | undefined = sessionId) => {
-    const next = await api.getProjectGitStatus(projectId, { fresh: true, sessionId: forSession });
+    const next = await api.getProjectGitStatus(
+      projectId,
+      { fresh: true },
+      sessionTarget(forSession),
+    );
     useDashboardStore.setState((s) =>
       forSession === undefined
         ? { gitStatuses: { ...s.gitStatuses, [projectId]: next ?? null } }

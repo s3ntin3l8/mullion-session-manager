@@ -201,7 +201,7 @@ describe("Source Control header", () => {
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /^Pull/ }));
     await waitFor(() => expect(m.postProjectGitPull).toHaveBeenCalledWith(1, undefined));
-    await waitFor(() => expect(m.getProjectGitStatus).toHaveBeenCalledWith(1, { fresh: true }));
+    await waitFor(() => expect(m.getProjectGitStatus.mock.lastCall?.[1]).toEqual({ fresh: true }));
     await userEvent.click(screen.getByRole("button", { name: "Fetch" }));
     await waitFor(() => expect(m.postProjectGitFetch).toHaveBeenCalledWith(1, undefined));
   });
