@@ -50,14 +50,16 @@ function git(cwd: string, args: string[]): string {
 function initRepo(nit?: string): string {
   const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const bare = path.join(root, `bare-${id}`);
+  const checkout = path.join(root, `checkout-${id}`);
+  // A linked worktree, as a task has: the salvage commits nowhere else (#4578).
   const work = path.join(root, `work-${id}`);
   execFileSync("git", ["init", "--bare", "-q", bare], { env: gitEnv() });
-  execFileSync("git", ["init", "-q", "-b", "main", work], { env: gitEnv() });
-  fs.writeFileSync(path.join(work, "README.md"), "approved\n");
-  git(work, ["add", "README.md"]);
-  git(work, ["commit", "-q", "-m", "approved head"]);
-  git(work, ["remote", "add", "origin", bare]);
-  git(work, ["checkout", "-q", "-b", BRANCH]);
+  execFileSync("git", ["init", "-q", "-b", "main", checkout], { env: gitEnv() });
+  fs.writeFileSync(path.join(checkout, "README.md"), "approved\n");
+  git(checkout, ["add", "README.md"]);
+  git(checkout, ["commit", "-q", "-m", "approved head"]);
+  git(checkout, ["remote", "add", "origin", bare]);
+  git(checkout, ["worktree", "add", "-q", "-b", BRANCH, work]);
   git(work, ["push", "-q", "-u", "origin", BRANCH]);
   if (nit !== undefined) fs.writeFileSync(path.join(work, "nit.txt"), nit);
   return work;

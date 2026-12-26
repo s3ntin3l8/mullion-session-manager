@@ -56,7 +56,13 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       fs.writeFileSync(path.join(cwd, "README.md"), "# real repo\n");
       run(["add", "-A"]);
       run(["commit", "-m", "initial", "--no-verify"]);
-      return { repoRoot, cwd };
+      // The linked worktree a scaffold is committed in (#4578).
+      const worktree = () => {
+        const dir = path.join(cwd, ".mullion-worktrees", "setup-demo");
+        run(["worktree", "add", "-b", "setup-demo", dir]);
+        return dir;
+      };
+      return { repoRoot, cwd, worktree };
     }
 
     it("POST /internal/read-files reads existing content off this host's own filesystem, and omits an absent path", async () => {
@@ -217,7 +223,8 @@ describe("internal routes: scaffold proxy and generation turn", () => {
     });
 
     it("POST /internal/git-commit-wip commits uncommitted work on this host's own filesystem", async () => {
-      const { repoRoot, cwd } = await makeScaffoldRepo();
+      const { repoRoot, worktree } = await makeScaffoldRepo();
+      const cwd = worktree();
       fs.writeFileSync(path.join(cwd, "AGENTS.md"), "hi\n");
       const previousRoots = process.env.PROJECTS_ROOTS;
       process.env.PROJECTS_ROOTS = repoRoot;
@@ -245,7 +252,8 @@ describe("internal routes: scaffold proxy and generation turn", () => {
     });
 
     it("POST /internal/git-commit-wip is a clean no-op when there's nothing to commit", async () => {
-      const { repoRoot, cwd } = await makeScaffoldRepo();
+      const { repoRoot, worktree } = await makeScaffoldRepo();
+      const cwd = worktree();
       const previousRoots = process.env.PROJECTS_ROOTS;
       process.env.PROJECTS_ROOTS = repoRoot;
       const app = await buildApp();
