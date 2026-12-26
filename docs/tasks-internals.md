@@ -89,6 +89,41 @@ counts.
 
 Matching is per exact path: two tasks that only share a directory both run.
 
+## Hold before the push (a task ahead)
+
+The file-overlap hold above keeps a task from starting. This one acts later,
+when a finished round is about to be pushed (`task-ahead-hold.ts`). Before the
+reconciler pushes a task's branch at the step to `reviewing` (the first push
+and the push after each later worker round), it looks for a **task ahead**: a
+task of the same project that is `done`, has a merge requested, has an open PR
+and changes at least one of the same files. Markdown files do not count, and
+both sides of a rename do, as in the pre-merge check. Projects without merge on
+approve are never held.
+
+- While held there is no push, no PR, no review and no auto-approve. The card
+  reads `Waiting for #<pr> to merge first (both change …)`. It is not a
+  failure: no sync error, no retry counter and no request for a human.
+- Every sweep asks again. The hold ends when the task ahead is merged, is no
+  longer approved (closed PR, sent back), or cannot merge without help (a red
+  check, a conflict, changes requested, a needs-human flag), and at the latest
+  after 20 minutes. The start time is stored (`aheadHoldStartedAt`), so a
+  restart does not extend it, and a worker round is held at most once.
+- If the task ahead was merged, the branch is rebased onto the freshly fetched
+  default branch before the push. A rebase that cannot run is skipped and the
+  branch is pushed as it is. A conflicting one is pushed too: the PR then gets
+  no review and goes to the existing conflict handling (auto-rebase or back to
+  the worker).
+- A rebased branch that has a PR keeps its card line until the push lands, and
+  a failed push is retried on the draft-PR backoff: its head has diverged from
+  the PR's, which no other sweep pushes.
+- A hold never starts once a review is attached to the round.
+- A missing answer (files not readable, host offline, a failed GitHub request)
+  lets the push go.
+- A worker's own `mullion task push` and a human's Approve are never held.
+  Only an approved task is waited for, and a `done` task never waits, so two
+  tasks cannot wait for each other.
+- The review's CI and mergeability waits count from the end of the hold.
+
 ## Dependency-aware claiming (`#667`)
 
 Auto-claim (`autoClaimReadyTasks`, `task-watcher.ts`) respects GitHub's

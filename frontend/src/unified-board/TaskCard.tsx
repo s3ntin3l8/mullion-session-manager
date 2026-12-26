@@ -716,6 +716,13 @@ export function TaskCard({
           {task.failureReason}
         </div>
       )}
+      {/* The push waits for an approved task to merge first. */}
+      {task.status === "reviewing" && task.aheadHoldNote && (
+        <div className="task-card-dispatch-reason" title={task.aheadHoldNote}>
+          <ClockIcon size={11} />
+          {task.aheadHoldNote}
+        </div>
+      )}
       {task.status === "claimed" && task.failureReason && !isFileOverlapHeld(task) && (
         <div className="task-card-dispatch-reason" title={task.failureReason}>
           <ClockIcon size={11} />

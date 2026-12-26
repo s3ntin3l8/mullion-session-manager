@@ -76,6 +76,34 @@ describe("approve/reject (6.2/#215, promotion added in 6.7/#220)", () => {
     expect(res.json().mergeRequestedAt).toBeNull();
   });
 
+  it("POST /api/tasks/:id/approve does not wait for the task ahead of a held one", async () => {
+    const { app, task } = await appWithReviewingTask();
+    await PATCH(app, `/api/projects/${task.projectId}`, { mergeOnApprove: true });
+    const ahead = await insertTaskRow(app, {
+      projectId: task.projectId,
+      title: "ahead",
+      status: "done",
+      prNumber: 8,
+      mergeRequestedAt: new Date(),
+    });
+    const now = new Date();
+    app.db
+      .update(tasks)
+      .set({
+        reviewingAt: now,
+        aheadHoldStartedAt: now,
+        aheadHoldTaskId: ahead.id,
+        aheadHoldNote: "Waiting for #8 to merge first (both change a.ts)",
+      })
+      .where(eq(tasks.id, task.id))
+      .run();
+
+    const res = await approve(app, task.id);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().status).toBe("done");
+    expect(taskPromoteMocks.promoteTaskToPR).toHaveBeenCalledTimes(1);
+  });
+
   it("POST /api/tasks/:id/approve sets mergeRequestedAt when the project's mergeOnApprove is on", async () => {
     const { app, task } = await appWithReviewingTask();
     await PATCH(app, `/api/projects/${task.projectId}`, { mergeOnApprove: true });

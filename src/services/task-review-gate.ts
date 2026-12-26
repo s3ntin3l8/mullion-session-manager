@@ -166,6 +166,11 @@ export async function resolveReviewCi(
   reviewDuringCi: boolean,
 ): Promise<"wait" | ReviewConflict | ReviewCiInfo | undefined> {
   if (task.prNumber === null) return undefined;
+  // A push held for another task's merge starts the waits when it goes out.
+  const enteredMs =
+    task.reviewingAt === null
+      ? now
+      : Math.max(task.reviewingAt.getTime(), task.aheadHoldEndedAt?.getTime() ?? 0);
 
   try {
     const current = await fetchCurrentCiStatus(app, task, project);
@@ -181,7 +186,7 @@ export async function resolveReviewCi(
     // before. Checked before the CI verdict so a terminal-CI PR waits too.
     if (
       (current.mergeable === null || current.mergeableState === "unknown") &&
-      now - (task.reviewingAt?.getTime() ?? now) < waitMinutes * 60_000
+      now - enteredMs < waitMinutes * 60_000
     ) {
       return "wait";
     }
@@ -206,8 +211,7 @@ export async function resolveReviewCi(
     // `reviewingAt` is set in the very same DB write that put this task in
     // "reviewing" (both `→ reviewing` transition sites), so it's never
     // actually null here — the `?? now` is defensive, not load-bearing.
-    const reviewingAtMs = task.reviewingAt?.getTime() ?? now;
-    const pastDeadline = now - reviewingAtMs >= waitMinutes * 60_000;
+    const pastDeadline = now - enteredMs >= waitMinutes * 60_000;
     if (!pastDeadline) return "wait";
     return {
       headSha,
@@ -234,8 +238,7 @@ export async function resolveReviewCi(
     // repo/token, not a blip), fall through to "spawn without CI" exactly
     // as before — this lookup must never be the reason a task wedges in
     // "reviewing" forever.
-    const reviewingAtMs = task.reviewingAt?.getTime() ?? now;
-    const pastDeadline = now - reviewingAtMs >= waitMinutes * 60_000;
+    const pastDeadline = now - enteredMs >= waitMinutes * 60_000;
     if (!pastDeadline) {
       app.log.warn(
         { err, taskId: task.id, prNumber: task.prNumber },

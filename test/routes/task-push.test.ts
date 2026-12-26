@@ -78,6 +78,23 @@ describe("POST /api/sessions/:id/task-push (#2102)", () => {
     expect(mockOpenDraftPRForTask.mock.calls[0][1]).toMatchObject({ id: task.id });
   });
 
+  it("pushes a task the reconciler holds for an approved task", async () => {
+    newTask({ status: "done", prNumber: 8, mergeRequestedAt: new Date() });
+    const sessionId = newSession();
+    const now = new Date();
+    newTask({
+      sessionId,
+      status: "reviewing",
+      reviewingAt: now,
+      aheadHoldStartedAt: now,
+      aheadHoldNote: "Waiting for #8 to merge first (both change a.ts)",
+    });
+    mockOpenDraftPRForTask.mockResolvedValue({ ok: true, prUrl: "u", prNumber: 9 });
+
+    expect((await push(sessionId)).statusCode).toBe(200);
+    expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
+  });
+
   it("allows the auto-rebase worker's session on a done or reviewing task", async () => {
     for (const status of ["done", "reviewing"] as const) {
       const sessionId = newSession();

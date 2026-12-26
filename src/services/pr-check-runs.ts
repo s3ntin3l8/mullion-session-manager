@@ -11,7 +11,7 @@
 // This is the same shape as the Workflow Runs path's `runsAnswered` flag
 // (the `warnUnstableRunsUnreadable` helper in task-reconciler.ts): the
 // lookup says whether GitHub answered, and the CALLER decides what an
-// unanswered lookup means. Six callers share it — the unstable-PR path
+// unanswered lookup means. Eight callers share it — the unstable-PR path
 // (which holds the PR either way and only changes what the operator is
 // told), the blocked-PR path (#2971, which names a stuck non-Actions status
 // only from a list it actually read), the red-CI return (which stands down on
@@ -19,8 +19,10 @@
 // answer), auto-approve's CI gate (which holds the approval on one), the
 // red-CI park release (`releaseGreenRedCiPark`, which keeps the park on one),
 // the manual re-run (`task-ci-manual-rerun.ts`, which refuses on one rather
-// than re-running a head it could not read), and `stale-reason-clear` (which
-// leaves a stale needs-human reason alone on one).
+// than re-running a head it could not read), `stale-reason-clear` (which
+// leaves a stale needs-human reason alone on one), and `ahead-hold`
+// (`task-ahead-hold.ts`, which releases the held push on one: a missing answer
+// never holds).
 //
 // The warning is throttled the same way — once per task per hour — because
 // this runs on every sweep tick (30s by default) and an unstable PR that
@@ -56,7 +58,8 @@ export type PrCheckRunsSource =
   | "approval-gate"
   | "park-release"
   | "manual-rerun"
-  | "stale-reason-clear";
+  | "stale-reason-clear"
+  | "ahead-hold";
 
 /** Once per task per hour — see the header. */
 const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);

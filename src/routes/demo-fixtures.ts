@@ -63,6 +63,8 @@ const TEXT_COLUMNS = [
   "needsHumanReason",
   // The note behind the two CI-hold reasons (check names and the worker's reason).
   "ciHoldNote",
+  // Why a reviewing task is not pushed yet.
+  "aheadHoldNote",
   // What the red check's log said (timeout / infrastructure) and the sentence for the card.
   "ciFailureKind",
   "ciFailureCause",

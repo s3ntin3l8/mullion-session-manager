@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { isAheadHeld } from "./task-ahead-hold.js";
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
@@ -1273,6 +1274,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
       if (task.needsHumanReason === "off-branch") return; // #4523
       // A person sent the approved work back and nothing changed: theirs to decide.
       if (isParkedWithoutCommit(task) && isApprovingVerdict(task.lastReviewVerdict)) return;
+      // The round is not on GitHub yet: nothing to approve or return.
+      if (isAheadHeld(task)) return;
       // An approving verdict whose review has not landed on GitHub yet: GitHub
       // may still hold an older CHANGES_REQUESTED, so approving now would run
       // into it (retryPendingReviewPosts clears the marker once it lands).

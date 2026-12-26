@@ -3,11 +3,12 @@
 // load-bearing.
 
 import { isTaskHostHeld } from "./session-live-info.js";
-import { runTaskStep } from "./task-slow-work.js";
-import { and, eq, isNull } from "drizzle-orm";
+import { holdForTaskAhead, isAheadHeld } from "./task-ahead-hold.js";
+import { runTaskStep, runTaskWork } from "./task-slow-work.js";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { onTaskHost, resolveTaskWorkerHost } from "./session-live-info.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import type { ComparedPush } from "./git-push.js";
@@ -71,7 +72,7 @@ async function maybeOpenDraftPR(
   // draft PR nothing will ever close.
   const updated = app.db
     .update(tasks)
-    .set({ prUrl: result.prUrl, prNumber: result.prNumber })
+    .set({ prUrl: result.prUrl, prNumber: result.prNumber, aheadHoldNote: null })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "reviewing")))
     .run();
   if (updated.changes === 0) {
@@ -83,6 +84,52 @@ async function maybeOpenDraftPR(
   }
   app.log.info({ taskId: task.id, prUrl: result.prUrl }, "task reconcile: draft PR opened");
   return null;
+}
+
+/**
+ * The push at the step to `reviewing`: held while an approved task that changes
+ * the same files is about to merge (task-ahead-hold.ts).
+ */
+async function pushForReview(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+): Promise<void> {
+  if (await holdForTaskAhead(app, task.id, project)) return;
+  await maybeOpenDraftPR(app, task, project);
+}
+
+/** Asks again for every held push, and pushes the ones whose hold ended. */
+async function processAheadHolds(app: FastifyInstance): Promise<void> {
+  if (!resolveTaskMasterConfig(app).enabled) return;
+  const rows = app.db
+    .select({ task: tasks, project: projects })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(isNotNull(tasks.aheadHoldNote))
+    .all();
+  for (const { task, project } of rows) {
+    // Left `reviewing` while held (approved, rejected, given up): drop the line.
+    if (!isAheadHeld(task)) {
+      app.db.update(tasks).set({ aheadHoldNote: null }).where(eq(tasks.id, task.id)).run();
+      continue;
+    }
+    await runTaskStep(app, task.id, async () => {
+      if (isTaskHostHeld(app, task)) return;
+      // Its own slow work: the release may rebase on the worker's host.
+      await runTaskWork(app, task.id, async () => {
+        await onTaskHost(app, task, async () => {
+          // A push still owed after a rebase is retried on the draft-PR backoff.
+          if (task.aheadHoldEndedAt === null) draftPrRetryBackoff.clear(task.id);
+          else if (!draftPrRetryBackoff.shouldAttempt(task.id, Date.now())) return;
+          if (await holdForTaskAhead(app, task.id, project)) return;
+          draftPrRetryBackoff.record(task.id, Date.now());
+          const fresh = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
+          if (fresh?.status === "reviewing") await maybeOpenDraftPR(app, fresh, project);
+        });
+      });
+    });
+  }
 }
 
 // Stranded draft-PR retry sweep (#722's investigation, task 213765) — a
@@ -218,12 +265,15 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
         await runTaskStep(app, task.id, async () => {
-          if (isTaskHostHeld(app, task)) return;
+          // processAheadHolds asks for a held push; it is no failed attempt.
+          if (isTaskHostHeld(app, task) || isAheadHeld(task)) return;
           if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) return;
           // #759 — per task, so a limit that lands mid-pass counts, and before
           // the attempt is recorded: a paused repository costs no backoff or slot.
           if (await isProjectGitHubPaused(app, project)) return;
-          // Re-checked after the await above, for the other hosts' loops.
+          // Not an attempt either, so it takes no slot and no backoff.
+          if (await holdForTaskAhead(app, task.id, project)) return;
+          // Re-checked after the awaits above, for the other hosts' loops.
           if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
 
           attempted++;
@@ -254,5 +304,7 @@ export {
   draftPrRetryBackoff,
   maybeOpenDraftPR,
   permanentFailureTaskIds,
+  processAheadHolds,
+  pushForReview,
   retryStrandedDraftPRs,
 };

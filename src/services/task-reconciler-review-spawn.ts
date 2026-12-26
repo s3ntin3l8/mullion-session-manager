@@ -7,6 +7,7 @@ import { and, eq, isNull, lt, lte, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { resolveTaskWorkerHost, isTaskHostHeld } from "./session-live-info.js";
+import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead } from "./task-unpushed-hold.js";
 import { holdForBehindWorktree } from "./task-behind-worktree.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -171,6 +172,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           if (!task.worktreePath || isTaskHostHeld(app, task)) return;
           if (task.needsHumanReason === "off-branch") return; // #4523
           if (isParkedWithoutCommit(task)) return;
+          if (isAheadHeld(task)) return; // not pushed yet: no review
           if (
             task.rebaseStartedAt !== null &&
             now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
