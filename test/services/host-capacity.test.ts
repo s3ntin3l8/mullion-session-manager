@@ -45,9 +45,7 @@ describe("measureHostCapacity (issue #1721)", () => {
     expect(capacity).toMatchObject({ busyCores1m: 4.5, loadSource: "loadavg" });
   });
 
-  it("never reports more busy cores than it has, and null without a reading", () => {
-    const over = measureHostCapacity(fakeApp([]), { ...fixedDeps, busyCores: () => 20 });
-    expect(over.busyCores1m).toBe(16);
+  it("reports null busy cores without a reading", () => {
     const none = measureHostCapacity(fakeApp([]), { ...fixedDeps, busyCores: () => null });
     expect(none.busyCores1m).toBeNull();
   });

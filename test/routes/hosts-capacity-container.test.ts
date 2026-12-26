@@ -9,13 +9,16 @@ vi.mock("../../src/services/host-container.js", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
+const { warmSqliteBinding } = await import("../helpers/app.js");
 
 describe("GET /api/hosts capacity in a container (#4563)", () => {
   const platform = process.platform;
   const setPlatform = (value: NodeJS.Platform) =>
     Object.defineProperty(process, "platform", { value, configurable: true });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Before the stub: the native binding is picked by platform on first use.
+    await warmSqliteBinding();
     setPlatform("linux");
     // Every core busy three quarters of the time since boot.
     const times = { user: 3000, nice: 0, sys: 0, irq: 0, idle: 1000 };

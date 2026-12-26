@@ -5,8 +5,8 @@ import { inLinuxContainer } from "./host-container.js";
  * The host's CPU load, on every platform Mullion runs on.
  *
  * Two readings. The average number of busy logical cores over about the last
- * minute, from the change in `os.cpus()[].times` (0 to the core count), is
- * sampled everywhere. `hostLoad1m()` is the Unix load average, except where
+ * minute, from the change in `os.cpus()[].times` (0 to the usable core count),
+ * is sampled everywhere. `hostLoad1m()` is the Unix load average, except where
  * that says nothing about this host, and then it is the busy cores:
  *
  *  - Windows: `os.loadavg()` is always `[0, 0, 0]`, which placement would read
@@ -97,10 +97,22 @@ function takeSample(): void {
 }
 
 /**
+ * The busy cores, never more than this process may use: a CPU quota can allow
+ * fewer cores than the counters show.
+ */
+function usable(load: number | null): number | null {
+  return load === null ? null : Math.min(load, os.availableParallelism());
+}
+
+/**
  * The busy cores over the sampled window, or null until there is a usable
  * reading: no sampler, or one that has not covered enough time yet.
  */
 export function hostBusyCores1m(): number | null {
+  return usable(recentBusyCores());
+}
+
+function recentBusyCores(): number | null {
   if (samples.length >= 2) {
     const load = busyCores(samples[0], samples[samples.length - 1]);
     if (load !== null) return load;
@@ -121,7 +133,7 @@ function busyCoresLoad(): number {
   if (recent !== null) return recent;
   const now = snapshot();
   const boot = now.map(() => ({ user: 0, nice: 0, sys: 0, idle: 0, irq: 0 }));
-  return busyCores(boot, now) ?? 0;
+  return usable(busyCores(boot, now)) ?? 0;
 }
 
 /** What `hostLoad1m()` reads on this host. */

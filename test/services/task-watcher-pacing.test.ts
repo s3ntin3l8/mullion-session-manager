@@ -9,6 +9,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as HostCapacityModule from "../../src/services/host-capacity.js";
+import type * as HostLoadModule from "../../src/services/host-load.js";
 import type * as RunwayQuarantineModule from "../../src/services/runway-quarantine.js";
 
 const load = vi.hoisted(() => ({ perCore: 0, measured: false, container: false }));
@@ -16,6 +17,12 @@ const load = vi.hoisted(() => ({ perCore: 0, measured: false, container: false }
 vi.unmock("../../src/services/task-claim-pacing-load.js");
 vi.mock("../../src/services/host-container.js", () => ({
   inLinuxContainer: () => load.container,
+}));
+// No sampler: a real sample taken before a test stubs os.cpus would make the
+// reading depend on how long the run took and how busy this machine was.
+vi.mock("../../src/services/host-load.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof HostLoadModule>()),
+  startHostLoadSampling: () => () => {},
 }));
 // The poll would drop the seeded quota reading: no Runway is configured here.
 vi.mock("../../src/services/runway-quarantine.js", async (importOriginal) => {

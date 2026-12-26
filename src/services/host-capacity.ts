@@ -45,14 +45,11 @@ export function measureHostCapacity(
 ): HostCapacity {
   const sessions = app.pty?.list() ?? [];
   const resources = app.resourceManager?.current();
-  const logicalCores = dependencies.availableParallelism();
-  const busy = dependencies.busyCores();
   return {
     platform: dependencies.platform(),
-    logicalCores,
+    logicalCores: dependencies.availableParallelism(),
     loadAverage1m: dependencies.loadavg()[0] ?? 0,
-    // A CPU quota can allow fewer cores than the counters show.
-    busyCores1m: busy === null ? null : Math.min(busy, logicalCores),
+    busyCores1m: dependencies.busyCores(),
     loadSource: dependencies.loadSource(),
     memory: { totalBytes: dependencies.totalmem(), freeBytes: dependencies.freemem() },
     sessions: {

@@ -71,6 +71,7 @@ describe("hostLoad1m and its sampler", () => {
     setPlatform("win32");
     times = cores(4, 1000, 3000);
     vi.spyOn(os, "cpus").mockImplementation(() => times.map((t) => ({ times: t }) as os.CpuInfo));
+    vi.spyOn(os, "availableParallelism").mockReturnValue(4);
   });
 
   afterEach(() => {
@@ -118,6 +119,16 @@ describe("hostLoad1m and its sampler", () => {
     times = cores(2, 100, 100);
     vi.advanceTimersByTime(HOST_LOAD_SAMPLE_INTERVAL_MS);
     expect(hostLoad1m()).toBeCloseTo(1);
+  });
+
+  it("never reads more busy cores than a CPU quota allows, sampled or since boot", () => {
+    vi.spyOn(os, "availableParallelism").mockReturnValue(2);
+    times = cores(4, 3000, 1000);
+    expect(hostLoad1m()).toBe(2);
+    start();
+    tick(1);
+    expect(hostLoad1m()).toBe(2);
+    expect(hostBusyCores1m()).toBe(2);
   });
 
   it("returns 0, not NaN, when the counters are empty", () => {
