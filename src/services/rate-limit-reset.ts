@@ -42,9 +42,19 @@ export function readStopFailureMessage(payload: unknown): string | null {
   return text ?? detail;
 }
 
-/** A persisted `stop_failure` event: its human-readable text and when it fired. */
+/** The reset instant a `stop_failure` payload states itself (`resetAt`), or
+ * null. Set by the host that read the limit, in that host's zone (#4609). */
+export function readStopFailureResetAt(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { resetAt } = payload as { resetAt?: unknown };
+  return typeof resetAt === "string" ? resetAt : null;
+}
+
+/** A persisted `stop_failure` event: its human-readable text, its stated reset
+ * instant and when it fired. */
 interface StopFailureEvent {
   message: string | null;
+  resetAt?: string | null;
   at: number;
 }
 
@@ -71,7 +81,13 @@ function recentStopFailures(
     .all();
   return events.map((event) => {
     try {
-      return { message: readStopFailureMessage(JSON.parse(event.payload ?? "{}")), at: event.ts };
+      const payload: unknown = JSON.parse(event.payload ?? "{}");
+      const resetAt = readStopFailureResetAt(payload);
+      return {
+        message: readStopFailureMessage(payload),
+        ...(resetAt === null ? {} : { resetAt }),
+        at: event.ts,
+      };
     } catch {
       return { message: null, at: event.ts };
     }
@@ -166,8 +182,12 @@ export function rateLimitDetail(
   return `${detail ?? "rate_limit"}, resets ${when}`;
 }
 
-/** The reset a single event states, anchored to the event's own timestamp. */
+/** The reset a single event states: its `resetAt`, else parsed from its text
+ * and anchored to the event's own timestamp. `resetAt` comes from another host,
+ * so one that is unreadable or not after the event is ignored. */
 export function parseStopFailureReset(failure: StopFailureEvent): Date | null {
+  const stated = failure.resetAt ? Date.parse(failure.resetAt) : Number.NaN;
+  if (stated > failure.at) return new Date(stated);
   if (failure.message === null) return null;
   const at = new Date(failure.at);
   return (

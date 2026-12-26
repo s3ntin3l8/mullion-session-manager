@@ -214,6 +214,9 @@ export interface StopFailureHookMessage {
    * continuing past. Set apart from `errorType` so the status detail stays
    * the error's own message. */
   transient?: boolean;
+  /** #4609 — when the usage limit resets, as ISO 8601, resolved by the host
+   * that read it (the text's wall-clock time carries no zone). */
+  resetAt?: string;
 }
 
 export interface ToolFailureHookMessage {
@@ -911,7 +914,20 @@ function validateStopFailure(payload: Record<string, unknown>): ParseHookMessage
   if (payload.transient === true) {
     result.transient = true;
   }
+  // Dropped when malformed rather than rejecting the whole failure report.
+  if (isString(payload.resetAt) && isIsoInstant(payload.resetAt)) {
+    result.resetAt = payload.resetAt;
+  }
   return { ok: true, message: result };
+}
+
+/** A zoned ISO 8601 instant. A zoneless one would be read in the reader's zone,
+ * which is what `resetAt` exists to avoid. */
+function isIsoInstant(value: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
 }
 
 function validateToolFailure(payload: Record<string, unknown>): ParseHookMessageResult {

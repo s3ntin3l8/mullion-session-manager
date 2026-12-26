@@ -27,10 +27,6 @@ export const CLAUDE_SOFT_USAGE_LIMIT_SENTENCE =
 /** The label task-rate-limit-grace.ts keys off. Must match exactly. */
 const RATE_LIMIT_ERROR_DETAIL = "rate_limit";
 
-/** The transcript line each live session has already reported. Keyed by the
- * Session object, so a killed session's entry is collected with it. */
-const reportedLine = new WeakMap<object, string>();
-
 /** How many bytes of the transcript tail to read. The soft-limit turn is the
  * newest thing that matters, and 256 KiB is far more than the few lines it
  * needs while keeping the per-tick read cheap. */
@@ -156,7 +152,7 @@ export async function detectClaudeUsageLimits(app: FastifyInstance): Promise<voi
       continue;
     }
     if (signal === null) continue;
-    if (reportedLine.get(session) === signal.identity) continue;
+    if (session.getReportedClaudeUsageLimitId() === signal.identity) continue;
 
     try {
       // `provesHookPipeline: false` for the same reason the Codex sweep sets
@@ -176,7 +172,7 @@ export async function detectClaudeUsageLimits(app: FastifyInstance): Promise<voi
         Date.now(),
         { provesHookPipeline: false },
       );
-      reportedLine.set(session, signal.identity);
+      session.setReportedClaudeUsageLimitId(signal.identity);
       app.log.info(
         { sessionId: info.id, identity: signal.identity },
         "[claude-usage-limit] reported a soft usage limit for a claude session",

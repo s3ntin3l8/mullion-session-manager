@@ -65,11 +65,15 @@
 // unchanged; only the SOURCE of the signal is new.
 import type { FastifyInstance } from "fastify";
 import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
+import { parseCodexResetTime } from "./codex-reset-time.js";
 
 /** The label task-rate-limit-grace.ts keys off. Must match exactly. */
 const RATE_LIMIT_ERROR_DETAIL = "rate_limit";
 
 /**
+ * Runs on the host that owns the sessions, primary or agent, through
+ * `runHostSessionSweeps` (host-session-sweeps.ts).
+ *
  * Checks every live session that has a codex rollout path and reports a
  * newly-observed rate-limited turn as a `stop_failure` hook message.
  *
@@ -125,6 +129,13 @@ export async function detectCodexRateLimits(app: FastifyInstance): Promise<void>
     if (app.pty.reportedCodexRateLimitTurnId(id) === identity) continue;
 
     try {
+      // Codex prints the reset as a wall-clock time without a zone, so it is
+      // resolved here, on the host that ran Codex (#4609). Anchored to the
+      // failed turn's completion: a time-only reset read later rolls a day.
+      const resetAt = parseCodexResetTime(
+        signal.message,
+        typeof signal.completedAt === "number" ? new Date(signal.completedAt * 1000) : new Date(),
+      );
       // `provesHookPipeline: false` — this message is NOT evidence that the
       // session's hook pipeline fires. It is Mullion's own synthesis from the
       // rollout file, and latching `hooksProven` from it would let a session
@@ -136,6 +147,7 @@ export async function detectCodexRateLimits(app: FastifyInstance): Promise<void>
           kind: "stop_failure",
           error: signal.message ?? "codex reported a provider rate limit",
           errorType: RATE_LIMIT_ERROR_DETAIL,
+          ...(resetAt ? { resetAt: resetAt.toISOString() } : {}),
         },
         Date.now(),
         { provesHookPipeline: false },

@@ -54,10 +54,10 @@ type ParkTask = typeof tasks.$inferSelect;
  * reset is the end of the plan's exhausted window, asked of MiniMax
  * (`readSessionRateLimitReset`, minimax-plan-reset.ts).
  *
- * Local sessions only for the Codex rollout and the MiniMax plan: the first
- * is this process's rollout index (the same boundary as
- * `detectCodexRateLimits`), the second this host's mcode sign-in. A
- * remote-host worker without a stated reset is left on grace.
+ * Local sessions only for the live Codex rollout read and the MiniMax plan:
+ * the first is this process's rollout index, the second this host's mcode
+ * sign-in. A remote host runs `detectCodexRateLimits` itself (#4609), so its
+ * reset arrives on the stored `stop_failure`; without one it is left on grace.
  */
 export async function parkRateLimitedTask(
   app: FastifyInstance,

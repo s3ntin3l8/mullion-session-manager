@@ -888,6 +888,9 @@ export class SessionRuntime {
   // the window, which matches the "a fresh rate_limit resets the clock"
   // model task-rate-limit-grace.ts documents).
   protected reportedCodexRateLimitTurnId: string | null = null;
+  // #3806 — the same latch for Claude Code's soft-limit transcript line. Both
+  // are persisted (#4609), so a restart does not report one turn twice.
+  protected reportedClaudeUsageLimitId: string | null = null;
 
   // Issue #323: state file persistence — tracks whether a state file was
   // successfully read and applied on construction.
@@ -1136,6 +1139,10 @@ export class SessionRuntime {
       // Issue #1734 — restore Codex's rollout path from the state file.
       setCodexTranscriptPath: (path) => this.setCodexTranscriptPath(path),
       setCodexTranscriptHome: (home) => this.setCodexTranscriptHome(home),
+      setReportedUsageLimits: (codexTurnId, claudeId) => {
+        this.reportedCodexRateLimitTurnId = codexTurnId ?? this.reportedCodexRateLimitTurnId;
+        this.reportedClaudeUsageLimitId = claudeId ?? this.reportedClaudeUsageLimitId;
+      },
       // Issue #1735 — restore who authored the turn in flight.
       setTurnPromptSource: (source) => {
         this.attention.turnPromptSource = source;
@@ -1238,6 +1245,8 @@ export class SessionRuntime {
       currentTodo: this.currentTodo,
       backgroundTasks: this.attention.backgroundTasks,
       lastTitle: this.lastTitle,
+      reportedCodexRateLimitTurnId: this.reportedCodexRateLimitTurnId,
+      reportedClaudeUsageLimitId: this.reportedClaudeUsageLimitId,
       termModes: this.modes.snapshot(),
       // Issue #2271 — see StoredStateFields.ptySize.
       ptySize: { cols: this.cols, rows: this.rows },

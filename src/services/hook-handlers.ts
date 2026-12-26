@@ -821,6 +821,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         error: sf.error,
         errorDetails: sf.errorDetails ?? null,
         ...(sf.errorType ? { errorType: sf.errorType } : {}),
+        ...(sf.resetAt ? { resetAt: sf.resetAt } : {}),
       });
       // Fix: sticky needs_input (D1) — `apiError`, not `hookNotification`:
       // this is turbulence the agent's own next turn resolves, not "blocked

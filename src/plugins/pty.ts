@@ -35,8 +35,7 @@ import {
   recheckAdoptedHookTokens,
   type RecheckAdoptedHookTokensResult,
 } from "../services/hook-token-adopt.js";
-import { detectClaudeUsageLimits } from "../services/claude-usage-limit.js";
-import { detectCodexRateLimits } from "../services/codex-rate-limit.js";
+import { runHostSessionSweeps } from "../services/host-session-sweeps.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
 import { countTaskBudgetTime } from "../services/task-budget.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
@@ -922,30 +921,13 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
     // fastify instance that's about to be closed) alive — reconciliation is
     // opportunistic housekeeping, not core request-serving work.
     reconcileTimer = setInterval(() => {
-      // Issue #1734 — the codex rate-limit sweep, on this same timer and
-      // this same interval as the other periodic housekeeping below.
-      //
-      // A codex turn that hits a provider rate limit fires NO hook at all —
-      // codex does not fire `Stop` for a failed turn, and its payloads carry
-      // no error field to begin with — so nothing else in Mullion can see
-      // the failure. The sweep reads the session's rollout file (whose path
-      // the `SessionStart` hook reported) and reports a newly-failed turn as
-      // a `stop_failure` message, which is what lights up Task Master's
-      // rate-limit grace window.
-      //
-      // Deliberately ungated and cheap: it only touches sessions that have a
-      // rollout path (codex sessions whose `SessionStart` hook fired), and
-      // each read is a bounded tail read of one file.
-      detectCodexRateLimits(app).catch((err) => {
-        app.log.error({ err }, "codex rate-limit sweep failed");
-      });
-      // Issue #3806 — Claude Code's SOFT usage limit fires no hook at all; the
-      // sentence is injected into the transcript as a user turn. Same timer,
-      // same bounded-tail read as the Codex sweep, and it only ever touches a
-      // Claude Code session's own transcript.
-      detectClaudeUsageLimits(app).catch((err) => {
-        app.log.error({ err }, "claude usage-limit sweep failed");
-      });
+      // #4609 — the file-based usage-limit checks and the stale-state sweeps,
+      // shared with the agent role's timer below. The primary reads the stored
+      // TTLs fresh on every tick.
+      runHostSessionSweeps(app, () => ({
+        staleErrorMs: readStaleErrorMs(app),
+        staleBusyMs: readStaleBusyMs(app),
+      }));
       // #4152 — its own pass, so a slow handoff host never delays the exit
       // reconcile; it skips records another pass still holds.
       reconcileHandoffs(app).catch((err) => {
@@ -1014,49 +996,9 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       } else {
         void countBudgets();
       }
-      // Rich statuses — local-only (see PtyManager.sweepStaleErrors' doc
-      // comment), so this piggybacks on the same primary-role, same-interval
-      // timer as the exited-session reconciliation above rather than
-      // needing its own.
-      //
-      // Unlike the two reconcilers above (which are async and already
-      // `.catch()`-guarded), these reads/sweeps are synchronous — a bare
-      // throw here (e.g. `readStaleErrorMs`'s `app.db` query landing after
-      // the DB has closed: onClose hooks fire in reverse registration
-      // order, so a normal app.close() always clears this timer before
-      // dbPlugin's own onClose runs, but an app whose boot failed after
-      // this plugin registered — e.g. a later plugin's register() rejecting
-      // — never gets a close() call at all, leaving this same interval
-      // armed against a since-recycled db) would otherwise become an
-      // uncaught exception straight out of a bare Timeout callback, with no
-      // promise chain to catch it. Same defensive wrapping as
-      // devServerDetectTimer's own sweep just below — one missed tick is
-      // harmless opportunistic housekeeping either way.
-      try {
-        const staleErrorMs = readStaleErrorMs(app);
-        const clearedErrors = manager.sweepStaleErrors(staleErrorMs);
-        if (clearedErrors.length > 0) {
-          app.log.info({ sessionIds: clearedErrors }, "cleared stale errorState past its TTL");
-        }
-        // Issue #320 — the general blocked/busy-state staleness sweep: blocked
-        // latches (permission/plan/gate/promote/elicitation) use staleErrorMs,
-        // busy latches (compact/subagent/tool in flight) use their own, longer staleBusyMs —
-        // see readStaleBusyMs's doc comment for why they need different TTLs.
-        const staleBusyMs = readStaleBusyMs(app);
-        const clearedBlocked = manager.sweepStaleStates(staleErrorMs, staleBusyMs);
-        if (clearedBlocked.length > 0) {
-          app.log.info(
-            { sessionIds: clearedBlocked },
-            "cleared stale blocked/busy states past their TTL",
-          );
-        }
-      } catch (err) {
-        app.log.error({ err }, "stale-state sweep failed");
-      }
-
       // Issue #1681 — sweeps the orphaned per-session files (`<id>.tmp`, ...) under sessionsDir
       // left behind by aborted spawns, crashed processes, or hard restarts.
-      // Primary-role only (matches all other periodic sweeps); remote agent-role
+      // Primary-role only (like the reconcilers above); remote agent-role
       // hosts rely on terminate()-time cleanupSessionFiles.
       sweepOrphanedSessionFiles(app, manager)
         .then((swept) => {
@@ -1118,6 +1060,19 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       }
     }, DEV_SERVER_DETECT_INTERVAL_MS);
     devServerDetectTimer.unref();
+  }
+
+  // #4609 — an agent host runs the same per-host sweeps for the sessions it
+  // owns. It has no settings DB, so the cadence and TTLs are the defaults.
+  let agentSweepTimer: ReturnType<typeof setInterval> | null = null;
+  if (app.config.MULLION_ROLE === "agent") {
+    agentSweepTimer = setInterval(() => {
+      runHostSessionSweeps(app, () => ({
+        staleErrorMs: DEFAULT_SETTINGS.sessions.staleErrorSeconds * 1000,
+        staleBusyMs: DEFAULT_SETTINGS.sessions.staleBusySeconds * 1000,
+      }));
+    }, DEFAULT_RECONCILE_INTERVAL_MS);
+    agentSweepTimer.unref();
   }
 
   // Issue #3166 — re-register the hook tokens of the sessions that survived
@@ -1263,6 +1218,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // suppression into an actual Security-tab dismissal.)
   app.addHook("onClose", () => {
     if (reconcileTimer) clearInterval(reconcileTimer);
+    if (agentSweepTimer) clearInterval(agentSweepTimer);
     if (devServerDetectTimer) clearInterval(devServerDetectTimer);
     if (hookTokenRecheckTimer) clearInterval(hookTokenRecheckTimer);
     unsubscribeResume();

@@ -99,6 +99,11 @@ export type StoredStateFields = Pick<
   // would resolve the BACKEND's home, reject its own stored path, and
   // silently stop being watched.
   codexTranscriptHome?: string | null;
+  // #4609 — the failed turns already reported as usage limits (Codex's turn id,
+  // Claude Code's transcript line), so a restart does not report one again and
+  // restart its grace window. Optional: older files lack them.
+  reportedCodexRateLimitTurnId?: string | null;
+  reportedClaudeUsageLimitId?: string | null;
   // Issue #1735 — who authored the current turn, as the CLI's turn-start hook
   // reported it. Deliberately NOT part of the `Pick<SessionInfo, ...>`
   // above: it is the latch's INPUT (see hook-protocol.ts's
@@ -190,6 +195,9 @@ export interface StoredStateHost {
    * restored session keeps looking under the home its own codex ran under.
    */
   setCodexTranscriptHome?(home: string): void;
+  /** #4609 — restore the usage-limit reports already made; undefined keeps the
+   * current one. */
+  setReportedUsageLimits?(codexTurnId?: string, claudeId?: string): void;
   /**
    * Issue #1735 — restore who authored the turn in flight, so a resumed
    * session's next `progress: done` is judged against the right source.
@@ -320,6 +328,10 @@ export function applyStoredState(
   if (typeof s.codexTranscriptHome === "string" && s.codexTranscriptHome.length > 0) {
     host.setCodexTranscriptHome?.(s.codexTranscriptHome);
   }
+  host.setReportedUsageLimits?.(
+    s.reportedCodexRateLimitTurnId ?? undefined,
+    s.reportedClaudeUsageLimitId ?? undefined,
+  );
   // Issue #1735 — who authored the turn in flight. Restored so a resumed
   // session judges its next `progress: done` against the right source: an
   // unknown source counts as "the work is done", but a machine-woken one
