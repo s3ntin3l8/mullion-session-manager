@@ -50,16 +50,27 @@ export interface TaskWorktreeRepairRequest {
   unsigned?: boolean;
 }
 
+/** Symlinks resolved as far as the path exists. */
+function realPath(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    const resolved = path.resolve(p);
+    const parent = path.dirname(resolved);
+    return parent === resolved ? resolved : path.join(realPath(parent), path.basename(resolved));
+  }
+}
+
 /** A path as this host compares it: symlinks resolved, separators and (on
  * Windows) case normalised. */
 function comparable(p: string): string {
-  let real: string;
-  try {
-    real = realpathSync.native(p);
-  } catch {
-    real = path.resolve(p);
-  }
+  const real = realPath(p);
   return process.platform === "win32" ? real.toLowerCase() : real;
+}
+
+/** Do two spellings name the same folder on this host? */
+export function sameHostPath(a: string, b: string): boolean {
+  return comparable(a) === comparable(b);
 }
 
 function errorText(err: unknown): string {
@@ -70,9 +81,12 @@ function errorText(err: unknown): string {
  * else null. Task worktrees are nowhere else, and nothing outside it is read or
  * renamed. */
 function insideTaskWorktrees(projectCwd: string, worktreePath: string): string | null {
-  const root = path.join(path.resolve(projectCwd), ".mullion-worktrees") + path.sep;
   const folder = path.resolve(worktreePath);
-  return folder.startsWith(root) ? folder : null;
+  const root = comparable(path.join(projectCwd, ".mullion-worktrees")) + path.sep;
+  // The last part is not followed: a link in there is an entry of that folder.
+  let entry = path.join(realPath(path.dirname(folder)), path.basename(folder));
+  if (process.platform === "win32") entry = entry.toLowerCase();
+  return entry.startsWith(root) ? folder : null;
 }
 
 async function inRepository(cwd: string): Promise<boolean> {

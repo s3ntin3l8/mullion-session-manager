@@ -63,7 +63,6 @@ import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
-import { checkHostTaskWorktree } from "./host-git.js";
 import { deriveWorktreePath } from "./git-worktree.js";
 import { ensureTaskWorktree } from "./task-worktree-repair.js";
 
@@ -648,23 +647,23 @@ async function retryOnHost(
         return { ok: false, reason: "worktree-failed", detail: note };
       }
     }
-    // #4379 — leftovers that lost their `.git` are renamed aside, not adopted
-    // and not a reason to dead-end the retry.
+    // #4379 — nothing is adopted unchecked. A broken folder is repaired here,
+    // one repair per task at a time, and a host that cannot say starts nothing.
     const retryPath = deriveWorktreePath(workerCwd, branchName);
-    const found = await checkHostTaskWorktree(app, workerHostId, retryPath, workerCwd);
-    if (found.ok && found.value.state === "broken" && found.value.content === "files") {
-      const ensured = await ensureTaskWorktree(app, reservation.task, project, "task retry", {
-        worktreePath: retryPath,
-        hostId: workerHostId,
-        fromOrigin: decision.kind === "replace",
-      });
-      if (ensured.outcome !== "ready") {
-        const detail = ensured.outcome === "failed" ? ensured.note : ensured.detail;
-        await release(detail);
-        return { ok: false, reason: "worktree-failed", detail };
-      }
-      worktree = { path: retryPath, branch: branchName };
+    const ensured = await ensureTaskWorktree(app, reservation.task, project, "task retry", {
+      worktreePath: retryPath,
+      hostId: workerHostId,
+      fromOrigin: decision.kind === "replace",
+    });
+    if (ensured.outcome !== "ready") {
+      const detail =
+        ensured.outcome === "failed"
+          ? ensured.note
+          : `The task's worktree ${retryPath} could not be checked (${ensured.detail}), retry again`;
+      await release(detail);
+      return { ok: false, reason: "worktree-failed", detail };
     }
+    if (ensured.repaired) worktree = { path: retryPath, branch: branchName };
     try {
       // Issue #3194 — a re-placed retry checks the branch out FROM ORIGIN:
       // the branch lives on the ORIGINAL host, so this host has never seen it.

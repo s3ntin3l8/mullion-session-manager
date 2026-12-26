@@ -29,6 +29,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  checkHostTaskWorktree: (await import("../helpers/unchecked-worktree.js")).checkHostTaskWorktree,
   resolveRepoRef: m.repo,
   resolveHostWorktreeTipState: m.tipState,
 }));

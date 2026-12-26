@@ -14,7 +14,6 @@ import {
   readTaskRow,
   stubResolveBackend,
 } from "../helpers/tasks-routes-harness.js";
-import { createTaskGitRepo } from "../helpers/task-retry-fixture.js";
 import { buildTestApp } from "../helpers/app.js";
 import { POST } from "../helpers/inject.js";
 import { projects, sessions, tasks } from "../../src/db/schema.js";
@@ -38,29 +37,11 @@ vi.mock("../../src/services/host-git.js", async (importOriginal) => {
 
 // Imported after the mocks: it pulls in node:child_process.
 const { git } = await import("../helpers/off-branch-repo.js");
-const { checkTaskWorktree, repairTaskWorktree } =
-  await import("../../src/services/git-task-worktree.js");
-const { deriveWorktreePath } = await import("../../src/services/git-worktree.js");
+const { BRANCH, brokenWorktreeFixture: fixture } = await import("../helpers/broken-worktree.js");
+const { recreateDoneTaskWorktree, discardRecreatedWorktree } =
+  await import("../../src/services/task-reopen-worktree.js");
+const { retryTask } = await import("../helpers/retry-task.js");
 const { reseedTaskIfSessionExited } = await import("../../src/services/task-reseed.js");
-
-const BRANCH = "mullion/task-1-broken";
-
-function fixture() {
-  const cwd = fs.realpathSync(createTaskGitRepo("tasks-broken-wt-"));
-  onTestFinished(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  fs.appendFileSync(path.join(cwd, ".git", "info", "exclude"), "/.mullion-worktrees/\n");
-  const worktree = deriveWorktreePath(cwd, BRANCH);
-  git(cwd, ["worktree", "add", "-b", BRANCH, worktree]);
-  fs.writeFileSync(path.join(worktree, "work.txt"), "unpushed");
-  git(worktree, ["add", "-A"]);
-  git(worktree, ["commit", "-m", "work", "--no-verify"]);
-  const main = () => ({
-    branch: git(cwd, ["branch", "--show-current"]),
-    head: git(cwd, ["rev-parse", "HEAD"]),
-    status: git(cwd, ["status", "--porcelain"]),
-  });
-  return { cwd, worktree, tip: git(worktree, ["rev-parse", "HEAD"]), main };
-}
 
 /** Files left, `.git` pointing nowhere, not registered: a removal cut short. */
 function halfRemove(cwd: string, worktree: string) {
@@ -192,6 +173,26 @@ describe("a follow-up round on a broken task worktree (#4379)", () => {
     expect(git(t.worktree, ["rev-parse", "HEAD"])).toBe(t.tip);
   });
 
+  it("keeps an approved task's intact worktree and its uncommitted work", async () => {
+    const t = await setup({ status: "done" });
+    const file = path.join(t.worktree, "uncommitted.txt");
+    fs.writeFileSync(file, "keep me");
+    const [project] = t.app.db.select().from(projects).where(eq(projects.id, t.projectId)).all();
+    const row = await readTaskRow(t.app, t.task.id);
+
+    // A reopen that loses its claim takes nothing back.
+    const recreated = await recreateDoneTaskWorktree(t.app, row, project, "test");
+    expect(recreated).toMatchObject({ ok: true, worktree: { kept: true } });
+    if (recreated.ok) {
+      await discardRecreatedWorktree(t.app, row, project, recreated.worktree, "test");
+    }
+    expect(fs.readFileSync(file, "utf8")).toBe("keep me");
+
+    expect((await t.reject()).statusCode).toBe(200);
+    expect(fs.readFileSync(file, "utf8")).toBe("keep me");
+    expect(movedAside(t.worktree)).toEqual([]);
+  });
+
   it("refuses, leaving the folder, when the old session cannot be ended", async () => {
     const t = await setup({
       status: "done",
@@ -236,60 +237,26 @@ describe("a follow-up round on a broken task worktree (#4379)", () => {
     expect(await start()).toBe(true);
     expect(t.spawned).toHaveLength(1);
   });
-});
 
-describe("checkTaskWorktree (#4379)", () => {
-  it("calls an intact worktree usable, dirty or mid-rebase, and touches nothing", async () => {
-    const t = fixture();
-    fs.writeFileSync(path.join(t.worktree, "work.txt"), "uncommitted");
-    expect(await checkTaskWorktree(t.worktree, t.cwd)).toEqual({ state: "usable" });
-
-    git(t.worktree, ["commit", "-am", "second", "--no-verify"]);
-    // Stops at the first commit, leaving a detached HEAD.
-    git(t.worktree, ["-c", "sequence.editor=sed -i.bak 1s/pick/edit/", "rebase", "-i", "HEAD~2"]);
-    expect(git(t.worktree, ["branch", "--show-current"])).toBe("");
-    expect(await checkTaskWorktree(t.worktree, t.cwd)).toEqual({ state: "usable" });
-  });
-
-  it("is not fooled by a folder that only sits inside the project checkout", async () => {
-    const t = fixture();
-    const plain = path.join(t.cwd, ".mullion-worktrees", "plain");
-    fs.mkdirSync(plain);
-    fs.writeFileSync(path.join(plain, "f"), "x");
-    expect(await checkTaskWorktree(plain, t.cwd)).toMatchObject({
-      state: "broken",
-      content: "files",
+  it("does not retry into a worktree it could not check", async () => {
+    // The file's earlier tasks stay running and count against the cap.
+    vi.stubEnv("MULLION_TASK_MAX_CONCURRENT", "1000");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
     });
-    expect(await checkTaskWorktree(t.cwd, t.cwd)).toEqual({
-      state: "broken",
-      content: "main-checkout",
-    });
-    const link = path.join(t.cwd, ".mullion-worktrees", "link");
-    fs.symlinkSync(t.worktree, link);
-    expect(await checkTaskWorktree(link, t.cwd)).toEqual({ state: "usable" });
-  });
+    const t = await setup();
+    t.app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, t.task.id)).run();
 
-  it("does not look into or move a folder outside .mullion-worktrees", async () => {
-    const t = fixture();
-    const outside = path.join(t.cwd, "outside");
-    fs.mkdirSync(outside);
-    fs.writeFileSync(path.join(outside, "f"), "x");
-    expect(await checkTaskWorktree(outside, t.cwd)).toEqual({
-      state: "broken",
-      content: "files",
-      entries: [],
+    host.unreachable = true;
+    onTestFinished(() => {
+      host.unreachable = false;
     });
-    expect(await repairTaskWorktree(t.cwd, outside, "mullion/task-1-x")).toEqual({
-      outcome: "failed",
-      detail: "it is not the folder of this task's worktree",
-    });
-    expect(fs.readdirSync(outside)).toEqual(["f"]);
-  });
+    const outcome = await retryTask(t.app, t.task.id);
 
-  it("does not call a broken folder usable when the project folder is gone", async () => {
-    const t = fixture();
-    const gone = path.join(t.cwd, "no-such-project");
-    const worktree = path.join(gone, ".mullion-worktrees", "w");
-    expect(await checkTaskWorktree(worktree, gone)).toEqual({ state: "no-repository" });
+    expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
+    expect(t.spawned).toHaveLength(0);
+    const row = await readTaskRow(t.app, t.task.id);
+    expect(row.status).toBe("failed");
+    expect(row.failureReason).toContain("could not be checked");
   });
 });

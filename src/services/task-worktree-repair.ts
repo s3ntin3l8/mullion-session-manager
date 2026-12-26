@@ -3,10 +3,11 @@
 // A session of the task still running in a broken folder is ended first.
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import path from "node:path";
 import { sessions, tasks, type projects } from "../db/schema.js";
+import { sameHostPath } from "./git-task-worktree.js";
 import { checkHostTaskWorktree, repairHostTaskWorktree } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
+import { LOCAL_HOST_ID } from "./host-registry.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
@@ -129,6 +130,21 @@ async function ensure(
   return { outcome: "ready", repaired: true, movedTo: result.movedTo };
 }
 
+/** The primary cannot resolve a remote host's symlinks, so there the task's own
+ * folder under `.mullion-worktrees/` identifies it, whatever leads to it. */
+function sameWorktree(hostId: string, a: string, b: string): boolean {
+  if (hostId === LOCAL_HOST_ID) return sameHostPath(a, b);
+  const tail = (p: string) => {
+    const end = p
+      .split(/[\\/]+/)
+      .filter(Boolean)
+      .slice(-2)
+      .join("/");
+    return /^[A-Za-z]:/.test(p) ? end.toLowerCase() : end;
+  };
+  return tail(a) === tail(b);
+}
+
 /** Ends every running session of the task whose cwd is `worktreePath`. Returns
  * the one that could not be ended, else null. */
 async function endSessionsIn(
@@ -138,7 +154,6 @@ async function endSessionsIn(
   worktreePath: string,
   logContext: string,
 ): Promise<{ sessionId: number; transient: boolean } | null> {
-  const target = path.resolve(worktreePath);
   const running = app.db
     .select()
     .from(sessions)
@@ -148,8 +163,8 @@ async function endSessionsIn(
       (s) =>
         (s.taskId === task.id || s.id === task.sessionId || s.id === task.reviewSessionId) &&
         s.cwd !== null &&
-        path.resolve(s.cwd) === target &&
-        resolveSessionHostId(app, s) === hostId,
+        resolveSessionHostId(app, s) === hostId &&
+        sameWorktree(hostId, s.cwd, worktreePath),
     );
   for (const session of running) {
     // "killed" before the await, as the re-seed does (#973): the session

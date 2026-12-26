@@ -8,6 +8,7 @@ import type { BaseMergeCheck } from "./git-merge-check.js";
 import { trackHostRequest } from "./host-holds.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
+  TASK_WORKTREE_REPAIR_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -241,6 +242,8 @@ const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 // the agent's worst case, cleanup after a failed add included, plus headroom.
 const GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS = WORKTREE_CREATE_WORST_CASE_MS + 30_000;
 const GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS = WORKTREE_CHECKOUT_WORST_CASE_MS + 30_000;
+
+const GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS = TASK_WORKTREE_REPAIR_WORST_CASE_MS + 30_000;
 
 // Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
@@ -912,7 +915,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-task-worktree/repair",
         jsonPost(body),
-        WORKTREE_CHECKOUT_WORST_CASE_MS,
+        GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS,
       );
     },
 

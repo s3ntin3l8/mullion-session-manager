@@ -48,6 +48,10 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
+// Made-up worktree paths: the worktree check (#4379) has its own suites.
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
 const mockSyncTaskTransition = vi.fn().mockResolvedValue(undefined);
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: mockSyncTaskTransition,

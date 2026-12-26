@@ -41,6 +41,7 @@ vi.mock("../../src/services/hermes-task-review.js", async (importOriginal) => ({
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  checkHostTaskWorktree: (await import("../helpers/unchecked-worktree.js")).checkHostTaskWorktree,
   resolveRepoRef: mockResolveRepoRef,
 }));
 vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({

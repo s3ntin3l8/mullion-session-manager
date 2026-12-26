@@ -95,6 +95,10 @@ vi.mock("../../src/services/project-origin.js", async (importOriginal) => {
   };
 });
 
+// Made-up worktree paths: the worktree check (#4379) has its own suites.
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =

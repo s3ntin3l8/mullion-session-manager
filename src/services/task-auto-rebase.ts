@@ -789,19 +789,20 @@ async function rebaseOnHost(
   if (left.ok && left.value.state === "broken" && left.value.content === "files") {
     const names = left.value.entries?.join(", ");
     leftover = `could not remove the old worktree: ${removalError ?? `files were left in ${stalePath}${names ? ` (${names})` : ""}`}`;
-    const ensured = await ensureTaskWorktree(app, task, project, "task auto-rebase", {
-      worktreePath: stalePath,
-      hostId: workerHostId,
-    });
-    if (ensured.outcome === "ready") worktree = { path: stalePath, branch: branchName };
-    else if (ensured.outcome === "failed") repairNote = ensured.note;
-    else {
-      hostCouldNotSay = true;
-      repairNote = ensured.detail;
-    }
-  } else {
-    worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
   }
+  const ensured =
+    left.ok && left.value.state === "usable"
+      ? null
+      : await ensureTaskWorktree(app, task, project, "task auto-rebase", {
+          worktreePath: stalePath,
+          hostId: workerHostId,
+        });
+  if (ensured?.outcome === "failed") repairNote = ensured.note;
+  else if (ensured?.outcome === "unknown") {
+    hostCouldNotSay = true;
+    repairNote = ensured.detail;
+  } else if (ensured?.repaired) worktree = { path: stalePath, branch: branchName };
+  else worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
   if (!worktree) {
     if (hasReviewHandle(task)) {
       app.db
@@ -816,9 +817,11 @@ async function rebaseOnHost(
     recordMergeError(
       app,
       task.id,
-      leftover !== undefined
-        ? `Conflicts with main — ${leftover}. ${hostCouldNotSay ? "Auto-rebase waiting: " : ""}${repairNote}`
-        : `Conflicts with main — could not recreate the worktree for ${branchName} (branch missing or checked out elsewhere), needs manual resolution`,
+      repairNote !== undefined
+        ? `Conflicts with main — ${leftover === undefined ? "" : `${leftover}. `}${hostCouldNotSay ? "Auto-rebase waiting: " : ""}${repairNote}`
+        : leftover !== undefined
+          ? `Conflicts with main — ${leftover}`
+          : `Conflicts with main — could not recreate the worktree for ${branchName} (branch missing or checked out elsewhere), needs manual resolution`,
     );
     // A host that could not say is tried again, not treated as a refusal.
     return hostCouldNotSay ? "waiting" : "declined";

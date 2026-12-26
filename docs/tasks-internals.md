@@ -1117,7 +1117,8 @@ reviewing` transition itself — `task-reconciler.ts`'s
   checkout. Every start of a worker, reviewer or rebase agent in an existing
   task worktree (re-seed, auto-return, Send back, retry, review spawn,
   auto-rebase) first goes through `ensureTaskWorktree`
-  (`src/services/task-worktree-repair.ts`). The check runs on the worker's host
+  (`src/services/task-worktree-repair.ts`; auto-rebase skips it for a worktree
+  it has just found usable). The check runs on the worker's host
   (`checkTaskWorktree` in `git-task-worktree.ts`;
   `/internal/git-task-worktree/check` for a remote one) and answers:
 
@@ -1138,9 +1139,11 @@ reviewing` transition itself — `task-reconciler.ts`'s
   it, never deleted (the name is outside the `mullion-task-` prefix the orphan
   sweeps remove; delete it by hand once nothing in it is wanted). Its `.git` file becomes `.git.broken`, so git there cannot act on the new worktree's registration. The branch is
   then checked out again with `resumeTaskWorktree`, keeping unpushed commits.
-  If that fails, no agent starts, no round is spent, and the task is held with
-  `needsHumanReason: "off-branch"` and a `ciHoldNote` naming the folder and
-  git's own error. An agent too old for the routes starts as before (logged
+  If that fails, no agent starts and no round is spent. The reason names the
+  folder and git's own error: Send back, review spawn and auto-return hold the
+  task with `needsHumanReason: "off-branch"` and a `ciHoldNote`, a retry fails
+  the task again with it as `failureReason`, and auto-rebase records it in
+  `mergeError`. An agent too old for the routes starts as before (logged
   once per host).
 
   `recreateDoneTaskWorktree` (Send back, post-approve CI fix) uses the same
