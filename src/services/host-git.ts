@@ -457,7 +457,7 @@ export async function cloneHostCheckout(
   let token: string | undefined;
   if (repo) {
     try {
-      token = (await resolveGitHubToken(app, repo, "read")) ?? undefined;
+      token = (await resolveGitHubToken(app, repo, "git-read")) ?? undefined;
     } catch {
       token = undefined;
     }

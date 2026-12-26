@@ -310,6 +310,12 @@ write`, a permission none of the other sets grants, so it is its own set
   installation. (Reading check runs, which the relay does to continue a PR's
   session, works with any token.)
 
+- **git-read** — Contents: read and Metadata: read, used for Mullion's own
+  `git clone` and `git fetch` (managed checkouts, task branch fetches). The
+  **read** set has no Contents, so GitHub would answer a private repository with
+  "Repository not found". An installation without Contents falls back to the
+  PAT for these calls only.
+
 - **checks-read** (#1672) — the **read** set plus Checks: read, Commit
   statuses: read and Contents: read — used for the PR reads that select the
   head commit's

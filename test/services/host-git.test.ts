@@ -17,6 +17,8 @@ const mockParseGitRemote = vi.fn();
 const mockGetRemoteHostClient = vi.fn();
 const mockGetFileDiff = vi.fn();
 const mockCommitWipChanges = vi.fn();
+const mockResolveGitHubToken = vi.fn();
+const mockParseRemoteUrl = vi.fn();
 
 vi.mock("../../src/services/git-status.js", () => ({
   getGitStatus: mockGetGitStatus,
@@ -31,12 +33,16 @@ vi.mock("../../src/services/git-push.js", () => ({
 }));
 vi.mock("../../src/services/git-remote.js", () => ({
   parseGitRemote: mockParseGitRemote,
+  parseRemoteUrl: mockParseRemoteUrl,
 }));
 vi.mock("../../src/services/git-diff.js", () => ({
   getFileDiff: mockGetFileDiff,
 }));
 vi.mock("../../src/services/git-worktree.js", () => ({
   commitWipChanges: mockCommitWipChanges,
+}));
+vi.mock("../../src/services/github-integration.js", () => ({
+  resolveGitHubToken: mockResolveGitHubToken,
 }));
 vi.mock("../../src/services/remote-host-client.js", () => ({
   getRemoteHostClient: mockGetRemoteHostClient,
@@ -64,6 +70,7 @@ const {
   resolveHostCommitContainment,
   resolveHostWorktreeTipState,
   pushHostBranch,
+  cloneHostCheckout,
   resolveHostFileDiff,
   commitHostWipChanges,
   resolveRepoRefResult,
@@ -608,5 +615,20 @@ describe("host-git.ts", () => {
 
       expect(result).toBeNull();
     });
+  });
+});
+
+describe("cloneHostCheckout", () => {
+  it("sends the host a token minted for the git transport", async () => {
+    const clone = vi.fn().mockResolvedValue({ ok: true });
+    mockParseRemoteUrl.mockReturnValue({ owner: "acme", repo: "widgets" });
+    mockResolveGitHubToken.mockResolvedValue("ghs_git");
+    mockGetRemoteHostClient.mockReturnValue({ git: { clone } });
+    const url = "https://github.com/acme/widgets.git";
+
+    await cloneHostCheckout({} as never, "mac", { url, name: "widgets" });
+
+    expect(mockResolveGitHubToken).toHaveBeenCalledWith({}, expect.anything(), "git-read");
+    expect(clone).toHaveBeenCalledWith(url, "widgets", "ghs_git");
   });
 });

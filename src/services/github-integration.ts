@@ -514,6 +514,8 @@ export type GitHubCredentialSource = "app" | "pat";
  * release-please "Run" trigger (`POST /actions/workflows/:id/dispatches`),
  * which needs `actions: write` — a permission neither "write" nor "read"
  * grants (see github-app.ts's DISPATCH_PERMISSIONS).
+ * `scope: "git-read"` is for Mullion's own `git clone`/`git fetch`, which
+ * needs Contents (see github-app.ts's GIT_READ_PERMISSIONS).
  */
 export async function resolveGitHubToken(
   app: FastifyInstance,
@@ -521,8 +523,8 @@ export async function resolveGitHubToken(
   // #489 remaining scope — "write" (the original slice: Task Master's own
   // sync/promote/push), "read" (the base integration's repo-status widget
   // and PR/CI poller), "issues" (the sidebar's issue list), or "dispatch"
-  // (#744, the release-please trigger).
-  // Four flavors, not one widened token: a single token covering all of
+  // (#744, the release-please trigger), or "git-read" (git clone/fetch).
+  // Separate flavors, not one widened token: a single token covering all of
   // them would hand every Task Master *write* an `actions` scope it has no
   // use for, undermining the least-privilege property #489 shipped for.
   // See github-app.ts's WRITE_PERMISSIONS/READ_PERMISSIONS/ISSUES_READ_PERMISSIONS/DISPATCH_PERMISSIONS.
@@ -746,6 +748,7 @@ export function clearChecksMarkerOutcomesForTests(): void {
 const SCOPE_PERMISSION: Record<string, string> = {
   write: "Contents, Issues and Pull requests: write",
   read: "Actions and Pull requests: read",
+  "git-read": "Contents: read",
   issues: "Issues and Pull requests: read",
   dispatch: "Actions: write",
   review: "Pull requests: write",

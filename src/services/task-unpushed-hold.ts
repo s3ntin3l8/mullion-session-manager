@@ -102,7 +102,7 @@ export async function holdForUnpushedHead(
     const hostId = resolveTaskWorkerHost(app, task);
     const project = getProjectById(app, task.projectId);
     const repoRef = project ? await resolveRepoRef(app, project) : null;
-    const token = repoRef ? await resolveGitHubToken(app, repoRef, "read") : null;
+    const token = repoRef ? await resolveGitHubToken(app, repoRef, "git-read") : null;
     const fetched = await fetchHostBranch(
       app,
       hostId,

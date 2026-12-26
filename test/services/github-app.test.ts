@@ -373,6 +373,21 @@ describe("github-app (#489)", () => {
       });
     });
 
+    it("requests contents for the git transport with scope: 'git-read'", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(200, { token: "ghs_abc", expires_at: "2026-01-01T01:00:00Z" }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      await mintInstallationToken("fake.jwt.token", 7, "acme", "widgets", "git-read");
+      const [, opts] = fetchMock.mock.calls[0];
+      expect(JSON.parse(opts.body as string).permissions).toEqual({
+        contents: "read",
+        metadata: "read",
+      });
+    });
+
     // The repo-status widget's issue list needs Issues read, which must NOT
     // be folded into the "read" set (a 422 there would drop every read
     // surface to the PAT on installs not yet re-approved with Issues).

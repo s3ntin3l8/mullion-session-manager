@@ -726,8 +726,10 @@ failed`, with `cwd` or `reason`/`detail`) and re-submits the same create, which 
 - **Pre-provision.** A project's `preProvision` (`none` by default, `all`, or a list of
   host ids; Edit project → Placement) clones the checkout ahead of time. The primary
   sweeps every 10 minutes and when a host comes online, starting jobs for the online,
-  un-parked, non-burst hosts it selects that match the project's platform and
-  capability flags and report projects roots.
+  un-parked hosts it selects that match the project's platform and capability flags and
+  report projects roots. A burst host is skipped unless the project allows burst hosts
+  or names it in its allowed hosts, whatever `preProvision` says; Edit project shows
+  which selected hosts are skipped and why.
 - Managed clones never come back as a **suggestion** (below): detection skips any path
   that is already some project's `hostCwds` entry.
 - After a successful clone, `runJob` starts the project's setup recipe (#2245) on that host,

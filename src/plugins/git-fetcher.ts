@@ -129,7 +129,7 @@ async function fetchManagedCheckouts(
   if (managed.length === 0) return;
   const hostCwds = parseHostCwds(project.hostCwds);
 
-  // Resolved lazily and once per project: a private repo needs the read token,
+  // Resolved lazily and once per project: a private repo needs a git-read token,
   // and it crosses only the signed channel to an agent.
   let token: string | undefined;
   let tokenResolved = false;
@@ -138,7 +138,7 @@ async function fetchManagedCheckouts(
     tokenResolved = true;
     try {
       const ref = await resolveRepoRef(app, project);
-      token = ref ? ((await resolveGitHubToken(app, ref, "read")) ?? undefined) : undefined;
+      token = ref ? ((await resolveGitHubToken(app, ref, "git-read")) ?? undefined) : undefined;
     } catch (err) {
       app.log.debug({ err, projectId: project.id }, "no read token for managed-checkout fetch");
     }
