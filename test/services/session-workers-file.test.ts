@@ -35,6 +35,18 @@ describe("writeSessionWorkersFile", () => {
     expect(fs.readdirSync(dir)).toEqual(["7.workers"]);
   });
 
+  it.skipIf(process.platform === "win32")("follows no link planted at either name", () => {
+    const victim = path.join(dir, "victim");
+    fs.writeFileSync(victim, "8");
+    fs.symlinkSync(victim, sessionWorkersPath(dir, "7"));
+    fs.symlinkSync(victim, path.join(dir, "7.workers.new"));
+
+    writeSessionWorkersFile(dir, "7", 3);
+
+    expect(fs.readFileSync(victim, "utf8")).toBe("8");
+    expect(fs.lstatSync(sessionWorkersPath(dir, "7")).isFile()).toBe(true);
+  });
+
   it("is removed with the session's files, a left-over temporary file too", async () => {
     writeSessionWorkersFile(dir, "7", 8);
     fs.writeFileSync(path.join(dir, "7.workers.new"), "8");

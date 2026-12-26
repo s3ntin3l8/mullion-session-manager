@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,8 +8,13 @@ import { findGitBash } from "../../src/services/session-shell.js";
 
 // Issue #4346 — real shells picking up the current number of test workers.
 
-const BASH = process.platform === "win32" ? findGitBash(process.env) : "bash";
-const ZSH = spawnSync("zsh", ["-c", "exit 0"]).status === 0 ? "zsh" : null;
+// Absolute paths: one test clears PATH, and a bare name would not be found.
+const which = (name: string) => {
+  const found = spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" });
+  return found.status === 0 ? found.stdout.trim() : null;
+};
+const BASH = process.platform === "win32" ? findGitBash(process.env) : which("bash");
+const ZSH = process.platform === "win32" ? null : which("zsh");
 
 const SHOW =
   'printf "%s|%s|%s|%s" "${VITEST_MAX_WORKERS-}" "${PYTEST_XDIST_AUTO_NUM_WORKERS-}" "${MAKEFLAGS-}" "${MULLION_WORKERS_SET-}"';
@@ -119,9 +124,8 @@ describe.each([
   it.skipIf(!shell)("updates with set -e and set -u, without any external program", () => {
     const env = launchEnv(shell!);
     fs.writeFileSync(file, "3");
-    const program = shell === BASH ? BASH! : execFileSync("sh", ["-c", "command -v zsh"]);
 
-    const result = run(String(program).trim(), ["-e", "-u", "-c", SHOW], { ...env, PATH: "" });
+    const result = run(shell!, ["-e", "-u", "-c", SHOW], { ...env, PATH: "" });
 
     expect(values(result.stdout)).toBe(launched(3));
     expect(result.stderr).toBe("");
@@ -154,13 +158,23 @@ describe("the background session's environment", () => {
 
 describe("the user's own startup files", () => {
   it.skipIf(!BASH)("still runs BASH_ENV, expanded as bash would, before the update", () => {
-    fs.writeFileSync(path.join(home, "mine.sh"), "export MINE=yes\n");
+    fs.writeFileSync(path.join(home, "mine.sh"), "export MINE=yes SEEN=$VITEST_MAX_WORKERS\n");
     const env = launchEnv(BASH!, { BASH_ENV: "$HOME/mine.sh" });
     fs.writeFileSync(file, "3");
 
-    const result = run(BASH!, ["-c", 'printf "%s %s" "$MINE" "$VITEST_MAX_WORKERS"'], env);
+    const show = 'printf "%s %s %s" "$MINE" "$SEEN" "$VITEST_MAX_WORKERS"';
+    const result = run(BASH!, ["-c", show], env);
 
-    expect(result).toEqual({ status: 0, stdout: "yes 3", stderr: "" });
+    expect(result).toEqual({ status: 0, stdout: "yes 8 3", stderr: "" });
+  });
+
+  it.skipIf(!BASH).each([["~/mine.sh"], ["~/$NAME.sh"]])("expands the ~ in %s", (value) => {
+    fs.writeFileSync(path.join(home, "mine.sh"), "export MINE=yes\n");
+    const env = launchEnv(BASH!, { BASH_ENV: value, NAME: "mine" });
+
+    const result = run(BASH!, ["-e", "-u", "-c", 'printf "%s" "$MINE"'], env);
+
+    expect(result).toEqual({ status: 0, stdout: "yes", stderr: "" });
   });
 
   it.skipIf(!BASH)("reads a bare BASH_ENV name from the working directory, not PATH", () => {
@@ -181,16 +195,22 @@ describe("the user's own startup files", () => {
   });
 
   it.skipIf(!ZSH)("still runs .zshenv, and keeps what it sets", () => {
-    fs.writeFileSync(path.join(home, ".zshenv"), "export MINE=yes VITEST_MAX_WORKERS=6\n");
+    fs.writeFileSync(
+      path.join(home, ".zshenv"),
+      "export MINE=yes SEEN=$VITEST_MAX_WORKERS VITEST_MAX_WORKERS=6\n",
+    );
     const env = launchEnv(ZSH!);
     fs.writeFileSync(file, "3");
 
     const result = run(
       ZSH!,
-      ["-c", 'printf "%s %s %s" "$MINE" "$VITEST_MAX_WORKERS" "$PYTEST_XDIST_AUTO_NUM_WORKERS"'],
+      [
+        "-c",
+        'printf "%s %s %s %s" "$MINE" "$SEEN" "$VITEST_MAX_WORKERS" "$PYTEST_XDIST_AUTO_NUM_WORKERS"',
+      ],
       env,
     );
 
-    expect(result.stdout).toBe("yes 6 3");
+    expect(result.stdout).toBe("yes 8 6 3");
   });
 });

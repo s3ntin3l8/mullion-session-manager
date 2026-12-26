@@ -48,16 +48,26 @@ function workersSnippet(prelude: string): string {
 export const ZSH_WORKERS_SNIPPET = workersSnippet("\n  emulate -L zsh");
 
 /**
- * The file `BASH_ENV` names. The user's own `BASH_ENV` runs first; bash expands
- * that value before reading it, so one with a `$` or a backtick is expanded here.
+ * The file `BASH_ENV` names. The user's own `BASH_ENV` runs first. Bash expands
+ * that value before reading it, so the same is done here: a leading `~` or
+ * `~user` first, then `$` and backticks in the rest.
  */
 export const BASH_ENV_CONTENT =
   'if [ -n "${MULLION_USER_BASH_ENV-}" ]; then\n' +
-  "  _mullion_env=$MULLION_USER_BASH_ENV\n" +
+  "  _mullion_env=$MULLION_USER_BASH_ENV _mullion_home=''\n" +
+  // Only a name's characters reach `eval`. An unknown user stays as written.
+  "  case \"$_mullion_env\" in '~'*)\n" +
+  "    _mullion_tilde=${_mullion_env%%/*}\n" +
+  '    case "${_mullion_tilde#?}" in *[!A-Za-z0-9_.-]*) ;; *)\n' +
+  '      _mullion_env=${_mullion_env#"$_mullion_tilde"}\n' +
+  '      eval "_mullion_home=$_mullion_tilde" ;;\n' +
+  "    esac ;;\n" +
+  "  esac\n" +
   '  case "$_mullion_env" in *\'$\'*|*\'`\'*) eval "_mullion_env=\\"$_mullion_env\\"" ;; esac\n' +
+  "  _mullion_env=$_mullion_home$_mullion_env\n" +
   // Bash reads a bare name from the working directory; `.` would search PATH.
   '  case "$_mullion_env" in */*|*\\\\*) ;; *) _mullion_env="./$_mullion_env" ;; esac\n' +
   '  if [ -f "$_mullion_env" ]; then . "$_mullion_env"; fi\n' +
-  "  unset _mullion_env\n" +
+  "  unset _mullion_env _mullion_home _mullion_tilde\n" +
   "fi\n" +
   workersSnippet("");

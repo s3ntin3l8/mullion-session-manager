@@ -448,10 +448,11 @@ that already started keeps its workers.
 
 A variable is replaced only while it holds the number Mullion last set
 (`MULLION_WORKERS_SET`), and `MAKEFLAGS` only while it is exactly Mullion's own.
-A value from the session's environment, a startup file or in front of a command
-is left alone. The one limit: a value set in front of a command that equals the
-current number cannot be told apart from it. A missing or invalid file changes
-nothing and prints nothing.
+A different value from the session's environment, a startup file or in front of a
+command is left alone. The one limit: a value equal to the current number, set
+later by a startup file, the interactive shell or a command prefix, cannot be
+told apart from Mullion's and is replaced at the next change. A missing or
+invalid file changes nothing and prints nothing.
 
 Only bash and zsh command shells read the new number: bash through `BASH_ENV`
 (your own `BASH_ENV` still runs first), zsh through the `ZDOTDIR` shim's

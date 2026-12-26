@@ -3,16 +3,14 @@ import {
   openSync,
   writeSync,
   closeSync,
-  readFileSync,
   renameSync,
-  fstatSync,
   unlinkSync,
   constants as fsConstants,
 } from "node:fs";
 import path from "node:path";
 import { hostLoad1m } from "./host-load.js";
 import { computeAdaptiveWorkers, getAvailableHostCores } from "./host-resources.js";
-import { shellPath } from "./session-workers-file.js";
+import { readRegularFileSync, shellPath } from "./session-workers-file.js";
 import { BASH_ENV_CONTENT, ZSH_WORKERS_SNIPPET } from "./shell-workers-snippet.js";
 
 // Injects an OSC 7 ("here is my current working directory") announcement
@@ -127,27 +125,6 @@ function ensureBashEnvFile(sessionsDir: string): string {
   mkdirSync(path.dirname(file), { recursive: true });
   writeShimFileSync(file, BASH_ENV_CONTENT);
   return file;
-}
-
-/**
- * The content of `filePath`, or undefined when there is no regular file to read.
- * Opened once and checked and read through that handle, so the file cannot change
- * between the two. No link is followed (Windows has no such flag, and there the
- * rename below still replaces a link rather than writing through it).
- */
-function readRegularFileSync(filePath: string): string | undefined {
-  let fd: number;
-  try {
-    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fsConstants;
-    fd = openSync(filePath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-  } catch {
-    return undefined;
-  }
-  try {
-    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
-  } finally {
-    closeSync(fd);
-  }
 }
 
 /**

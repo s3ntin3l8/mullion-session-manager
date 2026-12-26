@@ -471,6 +471,8 @@ jobs:
           test/services/windows-session-path-gitbash.test.ts
           test/services/windows-prompt-file.test.ts
           test/services/session-env.test.ts
+          test/services/shell-integration-workers.test.ts
+          test/services/session-workers-file.test.ts
       # A separate run, not more files in the one above: the ConPTY tests spawn
       # real terminals, and node-pty's console helper intermittently dies with
       # "AttachConsole failed" under load, taking a vitest worker down with it
