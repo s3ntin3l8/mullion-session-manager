@@ -112,7 +112,7 @@ async function workerIdleSincePush(app: FastifyInstance, task: TaskRow): Promise
 }
 
 /** The new head is reviewed like any other: no verdict on the old one counts. */
-function afterPush(app: FastifyInstance, taskId: number, headSha: string): void {
+export function afterPush(app: FastifyInstance, taskId: number, headSha: string | null): void {
   const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (row === undefined || row.status !== "reviewing") return;
   app.db
