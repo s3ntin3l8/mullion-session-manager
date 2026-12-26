@@ -49,7 +49,7 @@ function repoWithWorktree(rel: string) {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, env: gitEnv(), stdio: "pipe" }).toString();
   git("init", "-q");
-  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "i", "--allow-empty");
+  git("commit", "-qm", "i", "--allow-empty");
   const worktree = path.resolve(cwd, rel);
   git("worktree", "add", "-q", "--detach", worktree);
   fs.writeFileSync(path.join(worktree, "left"), "x");
