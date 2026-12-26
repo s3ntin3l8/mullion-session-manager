@@ -15,8 +15,9 @@ export const CAPABILITY_LABELS: Record<PlacementCapability, string> = {
 /**
  * Why pre-provisioning will never clone onto `host`, from settings alone, or
  * null. Mirrors the setting-driven skips of `preProvisionTargets`
- * (src/services/pre-provision.ts). Temporary states (offline, no projects
- * roots reported yet) are left out.
+ * (src/services/pre-provision.ts). Left out: temporary states (offline, no
+ * projects roots reported yet), and what only the server knows for sure (the
+ * required capabilities, and a platform the host has not reported).
  */
 export function preProvisionSkipReason(
   host: { id: string; role?: string; drained?: boolean; platform?: string | null },

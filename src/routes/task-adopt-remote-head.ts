@@ -79,12 +79,18 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
       const hostId = resolveTaskWorkerHost(app, existing);
       // Fetch the PR branch on the owning host before inspecting/adopting so an
       // externally rebased commit that was never fetched is in the object store.
+      // A failed mint (a rate limit) leaves the fetch without a token, so it
+      // fails below with the same 502 as any other fetch failure.
+      const gitToken = await resolveGitHubToken(app, repoRef, "git-read").catch((err) => {
+        app.log.warn({ err, taskId }, "adopt remote head: no git token");
+        return null;
+      });
       const fetched = await fetchHostBranch(
         app,
         hostId,
         existing.worktreePath,
         existing.branchName,
-        (await resolveGitHubToken(app, repoRef, "git-read")) ?? undefined,
+        gitToken ?? undefined,
       );
       if (!fetched.ok) {
         return reply.badGateway(
