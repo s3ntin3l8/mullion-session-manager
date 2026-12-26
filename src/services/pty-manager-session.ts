@@ -1403,6 +1403,7 @@ export class SessionRuntime {
     this.attention.workFinishedAt = null;
     this.agentPromptAt = null;
     this.attention.turnOpen = false;
+    this.attention.turnEndHandled = false;
     this.attention.turnEndPingSent = false;
     this.attention.backgroundTasks = [];
     this.attention.backgroundTasksAt = null;

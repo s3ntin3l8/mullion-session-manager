@@ -119,6 +119,11 @@ export class AttentionTracker {
   // #4344 — whether that loop is still running: set with `turnResumedAt`,
   // cleared by whatever ends or cancels the turn.
   turnOpen = false;
+  // Whether the main agent's current turn already ended, so a late `idle_prompt` does
+  // not end it again. Released only by a new turn: unlike `turnOpen`, a background
+  // subagent's `tool_done` does not touch it, and unlike `lastTurnEndedAt`, neither
+  // does an acknowledge.
+  turnEndHandled = false;
   // Issue #1735 — who authored the CURRENT turn, as Claude Code's
   // `UserPromptSubmit` reports it (`user`, `sdk`, `system`, `loop_wakeup`,
   // `schedule_wakeup`, `poll_event`).

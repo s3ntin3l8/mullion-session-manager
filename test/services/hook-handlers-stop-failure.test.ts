@@ -257,7 +257,7 @@ describe("an idle_prompt after a turn that already ended", () => {
       completed: events.filter((e) => e.payload.turnCompleted === true).length,
     });
     at(0, { kind: "turn_start" });
-    return { session, at, count };
+    return { session, at, count, events };
   }
 
   it("does not end the turn, or ping, a second time", async () => {
@@ -266,6 +266,18 @@ describe("an idle_prompt after a turn that already ended", () => {
     at(70, idlePrompt);
     expect(count()).toEqual({ pings: 1, completed: 1 });
     expect(session.toInfo().lastTurnEndedAt).toBe(T0 + 10_000);
+  });
+
+  it.each([
+    ["a background subagent's tool call", { kind: "tool_done", tool: "Bash" } as const],
+    ["an acknowledged Finished notice", null],
+  ])("does not end it again after %s", async (_name, message) => {
+    const { session, at, count } = await startedSession();
+    at(10, stop);
+    if (message) at(40, message);
+    else session.acknowledgeAttention();
+    at(70, idlePrompt);
+    expect(count()).toEqual({ pings: 1, completed: 1 });
   });
 
   it("ends a turn whose Stop never arrived", async () => {
@@ -290,6 +302,15 @@ describe("an idle_prompt after a turn that already ended", () => {
     at(20, { kind: "tool_failure", tool: "Bash", error: "exit 1" });
     at(70, idlePrompt);
     expect(session.toInfo()).toMatchObject({ errorState: "idle", errorDetail: null });
+  });
+
+  it("drops the pending notice of a tool failure it clears", async () => {
+    const { session, at, events } = await startedSession();
+    at(10, stop);
+    vi.setSystemTime(T0 + 69_500);
+    session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "exit 1" });
+    at(70, idlePrompt);
+    expect(events.filter((e) => e.payload.signal === "toolFailure")).toEqual([]);
   });
 
   it("still pings for the next turn", async () => {

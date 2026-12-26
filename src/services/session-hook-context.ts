@@ -292,6 +292,12 @@ export function buildHookContext(
     set workFinishedAt(v) {
       session.attention.workFinishedAt = v;
     },
+    get turnEndHandled() {
+      return session.attention.turnEndHandled;
+    },
+    set turnEndHandled(v) {
+      session.attention.turnEndHandled = v;
+    },
     get turnEndPingSent() {
       return session.attention.turnEndPingSent;
     },
