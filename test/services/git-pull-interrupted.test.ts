@@ -68,6 +68,24 @@ describe("a pull that was cut off (#4549)", () => {
     expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.base);
   });
 
+  // Windows has no executable bit and needs a privilege for symlinks.
+  it.skipIf(process.platform === "win32").each([
+    ["made executable", (file: string) => fs.chmodSync(file, 0o755)],
+    [
+      "replaced by a link with its content as the target",
+      (file: string) => {
+        fs.rmSync(file);
+        fs.symlinkSync("keep1\n", file);
+      },
+    ],
+  ])("is dirty-tree with an assume-unchanged file %s", async (_name, change) => {
+    repo.halfPull();
+    repo.git(["update-index", "--assume-unchanged", "keep.txt"]);
+    change(path.join(repo.clone, "keep.txt"));
+    expect(await finish([])).toMatchObject({ pulled: false, reason: "dirty-tree" });
+    expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.base);
+  });
+
   it("finishes past an untouched assume-unchanged file", async () => {
     repo.halfPull();
     repo.git(["update-index", "--assume-unchanged", "keep.txt"]);

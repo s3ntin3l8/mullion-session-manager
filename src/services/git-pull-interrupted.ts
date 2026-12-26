@@ -15,6 +15,8 @@ export const PULL_TARGET_REF = "refs/worktree/mullion/pull-target";
 export const PULL_CHECK_TIMEOUT_MS = 60_000;
 
 const GITLINK_MODE = "160000";
+const SYMLINK_MODE = "120000";
+const EXECUTABLE_MODE = "100755";
 const ZERO_OID = /^0+$/;
 
 /** A read. A write takes `gitEnv()` instead: see gitReadOnlyEnv(). */
@@ -120,11 +122,9 @@ export async function inspectInterruptedPull(cwd: string): Promise<InterruptedPu
   }
   if (range.length === 0) return null;
 
-  const ignoreCase = await git(top, ["config", "--type=bool", "core.ignorecase"]);
-  const key =
-    ignoreCase.stdout.trim() === "true"
-      ? (file: string) => file.toLowerCase()
-      : (file: string) => file;
+  const key = (await configFlag(top, "core.ignorecase", false))
+    ? (file: string) => file.toLowerCase()
+    : (file: string) => file;
 
   const statusRes = await git(top, [
     "status",
@@ -159,9 +159,10 @@ export async function inspectInterruptedPull(cwd: string): Promise<InterruptedPu
 
 /**
  * Whether a file outside the pull's range that is marked assume-unchanged
- * differs from HEAD. `status` does not show it, but `reset --hard` overwrites
- * it. Also true when that could not be established. Only for a checkout with
- * nothing staged, so that an index entry is HEAD's.
+ * differs from HEAD in content, type or executable bit. `status` does not show
+ * it, but `reset --hard` overwrites it. Also true when that could not be
+ * established. Only for a checkout with nothing staged, so that an index entry
+ * is HEAD's.
  */
 async function hasHiddenEdit(
   top: string,
@@ -170,6 +171,9 @@ async function hasHiddenEdit(
 ): Promise<boolean> {
   const res = await git(top, ["ls-files", "-v", "-s", "-z"]);
   if (res.code !== 0) return true;
+  // With these off, git does not take a mode or a link type from the disk.
+  const fileMode = await configFlag(top, "core.filemode", true);
+  const symlinks = await configFlag(top, "core.symlinks", true);
   const known = new Map<string, Set<string>>();
   const regular: string[] = [];
   try {
@@ -191,9 +195,13 @@ async function hasHiddenEdit(
       }
       const full = path.join(top, file);
       const stat = lstatOrNull(full);
+      const link = mode === SYMLINK_MODE;
       if (stat?.isFile()) {
+        if (link && symlinks) return true;
+        const executable = (stat.mode & 0o100) !== 0;
+        if (!link && fileMode && executable !== (mode === EXECUTABLE_MODE)) return true;
         regular.push(file);
-      } else if (!stat?.isSymbolicLink() || (await hashLink(top, full)) !== oid) {
+      } else if (!link || !stat?.isSymbolicLink() || (await hashLink(top, full)) !== oid) {
         return true;
       }
     }
@@ -201,6 +209,12 @@ async function hasHiddenEdit(
     return true;
   }
   return (await differingFiles(top, regular, known, key))?.length !== 0;
+}
+
+/** A boolean git config value, or `unset` when it has none. */
+async function configFlag(top: string, name: string, unset: boolean): Promise<boolean> {
+  const value = (await git(top, ["config", "--type=bool", name])).stdout.trim();
+  return value === "" ? unset : value === "true";
 }
 
 /** lstat, or null when nothing is there (also below a path that is a file). */
