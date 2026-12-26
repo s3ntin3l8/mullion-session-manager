@@ -27,7 +27,9 @@ import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js"
 // text then holds only single backslashes, each before a `u`, and Codex still
 // decodes the exact path. It has to: Windows trust lookup compares the key to
 // the backslash path (ignoring ASCII case only), so a forward-slash key parses
-// but trusts nothing.
+// but trusts nothing. The apostrophe is encoded although TOML allows it:
+// `shellQuote` would turn a literal one into `'\''`, putting a backslash and
+// quotes back on the command line.
 function tomlString(value: string): string {
   if (process.platform !== "win32") return posixTomlString(value);
   const escaped = value.replace(

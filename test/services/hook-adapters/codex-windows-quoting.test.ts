@@ -43,7 +43,7 @@ describe("codex -c strings for Windows", () => {
   afterAll(() => rmSync(base, { recursive: true, force: true }));
   afterEach(() => setPlatform(realPlatform));
 
-  it.each(["with space", "O'Brien", "plain.dot"])(
+  it.each(["with space", "O'Brien", "plain.dot", "Jürgen"])(
     "trust key for '%s' holds no doubled backslash or inner quote, and decodes to the path",
     (name) => {
       const cwd = path.join(base, name);
