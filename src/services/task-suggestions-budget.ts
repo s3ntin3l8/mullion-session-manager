@@ -16,6 +16,7 @@ import type { projects, sessions } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { commitWipChanges } from "./git-worktree.js";
+import { probeOwnWorktree } from "./git-own-worktree.js";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { resolveGitIdentity } from "./git-identity.js";
 import { killSession } from "./session-lifecycle.js";
@@ -162,6 +163,13 @@ async function preserveAndReset(
   const cwd = task.worktreePath!;
   const branch = task.branchName!;
   const origin = `refs/remotes/origin/${branch}`;
+  // Git run in a task folder that lost its `.git` answers for the main
+  // checkout, and the reset below would move the user's branch (#4593).
+  const probe = await probeOwnWorktree(cwd);
+  if (!probe.answered || !probe.own) {
+    const why = !probe.answered && probe.stderr ? ` (${probe.stderr})` : "";
+    return { ok: false, detail: `${cwd} is not a working git worktree of its own${why}` };
+  }
   const dirty = await git(cwd, ["status", "--porcelain"]);
   if (dirty.code !== 0) return { ok: false, detail: dirty.stderr || "git status failed" };
   const ahead = await git(cwd, ["rev-list", "--count", `${origin}..HEAD`]);

@@ -241,6 +241,38 @@ describe("suggestions-round budget overrun (#3552)", () => {
     expect(hasWipBranch(work)).toBe(false);
   });
 
+  it("leaves the main checkout alone when the task folder lost its .git (#4593)", async () => {
+    // Nested in the checkout, as a task worktree is, and the checkout is clean
+    // and ahead of the task branch: a reset there would be visible.
+    const checkout = path.join(root, `main-${Date.now()}`);
+    const bare = `${checkout}-origin`;
+    const work = path.join(checkout, ".mullion-worktrees", "task");
+    execFileSync("git", ["init", "--bare", "-q", bare], { env: gitEnv() });
+    execFileSync("git", ["init", "-q", "-b", "main", checkout], { env: gitEnv() });
+    fs.appendFileSync(path.join(checkout, ".git", "info", "exclude"), ".mullion-worktrees/\n");
+    git(checkout, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    git(checkout, ["remote", "add", "origin", bare]);
+    git(checkout, ["worktree", "add", "-q", "-b", BRANCH, work]);
+    git(work, ["push", "-q", "-u", "origin", BRANCH]);
+    fs.writeFileSync(path.join(checkout, "README.md"), "main only\n");
+    git(checkout, ["add", "README.md"]);
+    git(checkout, ["commit", "-q", "-m", "main moves on"]);
+    fs.rmSync(path.join(work, ".git"));
+    const snapshot = () => ({
+      branch: git(checkout, ["branch", "--show-current"]),
+      head: git(checkout, ["rev-parse", "HEAD"]),
+      index: git(checkout, ["ls-files", "--stage"]),
+      status: git(checkout, ["status", "--porcelain"]),
+      wipRefs: git(checkout, ["for-each-ref", "refs/heads/*-suggestions-wip*"]),
+    });
+    const before = snapshot();
+    const { tick } = await setup({ ...SUGGESTIONS_ROUND, worktreePath: work });
+
+    expectBudgetFailure(await tick());
+    expect(snapshot()).toEqual(before);
+    expect(before.wipRefs).toBe("");
+  });
+
   it("keeps an earlier suggestions-wip ref and parks the new edits on the next suffix", async () => {
     const work = initRepo();
     git(work, ["branch", WIP]);
