@@ -13,6 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import * as pty from "node-pty";
 import { describe, expect, it } from "vitest";
+import { gitEnv } from "../src/services/git-env.js";
 import { buildCodexMcpFlags, buildCodexTrustFlag } from "../src/services/hook-adapters/codex.js";
 import { shellQuote, tomlString } from "../src/services/hook-adapters/shared.js";
 import { sessionShell } from "../src/services/session-shell.js";
@@ -37,7 +38,7 @@ async function run(label: string, mode: "new" | "old" | "notrust", yolo = false)
   const marker = path.join(base, "mcp-started.json");
   mkdirSync(cwd, { recursive: true });
   mkdirSync(home, { recursive: true });
-  execFileSync("git", ["init", "-q", cwd]);
+  execFileSync("git", ["init", "-q", cwd], { env: gitEnv() });
   writeFileSync(
     path.join(home, "auth.json"),
     JSON.stringify({ OPENAI_API_KEY: "sk-not-a-real-key" }), // pragma: allowlist secret
