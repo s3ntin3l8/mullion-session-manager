@@ -474,15 +474,6 @@ jobs:
           test/services/session-env.test.ts
           test/services/session-workers-file.test.ts
           test/services/shell-integration-workers.test.ts
-      - name: TEMPORARY Codex probe
-        if: always()
-        shell: bash
-        env:
-          CODEX_PROBE: "1"
-        run: |
-          npm i -g @openai/codex@0.180.0
-          codex --version
-          npx vitest run test/zz-codex-probe.test.ts --disableConsoleIntercept
       # A separate run, not more files in the one above: the ConPTY tests spawn
       # real terminals, and node-pty's console helper intermittently dies with
       # "AttachConsole failed" under load, taking a vitest worker down with it
