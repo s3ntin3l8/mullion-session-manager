@@ -147,6 +147,12 @@ describe("POST /api/tasks/:id/adopt-remote-head and auto-adopt", () => {
     const body = res.json();
     expect(body.needsHumanReason).toBeNull();
     expect(body.headDivergence).toBeNull();
+    // The fetch needs Contents, which the API read token does not carry.
+    expect(resolveGitHubToken).toHaveBeenCalledWith(
+      expect.anything(),
+      { owner: "acme", repo: "repo" },
+      "git-read",
+    );
     expect(git(repo.dir, "rev-parse", "HEAD")).toBe(repo.prHeadSha);
   });
 

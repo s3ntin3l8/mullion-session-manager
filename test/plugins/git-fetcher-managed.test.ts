@@ -32,7 +32,8 @@ vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
 }));
 vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
   ...(await importOriginal<typeof GithubIntegrationModule>()),
-  resolveGitHubToken: async () => "ghs_secret",
+  resolveGitHubToken: async (_app: unknown, _repo: unknown, scope: string) =>
+    scope === "git-read" ? "ghs_secret" : null,
 }));
 
 async function waitUntil(check: () => boolean, timeoutMs = 10000): Promise<void> {

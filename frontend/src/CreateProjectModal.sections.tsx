@@ -5,7 +5,11 @@ import { BotIcon, FolderIcon, HostsIcon } from "./ui/icons.js";
 import { LOCAL_HOST_ID } from "./api/index.js";
 import { PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../../src/shared/constants.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
-import { CAPABILITY_LABELS, PLATFORM_LABELS } from "./createProjectModalUtils.js";
+import {
+  CAPABILITY_LABELS,
+  PLATFORM_LABELS,
+  preProvisionSkipReason,
+} from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { hostOptionLabel } from "./hostStatus.js";
 import {
@@ -253,6 +257,26 @@ function CreateProjectModalPlacementFields({
                   {h.name}
                 </label>
               ))}
+          {preProvision !== "none" &&
+            hosts
+              .filter(
+                (h) =>
+                  h.id !== projectHostId &&
+                  !initialHostCwds[h.id] &&
+                  (preProvision === "all" || preProvision.includes(h.id)),
+              )
+              .map((h) => {
+                const reason = preProvisionSkipReason(h, {
+                  allowBurst: flagAllowBurst,
+                  hosts: flagHosts,
+                  platforms: flagPlatforms,
+                });
+                return reason === null ? null : (
+                  <span key={h.id} className="create-modal-field-hint" role="status">
+                    {h.id === LOCAL_HOST_ID ? "This machine" : h.name} is skipped: {reason}.
+                  </span>
+                );
+              })}
           <span className="create-modal-field-hint">
             A git project is cloned onto a host the first time something is placed there.
             Pre-provision clones it ahead of time, when the host is online. Needs the host's

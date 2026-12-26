@@ -710,6 +710,29 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     expect(onCreate.mock.calls[0][0].preProvision).toEqual([]);
   });
 
+  it("says why a selected burst host is skipped, until burst hosts are allowed", async () => {
+    const user = userEvent.setup();
+    renderEdit({
+      initialPreProvision: ["laptop"],
+      hosts: [
+        {
+          id: "laptop",
+          name: "laptop",
+          isLocal: false,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          health: "online",
+          lastSeenAt: null,
+          lastCheckedAt: null,
+          drained: false,
+          role: "burst",
+        },
+      ],
+    });
+    expect(screen.getByText(/laptop is skipped: it is a burst host/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Allow burst hosts" }));
+    expect(screen.queryByText(/laptop is skipped/)).toBeNull();
+  });
+
   it("does not show the flags when creating a project", () => {
     render(<CreateProjectModal onClose={vi.fn()} onCreate={vi.fn()} />);
     expect(screen.queryByRole("checkbox", { name: "macOS" })).toBeNull();

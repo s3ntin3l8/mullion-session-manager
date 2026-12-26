@@ -257,6 +257,15 @@ export const READ_PERMISSIONS = {
   metadata: "read",
   pull_requests: "read",
 } as const;
+// The token Mullion's own `git clone`/`git fetch` sends. The transport needs
+// Contents, which READ_PERMISSIONS does not grant: GitHub answers a private
+// repository with "Repository not found" without it. Its own set, not one more
+// key on READ_PERMISSIONS, for the reason ISSUES_READ_PERMISSIONS gives: an
+// installation without the grant 422s this mint alone and the PAT covers git.
+export const GIT_READ_PERMISSIONS = {
+  contents: "read",
+  metadata: "read",
+} as const;
 // #744 — a third, narrower set for the release-please "Run" trigger, which
 // dispatches a workflow (`POST /actions/workflows/:id/dispatches`). That
 // endpoint needs `actions: write`, which neither set above grants, and by
@@ -367,6 +376,7 @@ export const SESSION_READ_PERMISSIONS = {
 export type InstallationTokenScope =
   | "write"
   | "read"
+  | "git-read"
   | "issues"
   | "dispatch"
   | "review"
@@ -382,6 +392,8 @@ function permissionsForScope(scope: InstallationTokenScope): Record<string, stri
       return WRITE_PERMISSIONS;
     case "read":
       return READ_PERMISSIONS;
+    case "git-read":
+      return GIT_READ_PERMISSIONS;
     case "issues":
       return ISSUES_READ_PERMISSIONS;
     case "dispatch":

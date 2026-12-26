@@ -12,6 +12,31 @@ export const CAPABILITY_LABELS: Record<PlacementCapability, string> = {
   "android-emulator": "Needs an Android emulator",
 };
 
+/**
+ * Why pre-provisioning will never clone onto `host`, from settings alone, or
+ * null. Mirrors the setting-driven skips of `preProvisionTargets`
+ * (src/services/pre-provision.ts). Temporary states (offline, no projects
+ * roots reported yet) are left out.
+ */
+export function preProvisionSkipReason(
+  host: { id: string; role?: string; drained?: boolean; platform?: string | null },
+  flags: { allowBurst: boolean; hosts: string[]; platforms: PlacementPlatform[] },
+): string | null {
+  if (host.drained) return "it is parked";
+  if (flags.hosts.length > 0 && !flags.hosts.includes(host.id)) {
+    return "it is not one of the allowed hosts";
+  }
+  if (host.role === "burst" && !flags.allowBurst && !flags.hosts.includes(host.id)) {
+    return 'it is a burst host; turn on "Allow burst hosts"';
+  }
+  if (host.platform && flags.platforms.length > 0) {
+    if (!(flags.platforms as string[]).includes(host.platform)) {
+      return "its platform is not allowed";
+    }
+  }
+  return null;
+}
+
 /** Whether two project-id selections hold the same ids (order and null/empty aside). */
 export function sameIds(a: number[], b: number[] | null | undefined): boolean {
   const other = b ?? [];

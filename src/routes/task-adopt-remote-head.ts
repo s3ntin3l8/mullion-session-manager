@@ -84,7 +84,7 @@ export async function taskAdoptRemoteHeadRoute(app: FastifyInstance) {
         hostId,
         existing.worktreePath,
         existing.branchName,
-        token,
+        (await resolveGitHubToken(app, repoRef, "git-read")) ?? undefined,
       );
       if (!fetched.ok) {
         return reply.badGateway(
