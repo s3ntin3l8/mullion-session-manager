@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `human_push_rearmed` integer DEFAULT false NOT NULL;

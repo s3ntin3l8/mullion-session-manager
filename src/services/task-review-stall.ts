@@ -36,12 +36,15 @@ export async function detectReviewStall(
 ): Promise<ReviewStallReason | null> {
   if (parsed.verdict !== "changes-requested") return null;
 
+  // #4626 — a human pushed after the park: `lastReviewedHeadSha` is now their
+  // head and these findings are about it, so neither a matching head nor a
+  // repeated ref says anything about the worker round before the push.
+  if (task.humanPushRearmed) return null;
+
   // Both signals are about a worker round that just came back, so they only
   // mean anything if one was actually sent since the last verdict
-  // (`autoReturnTask`/Reject stamp `claimedAt` for the new spell). After a
-  // human-push re-arm no worker ran — `lastReviewedHeadSha` is then the
-  // human's own head and the next review's findings are about THAT, so
-  // neither a matching head nor a repeated ref is a stall.
+  // (`autoReturnTask`/Reject stamp `claimedAt` for the new spell). A review
+  // asked for again with no round in between judges none.
   const workerReturnedSinceVerdict =
     task.claimedAt !== null &&
     task.lastReviewVerdictAt !== null &&

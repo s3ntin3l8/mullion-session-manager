@@ -306,6 +306,8 @@ export async function handoffInProgressWorker(args: {
             suggestionsRapidExits: task.suggestionsRapidExits + 1,
           }
         : {}),
+      // #4626 — a worker round ran, so the next verdict judges it as usual.
+      humanPushRearmed: false,
       // The flag outlives the round only while it holds the task.
       roundOwesCommit: unchanged !== null,
       workerLastMessage: unchanged !== null ? workerLastMessage(info) : null,

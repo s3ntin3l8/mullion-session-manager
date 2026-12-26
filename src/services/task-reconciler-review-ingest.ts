@@ -596,7 +596,8 @@ async function ingestReviewOutcome(
   // auto-return. A round that committed is reviewed exactly as today; the
   // stamp alone also matches that round. A skipped stall (null) would
   // otherwise auto-return the empty one.
-  const rateLimitedEmpty = await rateLimitedEmptyHandoff(app, task);
+  // #4626 — after a human push, the round before it says nothing about this verdict.
+  const rateLimitedEmpty = !task.humanPushRearmed && (await rateLimitedEmptyHandoff(app, task));
   const wantsAutoReturn =
     finished &&
     parsed !== null &&
@@ -808,6 +809,9 @@ async function ingestReviewOutcome(
       lastReviewVerdict: verdict,
       // A new review ends any hold for a round that added no commit.
       roundOwesCommit: false,
+      // An inconclusive review judged nothing, so its re-run is still the
+      // first verdict on the human's push.
+      ...(verdict !== "inconclusive" ? { humanPushRearmed: false } : {}),
       // #4610 — a verdict (findings written during a hold) ends the hold.
       reviewProviderLimitedSessionId: null,
       // #3348 — only a Hermes run that did not complete. A session that exits
@@ -1131,6 +1135,7 @@ async function reannounceCappedTasksAfterHumanPush(app: FastifyInstance): Promis
           reviewSpawnClaimedAt: null,
           ...CLEARED_REVIEW_RUN,
           lastReviewedHeadSha: pr.headSha,
+          humanPushRearmed: true,
         })
         .where(
           and(

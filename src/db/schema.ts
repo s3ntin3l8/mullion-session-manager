@@ -1566,6 +1566,12 @@ export const tasks = sqliteTable(
     // to add a commit. It stays set while the task is parked for adding none
     // (services/task-unchanged-round.ts).
     roundOwesCommit: integer("round_owes_commit", { mode: "boolean" }).notNull().default(false),
+    // #4626 — a human pushed to a parked task's branch and the review of that
+    // push has no verdict yet. Set by reannounceCappedTasksAfterHumanPush. While
+    // set, the verdict is not judged against the worker round before the push.
+    // Cleared by the next conclusive verdict, and by the handoff of any worker
+    // round that runs first. Not surfaced to the board.
+    humanPushRearmed: integer("human_push_rearmed", { mode: "boolean" }).notNull().default(false),
     // The parked worker's final message, cut short; plain text the agent wrote,
     // so it is never rendered as markup or sent to GitHub.
     workerLastMessage: text("worker_last_message"),
