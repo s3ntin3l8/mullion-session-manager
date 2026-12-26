@@ -20,7 +20,7 @@ import {
   type GitIdentity,
 } from "./git-env.js";
 import { runGitResult, type GitResult } from "./git-run.js";
-import { getGitStatus, getGitStatusFailure } from "./git-status.js";
+import { getGitStatus, getGitStatusFailure, isGitRepo } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import {
   commitOf,
@@ -827,10 +827,8 @@ export async function removeWorktreeIfClean(
 ): Promise<RemoveIfCleanResult> {
   const status = await getGitStatus(worktreePath, { forceFresh: true });
   if (!status) {
-    return {
-      removed: false,
-      reason: mayHaveGitEntry(worktreePath) ? "status-failed" : "not-a-repo",
-    };
+    // The same `.git` check getGitStatus made before running git at all.
+    return { removed: false, reason: isGitRepo(worktreePath) ? "status-failed" : "not-a-repo" };
   }
   if (status.hasConflicts) return { removed: false, reason: "conflicts" };
   if (!status.isClean) return { removed: false, reason: "dirty" };
@@ -1203,8 +1201,9 @@ export interface ClearOrphanedTaskWorktreeResult {
  * refuses a non-empty target directory) even after the branch is cleared —
  * so it's removed directly here, via `fs.rm` rather than any git command
  * (there's no repo here for git to operate on). Only a directory with no
- * `.git` entry gets here; one that has it is refused above, whatever git
- * made of it. Re-validated against the
+ * `.git` entry is deleted, whatever git made of it: the check right before
+ * `rm` is stricter than the one behind `"not-a-repo"`, which follows links
+ * and reads any error as absent. The path is first re-validated against the
  * same containment `deriveWorktreePath` itself would produce before
  * touching disk, since this bypasses git's own path handling entirely.
  *
@@ -1250,6 +1249,12 @@ export async function clearOrphanedTaskWorktree(
       !resolvedWorktreePath.startsWith(baseDir + path.sep)
     ) {
       return { cleared: false, reason: "path outside .mullion-worktrees" };
+    }
+    if (mayHaveGitEntry(resolvedWorktreePath)) {
+      return {
+        cleared: false,
+        reason: "it has a `.git` entry that cannot be read, so it was kept — check it by hand",
+      };
     }
     // Asynchronous: a leftover with node_modules takes long enough to delete
     // that a synchronous call leaves the whole process answering nothing. The

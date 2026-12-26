@@ -558,6 +558,19 @@ describe("clearOrphanedTaskWorktree (issue #283)", () => {
     expect(await listWorktrees(tmpDir)).toContainEqual(expect.objectContaining({ branch }));
   });
 
+  it("keeps a leftover directory whose .git entry is a dangling link", async () => {
+    const worktreePath = deriveWorktreePath(tmpDir, "mullion/task-8");
+    fs.mkdirSync(worktreePath, { recursive: true });
+    fs.writeFileSync(path.join(worktreePath, "work.txt"), "kept");
+    fs.symlinkSync(path.join(tmpDir, "gone"), path.join(worktreePath, ".git"));
+
+    const result = await clearOrphanedTaskWorktree(tmpDir, worktreePath, "mullion/task-8");
+
+    expect(result.cleared).toBe(false);
+    expect(result.reason).toMatch(/\.git.*kept/);
+    expect(fs.readFileSync(path.join(worktreePath, "work.txt"), "utf8")).toBe("kept");
+  });
+
   it("is a true no-op when nothing exists at the worktree path and no branch exists either", async () => {
     const worktreePath = deriveWorktreePath(tmpDir, "mullion/task-5");
 
