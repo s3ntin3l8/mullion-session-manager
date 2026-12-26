@@ -141,3 +141,14 @@ describe("HostCapacityTracker (issue #1721)", () => {
     expect(tracker.get("host-1")).toBeUndefined();
   });
 });
+
+describe("measureHostCapacity and the background CPU limit (#4347)", () => {
+  it("says so only when the host enforces it", () => {
+    const app = (enforced: boolean) =>
+      ({
+        pty: { list: () => [], enforcesBackgroundCpuLimit: () => enforced },
+      }) as unknown as FastifyInstance;
+    expect(measureHostCapacity(app(true), fixedDeps).backgroundCpuLimit).toBe(true);
+    expect("backgroundCpuLimit" in measureHostCapacity(app(false), fixedDeps)).toBe(false);
+  });
+});

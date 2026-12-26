@@ -408,9 +408,37 @@ from its own cores and memory. The primary sends them again when it boots and
 whenever the host's channel connects, so an offline or restarted host catches
 up; until then a restarted agent uses the defaults. An agent build without the
 route keeps 70% until it is updated, and one that predates borrowing ignores the
-third value. macOS and Windows have no such limit: there the guaranteed value
-only sets the number of test workers. A session launched before this limit
-could borrow keeps its own 45% quota until it is relaunched.
+third value. macOS has no such limit: there the guaranteed value only sets the
+number of test workers. A session launched before this limit could borrow keeps
+its own 45% quota until it is relaunched.
+
+#### On Windows
+
+The masters of background sessions join one parent job object per instance
+before they create their session's own job, which nests inside it. The parent
+job has a CPU rate control as a hard cap: the current cores for all background
+sessions, as a share of all the machine's cores. A change applies to running
+sessions. The agent only opens this job and never joins it, so neither it nor
+interactive sessions are limited. No handle of the job ends anything when it is
+closed, and the job stays findable while the agent or any background session's
+master runs, so an agent restart keeps both the limit and the sessions.
+
+There is no memory limit: a job memory limit makes allocations fail instead of
+slowing the program down. "Background memory" only counts towards the number of
+test workers there. The weights (`CPUWeight`, `IOWeight`) do not exist either.
+
+If the parent job or its rate control cannot be set up (an outer job forbids
+it, or Windows is too old), the agent logs one warning and launches background
+sessions without the limit; it tries again at each launch and each change. A
+session can also fail to join the job: after a restart that puts the agent in
+another outer job (some service wrappers or terminals do), new sessions cannot
+join while older ones still run in it, because the parent job already nests
+under the old outer job. That is logged once, those sessions run without the
+limit, and the host stops reporting it. The host reports whether the
+limit is in place (`backgroundCpuLimit` in its capacity); until it does, for
+example on an agent that predates the limit, Settings → Hosts says that the
+value only sets the number of test workers. Sessions that were already running
+when the agent was updated are not limited until they are relaunched.
 
 ### Cores and shares
 

@@ -302,8 +302,10 @@ PR).
   so every process of the session is in it, orphans included: stopping is
   "terminate the job", with no process listing. An outer job around the agent
   (Task Scheduler, a service wrapper) does not get in the way: since Windows 8
-  jobs nest. No limits are set (closing a
-  handle ends nothing, and no process can break away). The master holds the
+  jobs nest. The session's job sets no
+  limits (closing a handle ends nothing, and no process can break away); the
+  one CPU cap sits on the parent job of the background sessions (below,
+  "The shared background limit" in [`sessions.md`](sessions.md)). The master holds the
   job's handle, which is what keeps its name findable, so after the program
   exits it stays until nothing but console hosts is left in the job. `stop()`
   rejects when the session is still running, and when Mullion itself is in
@@ -805,7 +807,7 @@ A reading covers one interval, 5 s long (10 s on macOS):
 - `otherBusyCores`: the host's minus the background sessions' sum, never below 0. Interactive sessions and the server are in here.
 
 `null` means unknown and is never counted as 0: a session's first interval,
-a counter that went backwards, and any session on Windows. One unknown
+a counter that went backwards, and a Windows session without a job object. One unknown
 session makes that interval's `otherBusyCores` null too. The last 60 s are
 kept in memory; `app.resourceUsage.average(spanMs)` averages the known values.
 
@@ -822,7 +824,8 @@ Where the per-session counters come from:
 - **macOS:** one `ps` for all sessions, over each dtach master's process tree
   (`services/scope/detached-cpu.ts`). CPU used by a process between the last
   sample and its exit is not seen. Memory is not read.
-- **Windows:** not read; a process listing is too slow to repeat.
+- **Windows:** the accounting of each session's job object: user and kernel
+  time, exited processes included, and committed memory. No process is started.
 
 A session that survived a restart is measured once this process tracks it
 again (task sessions at boot, others on first attach). Until then it counts
