@@ -418,10 +418,10 @@ The masters of background sessions join a parent job object of the instance
 before they create their session's own job, which nests inside it. The parent
 job has a CPU rate control as a hard cap: the current cores for all background
 sessions, as a share of all the machine's cores. A change applies to running
-sessions. The agent only opens this job and never joins it, so neither it nor
-interactive sessions are limited. No handle of the job ends anything when it is
-closed, and the job stays findable while the agent or any background session's
-master runs, so an agent restart keeps both the limit and the sessions.
+sessions. The agent opens the parent jobs but never joins one, so neither it nor
+interactive sessions are limited. No handle of such a job ends anything when it
+is closed, and a job with sessions stays findable while the agent or any of its
+masters runs, so an agent restart keeps both the limit and the sessions.
 
 There is usually one parent job. The first master to join it nests it under
 whatever outer job that master is in, and Windows then refuses masters from
@@ -429,9 +429,19 @@ another one. That happens after a restart that puts the agent in a new outer job
 (some service wrappers or terminals do) while older sessions still run. Such a
 master joins the next of up to eight parent jobs (the same name with `-2` to
 `-8`). The cap is divided equally between the parent jobs that have processes,
-so their caps together stay within it, however many sessions each one holds. It
-is divided again at each launch, each change and each CPU reading, so when the
-sessions of one have ended, the others get its part at the next of these.
+however many sessions each one holds. Windows accepts no rate below 1 (0.01% of
+the machine), so their caps together are at most the larger of the cap and the
+number of those jobs. It is divided again at each launch, each change and each
+CPU reading, so when the sessions of one have ended, the others get its part at
+the next of these. The agent then also releases its handle to the empty one. A
+job keeps its nesting while any handle to it is open, so the released name is a
+new job the next time, which a master from any outer job can join; it is capped
+before the program starts. A job with processes, or one that cannot be queried,
+is not released.
+
+If Windows refuses a cap while dividing, the agent logs one warning (again only
+after a division has worked in between), stops reporting the limit until then,
+and tries again at the next of these. The session still starts.
 
 There is no memory limit: a job memory limit makes allocations fail instead of
 slowing the program down. "Background memory" only counts towards the number of
@@ -441,7 +451,7 @@ If the parent job or its rate control cannot be set up (an outer job forbids
 it, or Windows is too old), the agent logs one warning and launches background
 sessions without the limit; it tries again at each launch and each change. A
 session can also fail to join any parent job (its outer job forbids nesting, or
-all eight already nest under other ones). That is logged once, those sessions
+all eight have processes and nest under other ones). That is logged once, those sessions
 run without the limit, and the host stops reporting it. The host reports whether the
 limit is in place (`backgroundCpuLimit` in its capacity); until it does, for
 example on an agent that predates the limit, Settings → Hosts says that the

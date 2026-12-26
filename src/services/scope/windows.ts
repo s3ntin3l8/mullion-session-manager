@@ -192,13 +192,18 @@ export interface WindowsScopeBackendOptions {
  *
  * Masters from different outer jobs cannot share a parent job (issue #4588),
  * so there are several, and the cap is divided between those with processes:
- * at each change, launch and CPU reading.
+ * at each change, launch and CPU reading. A job keeps that nesting while any
+ * handle to it is open, so this process holds one only for a parent job with
+ * processes; an empty one is released and is a new job when opened again.
  */
 export class WindowsScopeBackend implements ScopeBackend {
   readonly kind = "pty-host";
 
-  /** Held for this process's lifetime, which keeps the parent jobs findable. */
-  private poolJobs: SessionJob[] | null = null;
+  /**
+   * The parent jobs with processes (or unreadable ones), by name: held, which
+   * keeps them findable. See withPoolJobs().
+   */
+  private readonly poolJobs = new Map<string, SessionJob>();
   /** The CPU rate of all of them together, once set. */
   private poolRate = 0;
   /** The limits last asked for, to try again at the next launch. */
@@ -206,6 +211,8 @@ export class WindowsScopeBackend implements ScopeBackend {
   /** Set once the parent job has a cap: a later failed change leaves it in place. */
   private poolCapped = false;
   private poolWarned = false;
+  /** Set while Windows refuses to divide the cap between the parent jobs. */
+  private poolBalanceFailed = false;
   /** Set while the last background launch could not join the parent job. */
   private poolJoinFailed = false;
 
@@ -237,34 +244,72 @@ export class WindowsScopeBackend implements ScopeBackend {
   }
 
   enforcesBackgroundCpuLimit(): boolean {
-    return this.poolCapped && !this.poolJoinFailed;
+    return this.poolCapped && !this.poolJoinFailed && !this.poolBalanceFailed;
   }
 
   private capPool(limits: BackgroundPoolLimits): void {
-    const jobs = (this.poolJobs ??= this.openPoolJobs());
-    // A Mullion started by hand from inside one of its own background sessions.
-    if (jobs.some((job) => job.pids()?.includes(process.pid))) {
-      throw new Error("Mullion itself is running inside the parent job");
-    }
     const rate = cpuRateFor(limits.cpuQuotaPercent, os.cpus().length);
-    if (!balancePoolJobs(jobs, rate)) {
-      throw new Error("Windows refused the CPU rate control");
-    }
+    this.withPoolJobs((jobs) => {
+      // A Mullion started by hand from inside one of its own background sessions.
+      if (jobs.some((job) => job.pids()?.includes(process.pid))) {
+        throw new Error("Mullion itself is running inside the parent job");
+      }
+      if (!balancePoolJobs(jobs, rate)) {
+        throw new Error("Windows refused the CPU rate control");
+      }
+    });
     this.poolRate = rate;
     this.poolCapped = true;
+    this.poolBalanceFailed = false;
   }
 
-  private openPoolJobs(): SessionJob[] {
-    return poolSlotNames(poolJobName(this.opts.sessionsDir)).map((name) => {
-      const job = openPoolJob(name);
-      if (!job) throw new Error("the parent job object could not be created");
-      return job;
-    });
+  /**
+   * Runs `use` on every parent job, opening by name those not held. Afterwards
+   * the ones without a process are released; one that cannot be queried stays.
+   * A master joining just then holds its own handle, so the name stays on the
+   * job it is in; one that comes later makes a new job and caps it itself
+   * (joinPoolJob).
+   */
+  private withPoolJobs(use: (jobs: SessionJob[]) => void): void {
+    try {
+      use(
+        poolSlotNames(poolJobName(this.opts.sessionsDir)).map((name) => {
+          const job = this.poolJobs.get(name) ?? openPoolJob(name);
+          if (!job) throw new Error("the parent job object could not be created");
+          this.poolJobs.set(name, job);
+          return job;
+        }),
+      );
+    } finally {
+      for (const [name, job] of this.poolJobs) {
+        if (job.pids()?.length !== 0) continue;
+        job.close();
+        this.poolJobs.delete(name);
+      }
+    }
   }
 
-  /** Divides the cap again: sessions may have started or ended since. */
+  /**
+   * Divides the cap again: sessions may have started or ended since. A failure
+   * is logged once, until a division has worked again.
+   */
   private rebalancePool(): void {
-    if (this.poolCapped && this.poolJobs) balancePoolJobs(this.poolJobs, this.poolRate);
+    if (!this.poolCapped) return;
+    try {
+      this.withPoolJobs((jobs) => {
+        if (!balancePoolJobs(jobs, this.poolRate)) {
+          throw new Error("Windows refused the CPU rate control");
+        }
+      });
+      this.poolBalanceFailed = false;
+    } catch (err) {
+      if (this.poolBalanceFailed) return;
+      this.poolBalanceFailed = true;
+      console.warn(
+        `[scope-windows] could not divide the background CPU limit; some sessions may run ` +
+          `outside it: ${(err as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -287,12 +332,14 @@ export class WindowsScopeBackend implements ScopeBackend {
    * that it limits, until a launch joins again.
    */
   private checkJoinedPool(id: string): void {
-    const pool = this.poolJobs?.flatMap((job) => job.pids() ?? []);
+    if (!this.poolCapped) return;
+    // The rebalance just before this holds every parent job with processes.
+    const pool = [...this.poolJobs.values()].flatMap((job) => job.pids() ?? []);
     const job = openSessionJob(this.endpointFor(id));
     if (!job) return;
     try {
       const pids = job.pids();
-      if (!pool || !pids?.length) return;
+      if (!pids?.length) return;
       const failed = !pids.some((pid) => pool.includes(pid));
       if (failed && !this.poolJoinFailed) {
         console.warn(
@@ -402,6 +449,8 @@ export class WindowsScopeBackend implements ScopeBackend {
     delete env[POOL_RATE_ENV];
     const pooled = isSessionMaster && spec.pool === "background" && this.poolReady();
     if (pooled) {
+      // Releases the parent jobs that have emptied, for the master to join anew.
+      this.rebalancePool();
       env[POOL_JOB_ENV] = poolJobName(this.opts.sessionsDir);
       if (this.poolCapped) env[POOL_RATE_ENV] = String(this.poolRate);
     }
