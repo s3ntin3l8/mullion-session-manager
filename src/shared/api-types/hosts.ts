@@ -95,6 +95,12 @@ export interface HostCapacity {
    * from an agent built before this.
    */
   resources?: HostResources;
+  /**
+   * Set by a Windows host that limits background sessions' CPU together
+   * (#4347). Absent on other platforms, from an older agent, and where the
+   * limit could not be set up.
+   */
+  backgroundCpuLimit?: boolean;
 }
 
 export interface HostResources {

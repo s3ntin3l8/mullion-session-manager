@@ -128,9 +128,12 @@ export function HostBackgroundShare({
   >;
   onSave: (patch: SharePatch) => Promise<unknown>;
 }) {
-  // macOS and Windows cannot enforce the limit.
+  // macOS cannot enforce the limit; a Windows host says whether it does, and
+  // limits CPU only.
   const platform = host.platform ?? host.capacity?.platform;
-  const enforced = platform !== "darwin" && platform !== "win32";
+  const windows = platform === "win32";
+  const enforced =
+    platform !== "darwin" && (!windows || host.capacity?.backgroundCpuLimit === true);
   const cores = host.capacity?.logicalCores;
   const cpuDraft = usePercentDraft(host.backgroundCpuPercent ?? null);
   const borrowDraft = usePercentDraft(host.backgroundCpuBorrowPercent ?? null);
@@ -179,13 +182,15 @@ export function HostBackgroundShare({
       <span style={noteStyle}>
         {counts && `${counts} `}The same value in both turns borrowing off.
       </span>
-      <PercentField
-        label="Background memory"
-        hostName={host.name}
-        draft={memoryDraft}
-        fallback={DEFAULT_BACKGROUND_MEMORY_PERCENT}
-        onSave={(percent) => onSave({ backgroundMemoryPercent: percent })}
-      />
+      {!windows && (
+        <PercentField
+          label="Background memory"
+          hostName={host.name}
+          draft={memoryDraft}
+          fallback={DEFAULT_BACKGROUND_MEMORY_PERCENT}
+          onSave={(percent) => onSave({ backgroundMemoryPercent: percent })}
+        />
+      )}
     </>
   );
 }
