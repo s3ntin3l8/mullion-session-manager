@@ -114,6 +114,7 @@ describe("suggestions-round budget overrun (#3552)", () => {
         status: "in_progress",
         sessionId,
         claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        budgetUsedMs: 2 * 60 * 60 * 1000 + 1,
         ...fields,
       })
       .returning()

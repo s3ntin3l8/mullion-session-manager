@@ -77,6 +77,7 @@ describe("reconcileTasks — a slow terminate on one host (#4335)", () => {
           sessionId: session.id,
           claimedAt,
           startedAt: claimedAt,
+          budgetUsedMs: Date.now() - claimedAt.getTime(),
           worktreePath: `/remote/${name}`,
         })
         .returning()
@@ -130,7 +131,11 @@ describe("reconcileTasks — a slow terminate on one host (#4335)", () => {
     // The slow task itself has not gone past its kill.
     expect(slow.removeWorktreeIfClean).not.toHaveBeenCalled();
 
-    app.db.update(tasks).set({ claimedAt: overBudget }).where(eq(tasks.id, fast.task().id)).run();
+    app.db
+      .update(tasks)
+      .set({ claimedAt: overBudget, budgetUsedMs: Date.now() - overBudget.getTime() })
+      .where(eq(tasks.id, fast.task().id))
+      .run();
     await reconcileTasks(app);
     expect(fast.task().status).toBe("failed");
     expect(fast.removeWorktreeIfClean).toHaveBeenCalledTimes(1);

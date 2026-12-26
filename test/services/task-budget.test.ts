@@ -57,8 +57,14 @@ describe("task time budget (#4559)", () => {
     vi.setSystemTime(now);
   }
 
-  async function running(): Promise<{ app: TestApp; taskId: number }> {
+  async function running(intervalSeconds = 30): Promise<{ app: TestApp; taskId: number }> {
     const app = await openApp();
+    // The suite shares one database, so a test's interval must not leak.
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { sessions: { reconcileIntervalSeconds: intervalSeconds } },
+    });
     const { taskId, sessionId } = await createSessionAndTask(app, "in_progress", new Date(now));
     await setTask(app, taskId, freshBudget(new Date(now)));
     const backend = {
@@ -83,10 +89,10 @@ describe("task time budget (#4559)", () => {
     return { app, taskId };
   }
 
-  /** `count` ticks, one minute apart. */
-  async function tick(app: TestApp, count: number) {
+  /** `count` ticks, `apart` milliseconds apart. */
+  async function tick(app: TestApp, count: number, apart = MIN) {
     for (let i = 0; i < count; i++) {
-      advance(MIN);
+      advance(apart);
       await reconcileTasks(app);
     }
   }
@@ -94,27 +100,29 @@ describe("task time budget (#4559)", () => {
   const used = async (app: TestApp, taskId: number) => (await getTask(app, taskId)).budgetUsedMs;
 
   it("does not count two unreachable hours, then fails after the remaining reachable time", async () => {
-    const { app, taskId } = await running();
-    await tick(app, 10);
+    // A 5-minute reconcile interval (cap: 10), so two hours take few ticks.
+    const { app, taskId } = await running(300);
+    await tick(app, 2, 5 * MIN);
     expect(await used(app, taskId)).toBe(10 * MIN);
 
     reachable = false;
-    await tick(app, 120);
+    await tick(app, 4, 30 * MIN);
     expect(await used(app, taskId)).toBe(10 * MIN);
 
     reachable = true;
-    await tick(app, 1);
-    expect(await used(app, taskId)).toBe(10 * MIN + CAP);
-    expect((await getTask(app, taskId)).status).toBe("in_progress");
+    await tick(app, 1, 5 * MIN);
+    // The first answered check adds the cap, not the two hours.
+    expect(await used(app, taskId)).toBe(20 * MIN);
 
-    await tick(app, 109);
+    await tick(app, 20, 5 * MIN);
+    expect(await used(app, taskId)).toBe(120 * MIN);
     expect((await getTask(app, taskId)).status).toBe("in_progress");
-    await tick(app, 1);
+    await tick(app, 1, 5 * MIN);
     const failed = await getTask(app, taskId);
     expect(failed.status).toBe("failed");
     expect(failed.failureReason).toContain("budget exceeded after 120 minutes");
     expect(failed.failureDiagnostics).toContain("host away for another");
-  }, 60_000);
+  }, 120_000);
 
   it("adds only the cap for each single answered tick in an unreachable period", async () => {
     const { app, taskId } = await running();

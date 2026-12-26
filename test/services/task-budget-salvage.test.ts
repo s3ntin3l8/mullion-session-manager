@@ -180,6 +180,7 @@ describe("#2459 — the budget gate defers an unreadable worktree, bounded", () 
         sessionId: session.json().id as number,
         claimedAt,
         startedAt: claimedAt,
+        budgetUsedMs: 120 * MIN + 1,
         worktreePath: "/tmp/mullion-task-worktree",
         branchName: "mullion/task-999",
         baseSha: BASE_SHA,
