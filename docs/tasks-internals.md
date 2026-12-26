@@ -53,9 +53,15 @@ candidate (`task-file-overlap.ts`).
   queued tasks never wait for each other: the first in claim order starts and
   then holds the second. It starts by itself once the holder is finished, also
   while auto-claim is paused. An open GitHub blocker is reported first. A sweep
-  reads each holder's changed files once. A queued retry (`resumeQueued`) is not
-  held: it finishes existing work. Turning the setting off is the way to
-  override.
+  reads each holder's changed files once. A queued retry or resume
+  (`resumeQueued`) is held differently (next point). Turning the setting off is
+  the way to override.
+- A queued retry or resume is checked at dispatch too (`dispatchQueuedRetry`,
+  `#4567`), but waits only for a task that **started after it was queued**
+  (`startedAt >= queuedAt`). A task already running then was counted by
+  auto-claim, or a manual retry chose to run next to it: a retry finishes
+  existing work. A later start means auto-claim did not count that task,
+  typically because it was still queued for a blocker.
 - The resume of a rate-limit park is held by auto-claim:
   once its reset has passed it is held like any other, and keeps its place as a
   resume (also while auto-claim is paused) when the hold ends.

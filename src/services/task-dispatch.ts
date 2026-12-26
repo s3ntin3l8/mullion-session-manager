@@ -201,6 +201,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
     .select({
       id: tasks.id,
       resumeQueued: tasks.resumeQueued,
+      queuedAt: tasks.queuedAt,
       projectId: tasks.projectId,
       title: tasks.title,
       body: tasks.body,
@@ -321,10 +322,12 @@ async function refreshOverlapHolds(
     issueNumber: number | null;
     body: string | null;
     resumeQueued: boolean;
+    queuedAt: Date | null;
   })[],
 ): Promise<void> {
   for (const task of rest) {
-    if (task.resumeQueued || isTaskBusy(task.id) || dependencyGate(task) !== "clear") continue;
+    // A retry or resume does not ask for blockers, at dispatch or here.
+    if (isTaskBusy(task.id) || (!task.resumeQueued && dependencyGate(task) !== "clear")) continue;
     recordQueuedOverlapHold(app, task, await fileOverlap.check(task));
   }
 }
@@ -436,6 +439,12 @@ function handleOutcome(
     );
     return;
   }
+  if (outcome.reason === "file-overlap-held") {
+    // Issue #4354 — a started task holds a file this one names. A plain return,
+    // never "stop": it holds no slot and must not delay a later task. No
+    // backoff and no give-up clock: the holder can take days.
+    return;
+  }
   if (resumeQueued && outcome.reason !== "not-queued" && outcome.reason !== "not-found") {
     // Every remaining queued-retry failure fails the row where it happens
     // (dispatchQueuedRetry's own release() / failQueuedTask), so there is
@@ -469,12 +478,6 @@ function handleOutcome(
     // never "stop": it holds no slot and must not delay a later unblocked
     // task. No backoff and no give-up clock: it records no transition,
     // and a blocker can stay open for days.
-    return;
-  }
-  if (outcome.reason === "file-overlap-held") {
-    // Issue #4354 — a started task holds a file this one names. A plain return,
-    // never "stop": it holds no slot and must not delay a later task. No
-    // backoff and no give-up clock: the holder can take days.
     return;
   }
   if (outcome.reason === "placement-held") {
