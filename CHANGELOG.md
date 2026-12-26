@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.3.94](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.93...v0.3.94) (2026-12-26)
+
+
+### Features
+
+* **git:** git and file routes can work on a project's checkout on a named host ([af05764](https://github.com/s3ntin3l8/mullion-session-manager/commit/af05764165715887cc4017b6e8f78bfa30374cba))
+* **hosts:** let background sessions borrow idle CPU above their guaranteed share ([064ba3f](https://github.com/s3ntin3l8/mullion-session-manager/commit/064ba3fff0490d4d13691e59ccbd336f7e3b7e31))
+* **sessions:** give each command the current number of test workers ([63d7e5e](https://github.com/s3ntin3l8/mullion-session-manager/commit/63d7e5ecf1e8bc02f7f9ee3cb0e700d856956596))
+* **tasks:** let an approved task merge first when the next pull request changes the same files ([d86d564](https://github.com/s3ntin3l8/mullion-session-manager/commit/d86d56458a4684b90817c665dccad717bef22b0a))
+* **windows:** show the borrowing setting on Windows hosts that limit background sessions ([cbccc64](https://github.com/s3ntin3l8/mullion-session-manager/commit/cbccc64fa482ef0f7b0df52f2959a1a5971b88c2))
+
+
+### Bug Fixes
+
+* **git:** a pull that is cut off leaves a half-updated checkout and blocks every later pull ([05d9058](https://github.com/s3ntin3l8/mullion-session-manager/commit/05d9058057d1e33cc3b1f84fc7d4dd8c8b8418c3))
+* **hosts:** do not fail a safe host update while the agent is still installing ([18cb639](https://github.com/s3ntin3l8/mullion-session-manager/commit/18cb6397e72f50ada5afd032a12fc94bc06ca580))
+* **hosts:** give a slow host more time to install an update and show that it is still working ([0732756](https://github.com/s3ntin3l8/mullion-session-manager/commit/073275601177e3f25c6846839f2e974a554fe5cb))
+* **hosts:** show real CPU usage, and do not count the whole server's load inside a container ([9f6d87b](https://github.com/s3ntin3l8/mullion-session-manager/commit/9f6d87b4d21377c0a457de1b661e005924cde13d))
+* **sessions:** a session whose stop failed keeps running on its host, unseen ([b972b38](https://github.com/s3ntin3l8/mullion-session-manager/commit/b972b385190719a90959fbf910c243802f8d4f0a))
+* **tasks:** a commit made off the task's branch is not pushed, and the old commit is reviewed again ([12a1582](https://github.com/s3ntin3l8/mullion-session-manager/commit/12a158231a48bc0762840be13e0d353387315fc8))
+* **tasks:** a follow-up round starts in a broken worktree and works on the main checkout ([c270e81](https://github.com/s3ntin3l8/mullion-session-manager/commit/c270e811e46a9d096cc6882d08fc8ded3aa89326))
+* **tasks:** a merge can break main when another merge changed the same files after the checks ran ([ac10f45](https://github.com/s3ntin3l8/mullion-session-manager/commit/ac10f455e54e9e705be73878984e334c260ecb6d))
+* **tasks:** a queued resume can start on a file that an unblocked task is changing ([1eb9458](https://github.com/s3ntin3l8/mullion-session-manager/commit/1eb9458a7de8d88750f4679b2bcbd8ca98ecec63))
+* **tasks:** a queued task waiting for a blocker holds its files against other tasks ([9594452](https://github.com/s3ntin3l8/mullion-session-manager/commit/9594452171289d768606ff60fb2492cb8225e44b)), refs [#4374](https://github.com/s3ntin3l8/mullion-session-manager/issues/4374)
+* **tasks:** a round that ends without a new commit is reviewed again instead of asking a human ([abe9b87](https://github.com/s3ntin3l8/mullion-session-manager/commit/abe9b874317bd89e1c791f0b1eb1b6efac197fbc))
+* **tasks:** a task's time budget runs on while its host is asleep or unreachable ([97ec2ed](https://github.com/s3ntin3l8/mullion-session-manager/commit/97ec2edf744226059e037cc394104990b40fbaa8))
+* **tasks:** a worker must not install dependencies while Mullion's setup recipe is still running ([f1a4d44](https://github.com/s3ntin3l8/mullion-session-manager/commit/f1a4d440e930cc639a0b319dad7ec2564972e5b7))
+* **tasks:** an approved task that only waits for running checks is shown as a failed merge ([3f7e2ea](https://github.com/s3ntin3l8/mullion-session-manager/commit/3f7e2ea839772a76b5f08d124745eb3ec3676749))
+* **tasks:** auto-approve can merge commits pushed while the review was running ([caddda9](https://github.com/s3ntin3l8/mullion-session-manager/commit/caddda9b610c87c4251ce04ccd22b36b0774b7f7))
+* **tasks:** the fix for a broken main is held by tasks that wait for it ([82ba65d](https://github.com/s3ntin3l8/mullion-session-manager/commit/82ba65d2ca977d44ded81f5c1769ae849e773e60))
+* **tasks:** the host load setting does not mention the 0.95 cap for CPU-usage hosts ([ae6b8ea](https://github.com/s3ntin3l8/mullion-session-manager/commit/ae6b8ea8abe4b01d349405e4ae3bf8b31dc01988))
+* **tasks:** the salvage commit of a failed task can land on the main checkout ([12310a0](https://github.com/s3ntin3l8/mullion-session-manager/commit/12310a0123826f8e6ba28a32a03bb3c533c0ce8d)), refs [#4578](https://github.com/s3ntin3l8/mullion-session-manager/issues/4578)
+* **worktrees:** do not delete a dirty task worktree when git status fails or times out ([f78fb4f](https://github.com/s3ntin3l8/mullion-session-manager/commit/f78fb4fa8800b86a3fd5a6feaa4c9a73eea0f4f0))
+
 ## [0.3.93](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.92...v0.3.93) (2026-12-25)
 
 
