@@ -20,6 +20,7 @@ import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { openDraftPRForTask } from "../services/task-promote.js";
 import { recordRebasePushAncestry } from "../services/task-rebase-ancestry.js";
+import { clearSupersededVerdict } from "../services/task-pushed-head-review.js";
 import {
   MAX_BASE_CONFLICT_REPEATS,
   baseConflictGuidance,
@@ -102,7 +103,12 @@ export async function taskPushRoute(app: FastifyInstance) {
           });
         }
       }
-      const outcome = await openDraftPRForTask(app, task, project, hostId);
+      // #4631 — an auto-rebase worker pushes here too, and its approval is
+      // carried. Read before the push: the attempt can be settled during it.
+      const rebaseAttempt = task.rebaseSpawnHeadSha !== null;
+      const outcome = await openDraftPRForTask(app, task, project, hostId, undefined, () => {
+        if (!rebaseAttempt) clearSupersededVerdict(app, task);
+      });
       if (outcome.ok) {
         // A rebase attempt records whether this head contained the base tip
         // now, before main can move again. Review-fix pushes no-op inside.

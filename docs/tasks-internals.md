@@ -1277,6 +1277,16 @@ reviewing` transition itself — `task-reconciler.ts`'s
   task is parked as `head-diverged` for a person. A row with no recorded push behaves as before
   until its next push.
 
+  **Other pushes that move the head (#4631).** An approval is for the head the
+  reviewer saw. A `task-push` for a `reviewing` task with an ingested verdict
+  and no rebase attempt on record clears the review handle and carried approval
+  the same way (`task-pushed-head-review.ts`), unless the recorded head did not
+  move; an auto-rebase worker's push keeps them. The push of an approved
+  workflow change (`retryUnpushedExistingPrs`) waits while the worker is in a
+  turn or has a background command running, and also clears an ingested
+  session verdict unless the worker's last turn is known to have ended before
+  it.
+
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/
   `commandModelCli` pick opencode's `Reviewer-Model:`/`Model:` fallback chain
