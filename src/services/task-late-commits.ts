@@ -57,7 +57,12 @@ export async function hasUnpushedLateCommits(
   prHeadSha: string,
 ): Promise<boolean> {
   if (task.lastPushedHeadSha !== prHeadSha) return false;
-  return (await movedTip(app, task)) !== null;
+  if ((await movedTip(app, task)) === null) return false;
+  // A dirty tree is left to approval's own refusal, which pushes nothing and
+  // parks the task for a person after a few tries.
+  const hostId = resolveTaskWorkerHost(app, task);
+  const read = await resolveHostGitStatus(app, hostId, task.worktreePath!);
+  return !read.ok || read.value.status?.isClean !== false;
 }
 
 function reviewRunning(task: TaskRow): boolean {
@@ -68,6 +73,23 @@ function reviewRunning(task: TaskRow): boolean {
     Date.now() - task.reviewSpawnClaimedAt.getTime() < SPAWN_CLAIM_STALE_MS;
   const attached = task.reviewSessionId !== null || task.reviewRunId !== null;
   return spawning || (attached && !hasIngestedCurrentReview(task));
+}
+
+/** No turn will end any more, so the newer commits are a person's to push. */
+async function parkIfWorkerGone(app: FastifyInstance, task: TaskRow): Promise<boolean> {
+  if (task.sessionId === null) return false;
+  const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
+  if (session === undefined || session.status === "active") return false;
+  if (task.needsHumanReason === null && (await movedTip(app, task)) !== null) {
+    app.db
+      .update(tasks)
+      .set({ needsHumanReason: "head-diverged", headDivergence: null })
+      .where(
+        and(eq(tasks.id, task.id), eq(tasks.status, "reviewing"), isNull(tasks.needsHumanReason)),
+      )
+      .run();
+  }
+  return true;
 }
 
 /** Whether the worker ended a turn since the last push and nothing of it still runs. */
@@ -143,12 +165,15 @@ async function pushOne(app: FastifyInstance, task: TaskRow, project: ProjectRow)
   // An auto-rebase worker has the worktree; task-rebase-push.ts owns its push.
   const rebasing = task.rebaseStartedAt;
   if (rebasing !== null && Date.now() - rebasing.getTime() < REBASE_ATTEMPT_STALE_MS) return;
+  if (await parkIfWorkerGone(app, task)) return;
   if (!(await workerIdleSincePush(app, task))) return;
   const tip = await movedTip(app, task);
   const expected = task.lastPushedHeadSha;
   if (tip === null || expected === null) return;
 
-  const key = `${task.id}:${expected}:${tip}`;
+  // A workflow approval is retried at once: this sweep has to push that head,
+  // not the later one that keeps the old verdict (task-unpushed-pr.ts).
+  const key = `${task.id}:${expected}:${tip}:${task.workflowApprovedSha}`;
   if (!backoff.shouldAttempt(key, Date.now())) return;
   const hostId = resolveTaskWorkerHost(app, task);
   // A clean tree on the task's branch, with no rebase or merge left half done.
@@ -169,10 +194,14 @@ async function pushOne(app: FastifyInstance, task: TaskRow, project: ProjectRow)
   if (pr.merged || pr.state === "closed" || pr.headSha !== expected) return;
 
   // Leased on the commit just compared: a push landing now is refused.
-  const outcome = await openDraftPRForTask(app, task, project, hostId, {
-    expectedRemoteSha: expected,
-    sourceSha: tip,
-  });
+  const outcome = await openDraftPRForTask(
+    app,
+    task,
+    project,
+    hostId,
+    { expectedRemoteSha: expected, sourceSha: tip },
+    () => afterPush(app, task.id, tip),
+  );
   if (!outcome.ok) {
     app.log.info(
       { taskId: task.id, reason: outcome.reason, detail: outcome.detail },
@@ -180,7 +209,6 @@ async function pushOne(app: FastifyInstance, task: TaskRow, project: ProjectRow)
     );
     return;
   }
-  afterPush(app, task.id, tip);
   app.log.info({ taskId: task.id, headSha: tip }, "task late push: pushed");
 }
 

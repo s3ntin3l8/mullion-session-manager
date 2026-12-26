@@ -1,5 +1,6 @@
 // #4570 — a worker still running its tests is waited for, and what it commits
 // after the handoff is pushed. Driven through the reconciler tick.
+import { eq } from "drizzle-orm";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import * as h from "../helpers/task-reconciler-harness.js";
@@ -145,6 +146,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
         const compared = args[4] as { sourceSha: string };
         recordTaskPush(app, taskId, compared.sourceSha);
         prHead = compared.sourceSha;
+        (args[5] as () => void)();
         return { ok: true, prUrl: "https://github.com/o/r/pull/9", prNumber: 9 };
       });
       return { app, taskId, sessionId };
@@ -199,6 +201,15 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
       mockPromoteTaskToPR.mockResolvedValue({ ok: true, prUrl: "u", prNumber: 9 });
       await reconcileTasks(app);
       expect(mockPromoteTaskToPR).toHaveBeenCalledTimes(1);
+    });
+
+    it("parks for a person when the worker is gone", async () => {
+      const { app, taskId, sessionId } = await handedOff({ rebaseAttempts: 0 });
+      app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, sessionId)).run();
+      tip = "sha-rebased";
+      await reconcileTasks(app);
+      expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+      expect((await getTask(app, taskId)).needsHumanReason).toBe("head-diverged");
     });
 
     it("leaves a head somebody else pushed alone", async () => {

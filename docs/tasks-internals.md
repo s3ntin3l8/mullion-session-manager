@@ -1245,7 +1245,9 @@ reviewing` transition itself — `task-reconciler.ts`'s
   re-arms it. A `rebase-exhausted` or
   `head-diverged` park is lifted, but no rebase attempt is given back, so a new
   conflict parks the task again. While such commits are waiting, auto-approve
-  holds with `unpushed-commits`. A row with no recorded push behaves as before
+  holds with `unpushed-commits` (a dirty tree is left to approval's own
+  refusal). A worker whose session has ended will never finish a turn, so its
+  task is parked as `head-diverged` for a person. A row with no recorded push behaves as before
   until its next push.
 
   Model resolution for the reviewer follows the same per-CLI split as the

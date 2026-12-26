@@ -38,7 +38,6 @@ const REVIEW_HOLDS_FOR_WORKER: ReadonlySet<string> = new Set([
   "merge-conflict",
   "rebase-needed",
   "pr-comments",
-  "unpushed-commits",
 ]);
 
 function reviewingGroup(t: Task): TaskGroupId {
