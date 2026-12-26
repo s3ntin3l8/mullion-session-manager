@@ -15,6 +15,13 @@ a `ready` task whose issue names a file that an in-flight task (`claimed`,
 `in_progress` or `reviewing`, same project) is touching, and goes on to the next
 candidate (`task-file-overlap.ts`).
 
+One `claimed` task does not count (`#4374`): a fresh claim (not `resumeQueued`)
+that dispatch holds for an open GitHub blocker, or while its blockers cannot be
+read. Nobody is editing its files, and it may wait for a long time. It counts
+again from the first sweep after that text is cleared, and it is checked against
+started tasks before it starts (below). A wait for a slot, quota or host still
+counts.
+
 - **Named files** are backticked tokens in the issue body that contain a `/` and
   end in a file extension, fenced code skipped. A task naming none is never held.
 - **Ignored files** never cause a hold:

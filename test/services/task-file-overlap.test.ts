@@ -241,6 +241,71 @@ describe("auto-claim file-overlap hold", () => {
     expect(getTask(second).failureReason).toContain(`task #${first} is changing src/a.ts`);
   });
 
+  // #4374 — a queued task that waits for a GitHub blocker edits nothing.
+  const blockedQueued = (projectId: number, detail = "Waiting for #4 to close") =>
+    insertTask(projectId, { status: "claimed", body: "`src/a.ts`", failureReason: detail });
+
+  it.each(["Waiting for #4 to close", "Waiting to check this task's blockers on GitHub"])(
+    "does not hold for a queued task held by its blockers: %s",
+    async (detail) => {
+      const projectId = insertProject();
+      const blocked = blockedQueued(projectId, detail);
+      const ready = insertTask(projectId, {
+        body: "`src/a.ts`",
+        failureReason: `${FILE_OVERLAP_HOLD_PREFIX}task #${blocked} is changing src/a.ts`,
+      });
+
+      await runOneSweep();
+
+      expect(getTask(ready)).toMatchObject({ status: "claimed", failureReason: null });
+    },
+  );
+
+  it.each([
+    { failureReason: null },
+    { failureReason: "Waiting for a free worker slot on local" },
+    { failureReason: "Waiting for claude quota: weekly used up, resets 12:00" },
+    { failureReason: "Waiting for #4 to close", resumeQueued: true },
+  ])("still holds for any other queued task: %o", async (holder) => {
+    const projectId = insertProject();
+    insertTask(projectId, { status: "claimed", body: "`src/a.ts`", ...holder });
+    const held = insertTask(projectId, { body: "`src/a.ts`" });
+
+    await runOneSweep();
+
+    expect(getTask(held).status).toBe("ready");
+    expect(getTask(held).failureReason).toContain("is changing src/a.ts");
+  });
+
+  it("counts a blocked task again once its hold is cleared and it has started", async () => {
+    const projectId = insertProject();
+    const blocked = blockedQueued(projectId);
+    const first = insertTask(projectId, { body: "`src/b.ts`" });
+
+    await runOneSweep();
+    expect(getTask(first).status).toBe("claimed");
+
+    app.db
+      .update(tasks)
+      .set({ status: "in_progress", failureReason: null })
+      .where(eq(tasks.id, blocked))
+      .run();
+    const held = insertTask(projectId, { body: "`src/a.ts`" });
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(getTask(held).failureReason).toContain(`task #${blocked} is changing src/a.ts`);
+  });
+
+  it("does not count a task claimed in the pass that is already blocked", async () => {
+    const projectId = insertProject();
+    const candidate = { id: 0, projectId, issueNumber: null, body: "`src/a.ts`" };
+    const gate = await createFileOverlapGate(app, [candidate]);
+
+    await gate.claimed({ ...candidate, id: blockedQueued(projectId) });
+
+    expect(gate.check(candidate)).toBe(false);
+  });
+
   it("claims it with the setting off, and leaves a rate-limit park's marker", async () => {
     setTaskMaster({ avoidFileOverlap: false });
     const projectId = insertProject();

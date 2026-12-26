@@ -5,6 +5,7 @@ import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../shared/cons
 import { readBranchChanges, type BranchChanges } from "./git-branch-changes.js";
 import { resolveHostBranchChanges } from "./host-git.js";
 import { parseHostCwds } from "./host-cwds.js";
+import { isBlockedHoldDetail } from "./task-blocked-hold.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import { matchesPathPattern } from "./path-pattern.js";
@@ -102,6 +103,7 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       branchName: tasks.branchName,
       baseSha: tasks.baseSha,
       resumeQueued: tasks.resumeQueued,
+      failureReason: tasks.failureReason,
       hostId: projects.hostId,
       cwd: projects.cwd,
       hostCwds: projects.hostCwds,
@@ -193,6 +195,20 @@ async function holderFor(
   };
 }
 
+/**
+ * #4374 — a queued fresh claim that waits for a GitHub blocker edits nothing,
+ * maybe for a long time, so auto-claim does not count it. It is checked again
+ * where it starts (`createStartedOverlapGate`).
+ */
+function isBlockedQueued(task: ReturnType<typeof selectHolderRows>[number]): boolean {
+  return (
+    task.status === "claimed" &&
+    !task.resumeQueued &&
+    task.failureReason !== null &&
+    isBlockedHoldDetail(task.failureReason)
+  );
+}
+
 async function loadHolders(app: FastifyInstance): Promise<Holder[]> {
   const inFlight = selectHolderRows(
     app,
@@ -206,7 +222,9 @@ async function loadHolders(app: FastifyInstance): Promise<Holder[]> {
   }
 
   const holders: Holder[] = [];
-  for (const task of inFlight) holders.push(await holderFor(app, task));
+  for (const task of inFlight) {
+    if (!isBlockedQueued(task)) holders.push(await holderFor(app, task));
+  }
   return holders;
 }
 
@@ -329,7 +347,7 @@ export async function createFileOverlapGate(
     async claimed(task) {
       if (!active) return;
       const [row] = selectHolderRows(app, eq(tasks.id, task.id));
-      if (row) holders.push(await holderFor(app, row));
+      if (row && !isBlockedQueued(row)) holders.push(await holderFor(app, row));
     },
   };
 }
