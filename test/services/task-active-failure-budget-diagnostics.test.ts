@@ -64,6 +64,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
         status: "claimed",
         sessionId,
         claimedAt,
+        budgetUsedMs: 2 * 60 * 60 * 1000 + 1,
       })
       .returning()
       .all();
@@ -163,6 +164,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
         status: "claimed",
         sessionId: session.id,
         claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        budgetUsedMs: 2 * 60 * 60 * 1000 + 1,
         worktreePath,
       })
       .returning()

@@ -38,6 +38,7 @@ import {
 import { detectClaudeUsageLimits } from "../services/claude-usage-limit.js";
 import { detectCodexRateLimits } from "../services/codex-rate-limit.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
+import { countTaskBudgetTime } from "../services/task-budget.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
 import { runAsGitHubCaller } from "../services/github-request-stats.js";
 import { dispatchReviewCapHeld } from "../services/task-dispatch.js";
@@ -992,6 +993,12 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       // `retryStrandedDraftPRs`, `processPendingReviewSpawns`'s review-agent
       // spawn) — this outer call is ungated only so the always-safe passes
       // (budget force-fail, status sync) still run while those are skipped.
+      // #4559 — a tick that runs no pass, or whose pass throws, still counts
+      // the time against each running task's budget.
+      const countBudgets = () =>
+        countTaskBudgetTime(app).catch((err) => {
+          app.log.error({ err }, "task budget count failed");
+        });
       if (!taskReconcileRunning) {
         taskReconcileRunning = true;
         reconcileTasks(app)
@@ -999,10 +1006,13 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
           .then(() => runAsGitHubCaller("task-reconciler", () => dispatchReviewCapHeld(app)))
           .catch((err) => {
             app.log.error({ err }, "task reconciliation failed");
+            return countBudgets();
           })
           .finally(() => {
             taskReconcileRunning = false;
           });
+      } else {
+        void countBudgets();
       }
       // Rich statuses — local-only (see PtyManager.sweepStaleErrors' doc
       // comment), so this piggybacks on the same primary-role, same-interval

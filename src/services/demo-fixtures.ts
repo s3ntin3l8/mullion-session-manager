@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { freshBudget } from "./task-budget.js";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { devices, hosts, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
@@ -48,7 +49,7 @@ export function attachDemoFailedSetup(
     // watcher reads the budget from it and would fail the task, ending the session.
     const now = new Date();
     tx.update(tasks)
-      .set({ sessionId, claimedAt: now, startedAt: now })
+      .set({ sessionId, claimedAt: now, startedAt: now, ...freshBudget(now) })
       .where(eq(tasks.id, taskId))
       .run();
     return true;

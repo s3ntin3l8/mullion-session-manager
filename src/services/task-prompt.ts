@@ -472,7 +472,8 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     lines.push(
       "",
       `Budget: ${budgetMinutes} minutes from when this task was claimed, after which`,
-      "the session is killed without warning.",
+      "the session is killed without warning. Time in which this host is asleep or",
+      "unreachable does not count.",
     );
   }
 

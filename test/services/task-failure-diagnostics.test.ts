@@ -114,3 +114,22 @@ describe("joinHostPath", () => {
     expect(joinHostPath([])).toBe("");
   });
 });
+
+describe("formatFailureDiagnostics — counted runtime (#4559)", () => {
+  const parts = { scrollback: null, events: null, gitStatus: null, salvage: null };
+  const runtime = (usedMin: number, clockMin: number) =>
+    formatFailureDiagnostics(
+      { claimedAt: new Date(0), budgetUsedMs: usedMin * 60_000 } as never,
+      parts,
+      new Date(clockMin * 60_000),
+    );
+
+  it("shows the counted time and the time the host was away when they differ", () => {
+    expect(runtime(120, 215)).toContain("Runtime: 120 min (host away for another 95 min)");
+  });
+
+  it("shows one number within five minutes, or when nothing was counted", () => {
+    expect(runtime(120, 125)).toContain("Runtime: 125 min\n");
+    expect(runtime(0, 125)).toContain("Runtime: 125 min\n");
+  });
+});

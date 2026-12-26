@@ -1,6 +1,7 @@
 // Auto-return: sending a reviewing task back to its worker, split out of
 // task-reconciler.ts (#3686). Shared by every auto-return trigger.
 
+import { freshBudget } from "./task-budget.js";
 import { parkOffBranch } from "./task-off-branch.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -336,6 +337,7 @@ export async function autoReturnTask(
       // comment (schema.ts) calls this "when did its current spell start";
       // this IS a new spell.
       claimedAt: new Date(),
+      ...freshBudget(),
       ...NO_LOST_CONNECTION,
       roundStartHeadSha,
       // #3809 — every reason keeps its seed, so a rate-limit park's resume
@@ -455,6 +457,8 @@ export async function autoReturnTask(
         // must not have moved either. Same "roll back together" reasoning
         // as every other field in this write.
         claimedAt: task.claimedAt,
+        budgetUsedMs: task.budgetUsedMs,
+        budgetCheckedAt: task.budgetCheckedAt,
         roundStartHeadSha: task.roundStartHeadSha,
         roundOwesCommit: task.roundOwesCommit,
         workerLastMessage: task.workerLastMessage,

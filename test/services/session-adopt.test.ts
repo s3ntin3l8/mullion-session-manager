@@ -241,7 +241,14 @@ function insertTask(
 ) {
   const [task] = app.db
     .insert(tasks)
-    .values({ projectId, title: "t", status, claimedAt: new Date(), ...fields })
+    .values({
+      projectId,
+      title: "t",
+      status,
+      claimedAt: new Date(),
+      budgetUsedMs: fields.claimedAt ? Date.now() - fields.claimedAt.getTime() : 0,
+      ...fields,
+    })
     .returning()
     .all();
   return task;

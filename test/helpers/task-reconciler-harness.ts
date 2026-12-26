@@ -469,10 +469,23 @@ export async function closeOpenApps(): Promise<void> {
 }
 
 /** `app.db.update(tasks).set(values).where(eq(tasks.id, taskId)).run()`. */
+/** #4559 — the budget columns of a worker that has been working, on a host
+ * that always answered, since `claimedAt`. */
+export function budgetUsedSince(claimedAt: Date) {
+  return {
+    budgetUsedMs: Math.max(0, Date.now() - claimedAt.getTime()),
+    budgetCheckedAt: new Date(),
+  };
+}
+
 export async function setTask(app: TestApp, taskId: number, values: Partial<TaskInsert>) {
   const { tasks } = await import("../../src/db/schema.js");
   const { eq } = await import("drizzle-orm");
-  app.db.update(tasks).set(values).where(eq(tasks.id, taskId)).run();
+  app.db
+    .update(tasks)
+    .set({ ...(values.claimedAt ? budgetUsedSince(values.claimedAt) : {}), ...values })
+    .where(eq(tasks.id, taskId))
+    .run();
 }
 
 /**
@@ -592,6 +605,7 @@ export async function createSessionAndTask(
       status,
       sessionId,
       claimedAt,
+      ...budgetUsedSince(claimedAt),
       startedAt: status === "in_progress" ? claimedAt : null,
     })
     .returning()
@@ -677,6 +691,7 @@ export async function createSessionAndTaskWithBase(
       status,
       sessionId,
       claimedAt,
+      ...budgetUsedSince(claimedAt),
       startedAt: status === "in_progress" ? claimedAt : null,
       worktreePath: "/tmp/mullion-task-worktree",
       branchName: "mullion/task-999",

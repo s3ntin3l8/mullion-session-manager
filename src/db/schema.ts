@@ -2206,6 +2206,11 @@ export const tasks = sqliteTable(
     // "claimed" -> "in_progress"), not at claim/retry/enqueue time — see
     // queuedAt above. Null while a task sits queued with no session yet.
     claimedAt: integer("claimed_at", { mode: "timestamp" }),
+    // #4559 — the time used of the current spell's budget, and the last
+    // successful check of the worker's host that it was counted up to. Reset
+    // wherever `claimedAt` is set; see services/task-budget.ts.
+    budgetUsedMs: integer("budget_used_ms").notNull().default(0),
+    budgetCheckedAt: integer("budget_checked_at", { mode: "timestamp_ms" }),
     // 6.2 — lifecycle audit + the input to the per-task time-budget
     // deadline math (see task-reconciler.ts).
     startedAt: integer("started_at", { mode: "timestamp" }),

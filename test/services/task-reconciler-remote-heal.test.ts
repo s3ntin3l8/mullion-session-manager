@@ -85,6 +85,7 @@ describe("reconcileTasks — healing an untracked remote session (#3175)", () =>
         sessionId: session.id,
         claimedAt,
         startedAt: claimedAt,
+        budgetUsedMs: Date.now() - claimedAt.getTime(),
         worktreePath: "/remote/wt",
         branchName: "mullion/task-1",
         baseSha: "0000000",

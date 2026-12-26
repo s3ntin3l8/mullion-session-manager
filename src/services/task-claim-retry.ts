@@ -1,4 +1,5 @@
 import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
+import { freshBudget } from "./task-budget.js";
 import { claimHostStep, hostUpdatingReason, isHostHeld, withHostSteps } from "./host-holds.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -417,6 +418,7 @@ async function retryOnHost(
         .set({
           status: "in_progress",
           claimedAt: new Date(),
+          ...freshBudget(),
           ...NO_LOST_CONNECTION,
           startedAt: new Date(),
           workerHostId,

@@ -16,6 +16,7 @@
 // with no agent attached. The spawn-or-not mechanics are shared with that
 // auto-return via reseedTaskIfSessionExited (task-reseed.ts), so the paths
 // can't drift apart.
+import { freshBudget } from "./task-budget.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
@@ -149,6 +150,7 @@ async function writeRejectSpell(
       // reject. Safe direction only — the agent may believe its budget
       // is nearly spent when it isn't — not the reverse.
       claimedAt: new Date(),
+      ...freshBudget(),
       ...NO_LOST_CONNECTION,
       roundStartHeadSha,
       roundOwesCommit: true,

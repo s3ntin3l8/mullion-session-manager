@@ -134,6 +134,18 @@ function formatRuntime(ms: number): string {
   return mins < 1 ? "<1 min" : `${mins} min`;
 }
 
+/** Below this, clock time and counted time are close enough to be one number. */
+const AWAY_REPORT_THRESHOLD_MS = 5 * 60_000;
+
+/** #4559 — clock time since the claim, or, when the host was away for part of
+ * it, the time the budget counted and the rest. */
+function formatTaskRuntime(task: typeof tasks.$inferSelect, clockMs: number): string {
+  const used = task.budgetUsedMs;
+  // Nothing counted: a task never checked has no away time to report.
+  if (!used || clockMs - used <= AWAY_REPORT_THRESHOLD_MS) return formatRuntime(clockMs);
+  return `${formatRuntime(used)} (host away for another ${formatRuntime(clockMs - used)})`;
+}
+
 /** Renders the stored snapshot. Pieces that could not be collected are named. */
 export function formatFailureDiagnostics(
   task: typeof tasks.$inferSelect,
@@ -145,7 +157,7 @@ export function formatFailureDiagnostics(
   lines.push(`Agent: ${agent}`);
   lines.push(`Model: ${task.model ?? "default"}`);
   if (task.claimedAt) {
-    lines.push(`Runtime: ${formatRuntime(endedAt.getTime() - task.claimedAt.getTime())}`);
+    lines.push(`Runtime: ${formatTaskRuntime(task, endedAt.getTime() - task.claimedAt.getTime())}`);
   } else {
     lines.push("Runtime: unavailable (task has no claim time)");
   }

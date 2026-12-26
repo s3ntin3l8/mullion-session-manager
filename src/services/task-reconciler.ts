@@ -12,6 +12,7 @@ import type { SessionInfo } from "./pty-manager.js";
 import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveTaskWorkerHost } from "./session-live-info.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
+import { countBudgetTime, isBudgetSpent } from "./task-budget.js";
 import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
 import { decideDirtyWorktree } from "./task-dirty-worktree.js";
 import { TASK_WORKER_STATUSES } from "./session-adopt.js";
@@ -175,7 +176,8 @@ export async function checkReviewingGate(
  *    `claimed -> reviewing` edge, while still legal for the type system,
  *    is unreachable via this path today).
  *  - flips it to "failed" (and terminates the session) once
- *    MULLION_TASK_BUDGET_MINUTES has elapsed since claimedAt, regardless of
+ *    MULLION_TASK_BUDGET_MINUTES of counted time (task-budget.ts: only time in
+ *    which the worker's host answered) is used up, regardless of
  *    what the session is doing — the budget is a hard backstop, not a
  *    negotiation with the agent's own judgment — or early (`via:
  *    "worker-stalled"`) when `nudgeStalledWorker` sees an open mid-turn
@@ -316,6 +318,13 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
           return;
         }
 
+        // #4559 — counted here, for every task of this host at once, so that no
+        // step below that is skipped, fails or returns early can lose time.
+        const checkedAt = new Date();
+        for (const { task } of hostRows) {
+          task.budgetUsedMs = countBudgetTime(app, task.id, checkedAt);
+        }
+
         for (const row of hostRows) {
           await runTaskStep(app, row.task.id, async () => {
             const { task, session, project } = row;
@@ -336,9 +345,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
                 liveMap,
                 idleThresholdMs,
                 backend,
-                pastDeadline:
-                  budgetMinutes > 0 &&
-                  now > new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000),
+                pastDeadline: isBudgetSpent(task, budgetMinutes),
                 since: task.claimedAt,
               })
             ) {
@@ -348,7 +355,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
             // Budget check first — an expired task is failed regardless of
             // what its session is currently doing. 0 = unlimited (opt out).
             if (budgetMinutes > 0) {
-              const deadline = new Date(task.claimedAt!.getTime() + budgetMinutes * 60_000);
+              const spent = isBudgetSpent(task, budgetMinutes);
               // Salvage a worker that already finished: its turn ended since
               // the claim (cleanly, or behind a stuck background shell job —
               // see SHELL_TAIL_GRACE_MS) and the branch has commits. Failing
@@ -357,7 +364,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
               // (checkReviewingGate re-verifies the commits there).
               let salvage = false;
               let failureSuffix = ""; // #3111 / #2459 — why, beyond the budget
-              if (now > deadline && task.status === "in_progress") {
+              if (spent && task.status === "in_progress") {
                 const liveInfo = liveMap[String(session.id)];
                 if (liveInfo) {
                   // Shell-tail / finished salvage, including the commits read.
@@ -380,7 +387,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
               // #2930 — a worker inside rate-limit grace is not failed for the
               // budget. Parking it until the provider reset is #2940, not this.
               if (
-                now > deadline &&
+                spent &&
                 !salvage &&
                 !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
               ) {
