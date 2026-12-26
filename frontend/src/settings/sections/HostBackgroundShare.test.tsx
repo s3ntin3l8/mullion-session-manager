@@ -111,4 +111,26 @@ describe("Settings → Hosts: background share (#4205)", () => {
     expect(screen.queryByLabelText("Background memory for box")).toBeNull();
     expect(screen.getByText(/only sets the number of test workers/)).toBeTruthy();
   });
+
+  it("offers borrowing but no memory on a Windows host that limits background sessions", async () => {
+    const user = userEvent.setup();
+    show({
+      platform: "win32",
+      capacity: {
+        platform: "win32",
+        logicalCores: 16,
+        loadAverage1m: 0,
+        memory: { totalBytes: 1, freeBytes: 1 },
+        sessions: { tracked: 0, alive: 0 },
+        backgroundCpuLimit: true,
+        sampledAt: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    expect(cpu()).toBeTruthy();
+    expect(screen.getByText(/11 of 16 cores guaranteed, up to 14/)).toBeTruthy();
+    expect(screen.queryByLabelText("Background memory for box")).toBeNull();
+    expect(screen.queryByText(/only sets the number of test workers/)).toBeNull();
+    await user.type(borrow(), "80{Enter}");
+    expect(onSave).toHaveBeenCalledWith({ backgroundCpuBorrowPercent: 80 });
+  });
 });
