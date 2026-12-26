@@ -53,6 +53,9 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
   if (t.status === "in_progress" && t.needsHumanReason === "worker-not-started") {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }
+  if (t.status === "reviewing" && t.needsHumanReason === "off-branch") {
+    return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
+  }
   if (t.status === "reviewing" && t.needsHumanReason === "review-return-failed") {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }

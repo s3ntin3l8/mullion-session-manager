@@ -1669,7 +1669,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // See needsHuman.ts.
   needsHumanReason: NeedsHumanReason | null;
   // The failing check names (and, for "ci-unfixable", the worker's sanitised
-  // reason) behind the four CI-hold reasons above. Null otherwise.
+  // reason) behind the four CI-hold reasons above, or for "off-branch" where
+  // the worktree is and what to do. Null otherwise.
   ciHoldNote: string | null;
   // Re-runs of the failed jobs accepted for the returned head; `ci-still-red` names it.
   ciRerunCount: number;

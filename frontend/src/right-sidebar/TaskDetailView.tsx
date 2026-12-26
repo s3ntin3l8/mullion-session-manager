@@ -350,6 +350,12 @@ export function TaskDetailView({
         </HumanCallout>
       )}
 
+      {task.needsHumanReason === "off-branch" && (
+        <HumanCallout testId="off-branch-needs-human">
+          {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
+        </HumanCallout>
+      )}
+
       {returnText && <HumanCallout testId="review-return">{returnText}</HumanCallout>}
 
       {task.status === "in_progress" && task.needsHumanReason === "worker-not-started" && (

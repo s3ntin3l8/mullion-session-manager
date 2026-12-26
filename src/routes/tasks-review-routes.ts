@@ -1,3 +1,8 @@
+import {
+  clearOffBranchHold,
+  parkOffBranch,
+  reattachBeforeRound,
+} from "../services/task-off-branch.js";
 import { onTaskHost } from "../services/session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import {
@@ -111,6 +116,7 @@ export function registerTaskReviewRoutes(
     }
     if (!outcome.ok) {
       switch (outcome.reason) {
+        case "off-branch":
         case "dirty-tree":
           return reply.conflict(outcome.detail ?? "Worktree has uncommitted changes");
         case "no-worktree":
@@ -228,6 +234,13 @@ export function registerTaskReviewRoutes(
           if (!reopened.ok) return reply.conflict(reopened.reason);
           target = reopened.task;
         }
+        // #4523 — before the transition: no worker starts on a worktree that
+        // is off the task's branch, and no round is used up.
+        const offBranch = (await reattachBeforeRound(app, target)).note;
+        if (offBranch !== null) {
+          parkOffBranch(app, target, offBranch);
+          return reply.conflict(offBranch);
+        }
         const { updated, prepared } = await beginRejectSpell(app, target, project, feedback, {
           whenUnmerged: sendBack,
         });
@@ -338,6 +351,13 @@ export function registerTaskReviewRoutes(
     if (existing.status !== "reviewing") {
       return reply.conflict(`Cannot re-review a task in status "${existing.status}"`);
     }
+    // #4523 — a review of a branch that lacks the worker's commit repeats the last one.
+    const offBranch = (await reattachBeforeRound(app, existing)).note;
+    if (offBranch !== null) {
+      parkOffBranch(app, existing, offBranch);
+      return reply.conflict(offBranch);
+    }
+    if (existing.needsHumanReason === "off-branch") await clearOffBranchHold(app, existing);
     // #4096 — a review the provider's rate limit cut short has no verdict and
     // no ingested run, so none of the checks below apply. Retrying it is just
     // clearing the held run; the next tick dispatches a fresh one (the fresh
@@ -478,7 +498,8 @@ export function registerTaskReviewRoutes(
           failureReason: request.body.reason ?? "given up during review",
           completedAt: new Date(),
           pendingReviewReturn: null,
-          ...(existing.needsHumanReason === "review-return-failed"
+          ...(existing.needsHumanReason === "review-return-failed" ||
+          existing.needsHumanReason === "off-branch"
             ? mergeHuman.CLEARED_NEEDS_HUMAN
             : {}),
         },

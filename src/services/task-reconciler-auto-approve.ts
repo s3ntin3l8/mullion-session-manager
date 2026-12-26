@@ -1104,6 +1104,9 @@ async function attemptAutoApprove(
         "task reconcile: auto-approve not supported for this task's host",
       );
       return held("host-unsupported");
+    case "off-branch":
+      // approveTask has already held the task for a human (#4523).
+      return;
     case "workflow-approval-required":
       // Waiting on the operator, not failing: nothing was pushed and the
       // hold is on the task row (task-workflow-gate.ts). The ordinary
@@ -1266,6 +1269,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
   for (const { task, project } of rows) {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
     await runTaskStep(app, task.id, async () => {
+      if (task.needsHumanReason === "off-branch") return; // #4523
       // An approving verdict whose review has not landed on GitHub yet: GitHub
       // may still hold an older CHANGES_REQUESTED, so approving now would run
       // into it (retryPendingReviewPosts clears the marker once it lands).

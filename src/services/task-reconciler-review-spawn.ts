@@ -168,6 +168,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
         await runTaskStep(app, task.id, async () => {
           // Cheap, before the uncached reviewer resolution below.
           if (!task.worktreePath || isTaskHostHeld(app, task)) return;
+          if (task.needsHumanReason === "off-branch") return; // #4523
           if (
             task.rebaseStartedAt !== null &&
             now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS

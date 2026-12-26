@@ -1073,6 +1073,25 @@ reviewing` transition itself — `task-reconciler.ts`'s
   dispatches as before. Once the PR reads mergeable again, the `Conflicts with`
   note the rebase flow left in `mergeError` is cleared.
 
+  **A worktree off the task's branch (#4523).** The hold below compares the
+  _branch_ with the PR head, so a commit made on a detached HEAD is invisible to
+  it. `reattachTaskBranch` (`src/services/git-reattach-task-branch.ts`, run on
+  the worker's host; `/internal/git-reattach-task-branch` for a remote one) runs
+  when a worker's round ends (`handoffInProgressWorker`, before the no-commits
+  gate and any push) and before a worker starts again in a kept worktree
+  (re-seed, Send back, retry, auto-rebase), and before approve and re-review. It
+  writes only in the task's own linked worktree. A detached HEAD at or ahead of
+  the branch tip is reattached: `git update-ref <ref> <new> <old>`, then
+  `git symbolic-ref HEAD`, leaving index and files alone. Another branch,
+  diverged, behind, checked out elsewhere, or an unfinished
+  rebase/merge/cherry-pick/revert/bisect is refused: nothing is pushed, reviewed
+  or started, no round is used, and the task waits with
+  `needsHumanReason: "off-branch"` (the note is in `tasks.ciHoldNote`). An
+  unfinished operation in a conflict or rebase round keeps that round's own
+  handling. `clearStaleNeedsHumanReasons` lifts the hold once the worktree is
+  back on the branch. An answer git or the host cannot give, including an agent
+  too old for the route (logged once per host), changes nothing.
+
   **Review dispatch waits for unpublished commits (#3382, #3639, #3808).**
   A Hermes run reviews a clone of the PR head, and a session reviewer reads
   the worktree. Both dispatch passes release their spawn claim and hold while

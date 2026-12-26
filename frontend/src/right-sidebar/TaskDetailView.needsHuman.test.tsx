@@ -425,3 +425,19 @@ describe("TaskDetailView docked pop-out", () => {
     expect(useDashboardStore.getState().selectedTaskId).toBe(t.id);
   });
 });
+
+// #4523
+describe("an off-branch worktree", () => {
+  it("says where the worktree is and what to do", () => {
+    const row = task({
+      status: "reviewing",
+      needsHumanReason: "off-branch",
+      ciHoldNote: "The worktree is on a detached HEAD at abc1234. Then use Send back.",
+    });
+    setTasks([row]);
+    renderDetail(row.id);
+    expect(screen.getByTestId("off-branch-needs-human")).toHaveTextContent(
+      "Needs a human: The worktree is on a detached HEAD at abc1234. Then use Send back.",
+    );
+  });
+});

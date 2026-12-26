@@ -16,6 +16,7 @@ import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerSpawnModels, type WorkerRoundReason } from "./task-model-resolve.js";
 import { resolveBackend } from "./session-backend.js";
+import { reattachBeforeRound } from "./task-off-branch.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { refreshSessionUsage } from "./task-usage.js";
 // createSessionRecord is pure business logic filed under services/
@@ -229,14 +230,23 @@ async function reseedTask(
     endReviewSessionId?: number | null;
     /** The auto-return reason, for `taskMaster.roundModels`; absent for Reject. */
     roundReason?: WorkerRoundReason;
-    /** Told why nothing was re-seeded, when a terminate or a spawn failed. */
-    onFailure?: (failure: { hostTransient: boolean }) => void;
+    /** Told why nothing was re-seeded, when a terminate or a spawn failed, or
+     * the worktree is off the task's branch (`offBranch`, the note). */
+    onFailure?: (failure: { hostTransient: boolean; offBranch?: string }) => void;
   } = {},
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return false;
   const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
   const wasActive = session?.status === "active";
   if (wasActive && !opts.force) return false;
+  // #4523 — before anything is ended: the next round starts on the branch.
+  const { note } = await reattachBeforeRound(app, task, {
+    conflictRound: opts.roundReason === "conflict",
+  });
+  if (note !== null) {
+    opts.onFailure?.({ hostTransient: false, offBranch: note });
+    return false;
+  }
   // #4161 — a reviewer still in this worktree ends first: never two agents
   // there. Before the worker is touched, so a failure leaves both as they were.
   if (

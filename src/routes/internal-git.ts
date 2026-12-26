@@ -52,6 +52,7 @@ import {
 } from "../services/git-branch-ops.js";
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { pushBranch } from "../services/git-push.js";
+import { reattachTaskBranch } from "../services/git-reattach-task-branch.js";
 import type { ComparedPush } from "../services/git-push.js";
 import { cloneCheckout } from "../services/git-clone.js";
 import { listTrackedLockfiles, LOCKFILES } from "../services/tracked-lockfiles.js";
@@ -773,6 +774,22 @@ export function registerGitRoutes(app: FastifyInstance): void {
         sha,
         typeof baseRef === "string" ? baseRef : undefined,
       );
+    },
+  );
+
+  // #4523 — puts a task worktree on this host back on its branch. The service
+  // itself refuses to write anywhere but the task's own linked worktree.
+  app.post<{ Body: { cwd?: string; branch?: string } }>(
+    "/internal/git-reattach-task-branch",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, branch } = request.body ?? {};
+      if (!cwd || !branch || !isPlainBranchName(branch)) {
+        return reply.badRequest("cwd and a branch are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return reattachTaskBranch(resolvedCwd, branch);
     },
   );
 

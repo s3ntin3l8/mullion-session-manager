@@ -272,6 +272,11 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
         task.reviewFindings !== null,
       );
       if (phase) return { lead: `${phase}.` };
+      if (task.needsHumanReason === "off-branch") {
+        return {
+          lead: "A human decides: put the worktree back on the task's branch, then Send back.",
+        };
+      }
       if (task.needsHumanReason === "review-return-failed") {
         return {
           lead: "A human decides: Send back tries the worker again, or re-review or approve.",

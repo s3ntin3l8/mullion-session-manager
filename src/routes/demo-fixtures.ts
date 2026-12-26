@@ -131,6 +131,7 @@ const taskFixtureProps = {
       "review-inconclusive",
       "rate-limited",
       "review-return-failed",
+      "off-branch",
       null,
     ],
   },

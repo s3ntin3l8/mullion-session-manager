@@ -24,6 +24,7 @@ export type NeedsHumanReason =
   | "rate-limited"
   | "worker-not-started"
   | "dirty-worktree"
+  | "off-branch"
   | "head-diverged"
   | "review-return-failed";
 
@@ -116,6 +117,10 @@ export function needsHumanText(
   /** `tasks.ciRerunCount`: the re-runs a `ci-still-red` park really had. */
   ciRerunCount = 0,
 ): string {
+  // #4523 — the note says where the worktree is and what to do; the card is short.
+  if (reason === "off-branch") {
+    return form === "full" && note ? note : "the worktree is not on the task's branch";
+  }
   if (form === "short" && reason === "ci-unfixable" && blockerIssue) {
     const summary = ciHoldNoteSummary(note);
     return `Waiting for #${blockerIssue}${summary ? ` (${summary})` : ""}`;
@@ -298,7 +303,7 @@ export function reviewReturnText(
   },
   hostName: (hostId: string) => string,
 ): string | null {
-  if (task.status !== "reviewing") return null;
+  if (task.status !== "reviewing" || task.needsHumanReason === "off-branch") return null;
   if (task.needsHumanReason === "review-return-failed") {
     const what = needsHumanText(task.needsHumanReason);
     const lead =
