@@ -47,6 +47,15 @@ counts.
   host is unreachable, or its agent predates that route, only the named files
   count. An agent that reports the files without their sizes has every listed
   file counted.
+- **A CI fix is not held by parked tasks** (`#4530`). A task is _parked on an
+  issue_ when it is `reviewing`, its `needsHumanReason` is `ci-unfixable` and
+  its `ciBlockerIssue` is set. A task is a _CI fix_ when an unarchived task of
+  the same project is parked on its issue number. No parked task holds a CI
+  fix, whichever issue it is parked on and even if its branch diff cannot be
+  read: nobody is working on it, and it is brought up to date with the base
+  when it resumes. Every other in-flight task still holds the fix, including
+  another CI fix that has started. This applies at auto-claim and at dispatch.
+  A task that has left its park holds files again.
 - When that diff cannot be read, the task holds every candidate that names a
   file that is not ignored (with its last diff still counted), and the failure is
   logged.

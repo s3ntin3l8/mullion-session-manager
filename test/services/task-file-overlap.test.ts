@@ -419,6 +419,129 @@ describe("auto-claim file-overlap hold", () => {
     },
   );
 
+  // #4530 — the fix for a broken base is not held by the tasks waiting for it.
+  describe("a CI fix", () => {
+    const park = (
+      projectId: number,
+      blocker: number,
+      overrides: Partial<typeof tasks.$inferInsert> = {},
+    ) =>
+      insertTask(projectId, {
+        status: "reviewing",
+        needsHumanReason: "ci-unfixable",
+        ciBlockerIssue: blocker,
+        ...overrides,
+      });
+    const fix = (projectId: number, issueNumber: number, body = "`src/a.ts`") =>
+      insertTask(projectId, { issueNumber, body, dependencyCount: 0 });
+
+    /** The sweep reads the branch with real git, which fake timers do not await. */
+    const waitForClaim = async (id: number) => {
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(getTask(id).status).toBe("claimed"), { timeout: 10_000 });
+    };
+
+    it("is claimed although a task parked on it changed a file it names", async () => {
+      const { cwd, baseSha } = repoWithKeptBranch();
+      const projectId = insertProject(cwd);
+      park(projectId, 100, { branchName: "kept", worktreePath: path.join(cwd, "gone"), baseSha });
+      const ciFix = fix(projectId, 100, "`src/x.ts`");
+
+      await runOneSweep();
+      await waitForClaim(ciFix);
+    });
+
+    it("is claimed although a parked task's branch diff cannot be read", async () => {
+      const { cwd } = repoWithKeptBranch();
+      const projectId = insertProject(cwd);
+      park(projectId, 100, { worktreePath: cwd, baseSha: "0".repeat(40) });
+      const ciFix = fix(projectId, 100);
+
+      await runOneSweep();
+      await waitForClaim(ciFix);
+    });
+
+    it("is claimed although its holder is parked on another issue", async () => {
+      const projectId = insertProject();
+      park(projectId, 100, { body: "`src/b.ts`" });
+      park(projectId, 101, { body: "`src/c.ts`" });
+      const fixA = fix(projectId, 100, "`src/a.ts`");
+      const fixB = fix(projectId, 101, "`src/b.ts`");
+
+      await runOneSweep();
+
+      expect([fixA, fixB].map((id) => getTask(id).status)).toEqual(["claimed", "claimed"]);
+    });
+
+    it("is held by another CI fix claimed in the same sweep", async () => {
+      const projectId = insertProject();
+      park(projectId, 100, { body: "`src/a.ts`" });
+      park(projectId, 101);
+      const fixA = fix(projectId, 100);
+      const fixB = fix(projectId, 101);
+
+      await runOneSweep();
+
+      expect(getTask(fixA).status).toBe("claimed");
+      expect(getTask(fixB).status).toBe("ready");
+      expect(getTask(fixB).failureReason).toContain(
+        `task #${fixA} (issue #100) is changing src/a.ts`,
+      );
+      // Nor does dispatch hold the claimed one for the parked task.
+      expect(await createStartedOverlapGate(app).check(getTask(fixA))).toBeNull();
+    });
+
+    it("is held by a task in progress, not the parked one", async () => {
+      const projectId = insertProject();
+      park(projectId, 100, { body: "`src/a.ts`" });
+      const working = insertTask(projectId, { status: "in_progress", body: "`src/a.ts`" });
+      const ciFix = fix(projectId, 100);
+
+      await runOneSweep();
+
+      expect(getTask(ciFix).status).toBe("ready");
+      expect(getTask(ciFix).failureReason).toContain(`task #${working} is changing`);
+    });
+
+    it("does not change what holds an unrelated task", async () => {
+      const projectId = insertProject();
+      const parked = park(projectId, 100, { body: "`src/a.ts`" });
+      const unrelated = fix(projectId, 102);
+
+      await runOneSweep();
+
+      expect(getTask(unrelated).status).toBe("ready");
+      expect(getTask(unrelated).failureReason).toContain(`task #${parked} is changing`);
+      expect(await createStartedOverlapGate(app).check(getTask(unrelated))).toContain(
+        `task #${parked} is changing`,
+      );
+    });
+
+    it("is held by a task that resumed from its park", async () => {
+      const projectId = insertProject();
+      park(projectId, 100);
+      const resumed = park(projectId, 100, { status: "in_progress", body: "`src/a.ts`" });
+      const ciFix = fix(projectId, 100);
+
+      await runOneSweep();
+
+      expect(getTask(ciFix).status).toBe("ready");
+      expect(getTask(ciFix).failureReason).toContain(`task #${resumed} is changing`);
+    });
+
+    it("is not made one by another project's park on the same number", async () => {
+      const projectId = insertProject();
+      const holder = park(projectId, 101, { body: "`src/a.ts`" });
+      park(insertProject(), 100);
+      const ready = fix(projectId, 100);
+
+      await runOneSweep();
+
+      expect(getTask(ready).status).toBe("ready");
+      expect(getTask(ready).failureReason).toContain(`task #${holder} is changing`);
+    });
+  });
+
   it("restores a park's marker when the hold clears without a claim", async () => {
     const projectId = insertProject();
     const id = insertTask(projectId, {
