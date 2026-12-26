@@ -123,7 +123,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       </Row>
       <Row
         label="Slow claiming: host load"
-        desc="Auto-claim takes nothing for a host whose 1-minute load average per core is at or above this. A host with no recent load report is not limited. Manual claims are never slowed."
+        desc="Auto-claim takes nothing for a host whose load per core is at or above a limit. For a host with a 1-minute load average, the limit is this value. For a host that reports CPU usage instead (Windows, a Linux container), it is this value or 0.95, whichever is lower, so a value below 0.95 applies unchanged to every host. A host with no recent load report is not limited. Manual claims are never slowed."
       >
         <NumberField
           decimal
