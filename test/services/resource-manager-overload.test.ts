@@ -224,6 +224,35 @@ describe("the resource manager's overload (#4348)", () => {
     }
   });
 
+  it("does not judge idle processors it cannot tell from the rest", () => {
+    vi.useFakeTimers();
+    try {
+      // Six CPUs are this process's and idle, the other 22 are fully busy.
+      let tick = 0;
+      const cpus = () => {
+        tick += 1000;
+        return Array.from({ length: 28 }, (_, core) => ({
+          user: core < 6 ? 0 : tick,
+          nice: 0,
+          sys: 0,
+          irq: 0,
+          idle: core < 6 ? tick : 0,
+        }));
+      };
+      const { manager, state } = harness({ hostCpus: cpus, logicalCores: () => 6 });
+      state.ids = [];
+      state.free = 32 * GIB;
+      for (let i = 0; i < 72; i++) {
+        state.nowMs += 5_000;
+        vi.advanceTimersByTime(5_000);
+      }
+      expect(manager.current()).toBeNull();
+      manager.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("judges memory by the overload reading where there is one", () => {
     const { manager, state, run } = harness({ overloadFreeMemoryBytes: () => GIB });
     state.free = 32 * GIB;

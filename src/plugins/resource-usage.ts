@@ -35,7 +35,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     totalMemoryBytes: () => os.totalmem(),
     // macOS counts only unused pages as free, not what it can reclaim.
     freeMemoryBytes: () => (process.platform === "darwin" ? null : os.freemem()),
-    ...(darwinMemory ? { overloadFreeMemoryBytes: darwinMemory } : {}),
+    ...(darwinMemory ? { overloadFreeMemoryBytes: darwinMemory.read } : {}),
     startProbe,
     // Watches the host while no background session runs, too.
     hostCpus: () => os.cpus().map((cpu) => cpu.times),
@@ -54,7 +54,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     unsubscribe();
     stopWriting();
     manager.stop();
-    await startProbe.stop();
+    await Promise.all([startProbe.stop(), darwinMemory?.stop()]);
     sampler.stop();
     await stopFollowing();
   });

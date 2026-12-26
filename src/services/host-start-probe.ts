@@ -1,48 +1,14 @@
-import { Worker } from "node:worker_threads";
+import { startProgram, type ProgramResult, type StartedProgram } from "./host-program.js";
 import { RESOURCE_THRESHOLDS, type SlowStart } from "./resource-manager.js";
 
 // Times the start of `git --version` (#4348): a host can answer slowly with
 // idle processors. At most one check at a time, one a minute, and only when
 // the resource manager polls, which it does while a background session runs.
 
-export interface StartedProgram {
-  /** Settles once the process is gone, however it ended. Carries how long the
-   * check took, where the starter measured that itself. */
-  done: Promise<number | void>;
-  kill(): void;
-}
-
-// Creating a process blocks the thread that does it until the program has been
-// loaded, which is the very thing that is slow here: it must not be the
-// server's thread. Any outcome ends the check: only the time counts.
-const WORKER_SOURCE = `
-const { parentPort, workerData } = require("node:worker_threads");
-const { execFile } = require("node:child_process");
-const startedMs = performance.now();
-const child = execFile(workerData.file, workerData.args, { windowsHide: true }, () => {
-  parentPort.postMessage(performance.now() - startedMs);
-  parentPort.close();
-});
-// Delivered once the process exists, so a kill asked for earlier is not lost.
-parentPort.on("message", () => child.kill("SIGKILL"));
-`;
-
-export function startProgram(file = "git", args: string[] = ["--version"]): StartedProgram {
-  const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { file, args } });
-  let tookMs: number | undefined;
-  worker.on("message", (ms: number) => (tookMs = ms));
-  const done = new Promise<number | void>((resolve) => {
-    worker.on("error", () => resolve());
-    worker.on("exit", () => resolve(tookMs));
-  });
-  worker.unref();
-  return { done, kill: () => worker.postMessage("kill") };
-}
-
 export function createStartProbe(
   options: { start?: () => StartedProgram; now?: () => number } = {},
 ) {
-  const start = options.start ?? startProgram;
+  const start = options.start ?? (() => startProgram("git", ["--version"]));
   const now = options.now ?? (() => performance.now());
   let running: StartedProgram | null = null;
   let lastStartMs: number | null = null;
@@ -94,11 +60,12 @@ export function createStartProbe(
         return;
       }
       running = program;
-      const finished = (tookMs: number | void) => {
+      const finished = (result: ProgramResult | void) => {
         clearTimeout(timeout);
         // A stopped check still blocks the next one until its process is gone.
         if (running === program) running = null;
-        if (!stopped && started === generation) record(startedMs, tookMs ?? now() - startedMs);
+        if (!stopped && started === generation)
+          record(startedMs, result?.tookMs ?? now() - startedMs);
       };
       void program.done.then(finished, () => finished());
     },
@@ -106,14 +73,15 @@ export function createStartProbe(
       return slow && slow.count >= 2 ? { sinceMs: slow.sinceMs, lastMs: slow.lastMs } : null;
     },
     reset,
-    /** reset(), then waits a while for a running check's process to be gone. */
-    async stop(graceMs = 2_000): Promise<void> {
+    /**
+     * reset(), then waits until a running check's process is gone. No time
+     * limit: a launch in progress cannot be cancelled, only killed once it
+     * completes, and leaving before that would leave the process behind.
+     */
+    async stop(): Promise<void> {
       reset();
-      if (!running) return;
-      let timer: NodeJS.Timeout | undefined;
-      const grace = new Promise<void>((resolve) => (timer = setTimeout(resolve, graceMs)));
-      await Promise.race([running.done.then(() => {}), grace]);
-      clearTimeout(timer);
+      running?.hold?.();
+      await running?.done.catch(() => {});
     },
   };
 }

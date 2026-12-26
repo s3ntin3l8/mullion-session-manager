@@ -982,7 +982,9 @@ of these has held for 60 s:
   host with fewer than 4 guaranteed cores this applies only while a session is
   working, so that it can always clear. High processor use alone is not
   overload: one busy test run on an otherwise idle host is what the cores are
-  for.
+  for. Where the server may use fewer CPUs than the machine shows (CPU affinity
+  or a quota), what everything else uses is not known and the guaranteed cores
+  are what is left.
 - **Too little memory.** Less than 10% of the host's memory is free, or the
   background sessions use over 90% of their memory limit. On macOS the free
   memory includes what the system can reclaim, read from `vm_stat` at most every
@@ -990,7 +992,8 @@ of these has held for 60 s:
 - **Slow to respond.** Starting `git --version` took longer than 2 s in two
   checks in a row. A host checks once a minute, only while a background session
   is alive and never two at a time; a check stopped after 10 s counts as slow.
-  The two checks already span the 60 s.
+  The two checks already span the 60 s. `git` and `vm_stat` are never started on
+  the server's own thread, and a shutdown waits until a running one is gone.
 
 It ends once none of them has held for 60 s. The reason is the one the overload
 began with. The thresholds are in `RESOURCE_THRESHOLDS`

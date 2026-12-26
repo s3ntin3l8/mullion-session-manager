@@ -417,10 +417,15 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
     >,
   ): HostOverload | null {
     evaluatedAtMs = now();
+    // The counters cover every CPU of the machine. Where this process may use
+    // fewer (affinity, a CPU quota), which of them are its own is not known.
+    const counted = deps.hostCpus?.().length;
+    const unmatched = counted !== undefined && counted !== deps.logicalCores();
     const overloaded = overload.update(
       evaluatedAtMs,
       overloadConditions({
         ...reading,
+        ...(unmatched ? { otherBusyCores: null } : {}),
         logicalCores: deps.logicalCores(),
         guaranteedCores: next.guaranteedCores,
         workingSessions: Object.values(next.sessions).filter((s) => s.working).length,

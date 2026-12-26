@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createStartProbe, startProgram } from "../../src/services/host-start-probe.js";
+import { startProgram } from "../../src/services/host-program.js";
+import { createStartProbe } from "../../src/services/host-start-probe.js";
 
 describe("the program start check (#4348)", () => {
   afterEach(() => vi.useRealTimers());
@@ -130,12 +131,33 @@ describe("the program start check (#4348)", () => {
   });
 
   it("runs git in a worker thread and reports how long it took", async () => {
-    await expect(startProgram().done).resolves.toEqual(expect.any(Number));
+    await expect(startProgram("git", ["--version"]).done).resolves.toEqual({
+      tookMs: expect.any(Number),
+      stdout: expect.stringContaining("git version"),
+    });
   });
 
   it("kills the process, even when asked before it exists", async () => {
     const program = startProgram(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
     program.kill();
-    await expect(program.done).resolves.toEqual(expect.any(Number));
+    await expect(program.done).resolves.toMatchObject({ stdout: null });
+  });
+
+  it("does not let stop finish while a delayed launch has its process", async () => {
+    vi.useFakeTimers();
+    let finish = () => {};
+    const hold = vi.fn();
+    const checker = createStartProbe({
+      start: () => ({ done: new Promise<void>((resolve) => (finish = resolve)), kill() {}, hold }),
+    });
+    checker.poll();
+    let stopped = false;
+    const stopping = checker.stop().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stopped).toBe(false);
+    expect(hold).toHaveBeenCalled();
+    finish();
+    await stopping;
+    expect(stopped).toBe(true);
   });
 });

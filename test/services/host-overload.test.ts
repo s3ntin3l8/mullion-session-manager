@@ -26,6 +26,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
+const { previewTaskPlacement } = await import("../../src/services/task-placement-preview.js");
 const { previewPlacement, resolveTargetHost } = await import("../../src/services/placement.js");
 const { hostOverloadReason } = await import("../../src/services/host-overload.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
@@ -197,6 +198,14 @@ describe("dispatch and an overloaded host (#4348)", () => {
     app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, ids[0]!)).run();
     app.db.update(projects).set({ hostId: ids[0]! }).where(eq(projects.id, project.id)).run();
     const task = queue();
+
+    expect(
+      previewTaskPlacement(app, row(app, task), { ...project, hostId: ids[0]! }),
+    ).toMatchObject({
+      hostId: null,
+      reason: waiting,
+      wouldWait: true,
+    });
 
     await dispatchQueuedTasks(app);
 

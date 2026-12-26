@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   createDarwinMemoryReader,
   DARWIN_MEMORY_INTERVAL_MS,
+  DARWIN_MEMORY_TIMEOUT_MS,
   parseVmStat,
 } from "../../src/services/host-memory.js";
 
@@ -30,21 +31,54 @@ describe("parseVmStat", () => {
 });
 
 describe("createDarwinMemoryReader", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("reads at a bounded rate and drops an old reading", async () => {
     let nowMs = 0;
     let fail = false;
-    const run = vi.fn(() => (fail ? Promise.reject(new Error("no")) : Promise.resolve(VM_STAT)));
-    const read = createDarwinMemoryReader({ run, now: () => nowMs });
-    expect(read()).toBeNull();
+    const start = vi.fn(() => ({
+      done: Promise.resolve({ tookMs: 1, stdout: fail ? null : VM_STAT }),
+      kill() {},
+    }));
+    const reader = createDarwinMemoryReader({ start, now: () => nowMs });
+    expect(reader.read()).toBeNull();
     await Promise.resolve();
-    expect(read()).toBe(BYTES);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(reader.read()).toBe(BYTES);
+    expect(start).toHaveBeenCalledTimes(1);
 
     fail = true;
     nowMs = DARWIN_MEMORY_INTERVAL_MS;
-    expect(read()).toBe(BYTES);
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(reader.read()).toBe(BYTES);
+    expect(start).toHaveBeenCalledTimes(2);
     nowMs = 121_000;
-    expect(read()).toBeNull();
+    expect(reader.read()).toBeNull();
+  });
+
+  it("runs one at a time, kills a late one, and waits for it on stop", async () => {
+    vi.useFakeTimers();
+    let nowMs = 0;
+    let finish = () => {};
+    const kill = vi.fn();
+    const start = vi.fn(() => ({
+      done: new Promise<void>((resolve) => (finish = resolve)),
+      kill,
+    }));
+    const reader = createDarwinMemoryReader({ start, now: () => nowMs });
+    reader.read();
+    await vi.advanceTimersByTimeAsync(DARWIN_MEMORY_TIMEOUT_MS);
+    expect(kill).toHaveBeenCalledTimes(1);
+    nowMs = DARWIN_MEMORY_INTERVAL_MS;
+    reader.read();
+    expect(start).toHaveBeenCalledTimes(1);
+
+    let stopped = false;
+    const stopping = reader.stop().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stopped).toBe(false);
+    finish();
+    await stopping;
+    nowMs = 60_000;
+    reader.read();
+    expect(start).toHaveBeenCalledTimes(1);
   });
 });
