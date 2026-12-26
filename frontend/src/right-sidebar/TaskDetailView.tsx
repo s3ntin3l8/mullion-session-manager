@@ -28,6 +28,7 @@ import {
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
+  isUnchangedRoundPark,
   reviewPhaseText,
   reviewReturnText,
 } from "../needsHuman.js";
@@ -353,6 +354,18 @@ export function TaskDetailView({
       {task.needsHumanReason === "off-branch" && (
         <HumanCallout testId="off-branch-needs-human">
           {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote)}`}
+        </HumanCallout>
+      )}
+
+      {isUnchangedRoundPark(task) && (
+        <HumanCallout testId="unchanged-round-needs-human">
+          {`Needs a human: ${needsHumanText(task.needsHumanReason)}`}
+          {task.workerLastMessage && (
+            <>
+              <div>The worker's last message</div>
+              <div className="task-worker-message">{task.workerLastMessage}</div>
+            </>
+          )}
         </HumanCallout>
       )}
 

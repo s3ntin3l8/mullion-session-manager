@@ -29,6 +29,7 @@ import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
 import { CLEARED_REVIEW_RUN, hasReviewHandle } from "../services/task-review-handle.js";
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
+import { isParkedWithoutCommit } from "../services/task-unchanged-round.js";
 
 export function registerTaskReviewRoutes(
   app: FastifyInstance,
@@ -419,6 +420,15 @@ export function registerTaskReviewRoutes(
         reviewSpawnClaimedAt: null,
         ...CLEARED_REVIEW_RUN,
         inconclusiveReviewRearmCount: existing.inconclusiveReviewRearmCount + spendsRearm,
+        // A person asked for a review of the same commit.
+        ...(isParkedWithoutCommit(existing)
+          ? {
+              ...mergeHuman.CLEARED_NEEDS_HUMAN,
+              autoReturnCapAnnouncedAt: null,
+              roundOwesCommit: false,
+              workerLastMessage: null,
+            }
+          : {}),
         // The retry answers a "review ended without a verdict" flag.
         ...(existing.needsHumanReason === "review-inconclusive"
           ? { ...mergeHuman.CLEARED_NEEDS_HUMAN, autoReturnCapAnnouncedAt: null }

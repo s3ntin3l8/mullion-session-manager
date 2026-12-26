@@ -150,6 +150,8 @@ async function writeRejectSpell(
       claimedAt: new Date(),
       ...NO_LOST_CONNECTION,
       roundStartHeadSha,
+      roundOwesCommit: true,
+      workerLastMessage: null,
       // Issue #1038 — Reject is exactly the escape hatch a capped,
       // announced task relies on (it doesn't spend a round, see
       // task-reconciler.ts's autoReturnRounds doc comment), so this is

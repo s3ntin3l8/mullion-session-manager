@@ -1,10 +1,13 @@
 import { isApprovingVerdict } from "./task-prompt.js";
 import { hasIngestedCurrentReview } from "./task-review-handle.js";
 import type { ApprovalState, ReviewPhase } from "../shared/types.js";
+import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 export type { ApprovalState } from "../shared/types.js";
 
 export interface ApprovalStateRow {
   status: string;
+  /** With `needsHumanReason`, says the last round added no commit. */
+  roundOwesCommit?: boolean | null;
   prNumber: number | null;
   reviewSessionId: number | null;
   reviewFindingsIngestedSessionId: number | null;
@@ -40,6 +43,7 @@ export function deriveApprovalState(
   if (!approved) return null;
   // #4523 — the approval does not cover what the worktree holds; the card says so.
   if (row.needsHumanReason === "off-branch") return null;
+  if (isParkedWithoutCommit(row)) return "awaiting-human";
   // A turn-capped Hermes review can still read as approving; the sweep will
   // not merge it (#3348). A row that omits the flag (or a session review,
   // which never sets it) reads as finished.
@@ -55,6 +59,8 @@ export function deriveApprovalState(
 
 export interface ReviewPhaseRow {
   status: string;
+  /** With `needsHumanReason`, says the last round added no commit. */
+  roundOwesCommit?: boolean | null;
   reviewSessionId: number | null;
   /** An external reviewer's run (#2369); optional so a row that omits it reads as none. */
   reviewRunId?: string | null;
@@ -130,6 +136,7 @@ export function deriveReviewPhase(
   const none = { reviewPhase: null, reReviewAt: null };
   if (row.status !== "reviewing" || row.reviewSessionId !== null) return none;
   if (row.needsHumanReason === "off-branch") return none; // #4523 — nothing will start
+  if (isParkedWithoutCommit(row)) return none;
   // A dispatched run is a live review, like a session: nothing is "coming".
   if (typeof row.reviewRunId === "string") return none;
   if (!canSpawnReviewer(row, ctx)) {

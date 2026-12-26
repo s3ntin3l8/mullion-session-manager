@@ -1547,6 +1547,13 @@ export const tasks = sqliteTable(
     // Rolled back with the rest of a failed re-seed. Not surfaced: the board
     // has no use for it, same posture as a column the route does not select.
     roundStartHeadSha: text("round_start_head_sha"),
+    // This round answers a review verdict or a human's "Send back", so it has
+    // to add a commit. It stays set while the task is parked for adding none
+    // (services/task-unchanged-round.ts).
+    roundOwesCommit: integer("round_owes_commit", { mode: "boolean" }).notNull().default(false),
+    // The parked worker's final message, cut short; plain text the agent wrote,
+    // so it is never rendered as markup or sent to GitHub.
+    workerLastMessage: text("worker_last_message"),
     // #757 — the newest GitHub PR review comment (from an unresolved thread,
     // excluding Mullion's own review bot) already acted on by an auto-return
     // round. Prevents re-triggering a round for a comment already answered:

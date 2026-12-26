@@ -21,6 +21,7 @@ import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task
 import { pushFinishedRebases } from "./task-rebase-push.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
+import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
 /**
  * Review agent decision (this phase's binding design) — when a project or
@@ -169,6 +170,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           // Cheap, before the uncached reviewer resolution below.
           if (!task.worktreePath || isTaskHostHeld(app, task)) return;
           if (task.needsHumanReason === "off-branch") return; // #4523
+          if (isParkedWithoutCommit(task)) return;
           if (
             task.rebaseStartedAt !== null &&
             now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS

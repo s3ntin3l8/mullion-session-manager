@@ -1199,6 +1199,12 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 
 - `cap`, `no-progress`, `finding-persisted` — the review loop stopped (round
   cap, a worker that came back unchanged, the same finding open twice).
+  When a worker answering a review or **Send back** ends its round without a
+  commit, no new review starts: the task waits for you with `no-progress`, and
+  the task detail shows **The worker's last message**. **Re-review** reviews the
+  same commit; **Send back** starts the worker again.
+- `dirty-worktree` — the worker's changes are not committed. Commit or discard
+  them.
 - `review-return-failed` — Mullion could not restart the worker for feedback
   waiting on it (review findings or suggestions, new PR comments, a failed
   check), five times with its host reachable. The card names the host. Use

@@ -699,6 +699,10 @@ async function retryOnHost(
     // before a post-spawn git-status RPC returns is not folded into the
     // baseline. Both patches below write this same value.
     const roundStartHeadSha = await spellStartHead(worktree.path);
+    // A park resume carries its round on, unless that round has committed
+    // since it started. A human Retry is a spell of its own.
+    const roundOwesCommit =
+      resumeSeed !== null && task.roundOwesCommit && roundStartHeadSha === task.roundStartHeadSha;
 
     // No `worktree:` intent here (unlike claimTask's createSessionRecord
     // call) — the worktree above already exists on disk; `cwd` is used
@@ -821,6 +825,8 @@ async function retryOnHost(
           // #3807 — same baseline as the success patch below. An adopted
           // spawn is still this spell's start.
           roundStartHeadSha,
+          roundOwesCommit,
+          workerLastMessage: null,
         };
         const adopted = app.db
           .update(tasks)
@@ -869,6 +875,8 @@ async function retryOnHost(
       smallModel: smallModel ?? null,
       seedDelivered,
       roundStartHeadSha,
+      roundOwesCommit,
+      workerLastMessage: null,
       // Issue #1038 — a give-up on a capped, announced "reviewing" task
       // lands on "failed" without clearing this (give-up's own write only
       // touches status/failureReason/completedAt), so a retry from there is

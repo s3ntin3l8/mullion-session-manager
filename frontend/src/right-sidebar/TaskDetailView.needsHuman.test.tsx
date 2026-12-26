@@ -442,3 +442,31 @@ describe("an off-branch worktree", () => {
     );
   });
 });
+
+describe("TaskDetailView parked without a commit", () => {
+  const unchanged = {
+    status: "reviewing" as const,
+    autoReturnCapAnnouncedAt: "2026-01-01T00:00:00.000Z",
+    needsHumanReason: "no-progress" as const,
+  };
+
+  it("shows the worker's last message as text, markup included", () => {
+    const t = task({ ...unchanged, workerLastMessage: "failed: <b>signing</b> **key**" });
+    setTasks([t]);
+    renderDetail(t.id);
+    const callout = screen.getByTestId("unchanged-round-needs-human");
+    expect(callout).toHaveTextContent("the worker came back without a commit");
+    expect(callout).toHaveTextContent("The worker's last message");
+    expect(screen.getByText("failed: <b>signing</b> **key**")).toBeInTheDocument();
+    expect(callout.querySelector("b")).toBeNull();
+  });
+
+  it("shows no message heading when the CLI reported none", () => {
+    const t = task({ ...unchanged, needsHumanReason: "dirty-worktree", workerLastMessage: null });
+    setTasks([t]);
+    renderDetail(t.id);
+    const callout = screen.getByTestId("unchanged-round-needs-human");
+    expect(callout).toHaveTextContent("changes are not committed");
+    expect(callout).not.toHaveTextContent("last message");
+  });
+});
