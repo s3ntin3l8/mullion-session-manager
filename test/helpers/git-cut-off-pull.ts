@@ -9,8 +9,8 @@ export type CutOffRepo = ReturnType<typeof cutOffRepo>;
 
 /** A clone one commit behind its upstream. That commit changes `a.txt`,
  * `b.txt` and `zz.txt`, adds `dir/new.txt` and deletes `gone.txt`; `keep.txt`
- * stays as it is. */
-export function cutOffRepo() {
+ * stays as it is, as does `link`, a symlink to it that only `symlink` adds. */
+export function cutOffRepo({ symlink = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-cut-off-"));
   const remote = path.join(root, "remote");
   const clone = path.join(root, "clone");
@@ -33,8 +33,13 @@ export function cutOffRepo() {
   run(remote, ["config", "core.autocrlf", "false"]);
   for (const name of ["a", "b", "gone", "keep"]) writeIn(remote, `${name}.txt`, `${name}1\n`);
   writeIn(remote, "zz.txt", "z1\n");
+  const symlinks = symlink ? ["-c", "core.symlinks=true"] : [];
+  if (symlink) {
+    run(remote, ["config", "core.symlinks", "true"]);
+    fs.symlinkSync("keep.txt", path.join(remote, "link"));
+  }
   const base = commit("base");
-  run(root, ["clone", "-q", "-c", "core.autocrlf=false", remote, clone]);
+  run(root, ["clone", "-q", "-c", "core.autocrlf=false", ...symlinks, remote, clone]);
   writeIn(remote, "a.txt", "a2\n");
   writeIn(remote, "b.txt", "b2\n");
   writeIn(remote, "zz.txt", "z2\n");

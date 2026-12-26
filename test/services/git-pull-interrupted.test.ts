@@ -86,6 +86,45 @@ describe("a pull that was cut off (#4549)", () => {
     expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.base);
   });
 
+  // Windows needs a privilege for symlinks.
+  describe.skipIf(process.platform === "win32")("with an assume-unchanged symlink", () => {
+    let link: string;
+
+    beforeEach(() => {
+      repo.remove();
+      repo = cutOffRepo({ symlink: true });
+      repo.halfPull();
+      repo.git(["update-index", "--assume-unchanged", "link"]);
+      link = path.join(repo.clone, "link");
+    });
+
+    it.each([
+      ["untouched", () => {}],
+      [
+        "checked out as a file with core.symlinks off",
+        () => {
+          repo.git(["config", "--replace-all", "core.symlinks", "false"]);
+          fs.rmSync(link);
+          repo.write("link", "keep.txt");
+        },
+      ],
+    ])("finishes with it %s", async (_name, change) => {
+      change();
+      expect(await finish()).toEqual({ pulled: true, branch: "main" });
+      expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.target);
+    });
+
+    it.each([
+      ["retargeted", () => fs.symlinkSync("a.txt", link)],
+      ["replaced by a regular file", () => repo.write("link", "keep.txt")],
+    ])("is dirty-tree with it %s", async (_name, change) => {
+      fs.rmSync(link);
+      change();
+      expect(await finish([])).toMatchObject({ pulled: false, reason: "dirty-tree" });
+      expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.base);
+    });
+  });
+
   it("finishes past an untouched assume-unchanged file", async () => {
     repo.halfPull();
     repo.git(["update-index", "--assume-unchanged", "keep.txt"]);
