@@ -224,6 +224,84 @@ describe("an idle_prompt after a stop_failure (issue #4199)", () => {
   });
 });
 
+// Claude Code also sends `idle_prompt` about a minute after a normal Stop.
+describe("an idle_prompt after a turn that already ended", () => {
+  const stop = { kind: "progress", phase: "done" } as const;
+  const idlePrompt = { ...stop, source: "idle_prompt" } as const;
+  const T0 = Date.parse("2026-12-26T12:00:00Z");
+
+  let fixture: ReturnType<typeof createPtyManagerFixture>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: T0 });
+    resetPtyManagerMocks();
+    fixture = createPtyManagerFixture(PtyManager);
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await destroyPtyManagerFixture(fixture);
+  });
+
+  async function startedSession() {
+    const session = await spawnSession(fixture.manager);
+    const events: { kind: string; payload: Record<string, unknown> }[] = [];
+    session.onEvent((event) => events.push(event));
+    /** Sends a hook at `seconds` past T0 and lets the settle window elapse. */
+    const at = (seconds: number, message: HookMessage) => {
+      vi.setSystemTime(T0 + seconds * 1000);
+      session.emitHookEvent(message);
+      session.tick(Date.now() + 10_000);
+    };
+    const count = () => ({
+      pings: events.filter((e) => e.payload.signal === "agentIdle").length,
+      completed: events.filter((e) => e.payload.turnCompleted === true).length,
+    });
+    at(0, { kind: "turn_start" });
+    return { session, at, count };
+  }
+
+  it("does not end the turn, or ping, a second time", async () => {
+    const { session, at, count } = await startedSession();
+    at(10, stop);
+    at(70, idlePrompt);
+    expect(count()).toEqual({ pings: 1, completed: 1 });
+    expect(session.toInfo().lastTurnEndedAt).toBe(T0 + 10_000);
+  });
+
+  it("ends a turn whose Stop never arrived", async () => {
+    const { session, at, count } = await startedSession();
+    at(70, idlePrompt);
+    expect(count()).toEqual({ pings: 1, completed: 1 });
+    expect(session.toInfo().lastTurnEndedAt).toBe(T0 + 70_000);
+  });
+
+  it("ends work that resumed after the Stop without a turn_start", async () => {
+    const { session, at, count } = await startedSession();
+    at(10, stop);
+    at(20, { kind: "progress", phase: "generating" });
+    at(90, idlePrompt);
+    expect(count()).toEqual({ pings: 2, completed: 2 });
+    expect(session.toInfo().lastTurnEndedAt).toBe(T0 + 90_000);
+  });
+
+  it("still clears a tool failure reported after the turn ended", async () => {
+    const { session, at } = await startedSession();
+    at(10, stop);
+    at(20, { kind: "tool_failure", tool: "Bash", error: "exit 1" });
+    at(70, idlePrompt);
+    expect(session.toInfo()).toMatchObject({ errorState: "idle", errorDetail: null });
+  });
+
+  it("still pings for the next turn", async () => {
+    const { at, count } = await startedSession();
+    at(10, stop);
+    at(70, idlePrompt);
+    at(80, { kind: "turn_start" });
+    at(90, stop);
+    expect(count()).toEqual({ pings: 2, completed: 2 });
+  });
+});
+
 // The cwd_changed handler also learns Claude's own conversation id, which a
 // restore after a host reboot resumes (`claude --resume <id>`).
 describe("the cwd_changed handler — the agent's conversation id", () => {

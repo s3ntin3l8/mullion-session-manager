@@ -403,9 +403,15 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // Claude Code's `idle_prompt` follows a StopFailure about a minute later.
       // The turn already ended, on the error: it is not a second, completed one.
       const idleAfterError = progress.source === "idle_prompt" && ctx.errorState === "api_error";
-      if (progress.phase === "done" && !progress.terminatedByError && !idleAfterError) {
-        extras.turnCompleted = true;
-      }
+      // It also follows a normal Stop by about a minute. That turn end is already latched, so
+      // ending it again would repeat the "Finished" ping (and a parent's child message). It
+      // still ends a turn with no Stop, including one that resumed after the latched end.
+      const idleAfterTurnEnd =
+        progress.source === "idle_prompt" &&
+        ctx.lastTurnEndedAt !== null &&
+        (ctx.turnResumedAt ?? 0) <= ctx.lastTurnEndedAt;
+      const endsTurn = progress.phase === "done" && !idleAfterError && !idleAfterTurnEnd;
+      if (endsTurn && !progress.terminatedByError) extras.turnCompleted = true;
       // Issue #4197 — the agent loop moved on: no tool call is still running.
       ctx.toolInFlight = null;
       ctx.emitEvent("status_change", extras);
@@ -452,6 +458,13 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         ctx.clearIfConfirmedKind("question");
         // Everything below ends the turn or clears the error: neither applies.
         if (idleAfterError) return;
+        if (idleAfterTurnEnd) {
+          // A tool failure reported after the turn end (a background agent's) is still over.
+          ctx.errorState = "idle";
+          ctx.errorAt = null;
+          ctx.errorDetail = null;
+          return;
+        }
         // Rich statuses — latches the `finished` status (see
         // SessionInfo.lastTurnEndedAt's doc comment for why this must be a
         // latch rather than read off attentionState.confirmedKind). Stays
