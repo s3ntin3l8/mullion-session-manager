@@ -38,7 +38,7 @@ async function runOnHost(app: FastifyInstance, task: TaskRow): Promise<ReattachR
 export function offBranchNote(refusal: Refusal, branch: string): string {
   const sha = refusal.head.slice(0, 7);
   const where = refusal.on === null ? "a detached HEAD" : `branch ${refusal.on}`;
-  const retry = "then use Send back.";
+  const retry = "then use Retry (a failed task) or Send back.";
   const advice: Record<Refusal["reason"], string> = {
     "other-branch": `Move the commit to ${branch} if it belongs there, check out ${branch} in the worktree, ${retry}`,
     diverged: `The two have diverged: check out ${branch} in the worktree, cherry-pick what is missing from ${sha}, ${retry}`,

@@ -223,7 +223,11 @@ export async function endReviewingTask(
     mergeError: null,
     needsHumanReason: sql<
       string | null
-    >`CASE WHEN needs_human_reason = 'review-return-failed' THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
+    >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch') THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
+    // The `off-branch` note (#4523) goes with its reason.
+    ciHoldNote: sql<
+      string | null
+    >`CASE WHEN needs_human_reason = 'off-branch' THEN NULL ELSE ci_hold_note END`,
     pendingReviewReturn: null,
     completedAt: now,
   };

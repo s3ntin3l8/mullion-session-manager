@@ -200,7 +200,9 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
     .from(tasks)
     .where(
       and(
-        eq(tasks.status, "reviewing"),
+        // A refused retry parks a `failed` task, a refused auto-rebase a `done`
+        // one, and an issue closed or unlabeled meanwhile keeps the hold.
+        inArray(tasks.status, ["reviewing", "done", "failed", "cancelled"]),
         isNull(tasks.archivedAt),
         eq(tasks.needsHumanReason, "off-branch"),
       ),
@@ -213,11 +215,15 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
   }
 
   const now = Date.now();
+  // Its own count: these cost no GitHub calls and must not use up that budget.
+  let offBranchChecked = 0;
   let checked = 0;
   for (const task of offBranch) {
+    if (offBranchChecked >= MAX_STALE_CHECKS_PER_SWEEP) break;
     const last = staleCheckedAt.get(task.id);
     if (last !== undefined && now - last < STALE_CHECK_INTERVAL_MS) continue;
     staleCheckedAt.set(task.id, now);
+    offBranchChecked++;
     await clearOffBranchHold(app, task);
   }
   for (const { task, project } of rows) {

@@ -43,8 +43,9 @@ const hostGit = await import("../../src/services/host-git.js");
 const liveInfo = await import("../../src/services/session-live-info.js");
 const { reattachBeforeRound, clearOffBranchHold } =
   await import("../../src/services/task-off-branch.js");
-const { resetStaleNeedsHumanChecksForTests } =
+const { clearStaleNeedsHumanReasons, resetStaleNeedsHumanChecksForTests } =
   await import("../../src/services/task-stale-needs-human.js");
+const { endReviewingTask } = await import("../../src/services/task-review-end.js");
 
 describe("a task worktree off its branch (#4523)", () => {
   const roots: string[] = [];
@@ -315,6 +316,63 @@ describe("a task worktree off its branch (#4523)", () => {
       approvalCarriedAt: null,
     });
   });
+
+  it.each(["failed", "done", "cancelled"] as const)(
+    "lifts the hold of a %s task in the sweep",
+    async (status) => {
+      const t = await setup({ status, needsHumanReason: "off-branch", ciHoldNote: "note" });
+
+      await clearStaleNeedsHumanReasons(t.app);
+
+      expect(getTask(t.app, t.taskId)).toMatchObject({
+        status,
+        needsHumanReason: null,
+        ciHoldNote: null,
+      });
+    },
+  );
+
+  it("drops the hold and its note when the human gives up", async () => {
+    const t = await setup({
+      status: "reviewing",
+      needsHumanReason: "off-branch",
+      ciHoldNote: "note",
+    });
+
+    const res = await t.app.inject({
+      method: "POST",
+      url: `/api/tasks/${t.taskId}/give-up`,
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(getTask(t.app, t.taskId)).toMatchObject({
+      status: "failed",
+      needsHumanReason: null,
+      ciHoldNote: null,
+    });
+  });
+
+  it.each(["closed", "superseded"] as const)(
+    "drops the hold and its note when the review ends as %s",
+    async (end) => {
+      const t = await setup({
+        status: "reviewing",
+        needsHumanReason: "off-branch",
+        ciHoldNote: "note",
+      });
+      const task = getTask(t.app, t.taskId);
+      const project = t.app.db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, task.projectId))
+        .get()!;
+
+      expect(await endReviewingTask(t.app, task, project, end)).toBe(true);
+
+      expect(getTask(t.app, t.taskId)).toMatchObject({ needsHumanReason: null, ciHoldNote: null });
+    },
+  );
 
   it("keeps the hold while the worktree is still off the branch", async () => {
     const t = await setup({ status: "reviewing", needsHumanReason: "off-branch" });

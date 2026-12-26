@@ -1,6 +1,7 @@
 // reattachTaskBranch (#4523) on a real repository.
 import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { reattachTaskBranch } from "../../src/services/git-reattach-task-branch.js";
 import { commitFile, git, initTaskWorktree, refState } from "../helpers/off-branch-repo.js";
@@ -128,6 +129,22 @@ describe("reattachTaskBranch", () => {
     expect(result).toMatchObject({ outcome: "refused", reason: "diverged" });
     expect(git(worktree, ["rev-parse", branch])).toBe(moved);
     expect(git(worktree, ["rev-parse", "HEAD"])).toBe(fix);
+  });
+
+  it("leaves a main checkout alone, even one named like the task branch", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "off-branch-main-"));
+    roots.push(parent);
+    const branch = "mullion/task-7-off-branch";
+    const repo = path.join(parent, "mullion-task-7-off-branch");
+    git(parent, ["init", "-q", "-b", "main", repo]);
+    commitFile(repo, "README.md");
+    git(repo, ["branch", branch]);
+    detach(repo);
+    commitFile(repo, "fix.txt");
+    const before = refState(repo, repo);
+
+    expect((await reattachTaskBranch(repo, branch)).outcome).toBe("unknown");
+    expect(refState(repo, repo)).toBe(before);
   });
 
   it("never writes outside the task's own worktree", async () => {
