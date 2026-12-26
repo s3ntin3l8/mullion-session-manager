@@ -1,9 +1,10 @@
 import { execFile, type ExecFileException } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { openSessionJob, type SessionJob } from "../../pty-host/job.mjs";
+import { openPoolJob, openSessionJob, poolJobName, type SessionJob } from "../../pty-host/job.mjs";
 import { EXIT_ENDPOINT_IN_USE } from "../../pty-host/master.mjs";
-import { TOKEN_ENV } from "../../pty-host/protocol.mjs";
+import { POOL_JOB_ENV, TOKEN_ENV } from "../../pty-host/protocol.mjs";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   createPtyHostToken,
@@ -16,7 +17,12 @@ import { descendantsOf, type ProcessEntry } from "./detached.js";
 import { sessionSocketPath } from "./dtach.js";
 import { spawnScopeProcess } from "./spawn.js";
 import { PROCESS_TABLE_TIMEOUT_MS, TASKKILL_TIMEOUT_MS } from "../terminate-budget.js";
-import type { ScopeBackend, ScopeLaunchSpec, ScopeLiveness } from "./types.js";
+import type {
+  BackgroundPoolLimits,
+  ScopeBackend,
+  ScopeLaunchSpec,
+  ScopeLiveness,
+} from "./types.js";
 
 /** How long stop() waits for the pipe of a killed master to go away. */
 const STOP_CONFIRM_TIMEOUT_MS = 2_000;
@@ -126,6 +132,14 @@ export function isPtyHostMasterFor(commandLine: string, endpoint: string): boole
   return after === "" || after === " ";
 }
 
+/**
+ * The job's CPU rate for a limit of `cpuQuotaPercent` percent of one core: in
+ * hundredths of a percent of ALL the machine's cores, from 1 to 10000.
+ */
+export function cpuRateFor(cpuQuotaPercent: number, machineCores: number): number {
+  return Math.min(10_000, Math.max(1, Math.floor((cpuQuotaPercent * 100) / machineCores)));
+}
+
 /** What the launch reported, for the failure handling in start(). */
 interface LaunchOutcome {
   /** The launcher's exit code, when it exited non-zero. */
@@ -162,14 +176,131 @@ export interface WindowsScopeBackendOptions {
  * it (src/pty-host/job.mjs), and teardown and the process inventory go through
  * that job. A master started before there were jobs is still found the old
  * way, by its command line (`--serve <endpoint>`) in the process table.
+ *
+ * **The background pool** (issue #4347) is one parent job per instance around
+ * the jobs of the background sessions, with a CPU hard cap. Their masters join
+ * it themselves (pty-host.mjs); this process only opens it. No memory limit is
+ * set: a job memory limit makes allocations fail instead of slowing the
+ * program down, which is not what systemd's `MemoryHigh` does.
  */
 export class WindowsScopeBackend implements ScopeBackend {
   readonly kind = "pty-host";
+
+  /** Held for this process's lifetime, which keeps the parent job findable. */
+  private poolJob: SessionJob | null = null;
+  /** The limits last asked for, to try again at the next launch. */
+  private poolLimits: BackgroundPoolLimits | null = null;
+  /** Set once the parent job has a cap: a later failed change leaves it in place. */
+  private poolCapped = false;
+  private poolWarned = false;
+  /** Set while the last background launch could not join the parent job. */
+  private poolJoinFailed = false;
 
   constructor(private readonly opts: WindowsScopeBackendOptions) {}
 
   private endpointFor(id: string): string {
     return sessionSocketPath(this.opts.sessionsDir, id);
+  }
+
+  /**
+   * Sets the parent job's CPU cap; `memoryHighBytes` is not applied (see the
+   * class comment). Rejects only when a cap that is already in place could not
+   * be changed. When there has never been one, this warns once and resolves:
+   * background sessions then launch without a limit.
+   */
+  async applyBackgroundPool(limits: BackgroundPoolLimits): Promise<void> {
+    this.poolLimits = limits;
+    try {
+      this.capPool(limits);
+    } catch (err) {
+      if (this.poolCapped) throw err;
+      if (this.poolWarned) return;
+      this.poolWarned = true;
+      console.warn(
+        `[scope-windows] could not limit background sessions together; they launch without ` +
+          `a shared limit: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  enforcesBackgroundCpuLimit(): boolean {
+    return this.poolCapped && !this.poolJoinFailed;
+  }
+
+  private capPool(limits: BackgroundPoolLimits): void {
+    const job = (this.poolJob ??= openPoolJob(poolJobName(this.opts.sessionsDir)));
+    if (!job) throw new Error("the parent job object could not be created");
+    // A Mullion started by hand from inside one of its own background sessions.
+    if (job.pids()?.includes(process.pid)) {
+      throw new Error("Mullion itself is running inside the parent job");
+    }
+    if (!job.setCpuHardCap(cpuRateFor(limits.cpuQuotaPercent, os.cpus().length))) {
+      throw new Error("Windows refused the CPU rate control");
+    }
+    this.poolCapped = true;
+  }
+
+  /**
+   * Whether a background session that launches now should join the parent job:
+   * not while the cap could not be set up, which is tried again here.
+   */
+  private poolReady(): boolean {
+    if (this.poolCapped || !this.poolLimits) return true;
+    try {
+      this.capPool(this.poolLimits);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A master that could not join runs unlimited: its outer job forbids it, or
+   * it differs from the one the parent job already nests in (an agent restarted
+   * inside another job while older sessions live). The host then stops saying
+   * that it limits, until a launch joins again.
+   */
+  private checkJoinedPool(id: string): void {
+    const pool = this.poolJob?.pids();
+    const job = openSessionJob(this.endpointFor(id));
+    if (!job) return;
+    try {
+      const pids = job.pids();
+      if (!pool || !pids?.length) return;
+      const failed = !pids.some((pid) => pool.includes(pid));
+      if (failed && !this.poolJoinFailed) {
+        console.warn(
+          `[scope-windows] session ${id} could not join the background job; it has no shared limit`,
+        );
+      }
+      this.poolJoinFailed = failed;
+    } finally {
+      job.close();
+    }
+  }
+
+  sampleCpu(ids: string[]): Promise<Map<string, number>> {
+    return Promise.resolve(this.readJobs(ids, (job) => job.cpuUsec()));
+  }
+
+  sampleMemory(ids: string[]): Promise<Map<string, number>> {
+    return Promise.resolve(this.readJobs(ids, (job) => job.memoryBytes()));
+  }
+
+  /** One accounting reading of each session's own job; starts no process. */
+  private readJobs(ids: string[], read: (job: SessionJob) => number | null): Map<string, number> {
+    const values = new Map<string, number>();
+    for (const id of ids) {
+      const job = openSessionJob(this.endpointFor(id));
+      if (!job) continue;
+      try {
+        const value = read(job);
+        if (value !== null) values.set(id, value);
+      } finally {
+        job.close();
+      }
+    }
+    return values;
   }
 
   /** The process table, or null when it could not be read (NOT an empty table). */
@@ -236,9 +367,13 @@ export class WindowsScopeBackend implements ScopeBackend {
     // from the sessions dir — see pty-host-token.ts. The previous one is
     // kept until the launch is known to have worked (see the catch below).
     const previousToken = isSessionMaster ? readPtyHostToken(this.opts.sessionsDir, spec.id) : "";
-    const env = isSessionMaster
+    const env: NodeJS.ProcessEnv = isSessionMaster
       ? { ...spec.env, [TOKEN_ENV]: createPtyHostToken(this.opts.sessionsDir, spec.id) }
-      : spec.env;
+      : { ...spec.env };
+    // Only this launch decides it, not what Mullion itself may have inherited.
+    delete env[POOL_JOB_ENV];
+    const pooled = isSessionMaster && spec.pool === "background" && this.poolReady();
+    if (pooled) env[POOL_JOB_ENV] = poolJobName(this.opts.sessionsDir);
     const endpoint = this.endpointFor(spec.id);
     const outcome: LaunchOutcome = { exitCode: null };
     try {
@@ -256,6 +391,7 @@ export class WindowsScopeBackend implements ScopeBackend {
       }
       throw err;
     }
+    if (pooled) this.checkJoinedPool(spec.id);
   }
 
   /**

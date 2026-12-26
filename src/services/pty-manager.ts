@@ -1886,6 +1886,11 @@ export class PtyManager {
     return (await this.scope.sampleCpu?.(ids)) ?? new Map();
   }
 
+  /** See ScopeBackend.enforcesBackgroundCpuLimit. */
+  enforcesBackgroundCpuLimit(): boolean {
+    return this.scope.enforcesBackgroundCpuLimit?.() ?? false;
+  }
+
   /** Set the limits all background sessions on this host share. */
   async applyBackgroundPool(limits: BackgroundPoolLimits): Promise<void> {
     await this.scope.applyBackgroundPool?.(limits);

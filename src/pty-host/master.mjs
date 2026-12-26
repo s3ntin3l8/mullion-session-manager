@@ -13,6 +13,7 @@ import {
   FRAME_DATA,
   FRAME_HELLO,
   FRAME_RESIZE,
+  POOL_JOB_ENV,
   TOKEN_ENV,
   createDeframer,
   encodeExit,
@@ -261,6 +262,7 @@ export function serve(endpoint, program, args, opts) {
     // The token is the master's alone: nothing the session runs inherits it.
     const env = { ...process.env };
     delete env[TOKEN_ENV];
+    delete env[POOL_JOB_ENV];
     // A pipe's DEFAULT access lets every local user open it read-only:
     // narrow it to this user and SYSTEM (#2065; a no-op for a unix socket).
     // Not awaited — the program starts alongside; until the ACL lands, the

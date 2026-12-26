@@ -805,7 +805,7 @@ A reading covers one interval, 5 s long (10 s on macOS):
 - `otherBusyCores`: the host's minus the background sessions' sum, never below 0. Interactive sessions and the server are in here.
 
 `null` means unknown and is never counted as 0: a session's first interval,
-a counter that went backwards, and any session on Windows. One unknown
+a counter that went backwards, and a Windows session without a job object. One unknown
 session makes that interval's `otherBusyCores` null too. The last 60 s are
 kept in memory; `app.resourceUsage.average(spanMs)` averages the known values.
 
@@ -822,7 +822,8 @@ Where the per-session counters come from:
 - **macOS:** one `ps` for all sessions, over each dtach master's process tree
   (`services/scope/detached-cpu.ts`). CPU used by a process between the last
   sample and its exit is not seen. Memory is not read.
-- **Windows:** not read; a process listing is too slow to repeat.
+- **Windows:** the accounting of each session's job object: user and kernel
+  time, exited processes included, and committed memory. No process is started.
 
 A session that survived a restart is measured once this process tracks it
 again (task sessions at boot, others on first attach). Until then it counts

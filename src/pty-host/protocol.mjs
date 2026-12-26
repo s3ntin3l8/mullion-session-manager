@@ -80,6 +80,8 @@ export const MIN_MASTER_VERSION = 1;
 
 /** The environment variable a master reads its session token from. */
 export const TOKEN_ENV = "MULLION_PTY_HOST_TOKEN";
+/** The parent job a background session's master joins (job.mjs). */
+export const POOL_JOB_ENV = "MULLION_PTY_HOST_POOL_JOB";
 
 const HEADER_BYTES = 5;
 

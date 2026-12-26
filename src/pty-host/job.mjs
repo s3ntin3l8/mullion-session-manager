@@ -15,6 +15,11 @@
 //     are still in it. The master holds that handle, so it has to stay alive
 //     for as long as the session has processes (lingerWhileOccupied()).
 //
+// The masters of background sessions are also put, first, into one parent job
+// per instance (issue #4347) — the counterpart of the systemd slice. The
+// session job nests under it, and the parent carries the shared CPU hard cap.
+// The agent only opens that job; it never joins it.
+//
 // The kernel32 calls go through Node's built-in FFI (node:ffi), so no native
 // module is needed. Where it is not available, createSessionJob() and
 // openSessionJob() answer null and the caller carries on without a job.
@@ -24,7 +29,12 @@ import path from "node:path";
 const JOB_OBJECT_QUERY = 0x0004;
 const JOB_OBJECT_TERMINATE = 0x0008;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1;
 const JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3;
+const JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION = 15;
+const JOB_OBJECT_MEMORY_USAGE_INFORMATION = 28;
+const CPU_RATE_CONTROL_ENABLE = 0x1;
+const CPU_RATE_CONTROL_HARD_CAP = 0x4;
 /** Far more processes than one session holds. */
 const MAX_JOB_PROCESSES = 4096;
 
@@ -47,6 +57,7 @@ function api() {
       GetCurrentProcess: sig([], "pointer"),
       TerminateJobObject: sig(["pointer", "uint32"], "int32"),
       QueryInformationJobObject: sig(["pointer", "int32", "buffer", "uint32", "pointer"], "int32"),
+      SetInformationJobObject: sig(["pointer", "int32", "buffer", "uint32"], "int32"),
       OpenProcess: sig(["uint32", "int32", "uint32"], "pointer"),
       QueryFullProcessImageNameW: sig(["pointer", "uint32", "buffer", "buffer"], "int32"),
       CloseHandle: sig(["pointer"], "int32"),
@@ -67,6 +78,12 @@ export function sessionJobName(endpoint) {
   return `Global\\mullion-job-${hash}`;
 }
 
+/** The name of the parent job of the background sessions in `sessionsDir`. */
+export function poolJobName(sessionsDir) {
+  const hash = createHash("sha256").update(sessionsDir.toLowerCase()).digest("hex").slice(0, 32);
+  return `Global\\mullion-bg-${hash}`;
+}
+
 const wide = (text) => Buffer.from(`${text}\0`, "utf16le");
 
 /** A process's image file name, or "" when it cannot be read. */
@@ -84,8 +101,41 @@ function imageName(k, pid) {
   }
 }
 
+/** The `size` bytes of one information class of a job; null when not readable. */
+function query(k, handle, infoClass, size) {
+  const info = Buffer.alloc(size);
+  return k.QueryInformationJobObject(handle, infoClass, info, size, 0n) ? info : null;
+}
+
 function wrap(k, handle) {
   return {
+    /**
+     * CPU time used by everything that has run in the job, in microseconds —
+     * exited processes and nested jobs included. Null when not readable.
+     */
+    cpuUsec() {
+      const info = query(k, handle, JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION, 48);
+      // TotalUserTime and TotalKernelTime, in units of 100 ns.
+      return info ? Number((info.readBigUInt64LE(0) + info.readBigUInt64LE(8)) / 10n) : null;
+    },
+    /** Memory committed by the job's processes, in bytes; null when not readable. */
+    memoryBytes() {
+      const info = query(k, handle, JOB_OBJECT_MEMORY_USAGE_INFORMATION, 16);
+      return info ? Number(info.readBigUInt64LE(0)) : null;
+    },
+    /**
+     * Hard-caps the job at `rate` hundredths of a percent (1 to 10000) of all
+     * the machine's cores. Applies to what already runs in it. False when
+     * Windows refused.
+     */
+    setCpuHardCap(rate) {
+      const info = Buffer.alloc(8);
+      info.writeUInt32LE(CPU_RATE_CONTROL_ENABLE | CPU_RATE_CONTROL_HARD_CAP, 0);
+      info.writeUInt32LE(rate, 4);
+      return (
+        k.SetInformationJobObject(handle, JOB_OBJECT_CPU_RATE_CONTROL_INFORMATION, info, 8) !== 0
+      );
+    },
     /** The pids in the job; null when the job could not be queried. */
     pids() {
       const info = Buffer.alloc(8 + 8 * MAX_JOB_PROCESSES);
@@ -126,6 +176,33 @@ export function createSessionJob(endpoint) {
     return null;
   }
   return wrap(k, handle);
+}
+
+/**
+ * The parent job called `name`, created when it does not exist yet. This does
+ * NOT put the caller in it. The name lasts while a handle is open: the agent's,
+ * or that of any background session's master.
+ */
+export function openPoolJob(name) {
+  const k = api();
+  if (!k) return null;
+  const handle = k.CreateJobObjectW(0n, wide(name));
+  return handle ? wrap(k, handle) : null;
+}
+
+/**
+ * Puts THIS process (a session master, never the agent) into the parent job
+ * `name`, before it creates its session job, which then nests inside. The
+ * handle is kept. False when not possible: the session then runs unlimited.
+ */
+export function joinPoolJob(name) {
+  const k = api();
+  if (!k) return false;
+  const handle = k.CreateJobObjectW(0n, wide(name));
+  if (!handle) return false;
+  if (k.AssignProcessToJobObject(handle, k.GetCurrentProcess())) return true;
+  k.CloseHandle(handle);
+  return false;
 }
 
 /** The existing job for `endpoint`, to query and terminate; null when there is none. */

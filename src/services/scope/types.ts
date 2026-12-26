@@ -204,6 +204,13 @@ export interface ScopeBackend {
    */
   applyBackgroundPool?(limits: BackgroundPoolLimits): Promise<void>;
 
+  /**
+   * Whether the background pool's CPU limit is in place. Implemented only by
+   * the backend whose platform the UI cannot judge by name (Windows, where an
+   * agent from before the limit reports the same platform).
+   */
+  enforcesBackgroundCpuLimit?(): boolean;
+
   /** Memory bytes for owned scopes among the requested ids, omitting unavailable readings. */
   sampleMemory?(ids: string[]): Promise<Map<string, number>>;
 

@@ -57,6 +57,7 @@ export function measureHostCapacity(
       alive: sessions.filter((session) => session.alive).length,
     },
     ...(resources ? { resources } : {}),
+    ...(app.pty?.enforcesBackgroundCpuLimit?.() ? { backgroundCpuLimit: true } : {}),
   };
 }
 
