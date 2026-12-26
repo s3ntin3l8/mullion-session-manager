@@ -7,7 +7,7 @@ import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./typ
 import { codexModelTier } from "./delegation.js";
 import {
   shellQuote,
-  tomlString,
+  tomlString as posixTomlString,
   resolveMcpServerPath,
   buildModelFlag,
   SHELL_METACHARACTERS_RE,
@@ -18,6 +18,27 @@ import {
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
+
+// Every string in a `-c` value goes through this. On Windows the launch is
+// `bash.exe -lc "<command>"`, and Git Bash's reading of that command line turns
+// `\\` into `\`, so an ordinary escaped path reached Codex with single
+// backslashes and it exited at startup on the invalid TOML. Backslash, both
+// quotes and control characters are written as `\uXXXX` there instead: the
+// text then holds only single backslashes, each before a `u`, and Codex still
+// decodes the exact path. It has to: Windows trust lookup compares the key to
+// the backslash path (ignoring ASCII case only), so a forward-slash key parses
+// but trusts nothing. The apostrophe is encoded although TOML allows it:
+// `shellQuote` would turn a literal one into `'\''`, putting a backslash and
+// quotes back on the command line.
+function tomlString(value: string): string {
+  if (process.platform !== "win32") return posixTomlString(value);
+  const escaped = value.replace(
+    // eslint-disable-next-line no-control-regex
+    /[\\"'\u0000-\u001f\u007f]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `"${escaped}"`;
+}
 
 // Codex adapter (issue #252). Unlike Claude Code/OpenCode, its HOOKS
 // wiring is NOT an ephemeral, per-session injection — verified this PR
@@ -468,9 +489,8 @@ export function resolveCodexAgentsSkillsDir(): string {
 // Never calls `smol-toml`'s stringifier — these are new, synthesized `-c`
 // arguments, not an edit to a user's existing file, so there is nothing to
 // round-trip or preserve; each override is built as a small, independently
-// valid TOML literal and escaped via `tomlString` (shared.js, hoisted here
-// after Hermes review, PR #1300, once a third `-c`-builder function
-// needed the identical wrapping) before being shell-quoted as one
+// valid TOML literal and escaped via `tomlString` (the platform-aware wrapper above, over
+// shared.js's, hoisted there after Hermes review, PR #1300) before being shell-quoted as one
 // argument. `tomlString` is applied to the three env var names too even
 // though they're compile-time-constant ASCII identifiers that never need
 // it — one code path, no special case.
