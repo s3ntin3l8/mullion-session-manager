@@ -22,6 +22,9 @@ const gh = vi.hoisted(() => ({
   getMergedClosingPullRequest: vi.fn(),
 }));
 
+// #4636 — reads the same tasks on the same tick; it has its own suite, and
+// these tests count the lookups of the other sweeps.
+vi.mock("../../src/services/task-pr-blocked.js", () => ({ processBlockedPrs: vi.fn() }));
 vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
 vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
 vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));

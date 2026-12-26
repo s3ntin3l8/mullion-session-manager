@@ -212,7 +212,12 @@ export async function checkReviewingGate(
  * "every task on it should fail."
  */
 export function reconcileTasks(app: FastifyInstance): Promise<void> {
-  return runAsGitHubCaller("task-reconciler", () => reconcileTasksSweep(app));
+  return runAsGitHubCaller("task-reconciler", async () => {
+    await reconcileTasksSweep(app);
+    // #4636 — display only, so it reads GitHub after every sweep that acts,
+    // and after the ones that end a task.
+    await processBlockedPrs(app);
+  });
 }
 
 async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
@@ -243,8 +248,6 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // #2103 — the slow, all-projects safety net for a PR merged/closed under a
   // reviewing task (projects without autoApprove never reach the call above).
   await processReviewingPrState(app);
-  // #4636 — after the sweeps that end a task, so an ended one is not read.
-  await processBlockedPrs(app);
   // #2252 — after the auto-approve and merged-PR sweeps, so a task either
   // just took, or whose PR already ended, is not announced.
   await notifyApprovalsAwaitingHuman(app);

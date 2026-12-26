@@ -23,6 +23,9 @@ const {
   mockBroadcastTaskEvent: vi.fn(),
 }));
 
+// #4636 — reads the same tasks on the same tick; it has its own suite, and
+// these tests count the lookups of the other sweeps.
+vi.mock("../../src/services/task-pr-blocked.js", () => ({ processBlockedPrs: vi.fn() }));
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...repoRefMocks(mockResolveRepoRef),

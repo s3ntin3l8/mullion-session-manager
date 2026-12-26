@@ -2772,7 +2772,9 @@ states. Running checks are not a block. A lookup that did not answer (the PR,
 the check runs, the threads, or a `mergeable` GitHub is still computing) leaves
 them as they are. A task is read at most once every 5 minutes, at most 10 tasks
 per tick (longest unread first), and not while its project's GitHub credential
-is paused or Task Master is off.
+is paused or Task Master is off. `reconcileTasks` calls it after
+every other sweep of the tick, so a display read never goes ahead of a sweep
+that acts.
 
 ### Superseded tasks and their issue (#4338)
 
