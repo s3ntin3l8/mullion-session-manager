@@ -340,6 +340,31 @@ other, and the "Confirm before kill" setting does not skip the confirm step):
 With no live children there is a single kill control and the request carries no
 `cascade`.
 
+## GitHub credentials of a session
+
+A session's `git` and `gh` act on GitHub with a token Mullion supplies
+([which token each role gets](multi-host.md#github-auth-for-sessions-on-a-remote-host),
+on the local host too). The role follows who is acting:
+
+| Session                                               | Role           |
+| ----------------------------------------------------- | -------------- |
+| One you drive, and a child of one                     | `manual` (you) |
+| A Task Master worker, and a child of one              | `worker`       |
+| A Task Master reviewer, and a child of one            | `reviewer`     |
+| One whose parent or origin Mullion can no longer tell | `reviewer`     |
+
+- **A child never gets more GitHub access than its parent.** In a
+  coordinator's child in another project, the token is for the child's own
+  project's repository, with the parent's role.
+- **The role is decided once, when the session starts**, and stored on it. It
+  stays when the task finishes, when the parent ends and the child is detached,
+  and after a restart.
+- **A replacement keeps it**: restore, handoff (also to another host) and
+  promotion to a worktree.
+- A `worker` or `reviewer` session, child or not, never falls back to the
+  host's own GitHub login, also when Mullion has no token for it, and its
+  `git push origin` is blocked as a task session's is.
+
 ## Child sessions run at lower priority
 
 A child session (one with a `parentSessionId`) launches with the same limits as

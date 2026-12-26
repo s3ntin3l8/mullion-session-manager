@@ -30,8 +30,8 @@ import {
   resolveSessionGithubAuth,
   trackSessionGithubAuth,
   untrackSessionGithubAuth,
-  type SessionGithubRole,
 } from "./session-github-auth.js";
+import { decideSessionGithubRole, type SessionGithubRole } from "./session-github-role.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import { startSetupRecipe } from "./setup-recipe.js";
 import { prepareDockLaunch, recordSetupHint } from "./dock-setup.js";
@@ -410,6 +410,14 @@ async function createSessionRecordInner(
   });
   if (!dockSetup.ok) return { ok: false, reason: "setup-failed", detail: dockSetup.detail };
 
+  // #4628 — decided before the insert, which stores it on the row.
+  const githubRole = decideSessionGithubRole(app, {
+    githubRole: params.githubRole,
+    taskId: params.taskId,
+    taskRole: params.taskRole,
+    parentSessionId: parent.parentId,
+  });
+
   // #1339 — before the insert: the row records it for the session's lifetime.
   const palette = resolveStartPalette(app, params.palette, parent.parentId);
 
@@ -439,6 +447,7 @@ async function createSessionRecordInner(
         : undefined),
     palette.stored,
     rb.handoffId,
+    githubRole,
   );
   if (!insert.ok) return insert.result;
   const created = recordSetupHint(app, insert.row, dockSetup.hint);
@@ -493,7 +502,7 @@ async function createSessionRecordInner(
   spawnOpts.githubAuth = await resolveSpawnGithubAuth(
     app,
     project,
-    params,
+    githubRole,
     created.id,
     placementHost,
   );
@@ -610,6 +619,7 @@ function insertRow(
   startPalette?: string | null,
   // Issue #4152 — the handoff record that must name this row.
   handoffId?: string,
+  githubRole?: SessionGithubRole,
 ): Step<{ row: SessionRow }> {
   const {
     projectId,
@@ -653,6 +663,7 @@ function insertRow(
             ? { worktreeBranch: ownedWorktree.branch, worktreeRepoCwd: ownedWorktree.repoCwd }
             : {}),
           command,
+          ...(githubRole !== undefined ? { githubRole } : {}),
           name: name ?? null,
           cwd: cwd ?? null,
           ...(kind !== undefined ? { kind } : {}),
@@ -956,17 +967,16 @@ async function resolveSpawnInputs(
 
 // #2246 — the GitHub credential for the session's own git/gh. Never throws: a
 // failure to resolve is a session with no token (the helper then says what to
-// do), not a failed spawn.
+// do), not a failed spawn. A restricted role still gets the task credential
+// chain then, or git/gh would fall back to the host's own login (#4628).
 async function resolveSpawnGithubAuth(
   app: FastifyInstance,
   project: ProjectRow,
-  params: CreateSessionParams,
+  role: SessionGithubRole,
   sessionId: number,
   placementHost: string,
 ): Promise<SessionGithubAuth | undefined> {
   try {
-    const role: SessionGithubRole =
-      params.taskId === undefined ? "manual" : (params.taskRole ?? "worker");
     // A repo is only needed for an App token; the user's token is not scoped.
     const repo = role === "manual" ? null : await resolveRepoRef(app, project);
     const input = { role, repo };
@@ -975,7 +985,7 @@ async function resolveSpawnGithubAuth(
     return auth;
   } catch (err) {
     app.log.warn({ err, sessionId }, "could not resolve a GitHub credential for the session");
-    return undefined;
+    return role === "manual" ? undefined : { mode: "task" };
   }
 }
 

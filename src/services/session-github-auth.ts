@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { eq, or } from "drizzle-orm";
-import { projects, sessions, tasks } from "../db/schema.js";
+import { eq } from "drizzle-orm";
+import { projects, sessions } from "../db/schema.js";
 import { resolveRepoRef } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { SESSION_TOKEN_RENEW_BEFORE_MS, peekInstallationTokenExpiry } from "./github-app.js";
@@ -14,6 +14,7 @@ import {
 } from "./github-integration.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
+import { decideSessionGithubRole, type SessionGithubRole } from "./session-github-role.js";
 import {
   GITHUB_TOKEN_MISSING_HINT,
   setSessionGithubAuth,
@@ -26,9 +27,6 @@ import {
 // drives, the main App for a Task Master worker, the reviewer App (read-only,
 // main App read as fallback) for a review session. Task Master's own writes
 // (push, PR, merge, review) stay server-side and never use this.
-
-/** Which stream a session belongs to. */
-export type SessionGithubRole = "manual" | "worker" | "reviewer";
 
 /** What the primary re-sends tokens ahead of (App tokens live ~1h). */
 export { SESSION_TOKEN_RENEW_BEFORE_MS };
@@ -146,8 +144,8 @@ function deliverLocalSessionGithubAuth(sessionId: string, auth: SessionGithubAut
 /**
  * The credential for a LOCAL session the in-memory store has no entry for —
  * the primary restarted (sessions survive it, the store does not) — worked out
- * from the DB: a task's worker session, a task's review session, or neither
- * (a manual session). Primary-only: an agent has no GitHub credentials of its
+ * from the DB by decideSessionGithubRole, the same answer the spawn got.
+ * Primary-only: an agent has no GitHub credentials of its
  * own and gets its entries pushed. The result is cached in the store.
  */
 export async function recoverLocalSessionGithubAuth(
@@ -160,16 +158,7 @@ export async function recoverLocalSessionGithubAuth(
   if (!session) return undefined;
   const [project] = app.db.select().from(projects).where(eq(projects.id, session.projectId)).all();
   if (!project || project.hostId !== LOCAL_HOST_ID) return undefined;
-  const [task] = app.db
-    .select()
-    .from(tasks)
-    .where(or(eq(tasks.sessionId, id), eq(tasks.reviewSessionId, id)))
-    .all();
-  const role: SessionGithubRole = !task
-    ? "manual"
-    : task.reviewSessionId === id
-      ? "reviewer"
-      : "worker";
+  const role = decideSessionGithubRole(app, session);
   const auth = await resolveSessionGithubAuth(app, {
     role,
     repo: role === "manual" ? null : await resolveRepoRef(app, project),

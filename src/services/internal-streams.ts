@@ -96,6 +96,7 @@ export function acceptAttachStream(
     rows: Number(query.rows) || 24,
     ...(query.env !== undefined ? { env: JSON.parse(query.env) as Record<string, string> } : {}),
     ...(query.background === "1" ? { background: true } : {}),
+    ...(query.githubAuthMode === "task" ? { githubAuthMode: "task" as const } : {}),
   });
 }
 
