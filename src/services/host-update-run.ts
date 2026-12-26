@@ -19,8 +19,12 @@ export const hostUpdateTimings = {
   /** How long running steps get to finish before nothing is updated. */
   stepWaitMs: 2 * 60_000,
   stepPollMs: 500,
-  /** How long the agent gets to come back on the new version. */
+  /** How long the agent gets to come back on the new version, counted from the
+   * apply request or from the last time it reported a running update. */
   restartMs: 10 * 60_000,
+  /** The most a run waits for the new version, however long the agent reports a
+   * running update: a crashed updater leaves its status in flight. */
+  updateMaxMs: 60 * 60_000,
   restartPollMs: 3_000,
   /** How long an unknown liveness is asked again. */
   livenessMs: 2 * 60_000,
@@ -155,7 +159,8 @@ async function perform(
   const client = getRemoteHostClient(app, hostId);
   // An earlier failure may still be on the agent's status file.
   const earlierStatusAt = (await client.config.updateStatus().catch(() => null))?.updatedAt;
-  const deadline = Date.now() + hostUpdateTimings.restartMs;
+  const limit = Date.now() + hostUpdateTimings.updateMaxMs;
+  let deadline = Date.now() + hostUpdateTimings.restartMs;
   try {
     await runThroughHostHold(hostId, () => client.config.applyUpdate(release));
   } catch (err) {
@@ -184,6 +189,8 @@ async function perform(
     // Not what an earlier run left in the file.
     if (status && IN_FLIGHT_PHASES.has(status.phase) && status.updatedAt !== earlierStatusAt) {
       agentStatuses.set(state, status);
+      // self-update.sh's own limits add up to more than `restartMs` (#4569).
+      deadline = Math.min(Date.now() + hostUpdateTimings.restartMs, limit);
     }
   }
   refreshHostProtocolSoon(app, hostId);

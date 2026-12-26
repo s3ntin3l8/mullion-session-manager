@@ -2234,9 +2234,11 @@ If the 2 minutes pass, nothing is updated, and the row lists what is still
 running and offers "Update anyway". `?force=true` skips the wait but still
 holds, checks and releases. A second request during a run answers `409`.
 
-The hold ends after the check, when the update fails, when the agent has not
-come back 10 minutes after the restart began, and when the primary restarts
-(runs are kept in memory only).
+The hold ends after the check, when the update fails, when the primary restarts
+(runs are kept in memory only), and when the agent does not come back on the new
+version in time. That time is 10 minutes, counted from the update request or from
+the last time the agent reported a running update, and never more than 60 minutes
+from the request.
 
 **Bootstrapping:** an agent host running a build older than #647 has no
 `/internal/updates/*` routes at all, so the first update attempt against it
