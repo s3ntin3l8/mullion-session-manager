@@ -77,16 +77,19 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The folder, resolved, when it is inside the project's `.mullion-worktrees/`,
- * else null. Task worktrees are nowhere else, and nothing outside it is read or
- * renamed. */
+/** The folder, with its parent's symlinks resolved, when it is inside the
+ * project's `.mullion-worktrees/`, else null. Task worktrees are nowhere else,
+ * and nothing outside it is read or renamed. */
 function insideTaskWorktrees(projectCwd: string, worktreePath: string): string | null {
+  const root = realPath(path.join(projectCwd, ".mullion-worktrees"));
   const folder = path.resolve(worktreePath);
-  const root = comparable(path.join(projectCwd, ".mullion-worktrees")) + path.sep;
   // The last part is not followed: a link in there is an entry of that folder.
-  let entry = path.join(realPath(path.dirname(folder)), path.basename(folder));
-  if (process.platform === "win32") entry = entry.toLowerCase();
-  return entry.startsWith(root) ? folder : null;
+  const entry = path.join(realPath(path.dirname(folder)), path.basename(folder));
+  // `relative` compares as the host does (Windows ignores case). The prefix test
+  // is written on the very value returned: CodeQL's js/path-injection query
+  // takes that shape as a sanitizer for the fs calls that use it.
+  const contained = path.resolve(root, path.relative(root, entry));
+  return contained.startsWith(root + path.sep) ? contained : null;
 }
 
 async function inRepository(cwd: string): Promise<boolean> {
