@@ -1319,7 +1319,8 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 are merge holds that clear themselves when the cause goes away: the conflict or
 the threads are gone, the status settles, the merge error changes, or the PR
 merges. The first two are set whatever the task's status (`reviewing` or
-`done`); the last two are set on a `done` task.
+`done`); the last two are set on a `done` task. `merge-check-cancelled` is one
+too: it is set on a `done` task and clears once the check passes.
 
 - `off-branch` — the task's worktree is not on the task's branch and could not
   be put back (another branch, diverged, behind, or an unfinished rebase or

@@ -1749,10 +1749,18 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   PR's review comments could be read (`task-review-comments-gate.ts`). A fifth,
   `workflow-merge`, is set when the base changed a workflow file the PR changes
   and Mullion may not merge it (`task-merge-workflow.ts`; see "Merging an approved
-  workflow change" below). Unlike the
+  workflow change" below). A sixth,
+  `merge-check-cancelled`, is set when a cancelled check holds an approved task's
+  merge and re-running it did not help or could not be done: the merge sweep
+  (`holdCancelledMergeChecks`, `task-merge-cancelled.ts`, both the `unstable`
+  and `blocked` states) shares the re-run, its per-head limit and settle window
+  with the review hold (`task-ci-rerun.ts`), and `requestFailedJobsRerun`
+  accepts such a `done` task at the PR's current head. Unlike the
   review-loop reasons they are set together with `mergeError`,
   on `reviewing` and `done` tasks alike, and do not touch
-  `autoReturnCapAnnouncedAt`; never over an existing review-loop reason.
+  `autoReturnCapAnnouncedAt`; never over an existing review-loop reason, except
+  that `merge-check-cancelled` replaces whatever a `done` task still carries from
+  before its approval.
   `recordMergeError` clears them whenever it records a different error, and
   `clearMergeNeedsHumanReason` (`task-merge-human.ts`) clears them wherever
   `mergeError` is cleared and when a merge is recorded. Reject also resets

@@ -1245,6 +1245,7 @@ describe("UnifiedBoard task columns", () => {
     ["ci-status-stalled", /Needs a human: a CI status stayed pending after green CI/],
     ["review-comments-incomplete", /Needs a human: too many review comments/],
     ["workflow-merge", /Needs a human: .*merge it on GitHub/],
+    ["merge-check-cancelled", /Needs a human: a check was cancelled on GitHub/],
   ] as const)("labels the merge reason %s on a done task", (reason, expected) => {
     tasks = [makeTask({ id: 1, status: "done", needsHumanReason: reason })];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);

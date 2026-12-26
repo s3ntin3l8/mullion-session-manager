@@ -136,12 +136,11 @@ export function clearedFor(reason: string | null | undefined) {
   };
 }
 
-/** `merge-check-cancelled` also takes over a review-loop reason an approval left
- * behind: the task is `done`, and "Re-run failed jobs" hangs off this reason. */
-function replacesReviewLoop(reason: MergeNeedsHumanReason) {
-  return reason === "merge-check-cancelled"
-    ? sql`needs_human_reason IN ('cap', 'ci-unfixable', 'ci-still-red', 'ci-cancelled')`
-    : sql`0`;
+/** `merge-check-cancelled` also takes over whatever an approval left behind on a
+ * `done` task (`cap`, `code-scanning-alerts`, ...): that is history by then, and
+ * "Re-run failed jobs" hangs off this reason. */
+function replacesLeftover(reason: MergeNeedsHumanReason) {
+  return reason === "merge-check-cancelled" ? sql`status = 'done'` : sql`0`;
 }
 
 // A confirmed-merged task never carries a merge error: `mergedAt` wins over a
@@ -151,7 +150,7 @@ function replacesReviewLoop(reason: MergeNeedsHumanReason) {
 //
 // `needsHumanReason` names a merge failure only a human can fix. It is set
 // whatever the task's status, but never over a review-loop reason (`cap`, ...)
-// already parked on the task. Recording any other error clears a stale
+// already parked on the task (`replacesLeftover` excepted). Recording any other error clears a stale
 // merge-tied reason: the cause changed.
 export function recordMergeError(
   app: FastifyInstance,
@@ -175,7 +174,7 @@ export function recordMergeError(
           ? JSON.stringify(blockedThreads)
           : null,
       needsHumanReason: needsHumanReason
-        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') OR ${replacesReviewLoop(needsHumanReason)} THEN ${needsHumanReason} ELSE needs_human_reason END`
+        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') OR ${replacesLeftover(needsHumanReason)} THEN ${needsHumanReason} ELSE needs_human_reason END`
         : clearMergeNeedsHumanReason,
     })
     .where(and(eq(tasks.id, taskId), isNull(tasks.mergedAt)))

@@ -244,6 +244,19 @@ describe.each(["unstable", "blocked"])("a cancelled check on a '%s' PR", (mergea
     expect(mockRerunFailedJobs).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "cap",
+    "code-scanning-alerts",
+    "no-progress",
+    "finding-persisted",
+    "review-inconclusive",
+  ] as const)("replaces a %s left over from before approval", async (needsHumanReason) => {
+    mockRerunFailedJobs.mockResolvedValue(false);
+    const { app, taskId } = await pendingMerge();
+    await setTask(app, taskId, { needsHumanReason });
+    expect((await tick(app, taskId)).needsHumanReason).toBe("merge-check-cancelled");
+  });
+
   it("leaves a red check beside it to today's handling", async () => {
     mockFetchCheckRunsForHead.mockResolvedValue([
       cancelled,
