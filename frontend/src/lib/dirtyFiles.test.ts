@@ -14,6 +14,22 @@ afterEach(() => {
 });
 
 describe("dirtyFiles", () => {
+  it("matches one file reached through two checkout refs, per host", () => {
+    const root = { hostId: "mac", cwd: "/srv/app" };
+    setFileDirty(1, 5, "src/a.ts", true, root);
+    expect(hasDirtyFileUnder(1, "mac", "src/a.ts", root)).toBe(true);
+    expect(hasDirtyFileUnder(1, "mac", "src", { hostId: "mac", cwd: "/srv/app/" })).toBe(true);
+    // A session in a subfolder names the same file by a shorter path.
+    expect(hasDirtyFileUnder(1, 6, "a.ts", { hostId: "mac", cwd: "/srv/app/src" })).toBe(true);
+    expect(hasDirtyFileUnder(1, "mac", "src/a.ts", { hostId: "pi", cwd: "/srv/app" })).toBe(false);
+    expect(hasDirtyFileUnder(2, "mac", "src/a.ts", root)).toBe(false);
+    // The session left the list: the draft keeps the root it had.
+    setFileDirty(1, 5, "src/a.ts", true, { hostId: "mac", cwd: undefined });
+    expect(hasDirtyFileUnder(1, "mac", "src/a.ts", root)).toBe(true);
+    setFileDirty(1, 5, "src/a.ts", false);
+    expect(hasDirtyFileUnder(1, "mac", "src/a.ts", root)).toBe(false);
+  });
+
   it("tracks a file, a folder above it, and keeps checkouts apart", () => {
     setFileDirty(1, undefined, "src/a.ts", true);
     expect(hasDirtyFileUnder(1, undefined, "src/a.ts")).toBe(true);

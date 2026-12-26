@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ProjectFileContent } from "../../../src/shared/api-types/projects.js";
-import { setFileDirty } from "./dirtyFiles.js";
+import { setFileDirty, type TreeRoot } from "./dirtyFiles.js";
 import { refKey, type CheckoutRef } from "../api/target.js";
 
 // The unsaved text of the file editor, kept outside the component so it
@@ -59,6 +59,7 @@ export function putDraft(
   file: ProjectFileContent,
   text: string,
   panelId: string,
+  root?: TreeRoot,
 ): void {
   const key = keyOf(projectId, checkout, file.path);
   const holders = drafts.get(key)?.holders ?? new Set<string>();
@@ -66,7 +67,7 @@ export function putDraft(
   const first = drafts.size === 0;
   drafts.set(key, { projectId, checkout, file, text, holders });
   if (first) window.addEventListener("beforeunload", warnBeforeUnload);
-  setFileDirty(projectId, checkout, file.path, true);
+  setFileDirty(projectId, checkout, file.path, true, root);
 }
 
 /** Saved, discarded, or closed on purpose. */

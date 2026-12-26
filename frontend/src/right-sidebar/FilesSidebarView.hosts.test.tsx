@@ -327,6 +327,73 @@ describe("editor panels across hosts", () => {
   });
 });
 
+describe("one checkout bound two ways", () => {
+  // The followed session runs on `mac` in the project's own directory there, so
+  // its tree and the `mac` entry of the picker show the same files.
+  const seedSession = (cwd = "/srv/app") =>
+    useDashboardStore.setState({
+      sessions: [makeSession({ id: 9, projectId: 1, cwd, resolvedHostId: "mac" })],
+    });
+
+  // The listing mock names its file after the host asked, "local" for a session.
+  async function menuOf(name: string) {
+    await userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
+    return ["Rename", "Delete"].map(
+      (item) =>
+        screen.getByRole("menuitem", { name: item }).getAttribute("aria-disabled") === "true",
+    );
+  }
+
+  async function edit(params: Partial<FileEditorPanelParams>, content: string) {
+    render(editor(params));
+    fireEvent.change(await screen.findByDisplayValue(content), { target: { value: "draft" } });
+  }
+
+  const sidebar = (selection: "session" | "mac") => (
+    <FilesSidebarView
+      projectId={1}
+      checkoutSessionId={selection === "session" ? 9 : null}
+      checkoutChoice={{
+        followedSessionId: 9,
+        selection:
+          selection === "session" ? { kind: "session" } : { kind: "host", hostId: selection },
+        onChange: vi.fn(),
+      }}
+      actions={{ onOpenFile } as never}
+    />
+  );
+
+  it("refuses to rename or delete in the host's tree a file edited through the session", async () => {
+    seedSession();
+    await edit({ sessionId: 9, path: "mac.txt" }, "local");
+    render(sidebar("mac"));
+    expect(await menuOf("mac.txt")).toEqual([true, true]);
+  });
+
+  it("refuses in the session's tree a file edited through the host", async () => {
+    seedSession();
+    await edit({ hostId: "mac", path: "local.txt" }, "mac");
+    render(sidebar("session"));
+    expect(await menuOf("local.txt")).toEqual([true, true]);
+  });
+
+  it("leaves a session in another directory alone", async () => {
+    seedSession("/srv/app/.mullion-worktrees/feat");
+    await edit({ sessionId: 9, path: "mac.txt" }, "local");
+    render(sidebar("mac"));
+    expect(await menuOf("mac.txt")).toEqual([false, false]);
+  });
+
+  it("refuses in the editor's own tree too", async () => {
+    seedSession();
+    await edit({ sessionId: 9, path: "mac.txt" }, "local");
+    render(<FileEditorPanel params={{ projectId: 1, hostId: "mac" }} panelId="tree" />);
+    for (const name of [/^Rename mac\.txt/, /^Delete mac\.txt/]) {
+      expect(await screen.findByRole("button", { name })).toBeDisabled();
+    }
+  });
+});
+
 describe("dragging a file across hosts", () => {
   const project = makeProject({ id: 1, cwd: "/repo", hostCwds: { mac: "/srv/app" } } as never);
   const onMac = makeSession({ projectId: 1, cwd: null, resolvedHostId: "mac" } as never);
