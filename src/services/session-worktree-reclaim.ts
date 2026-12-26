@@ -47,6 +47,7 @@ export type KeptReason =
   | "branch-missing"
   | "dirty"
   | "conflicts"
+  | "status-failed"
   | "remove-failed";
 
 export type ReclaimOutcome =

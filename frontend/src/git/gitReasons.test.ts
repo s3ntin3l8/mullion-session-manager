@@ -59,6 +59,10 @@ describe("pullReasonMessage copy", () => {
 
   // The one reason the pull and the branch/worktree refusals share is
   // rendered by reasonMessage — one copy of that copy, on purpose.
+  it("says a worktree with an unreadable status was left in place", () => {
+    expect(reasonMessage("status-failed", undefined)).toMatch(/left in place/);
+  });
+
   it("shares the not-a-repo copy with the branch and worktree refusals", () => {
     expect(pullReasonMessage("not-a-repo", undefined)).toBe(reasonMessage("not-a-repo", undefined));
   });

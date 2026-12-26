@@ -22,6 +22,7 @@ const REASON_LABEL: Record<WorktreeKeptReason, string> = {
   "branch-missing": "its branch is gone",
   dirty: "uncommitted changes",
   conflicts: "merge conflicts",
+  "status-failed": "git status could not be read",
   "remove-failed": "removal failed",
 };
 

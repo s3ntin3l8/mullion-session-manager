@@ -21,6 +21,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 // The REAL execFileSync, for the fixtures: this module is mocked above.
 const { execFileSync } = await vi.importActual<typeof ChildProcess>("node:child_process");
 
+const { breakGitStatus } = await import("../helpers/git-worktree-fixture.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { projects, sessions } = await import("../../src/db/schema.js");
@@ -244,6 +245,25 @@ describe("reclaiming an ended session's worktree (issue #1964)", () => {
       expect(fs.existsSync(dir)).toBe(true);
       expect(rowOf(session.id).worktreeKeptReason).toBe("unpushed");
       expect(rowOf(session.id).worktreeReclaimedAt).toBeNull();
+    });
+
+    it("does not record a worktree as reclaimed when its git status fails", async () => {
+      const { dir, branch } = addWorktree("unreadable");
+      const session = sessionOwning(dir, branch);
+      const repair = breakGitStatus(dir);
+
+      await expect(reclaimSessionWorktree(app, session.id)).resolves.toEqual({
+        status: "kept",
+        reason: "status-failed",
+      });
+      expect(fs.existsSync(dir)).toBe(true);
+      expect(rowOf(session.id).worktreeReclaimedAt).toBeNull();
+      expect(sessionsAwaitingReclaim(app, 10)).toContain(session.id);
+
+      repair();
+      await expect(reclaimSessionWorktree(app, session.id)).resolves.toEqual({
+        status: "reclaimed",
+      });
     });
 
     it("keeps a worktree pushed WITHOUT -u (no upstream to prove it by)", async () => {

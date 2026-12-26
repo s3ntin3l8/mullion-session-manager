@@ -17,7 +17,7 @@ import {
   removeWorktreeIfClean,
 } from "../../src/services/git-worktree.js";
 import { checkoutOk, trackLocalPreviewWorktree } from "../helpers/preview-worktree.js";
-import { git, initRepo, commitAll } from "../helpers/git-worktree-fixture.js";
+import { git, initRepo, commitAll, breakGitStatus } from "../helpers/git-worktree-fixture.js";
 import { listWorktrees } from "../../src/services/git-refs.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import { clearGitStatusCacheForTests } from "../../src/services/git-status.js";
@@ -531,6 +531,44 @@ describe("clearOrphanedTaskWorktree (issue #283)", () => {
       env: gitEnv(),
     }).toString();
     expect(branches).toContain("mullion/task-4");
+  });
+
+  it("keeps a dirty worktree, its files and its branch when git status cannot be read", async () => {
+    const branch = "mullion/task-7";
+    const created = await createWorktree({
+      cwd: tmpDir,
+      baseRef: "main",
+      seed: branch,
+      branchName: branch,
+    });
+    const worktreePath = created!.path!;
+    const file = path.join(worktreePath, "dirty.txt");
+    fs.writeFileSync(file, "uncommitted");
+    breakGitStatus(worktreePath);
+
+    await expect(removeWorktreeIfClean(worktreePath, tmpDir)).resolves.toEqual({
+      removed: false,
+      reason: "status-failed",
+    });
+    const result = await clearOrphanedTaskWorktree(tmpDir, worktreePath, branch);
+
+    expect(result.cleared).toBe(false);
+    expect(result.reason).toMatch(/git status failed.*kept/);
+    expect(fs.readFileSync(file, "utf8")).toBe("uncommitted");
+    expect(await listWorktrees(tmpDir)).toContainEqual(expect.objectContaining({ branch }));
+  });
+
+  it("keeps a leftover directory whose .git entry is a dangling link", async () => {
+    const worktreePath = deriveWorktreePath(tmpDir, "mullion/task-8");
+    fs.mkdirSync(worktreePath, { recursive: true });
+    fs.writeFileSync(path.join(worktreePath, "work.txt"), "kept");
+    fs.symlinkSync(path.join(tmpDir, "gone"), path.join(worktreePath, ".git"));
+
+    const result = await clearOrphanedTaskWorktree(tmpDir, worktreePath, "mullion/task-8");
+
+    expect(result.cleared).toBe(false);
+    expect(result.reason).toMatch(/\.git.*kept/);
+    expect(fs.readFileSync(path.join(worktreePath, "work.txt"), "utf8")).toBe("kept");
   });
 
   it("is a true no-op when nothing exists at the worktree path and no branch exists either", async () => {

@@ -791,12 +791,12 @@ async function dispatchToHost(
     }
     if (!clearResult.cleared) {
       await release(
-        `a previous attempt left an unclean worktree at ${predictedWorktreePath} (${clearResult.reason})`,
+        `a previous attempt's worktree at ${predictedWorktreePath} was not cleared (${clearResult.reason})`,
       );
       return {
         ok: false,
         reason: "worktree-failed",
-        detail: `A previous attempt left an unclean worktree at this task's branch path (${clearResult.reason}) — resolve it manually before retrying`,
+        detail: `A previous attempt's worktree at this task's branch path was not cleared (${clearResult.reason}) — resolve it manually before retrying`,
       };
     }
 

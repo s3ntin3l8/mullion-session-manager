@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   type Dirent,
+  lstatSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -19,7 +20,7 @@ import {
   type GitIdentity,
 } from "./git-env.js";
 import { runGitResult, type GitResult } from "./git-run.js";
-import { getGitStatus } from "./git-status.js";
+import { getGitStatus, getGitStatusFailure, isGitRepo } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import {
   commitOf,
@@ -791,9 +792,24 @@ export function deriveTaskBranchName(
 export interface RemoveIfCleanResult {
   removed: boolean;
   /** Set only when `removed` is false. "not-a-repo" covers both "nothing
-   * exists at this path" and "path exists but isn't a git worktree" —
-   * both mean there's nothing here for a caller to be blocked by. */
-  reason?: "dirty" | "conflicts" | "not-a-repo" | "remove-failed";
+   * exists at this path" and "a directory with no `.git` entry" — neither
+   * holds a worktree for a caller to be blocked by. "status-failed" means a
+   * `.git` entry is there but `git status` could not be read (timeout, spawn
+   * error, non-zero exit): the tree may hold uncommitted work. */
+  reason?: "dirty" | "conflicts" | "not-a-repo" | "status-failed" | "remove-failed";
+}
+
+/** Whether `dir` has, or cannot be shown to lack, a `.git` entry. `lstat`, and
+ * only "no such path" counts as absent: a dangling `.git` link or a permission
+ * error must not read as "not a repository". */
+function mayHaveGitEntry(dir: string): boolean {
+  try {
+    lstatSync(path.join(dir, ".git"));
+    return true;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
 }
 
 /**
@@ -810,7 +826,10 @@ export async function removeWorktreeIfClean(
   parentCwd?: string,
 ): Promise<RemoveIfCleanResult> {
   const status = await getGitStatus(worktreePath, { forceFresh: true });
-  if (!status) return { removed: false, reason: "not-a-repo" };
+  if (!status) {
+    // The same `.git` check getGitStatus made before running git at all.
+    return { removed: false, reason: isGitRepo(worktreePath) ? "status-failed" : "not-a-repo" };
+  }
   if (status.hasConflicts) return { removed: false, reason: "conflicts" };
   if (!status.isClean) return { removed: false, reason: "dirty" };
   const removed = await removeWorktree(worktreePath, parentCwd);
@@ -1057,6 +1076,7 @@ export interface RemoveListedWorktreeResult {
     | "dirty"
     | "conflicts"
     | "not-a-repo"
+    | "status-failed"
     | "remove-failed"
     | "directory-gone";
 }
@@ -1166,7 +1186,10 @@ export interface ClearOrphanedTaskWorktreeResult {
  *
  * Refuses (leaves both worktree and branch in place) when the worktree still
  * holds uncommitted changes or conflicts — the risk `removeWorktreeIfClean`
- * itself guards against.
+ * itself guards against. The same when `git status` cannot be read
+ * (`status-failed`): a failed or timed-out status says nothing about what the
+ * tree holds, so neither the directory nor the branch is touched, and a later
+ * attempt asks again.
  *
  * `removeWorktreeIfClean`'s `"not-a-repo"` reason conflates two cases this
  * function must NOT treat the same: "nothing exists at this path" (truly
@@ -1177,8 +1200,10 @@ export interface ClearOrphanedTaskWorktreeResult {
  * this). The latter still blocks a retry's `git worktree add -b` (git
  * refuses a non-empty target directory) even after the branch is cleared —
  * so it's removed directly here, via `fs.rm` rather than any git command
- * (there's no repo here for git to operate on). Safe: confirmed not a git
- * repo, so nothing recoverable can live in it. Re-validated against the
+ * (there's no repo here for git to operate on). Only a directory with no
+ * `.git` entry is deleted, whatever git made of it: the check right before
+ * `rm` is stricter than the one behind `"not-a-repo"`, which follows links
+ * and reads any error as absent. The path is first re-validated against the
  * same containment `deriveWorktreePath` itself would produce before
  * touching disk, since this bypasses git's own path handling entirely.
  *
@@ -1197,6 +1222,14 @@ export async function clearOrphanedTaskWorktree(
 ): Promise<ClearOrphanedTaskWorktreeResult> {
   const removeResult = await removeWorktreeIfClean(worktreePath, cwd);
   if (!removeResult.removed && removeResult.reason !== "not-a-repo") {
+    if (removeResult.reason === "status-failed") {
+      // Words, not the code: this lands in the task's failure reason.
+      const cause = getGitStatusFailure(worktreePath)?.message ?? "git status failed";
+      return {
+        cleared: false,
+        reason: `${cause}, so the worktree was kept in case it holds uncommitted work — check that \`git status\` works in it`,
+      };
+    }
     return { cleared: false, reason: removeResult.reason };
   }
 
@@ -1216,6 +1249,12 @@ export async function clearOrphanedTaskWorktree(
       !resolvedWorktreePath.startsWith(baseDir + path.sep)
     ) {
       return { cleared: false, reason: "path outside .mullion-worktrees" };
+    }
+    if (mayHaveGitEntry(resolvedWorktreePath)) {
+      return {
+        cleared: false,
+        reason: "it has a `.git` entry that cannot be read, so it was kept — check it by hand",
+      };
     }
     // Asynchronous: a leftover with node_modules takes long enough to delete
     // that a synchronous call leaves the whole process answering nothing. The

@@ -769,7 +769,8 @@ export const sessions = sqliteTable(
     // NULL while it still exists.
     worktreeReclaimedAt: integer("worktree_reclaimed_at", { mode: "timestamp" }),
     // Why the last reclaim attempt left the worktree in place: "dirty",
-    // "conflicts", "unpushed", "in-use", "still-running", "branch-missing", "remove-failed".
+    // "conflicts", "unpushed", "in-use", "still-running", "branch-missing", "status-failed",
+    // "remove-failed".
     // NULL before any attempt and once reclaimed. Rides on the session row
     // (`GET /api/sessions`), so a leftover can be found without a new surface.
     worktreeKeptReason: text("worktree_kept_reason"),

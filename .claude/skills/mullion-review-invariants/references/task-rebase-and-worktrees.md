@@ -65,7 +65,9 @@ bare truthiness in task logic is the red flag.
 an existing non-empty directory, and `git worktree remove` never deletes the
 branch. `clearOrphanedTaskWorktree` therefore removes the directory (including
 when `removeWorktreeIfClean` reports `not-a-repo` but the path exists, with a
-containment check under `.mullion-worktrees`), then deletes the branch only if
+containment check under `.mullion-worktrees`; `not-a-repo` means no `.git`
+entry, while a `.git` entry whose `git status` fails or times out is
+`status-failed`, which removes neither directory nor branch), then deletes the branch only if
 it holds no commit beyond the default branch (`deleteBranchWithoutCommits`,
 #4272), whether or not a directory was there. A branch with commits is kept and
 refused with a "resolve manually" error. A failed `createWorktree` add removes
@@ -81,6 +83,9 @@ names it is handed.
 
 **Breaks.** A claim retry loop (claim, worktree failure, retry) that recreates
 the branch each time, or deletion of a branch holding recoverable work.
+
+A failed `git status` is not evidence that a tree is empty: never map `null`
+from `getGitStatus` to permission to delete.
 
 **Check.** For any change to claim, retry or promote cleanup, ask whether both
 halves are cleared, and whether a test asserts the branch is gone and a real
