@@ -1755,6 +1755,20 @@ Two independent choices are resolved per task, most-specific tier wins:
    issue)", unlike a stored `hermes`, which shows as "Hermes (Task Master
    reviews off)".
 
+   **Changing the reviewer after the claim.** A claim locks the task's worker
+   agent, worker models and host, but not its reviewer: the reviewer is resolved
+   again at every review start. While a task is `claimed`, `in_progress` or
+   `reviewing`, `PATCH /api/tasks/:id` accepts `reviewAgent` and
+   `reviewerModel` (a request that also names a locked choice is refused whole),
+   the task detail's **Edit** opens the Reviewer part alone, and the board's
+   "Set reviewer" batch action applies. While a review is running or starting
+   the change is refused with a 409: wait for the review or stop it. A review
+   held for its provider's usage limit does not count as running. Saving does
+   not start a review: the next one uses the new reviewer, whether that is
+   **Retry review** or the next automatic one. So a reviewer that cannot run
+   (its CLI does not start on the task's host, its provider is at its limit)
+   can be swapped for another, Hermes included, and then retried.
+
    This becomes load-bearing, not just advisory, once a project's
    `autoApprove` setting is on (see
    [`tasks-internals.md`](tasks-internals.md#auto-approve)): auto-approve's

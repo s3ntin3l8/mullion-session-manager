@@ -1589,6 +1589,9 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // unreachable and the dispatch gave up): there is no run. Derived by the
   // backend; the UI never inspects the id itself.
   reviewRunUnsent: boolean;
+  // #4624 — a review is running or starting, so the reviewer cannot be changed.
+  // Derived server-side (routes/tasks.ts).
+  reviewInFlight?: boolean;
   // The review agent's own findings, captured once its session finishes —
   // appended across rounds under a "## Round N" header, never replaced.
   // Null until the first round is ingested (no review agent configured,

@@ -845,7 +845,7 @@ async function rebaseOnHost(
     if (hasReviewHandle(task)) {
       app.db
         .update(tasks)
-        .set({ reviewSessionId: null, ...CLEARED_REVIEW_RUN })
+        .set({ reviewSessionId: null, reviewSpawnClaimedAt: null, ...CLEARED_REVIEW_RUN })
         .where(eq(tasks.id, task.id))
         .run();
     }
@@ -932,7 +932,7 @@ async function rebaseOnHost(
     if (hasReviewHandle(task)) {
       app.db
         .update(tasks)
-        .set({ reviewSessionId: null, ...CLEARED_REVIEW_RUN })
+        .set({ reviewSessionId: null, reviewSpawnClaimedAt: null, ...CLEARED_REVIEW_RUN })
         .where(eq(tasks.id, task.id))
         .run();
     }
@@ -955,6 +955,8 @@ async function rebaseOnHost(
       sessionId: spawnedSessionId,
       reviewSessionId: null,
       reviewFindingsIngestedSessionId: null,
+      // #4624 — a claim with no review behind it reads as a review starting.
+      reviewSpawnClaimedAt: null,
       ...CLEARED_REVIEW_RUN,
       worktreePath: worktree.path,
       branchName: worktree.branch,
@@ -978,7 +980,7 @@ async function rebaseOnHost(
     if (hasReviewHandle(task)) {
       app.db
         .update(tasks)
-        .set({ reviewSessionId: null, ...CLEARED_REVIEW_RUN })
+        .set({ reviewSessionId: null, reviewSpawnClaimedAt: null, ...CLEARED_REVIEW_RUN })
         .where(eq(tasks.id, task.id))
         .run();
     }

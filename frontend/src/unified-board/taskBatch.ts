@@ -16,6 +16,7 @@ import {
   canRetry,
   canUnclaim,
   isAgentConfigEditable,
+  isReviewerEditable,
   resolveTaskAgents,
 } from "../taskActionRules.js";
 import { orderTasksForColumn } from "../tasksBoard.js";
@@ -104,8 +105,9 @@ export function actionTargets(
     case "bottom":
       return selected.filter(canReorderQueue);
     case "worker":
-    case "reviewer":
       return selected.filter(isAgentConfigEditable);
+    case "reviewer":
+      return selected.filter(isReviewerEditable);
     case "model":
       return sharedModelAgent(selected, ctx) === null ? [] : selected.filter(isAgentConfigEditable);
     case "host":

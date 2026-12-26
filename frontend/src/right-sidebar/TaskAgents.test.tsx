@@ -227,7 +227,7 @@ describe("TaskAgents", () => {
     const user = userEvent.setup();
     const { container, rerender } = render(<TaskAgents task={task({})} />);
     await user.click(screen.getByRole("button", { name: "Edit" }));
-    rerender(<TaskAgents task={task({ status: "in_progress", agentCommand: "claude" })} />);
+    rerender(<TaskAgents task={task({ status: "done", agentCommand: "claude" })} />);
     expect(container.firstElementChild).toHaveFocus();
   });
 
@@ -273,9 +273,35 @@ describe("TaskAgents", () => {
   it("marks only task-level overrides with the dot, and locks by status alone", () => {
     const { container, rerender } = render(<TaskAgents task={task({ agent: "codex" })} />);
     expect(container.querySelectorAll(".sb-ov-dot")).toHaveLength(1);
-    rerender(<TaskAgents task={task({ status: "in_progress" })} />);
+    rerender(<TaskAgents task={task({ status: "done" })} />);
     expect(container.querySelectorAll(".sb-ov-dot")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("edits only the reviewer of a task in review (#4624)", async () => {
+    const user = userEvent.setup();
+    render(<TaskAgents task={task({ status: "reviewing", agentCommand: "claude" })} />);
+    expect(screen.getByText(/Only the reviewer can still be changed/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("combobox", { name: "Review agent" })).toHaveFocus();
+    await findDropdownsWithOption("Claude Code");
+
+    const review = screen.getByRole("combobox", { name: "Review agent" });
+    expect(screen.getByRole("combobox", { name: "Reviewer model" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Worker agent" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Worker model" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Host" })).toBeNull();
+    // Worker and host stay as text.
+    expect(screen.getByText("Worker")).toBeInTheDocument();
+    expect(screen.getByText("Host")).toBeInTheDocument();
+    pickDropdownOption(review, "claude");
+    expect(updateTask).toHaveBeenCalledWith(1, { reviewAgent: "claude" });
+  });
+
+  it("has no Edit while a review is running or starting, and says why (#4624)", () => {
+    render(<TaskAgents task={task({ status: "reviewing", reviewInFlight: true })} />);
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getByText(/a review is running or starting/)).toBeInTheDocument();
   });
 
   it("says so when the agent list cannot be loaded", async () => {

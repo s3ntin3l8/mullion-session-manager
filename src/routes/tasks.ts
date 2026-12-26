@@ -47,6 +47,7 @@ import { stopHermesRunQuietly } from "../services/hermes-task-review.js";
 import { resolveMaxAutoReturnRounds } from "../services/task-reconciler.js";
 import { inconclusiveRetryDueAt } from "../services/task-late-findings.js";
 import { taskConfigEditRefusal } from "../services/task-config-edit.js";
+import { isReviewInFlight } from "../services/task-reviewer-choice.js";
 import {
   deleteTaskBranch,
   deleteTaskBranchOnOrigin,
@@ -282,6 +283,7 @@ function withAutoReturnCapped<
     reviewProviderResetAt: Date | null;
     reviewProviderLimitedSessionId: number | null;
     reviewProviderLimitedCommand: string | null;
+    reviewSpawnClaimedAt: Date | null;
     status: string;
     mergeError: string | null;
     mergeWaiting: boolean;
@@ -316,7 +318,10 @@ function withAutoReturnCapped<
   | "reviewProviderResetAt"
   | "reviewProviderLimitedSessionId"
   | "reviewProviderLimitedCommand"
+  | "reviewSpawnClaimedAt"
 > & {
+  /** #4624 — a review is running or starting, so the reviewer cannot be changed. */
+  reviewInFlight: boolean;
   /** The parked red check was a timeout or infrastructure failure and the one re-run is unspent / spent. */
   ciRerun: "offered" | "requested" | null;
   autoReturnCapped: boolean;
@@ -339,6 +344,7 @@ function withAutoReturnCapped<
     reviewProviderResetAt,
     reviewProviderLimitedSessionId: _limitedSessionId,
     reviewProviderLimitedCommand,
+    reviewSpawnClaimedAt: _reviewSpawnClaimedAt,
     ...rest
   } = row;
   const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
@@ -369,6 +375,7 @@ function withAutoReturnCapped<
       : null,
     ...mergeHuman.reviewPostFlags(reviewPostPending),
     mergeOverridable: isMergeOverridable(row),
+    reviewInFlight: isReviewInFlight(row),
     autoReturnCapped:
       row.autoReturnRounds >= resolveMaxAutoReturnRounds(project, taskMaster.maxAutoReturnRounds),
     inconclusiveRetryAt: retryDueAt ? retryDueAt.toISOString() : null,

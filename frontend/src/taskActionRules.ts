@@ -35,12 +35,20 @@ export function epicOfMark(t: Task): number | null {
 export const canReorderQueue = (t: Task) =>
   t.status === "backlog" || t.status === "ready" || t.status === "claimed";
 
-/** The worker, reviewer and model choices are locked once a worker claimed. */
+/** The worker, model and host choices are locked once a worker claimed. */
 export const isAgentConfigEditable = (t: Task) =>
   t.status === "backlog" ||
   (t.status === "ready" && t.agentCommand === null) ||
   t.status === "failed" ||
   t.status === "cancelled";
+
+/** After the claim, only the reviewer and its model can still change (#4624). */
+export const isReviewerOnlyStatus = (t: Task) =>
+  t.status === "claimed" || t.status === "in_progress" || t.status === "reviewing";
+
+/** Mirrors services/task-config-edit.ts: not while a review runs or starts. */
+export const isReviewerEditable = (t: Task) =>
+  isAgentConfigEditable(t) || (isReviewerOnlyStatus(t) && !t.reviewInFlight);
 
 /**
  * A failed task with a branch is retried on the host it ran on (its branch lives

@@ -64,6 +64,8 @@ const TASK_ROW_COLUMNS = {
   // here or they arrive as `undefined`.
   reviewRunId: tasks.reviewRunId,
   reviewRunIngestedId: tasks.reviewRunIngestedId,
+  // #4624 — read only to derive `reviewInFlight` (withAutoReturnCapped strips it).
+  reviewSpawnClaimedAt: tasks.reviewSpawnClaimedAt,
   reviewRunDispatchedAt: tasks.reviewRunDispatchedAt,
   // #4096 — the provider's rate limit holds the review while the limited run
   // is still the task's own; `withAutoReturnCapped` turns the pair into

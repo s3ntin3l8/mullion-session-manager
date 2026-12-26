@@ -24,6 +24,7 @@ import { resolveCliModel, resolveOpenCodeModel } from "./task-model-resolve.js";
 import { resolveReviewerSmallModel } from "./task-model-patch.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
+import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
 import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
 import { pushFinishedRebases } from "./task-rebase-push.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
@@ -88,17 +89,6 @@ import { isParkedWithoutCommit } from "./task-unchanged-round.js";
  * under the old code (already stuck with no reviewer today) — never a burst
  * of already-reviewed tasks.
  */
-// A claim survives only as long as the in-process work between claiming it
-// and either spawning or clearing it (clearReviewSpawnClaim's own catch
-// paths) — a process crash/redeploy mid-claim leaves it stuck non-null
-// forever with no other code path that ever clears it (unlike
-// reviewSessionId, nothing outside this pass's own CAS reads it). 10 minutes
-// is generous relative to what's actually in that window (one CI lookup,
-// one spawn), so a claim still standing past it is treated as abandoned and
-// reclaimed on the next tick rather than the task quietly losing its
-// reviewer forever to a redeploy that happened at the wrong instant.
-const REVIEW_SPAWN_CLAIM_STALE_MS = 10 * 60_000;
-
 async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
   // Same gate as the "→ reviewing" transition itself (Hermes review, PR
@@ -283,6 +273,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
                 eq(tasks.status, "reviewing"),
                 isNull(tasks.reviewSessionId),
                 isNull(tasks.reviewRunId),
+                reviewerChoiceUnchanged(task), // #4624
                 or(
                   isNull(tasks.reviewSpawnClaimedAt),
                   lt(tasks.reviewSpawnClaimedAt, new Date(now - REVIEW_SPAWN_CLAIM_STALE_MS)),
@@ -346,4 +337,4 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   );
 }
 
-export { REVIEW_SPAWN_CLAIM_STALE_MS, processPendingReviewSpawns };
+export { processPendingReviewSpawns };
