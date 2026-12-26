@@ -17,6 +17,7 @@ import { markTaskMerged, notifyTaskMerged } from "./task-merged.js";
 import { CLEARED_MERGE_ERROR, mergeRecordedSet, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { holdBlockedPullRequest } from "./task-merge-blocked.js";
+import { holdCancelledMergeChecks } from "./task-merge-cancelled.js";
 import { holdForStaleBase, type RefreshOutcome } from "./task-merge-stale-base.js";
 import {
   attemptAutoRebase,
@@ -440,6 +441,16 @@ async function attemptMerge(
         if (
           unstableCheckRuns.length > 0 &&
           (await attemptSelfHealPrTitle(app, task, repoRef, token, pr.title, unstableCheckRuns))
+        ) {
+          return;
+        }
+        if (
+          await holdCancelledMergeChecks(app, task, {
+            repoRef,
+            headSha: pr.headSha,
+            runs: unstableCheckRuns,
+            answered: checkRuns.ok,
+          })
         ) {
           return;
         }

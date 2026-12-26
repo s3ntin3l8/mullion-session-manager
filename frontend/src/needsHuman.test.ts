@@ -62,6 +62,13 @@ describe("needsHumanText", () => {
     expect(isMergeNeedsHumanReason("workflow-merge")).toBe(true);
   });
 
+  it("names a cancelled check holding the merge as merge-tied", () => {
+    expect(needsHumanText("merge-check-cancelled")).toBe(
+      "a check was cancelled on GitHub and Mullion could not get it to pass",
+    );
+    expect(isMergeNeedsHumanReason("merge-check-cancelled")).toBe(true);
+  });
+
   it("reads a missing reason as the round cap — the original, still most common, case", () => {
     expect(needsHumanText(null)).toBe("round cap reached");
     expect(needsHumanText(undefined)).toBe("round cap reached");

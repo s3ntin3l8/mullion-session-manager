@@ -1250,6 +1250,20 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   Re-run the check on GitHub (or with **Re-run failed jobs** when the card names
   a timeout): the task approves itself once it passes. Pushing a
   new commit also re-arms the task.
+- `merge-check-cancelled` — the same, after approval. The task stays `done` and
+  no worker is started. While the merge waits, a cancelled check on the PR's
+  current head, with no check red, is re-run by the merge sweep (both the
+  `unstable` and the `blocked` merge state), with the same limit of two re-runs
+  per head commit and the same three minutes between them as in review; a new
+  head starts over. A workflow run that still has queued or running jobs is
+  waited for, and a request GitHub could not be asked (rate limit, network)
+  costs nothing. Meanwhile the task reads, for example, "Mobile CI was cancelled
+  on GitHub; re-running it (1 of 2)". The task needs a person when the limit is
+  used up, GitHub refuses the re-run, or the check is not an Actions run of the
+  repository; the message names the check. **Re-run failed jobs** then asks once
+  per head commit, on the PR's current head (which an automatic rebase may have
+  moved past the reviewed one). The reason goes away with the merge error once
+  the check passes, and the PR merges as usual.
 - `review-inconclusive` — both review attempts (the first and the automatic
   re-run) ended without a verdict. Click **Retry review**, use `mullion review`
   or `request_review` from another session to dispatch a Hermes review for the
@@ -1305,7 +1319,8 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 are merge holds that clear themselves when the cause goes away: the conflict or
 the threads are gone, the status settles, the merge error changes, or the PR
 merges. The first two are set whatever the task's status (`reviewing` or
-`done`); the last two are set on a `done` task.
+`done`); the last two are set on a `done` task. `merge-check-cancelled` is one
+too: it is set on a `done` task and clears once the check passes.
 
 - `off-branch` — the task's worktree is not on the task's branch and could not
   be put back (another branch, diverged, behind, or an unfinished rebase or

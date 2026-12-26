@@ -2,7 +2,7 @@
 // is at its size ceiling, so its tests live here.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { rerunFailedJobs, rerunJob } from "../../src/services/github-write.js";
+import { isWorkflowRunActive, rerunFailedJobs, rerunJob } from "../../src/services/github-write.js";
 import { GitHubApiError } from "../../src/services/github.js";
 import { resetGitHubRateLimitForTests } from "../../src/services/github-fetch.js";
 
@@ -45,6 +45,38 @@ describe("rerunFailedJobs", () => {
   it("propagates an error that is not a refusal, so the caller can tell 'could not ask'", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(500, { message: "boom" }));
     await expect(rerunFailedJobs("tok", "owner", "repo", 42)).rejects.toBeInstanceOf(
+      GitHubApiError,
+    );
+  });
+});
+
+describe("isWorkflowRunActive", () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    resetGitHubRateLimitForTests();
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["queued", true],
+    ["in_progress", true],
+    ["completed", false],
+  ])("reads a %s run", async (status, active) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { status }));
+    await expect(isWorkflowRunActive("tok", "owner", "repo", 42)).resolves.toBe(active);
+  });
+
+  it("answers false when the read is refused, and throws when GitHub cannot be asked", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { message: "Resource not accessible" }));
+    await expect(isWorkflowRunActive("tok", "owner", "repo", 42)).resolves.toBe(false);
+    fetchMock.mockResolvedValueOnce(jsonResponse(500, { message: "boom" }));
+    await expect(isWorkflowRunActive("tok", "owner", "repo", 42)).rejects.toBeInstanceOf(
       GitHubApiError,
     );
   });

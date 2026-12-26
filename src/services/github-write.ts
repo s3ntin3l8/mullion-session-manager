@@ -1280,6 +1280,32 @@ export async function rerunFailedJobs(
 }
 
 /**
+ * Does a workflow run still have queued or running jobs? GitHub refuses to
+ * re-run such a run. A refused read answers `false`, leaving the re-run itself
+ * to say what GitHub allows; a rate limit or network error throws.
+ */
+export async function isWorkflowRunActive(
+  token: string,
+  owner: string,
+  repo: string,
+  runId: number,
+): Promise<boolean> {
+  try {
+    const run = await githubRequest<{ status?: string }>(
+      token,
+      owner,
+      repo,
+      "GET",
+      `/actions/runs/${runId}`,
+    );
+    return !!run?.status && run.status !== "completed";
+  } catch (err) {
+    if (err instanceof GitHubWriteScopeError) return false;
+    throw err;
+  }
+}
+
+/**
  * Converts a draft PR to ready-for-review — GraphQL-only, see
  * githubGraphQL's own doc comment. Takes the PR's GraphQL node id (from
  * createPullRequest/getPullRequestByNumber's own `nodeId`), not its REST

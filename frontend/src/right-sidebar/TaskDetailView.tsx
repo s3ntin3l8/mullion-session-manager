@@ -384,6 +384,9 @@ export function TaskDetailView({
           {task.needsHumanReason === "blocked-threads" && (
             <BlockingAlertDetail taskId={task.id} raw={task.mergeBlockedThreads} />
           )}
+          {task.needsHumanReason === "merge-check-cancelled" && task.ciRerun && (
+            <RerunFailedJobsButton taskId={task.id} requested={task.ciRerun === "requested"} />
+          )}
         </HumanCallout>
       )}
 

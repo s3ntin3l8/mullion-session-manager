@@ -21,6 +21,7 @@ const {
   mockResolveGitHubToken,
   mockGetPullRequestByNumber,
   mockRerunJob,
+  mockRerunFailedJobs,
   mockFetchRunsForHeadChecked,
   mockFetchCheckRunsForHead,
   mockGetJobs,
@@ -29,6 +30,7 @@ const {
   mockResolveGitHubToken: vi.fn(),
   mockGetPullRequestByNumber: vi.fn(),
   mockRerunJob: vi.fn(),
+  mockRerunFailedJobs: vi.fn().mockResolvedValue(true),
   mockFetchRunsForHeadChecked: vi.fn(),
   mockFetchCheckRunsForHead: vi.fn(),
   mockGetJobs: vi.fn(),
@@ -46,6 +48,8 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getPullRequestByNumber: mockGetPullRequestByNumber,
   rerunJob: mockRerunJob,
+  rerunFailedJobs: mockRerunFailedJobs,
+  isWorkflowRunActive: async () => false,
 }));
 vi.mock("../../src/services/github.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -442,17 +446,18 @@ describe("#2904 — a non-Actions status stuck pending after green CI", () => {
       await reconcileTasks(app);
 
       // The cancelled check is the blocker, and re-uploading the coverage
-      // cannot unblock it: nothing is re-run and no budget is spent.
+      // cannot unblock it: no upload is re-run and no coverage budget is spent.
       expect(mockRerunJob).not.toHaveBeenCalled();
       const row = getTask(app, id);
       expect(row.coverageReuploadCount).toBe(0);
       expect(row.coverageReuploadHeadSha).toBeNull();
       // Not a provider stall: nobody is flagged for it.
       expect(row.needsHumanReason).toBeNull();
-      // The arm's own message stands (it names what has not passed), and it
-      // is not the stall's wording.
-      expect(row.mergeError).toMatch(/^Waiting for 2 checks: /);
-      expect(row.mergeWaiting).toBe(false);
+      // The cancelled check is re-run instead, and the message names it.
+      expect(row.mergeError).toBe(
+        "test-node / test-merge was cancelled on GitHub; re-running it (1 of 2)",
+      );
+      expect(row.mergeWaiting).toBe(true);
     } finally {
       // Closed even when an assertion fails: a leaked app keeps the hooks
       // socket bound, and the NEXT test cannot even build one.

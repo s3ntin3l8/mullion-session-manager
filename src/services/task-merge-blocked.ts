@@ -43,6 +43,7 @@ import {
 import type { GitHubRepoRef } from "./git-remote.js";
 import { readPrCheckRuns, type PrCheckRuns } from "./pr-check-runs.js";
 import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
+import { holdCancelledMergeChecks } from "./task-merge-cancelled.js";
 import {
   describeBlockingThreads,
   recordMergeError,
@@ -362,14 +363,21 @@ export async function holdBlockedPullRequest(
   let needsHumanReason: MergeNeedsHumanReason | undefined = blockedDetail
     ? "blocked-threads"
     : undefined;
-  let checkRuns: PrCheckRuns | null = null;
-  if (!explainedByReview) {
-    // The PR's check runs — the shared lookup, which also says whether
-    // GitHub answered: "no checks" and "couldn't ask" are different
-    // answers, and only a list that was actually read can name a stuck
-    // status. An unreadable list leaves the generic message in place.
-    checkRuns = await readPrCheckRuns(app, task, token, repoRef, headSha, "blocked-merge");
-  }
+  // The PR's check runs — the shared lookup, which also says whether
+  // GitHub answered: "no checks" and "couldn't ask" are different
+  // answers, and only a list that was actually read can name a stuck
+  // status. An unreadable list leaves the generic message in place.
+  const read = await readPrCheckRuns(app, task, token, repoRef, headSha, "blocked-merge");
+  // A cancelled check is re-run whatever else holds the PR; it is only named
+  // when nothing else explains the hold.
+  const cancelledHeld = await holdCancelledMergeChecks(
+    app,
+    task,
+    { repoRef, headSha, runs: read.ok ? read.runs : [], answered: read.ok },
+    !explainedByReview,
+  );
+  if (cancelledHeld) return "held";
+  const checkRuns: PrCheckRuns | null = explainedByReview ? null : read;
   const runs = checkRuns?.ok ? checkRuns.runs : [];
   const waitingChecks = waitingChecksMessage(runs);
   if (checkRuns && waitingChecks) message = waitingChecks;

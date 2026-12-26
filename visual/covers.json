@@ -74,6 +74,12 @@
     "frontend/src/unified-board/taskLanes.ts",
     "src/shared/task-queue-order.ts"
   ],
+  "tasks-merge-cancelled": [
+    "frontend/src/right-sidebar/RerunFailedJobsButton.tsx",
+    "frontend/src/right-sidebar/TaskDetailView.tsx",
+    "frontend/src/needsHuman.ts",
+    "frontend/src/taskStatusModel.ts"
+  ],
   "tasks-new-plan": ["frontend/src/unified-board/NewTaskForm.tsx"],
   "tasks-filter-menu": [
     "frontend/src/unified-board/FilterPopover.tsx",

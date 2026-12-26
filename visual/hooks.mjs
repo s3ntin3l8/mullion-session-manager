@@ -14,6 +14,7 @@ import {
   transcriptEnd,
   transcriptEndPattern,
 } from "../scripts/demo/seed.mjs";
+import { seedTasksMergeCancelled } from "./hooks-tasks-merge-cancelled.mjs";
 
 // Scenes that show a held transcript in a terminal, by the script they open.
 const HELD_SCRIPT = {
@@ -1027,6 +1028,8 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   const demoUrl = cfg.demo.url;
   if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
+  if (scene.name === "tasks-merge-cancelled")
+    await seedTasksMergeCancelled(context, demoUrl, patchGet);
   if (scene.name === "tasks-connection-lost") await stubConnectionLostTasks(context, demoUrl);
   if (scene.name === "tasks-overlap-hold") await stubOverlapHold(context);
   // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is
