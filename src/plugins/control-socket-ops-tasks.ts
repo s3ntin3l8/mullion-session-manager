@@ -31,6 +31,21 @@ export const relayOps: Record<string, OpSpec> = {
     ["full", "session"],
     onSession((id) => ({ method: "POST", url: `/api/sessions/${enc(id)}/task-push` })),
   ),
+  // #4620 — a feature build's orchestrator says why its turn ends. Pinned to
+  // the caller's own session like tasks.push; routes/task-feature.ts further
+  // requires it to be a feature-mode task's worker.
+  "tasks.stop": routeOp(
+    ["full", "session"],
+    onSession((id, { body }) => ({
+      method: "POST",
+      url: `/api/sessions/${enc(id)}/task-stop`,
+      payload: json({ kind: body?.kind, note: body?.note }),
+    })),
+  ),
+  "tasks.done": routeOp(
+    ["full", "session"],
+    onSession((id) => ({ method: "POST", url: `/api/sessions/${enc(id)}/task-done` })),
+  ),
   // Status of the latest review run for the caller's PR, and stopping a run the
   // caller's own session dispatched (routes/review-relay.ts enforces that).
   "reviews.status": routeOp(

@@ -131,6 +131,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `task list/get` / `list_tasks` / `get_task`                                                              | full or session; other projects only for a coordinator the target accepts |
 | `task retry/start/close/archive/unarchive` / `retry_task` / `start_task` / `close_task` / `archive_task` | **full only**                                                             |
 | `task push` / `push_task_branch`                                                                         | full or session; own task only                                            |
+| `task stop/done` / `stop_feature_task` / `finish_feature_task`                                           | full or session; own feature build only                                   |
 | `dock start/stop/list` (`docks.*`)                                                                       | full or session; own project only                                         |
 | `dock config get/set` / `get_dock_config` / `set_dock_config`                                            | full or session; own project only                                         |
 | `project setup` / `get_setup_recipe` / `set_setup_recipe` / `wait_for_setup`                             | full or session; own project only                                         |
@@ -549,6 +550,25 @@ the operator approves it, and tells you the outcome:
 
 It needs the task to have a pull request already; Mullion opens the first
 draft PR itself when you finish your turn.
+
+## Ending a turn in a feature build
+
+This applies only to the worker session of a Task Master **feature build** (an
+epic built as one task). Ending your turn does not finish the task, so say what
+it means:
+
+- You are waiting for child sessions: just end your turn. A child's result is
+  typed into your session when it finishes.
+- A person has to look or decide: `mullion task stop --kind plan|preview|question
+--note "<what to look at or decide>"` (MCP: `stop_feature_task`), then end your
+  turn. The answer is typed into your session.
+- The feature is complete and committed: `mullion task done` (MCP:
+  `finish_feature_task`), then end your turn. It is refused while a child is
+  still in a turn or the worktree is dirty. Call it again after each later round
+  of fixes.
+
+If you end a turn with none of these and no child working, you are reminded
+twice, and then the task stops for a person.
 
 ## Asking for a review
 

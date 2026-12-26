@@ -853,6 +853,7 @@ export class Session extends SessionRuntime {
       questionAt: this.questionAt,
       lastTurnEndedAt: this.attention.lastTurnEndedAt,
       turnResumedAt: this.attention.turnResumedAt,
+      lastGenuineUserInputAt: this.lastGenuineUserInputAt,
       eventSeqHead: this.eventSeqHead,
       agentTurnInFlight: this.agentTurnInFlight,
       // Issue #1735 — the last turn end that meant "the work is done".

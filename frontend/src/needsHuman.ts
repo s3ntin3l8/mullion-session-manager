@@ -27,7 +27,8 @@ export type NeedsHumanReason =
   | "dirty-worktree"
   | "off-branch"
   | "head-diverged"
-  | "review-return-failed";
+  | "review-return-failed"
+  | "feature-stop";
 
 /** The review-loop reasons that name a parked CI check — red, or (#3604
  * `ci-cancelled`) cancelled and not re-run, or a code-scanning check with alerts
@@ -219,6 +220,8 @@ export function needsHumanText(
       return "provider quota exhausted";
     case "review-return-failed":
       return "could not restart the worker";
+    case "feature-stop":
+      return "the feature build waits for you";
     case "head-diverged":
       return "the worktree and pull request heads have diverged";
     case "dirty-worktree":

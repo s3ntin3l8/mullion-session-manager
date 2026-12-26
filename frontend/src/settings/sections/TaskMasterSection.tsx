@@ -43,6 +43,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
   const [inReviewDraft, setInReviewDraft] = useState<number | null>(null);
   const [startDraft, setStartDraft] = useState<number | null>(null);
   const [budgetDraft, setBudgetDraft] = useState<number | null>(null);
+  const [featureBudgetDraft, setFeatureBudgetDraft] = useState<number | null>(null);
   const [throttleDraft, setThrottleDraft] = useState<number | null>(null);
   const [graceDraft, setGraceDraft] = useState<number | null>(null);
   const [maxParkDraft, setMaxParkDraft] = useState<number | null>(null);
@@ -277,6 +278,25 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
             setBudgetDraft(null);
             updateSettings({
               taskMaster: { budgetMinutes: clampNumberFieldOnCommit(v, 0, 10080) },
+            });
+          }}
+        />
+      </Row>
+      <Row
+        label="Feature build budget"
+        desc="The time limit of a feature build, in place of the per-task budget. Time spent waiting for you or for a rate limit is not counted. 0 means no limit."
+      >
+        <NumberField
+          value={featureBudgetDraft ?? resolved.featureBudgetHours}
+          min={0}
+          max={720}
+          width={46}
+          suffix={(featureBudgetDraft ?? resolved.featureBudgetHours) === 0 ? "no limit" : "hours"}
+          onChange={setFeatureBudgetDraft}
+          onCommit={(v) => {
+            setFeatureBudgetDraft(null);
+            updateSettings({
+              taskMaster: { featureBudgetHours: clampNumberFieldOnCommit(v, 0, 720) },
             });
           }}
         />

@@ -55,6 +55,7 @@ import {
   requestTriage,
   triageStatus,
 } from "./tools-review.mjs";
+import { stopFeatureTask, finishFeatureTask } from "./tools-feature.mjs";
 import {
   listProjects,
   listActions,
@@ -182,6 +183,8 @@ export const TOOLS = [
   getScrollback,
   getSessionTranscript,
   pushTaskBranch,
+  stopFeatureTask,
+  finishFeatureTask,
   listTasks,
   getTask,
   retryTask,

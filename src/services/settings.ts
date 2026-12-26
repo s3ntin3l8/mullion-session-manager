@@ -354,6 +354,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     // the cap is only a backstop against a loop that never converges.
     maxAutoReturnRounds: 10,
     maxInReview: 0,
+    featureBudgetHours: 24,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
     roundModels: {},
@@ -917,6 +918,11 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
             fallback: DEFAULT_SETTINGS.taskMaster.maxInReview,
           })
         : DEFAULT_SETTINGS.taskMaster.maxInReview,
+      featureBudgetHours: safeNumber(settings.taskMaster.featureBudgetHours, {
+        min: 0,
+        max: 720,
+        fallback: DEFAULT_SETTINGS.taskMaster.featureBudgetHours,
+      }),
     },
     reviewRelay: {
       provider: settings.reviewRelay.provider === "hermes" ? "hermes" : "none",

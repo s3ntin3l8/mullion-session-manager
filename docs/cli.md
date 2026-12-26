@@ -76,6 +76,8 @@ mullion task close <id> [--reason <text>]
 mullion task archive <id>
 mullion task unarchive <id>
 mullion task push
+mullion task stop --kind plan|preview|question --note <text>
+mullion task done
 mullion issue lint --title <t> --body-file <path> [--label <l>]...
 mullion dock start|stop|list
 mullion file read <path> | write <path> [--create] [--expected-mtime <ms>] | ls [<path>]
@@ -309,6 +311,9 @@ $M browser screenshot $S --out /tmp/shot.png
 - `task push` — pushes the current Task Master task's branch and opens its
   pull request (`tasks.push`; reachable at full or session scope for the
   caller's own task).
+- `task stop --kind <kind> --note <text>` / `task done` — a feature build's
+  worker waits for a person, or declares the feature finished (`tasks.stop` /
+  `tasks.done`; full or session scope, own task only).
 
 ### issue
 

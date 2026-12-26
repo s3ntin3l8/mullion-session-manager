@@ -206,6 +206,9 @@ export interface ToolInFlight {
 }
 
 export interface SessionInfo {
+  /** When a person last typed into the terminal (not Mullion or an agent).
+   * Absent from a host running an older build. */
+  lastGenuineUserInputAt?: number | null;
   id: string;
   cwd: string;
   /** The shell's current working directory as last announced via an OSC 7

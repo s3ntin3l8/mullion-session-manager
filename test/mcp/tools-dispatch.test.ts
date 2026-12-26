@@ -71,6 +71,8 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   get_scrollback: { args: {}, reaches: "op:sessions.scrollback" },
   get_session_transcript: { args: {}, reaches: "op:sessions.transcript" },
   push_task_branch: { args: {}, reaches: "op:tasks.push" },
+  stop_feature_task: { args: { kind: "plan", note: "n" }, reaches: "op:tasks.stop" },
+  finish_feature_task: { args: {}, reaches: "op:tasks.done" },
   list_tasks: { args: {}, reaches: "op:tasks.list" },
   get_task: { args: { taskId: "t1" }, reaches: "op:tasks.get" },
   retry_task: { args: { taskId: "t1" }, reaches: "op:tasks.retry" },

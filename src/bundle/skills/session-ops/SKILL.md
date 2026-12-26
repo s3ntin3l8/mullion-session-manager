@@ -294,4 +294,5 @@ owner/name` with `--pr` (MCP: `repo` + `pr_number`). The repository must be
   own project's tasks, and other projects' only if yours is a coordinator they accept.
   Task Master writes (`task retry|start|close|archive|unarchive`, or `retry_task`/
   `start_task`/`close_task`/`archive_task`) are **full scope only** — only `mullion task push` /
-  `push_task_branch` is reachable at session scope (for your own task).
+  `push_task_branch` is reachable at session scope (for your own task), and in a feature
+  build `mullion task stop|done`.

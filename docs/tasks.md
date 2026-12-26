@@ -301,6 +301,11 @@ waiting for a free concurrency slot. It never holds a session; see the
     the task is running; an unstarted epic task goes back to `backlog`.
   - The auto-approve sweep never approves or merges a feature build, also in a
     project with auto-approve on. A person approves it.
+  - Its worker ends a turn to wait for its child sessions or for you
+    (`mullion task stop`), and finishes with `mullion task done`. Its time limit
+    is **Settings → Task Master → Feature build budget** (24 hours by default;
+    waiting is not counted). Details:
+    [`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701).
 - **Ready tasks are claimed, and queued ones dispatched, in this order**
   (`shared/task-queue-order.ts`, which the board uses too):
   1. tasks marked **Do next**, the earliest mark first, each with the tasks it
