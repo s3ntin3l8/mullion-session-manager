@@ -61,7 +61,12 @@ candidate (`task-file-overlap.ts`).
   (`startedAt >= queuedAt`). A task already running then was counted by
   auto-claim, or a manual retry chose to run next to it: a retry finishes
   existing work. A later start means auto-claim did not count that task,
-  typically because it was still queued for a blocker.
+  typically because it was still queued for a blocker. For a resume that
+  auto-claim queues, `queuedAt` is the time the sweep read the holders, not
+  the time of the claim, so a start during the sweep counts as later. A file
+  hold leaves a retry's wait for its host standing (`retryHostId`,
+  `retryStrandedOnHost`); the API reports no `retryHostId` meanwhile, so the
+  card offers no "Start fresh".
 - The resume of a rate-limit park is held by auto-claim:
   once its reset has passed it is held like any other, and keeps its place as a
   resume (also while auto-claim is paused) when the hold ends.

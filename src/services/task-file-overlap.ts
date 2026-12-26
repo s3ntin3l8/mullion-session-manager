@@ -309,14 +309,19 @@ export async function createFileOverlapGate(
 ): Promise<{
   check(task: FileOverlapCandidate): boolean;
   claimed(task: FileOverlapCandidate): Promise<void>;
+  /** When the holders were read, as `enqueueTask` options. */
+  asOf: { overlapCheckedAt: Date };
 }> {
   const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
   // No git calls at all while no candidate names such a file.
   const active =
     avoidFileOverlap && candidates.some((c) => countedPaths(c.body, fileOverlapIgnore).length > 0);
+  // Taken before the holders are read: a start during the read is a later one.
+  const asOf = { overlapCheckedAt: new Date() };
   const holders = active ? await loadHolders(app) : [];
 
   return {
+    asOf,
     /** True when the task must wait; records why on its row. */
     check(task) {
       let reason: string | null = null;
@@ -340,8 +345,9 @@ export async function createFileOverlapGate(
 
 /**
  * Writes (or with `null` clears) a queued task's hold reason. A hold is a plain
- * wait: it ends any give-up clock and a retry's wait for its host, and only a
- * hold reason is ever cleared.
+ * wait: it ends any give-up clock, and only a hold reason is ever cleared. A
+ * retry's wait for its host is left standing: only a positive "the branch is on
+ * origin" may withdraw its confirmation (#3232, task-retry-host.ts).
  */
 export function recordQueuedOverlapHold(
   app: FastifyInstance,
@@ -361,8 +367,6 @@ export function recordQueuedOverlapHold(
       failureReason: reason,
       dispatchHeld: false,
       dispatchFailingSince: null,
-      // Held for a file, not for a host: no "Start fresh" offer.
-      ...(reason === null ? {} : { retryHostId: null, retryStrandedOnHost: false }),
     })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
     .run();

@@ -8,11 +8,27 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import Fastify from "fastify";
+import type * as GitBranchChangesModule from "../../src/services/git-branch-changes.js";
 import type * as HostGitModule from "../../src/services/host-git.js";
 import { connectTestChannel, seedHost } from "../helpers/hosts.js";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
+// Real git, with a moment for a test to act while the sweep is reading it.
+const duringBranchRead = vi.hoisted(() => ({ run: null as null | (() => void) }));
+vi.mock("../../src/services/git-branch-changes.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof GitBranchChangesModule>();
+  return {
+    ...actual,
+    readBranchChanges: (...args: Parameters<typeof actual.readBranchChanges>) => {
+      duringBranchRead.run?.();
+      duringBranchRead.run = null;
+      // A branch with no commits, for a test that needs only the read itself.
+      if (args[0].branch === "reader") return Promise.resolve({ key: "reader", files: [] });
+      return actual.readBranchChanges(...args);
+    },
+  };
+});
 vi.mock("../../src/services/task-dispatch.js", () => ({
   dispatchQueuedTasks: vi.fn(async () => {}),
   dispatchReviewCapHeld: vi.fn(async () => {}),
@@ -37,7 +53,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects, settings, sessions, hosts } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
-const { createFileOverlapGate, extractNamedPaths } =
+const { createFileOverlapGate, createStartedOverlapGate, extractNamedPaths } =
   await import("../../src/services/task-file-overlap.js");
 const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
@@ -103,6 +119,7 @@ describe("auto-claim file-overlap hold", () => {
   afterEach(() => {
     cleanup?.();
     cleanup = null;
+    duringBranchRead.run = null;
     vi.useRealTimers();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
@@ -290,6 +307,52 @@ describe("auto-claim file-overlap hold", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(getTask(parked)).toMatchObject({ status: "claimed", failureReason: null });
   });
+
+  // #4567 — through the real producer: auto-claim queues the resume.
+  it.each(["while the sweep was still running", "after it was queued"])(
+    "holds an auto-claimed resume for an uncounted task that started %s",
+    async (when) => {
+      const projectId = insertProject();
+      // Its branch is what the sweep reads after it has listed the holders.
+      insertTask(projectId, {
+        status: "in_progress",
+        body: "`src/other.ts`",
+        branchName: "reader",
+        baseSha: "base",
+      });
+      // Not a holder when the sweep lists them, like a task waiting for a blocker.
+      const other = insertTask(projectId, { status: "failed", body: "`src/a.ts`" });
+      const parked = insertTask(projectId, {
+        body: "`src/a.ts`",
+        failureReason: RATE_LIMIT_PARK_REASON,
+        rateLimitUntil: new Date(Date.now() - 1_000),
+        resumeQueued: true,
+        branchName: "mullion/task-parked",
+      });
+      const startOther = () => {
+        app.db
+          .update(tasks)
+          .set({ status: "in_progress", startedAt: new Date() })
+          .where(eq(tasks.id, other))
+          .run();
+      };
+      if (when === "while the sweep was still running") {
+        duringBranchRead.run = () => {
+          startOther();
+          // The claim is then stamped in a later second than the start.
+          vi.setSystemTime(Date.now() + 5_000);
+        };
+      }
+
+      await runOneSweep();
+      expect(getTask(parked).status).toBe("claimed");
+      if (when === "after it was queued") startOther();
+
+      expect(await createStartedOverlapGate(app).check(getTask(parked))).toBe(
+        `${FILE_OVERLAP_HOLD_PREFIX}task #${other} is changing src/a.ts`,
+      );
+    },
+  );
 
   it("restores a park's marker when the hold clears without a claim", async () => {
     const projectId = insertProject();

@@ -285,11 +285,15 @@ describe("file-overlap hold at dispatch (#4354)", () => {
 
     await dispatchQueuedTasks(app);
 
+    // The confirmed wait for the host outlives the file hold (#3232).
     expect(row(app, parked.id)).toMatchObject({
       failureReason: reasonFor(holder.id),
-      retryHostId: null,
-      retryStrandedOnHost: false,
+      retryHostId: "gone",
+      retryStrandedOnHost: true,
     });
+    // The board offers no "Start fresh" meanwhile.
+    const res = await app.inject({ method: "GET", url: `/api/tasks/${parked.id}` });
+    expect(res.json()).toMatchObject({ retryHostId: null });
   });
 
   it("does not hold a retry queued while the holder was already running", async () => {

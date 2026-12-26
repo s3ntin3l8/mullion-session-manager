@@ -81,6 +81,11 @@ export async function enqueueTask(
     reviewAgent?: string | null;
     /** Queue directly before this task, while it is still `claimed`. */
     beforeTaskId?: number | null;
+    /**
+     * #4567 — when auto-claim read who holds which file. A resume is queued as
+     * of then, so a task that started since is one it still waits for.
+     */
+    overlapCheckedAt?: Date;
   },
 ): Promise<EnqueueTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
@@ -191,7 +196,7 @@ export async function enqueueTask(
       // walks "ready" top-down, which keeps the order between those it takes.
       // Only a drop on the board (`beforeTaskId`) asks for another place.
       boardOrder: nextBoardOrder(tx, "claimed"),
-      queuedAt: new Date(),
+      queuedAt: (keptBranch !== null && opts.overlapCheckedAt) || new Date(),
       resumeQueued: keptBranch !== null,
       worktreePath: keptBranch !== null ? current.worktreePath : predictedWorktreePath,
       branchName: keptBranch ?? branchName,
