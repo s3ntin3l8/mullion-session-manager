@@ -61,6 +61,8 @@ export function turnFinishedSinceClaim(
 // mid-work behind a long job, and the budget deadline (when one is set; `0` is
 // unlimited) is its backstop.
 const SHELL_TAIL_GRACE_MS = 5 * 60_000;
+// A job that is using the processor (a long test run) is waited for up to here.
+const SHELL_TAIL_BUSY_MAX_MS = 45 * 60_000;
 /** How long a no-commit worker may sit behind a shell tail before getting a nudge. */
 export const SHELL_TAIL_NUDGE_MS = 20 * 60_000;
 const SHELL_TAIL_STATUSES: ReadonlySet<SessionStatus> = new Set([
@@ -95,14 +97,18 @@ function isShellTailPast(
  * quiet). Every other status (awaiting_*, api_error, compacting, subagent,
  * exited, ...) is a real, separate reason not to hand off. The
  * commits-past-base check stays with the existing `checkReviewingGate`.
+ * While `usesCpu` says the session is working, the wait is
+ * `SHELL_TAIL_BUSY_MAX_MS` instead; it is only asked once the grace has passed.
  */
 export function isShellTailHandoff(
   derivedStatus: SessionStatus,
   info: SessionInfo | null,
   task: { claimedAt: Date | null },
   now: number,
+  usesCpu?: () => boolean,
 ): boolean {
-  return isShellTailPast(derivedStatus, info, task, now, SHELL_TAIL_GRACE_MS);
+  if (!isShellTailPast(derivedStatus, info, task, now, SHELL_TAIL_GRACE_MS)) return false;
+  return isShellTailPast(derivedStatus, info, task, now, SHELL_TAIL_BUSY_MAX_MS) || !usesCpu?.();
 }
 
 /**

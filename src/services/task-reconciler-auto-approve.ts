@@ -58,6 +58,7 @@ import {
   rebaseWorkerFinished,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
+import { hasUnpushedLateCommits } from "./task-late-commits.js";
 import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
 import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
@@ -1058,6 +1059,9 @@ async function attemptAutoApprove(
   if (comments !== "read") {
     return held(comments === "unavailable" ? "github-unavailable" : `review-comments-${comments}`);
   }
+
+  // #4570 — approving pushes the branch: not with commits this verdict never saw.
+  if (await hasUnpushedLateCommits(app, task, current.headSha)) return held("unpushed-commits");
 
   const outcome = await approveTask(app, task, project, "auto-approve");
   if (outcome.ok) {

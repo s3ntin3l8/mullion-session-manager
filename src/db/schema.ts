@@ -1787,6 +1787,12 @@ export const tasks = sqliteTable(
     // pushed after its attempt window must contain it (task-rebase-push.ts, #4260).
     // Null: unknown, then the current tip is required instead.
     rebaseSpawnBaseSha: text("rebase_spawn_base_sha"),
+    // The head Mullion last pushed to the task's branch, and when (every push
+    // goes through task-push-record.ts). Null: not pushed since this was added,
+    // or the host's agent could not say. task-late-commits.ts leases its push on
+    // this commit, so a head somebody else pushed is never overwritten.
+    lastPushedHeadSha: text("last_pushed_head_sha"),
+    lastPushedAt: integer("last_pushed_at", { mode: "timestamp_ms" }),
     // Rebase attempts that ended within RAPID_EXIT_MS without moving the PR
     // head. Refunded from `rebaseAttempts` until the cap, so a dead agent does
     // not spend the real attempts.

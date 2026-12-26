@@ -67,6 +67,8 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => {
 // this file's fake `app` (`{ config: {} } as never`) doesn't have; mocked
 // here the same way the other collaborators above are, so every existing
 // test in this file keeps working without a real DB.
+// Writes app.db, which the fake app here lacks.
+vi.mock("../../src/services/task-push-record.js", () => ({ recordTaskPush: vi.fn() }));
 vi.mock("../../src/services/task-github-sync.js", () => ({
   recordGithubSyncError: mockRecordGithubSyncError,
   clearGithubSyncError: mockClearGithubSyncError,

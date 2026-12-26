@@ -51,6 +51,7 @@
 // preparePromotion with promoteTaskToPR below) — its own caller
 // (task-reconciler.ts) never separately records a sync error itself, since
 // this module already does for every reason that deserves one.
+import { recordTaskPush } from "./task-push-record.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import type { FastifyInstance } from "fastify";
 import type { ComparedPush } from "./git-push.js";
@@ -682,6 +683,7 @@ async function pushForPromotion(
         "task promote: the worktree is only behind the task's branch on origin — not pushed",
       );
     } else {
+      recordTaskPush(app, task.id, value.pushedSha ?? null);
       clearDivergedPark(app, task);
     }
     return null;

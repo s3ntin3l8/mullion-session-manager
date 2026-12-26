@@ -739,7 +739,12 @@ ended since the claim and the ONLY thing keeping the session from deriving
 `finished` is outstanding **shell** tasks that have outlived
 `SHELL_TAIL_GRACE_MS` (5 minutes) past that turn end — outstanding
 agent/subagent/MCP background work still blocks the hand-off regardless
-(issue #428). This backstop feeds two places: the `in_progress → reviewing`
+(issue #428). A command that is still working is waited for longer (#4570):
+while a fresh resource report (`resources.sessions[<id>].busyCores`, at least
+`workingCores`) says the session is using the processor, the reconciler keeps
+waiting, up to `SHELL_TAIL_BUSY_MAX_MS` (45 minutes) after the turn ended and
+never past the task's time budget. Without a fresh report, or with an unknown
+use (an older agent), the 5 minutes stay, as they do for a waiting loop. This backstop feeds two places: the `in_progress → reviewing`
 handoff above (once the grace has elapsed, the reconciler stops waiting and
 runs the normal commits-past-base gate; a worker with no commits yet keeps
 waiting instead, since the gate could only fail it, and the budget is its
@@ -1223,6 +1228,25 @@ reviewing` transition itself — `task-reconciler.ts`'s
   commit. `clearStaleNeedsHumanReasons` (`task-stale-needs-human.ts`, called
   from `processReviewingPrState`) also clears a stale `head-diverged` reason
   when the local tip matches the PR head.
+
+  **Commits made after the handoff (#4570).** Every push for a task stores the
+  pushed commit and the time (`tasks.lastPushedHeadSha`/`lastPushedAt`,
+  `task-push-record.ts`; an agent too old to report the commit clears both).
+  Each tick, after review ingest and before auto-approve, `pushLateCommits`
+  (`task-late-commits.ts`) pushes a `reviewing` task's branch when its tip is
+  no longer that commit and all of this holds: the worker ended a turn since the
+  push and is not in one, no background command runs, the worktree is clean, on
+  the task's branch and in no rebase or merge, no review is running, no rebase
+  attempt is in flight, and the pull request head is still the recorded commit.
+  The push is `openDraftPRForTask` leased on that commit, so a push by somebody
+  else is never overwritten; any other head keeps the hold above. Afterwards the
+  review handle and carried approval are cleared, so the new head is checked and
+  reviewed like any other; a parked review round is re-armed as a human push
+  re-arms it. A `rebase-exhausted` or
+  `head-diverged` park is lifted, but no rebase attempt is given back, so a new
+  conflict parks the task again. While such commits are waiting, auto-approve
+  holds with `unpushed-commits`. A row with no recorded push behaves as before
+  until its next push.
 
   Model resolution for the reviewer follows the same per-CLI split as the
   worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/

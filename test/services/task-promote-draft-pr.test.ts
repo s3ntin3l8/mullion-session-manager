@@ -71,6 +71,9 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => {
 // this file's fake `app` (`{ config: {} } as never`) doesn't have; mocked
 // here the same way the other collaborators above are, so every existing
 // test in this file keeps working without a real DB.
+// Writes app.db, which the fake app here lacks.
+const mockRecordTaskPush = vi.fn();
+vi.mock("../../src/services/task-push-record.js", () => ({ recordTaskPush: mockRecordTaskPush }));
 vi.mock("../../src/services/task-github-sync.js", () => ({
   recordGithubSyncError: mockRecordGithubSyncError,
   clearGithubSyncError: mockClearGithubSyncError,
@@ -173,6 +176,12 @@ describe("promoteTaskToPR", () => {
       // (a GraphQL mutation) never pushes anything.
       const log = git(remote, ["log", "mullion/task-1", "--oneline"]);
       expect(log).toContain("address review");
+      // #4570 — the commit that reached the remote is what is recorded.
+      expect(mockRecordTaskPush).toHaveBeenCalledWith(
+        expect.anything(),
+        task.id,
+        git(cwd, ["rev-parse", "HEAD"]).trim(),
+      );
 
       fs.rmSync(remote, { recursive: true, force: true });
       fs.rmSync(cwd, { recursive: true, force: true });

@@ -263,7 +263,10 @@ describe("the resource manager's overload (#4348)", () => {
   it("drops a verdict that sampling stopped renewing", () => {
     const { manager, state, run } = harness();
     run(70);
+    expect(manager.current()?.sessions["1"]?.busyCores).toBe(1);
     state.nowMs += 121_000;
     expect(manager.current()?.overloaded).toBeNull();
+    // #4570 — nor does it say a session is still using the processor.
+    expect(manager.current()?.sessions["1"]?.busyCores).toBeNull();
   });
 });

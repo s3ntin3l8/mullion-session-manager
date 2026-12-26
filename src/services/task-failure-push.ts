@@ -10,6 +10,7 @@ import {
 } from "./host-git.js";
 import { TASK_BRANCH_PREFIX } from "./git-push.js";
 import { getStoredSettings } from "./settings.js";
+import { recordTaskPush } from "./task-push-record.js";
 import { evaluateWorkflowGate } from "./task-workflow-gate.js";
 
 /** Save a retryable task branch without opening or updating a PR. Returns a
@@ -63,6 +64,7 @@ export async function preserveTaskBranchOnFailure(
     if (!push.ok || !push.value.ok) {
       throw new Error((push.ok ? push.value.detail : push.detail) ?? "Git push failed");
     }
+    if (!push.value.behindRemote) recordTaskPush(app, task.id, push.value.pushedSha ?? null);
     return null;
   } catch (err) {
     return `Could not preserve the task branch on origin: ${err instanceof Error ? err.message : String(err)}`;

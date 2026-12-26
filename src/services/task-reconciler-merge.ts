@@ -2,6 +2,7 @@
 // `reconcileTasks` (task-reconciler.ts) sequences it; the order is
 // load-bearing.
 
+import { recordTaskPush } from "./task-push-record.js";
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -306,6 +307,7 @@ async function rebaseBehindPullRequest(
       `Branch was behind ${pr.baseRef} — rebased, but pushing failed (${pushed.value.detail ?? "unknown error"})`,
     );
   } else {
+    recordTaskPush(app, task.id, rebased.headSha);
     recordMergeError(
       app,
       task.id,

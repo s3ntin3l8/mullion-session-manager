@@ -118,6 +118,9 @@ export interface PushResult {
    * the remote already has every local commit (see this file's header). Absent
    * from an agent build that predates it. */
   behindRemote?: boolean;
+  /** The commit a task branch's push left on the remote. Absent after a failed
+   * push, for other branches, and from an agent build that predates it. */
+  pushedSha?: string;
   /** Nothing was pushed: the remote branch holds commits the local one never
    * had (empty when the two could not be compared). Only with `ok: false`.
    * Absent from an agent build that predates it. */
@@ -246,5 +249,18 @@ export async function pushBranch(
     encodedCredential,
     GIT_TIMEOUT_MS,
   );
-  return result.ok ? { ok: true } : { ok: false, detail: result.detail };
+  if (!result.ok) return { ok: false, detail: result.detail };
+  if (compared) return { ok: true, pushedSha: compared.sourceSha };
+  if (!forceable) return { ok: true };
+  // git moves the tracking ref to exactly what it pushed; the local branch may
+  // have gained a commit since.
+  const tracked = await runGitCommand(
+    cwd,
+    ["rev-parse", "--verify", `refs/remotes/origin/${branch}`],
+    null,
+    token,
+    encodedCredential,
+    GIT_FETCH_TIMEOUT_MS,
+  );
+  return tracked.ok ? { ok: true, pushedSha: tracked.stdout.trim() } : { ok: true };
 }
