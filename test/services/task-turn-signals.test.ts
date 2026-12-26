@@ -62,3 +62,17 @@ describe("task-turn-signals shell tail nudge threshold", () => {
     ).toBe(false);
   });
 });
+
+describe("task-turn-signals wait for a working shell job (#4570)", () => {
+  const ended = (minAgo: number) =>
+    makeInfo({ workFinishedAt: NOW - minAgo * MIN, lastTurnEndedAt: NOW - minAgo * MIN });
+  const handoff = (minAgo: number, usesCpu: boolean) =>
+    isShellTailHandoff("background", ended(minAgo), { claimedAt: CLAIMED }, NOW, () => usesCpu);
+
+  it("waits between 5 and 45 minutes only while the session uses the processor", () => {
+    expect(handoff(4, false)).toBe(false);
+    expect(handoff(5, false)).toBe(true);
+    expect(handoff(44, true)).toBe(false);
+    expect(handoff(45, true)).toBe(true);
+  });
+});

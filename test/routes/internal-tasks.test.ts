@@ -247,7 +247,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
         payload: { cwd: worktreePath, branch, token: "ghp_supersecrettoken" },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ ok: true });
+      expect(res.json()).toEqual({ ok: true, pushedSha: expect.any(String) });
       // The push actually landed — a real bare-repo remote doesn't need the
       // http.extraHeader token at all (that's an https-transport mechanism,
       // see git-push.ts's own header comment), so this confirms the route
@@ -366,7 +366,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
               sourceSha,
             },
           });
-        expect((await push()).json()).toEqual({ ok: true });
+        expect((await push()).json()).toEqual({ ok: true, pushedSha: sourceSha });
         expect(rev(remote, branch)).toBe(sourceSha);
 
         // A later human push advances the remote and the tracking ref. The

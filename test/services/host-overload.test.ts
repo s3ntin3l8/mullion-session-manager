@@ -28,7 +28,7 @@ const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateFor
   await import("../../src/services/task-dispatch.js");
 const { previewTaskPlacement } = await import("../../src/services/task-placement-preview.js");
 const { previewPlacement, resolveTargetHost } = await import("../../src/services/placement.js");
-const { hostOverloadReason } = await import("../../src/services/host-overload.js");
+const { hostOverloadReason, sessionUsesCpu } = await import("../../src/services/host-overload.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -266,5 +266,34 @@ describe("dispatch and an overloaded host (#4348)", () => {
     );
     expect(previewPlacement(app, { project, unattended: false }).hostId).toBe(ids[0]);
     await app.close();
+  });
+});
+
+describe("a remote session's processor use (#4570)", () => {
+  const resources = (busyCores: number | null) => ({
+    coresForAll: 4,
+    guaranteedCores: 4,
+    borrowCores: 4,
+    otherBusyCores: 0,
+    sessions: { "7": { busyCores, share: 4, workers: 4, working: true } },
+  });
+  const appWith = (busyCores: number | null, ageMs: number) =>
+    ({
+      hostCapacityTracker: {
+        heartbeatSeconds: 30,
+        get: () => ({
+          receivedAt: Date.now() - ageMs,
+          capacity: { resources: resources(busyCores) },
+        }),
+      },
+    }) as never;
+
+  it("counts only a fresh report of a session that uses it", () => {
+    expect(sessionUsesCpu(appWith(1.5, 0), "h1", 7)).toBe(true);
+    expect(sessionUsesCpu(appWith(1.5, 10 * 60_000), "h1", 7)).toBe(false);
+    expect(sessionUsesCpu(appWith(0.1, 0), "h1", 7)).toBe(false);
+    expect(sessionUsesCpu(appWith(null, 0), "h1", 7)).toBe(false);
+    expect(sessionUsesCpu(appWith(1.5, 0), "h1", 8)).toBe(false);
+    expect(sessionUsesCpu({} as never, "h1", 7)).toBe(false);
   });
 });

@@ -24,6 +24,8 @@ import {
   deriveSessionStatus,
   turnEndedOnApiError,
 } from "./session-status.js";
+import { pushLateCommits } from "./task-late-commits.js";
+import { sessionUsesCpu } from "./host-overload.js";
 import { isShellTailHandoff, turnFinishedSinceClaim } from "./task-turn-signals.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -230,6 +232,9 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // sweeps that could return the worker for something else.
   await processPendingReviewReturns(app);
   await retryPendingReviewPosts(app, resetAutoApproveBackoff);
+  // #4570 — after ingest, so a review that just ended no longer holds the push,
+  // and before auto-approve, so its verdict is not spent on the new head.
+  await pushLateCommits(app);
   // Runs right after processReviewingTasks, same tick — both re-read from
   // the DB, so a verdict ingested earlier in this pass is already visible
   // and can be acted on immediately, not deferred to the next tick.
@@ -502,7 +507,17 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
             // could ever observe it — the "claimed -> reviewing" direct edge
             // (task-state.ts's transition table) stays legal for the type
             // system but is unreachable via this path now.
-            const shellTail = isShellTailHandoff(derived.status, info, task, now.getTime());
+            // #4570 — a job still using the processor is waited for, unless the
+            // task's time budget is spent.
+            const shellTail = isShellTailHandoff(
+              derived.status,
+              info,
+              task,
+              now.getTime(),
+              () =>
+                !(budgetMinutes > 0 && isBudgetSpent(task, budgetMinutes)) &&
+                sessionUsesCpu(app, hostId, session.id),
+            );
             if (
               task.status === "in_progress" &&
               (connection === "give-up" ||

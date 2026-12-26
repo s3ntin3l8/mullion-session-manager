@@ -243,6 +243,7 @@ const AUTO_APPROVE_HOLD_TEXT: Record<AutoApproveHoldReason, string> = {
   "merge-conflict": "held by a merge conflict",
   "pr-closed": "held: the pull request is closed",
   "pr-comments": "held by new PR review comments",
+  "unpushed-commits": "held: the worker's newer commits are not pushed yet",
   "review-post-pending": "waiting for the review to post to GitHub",
   "review-unfinished": "held: the review did not finish",
   "review-comments-unreadable": `can't read the PR's review comments; ${BY_HAND}`,

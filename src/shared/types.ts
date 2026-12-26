@@ -540,6 +540,7 @@ export const AUTO_APPROVE_HOLD_REASONS = [
   "merge-conflict",
   "pr-closed",
   "pr-comments",
+  "unpushed-commits",
   "review-post-pending",
   "review-unfinished",
   "review-comments-unreadable",

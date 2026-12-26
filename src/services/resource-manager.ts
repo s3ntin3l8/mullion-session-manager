@@ -528,7 +528,12 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       if (deps.sessionIds().length === 0) {
         return resources.overloaded && !stale ? { ...resources, sessions: {} } : null;
       }
-      return stale && resources.overloaded ? { ...resources, overloaded: null } : resources;
+      if (!stale) return resources;
+      // Nor does an old reading say a session is still using the processor.
+      const sessions = Object.fromEntries(
+        Object.entries(resources.sessions).map(([id, s]) => [id, { ...s, busyCores: null }]),
+      );
+      return { ...resources, sessions, overloaded: null };
     },
     subscribe(listener) {
       listeners.add(listener);

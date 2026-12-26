@@ -60,7 +60,7 @@ describe("pushBranch — commits someone else pushed to a task branch", () => {
   }
 
   async function expectDelivered(): Promise<void> {
-    await expect(pushBranch(work, BRANCH, TOKEN)).resolves.toEqual({ ok: true });
+    await expect(pushBranch(work, BRANCH, TOKEN)).resolves.toMatchObject({ ok: true });
     expect(remoteTip()).toBe(git(work, "rev-parse", BRANCH));
   }
 

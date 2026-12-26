@@ -41,7 +41,7 @@ describe("git-push", () => {
 
     const result = await pushBranch(workdir, "mullion/task-1", TOKEN);
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
     // Landed in the bare "remote" — verified independently of pushBranch's
     // own return value.
     const branches = git(bareRemote, ["branch", "--list", "mullion/task-1"]);
@@ -103,7 +103,7 @@ describe("git-push", () => {
     git(workdir, ["checkout", "-b", "mullion/task-5"]);
     const result = await pushBranch(workdir, "mullion/task-5", TOKEN);
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
     const branches = git(bareRemote, ["branch", "--list", "mullion/task-5"]);
     expect(branches).toContain("mullion/task-5");
   });
@@ -140,7 +140,8 @@ describe("git-push", () => {
 
       const second = await pushBranch(workdir, "mullion/task-6", TOKEN);
 
-      expect(second).toEqual({ ok: true });
+      const pushedSha = git(workdir, ["rev-parse", "HEAD"]).trim();
+      expect(second).toEqual({ ok: true, pushedSha });
       const log = git(bareRemote, ["log", "-1", "--format=%s", "mullion/task-6"]).trim();
       expect(log).toBe("amended");
     });
@@ -190,7 +191,7 @@ describe("git-push", () => {
 
       const result = await pushBranch(workdir, "mullion/task-8", TOKEN);
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toMatchObject({ ok: true });
       const branches = git(bareRemote, ["branch", "--list", "mullion/task-8"]);
       expect(branches).toContain("mullion/task-8");
     });
@@ -250,7 +251,7 @@ describe("git-push", () => {
     beforeEach(async () => {
       git(workdir, ["checkout", "-b", BRANCH]);
       commit(workdir, "one.txt");
-      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toMatchObject({ ok: true });
     });
 
     it("leaves the remote alone and reports behindRemote", async () => {
@@ -277,24 +278,24 @@ describe("git-push", () => {
 
       const result = await pushBranch(workdir, BRANCH, TOKEN, { expectedRemoteSha, sourceSha });
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual({ ok: true, pushedSha: sourceSha });
       expect(remoteTip()).toBe(sourceSha);
     });
 
     it("still delivers a commit the worker dropped on purpose", async () => {
       commit(workdir, "two.txt");
-      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toMatchObject({ ok: true });
       git(workdir, ["reset", "--hard", "HEAD~1"]);
 
       const result = await pushBranch(workdir, BRANCH, TOKEN);
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toMatchObject({ ok: true });
       expect(remoteTip()).toBe(git(workdir, ["rev-parse", "HEAD"]).trim());
     });
 
     it("skips the push when the reflog cannot be read", async () => {
       commit(workdir, "two.txt");
-      expect(await pushBranch(workdir, BRANCH, TOKEN)).toEqual({ ok: true });
+      expect(await pushBranch(workdir, BRANCH, TOKEN)).toMatchObject({ ok: true });
       const pushed = remoteTip();
       git(workdir, ["reset", "--hard", "HEAD~1"]);
       fs.rmSync(path.join(workdir, ".git", "logs", "refs", "heads", BRANCH));
@@ -313,7 +314,7 @@ describe("git-push", () => {
 
       const result = await pushBranch(workdir, BRANCH, TOKEN);
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toMatchObject({ ok: true });
       expect(remoteTip()).toBe(git(workdir, ["rev-parse", "HEAD"]).trim());
     });
   });

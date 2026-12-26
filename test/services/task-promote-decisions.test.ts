@@ -42,6 +42,8 @@ vi.mock("../../src/services/github-pr-body.js", () => ({
   getPullRequestBody: mockGetPullRequestBody,
   updatePullRequestBody: mockUpdatePullRequestBody,
 }));
+// Writes app.db, which the fake app here lacks.
+vi.mock("../../src/services/task-push-record.js", () => ({ recordTaskPush: vi.fn() }));
 vi.mock("../../src/services/task-github-sync.js", () => ({
   recordGithubSyncError: vi.fn(),
   clearGithubSyncError: vi.fn(),

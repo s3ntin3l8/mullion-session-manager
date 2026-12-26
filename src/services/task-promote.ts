@@ -51,6 +51,7 @@
 // preparePromotion with promoteTaskToPR below) — its own caller
 // (task-reconciler.ts) never separately records a sync error itself, since
 // this module already does for every reason that deserves one.
+import { recordTaskPush } from "./task-push-record.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import type { FastifyInstance } from "fastify";
 import type { ComparedPush } from "./git-push.js";
@@ -653,6 +654,7 @@ async function pushForPromotion(
   // preparePromotion's own comment.
   worktreeHostId: string = project.hostId,
   compared?: ComparedPush,
+  onPushed?: () => void,
 ): Promise<PromoteFailure | null> {
   // Issue #1724 — the branch lives in the task's WORKTREE, so it is pushed
   // from the host that holds it.
@@ -682,7 +684,10 @@ async function pushForPromotion(
         "task promote: the worktree is only behind the task's branch on origin — not pushed",
       );
     } else {
+      recordTaskPush(app, task.id, value.pushedSha ?? null);
       clearDivergedPark(app, task);
+      // Before any await: what depends on the new head lands with its record.
+      onPushed?.();
     }
     return null;
   }
@@ -900,6 +905,8 @@ export async function openDraftPRForTask(
   // Issue #1724 — the worktree's host; see preparePromotion's own comment.
   worktreeHostId?: string,
   compared?: ComparedPush,
+  // Runs right after a push to the existing pull request is recorded.
+  onPushed?: () => void,
 ): Promise<PromoteOutcome> {
   const prepared = await preparePromotion(app, task, project, worktreeHostId);
   if (!prepared.ok) return prepared.outcome;
@@ -913,6 +920,7 @@ export async function openDraftPRForTask(
       pushToken ?? token,
       worktreeHostId,
       compared,
+      onPushed,
     );
     if (pushFailure) return pushFailure;
     // #782 — this branch makes NO other GitHub call today (it returns
