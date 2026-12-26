@@ -45,36 +45,41 @@ import { REVIEW_POST_FAILED_MARKER } from "./task-merge-human.js";
 import { buildRebasePrompt, taskCommitTitlePath, type RebaseConflictInfo } from "./task-prompt.js";
 import {
   MAX_RAPID_REBASE_ABORTS,
+  MAX_REBASE_ATTEMPTS,
   MAX_REBASE_OUTRUNS,
   RAPID_EXIT_BACKOFF_MS,
   readPrHeadAndMergeability,
   readPrHeadSha,
+  REBASE_ATTEMPT_STALE_MS,
   sessionEndedAt,
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { recordMergeError } from "./task-merge-human.js";
 import { logActualStep } from "./task-next-step-log.js";
+import {
+  currentRebaseOutage,
+  describeRebaseOutage,
+  giveBackInterruptedRebase,
+  isInterruptedRebaseUnjudged,
+  noteRebaseOutageError,
+} from "./task-rebase-outage.js";
 import { formatResetUtc, readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 
 export const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 
-// #758 — bounds how many times attemptAutoRebase spawns a worker for the
-// SAME task across its whole lifecycle. A separate counter/cap from
-// autoReturnRounds/maxAutoReturnRounds on purpose: this task is `done` and
-// never transitions (see schema.ts's rebaseAttempts doc comment), so
-// autoReturnTask's CAS-on-"reviewing" mechanism doesn't apply — only the
-// same shape (bounded, give-up once spent) does. No per-project override, to
-// keep this PR's scope to the reconciler; add one later if it turns out to
-// matter in practice.
-export const MAX_REBASE_ATTEMPTS = 2;
+export { MAX_REBASE_ATTEMPTS, REBASE_ATTEMPT_STALE_MS };
 
 /** Why a task with its rebase attempts spent is left to a human. With the
- * outrun refunds spent too, the base moving is what used them up (#4353). */
+ * outrun refunds spent too, the base moving is what used them up (#4353). An
+ * outage still on record used up the give-backs (#4285). */
 export function rebaseExhaustedMessage(
-  task: Pick<typeof tasks.$inferSelect, "rebaseOutrunCount">,
+  task: Pick<typeof tasks.$inferSelect, "rebaseOutrunCount" | "rebaseInterruptedBy">,
   baseRef: string,
 ): string {
+  if (task.rebaseInterruptedBy !== null) {
+    return `Conflicts with ${baseRef} — auto-rebase gave up: its attempts kept being interrupted (the last one while ${describeRebaseOutage(task.rebaseInterruptedBy, true)}), needs manual resolution`;
+  }
   return task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
     ? `Conflicts with ${baseRef} — ${baseOutranMessage(task.rebaseOutrunCount)}`
     : `Conflicts with ${baseRef} — auto-rebase gave up after ${MAX_REBASE_ATTEMPTS} attempt(s), needs manual resolution`;
@@ -83,16 +88,6 @@ export function rebaseExhaustedMessage(
 export function baseOutranMessage(outruns: number): string {
   return `the base branch kept moving ahead of the rebases (${outruns} times), needs manual resolution`;
 }
-
-// How long a spawned auto-rebase worker gets before its attempt is treated
-// as abandoned and eligible for a retry. NOT session-exited detection — see
-// schema.ts's rebaseStartedAt doc comment for why session status can't
-// answer "is an attempt still in flight" here. Same 30-minute scale as
-// REVIEW_FINDINGS_GRACE_MS below: a rebase-and-reverify round is comparable
-// in scope to a review-fix round. Exported so task-watcher.ts's boot-time
-// orphan sweep can use the SAME window to decide a `done` task's rebase
-// worktree is still active — see that file's own use of this constant.
-export const REBASE_ATTEMPT_STALE_MS = 30 * 60_000;
 
 // A rebase worker stopped by a provider rate limit whose reset it did not
 // state: how long before the next attempt. Counted against
@@ -170,7 +165,9 @@ async function findRebaseBlocker(
  * applies. Fails open: an unreadable session or PR head leaves the attempt
  * counted. Returns "undetermined" when it could not reach a verdict (flaky or
  * still-computing read): the caller must then keep the in-flight marker so a
- * later tick judges again. Also refunds a finished attempt that landed a mergeable head
+ * later tick judges again. An attempt a host outage or GitHub's rate limit
+ * interrupted is given back once it has finished or its window has expired
+ * (giveBackInterruptedRebase). Also refunds a finished attempt that landed a mergeable head
  * (main outran it), see MAX_REBASE_OUTRUNS: a push recorded as containing the base
  * tip is refunded even when the PR now conflicts; an unknown fact keeps the
  * mergeable read. A finished attempt is not judged while the worktree may hold
@@ -183,23 +180,29 @@ export async function settleRapidRebaseExit(
   project: typeof projects.$inferSelect,
   opts: { outrunOnly?: boolean } = {},
 ): Promise<"undetermined" | "settled"> {
-  if (
-    task.rebaseSpawnHeadSha === null ||
-    task.rebaseStartedAt === null ||
+  if (task.rebaseSpawnHeadSha === null || task.rebaseStartedAt === null) return "settled";
+  const [session] =
     task.sessionId === null
-  ) {
-    return "settled";
-  }
-  const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
-  if (session === undefined) return "settled";
-  const hostId = resolveSessionHostId(app, session);
+      ? []
+      : app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
   // Not on the auto-approve tick's post-push read, which judges only an outrun.
   if (
     opts.outrunOnly !== true &&
+    session !== undefined &&
     (await holdRateLimitedRebase(app, task, project, session, null))
   ) {
     return "settled";
   }
+  // Past its window an interrupted attempt needs no word from its worker.
+  if (
+    opts.outrunOnly !== true &&
+    Date.now() - task.rebaseStartedAt.getTime() >= REBASE_ATTEMPT_STALE_MS
+  ) {
+    const verdict = await giveBackInterruptedRebase(app, task, project);
+    if (verdict !== "none") return verdict === "judged" ? "settled" : "undetermined";
+  }
+  if (session === undefined) return "settled";
+  const hostId = resolveSessionHostId(app, session);
   const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
   let info: SessionInfo | null | undefined;
   try {
@@ -208,7 +211,8 @@ export async function settleRapidRebaseExit(
       idleThresholdMs,
     );
     info = liveMap[String(session.id)];
-  } catch {
+  } catch (err) {
+    noteRebaseOutageError(app, task, err);
     return "settled";
   }
   if (
@@ -236,6 +240,7 @@ export async function settleRapidRebaseExit(
     spawnedAt: task.rebaseStartedAt,
     endedAt: sessionEndedAt(info),
     headAtSpawn: task.rebaseSpawnHeadSha,
+    onReadError: (err) => noteRebaseOutageError(app, task, err),
   });
   // `outrunOnly` (the auto-approve tick's post-push read): judge only a
   // pushed, mergeable head. A rapid exit or an unmoved head is left for the
@@ -245,6 +250,10 @@ export async function settleRapidRebaseExit(
     // A finished rebase the PR does not carry yet keeps its record until it is
     // pushed (task-rebase-push.ts), and is judged then.
     if (await hasUnpushedRebase(app, task, project)) return "undetermined";
+    if (opts.outrunOnly !== true) {
+      const verdict = await giveBackInterruptedRebase(app, task, project);
+      if (verdict !== "none") return verdict === "judged" ? "settled" : "undetermined";
+    }
     // An attempt that pushed a head containing the then-current base tip did
     // its job: refund it (bounded by MAX_REBASE_OUTRUNS, once — this clears
     // the marker and the fact) even when the PR now conflicts or cannot be
@@ -255,6 +264,7 @@ export async function settleRapidRebaseExit(
     const patch: Partial<typeof tasks.$inferSelect> = {
       rebaseSpawnHeadSha: null,
       rebasePushContainedBaseTip: null,
+      rebaseInterruptedBy: null,
     };
     if (task.rebaseOutrunCount < MAX_REBASE_OUTRUNS && task.rebaseAttempts > 0) {
       const fact = task.rebasePushContainedBaseTip;
@@ -266,7 +276,9 @@ export async function settleRapidRebaseExit(
           "task auto-rebase: the pushed head contained the base tip — refunding the attempt",
         );
       } else if (fact !== false) {
-        const pr = await readPrHeadAndMergeability(app, task, project);
+        const pr = await readPrHeadAndMergeability(app, task, project, (err) =>
+          noteRebaseOutageError(app, task, err),
+        );
         // Undetermined (unreadable, or GitHub still computing): keep the marker
         // so a later tick judges the attempt again instead of counting it for good.
         if (pr === null || (pr.headSha !== headAtSpawn && pr.mergeable === null)) {
@@ -294,6 +306,7 @@ export async function settleRapidRebaseExit(
   const patch = {
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
+    rebaseInterruptedBy: null,
     rebaseAbortedAttempts: aborted,
     // Exhausted: the task needs a human, so no backoff hold (it would only
     // delay a reviewer for a task that is not going to retry).
@@ -387,7 +400,9 @@ async function holdRateLimitedRebase(
     message = "rate limited";
   }
   if (task.rebaseSpawnHeadSha !== null) {
-    const head = await readPrHeadSha(app, task, project);
+    const head = await readPrHeadSha(app, task, project, (err) =>
+      noteRebaseOutageError(app, task, err),
+    );
     if (head !== null && head !== task.rebaseSpawnHeadSha) return false;
   }
 
@@ -404,6 +419,7 @@ async function holdRateLimitedRebase(
   const patch: Partial<typeof tasks.$inferSelect> = {
     rebaseStartedAt: null,
     rebasePushContainedBaseTip: null,
+    rebaseInterruptedBy: null,
     rebaseAbortedAttempts: aborted,
     // An expired reset names no live rate limit: nothing to say on the card.
     rateLimitMessage: expired ? null : message,
@@ -580,6 +596,17 @@ async function rebaseOnHost(
   // cannot be, the next attempt starts from the branch, which keeps its commits.
   if (await pushRecordedRebase(app, task, project)) return "waiting";
 
+  // Its window is over (checked above), so only an unreadable pull request head
+  // can have left an interrupted attempt unjudged: do not count it yet.
+  if (isInterruptedRebaseUnjudged(task)) {
+    recordMergeError(
+      app,
+      task.id,
+      "Conflicts with main — auto-rebase waiting: the pull request head cannot be read, so the interrupted attempt is not judged yet",
+    );
+    return "waiting";
+  }
+
   // Second review, PR #783 — checked before the stale-attempt termination
   // below, not after: terminating a possibly-still-working session only to
   // then immediately give up and never retry into a fresh one would be a
@@ -621,6 +648,17 @@ async function rebaseOnHost(
       "Conflicts with main — no seed-capable agent recorded for this task, needs manual resolution",
     );
     return "declined";
+  }
+
+  // #4285 — an attempt started during an outage would only be interrupted.
+  const outage = await currentRebaseOutage(app, project, workerHostId);
+  if (outage !== null) {
+    recordMergeError(
+      app,
+      task.id,
+      `Conflicts with main — auto-rebase waiting: ${describeRebaseOutage(outage)}`,
+    );
+    return "waiting";
   }
 
   const blocker = await findRebaseBlocker(app, task, backend);
@@ -927,6 +965,7 @@ async function rebaseOnHost(
       rebaseSpawnBaseSha: spawned.baseSha,
       // The previous attempt's push fact must not refund this one.
       rebasePushContainedBaseTip: null,
+      rebaseInterruptedBy: null,
       ...CLEARED_BASE_CONFLICT_REPEATS,
       rapidExitRetryAfter: null,
       rateLimitMessage: null,

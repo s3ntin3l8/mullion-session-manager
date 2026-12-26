@@ -58,6 +58,7 @@ import {
   rebaseWorkerFinished,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
+import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
 import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveGitHubToken, resolveMullionReviewLogins } from "./github-integration.js";
@@ -831,7 +832,11 @@ async function clearRebaseHoldIfWorkerFinished(
     derived.status === "finished" ||
     isShellTailHandoff(derived.status, info, { claimedAt: task.rebaseStartedAt }, Date.now());
   if (!settled) return;
-  app.db.update(tasks).set({ rebaseStartedAt: null }).where(eq(tasks.id, task.id)).run();
+  app.db
+    .update(tasks)
+    .set({ rebaseStartedAt: null, rebaseInterruptedBy: null })
+    .where(eq(tasks.id, task.id))
+    .run();
   task.rebaseStartedAt = null;
   app.log.info(
     { taskId: task.id, sessionId: session.id },
@@ -995,7 +1000,10 @@ async function attemptAutoApprove(
     await settleRapidRebaseExit(app, task, project);
     // Before the rebase: whatever it resets also clears this.
     await held("merge-conflict");
-    if (project.autoApprove && task.rebaseAttempts < MAX_REBASE_ATTEMPTS) {
+    if (
+      project.autoApprove &&
+      (task.rebaseAttempts < MAX_REBASE_ATTEMPTS || isInterruptedRebaseUnjudged(task))
+    ) {
       await attemptAutoRebase(app, task, project, current.baseRef, { alreadySettled: true });
       return;
     }

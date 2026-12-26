@@ -3103,6 +3103,21 @@ the task's branch to fix the conflict instead of just backing off:
   `workFinishedAt` is null, so a round that finished through the `api_error`
   admission (which sets `errorAt` but never `workFinishedAt`) is held too, up
   to the same `REBASE_HOLD_MAX_MS`; it is bounded, not released early. It does not wait for CI: a conflicting PR runs none.
+- **An attempt an outage interrupted is not counted** (#4285,
+  `task-rebase-outage.ts`). An outage is `HostUnreachableError` for the
+  worker's host or `GitHubRateLimitError`; no other error counts. While an
+  attempt's 30-minute window is open, the push sweep and the attempt judge
+  record the one they hit in `tasks.rebaseInterruptedBy` (`host-unreachable` or
+  `github-rate-limit`), so it survives a restart. A finished or expired attempt
+  with that record, whose PR head is still `rebaseSpawnHeadSha`, is given back
+  before the attempt cap is applied, the last attempt included. An unreadable PR
+  head leaves it to a later tick, and a moved head leaves it to the other rules
+  here. Each give-back counts in `rebaseAbortedAttempts` against
+  `MAX_RAPID_REBASE_ABORTS` (3), shared with the two cases below; the third
+  leaves the task parked, with the outage named in the message. No new attempt
+  is spawned while the worker's host is unreachable or GitHub's rate limit is in
+  effect: the function returns `waiting` with the reason in `tasks.mergeError`.
+  A finished rebase that was never pushed stays on record and is pushed first.
 - **A worker that exits within seconds is not an attempt.** An agent CLI that
   dies at once (agy on an exhausted quota, #1363) still reads as a finished
   worker. `src/services/worker-rapid-exit.ts` holds the one predicate for it:
