@@ -156,6 +156,24 @@ describe("TaskDetailView needs a human", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("already re-run for this commit");
   });
 
+  it("names a cancelled check holding an approved task's merge and offers the re-run", async () => {
+    const rerun = vi.fn().mockResolvedValue(undefined);
+    const mergeError = "Mobile CI was cancelled on GitHub and GitHub refused to re-run it";
+    const t = task({
+      status: "done",
+      prNumber: 7,
+      needsHumanReason: "merge-check-cancelled",
+      mergeError,
+      ciRerun: "offered",
+    });
+    setTasks([t], { rerunFailedJobsTask: rerun });
+    renderDetail(t.id);
+    expect(screen.getByTestId("task-detail-view")).toHaveTextContent(`Approved. ${mergeError}.`);
+    expect(screen.getByTestId("merge-needs-human")).toHaveTextContent("cancelled on GitHub");
+    await userEvent.click(screen.getByRole("button", { name: "Re-run failed jobs" }));
+    expect(rerun).toHaveBeenCalledWith(t.id);
+  });
+
   it("uses the cancelled-check hint for ci-cancelled", () => {
     const t = task({
       ...parked,

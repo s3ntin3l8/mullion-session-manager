@@ -318,6 +318,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
         const then = merges ? ` It merges by itself ${until}.` : "";
         return { lead: `Approved. ${task.mergeError}.${then}` };
       }
+      if (task.mergeError && task.needsHumanReason === "merge-check-cancelled") {
+        return { lead: `Approved. ${task.mergeError}.` };
+      }
       if (task.mergeError) {
         return {
           lead: `Approved, but the merge failed: ${task.mergeError}. Fix it on GitHub or merge by hand.`,

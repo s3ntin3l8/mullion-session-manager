@@ -595,6 +595,56 @@ async function stubConnectionLostTasks(context, demoUrl) {
   await patchGet(context, "/api/tasks", (tasks) => [...tasks, running, failed]);
 }
 
+// The tasks-merge-cancelled scene's approved task, held by a cancelled check.
+// Created, read back and removed like the tasks-detail one above, under a fixed id.
+async function seedTasksMergeCancelled(context, demoUrl) {
+  const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
+  const aurora = projects.find((p) => p.name === "aurora-web");
+  if (!aurora) throw new Error("tasks-merge-cancelled: could not find aurora-web project");
+  const createdRes = await context.request.post(`${demoUrl}/api/demo/fixtures/tasks`, {
+    data: {
+      projectId: aurora.id,
+      tasks: [
+        {
+          title: "Ship the offline sync banner (cancelled check)",
+          status: "done",
+          prNumber: 27,
+          agent: "claude",
+          claimedAt: "2026-10-01T06:10:00.000Z",
+          startedAt: "2026-10-01T06:12:00.000Z",
+          reviewingAt: "2026-10-01T06:40:00.000Z",
+          completedAt: "2026-10-01T06:55:00.000Z",
+          needsHumanReason: "merge-check-cancelled",
+          mergeError:
+            "Mobile CI (iOS mock compile) was cancelled on GitHub and Mullion's re-runs did not clear it or GitHub refused them",
+        },
+      ],
+    },
+  });
+  if (!createdRes.ok()) {
+    throw new Error(`tasks-merge-cancelled: fixture POST failed: HTTP ${createdRes.status()}`);
+  }
+  const {
+    tasks: [created],
+  } = await createdRes.json();
+  const rows = await (
+    await context.request.get(`${demoUrl}/api/tasks?projectId=${aurora.id}`)
+  ).json();
+  const row = rows.find((t) => t.id === created.id);
+  const deleted = await context.request.delete(`${demoUrl}/api/tasks/${created.id}?force=true`);
+  if (!row || !deleted.ok()) {
+    throw new Error(`tasks-merge-cancelled: could not read back and remove task ${created.id}`);
+  }
+  await patchGet(context, "/api/tasks", (tasks) => [...tasks, { ...row, id: 903 }]);
+  await context.route(
+    (url) => url.pathname === "/api/tasks/903/usage",
+    (route) =>
+      route
+        .fulfill({ json: { sessions: [], externalReviews: [], byRoundReason: {} } })
+        .catch(() => {}),
+  );
+}
+
 /** Edits the demo's own answer to one GET, in this scene's browser context only. */
 function patchGet(context, pathname, edit) {
   return context.route(
@@ -1027,6 +1077,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   const demoUrl = cfg.demo.url;
   if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
+  if (scene.name === "tasks-merge-cancelled") await seedTasksMergeCancelled(context, demoUrl);
   if (scene.name === "tasks-connection-lost") await stubConnectionLostTasks(context, demoUrl);
   if (scene.name === "tasks-overlap-hold") await stubOverlapHold(context);
   // The demo seeds one `show_html` item for the "html-pane" scene. Its chip is

@@ -3,7 +3,8 @@ import { getProjectById, getTaskById } from "../services/task-store.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { requestFailedJobsRerun } from "../services/task-ci-manual-rerun.js";
 
-// "Re-run failed jobs" on a task parked for a timed-out or flaky CI check. One
+// "Re-run failed jobs" on a task parked for a timed-out or flaky CI check, or held
+// from merging by a cancelled one. One
 // request per head, never automatic (see requestFailedJobsRerun).
 export async function taskCiRerunRoute(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(

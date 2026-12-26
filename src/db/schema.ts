@@ -1433,6 +1433,9 @@ export const tasks = sqliteTable(
         // The base branch changed a workflow file the PR changes too, so GitHub
         // refuses Mullion's merge. Merge-tied, like the above.
         "workflow-merge",
+        // A cancelled check holds an approved task's merge and re-running it
+        // did not help or could not be done (task-merge-cancelled.ts). Merge-tied.
+        "merge-check-cancelled",
         "ci-unfixable",
         "ci-still-red",
         // #3604 — a required check was CANCELLED on the head (not red), and

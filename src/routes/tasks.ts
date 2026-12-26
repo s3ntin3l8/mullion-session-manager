@@ -284,6 +284,9 @@ function withAutoReturnCapped<
     mergeWaiting: boolean;
     ciFailureKind: string | null;
     ciManualRerunHeadSha: string | null;
+    ciCancelledRerunHeadSha: string | null;
+    needsHumanReason: string | null;
+    mergedAt: Date | null;
     lastReviewedHeadSha: string | null;
     lastReviewVerdict: string | null;
     lastReviewVerdictAt: Date | null;
@@ -302,6 +305,7 @@ function withAutoReturnCapped<
   | "projectMaxAutoReturnRounds"
   | "reviewPostPending"
   | "ciManualRerunHeadSha"
+  | "ciCancelledRerunHeadSha"
   | "lastReviewedHeadSha"
   | "lastReviewVerdictAt"
   | "inconclusiveReviewRearmCount"
@@ -322,6 +326,7 @@ function withAutoReturnCapped<
     projectMaxAutoReturnRounds,
     reviewPostPending,
     ciManualRerunHeadSha,
+    ciCancelledRerunHeadSha,
     lastReviewedHeadSha,
     lastReviewVerdictAt: _lastReviewVerdictAt,
     inconclusiveReviewRearmCount: _inconclusiveReviewRearmCount,
@@ -331,11 +336,18 @@ function withAutoReturnCapped<
   } = row;
   const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
   const retryDueAt = inconclusiveRetryDueAt(row, project, taskMaster);
+  // A `done` task's head moves with a rebase, so the merge sweep's own record of
+  // it is compared, not the last reviewed one.
+  const mergeCancelled =
+    row.status === "done" &&
+    row.needsHumanReason === "merge-check-cancelled" &&
+    row.mergedAt === null;
+  const rerunHead = mergeCancelled ? ciCancelledRerunHeadSha : lastReviewedHeadSha;
   return {
     ...rest,
     ciRerun:
-      row.status === "reviewing" && row.ciFailureKind !== null
-        ? ciManualRerunHeadSha !== null && ciManualRerunHeadSha === lastReviewedHeadSha
+      mergeCancelled || (row.status === "reviewing" && row.ciFailureKind !== null)
+        ? ciManualRerunHeadSha !== null && ciManualRerunHeadSha === rerunHead
           ? "requested"
           : "offered"
         : null,

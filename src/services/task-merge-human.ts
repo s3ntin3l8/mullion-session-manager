@@ -13,7 +13,8 @@ export type MergeNeedsHumanReason =
   | "blocked-threads"
   | "ci-status-stalled"
   | "review-comments-incomplete"
-  | "workflow-merge";
+  | "workflow-merge"
+  | "merge-check-cancelled";
 
 /**
  * A `.set()` value for `tasks.needsHumanReason` that clears a merge-tied
@@ -23,13 +24,13 @@ export type MergeNeedsHumanReason =
  */
 export const clearMergeNeedsHumanReason = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') THEN NULL ELSE needs_human_reason END`;
 
 /** Like clearMergeNeedsHumanReason, for a recorded merge: the PR is merged, so
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch') THEN NULL ELSE needs_human_reason END`;
 
 /**
  * `tasks.reviewPostPending` value once an approving review's post failed for
@@ -135,6 +136,14 @@ export function clearedFor(reason: string | null | undefined) {
   };
 }
 
+/** `merge-check-cancelled` also takes over a review-loop reason an approval left
+ * behind: the task is `done`, and "Re-run failed jobs" hangs off this reason. */
+function replacesReviewLoop(reason: MergeNeedsHumanReason) {
+  return reason === "merge-check-cancelled"
+    ? sql`needs_human_reason IN ('cap', 'ci-unfixable', 'ci-still-red', 'ci-cancelled')`
+    : sql`0`;
+}
+
 // A confirmed-merged task never carries a merge error: `mergedAt` wins over a
 // late failure from an in-flight request or a slow sweep (a webhook or a
 // concurrent reconcile may have recorded the merge while this one was still
@@ -166,7 +175,7 @@ export function recordMergeError(
           ? JSON.stringify(blockedThreads)
           : null,
       needsHumanReason: needsHumanReason
-        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge') THEN ${needsHumanReason} ELSE needs_human_reason END`
+        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') OR ${replacesReviewLoop(needsHumanReason)} THEN ${needsHumanReason} ELSE needs_human_reason END`
         : clearMergeNeedsHumanReason,
     })
     .where(and(eq(tasks.id, taskId), isNull(tasks.mergedAt)))

@@ -10,7 +10,8 @@ import { eq } from "drizzle-orm";
 // POST /api/tasks/:id/rerun-failed-jobs: a human's one re-run of the failed jobs
 // of a task parked on a timed-out / flaky check, mocked at the GitHub boundary.
 
-const { mockRerun, mockCheckRuns, mockToken } = vi.hoisted(() => ({
+const { mockRerun, mockCheckRuns, mockToken, mockPull } = vi.hoisted(() => ({
+  mockPull: vi.fn(),
   mockRerun: vi.fn(),
   mockCheckRuns: vi.fn(),
   mockToken: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 vi.mock("../../src/services/github-write.js", async (io) => ({
   ...(await io<Record<string, unknown>>()),
   rerunFailedJobs: mockRerun,
+  getPullRequestByNumber: mockPull,
 }));
 vi.mock("../../src/services/github-integration.js", async (io) => ({
   ...(await io<Record<string, unknown>>()),
@@ -143,6 +145,58 @@ describe("POST /api/tasks/:id/rerun-failed-jobs", () => {
     expect((await POST(app, `/api/tasks/${task.id}/rerun-failed-jobs`)).statusCode).toBe(502);
     mockToken.mockResolvedValueOnce(null);
     expect((await POST(app, `/api/tasks/${task.id}/rerun-failed-jobs`)).statusCode).toBe(502);
+    expect(mockRerun).not.toHaveBeenCalled();
+  });
+
+  const afterRebase = "b".repeat(40);
+  const cancelledDone = {
+    status: "done",
+    needsHumanReason: "merge-check-cancelled",
+    ciFailureKind: null,
+    ciFailureCause: null,
+  };
+
+  it("re-runs a done task's cancelled check on the PR's current head, once", async () => {
+    mockPull.mockResolvedValue({ state: "open", merged: false, headSha: afterRebase });
+    mockCheckRuns.mockResolvedValue([
+      {
+        name: "ios",
+        conclusion: "cancelled",
+        url: "https://github.com/o/r/actions/runs/77/job/1",
+      },
+    ]);
+    const task = addTask(cancelledDone);
+    const get = async () =>
+      (await app.inject({ method: "GET", url: `/api/tasks/${task.id}` })).json();
+    expect(await get()).toMatchObject({ ciRerun: "offered" });
+
+    const first = await POST(app, `/api/tasks/${task.id}/rerun-failed-jobs`);
+    expect(first.statusCode).toBe(200);
+    expect(mockRerun).toHaveBeenCalledWith("tok", "o", "r", 77);
+    expect(mockCheckRuns.mock.calls[0]![3]).toBe(afterRebase);
+    expect(row(task.id).ciManualRerunHeadSha).toBe(afterRebase);
+    const after = await get();
+    expect(after.ciRerun).toBe("requested");
+    expect(after).not.toHaveProperty("ciCancelledRerunHeadSha");
+
+    expect((await POST(app, `/api/tasks/${task.id}/rerun-failed-jobs`)).statusCode).toBe(409);
+    expect(mockRerun).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 409 for any other done task, a merged one and a closed PR", async () => {
+    mockPull.mockResolvedValue({ state: "closed", merged: false, headSha: afterRebase });
+    const rows = [
+      addTask({ status: "done" }),
+      addTask({ ...cancelledDone, needsHumanReason: "workflow-merge" }),
+      addTask({ ...cancelledDone, mergedAt: new Date() }),
+      addTask(cancelledDone),
+    ];
+    for (const t of rows) {
+      expect((await POST(app, `/api/tasks/${t.id}/rerun-failed-jobs`)).statusCode).toBe(409);
+    }
+    mockPull.mockRejectedValue(new Error("down"));
+    const unread = addTask(cancelledDone);
+    expect((await POST(app, `/api/tasks/${unread.id}/rerun-failed-jobs`)).statusCode).toBe(502);
     expect(mockRerun).not.toHaveBeenCalled();
   });
 });

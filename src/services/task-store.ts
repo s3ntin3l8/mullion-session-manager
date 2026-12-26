@@ -110,6 +110,8 @@ const TASK_ROW_COLUMNS = {
   ciFailureKind: tasks.ciFailureKind,
   ciFailureCause: tasks.ciFailureCause,
   ciManualRerunHeadSha: tasks.ciManualRerunHeadSha,
+  // The head "Re-run failed jobs" was judged for on a `done` task.
+  ciCancelledRerunHeadSha: tasks.ciCancelledRerunHeadSha,
   lastReviewedHeadSha: tasks.lastReviewedHeadSha,
   // JSON `HeadDivergenceInfo` when parked on `head-diverged`; without this
   // entry the UI cannot offer "Adopt remote head" or name local-only commits.
