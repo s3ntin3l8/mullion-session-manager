@@ -253,9 +253,10 @@ function hostLabel(app: FastifyInstance, hostId: string): string {
  * concurrent dispatch attempts (the opportunistic hook AND the periodic
  * sweep can both fire for the same free slot) can't both win it.
  *
- * On success, status goes straight "claimed" -> "in_progress" — never
- * lands on an intermediate "in_progress, no session yet" the way the old
- * single-phase claimTask could transiently. `claimedAt`/`startedAt` are
+ * The reservation commits "in_progress" BEFORE the worktree and spawn work, so
+ * the row has no `sessionId` for as long as that takes. A server that stops in
+ * between is recovered at the next startup (task-stranded-dispatch.ts), told
+ * apart from a retry by `dispatchReservation`. `claimedAt`/`startedAt` are
  * BOTH stamped here (not `enqueueTask`'s `queuedAt`) — this is genuinely
  * "when did the CURRENT spell start," the same meaning
  * task-reconciler.ts's budget deadline and `turnFinishedSinceClaim` already
@@ -638,6 +639,7 @@ async function dispatchToHost(
           ...NO_LOST_CONNECTION,
           startedAt: new Date(),
           workerHostId: placement.hostId,
+          dispatchReservation: "claim",
           // A capacity wait ends with the reservation that resolves it.
           ...(isSlotWaitDetail(current.failureReason)
             ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
@@ -712,6 +714,7 @@ async function dispatchToHost(
       .update(tasks)
       .set({
         status: "claimed",
+        dispatchReservation: null,
         claimedAt: null,
         ...CLEARED_BUDGET,
         startedAt: null,
@@ -953,6 +956,7 @@ async function dispatchToHost(
             .update(tasks)
             .set({
               sessionId: kept.id,
+              dispatchReservation: null,
               worktreePath: kept.cwd,
               branchName,
               agentCommand: command,
@@ -1009,6 +1013,7 @@ async function dispatchToHost(
       .update(tasks)
       .set({
         sessionId: result.row.id,
+        dispatchReservation: null,
         worktreePath: result.row.cwd,
         branchName,
         agentCommand: command,

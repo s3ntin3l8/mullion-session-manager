@@ -2306,6 +2306,24 @@ dispatches). Remote placements are not gated because a remote host's
 sweep clears `failureReason`, `dispatchHeld`, and `dispatchFailingSince` and
 dispatches.
 
+**A dispatch the server stopped in is re-queued** (`#4408`). Both
+reservations (`dispatchClaimedTask`, `dispatchQueuedRetry`) commit
+`claimed → in_progress` before the worktree and spawn work, so the row has no
+`sessionId` until that finishes, and only the in-process `release()` undoes it.
+`recoverStrandedDispatches` (`task-stranded-dispatch.ts`) runs once at startup,
+before the first dispatch sweep: it lists the unarchived `in_progress` rows with
+no `sessionId` and only ever touches those, so a dispatch in flight in this
+process is safe. A fresh claim goes back to `claimed` with `release()`'s own
+column changes. A retry or park resume (`tasks.dispatchReservation = "retry"`,
+written by the reservation and cleared by the final write and `release()`) goes
+back with `resumeQueued: true`, so its branch is resumed and never cut again; a
+row from before that column counts as a resume when it shows an earlier worker
+(`baseSha`, `seedDelivered` or `resumeSeedPrompt`). First, any `active` session
+of the task that no task links is ended (and gives up ownership of the worktree,
+so the kill does not reclaim it). While its host has not confirmed the stop
+(`sessions.stop_pending_since`), the row stays as it is and each reconcile tick
+asks again. The transition is recorded as `via: stranded-dispatch`.
+
 **Queued-task failures are bounded** (`#1997`). `release()` (a failed dispatch)
 and `holdClaim` stamp `tasks.dispatchFailingSince` — the start of the current
 run of failures, kept by later attempts (`task.dispatchFailingSince ?? now`),

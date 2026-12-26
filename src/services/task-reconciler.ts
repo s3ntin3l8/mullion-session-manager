@@ -1,4 +1,5 @@
 import { runTaskStep } from "./task-slow-work.js";
+import { retryStrandedDispatches } from "./task-stranded-dispatch.js";
 import { isHostHeld } from "./host-holds.js";
 import { checkWorkerStarted, clearStoppedWorkerWarnings } from "./task-worker-start.js";
 import { failActiveTaskWithDiagnostics } from "./task-active-failure.js";
@@ -219,6 +220,8 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // #2637 — alongside the Hermes sweep: a re-seed adopted after an unknown spawn
   // outcome gets its seed typed if it never arrived (never spawns anything).
   await Promise.all([processHermesRuns(app), recheckAdoptedSeeds(app)]);
+  // #4408 — a stranded dispatch whose left-over worker was not yet stopped.
+  await retryStrandedDispatches(app);
   // #4353 — before every sweep that could rebase, park or return a task whose
   // conflict round just ended: it decides whether the budget is given back.
   await processConflictReturns(app);

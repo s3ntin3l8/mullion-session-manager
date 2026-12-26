@@ -807,6 +807,8 @@ describe("webhook routes", () => {
       it("leaves an in_progress task untouched — it has real work behind it", async () => {
         const cwd = createMatchingGitRepo("acme", "widgets-unlabel2");
         const app = await buildTestApp();
+        // Booted before seeding: startup re-queues a sessionless in_progress row (#4408).
+        await app.ready();
         await connectPat(app, "ghp_unlabel_token2");
         const githubWrite = await import("../../src/services/github-write.js");
         const createCommentSpy = vi.spyOn(githubWrite, "createComment");
