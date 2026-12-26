@@ -18,6 +18,10 @@ import { isSafeAbsolutePath } from "./safe-path.js";
 const GIT_TIMEOUT_MS = 10_000;
 /** Names given in a result, so a message can say what was left behind. */
 const SAMPLE_ENTRIES = 3;
+/** git's answers for a `.git` that leads nowhere. 2.56 words a `.git` file
+ * whose registration is gone differently from older releases. */
+const DEAD_DOT_GIT =
+  /not a git repository|invalid gitfile|gitfile does not point to a valid repository/i;
 
 export type TaskWorktreeState =
   | { state: "usable" }
@@ -134,7 +138,7 @@ async function inspectFolder(
     timeoutMs: GIT_TIMEOUT_MS,
   });
   if (res.code !== 0) {
-    return res.code !== null && /not a git repository|invalid gitfile/i.test(res.stderr)
+    return res.code !== null && DEAD_DOT_GIT.test(res.stderr)
       ? broken
       : { state: "unknown", detail: res.stderr.trim() || "git did not answer" };
   }
