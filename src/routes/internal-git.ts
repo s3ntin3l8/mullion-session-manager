@@ -53,6 +53,11 @@ import {
 import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { pushBranch } from "../services/git-push.js";
 import { reattachTaskBranch } from "../services/git-reattach-task-branch.js";
+import {
+  checkTaskWorktree,
+  repairTaskWorktree,
+  type TaskWorktreeRepairRequest,
+} from "../services/git-task-worktree.js";
 import type { ComparedPush } from "../services/git-push.js";
 import { cloneCheckout } from "../services/git-clone.js";
 import { listTrackedLockfiles, LOCKFILES } from "../services/tracked-lockfiles.js";
@@ -774,6 +779,45 @@ export function registerGitRoutes(app: FastifyInstance): void {
         sha,
         typeof baseRef === "string" ? baseRef : undefined,
       );
+    },
+  );
+
+  // #4379 — is a folder on this host still a task's worktree, and putting it
+  // back when it is not.
+  app.get<{ Querystring: { worktreePath?: string; projectCwd?: string } }>(
+    "/internal/git-task-worktree/check",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { worktreePath, projectCwd } = request.query;
+      if (!worktreePath) return reply.badRequest("worktreePath is required");
+      const resolved = requireWithinRoots(app, reply, worktreePath, "worktreePath");
+      if (resolved === null) return;
+      let resolvedProject: string | undefined;
+      if (projectCwd) {
+        const inRoots = requireWithinRoots(app, reply, projectCwd, "projectCwd");
+        if (inRoots === null) return;
+        resolvedProject = inRoots;
+      }
+      return checkTaskWorktree(resolved, resolvedProject);
+    },
+  );
+
+  app.post<{ Body: Partial<TaskWorktreeRepairRequest> }>(
+    "/internal/git-task-worktree/repair",
+    INTERNAL_RATE_LIMIT,
+    async (request, reply) => {
+      const { cwd, worktreePath, branchName, fromOrigin, unsigned } = request.body ?? {};
+      if (!cwd || !worktreePath || !branchName || !isPlainBranchName(branchName)) {
+        return reply.badRequest("cwd, worktreePath and a branch name are required");
+      }
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      const resolvedPath = requireWithinRoots(app, reply, worktreePath, "worktreePath");
+      if (resolvedPath === null) return;
+      return repairTaskWorktree(resolvedCwd, resolvedPath, branchName, {
+        fromOrigin: fromOrigin === true,
+        unsigned: unsigned === true,
+      });
     },
   );
 

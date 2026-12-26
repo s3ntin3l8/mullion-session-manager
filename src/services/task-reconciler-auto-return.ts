@@ -14,6 +14,7 @@ import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { recordTaskTransition } from "./task-state.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
+import { ensureTaskWorktree } from "./task-worktree-repair.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
 import { logActualStep } from "./task-next-step-log.js";
 import {
@@ -280,7 +281,19 @@ export async function autoReturnTask(
   // worktree HEAD is that commit; a caller-supplied head (the review just
   // covered) is only the fallback when the worktree cannot be read. Null
   // is a recorded "unknown", not the previous spell's head left in place.
-  const roundStartHeadSha = await resolveRoundStartHeadSha(app, task, opts.roundStartHeadSha);
+  // #4379 — before the head is read: a broken worktree answers with the main
+  // checkout's. The re-seed below acts on a refusal.
+  const worktree = await ensureTaskWorktree(
+    app,
+    task,
+    project,
+    `task auto-return (${opts.reason})`,
+  );
+  const roundStartHeadSha = await resolveRoundStartHeadSha(
+    app,
+    worktree.outcome === "ready" ? task : { ...task, worktreePath: null },
+    opts.roundStartHeadSha,
+  );
   // The row the failure's count continues from. Held is asked again: an action
   // can have started during the awaits above.
   const previous = readRow();
@@ -388,6 +401,7 @@ export async function autoReturnTask(
       force: true,
       endReviewSessionId: reviewInFlight ? current.reviewSessionId : null,
       roundReason: opts.reason,
+      worktree,
       onFailure: (failure) => {
         hostTransient = failure.hostTransient;
         offBranch = failure.offBranch;

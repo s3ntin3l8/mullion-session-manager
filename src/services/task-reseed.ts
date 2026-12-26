@@ -17,6 +17,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerSpawnModels, type WorkerRoundReason } from "./task-model-resolve.js";
 import { resolveBackend } from "./session-backend.js";
 import { reattachBeforeRound } from "./task-off-branch.js";
+import { ensureTaskWorktree, type EnsuredWorktree } from "./task-worktree-repair.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { refreshSessionUsage } from "./task-usage.js";
 // createSessionRecord is pure business logic filed under services/
@@ -230,15 +231,31 @@ async function reseedTask(
     endReviewSessionId?: number | null;
     /** The auto-return reason, for `taskMaster.roundModels`; absent for Reject. */
     roundReason?: WorkerRoundReason;
+    /** The caller's own `ensureTaskWorktree` result, when it just made one. */
+    worktree?: EnsuredWorktree;
     /** Told why nothing was re-seeded, when a terminate or a spawn failed, or
-     * the worktree is off the task's branch (`offBranch`, the note). */
+     * the worktree is off the task's branch or broken (`offBranch`, the note). */
     onFailure?: (failure: { hostTransient: boolean; offBranch?: string }) => void;
   } = {},
 ): Promise<boolean> {
   if (!task.sessionId || !task.worktreePath || !task.agentCommand) return false;
-  const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
+  const readSession = () =>
+    app.db.select().from(sessions).where(eq(sessions.id, task.sessionId!)).all()[0];
+  if (readSession()?.status === "active" && !opts.force) return false;
+  // #4379 — first: a broken worktree would answer git for the main checkout.
+  const worktree = opts.worktree ?? (await ensureTaskWorktree(app, task, project, logContext));
+  if (worktree.outcome !== "ready") {
+    app.log.warn({ taskId: task.id, worktree }, `${logContext}: not re-seeding`);
+    opts.onFailure?.(
+      worktree.outcome === "unknown"
+        ? { hostTransient: true }
+        : { hostTransient: false, offBranch: worktree.note },
+    );
+    return false;
+  }
+  // Read after: a repair ends a session that ran in the broken folder.
+  const session = readSession();
   const wasActive = session?.status === "active";
-  if (wasActive && !opts.force) return false;
   // #4523 — before anything is ended: the next round starts on the branch.
   const { note } = await reattachBeforeRound(app, task, {
     conflictRound: opts.roundReason === "conflict",
@@ -255,7 +272,7 @@ async function reseedTask(
   ) {
     return false;
   }
-  if (wasActive) {
+  if (session && wasActive) {
     // Issue #988's investigation: `terminate()` below awaits `stopScope()`
     // (session-process.ts), which awaits `systemctl --user stop` — this can
     // take up to systemd's own `DefaultTimeoutStopSec` (90s in the incident

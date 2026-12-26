@@ -3,6 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
+
 const mockCreateSessionRecord = vi.fn();
 const mockTerminate = vi.fn();
 const mockLiveStatus = vi.fn();

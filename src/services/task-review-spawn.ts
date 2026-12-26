@@ -4,6 +4,8 @@ import type { FastifyInstance } from "fastify";
 import { tasks, type projects } from "../db/schema.js";
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { parkOffBranch } from "./task-off-branch.js";
+import { ensureTaskWorktree } from "./task-worktree-repair.js";
 import {
   resolveBackend,
   resolveSessionsDirWithFallback,
@@ -110,6 +112,14 @@ async function spawnReview(
     // primary's local path, with a warn, if the lookup fails), so it writes
     // somewhere it can actually reach on its own filesystem.
     const workerHostId = resolveTaskWorkerHost(app, task);
+    // #4379 — a broken worktree would have the reviewer read the main checkout.
+    const worktree = await ensureTaskWorktree(app, task, project, "task review");
+    if (worktree.outcome !== "ready") {
+      app.log.warn({ taskId: task.id, worktree }, "task reconcile: review agent not spawned");
+      clearReviewSpawnClaim(app, task.id);
+      if (worktree.outcome === "failed") parkOffBranch(app, task, worktree.note);
+      return;
+    }
     const backend = resolveBackend(app, workerHostId);
     const sessionsDir = await resolveSessionsDirWithFallback(app, backend, {
       taskId: task.id,

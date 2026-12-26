@@ -17,6 +17,10 @@ import { eq } from "drizzle-orm";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
+
 // POST /api/tasks/:id/reject on a task whose worker is still running (the
 // normal state of a task in review): the feedback is typed into that session,
 // or — when it can't take it — the worker is replaced. Split out of

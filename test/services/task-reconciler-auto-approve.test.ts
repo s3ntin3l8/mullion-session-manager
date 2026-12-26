@@ -376,6 +376,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
           force: true,
           endReviewSessionId: reviewSessionId,
           roundReason: "ci",
+          worktree: expect.objectContaining({ outcome: "ready" }),
           onFailure: expect.any(Function),
         });
       },

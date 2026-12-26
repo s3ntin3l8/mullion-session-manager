@@ -1,4 +1,9 @@
 import type { ReattachResult } from "./git-reattach-task-branch.js";
+import type {
+  TaskWorktreeRepair,
+  TaskWorktreeRepairRequest,
+  TaskWorktreeState,
+} from "./git-task-worktree.js";
 import type { BaseMergeCheck } from "./git-merge-check.js";
 import { trackHostRequest } from "./host-holds.js";
 import {
@@ -889,6 +894,25 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         "/internal/git-reattach-task-branch",
         jsonPost({ cwd, branch }),
         GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** #4379 — an agent that predates it answers 404. */
+    checkTaskWorktree(worktreePath: string, projectCwd?: string): Promise<TaskWorktreeState> {
+      const project =
+        projectCwd === undefined ? "" : `&projectCwd=${encodeURIComponent(projectCwd)}`;
+      return request(
+        `/internal/git-task-worktree/check?worktreePath=${encodeURIComponent(worktreePath)}${project}`,
+        undefined,
+        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    repairTaskWorktree(body: TaskWorktreeRepairRequest): Promise<TaskWorktreeRepair> {
+      return request(
+        "/internal/git-task-worktree/repair",
+        jsonPost(body),
+        WORKTREE_CHECKOUT_WORST_CASE_MS,
       );
     },
 

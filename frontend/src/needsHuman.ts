@@ -119,7 +119,11 @@ export function needsHumanText(
 ): string {
   // #4523 — the note says where the worktree is and what to do; the card is short.
   if (reason === "off-branch") {
-    return form === "full" && note ? note : "the worktree is not on the task's branch";
+    if (form === "full" && note) return note;
+    // #4379 — the same hold for a worktree that could not be repaired.
+    return note?.startsWith("The task's worktree ")
+      ? "the worktree cannot be used"
+      : "the worktree is not on the task's branch";
   }
   if (form === "short" && reason === "ci-unfixable" && blockerIssue) {
     const summary = ciHoldNoteSummary(note);

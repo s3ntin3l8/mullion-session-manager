@@ -63,6 +63,9 @@ import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
+import { checkHostTaskWorktree } from "./host-git.js";
+import { deriveWorktreePath } from "./git-worktree.js";
+import { ensureTaskWorktree } from "./task-worktree-repair.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchHooks } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
@@ -645,13 +648,30 @@ async function retryOnHost(
         return { ok: false, reason: "worktree-failed", detail: note };
       }
     }
+    // #4379 — leftovers that lost their `.git` are renamed aside, not adopted
+    // and not a reason to dead-end the retry.
+    const retryPath = deriveWorktreePath(workerCwd, branchName);
+    const found = await checkHostTaskWorktree(app, workerHostId, retryPath, workerCwd);
+    if (found.ok && found.value.state === "broken" && found.value.content === "files") {
+      const ensured = await ensureTaskWorktree(app, reservation.task, project, "task retry", {
+        worktreePath: retryPath,
+        hostId: workerHostId,
+        fromOrigin: decision.kind === "replace",
+      });
+      if (ensured.outcome !== "ready") {
+        const detail = ensured.outcome === "failed" ? ensured.note : ensured.detail;
+        await release(detail);
+        return { ok: false, reason: "worktree-failed", detail };
+      }
+      worktree = { path: retryPath, branch: branchName };
+    }
     try {
       // Issue #3194 — a re-placed retry checks the branch out FROM ORIGIN:
       // the branch lives on the ORIGINAL host, so this host has never seen it.
       // The original host's own resume never fetches (its branch is local),
       // so that path keeps the plain two-argument call.
       // A from-origin resume may rebase this host's commits (#4378: unsigned).
-      worktree =
+      worktree ??=
         decision.kind === "replace"
           ? await backend.resumeTaskWorktree(workerCwd, branchName, {
               fromOrigin: true,

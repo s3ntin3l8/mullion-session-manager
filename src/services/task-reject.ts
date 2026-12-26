@@ -28,6 +28,7 @@ import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
+import { parkOffBranch } from "./task-off-branch.js";
 import { recordTaskTransition } from "./task-state.js";
 import { getTaskById, updateTask } from "./task-store.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -290,10 +291,12 @@ export async function reopenApprovedTaskForReject(
       reason: "An auto-rebase is running in the task's worktree — wait for it, then send it back",
     };
   }
-  const worktree = await recreateDoneTaskWorktree(app, task, project, "task send back");
-  if (!worktree) {
-    return { ok: false, reason: "The task's worktree could not be recreated" };
+  const recreated = await recreateDoneTaskWorktree(app, task, project, "task send back");
+  if (!recreated.ok) {
+    if (recreated.broken) parkOffBranch(app, task, recreated.reason);
+    return { ok: false, reason: recreated.reason };
   }
+  const { worktree } = recreated;
   // CAS on `done` and unmerged: a merge landing at the same moment wins, and
   // the merge request is dropped here and re-armed by the next approve.
   const updated = app.db

@@ -19,6 +19,14 @@ import { listBranches, resolveDefaultBaseRefWithFetch, resolveCommitSha } from "
 import type { GitBranchInfo } from "../shared/types.js";
 import { pushBranch } from "./git-push.js";
 import { reattachTaskBranch, type ReattachResult } from "./git-reattach-task-branch.js";
+import {
+  checkTaskWorktree,
+  repairTaskWorktree,
+  type TaskWorktreeRepair,
+  type TaskWorktreeRepairRequest,
+  type TaskWorktreeState,
+} from "./git-task-worktree.js";
+import { invalidateRemoteWorktreeCache } from "./remote-worktree-cache.js";
 import type { PushResult, ComparedPush } from "./git-push.js";
 import { rebaseRemoteBranch, type RebaseRemoteBranchResult } from "./git-branch-ops.js";
 import type { BranchHeadComparison } from "./git-diff.js";
@@ -356,6 +364,37 @@ export async function reattachHostTaskBranch(
     return { ok: true, value: await reattachTaskBranch(cwd, branch) };
   }
   return viaGit(app, hostId, (client) => client.git.reattachTaskBranch(cwd, branch));
+}
+
+/** Is `worktreePath` still the task's worktree (#4379)? An older agent is
+ * `unsupported`. */
+export async function checkHostTaskWorktree(
+  app: FastifyInstance,
+  hostId: string,
+  worktreePath: string,
+  projectCwd?: string,
+): Promise<HostGitResult<TaskWorktreeState>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await checkTaskWorktree(worktreePath, projectCwd) };
+  }
+  return viaGit(app, hostId, (client) => client.git.checkTaskWorktree(worktreePath, projectCwd));
+}
+
+/** Repairs a broken task worktree on the host that holds it. */
+export async function repairHostTaskWorktree(
+  app: FastifyInstance,
+  hostId: string,
+  body: TaskWorktreeRepairRequest,
+): Promise<HostGitResult<TaskWorktreeRepair>> {
+  if (hostId === LOCAL_HOST_ID) {
+    const { cwd, worktreePath, branchName, ...opts } = body;
+    return { ok: true, value: await repairTaskWorktree(cwd, worktreePath, branchName, opts) };
+  }
+  try {
+    return await viaGit(app, hostId, (client) => client.git.repairTaskWorktree(body));
+  } finally {
+    invalidateRemoteWorktreeCache(app, hostId);
+  }
 }
 
 /**
