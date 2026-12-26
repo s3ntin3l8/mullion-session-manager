@@ -211,12 +211,9 @@ describe("removeListedWorktree (issue #442)", () => {
     };
     const tracked = trackLocalPreviewWorktree(sessionId, previewInfo);
 
-    // Force `git worktree remove` itself to fail (a real, reproducible
-    // failure, not a mock — this repo's own test convention) by denying
-    // write access to the main repo's shared worktree admin directory,
-    // which `git worktree remove` must update regardless of --force.
-    const adminDir = path.join(tmpDir, ".git", "worktrees");
-    fs.chmodSync(adminDir, 0o500);
+    // Force `git worktree remove` itself to fail with the folder left in
+    // place (real, not a mock): a locked worktree is refused even with --force.
+    execFileSync("git", ["worktree", "lock", created!.path], { cwd: tmpDir, env: gitEnv() });
     try {
       const result = await removeListedWorktree(tmpDir, created!.path, { force: true });
       expect(result).toEqual({ removed: false, reason: "remove-failed" });
@@ -225,7 +222,7 @@ describe("removeListedWorktree (issue #442)", () => {
       // disk — the entry is re-tracked exactly as it was.
       expect(getPreviewWorktree(sessionId)).toEqual(tracked);
     } finally {
-      fs.chmodSync(adminDir, 0o700);
+      execFileSync("git", ["worktree", "unlock", created!.path], { cwd: tmpDir, env: gitEnv() });
       deletePreviewWorktree(sessionId);
     }
   });

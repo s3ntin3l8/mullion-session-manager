@@ -4,12 +4,16 @@
 // worktree cannot be put back on the task's branch.
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { tasks } from "../db/schema.js";
+import { projects, tasks } from "../db/schema.js";
 import { reattachTaskBranch, type ReattachResult } from "./git-reattach-task-branch.js";
-import { reattachHostTaskBranch } from "./host-git.js";
+import { checkHostTaskWorktree, reattachHostTaskBranch, resolveHostBranches } from "./host-git.js";
+import { deriveWorktreePath } from "./git-worktree.js";
+import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { isUnusableWorktreeNote } from "./task-worktree-repair.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { broadcastTaskEvent } from "./task-events.js";
+import { CLEARED_MERGE_ERROR } from "./task-merge-human.js";
 import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -116,18 +120,48 @@ export function parkOffBranch(
   }
 }
 
-/** Lifts the hold once the worktree is on the branch again. A host that cannot
- * answer leaves it. */
+/** The note each task's unusable-worktree park was last lifted for. The same
+ * one again means the folder was not the cause (git cannot check the branch
+ * out, say), and lifting it on every sweep would only park it again. */
+const releasedNotes = new Map<number, string>();
+
+/** Is the park for an unusable worktree (#4643) without a cause any more: the
+ * folder is missing or empty, and the task's branch is there to cut it from?
+ * A host that cannot answer says no. */
+async function unusableWorktreeIsGone(app: FastifyInstance, task: TaskRow): Promise<boolean> {
+  if (!task.branchName || !isUnusableWorktreeNote(task.ciHoldNote)) return false;
+  if (releasedNotes.get(task.id) === task.ciHoldNote) return false;
+  const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
+  if (!project) return false;
+  const hostId = resolveTaskWorkerHost(app, task);
+  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  if (cwd === null) return false;
+  const worktreePath = task.worktreePath ?? deriveWorktreePath(cwd, task.branchName);
+  const checked = await checkHostTaskWorktree(app, hostId, worktreePath, cwd);
+  if (!checked.ok || checked.value.state !== "broken") return false;
+  if (checked.value.content !== "missing" && checked.value.content !== "empty") return false;
+  const branches = await resolveHostBranches(app, hostId, cwd);
+  return branches.ok && branches.value.some((b) => b.name === task.branchName);
+}
+
+/** Lifts the hold once the worktree is on the branch again, or once an unusable
+ * one is out of the way. A host that cannot answer leaves it. */
 export async function clearOffBranchHold(app: FastifyInstance, task: TaskRow): Promise<void> {
-  const result = await runOnHost(app, task);
-  if (result?.outcome !== "on-branch" && result?.outcome !== "reattached") return;
+  const answered = await runOnHost(app, task);
+  const onBranch = answered?.outcome === "on-branch" || answered?.outcome === "reattached";
+  const gone = !onBranch && (await unusableWorktreeIsGone(app, task));
+  if (!onBranch && !gone) return;
+  const result = onBranch ? answered : null;
   const updated = app.db
     .update(tasks)
     .set({
+      // The conflict note the failed return left, so conflicts are handled
+      // again. First: it has a `needsHumanReason` of its own.
+      ...(gone && task.mergeError?.startsWith("Conflicts with") ? CLEARED_MERGE_ERROR : {}),
       needsHumanReason: null,
       ciHoldNote: null,
       // The branch just gained commits no review has seen.
-      ...(result.outcome === "reattached"
+      ...(result?.outcome === "reattached"
         ? {
             reviewSessionId: null,
             reviewSeedDelivered: null,
@@ -140,9 +174,12 @@ export async function clearOffBranchHold(app: FastifyInstance, task: TaskRow): P
     .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, "off-branch")))
     .run();
   if (updated.changes === 0) return;
+  if (gone) releasedNotes.set(task.id, task.ciHoldNote!);
   app.log.info(
     { taskId: task.id, ...result },
-    "task branch check: the worktree is on the task's branch again, hold cleared",
+    gone
+      ? "task branch check: the unusable worktree folder is gone, hold cleared"
+      : "task branch check: the worktree is on the task's branch again, hold cleared",
   );
   broadcastTaskEvent({
     taskId: task.id,

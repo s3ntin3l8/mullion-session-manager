@@ -23,13 +23,22 @@ export type EnsuredWorktree =
   /** Start the agent. `repaired` when the folder had to be put back,
    * `unchecked` when the host is too old to say. */
   | { outcome: "ready"; repaired: boolean; movedTo?: string; unchecked?: boolean }
-  /** The host could not say: do not start, try again later. */
-  | { outcome: "unknown"; detail: string }
-  /** Do not start. `note` is for a human: the folder and what went wrong. */
-  | { outcome: "failed"; note: string };
+  /** The host could not say, or the folder is still in use: do not start, try
+   * again later. */
+  | { outcome: "unknown"; detail: string; inUse?: boolean }
+  /** Do not start. `note` is for a human: the folder and what went wrong.
+   * `inUse`: it was held past `IN_USE_PARK_AFTER_MS`. */
+  | { outcome: "failed"; note: string; inUse?: boolean };
 
 /** Hosts already reported as too old for the routes, so it is logged once each. */
 const unsupportedHosts = new Set<string>();
+
+/** A folder that stays in use this long is a human's (#4643). */
+export const IN_USE_PARK_AFTER_MS = 30 * 60_000;
+
+/** When each task's folder was first found in use. Kept past the limit, so
+ * every later caller parks too, until the folder answers otherwise. */
+const inUseSince = new Map<number, number>();
 
 /** One check-and-repair per task at a time: a second start must not end the
  * session the first one has just put into the repaired folder. */
@@ -42,7 +51,14 @@ export function ensureTaskWorktree(
   logContext: string,
   opts: { worktreePath?: string | null; fromOrigin?: boolean; hostId?: string } = {},
 ): Promise<EnsuredWorktree> {
-  const run = () => ensure(app, task, project, logContext, opts);
+  const run = async () => {
+    const result = await ensure(app, task, project, logContext, opts);
+    // A host that could not answer says nothing about the folder.
+    if (result.outcome === "ready" || (result.outcome === "failed" && !result.inUse)) {
+      inUseSince.delete(task.id);
+    }
+    return result;
+  };
   const previous = inFlight.get(task.id) ?? Promise.resolve();
   const result = previous.then(run, run);
   inFlight.set(task.id, result);
@@ -53,10 +69,18 @@ export function ensureTaskWorktree(
   return result;
 }
 
+const NOTE_START = "The task's worktree ";
+const NOTE_UNUSABLE = " cannot be used: ";
+
+/** Is `note` the one written for a worktree that cannot be used? */
+export function isUnusableWorktreeNote(note: string | null): boolean {
+  return !!note?.startsWith(NOTE_START) && note.includes(NOTE_UNUSABLE);
+}
+
 /** What a human is told when the worktree cannot be used. */
 function brokenNote(worktreePath: string, detail: string, movedTo?: string): string {
   const moved = movedTo ? ` Its files were moved to ${movedTo}.` : "";
-  return `The task's worktree ${worktreePath} cannot be used: ${detail}.${moved} Fix that, then use Send back or Retry.`;
+  return `${NOTE_START}${worktreePath}${NOTE_UNUSABLE}${detail}.${moved} Fix that, then use Send back or Retry.`;
 }
 
 async function ensure(
@@ -112,7 +136,15 @@ async function ensure(
   });
   if (!repaired.ok) return { outcome: "unknown", detail: repaired.detail };
   const result = repaired.value;
-  if (result.outcome === "unknown") return { outcome: "unknown", detail: result.detail };
+  if (result.outcome === "unknown") {
+    if (!result.inUse) return { outcome: "unknown", detail: result.detail };
+    const since = inUseSince.get(task.id) ?? Date.now();
+    inUseSince.set(task.id, since);
+    if (Date.now() - since < IN_USE_PARK_AFTER_MS) {
+      return { outcome: "unknown", detail: result.detail, inUse: true };
+    }
+    return { outcome: "failed", note: brokenNote(worktreePath, result.detail), inUse: true };
+  }
   if (result.movedTo) {
     app.log.warn(
       { taskId: task.id, worktreePath, movedTo: result.movedTo },

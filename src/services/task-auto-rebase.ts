@@ -835,8 +835,11 @@ async function rebaseOnHost(
           worktreePath: stalePath,
           hostId: workerHostId,
         });
-  if (ensured?.outcome === "failed") repairNote = ensured.note;
-  else if (ensured?.outcome === "unknown") {
+  if (ensured?.outcome === "failed") {
+    repairNote = ensured.note;
+    // #4643 — held too long: parked here, a done task gets no conflict return.
+    if (ensured.inUse) parkOffBranch(app, task, ensured.note);
+  } else if (ensured?.outcome === "unknown") {
     hostCouldNotSay = true;
     repairNote = ensured.detail;
   } else if (ensured?.repaired) worktree = { path: stalePath, branch: branchName };
