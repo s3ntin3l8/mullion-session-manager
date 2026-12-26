@@ -4,7 +4,9 @@
 // `sessionId`, which no sweep or operator action reaches. This re-queues it.
 import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { sessions, tasks } from "../db/schema.js";
+import { projects, sessions, tasks } from "../db/schema.js";
+import { resolveHostBranches } from "./host-git.js";
+import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { killSession } from "./session-lifecycle.js";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import {
@@ -14,7 +16,7 @@ import {
 import { recordTaskTransition } from "./task-state.js";
 import { runTaskStep } from "./task-slow-work.js";
 
-export const STRANDED_DISPATCH_REASON = "the server stopped while this task was starting";
+const STRANDED_DISPATCH_REASON = "the server stopped while this task was starting";
 
 /** Task id -> the `claimedAt` of the reservation found stranded at startup.
  * Only these are ever touched: a later sessionless `in_progress` row is a
@@ -29,7 +31,7 @@ const strandedByServer = new WeakMap<FastifyInstance["server"], Stranded>();
  * in flight. A row whose worker may still be running stays listed, and
  * `retryStrandedDispatches` asks again on each reconcile tick.
  */
-export function recoverStrandedDispatches(app: FastifyInstance): Promise<void> {
+export async function recoverStrandedDispatches(app: FastifyInstance): Promise<void> {
   const found = app.db
     .select({ id: tasks.id, claimedAt: tasks.claimedAt })
     .from(tasks)
@@ -88,6 +90,26 @@ function unlinkedWorkers(app: FastifyInstance, taskId: number) {
     .all();
 }
 
+/**
+ * For a row reserved before `dispatchReservation` existed. No column tells its
+ * fresh claim from its retry (a claim leaves an earlier spell's `baseSha` and
+ * `seedDelivered` in place), so the task's host is asked: an existing branch is
+ * resumed, never cut again. `null` while the host cannot answer.
+ */
+async function branchSurvives(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+): Promise<boolean | null> {
+  if (task.branchName === null) return false;
+  const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
+  if (!project) return false;
+  const hostId = task.workerHostId ?? project.hostId;
+  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  if (cwd === null) return false;
+  const branches = await resolveHostBranches(app, hostId, cwd);
+  return branches.ok ? branches.value.some((b) => b.name === task.branchName) : null;
+}
+
 async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: number): Promise<void> {
   if (!strandedRow(app, stranded, taskId)) {
     stranded.delete(taskId);
@@ -112,17 +134,22 @@ async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: numb
   // never share a worktree.
   if (unlinkedWorkers(app, taskId).length > 0) return;
 
-  const task = strandedRow(app, stranded, taskId);
-  stranded.delete(taskId);
-  if (!task) return;
-
-  // A row reserved before `dispatchReservation` existed: any trace of an
-  // earlier worker means its branch is resumed, never cut again.
+  const found = strandedRow(app, stranded, taskId);
+  if (!found) {
+    stranded.delete(taskId);
+    return;
+  }
   const resume =
-    task.dispatchReservation === "retry" ||
-    (task.dispatchReservation === null &&
-      task.branchName !== null &&
-      (task.baseSha !== null || task.seedDelivered !== null || task.resumeSeedPrompt !== null));
+    found.dispatchReservation === null
+      ? await branchSurvives(app, found)
+      : found.dispatchReservation === "retry";
+  if (resume === null) return;
+  // Read again: the host was asked in between.
+  const task = strandedRow(app, stranded, taskId);
+  if (!task) {
+    stranded.delete(taskId);
+    return;
+  }
   const updated = app.db
     .update(tasks)
     .set({
@@ -148,6 +175,8 @@ async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: numb
     })
     .where(and(eq(tasks.id, taskId), eq(tasks.status, "in_progress"), isNull(tasks.sessionId)))
     .run();
+  // Only once the write has returned: one that threw is tried again.
+  stranded.delete(taskId);
   if (updated.changes === 0) return;
   app.log.warn({ taskId, resume }, "stranded dispatch recovery: task queued again");
   recordTaskTransition(app, {

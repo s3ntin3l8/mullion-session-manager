@@ -32,6 +32,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
+const { retryStrandedDispatches } = await import("../../src/services/task-stranded-dispatch.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { retryOwedStops } = await import("../../src/services/session-stop-owed.js");
 const { tasks, projects, sessions } = await import("../../src/db/schema.js");
@@ -178,27 +179,71 @@ describe("recovery of a dispatch the server stopped in (#4408)", () => {
     expect(row(id)).toMatchObject({ branchName: BRANCH, resumeSeedPrompt: "finish the round" });
   });
 
-  it("resumes, never recreates, a branch reserved before the marker existed", async () => {
+  /** A row reserved before `dispatchReservation` existed. */
+  async function legacyRow(values: Partial<typeof tasks.$inferInsert>) {
     useBackend();
     const id = await queueTask({ status: "ready" });
     app!.db
       .update(tasks)
-      .set({
-        status: "in_progress",
-        claimedAt: new Date(),
-        branchName: BRANCH,
-        baseSha: "deadbeefcafe",
-      })
+      .set({ status: "in_progress", claimedAt: new Date(), branchName: BRANCH, ...values })
       .where(eq(tasks.id, id))
       .run();
-
     vi.restoreAllMocks();
+    return id;
+  }
+
+  const hostBranches = (...names: string[]) =>
+    vi.spyOn(hostGitModule, "resolveHostBranches").mockResolvedValue({
+      ok: true,
+      value: names.map((name) => ({ name, isCurrent: false })),
+    });
+
+  it("resumes, never recreates, an existing branch reserved before the marker", async () => {
+    const id = await legacyRow({});
     const second = useBackend();
+    hostBranches("main", BRANCH);
     await restart();
     await started(id);
 
     expect(second.resumeTaskWorktree).toHaveBeenCalled();
     expect(second.clearOrphanedTaskWorktree).not.toHaveBeenCalled();
+    expect(second.createWorktree).not.toHaveBeenCalled();
+  });
+
+  it("cuts a fresh worktree when an old row's branch does not exist", async () => {
+    // Left by an earlier spell: a claim does not clear them.
+    const id = await legacyRow({ baseSha: "0ld", seedDelivered: true });
+    const second = useBackend();
+    hostBranches("main");
+    await restart();
+    await started(id);
+
+    expect(second.createWorktree).toHaveBeenCalled();
+    expect(second.resumeTaskWorktree).not.toHaveBeenCalled();
+    expect(row(id).resumeQueued).toBe(false);
+  });
+
+  it("waits for the host of an old row, and survives a failed write", async () => {
+    const id = await legacyRow({});
+    useBackend();
+    const branches = vi
+      .spyOn(hostGitModule, "resolveHostBranches")
+      .mockResolvedValue({ ok: false, reason: "unreachable", detail: "down" });
+    await restart();
+    await vi.waitFor(() => expect(branches).toHaveBeenCalled());
+    await reconcileTasks(app!);
+    expect(row(id)).toMatchObject({ status: "in_progress", sessionId: null });
+
+    branches.mockResolvedValue({ ok: true, value: [] });
+    const update = vi.spyOn(app!.db, "update").mockImplementationOnce(() => {
+      throw new Error("SQLITE_BUSY");
+    });
+    await retryStrandedDispatches(app!);
+    expect(update).toHaveBeenCalled();
+    expect(row(id).status).toBe("in_progress");
+
+    await retryStrandedDispatches(app!);
+    expect(row(id).status).toBe("claimed");
   });
 
   it("ends the unlinked worker before the task is dispatched again", async () => {

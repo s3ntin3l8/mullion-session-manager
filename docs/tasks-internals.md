@@ -2316,9 +2316,10 @@ no `sessionId` and only ever touches those, so a dispatch in flight in this
 process is safe. A fresh claim goes back to `claimed` with `release()`'s own
 column changes. A retry or park resume (`tasks.dispatchReservation = "retry"`,
 written by the reservation and cleared by the final write and `release()`) goes
-back with `resumeQueued: true`, so its branch is resumed and never cut again; a
-row from before that column counts as a resume when it shows an earlier worker
-(`baseSha`, `seedDelivered` or `resumeSeedPrompt`). First, any `active` session
+back with `resumeQueued: true`, so its branch is resumed and never cut again. A
+row from before that column has no marker: the task's host is asked whether
+`branchName` exists there, an existing branch is resumed, and the row waits
+while the host cannot answer. First, any `active` session
 of the task that no task links is ended (and gives up ownership of the worktree,
 so the kill does not reclaim it). While its host has not confirmed the stop
 (`sessions.stop_pending_since`), the row stays as it is and each reconcile tick
