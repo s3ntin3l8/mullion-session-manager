@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { api } from "../api/index.js";
+import type { CheckoutTarget } from "../api/target.js";
 import type { GitBranchDrilldown } from "../api/types.js";
 import type { MullionLinkEntry } from "../hooks/useMullionLinks.js";
 import { INSTALLING_LABEL, useBranchPreview } from "../hooks/useBranchPreview.js";
@@ -34,6 +35,10 @@ import { useRepoUrl } from "./useRepoUrl.js";
 
 export interface BranchDetailProps {
   projectId: number;
+  /** The chosen checkout; omitted = the project's own. */
+  target?: CheckoutTarget;
+  /** The host that checkout is on; omitted = the project's own. */
+  checkoutHostId?: string;
   name: string;
   entry: MullionLinkEntry | undefined;
   isDefault: boolean;
@@ -44,6 +49,8 @@ export interface BranchDetailProps {
 /** One branch: status triad, Mullion card, details, unique commits, sticky actions. */
 export function BranchDetail({
   projectId,
+  target,
+  checkoutHostId,
   name,
   entry,
   isDefault,
@@ -54,10 +61,18 @@ export function BranchDetail({
   const pr = useDashboardStore((s) =>
     s.prsByProject[projectId]?.prs.find((p) => p.headBranch === name),
   );
-  const task = useDashboardStore((s) =>
+  const projectHostId = useDashboardStore(
+    (s) => s.projects.find((p) => p.id === projectId)?.hostId,
+  );
+  const hostId = checkoutHostId ?? projectHostId;
+  // History and previews are the project's own checkout's; on another host
+  // they would show (or run) something else.
+  const otherHost = hostId !== projectHostId;
+  const storeTask = useDashboardStore((s) =>
     s.tasks.find((t) => t.projectId === projectId && t.branchName === name),
   );
-  const hostId = useDashboardStore((s) => s.projects.find((p) => p.id === projectId)?.hostId);
+  // On another host `entry` holds only that host's sessions and task.
+  const task = otherHost ? (entry?.task ?? undefined) : storeTask;
   const hostName = useDashboardStore((s) => s.hosts.find((h) => h.id === hostId)?.name);
   const openRightSidebarPr = useDashboardStore((s) => s.openRightSidebarPr);
   const openRightSidebarHistory = useDashboardStore((s) => s.openRightSidebarHistory);
@@ -78,7 +93,7 @@ export function BranchDetail({
   useEffect(() => {
     let cancelled = false;
     api
-      .getProjectGitBranch(projectId, name)
+      .getProjectGitBranch(projectId, name, target)
       .then((detail) => {
         if (!cancelled) setState(detail ? { kind: "ready", detail } : { kind: "unavailable" });
       })
@@ -90,7 +105,7 @@ export function BranchDetail({
     return () => {
       cancelled = true;
     };
-  }, [projectId, name, loadKey]);
+  }, [projectId, target, name, loadKey]);
 
   const detail = state.kind === "ready" ? state.detail : null;
   const taskId = detail?.taskId ?? task?.id ?? null;
@@ -106,7 +121,7 @@ export function BranchDetail({
 
   const remove = async () => {
     try {
-      const result = await api.deleteProjectGitBranch(projectId, name, true);
+      const result = await api.deleteProjectGitBranch(projectId, name, true, target);
       if (result.deleted) {
         refreshGitEverywhere(projectId);
         onReload();
@@ -129,8 +144,8 @@ export function BranchDetail({
       projectId,
       () =>
         kind === "checkout"
-          ? api.checkoutProjectGitBranch(projectId, name)
-          : api.rebaseProjectGitBranch(projectId),
+          ? api.checkoutProjectGitBranch(projectId, name, target)
+          : api.rebaseProjectGitBranch(projectId, undefined, target),
       kind === "checkout" ? () => `Checked out ${name}.` : rebaseNotice,
     );
     setMoving(false);
@@ -156,7 +171,7 @@ export function BranchDetail({
     if (starting) return;
     setStarting(true);
     try {
-      await openSessionOn(projectId, { branch: name });
+      await openSessionOn(projectId, { branch: name }, otherHost ? hostId : undefined);
       setActionError(null);
     } catch (err) {
       setActionError({ message: describeError(err, "Could not start a session.") });
@@ -346,7 +361,8 @@ export function BranchDetail({
                 key={c.sha}
                 type="button"
                 className="sc-commit"
-                title={`${c.sha.slice(0, 7)} · ${c.author} — show in History`}
+                title={`${c.sha.slice(0, 7)} · ${c.author}${otherHost ? "" : " — show in History"}`}
+                disabled={otherHost}
                 onClick={() => openRightSidebarHistory(projectId, `branch:${name}`)}
               >
                 <span className="sc-commit-subj">{c.subject}</span>
@@ -371,25 +387,29 @@ export function BranchDetail({
         <Button variant="primary" onClick={() => void openSession()} disabled={starting}>
           <PlayTriangleIcon size={12} /> Open session
         </Button>
-        <Button
-          onClick={() =>
-            void branchPreview.open(
-              { kind: "branch", branch: name, isCurrent: detail?.isCurrent },
-              entry?.preview,
-            )
-          }
-          disabled={branchPreview.starting.has(`branch:${name}`)}
-        >
-          <GlobeIcon size={12} />{" "}
-          {branchPreview.installing.has(`branch:${name}`)
-            ? INSTALLING_LABEL
-            : entry?.preview
-              ? "Open preview"
-              : "Preview"}
-        </Button>
-        <Button onClick={() => openRightSidebarHistory(projectId, `branch:${name}`)}>
-          <HistoryIcon size={12} /> History
-        </Button>
+        {!otherHost && (
+          <>
+            <Button
+              onClick={() =>
+                void branchPreview.open(
+                  { kind: "branch", branch: name, isCurrent: !target && detail?.isCurrent },
+                  entry?.preview,
+                )
+              }
+              disabled={branchPreview.starting.has(`branch:${name}`)}
+            >
+              <GlobeIcon size={12} />{" "}
+              {branchPreview.installing.has(`branch:${name}`)
+                ? INSTALLING_LABEL
+                : entry?.preview
+                  ? "Open preview"
+                  : "Preview"}
+            </Button>
+            <Button onClick={() => openRightSidebarHistory(projectId, `branch:${name}`)}>
+              <HistoryIcon size={12} /> History
+            </Button>
+          </>
+        )}
         {detail?.isCurrent ? (
           <ConfirmButton
             variant="neutral"
@@ -407,7 +427,7 @@ export function BranchDetail({
               title={
                 detail.worktreePath
                   ? `Can't check out — in use by ${detail.worktreePath.split("/").pop()}`
-                  : "Check out this branch in the project checkout"
+                  : "Check out this branch in this checkout"
               }
               onClick={() => void moveHead("checkout")}
             >

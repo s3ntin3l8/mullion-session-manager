@@ -164,6 +164,12 @@ const ready = () => screen.findByRole("group", { name: "Current" });
 
 const renderView = () => render(<GitSidebarView projectId={1} actions={actions} />);
 
+/** Confirms the armed button in that branch's row. */
+const confirmOn = (name: string) =>
+  userEvent.click(within(rowOf(name)).getByRole("button", { name: /click again to confirm/ }));
+
+const DELETED_MISC = [1, "misc", true, undefined] as const;
+
 /** The row (SidebarRow root) a branch name sits in. */
 const rowOf = (name: string) =>
   screen.getByRole("button", { name }).closest(".sb-row") as HTMLElement;
@@ -339,7 +345,7 @@ describe("Branches", () => {
     await userEvent.click(del);
     await userEvent.click(within(row).getByRole("button", { name: /click again to confirm/ }));
     await waitFor(() =>
-      expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(1, "mullion/task-7-x", true),
+      expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(1, "mullion/task-7-x", true, undefined),
     );
   });
 
@@ -375,10 +381,8 @@ describe("Branches", () => {
     expect(del).toHaveAttribute("title", expect.stringContaining("may have unmerged commits"));
     await userEvent.click(del);
     expect(m.deleteProjectGitBranch).not.toHaveBeenCalled();
-    await userEvent.click(
-      within(rowOf("misc")).getByRole("button", { name: /click again to confirm/ }),
-    );
-    await waitFor(() => expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(1, "misc", true));
+    await confirmOn("misc");
+    await waitFor(() => expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(...DELETED_MISC));
     await waitFor(() => expect(m.getProjectGitBranches.mock.calls.length).toBeGreaterThan(1));
   });
 
@@ -391,9 +395,7 @@ describe("Branches", () => {
     renderView();
     await ready();
     await userEvent.click(within(rowOf("misc")).getByRole("button", { name: /^Delete branch/ }));
-    await userEvent.click(
-      within(rowOf("misc")).getByRole("button", { name: /click again to confirm/ }),
-    );
+    await confirmOn("misc");
     expect(await screen.findByText(/Checked out in another worktree/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Force" })).toBeNull();
   });
@@ -403,9 +405,7 @@ describe("Branches", () => {
     renderView();
     await ready();
     await userEvent.click(within(rowOf("misc")).getByRole("button", { name: /^Delete branch/ }));
-    await userEvent.click(
-      within(rowOf("misc")).getByRole("button", { name: /click again to confirm/ }),
-    );
+    await confirmOn("misc");
     expect(await screen.findByText("503 unreachable")).toBeInTheDocument();
   });
 
@@ -433,7 +433,9 @@ describe("Branches", () => {
 
     const loads = m.getProjectGitBranches.mock.calls.length;
     await userEvent.click(within(rowOf("misc")).getByRole("button", { name: "Check out" }));
-    await waitFor(() => expect(m.checkoutProjectGitBranch).toHaveBeenLastCalledWith(1, "misc"));
+    await waitFor(() =>
+      expect(m.checkoutProjectGitBranch).toHaveBeenLastCalledWith(1, "misc", undefined),
+    );
     await waitFor(() => expect(m.getProjectGitBranches.mock.calls.length).toBeGreaterThan(loads));
     expect(screen.queryByText(/stop it first/)).toBeNull();
   });
@@ -458,14 +460,14 @@ describe("Branches", () => {
     );
     expect(m.rebaseProjectGitBranch).not.toHaveBeenCalled();
     // Armed, the icon-sized button announces the confirm step in its title.
-    await userEvent.click(
-      within(rowOf("main")).getByRole("button", { name: /click again to confirm/ }),
-    );
+    await confirmOn("main");
     expect(
       await screen.findByText(/onto origin\/main conflicts in src\/a\.ts — rebase aborted/),
     ).toBeInTheDocument();
-    expect(m.rebaseProjectGitBranch).toHaveBeenCalledWith(1);
+    expect(m.rebaseProjectGitBranch).toHaveBeenCalledWith(1, undefined, undefined);
   });
+
+  const TOPIC = { name: "topic", from: "origin/main" };
 
   it("creates a branch from the header form, from the default base", async () => {
     m.createProjectGitBranch
@@ -482,20 +484,20 @@ describe("Branches", () => {
     await userEvent.type(within(form).getByLabelText("New branch name"), "topic");
     await userEvent.click(within(form).getByRole("button", { name: "Create" }));
     expect(await within(form).findByText(/uncommitted changes/)).toBeInTheDocument();
-    expect(m.createProjectGitBranch).toHaveBeenCalledWith(1, {
-      name: "topic",
-      from: "origin/main",
-      checkout: true,
-    });
+    expect(m.createProjectGitBranch).toHaveBeenCalledWith(
+      1,
+      { ...TOPIC, checkout: true },
+      undefined,
+    );
 
     await userEvent.click(within(form).getByRole("checkbox", { name: "Switch to it" }));
     await userEvent.click(within(form).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(screen.queryByRole("form", { name: "New branch" })).toBeNull());
-    expect(m.createProjectGitBranch).toHaveBeenLastCalledWith(1, {
-      name: "topic",
-      from: "origin/main",
-      checkout: false,
-    });
+    expect(m.createProjectGitBranch).toHaveBeenLastCalledWith(
+      1,
+      { ...TOPIC, checkout: false },
+      undefined,
+    );
     expect(pushToast).toHaveBeenCalledWith({ message: "Created topic.", kind: "success" });
   });
 
@@ -753,11 +755,10 @@ describe("Worktrees", () => {
     );
     await userEvent.click(within(section).getByRole("button", { name: /click again to confirm/ }));
     expect(await screen.findByText(/uncommitted changes/)).toBeInTheDocument();
+    const forced = [1, "/repo/.wt/old-done", true, undefined, undefined] as const;
     await userEvent.click(screen.getByRole("button", { name: "Force" }));
     await userEvent.click(screen.getByRole("button", { name: "Force remove" }));
-    await waitFor(() =>
-      expect(m.removeProjectGitWorktree).toHaveBeenLastCalledWith(1, "/repo/.wt/old-done", true),
-    );
+    await waitFor(() => expect(m.removeProjectGitWorktree).toHaveBeenLastCalledWith(...forced));
   });
 
   it("prunes stale worktree metadata, and shows a failure", async () => {
@@ -767,7 +768,7 @@ describe("Worktrees", () => {
     renderView();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: "Prune stale" }));
-    await waitFor(() => expect(m.pruneProjectGitWorktrees).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(m.pruneProjectGitWorktrees).toHaveBeenCalledWith(1, undefined));
     await userEvent.click(screen.getByRole("button", { name: "Prune stale" }));
     expect(await screen.findByText("prune boom")).toBeInTheDocument();
   });
@@ -800,7 +801,7 @@ describe("Prune preview", () => {
   it("lists candidates with reasons and the skipped branches with why", async () => {
     m.pruneProjectGitBranches.mockResolvedValue(plan());
     await openPrune();
-    expect(m.pruneProjectGitBranches).toHaveBeenCalledWith(1, { dryRun: true });
+    expect(m.pruneProjectGitBranches).toHaveBeenCalledWith(1, { dryRun: true }, undefined);
     expect(screen.getByText("Prune merged branches")).toBeInTheDocument();
     expect(screen.getByText("Local only · remotes are never touched")).toBeInTheDocument();
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
@@ -822,13 +823,15 @@ describe("Prune preview", () => {
     expect(screen.getByRole("button", { name: "Delete 0 branches" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Select all" }));
     await userEvent.click(screen.getByRole("checkbox", { name: /^anc/ }));
+    const names = ["old-done", "gone-one"];
     await userEvent.click(screen.getByRole("button", { name: "Delete 2 branches" }));
     await userEvent.click(screen.getByRole("button", { name: "Delete 2" }));
     await waitFor(() =>
-      expect(m.pruneProjectGitBranches).toHaveBeenLastCalledWith(1, {
-        confirm: true,
-        names: ["old-done", "gone-one"],
-      }),
+      expect(m.pruneProjectGitBranches).toHaveBeenLastCalledWith(
+        1,
+        { confirm: true, names },
+        undefined,
+      ),
     );
     expect(await screen.findByText("Deleted 1 branch locally.")).toBeInTheDocument();
     expect(screen.getByText("owned by a Task Master task")).toBeInTheDocument();
@@ -884,7 +887,7 @@ describe("Branch detail", () => {
       sessions: [makeSession({ id: 3, projectId: 1, name: "worker", liveBranch: "feat/open" })],
     });
     await openDetail();
-    expect(m.getProjectGitBranch).toHaveBeenCalledWith(1, "feat/open");
+    expect(m.getProjectGitBranch).toHaveBeenCalledWith(1, "feat/open", undefined);
     const triad = screen.getByRole("group", { name: "PR status" });
     expect(within(triad).getByText("CI failing")).toBeInTheDocument();
     expect(within(triad).getByText("Review required")).toBeInTheDocument();
@@ -918,7 +921,7 @@ describe("Branch detail", () => {
     await openDetail("misc");
     await userEvent.click(screen.getByRole("button", { name: /Delete…/ }));
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(1, "misc", true));
+    await waitFor(() => expect(m.deleteProjectGitBranch).toHaveBeenCalledWith(...DELETED_MISC));
     expect(await screen.findByText("Changes")).toBeInTheDocument();
   });
 
@@ -935,7 +938,7 @@ describe("Branch detail", () => {
     await openDetail("misc");
     await userEvent.click(screen.getByRole("button", { name: /Checkout/ }));
     expect(await screen.findByText("Checked out misc.")).toBeInTheDocument();
-    expect(m.checkoutProjectGitBranch).toHaveBeenCalledWith(1, "misc");
+    expect(m.checkoutProjectGitBranch).toHaveBeenCalledWith(1, "misc", undefined);
 
     await userEvent.click(await screen.findByRole("button", { name: /Rebase…/ }));
     await userEvent.click(screen.getByRole("button", { name: "Confirm rebase" }));
@@ -1061,7 +1064,7 @@ describe("Clone health and repair", () => {
     expect(m.postProjectGitRepair).toHaveBeenCalledTimes(1); // only the plan
     await userEvent.click(screen.getByRole("button", { name: "Repair now" }));
     await waitFor(() =>
-      expect(m.postProjectGitRepair).toHaveBeenLastCalledWith(1, { confirm: true }),
+      expect(m.postProjectGitRepair).toHaveBeenLastCalledWith(1, { confirm: true }, undefined),
     );
     expect(await screen.findByText(/the clone is whole again/)).toBeInTheDocument();
     expect(
@@ -1276,7 +1279,7 @@ describe("Deep-link requests", () => {
     await ready();
     act(() => useDashboardStore.getState().openRightSidebarBranch(1, "feat/open"));
     await screen.findByText("Commits only on this branch");
-    expect(m.getProjectGitBranch).toHaveBeenCalledWith(1, "feat/open");
+    expect(m.getProjectGitBranch).toHaveBeenCalledWith(1, "feat/open", undefined);
     // One-shot: cleared once applied.
     expect(useDashboardStore.getState().rightSidebarBranchRequest).toBeNull();
   });

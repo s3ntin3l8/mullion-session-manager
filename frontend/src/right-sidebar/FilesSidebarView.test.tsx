@@ -450,7 +450,7 @@ describe("FilesSidebarView", () => {
     it("offers the project default checkout as an explicit choice", async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
-      const choice = { followedSessionId: 9, projectDefault: false, onChange };
+      const choice = { followedSessionId: 9, selection: { kind: "session" as const }, onChange };
       const { rerender } = render(
         <FilesSidebarView
           projectId={4}
@@ -461,20 +461,20 @@ describe("FilesSidebarView", () => {
       );
       await screen.findByText("README.md");
       await user.click(screen.getByRole("button", { name: "Show project default" }));
-      expect(onChange).toHaveBeenCalledWith(true);
+      expect(onChange).toHaveBeenCalledWith({ kind: "default" });
       // The parent resolves the choice to the project's own checkout.
       rerender(
         <FilesSidebarView
           projectId={4}
           checkoutSessionId={null}
-          checkoutChoice={{ ...choice, projectDefault: true }}
+          checkoutChoice={{ ...choice, selection: { kind: "default" } }}
           actions={actions}
         />,
       );
       await waitFor(() => expect(api.listProjectFiles).toHaveBeenLastCalledWith(4, "", undefined));
       expect(screen.getByText("local · Project default")).toBeTruthy();
       await user.click(screen.getByRole("button", { name: "Show session checkout" }));
-      expect(onChange).toHaveBeenLastCalledWith(false);
+      expect(onChange).toHaveBeenLastCalledWith({ kind: "session" });
     });
 
     it("shows the checkout as unavailable, never the project's files, when it can't be listed", async () => {

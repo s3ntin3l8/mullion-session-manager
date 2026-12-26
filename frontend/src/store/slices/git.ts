@@ -1,6 +1,6 @@
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
-import { sessionTarget } from "../../api/target.js";
+import { sessionTarget, type CheckoutTarget } from "../../api/target.js";
 import type {
   GitBranchesResult,
   GitHubPRsStatus,
@@ -314,29 +314,32 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
   },
 
   // Manual git fetch for a project — runs `git fetch origin` now.
-  fetchProjectGit: async (projectId: number, sessionId?: number) => {
-    await api.postProjectGitFetch(projectId, sessionTarget(sessionId));
+  fetchProjectGit: async (projectId: number, sessionId?: number, hostId?: string) => {
+    await api.postProjectGitFetch(
+      projectId,
+      hostId === undefined ? sessionTarget(sessionId) : { hostId },
+    );
     get().bumpGitRefreshTrigger();
   },
 
   // Issue #1851 — a READ-ONLY health check on a project's clone: has a
   // background `git gc` damaged it? Never mutates anything.
-  checkProjectGitHealth: async (projectId: number) => {
-    return await api.postProjectGitHealth(projectId);
+  checkProjectGitHealth: async (projectId: number, target?: CheckoutTarget) => {
+    return await api.postProjectGitHealth(projectId, target);
   },
 
   // Issue #1896 — the PLAN of what the repair would do. Read-only: the
   // server computes it from reads and touches nothing, so the panel can
   // show it before the user confirms anything.
-  planProjectGitRepair: async (projectId: number) => {
-    return (await api.postProjectGitRepair(projectId)) as RepairPlan;
+  planProjectGitRepair: async (projectId: number, target?: CheckoutTarget) => {
+    return (await api.postProjectGitRepair(projectId, {}, target)) as RepairPlan;
   },
 
   // Issue #1896 — the repair itself. It moves files inside .git/objects and
   // rewrites the worktree indexes, so it only ever runs behind the panel's
   // explicit confirmation.
-  repairProjectGitRepair: async (projectId: number) => {
-    return (await api.postProjectGitRepair(projectId, { confirm: true })) as RepairOutcome;
+  repairProjectGitRepair: async (projectId: number, target?: CheckoutTarget) => {
+    return (await api.postProjectGitRepair(projectId, { confirm: true }, target)) as RepairOutcome;
   },
 
   // Issue #745 — Manual fast-forward git pull for a project.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/index.js";
+import { targetParam, type CheckoutTarget } from "../api/target.js";
 import type { CloneHealth, GitBranchesResult, RepairOutcome, RepairPlan } from "../api/types.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
@@ -14,30 +15,33 @@ export type BranchDataState =
 
 /**
  * Branches (with the merge-state enrichment) and worktrees for the Source
- * Control view. The store's 60s refs poll fills in until the detailed read
- * lands; a failed read is reported, never rendered as an empty list.
+ * Control view's chosen checkout. A failed read is reported, never rendered as
+ * an empty list, and an answer for another checkout is never shown.
  */
-export function useBranchData(projectId: number): BranchDataState & { reload: () => void } {
+export function useBranchData(
+  projectId: number,
+  target?: CheckoutTarget,
+  enabled = true,
+): BranchDataState & { reload: () => void } {
   const refreshTrigger = useDashboardStore((s) => s.gitRefreshTrigger);
   const [tick, setTick] = useState(0);
-  const [result, setResult] = useState<{ projectId: number; state: BranchDataState } | null>(null);
+  const [result, setResult] = useState<{ key: string; state: BranchDataState } | null>(null);
+  const key = `${projectId}:${targetParam(target)}`;
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     api
-      .getProjectGitBranches(projectId, true)
+      .getProjectGitBranches(projectId, true, target)
       .then((r) => {
         if (!cancelled) {
-          setResult({
-            projectId,
-            state: r ? { kind: "ready", data: r } : { kind: "none" },
-          });
+          setResult({ key, state: r ? { kind: "ready", data: r } : { kind: "none" } });
         }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setResult({
-            projectId,
+            key,
             state: { kind: "error", message: describeError(err, "Could not load branches.") },
           });
         }
@@ -45,12 +49,10 @@ export function useBranchData(projectId: number): BranchDataState & { reload: ()
     return () => {
       cancelled = true;
     };
-  }, [projectId, refreshTrigger, tick]);
+  }, [projectId, target, key, enabled, refreshTrigger, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  // Another project's answer must never render here after a switch.
-  const state: BranchDataState =
-    result?.projectId === projectId ? result.state : { kind: "loading" };
+  const state: BranchDataState = result?.key === key ? result.state : { kind: "loading" };
   return { ...state, reload };
 }
 
@@ -101,68 +103,70 @@ export interface CloneHealthState {
  * (#1851, #1896). The check is read-only; the plan is read on a damaged
  * result so the user sees what the repair would do BEFORE arming it.
  */
-export function useCloneHealth(projectId: number, onRepaired: () => void): CloneHealthState {
+export function useCloneHealth(
+  projectId: number,
+  onRepaired: () => void,
+  target?: CheckoutTarget,
+): CloneHealthState {
   const checkProjectGitHealth = useDashboardStore((s) => s.checkProjectGitHealth);
   const planProjectGitRepair = useDashboardStore((s) => s.planProjectGitRepair);
   const repairProjectGitRepair = useDashboardStore((s) => s.repairProjectGitRepair);
-  // Tagged with the project it was produced for: a check or repair started on
-  // project A settles later, and must not paint A's verdict on project B.
-  const [state, setState] = useState<HealthFields & { projectId: number }>({
-    projectId,
-    ...EMPTY_HEALTH,
-  });
+  // Tagged with the checkout it was produced for: a check or repair started on
+  // one settles later, and must not paint its verdict on another.
+  const key = `${projectId}:${targetParam(target)}`;
+  const [state, setState] = useState<HealthFields & { key: string }>({ key, ...EMPTY_HEALTH });
   const { checking, health, healthError, repairPlan, repairOutcome, repairError, repairing } =
-    state.projectId === projectId ? state : EMPTY_HEALTH;
+    state.key === key ? state : EMPTY_HEALTH;
 
-  // The project on screen NOW. A write for any other project is dropped, never
-  // adopted: adopting would replace the current project's verdict with a stale one.
-  const currentRef = useRef(projectId);
+  // The checkout on screen NOW. A write for any other one is dropped, never
+  // adopted: adopting would replace the current verdict with a stale one.
+  const currentRef = useRef(key);
   useEffect(() => {
-    currentRef.current = projectId;
-  }, [projectId]);
+    currentRef.current = key;
+  }, [key]);
 
-  const patch = useCallback((pid: number, fields: Partial<HealthFields>) => {
-    if (pid !== currentRef.current) return;
+  const patch = useCallback((forKey: string, fields: Partial<HealthFields>) => {
+    if (forKey !== currentRef.current) return;
     setState((prev) => ({
-      ...(prev.projectId === pid ? prev : { projectId: pid, ...EMPTY_HEALTH }),
+      ...(prev.key === forKey ? prev : { key: forKey, ...EMPTY_HEALTH }),
       ...fields,
     }));
   }, []);
 
   const check = useCallback(async () => {
-    patch(projectId, { ...EMPTY_HEALTH, checking: true });
+    patch(key, { ...EMPTY_HEALTH, checking: true });
     try {
-      const result = await checkProjectGitHealth(projectId);
-      patch(projectId, { health: result });
+      const result = await checkProjectGitHealth(projectId, target);
+      patch(key, { health: result });
       if (!result.healthy && result.gitDir !== null && !result.timedOut) {
         try {
-          patch(projectId, { repairPlan: await planProjectGitRepair(projectId) });
+          patch(key, { repairPlan: await planProjectGitRepair(projectId, target) });
         } catch (err) {
-          patch(projectId, {
+          patch(key, {
             repairError: describeError(err, "the repair plan could not be computed"),
           });
         }
       }
     } catch (err) {
-      patch(projectId, { healthError: describeError(err, "the health check failed") });
+      patch(key, { healthError: describeError(err, "the health check failed") });
     } finally {
-      patch(projectId, { checking: false });
+      patch(key, { checking: false });
     }
-  }, [projectId, checkProjectGitHealth, planProjectGitRepair, patch]);
+  }, [projectId, key, target, checkProjectGitHealth, planProjectGitRepair, patch]);
 
   const repair = useCallback(async () => {
-    patch(projectId, { repairing: true, repairError: null });
+    patch(key, { repairing: true, repairError: null });
     try {
-      const outcome = await repairProjectGitRepair(projectId);
+      const outcome = await repairProjectGitRepair(projectId, target);
       // The outcome replaces the pre-repair banner.
-      patch(projectId, { repairOutcome: outcome, repairPlan: null, health: null });
+      patch(key, { repairOutcome: outcome, repairPlan: null, health: null });
       onRepaired();
     } catch (err) {
-      patch(projectId, { repairError: describeError(err, "the repair failed") });
+      patch(key, { repairError: describeError(err, "the repair failed") });
     } finally {
-      patch(projectId, { repairing: false });
+      patch(key, { repairing: false });
     }
-  }, [projectId, repairProjectGitRepair, onRepaired, patch]);
+  }, [projectId, key, target, repairProjectGitRepair, onRepaired, patch]);
 
   const planText = useMemo(() => {
     if (!repairPlan) return "";

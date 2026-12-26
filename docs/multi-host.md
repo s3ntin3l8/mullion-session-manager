@@ -1931,8 +1931,9 @@ the query, or in the JSON body for the file write, mkdir and rename.
 - The safety checks of the writing routes (busy clone, sessions in the
   checkout, worktree in use) look at the named host and its path.
 
-The Git view and Source Control offer per-host Pull controls for extra
-checkouts and show the host's result or refusal. The project menus have one
+The left sidebar's Source Control section offers per-host Pull controls for
+extra checkouts and shows the host's result or refusal; the right sidebar's Git
+view has the checkout picker instead (below). The project menus have one
 **Git pull** that sends one such request per reachable checkout (see
 [`sessions.md`](sessions.md), "The launcher"). The result carries the checked
 out `branch`; an agent too old to send it leaves it out.
@@ -1984,14 +1985,26 @@ the project's path** (the same path on two hosts is two checkouts). A session in
 the project's own checkout, or a panel that belongs to no session, selects the
 project default.
 
-- A compact `host · checkout · branch` label sits at the top of both views, and
-  a button switches between the focused session's checkout and the **project
-  default**. The choice is shared by both views and resets when a different
-  session is focused.
+- **Source Control** has a checkout picker under its header: the focused
+  session's checkout (when it has its own), the project's default checkout, and
+  one entry per other host in `hostCwds`, each labelled with host and branch,
+  plus how far behind it is and how many files are changed. Those statuses are
+  read when the view opens and after a fetch or pull, never on a timer. An
+  offline or drained host is listed with that word and nothing is read from it.
+  With only one entry the picker is not shown. The whole view (header, changes
+  and diff, branches, worktrees, fetch, pull, prune, clone health) works on the
+  chosen checkout; on another host than the project's own, session and task
+  chips show only that host's, a session opened from it starts there, and the
+  branch preview and History links are left out. Auto-fetch stays the setting of
+  the project's own checkout.
+- **Files** has a compact `host · checkout · branch` label with a button that
+  switches between the focused session's checkout and the **project default**.
+  It does not follow a named host yet: it shows the project default and says so.
+- The choice is shared by both views and resets when a different session is
+  focused or the project changes.
 - Files lists, reads, writes, uploads, renames and deletes go through the file
-  routes with `?sessionId=`; Source Control reads `git-status` / `git-file-diff`
-  and runs `git-fetch` / `git-pull` with it. The branch, worktree and clone-health
-  sections below the changes are the project repository's and say so.
+  routes with `?sessionId=`; Source Control sends `?sessionId=` or `?hostId=`
+  with every read and write.
 - A checkout that cannot be reached (its directory is gone, its host is down, its
   agent is too old) is shown as **unavailable** with the server's reason. The view
   never falls back to the project's files or git state: showing another checkout's

@@ -1,4 +1,5 @@
 import { api } from "../api/index.js";
+import type { CheckoutTarget } from "../api/target.js";
 import type { GitBranchOpReason, GitBranchOpResult } from "../api/types.js";
 import { describeError } from "../lib/describeError.js";
 import { branchOpReasonMessage, pullReasonMessage } from "./gitReasons.js";
@@ -80,7 +81,7 @@ export function rebaseRefusalMessage(
 }
 
 /**
- * Issue #3068 — a row's Pull. The project checkout's current branch is the
+ * Issue #3068 — a row's Pull. The chosen checkout's current branch is the
  * header's own Pull (`git-pull`, which every agent version answers); any
  * other branch goes to `git-branch-pull`, which fast-forwards it in the
  * worktree that holds it, or only its ref when none does.
@@ -88,17 +89,18 @@ export function rebaseRefusalMessage(
 export async function runBranchPull(
   projectId: number,
   branch: { name: string; isCurrent: boolean; upstream?: string },
+  target?: CheckoutTarget,
 ): Promise<BranchOpOutcome> {
   const from = branch.upstream ? ` from ${branch.upstream}` : "";
   if (!branch.isCurrent) {
     return runBranchOp(
       projectId,
-      () => api.pullProjectGitBranch(projectId, branch.name),
+      () => api.pullProjectGitBranch(projectId, branch.name, target),
       () => `Pulled ${branch.name}${from}.`,
     );
   }
   try {
-    const result = await api.postProjectGitPull(projectId);
+    const result = await api.postProjectGitPull(projectId, target);
     if (!result.pulled) {
       return { ok: false, message: pullReasonMessage(result.reason, result.detail) };
     }

@@ -56,12 +56,16 @@ export interface ProjectFileDiffProps {
   filePath: string;
   /** Diff that session's checkout (on its host) instead of the project's default one. */
   sessionId?: number;
+  /** Diff the project's checkout on this host instead. */
+  hostId?: string;
 }
 
-export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileDiffProps) {
+export function ProjectFileDiff({ projectId, filePath, sessionId, hostId }: ProjectFileDiffProps) {
   const [diffLines, setDiffLines] = useState<DiffLine[] | null | undefined>(undefined);
   const gitRefreshTrigger = useDashboardStore((s) => s.gitRefreshTrigger);
-  const checkoutKey = useCheckoutKey(projectId, sessionId);
+  const checkoutKey = useCheckoutKey(projectId, sessionId, hostId);
+  // A named host that cannot be asked is not a checkout without changes.
+  const [failed, setFailed] = useState(false);
 
   // No explicit "reset to undefined on filePath change" here — the call
   // site (below) only ever renders one ProjectFileDiff at a time, keyed by
@@ -69,16 +73,35 @@ export function ProjectFileDiff({ projectId, filePath, sessionId }: ProjectFileD
   // expanded unmounts this instance and mounts a fresh one rather than
   // reusing it. Same shape as Sidebar.tsx's own SessionFileDiff.
   useAsyncData(
-    () => api.getProjectGitFileDiff(projectId, filePath, sessionTarget(sessionId)),
-    (r) => setDiffLines(r.patch ? parseUnifiedDiff(r.patch) : null),
-    () => setDiffLines(null),
-    [projectId, filePath, sessionId, gitRefreshTrigger],
+    () =>
+      api.getProjectGitFileDiff(
+        projectId,
+        filePath,
+        hostId === undefined ? sessionTarget(sessionId) : { hostId },
+      ),
+    (r) => {
+      setFailed(false);
+      setDiffLines(r.patch ? parseUnifiedDiff(r.patch) : null);
+    },
+    () => {
+      setFailed(hostId !== undefined);
+      setDiffLines(null);
+    },
+    [projectId, filePath, sessionId, hostId, gitRefreshTrigger],
   );
 
   if (diffLines === undefined) {
     return (
       <div className="session-file-change-diff">
         <span className="session-diff-spinner">…</span>
+      </div>
+    );
+  }
+
+  if (failed) {
+    return (
+      <div className="session-file-change-diff">
+        <ErrorText>Could not load the diff from this host.</ErrorText>
       </div>
     );
   }

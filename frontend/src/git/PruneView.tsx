@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
+import type { CheckoutTarget } from "../api/target.js";
 import type { GitBranchPruneResult } from "../api/types.js";
 import { describeError } from "../lib/describeError.js";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
@@ -18,6 +19,8 @@ type Phase =
 
 export interface PruneViewProps {
   projectId: number;
+  /** The checkout to prune; omitted = the project's own. */
+  target?: CheckoutTarget;
   onBack: () => void;
   onDone: () => void;
 }
@@ -27,7 +30,7 @@ export interface PruneViewProps {
  * Confirm that deletes exactly the ticked names. Local only — the server never
  * touches the remote and re-validates every name against a fresh read.
  */
-export function PruneView({ projectId, onBack, onDone }: PruneViewProps) {
+export function PruneView({ projectId, target, onBack, onDone }: PruneViewProps) {
   const repoUrl = useRepoUrl(projectId);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -36,7 +39,7 @@ export function PruneView({ projectId, onBack, onDone }: PruneViewProps) {
   useEffect(() => {
     let cancelled = false;
     api
-      .pruneProjectGitBranches(projectId, { dryRun: true })
+      .pruneProjectGitBranches(projectId, { dryRun: true }, target)
       .then((plan) => {
         if (cancelled) return;
         if (!plan) {
@@ -54,16 +57,17 @@ export function PruneView({ projectId, onBack, onDone }: PruneViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [projectId, target]);
 
   const confirm = async () => {
     if (phase.kind !== "preview" || selected.size === 0) return;
     setBusy(true);
     try {
-      const result = await api.pruneProjectGitBranches(projectId, {
-        confirm: true,
-        names: [...selected],
-      });
+      const result = await api.pruneProjectGitBranches(
+        projectId,
+        { confirm: true, names: [...selected] },
+        target,
+      );
       refreshGitEverywhere(projectId);
       if (!result) setPhase({ kind: "unavailable" });
       else setPhase({ kind: "done", result });

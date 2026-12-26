@@ -101,13 +101,16 @@ export interface MullionLinksInputs {
   previews?: readonly Preview[];
   /** Extra relay runs (GET /api/reviews); `pr.relayReview` already covers PRs. */
   reviewRuns?: readonly ReviewRun[];
+  /** Keep only what belongs to this host: its sessions, the tasks they work,
+   *  and no preview (those run on the project's own host). */
+  hostId?: string;
 }
 
 export interface BuildMullionLinksArgs extends MullionLinksInputs {
   /** Per-session poll-derived git status; its branch beats the hook-reported
    *  `liveBranch` for a worktree session (opencode reports the main checkout's). */
   sessionGitStatuses?: Readonly<Record<number, { branch?: string | null } | null | undefined>>;
-  project: Pick<Project, "id" | "devServerUrl"> | undefined;
+  project: (Pick<Project, "id" | "devServerUrl"> & Partial<Pick<Project, "hostId">>) | undefined;
   sessions: readonly Session[];
   tasks: readonly Task[];
 }
@@ -134,17 +137,28 @@ function emptyEntry(devServer: string | null): MullionLinkEntry {
 }
 
 export function buildMullionLinks(args: BuildMullionLinksArgs): MullionLinks {
-  const { project, tasks } = args;
+  const { project, tasks, hostId } = args;
   const devServer = project?.devServerUrl ?? null;
   const projectId = project?.id;
   const sessions = args.sessions.filter(
-    (s) => s.projectId === projectId && s.kind === "terminal" && isLive(s),
+    (s) =>
+      s.projectId === projectId &&
+      s.kind === "terminal" &&
+      isLive(s) &&
+      (hostId === undefined || (s.resolvedHostId || project?.hostId) === hostId),
   );
-  const projectTasks = tasks.filter((t) => t.projectId === projectId);
+  const onHost = new Set(sessions.map((s) => s.id));
+  const projectTasks = tasks.filter(
+    (t) =>
+      t.projectId === projectId &&
+      (hostId === undefined ||
+        (t.sessionId !== null && onHost.has(t.sessionId)) ||
+        (t.reviewSessionId != null && onHost.has(t.reviewSessionId))),
+  );
   const prs = args.prs ?? [];
   // A branch preview (its own port) sorts ahead of the checkout preview, so a
   // branch both serve resolves to the one started for it.
-  const previews = (args.previews ?? [])
+  const previews = (hostId === undefined ? (args.previews ?? []) : [])
     .filter((p) => p.projectId === projectId)
     .sort((a, b) => Number(b.upstreamPort != null) - Number(a.upstreamPort != null));
 
@@ -351,7 +365,7 @@ export function useMullionLinks(projectId: number, inputs: MullionLinksInputs = 
   const sessionGitStatuses = useDashboardStore((s) => s.sessionGitStatuses);
   const storePrs = useDashboardStore((s) => s.prsByProject[projectId]?.prs);
   const storePreviews = useDashboardStore((s) => s.previews);
-  const { prs = storePrs, issues, previews = storePreviews, reviewRuns } = inputs;
+  const { prs = storePrs, issues, previews = storePreviews, reviewRuns, hostId } = inputs;
   // The store's preview list is refreshed on demand (throttled), not polled.
   const wantsStorePreviews = inputs.previews === undefined;
   useEffect(() => {
@@ -368,7 +382,8 @@ export function useMullionLinks(projectId: number, inputs: MullionLinksInputs = 
         previews,
         reviewRuns,
         sessionGitStatuses,
+        hostId,
       }),
-    [project, sessions, tasks, prs, issues, previews, reviewRuns, sessionGitStatuses],
+    [project, sessions, tasks, prs, issues, previews, reviewRuns, sessionGitStatuses, hostId],
   );
 }

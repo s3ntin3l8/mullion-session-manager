@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { api } from "../api/index.js";
+import type { CheckoutTarget } from "../api/target.js";
 import { Button } from "../ui/sidebar/index.js";
 import { runBranchOp } from "./branchOps.js";
 import { TextInput } from "../ui/primitives.js";
 
 export interface NewBranchFormProps {
   projectId: number;
+  /** The checkout the branch is made in; omitted = the project's own. */
+  target?: CheckoutTarget;
   /** The start point the form opens with — the default base when known. */
   defaultFrom: string;
   onDone: (notice: string) => void;
@@ -17,7 +20,13 @@ export interface NewBranchFormProps {
  * (any branch or remote-tracking ref), and whether to switch to it. The new
  * branch never tracks its start point. A refusal stays in the form, inline.
  */
-export function NewBranchForm({ projectId, defaultFrom, onDone, onCancel }: NewBranchFormProps) {
+export function NewBranchForm({
+  projectId,
+  target,
+  defaultFrom,
+  onDone,
+  onCancel,
+}: NewBranchFormProps) {
   const [name, setName] = useState("");
   const [from, setFrom] = useState(defaultFrom);
   const [checkout, setCheckout] = useState(true);
@@ -31,7 +40,7 @@ export function NewBranchForm({ projectId, defaultFrom, onDone, onCancel }: NewB
     setBusy(true);
     const outcome = await runBranchOp(
       projectId,
-      () => api.createProjectGitBranch(projectId, { name: branch, from: start, checkout }),
+      () => api.createProjectGitBranch(projectId, { name: branch, from: start, checkout }, target),
       () => (checkout ? `Created and switched to ${branch}.` : `Created ${branch}.`),
     );
     setBusy(false);

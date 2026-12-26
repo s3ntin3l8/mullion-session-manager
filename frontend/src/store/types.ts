@@ -1,4 +1,5 @@
 import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
+import type { CheckoutTarget } from "../api/target.js";
 import type { TaskBucket } from "../github/taskMasterSummary.js";
 import type { ProjectPreviewConfig } from "../api/types.js";
 import type { ClaimPrompt } from "../claimPrerequisites.js";
@@ -363,7 +364,7 @@ export interface GitSlice {
   // longer exist); passed, it scopes the refetch to just those — see this
   // action's own implementation in slices/git.ts for why.
   refreshGitRefs: (projectIds?: number[]) => Promise<void>;
-  fetchProjectGit: (projectId: number, sessionId?: number) => Promise<void>;
+  fetchProjectGit: (projectId: number, sessionId?: number, hostId?: string) => Promise<void>;
   pullProjectGit: (
     projectId: number,
     sessionId?: number,
@@ -371,13 +372,13 @@ export interface GitSlice {
     deferRefresh?: boolean,
   ) => Promise<GitPullResult>;
   // Issue #1851 — the read-only clone health check.
-  checkProjectGitHealth: (projectId: number) => Promise<CloneHealth>;
+  checkProjectGitHealth: (projectId: number, target?: CheckoutTarget) => Promise<CloneHealth>;
   // Issue #1896 — the read-only PLAN of what the repair would do, and the
   // repair itself. The plan touches nothing; the repair moves files inside
   // .git/objects and rewrites the worktree indexes, so it is a separate,
   // explicitly-confirmed call.
-  planProjectGitRepair: (projectId: number) => Promise<RepairPlan>;
-  repairProjectGitRepair: (projectId: number) => Promise<RepairOutcome>;
+  planProjectGitRepair: (projectId: number, target?: CheckoutTarget) => Promise<RepairPlan>;
+  repairProjectGitRepair: (projectId: number, target?: CheckoutTarget) => Promise<RepairOutcome>;
   toggleAutoFetch: (projectId: number, value: boolean | null) => Promise<void>;
   gitRefreshTrigger: number;
   bumpGitRefreshTrigger: () => void;

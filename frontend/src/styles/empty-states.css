@@ -2252,11 +2252,11 @@ button.github-panel-row.gh-issue-row {
   border-bottom: 1px solid var(--border-soft);
 }
 .gh-history-toolbar .settings-dropdown,
-.history-worktree-filter .settings-dropdown {
+.sidebar-picker .settings-dropdown {
   width: 100%;
 }
 .gh-history-toolbar .settings-dropdown .ui-dropdown-field,
-.history-worktree-filter .settings-dropdown .ui-dropdown-field {
+.sidebar-picker .settings-dropdown .ui-dropdown-field {
   width: 100%;
   text-overflow: ellipsis;
 }
@@ -2267,8 +2267,12 @@ button.github-panel-row.gh-issue-row {
      toolbar carry their own padding, so this view opts out of that inset. */
   padding-inline: 0;
 }
-.history-worktree-filter {
+.sidebar-picker {
   padding: 8px 10px 0;
+}
+/* The panel body already insets Source Control's view (--rs-pad-x). */
+.git-sidebar-view .sidebar-picker {
+  padding-inline: 0;
 }
 /* CI status dot (GitHubPanel.tsx's Actions section + Dock.tsx's widget,
    issue #27 phase 5) — same 3-color language as .dock-monitor's own
