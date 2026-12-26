@@ -35,6 +35,8 @@ interface State {
   retries: RetryBackoff<number>;
   searches: RetryBackoff<string>;
   searchedHosts: Set<string>;
+  /** Rows the search already heard "dead" for, so a retry does not ask again. */
+  searchedDead: Set<number>;
   busyHosts: Set<string>;
 }
 
@@ -50,6 +52,7 @@ function stateOf(app: FastifyInstance): State {
       retries: createRetryBackoff(RETRY_POLICY),
       searches: createRetryBackoff(RETRY_POLICY),
       searchedHosts: new Set(),
+      searchedDead: new Set(),
       busyHosts: new Set(),
     };
     states.set(app.server, state);
@@ -153,7 +156,9 @@ async function searchLeftovers(
           .run();
         state.seenAlive.add(id);
         app.log.warn({ hostId, sessionId: id }, "a killed session is still running on its host");
-      } else if (answer !== "dead") {
+      } else if (answer === "dead") {
+        state.searchedDead.add(id);
+      } else {
         complete = false;
       }
     }
@@ -228,7 +233,7 @@ export async function retryOwedStops(app: FastifyInstance): Promise<void> {
       isNull(sessions.stopPendingSince),
       // There is no killed-at column: recently created or recently attached.
       or(gte(sessions.createdAt, since), gte(sessions.lastAttachedAt, since)),
-    ).filter((row) => !state.searchedHosts.has(row.hostId)),
+    ).filter((row) => !state.searchedHosts.has(row.hostId) && !state.searchedDead.has(row.id)),
   );
   const marked = idsByHost(killedRows(app, isNotNull(sessions.stopPendingSince)));
 

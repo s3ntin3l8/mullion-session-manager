@@ -313,8 +313,9 @@ across a restart of Mullion.
 On the reconcile tick (**Settings → Session management**), Mullion asks the
 session's own host whether it is still running. A session reported as gone is
 settled; a running one is terminated again; no answer, or an unknown one,
-changes nothing. Attempts for one session start about a minute apart and grow to
-30 minutes, with no give-up, and a host gets at most three terminates at once.
+changes nothing. The first retry comes with the next tick. Later attempts for one
+session are about a minute apart at first and grow to 30 minutes, with no
+give-up, and a host gets at most three terminates at once.
 
 After a restart, the first pass also asks each host once about its killed
 sessions created or last attached in the past 14 days, which finds leftovers

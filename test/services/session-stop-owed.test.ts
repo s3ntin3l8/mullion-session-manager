@@ -157,6 +157,13 @@ describe("owed session stops", () => {
     remote.failTerminate = true;
     const id = insert();
     await kill(id);
+    // Too old for the leftover search, so only the stored marker can find it.
+    const before = new Date(now - 20 * 24 * 60 * MINUTE);
+    app!.db
+      .update(sessions)
+      .set({ createdAt: before, lastAttachedAt: before })
+      .where(eq(sessions.id, id))
+      .run();
     await app!.close();
     app = await buildApp();
     remote.failTerminate = false;
@@ -192,6 +199,21 @@ describe("owed session stops", () => {
     now += 2 * MINUTE;
     await retryOwedStops(app!);
     expect(remote.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again about a row the search already heard is dead", async () => {
+    const dead = insert({ status: "killed" });
+    const unknown = insert({ status: "killed" });
+    remote.liveness.mockImplementationOnce(async () => ({
+      [dead]: "dead" as const,
+      [unknown]: "unknown" as const,
+    }));
+    await retryOwedStops(app!);
+    remote.liveness.mockClear();
+    remote.state = "dead";
+    now += MINUTE;
+    await retryOwedStops(app!);
+    expect(remote.liveness).toHaveBeenCalledExactlyOnceWith([String(unknown)]);
   });
 
   it("searches in batches", async () => {
