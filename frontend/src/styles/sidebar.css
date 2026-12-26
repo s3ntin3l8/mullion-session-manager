@@ -669,6 +669,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* "Finish pull" for a cut-off pull (FinishPull.tsx), and the files it asks to
+   overwrite. */
+.finish-pull {
+  flex-basis: 100%;
+  font-size: 0.6875rem;
+  padding: 0 8px 4px;
+}
+.finish-pull-files {
+  max-height: 8rem;
+  overflow: auto;
+  margin: 4px 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
 /* One line per host after a Git pull of several checkouts
    (ProjectPullLines.tsx). Wraps rather than truncates: the line is the only
    place a refusal's reason is shown. */

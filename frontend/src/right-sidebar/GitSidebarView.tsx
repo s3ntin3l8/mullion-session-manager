@@ -6,7 +6,12 @@ import { BranchDetail } from "../git/BranchDetail.js";
 import { BranchesSection } from "../git/BranchesSection.js";
 import { HostPullControls } from "../git/HostPullControls.js";
 import { ChangesSection } from "../git/ChangesSection.js";
-import { isDefaultBranchName, pullReasonMessage } from "../git/gitReasons.js";
+import {
+  INTERRUPTED_PULL_MESSAGE,
+  isDefaultBranchName,
+  pullReasonMessage,
+} from "../git/gitReasons.js";
+import { FinishPull } from "../git/FinishPull.js";
 import { commitsBehind, pullBlockedReason } from "../git/gitSync.js";
 import { PruneView } from "../git/PruneView.js";
 import { healthDot, useBranchData, useCloneHealth } from "../git/useSourceControl.js";
@@ -334,6 +339,18 @@ export function GitSidebarView({
           <div className="sc-row-error" role="alert">
             {syncError}
           </div>
+        )}
+        {syncError === INTERRUPTED_PULL_MESSAGE && (
+          <FinishPull
+            key={ctxKey}
+            projectId={projectId}
+            sessionId={sessionId}
+            onDone={(message) => {
+              setSyncErr(message ? { key: ctxKey, message } : null);
+              void writeStatus(sessionId).catch(() => undefined);
+              reloadAll();
+            }}
+          />
         )}
         <CloneHealthNotes health={health} busy={fetching || pulling} />
 

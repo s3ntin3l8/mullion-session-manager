@@ -362,8 +362,19 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
 
   // Manual fast-forward pull trigger (issue #745) — POST /api/projects/:id/git-pull
   // runs `git merge --ff-only @{u}` after fetching for this project.
-  // Returns GitPullResult ({ pulled: boolean, reason?, detail? }).
+  // Returns GitPullResult ({ pulled: boolean, reason?, detail? }). With
+  // `finish: true` it first finishes a cut-off pull (#4549); `confirm` names
+  // the files that may be overwritten.
   const gitPullParamsSchema = {
+    // Null: an ordinary pull sends no body.
+    body: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      properties: {
+        finish: { type: "boolean" },
+        confirm: { type: "array", items: { type: "string" } },
+      },
+    },
     querystring: {
       type: "object",
       properties: {
@@ -380,7 +391,11 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
   // One click sends one request per checkout (#4519), all into this one per-IP
   // bucket, so the max has to hold a fleet's fan-out and its retries. Two pulls
   // of the same checkout are still refused by the busy-clone claim below.
-  app.post<{ Params: { id: string }; Querystring: GitTargetRequest }>(
+  app.post<{
+    Params: { id: string };
+    Querystring: GitTargetRequest;
+    Body: { finish?: boolean; confirm?: string[] } | null;
+  }>(
     "/api/projects/:id/git-pull",
     { schema: gitPullParamsSchema, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (request, reply) => {
@@ -395,16 +410,23 @@ export async function projectGitWritesRoute(app: FastifyInstance): Promise<void>
       if (isCloneBusy(project.hostId, project.cwd)) {
         return reply.conflict("A git operation is already running for this repository.");
       }
+      const finish = request.body?.finish ? { confirm: request.body.confirm ?? [] } : undefined;
       markCloneBusy(project.hostId, project.cwd);
       try {
         if (project.hostId === LOCAL_HOST_ID) {
-          return await runGitPull(project.cwd);
+          return await runGitPull(project.cwd, { finish });
         }
 
         try {
-          return await getRemoteHostClient(app, project.hostId).git.pull(project.cwd);
+          const { git } = getRemoteHostClient(app, project.hostId);
+          return finish
+            ? await git.finishPull(project.cwd, finish.confirm)
+            : await git.pull(project.cwd);
         } catch (err) {
-          if (replyUnsupportedOnAgent(err, project.targetId, project.hostId, reply)) return reply;
+          // Every finish request can meet an agent without the route, also on
+          // the project's own host.
+          const targeted = finish ? project.hostId : project.targetId;
+          if (replyUnsupportedOnAgent(err, targeted, project.hostId, reply)) return reply;
           return reply.serviceUnavailable(hostFailMsg(app, project.hostId, err, "git pull"));
         }
       } finally {

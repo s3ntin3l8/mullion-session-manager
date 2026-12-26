@@ -1,5 +1,6 @@
 import { PULL_LINES_LINGER_MS, resetProjectPulls } from "./git/useProjectPull.js";
 // @vitest-environment jsdom
+import { api } from "./api/index.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -739,6 +740,34 @@ describe("Sidebar git pull kebab entry", () => {
     expect(pullProjectGit).toHaveBeenCalledTimes(3);
     await user.click(screen.getByRole("button", { name: "Dismiss macbook" }));
     expect(lines()).toHaveLength(2);
+  });
+
+  it("offers Finish pull for a cut-off pull, on a single checkout and on a host's line", async () => {
+    store.gitStatuses = { [PROJECT.id]: makeGitStatus({ behind: 1 }) };
+    const finish = vi
+      .spyOn(api, "postProjectGitPull")
+      .mockResolvedValue({ pulled: false, reason: "busy" });
+    pullProjectGit.mockResolvedValueOnce({ pulled: false, reason: "interrupted" });
+    const single = renderSidebar();
+    const user = userEvent.setup();
+    await clickPull(user);
+    await user.click(await screen.findByRole("button", { name: "Finish pull" }));
+    expect(await screen.findByText(/already running/)).toBeInTheDocument();
+    expect(screen.queryByText(/uncommitted changes/i)).toBeNull();
+    expect(finish).toHaveBeenCalledWith(PROJECT.id, undefined, { confirm: undefined });
+    single.unmount();
+
+    resetProjectPulls();
+    checkouts();
+    pullProjectGit
+      .mockResolvedValueOnce({ pulled: true })
+      .mockResolvedValueOnce({ pulled: false, reason: "interrupted" });
+    renderSidebar();
+    await clickPull(user);
+    await user.click(await screen.findByRole("button", { name: "Finish pull on Build box" }));
+    await waitFor(() => expect(lines()[1]).toMatch(/already running/));
+    expect(finish).toHaveBeenLastCalledWith(PROJECT.id, { hostId: "box" }, { confirm: undefined });
+    finish.mockRestore();
   });
 
   it("removes the lines by themselves once every host succeeded", async () => {

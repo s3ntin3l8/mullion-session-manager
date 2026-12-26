@@ -42,6 +42,7 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/simulators",
   "/internal/updates/apply",
   "/internal/git-pull",
+  "/internal/git-pull-finish",
   "/internal/git-checkout",
   "/internal/git-branch-create",
   "/internal/git-rebase",

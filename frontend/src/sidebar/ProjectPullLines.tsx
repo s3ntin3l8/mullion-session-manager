@@ -1,4 +1,5 @@
-import { isDefaultBranchName } from "../git/gitReasons.js";
+import { FinishPull } from "../git/FinishPull.js";
+import { INTERRUPTED_PULL_MESSAGE, isDefaultBranchName } from "../git/gitReasons.js";
 import type { useProjectPull } from "../git/useProjectPull.js";
 import { useDashboardStore } from "../store/index.js";
 import { CloseIcon } from "../ui/icons.js";
@@ -12,6 +13,7 @@ export function ProjectPullLines({
   projectId: number;
   pull: ReturnType<typeof useProjectPull>;
 }) {
+  const ownHostId = useDashboardStore((s) => s.projects.find((p) => p.id === projectId)?.hostId);
   const defaultBranch = useDashboardStore(
     (s) => s.gitBranchesByProject?.[projectId]?.defaultBranch,
   );
@@ -50,6 +52,15 @@ export function ProjectPullLines({
                 <CloseIcon size={11} />
               </button>
             </>
+          )}
+          {line.message === INTERRUPTED_PULL_MESSAGE && (
+            <FinishPull
+              key={`${projectId}:${line.hostId}`}
+              projectId={projectId}
+              hostId={line.hostId === ownHostId ? undefined : line.hostId}
+              label={`Finish pull on ${line.name}`}
+              onDone={(message) => pull.settle(line.hostId, message)}
+            />
           )}
         </div>
       ))}

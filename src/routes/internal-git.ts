@@ -42,7 +42,7 @@ import { runGitFetch, runGitFetchBranch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
-import { runGitPull } from "../services/git-pull.js";
+import { runGitPull, type GitPullOptions } from "../services/git-pull.js";
 import {
   checkoutBranch,
   createBranch,
@@ -58,6 +58,7 @@ import { cloneCheckout } from "../services/git-clone.js";
 import { listTrackedLockfiles, LOCKFILES } from "../services/tracked-lockfiles.js";
 import {
   gitPullSchema,
+  gitPullFinishSchema,
   gitCheckoutSchema,
   gitBranchCreateSchema,
   gitRebaseSchema,
@@ -71,6 +72,7 @@ import {
 } from "./internal-schemas.js";
 import type {
   GitPullBody,
+  GitPullFinishBody,
   GitCheckoutBody,
   GitBranchCreateBody,
   GitRebaseBody,
@@ -561,25 +563,42 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // remote-hosted project's Pull button (POST /api/projects/:id/git-pull).
   // Goes through resolveWithinRoots. Returns GitPullResult ({ pulled, reason?, detail? })
   // matching runGitPull's shape.
+  // A pull fetches AND merges, and the merge writes the index a repair
+  // rewrites — so it claims the clone, and skips it when a git operation is
+  // already working on it (issue #1896).
+  const pullClaimedClone = async (cwd: string, options: GitPullOptions = {}) => {
+    if (isCloneBusy(LOCAL_HOST_ID, cwd)) {
+      return { pulled: false, reason: "busy", detail: "a git operation is already running" };
+    }
+    markCloneBusy(LOCAL_HOST_ID, cwd);
+    try {
+      return await runGitPull(cwd, options);
+    } finally {
+      releaseClone(LOCAL_HOST_ID, cwd);
+    }
+  };
+
   app.post<{ Body: GitPullBody }>(
     "/internal/git-pull",
     { ...INTERNAL_RATE_LIMIT, schema: gitPullSchema },
     async (request, reply) => {
-      const { cwd } = request.body;
+      const resolvedCwd = requireWithinRoots(app, reply, request.body.cwd, "cwd");
+      if (resolvedCwd === null) return;
+      return pullClaimedClone(resolvedCwd);
+    },
+  );
+
+  // The agent-side counterpart of `finish: true` (#4549). A path of its own:
+  // an agent without it answers 404, where a body field would be dropped and
+  // the request would run as an ordinary pull.
+  app.post<{ Body: GitPullFinishBody }>(
+    "/internal/git-pull-finish",
+    { ...INTERNAL_RATE_LIMIT, schema: gitPullFinishSchema },
+    async (request, reply) => {
+      const { cwd, confirm = [] } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
-      // A pull fetches AND merges, and the merge writes the index a repair
-      // rewrites — so it claims the clone, and skips it when a git operation
-      // is already working on it (issue #1896).
-      if (isCloneBusy(LOCAL_HOST_ID, resolvedCwd)) {
-        return { pulled: false, reason: "busy", detail: "a git operation is already running" };
-      }
-      markCloneBusy(LOCAL_HOST_ID, resolvedCwd);
-      try {
-        return await runGitPull(resolvedCwd);
-      } finally {
-        releaseClone(LOCAL_HOST_ID, resolvedCwd);
-      }
+      return pullClaimedClone(resolvedCwd, { finish: { confirm } });
     },
   );
 

@@ -69,5 +69,8 @@ export function useHostPull(project: Project | undefined, hosts: Host[]) {
     }
   };
 
-  return { targets, pull, messages };
+  const setMessage = (key: string, message: string) =>
+    setMessages((m) => ({ ...m, [key]: message }));
+
+  return { targets, pull, messages, setMessage };
 }

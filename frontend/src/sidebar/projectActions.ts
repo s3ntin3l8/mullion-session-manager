@@ -1,6 +1,6 @@
 import { pullBlockedReason } from "../git/gitSync.js";
 import { useDashboardStore } from "../store/index.js";
-import { staleLockMessage } from "../git/gitReasons.js";
+import { INTERRUPTED_PULL_MESSAGE, staleLockMessage } from "../git/gitReasons.js";
 import { LOCAL_HOST_ID } from "../api/index.js";
 import type { GitStatus, Project, Session } from "../api/index.js";
 
@@ -39,6 +39,8 @@ export function formatPullReasonMessage(reason: string | undefined, detail?: str
       return "A git operation is already running for this repository — try again in a moment.";
     case "stale-lock":
       return staleLockMessage(detail);
+    case "interrupted":
+      return INTERRUPTED_PULL_MESSAGE;
     default:
       return detail ? `Pull failed: ${detail}` : "Pull failed — try again.";
   }

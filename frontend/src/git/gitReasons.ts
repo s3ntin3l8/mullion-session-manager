@@ -100,6 +100,9 @@ export function reasonMessage(reason: string | undefined, detail: string | undef
  * exhaustiveness path: a NEWER backend can send a reason this build has
  * never heard of, and that must still say something sensible.
  */
+/** A cut-off pull (#4549). A surface showing exactly this offers Finish pull. */
+export const INTERRUPTED_PULL_MESSAGE = "An earlier pull was cut off before it finished.";
+
 export function pullReasonMessage(reason: GitPullReason | undefined, detail?: string): string {
   switch (reason) {
     case undefined:
@@ -127,6 +130,8 @@ export function pullReasonMessage(reason: GitPullReason | undefined, detail?: st
       return "A git operation is already running for this repository — try again in a moment.";
     case "stale-lock":
       return staleLockMessage(detail);
+    case "interrupted":
+      return INTERRUPTED_PULL_MESSAGE;
     default: {
       // Compile-time exhaustiveness: a new member of GitPullReason with no
       // case above is an error here. At runtime this is where a reason from

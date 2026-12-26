@@ -113,7 +113,10 @@ export type GitPullReason =
   | "busy"
   // A lock file git names is old enough to be orphaned by a killed process.
   // `detail` is "<path> (<age> old)"; Pull never deletes it.
-  | "stale-lock";
+  | "stale-lock"
+  // An earlier pull was cut off while git wrote files (#4549). The finish
+  // action completes it.
+  | "interrupted";
 
 export interface GitPullResult {
   pulled: boolean;
@@ -123,6 +126,9 @@ export interface GitPullResult {
    * detached HEAD, when git status could not be read, and from a host agent
    * too old to send it. */
   branch?: string;
+  /** From a refused finish action: files that match neither the old nor the
+   * new version. Finishing overwrites them, so the request must name them. */
+  files?: string[];
 }
 
 // ---------------------------------------------------------------------------

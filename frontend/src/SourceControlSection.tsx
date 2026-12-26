@@ -4,7 +4,8 @@ import { api, LOCAL_HOST_ID } from "./api/index.js";
 import { sessionTarget } from "./api/target.js";
 import type { GitFileStatus, GitStatus } from "./api/index.js";
 import { useDashboardStore } from "./store/index.js";
-import { pullReasonMessage } from "./git/gitReasons.js";
+import { INTERRUPTED_PULL_MESSAGE, pullReasonMessage } from "./git/gitReasons.js";
+import { FinishPull } from "./git/FinishPull.js";
 import { HostPullControls } from "./git/HostPullControls.js";
 import { parseUnifiedDiff, type DiffLine } from "./diffUtils.js";
 import { DiffView } from "./DiffView.js";
@@ -196,6 +197,12 @@ function SourceControlView({
   const [isFetching, setIsFetching] = useState(false);
   const [isPulling, setIsPulling] = useState(false);
   const [pullError, setPullError] = useState<string | null>(null);
+  // A pull's answer belongs to the project it was asked for.
+  const [pullErrorProjectId, setPullErrorProjectId] = useState(effectiveProjectId);
+  if (effectiveProjectId !== pullErrorProjectId) {
+    setPullErrorProjectId(effectiveProjectId);
+    setPullError(null);
+  }
   // The fetch's own failure — the pull's sibling error above already has
   // one, and the fetch used to have none (audit finding 29).
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -435,6 +442,13 @@ function SourceControlView({
                 <ErrorText className="github-panel-empty-row github-panel-conflicts">
                   {pullError}
                 </ErrorText>
+              )}
+              {pullError === INTERRUPTED_PULL_MESSAGE && effectiveProjectId != null && (
+                <FinishPull
+                  key={effectiveProjectId}
+                  projectId={effectiveProjectId}
+                  onDone={setPullError}
+                />
               )}
 
               {fetchError && (

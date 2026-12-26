@@ -23,6 +23,7 @@ describe("pullReasonMessage copy", () => {
     "pull-failed": /The pull operation failed/i,
     busy: /already running/i,
     "stale-lock": /leftover git lock/i,
+    interrupted: /cut off before it finished/,
   };
 
   for (const [reason, matches] of Object.entries(unionCases)) {
