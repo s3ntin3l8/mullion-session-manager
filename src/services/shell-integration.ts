@@ -5,7 +5,7 @@ import {
   closeSync,
   readFileSync,
   renameSync,
-  lstatSync,
+  fstatSync,
   unlinkSync,
   constants as fsConstants,
 } from "node:fs";
@@ -130,6 +130,27 @@ function ensureBashEnvFile(sessionsDir: string): string {
 }
 
 /**
+ * The content of `filePath`, or undefined when there is no regular file to read.
+ * Opened once and checked and read through that handle, so the file cannot change
+ * between the two. No link is followed (Windows has no such flag, and there the
+ * rename below still replaces a link rather than writing through it).
+ */
+function readRegularFileSync(filePath: string): string | undefined {
+  let fd: number;
+  try {
+    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fsConstants;
+    fd = openSync(filePath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  } catch {
+    return undefined;
+  }
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Writes `content` to `filePath` through a temporary file and a rename: other
  * sessions' shells read these files at any moment, and must never see half of
  * one. Unchanged content is left alone.
@@ -140,14 +161,9 @@ function ensureBashEnvFile(sessionsDir: string): string {
  * is created exclusively, and the rename replaces a link instead of following it.
  */
 function writeShimFileSync(filePath: string, content: string): void {
-  let exists = false;
-  try {
-    const stat = lstatSync(filePath);
-    exists = stat.isFile();
-    if (exists && readFileSync(filePath, "utf8") === content) return;
-  } catch {
-    // Not there yet.
-  }
+  const current = readRegularFileSync(filePath);
+  if (current === content) return;
+  const exists = current !== undefined;
   const temp = `${filePath}.${process.pid}.new`;
   try {
     unlinkSync(temp);
