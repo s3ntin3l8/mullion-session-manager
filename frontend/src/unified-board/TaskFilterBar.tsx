@@ -83,6 +83,7 @@ export function TaskFilterBar({
   creating,
   onToggleCreate,
   onOpenStats,
+  onOpenHostSettings,
   createTask,
   onCreated,
   clearDoneTasks,
@@ -102,6 +103,8 @@ export function TaskFilterBar({
   onToggleCreate: () => void;
   /** Open the factory stats page (#4484). The phone's entry is its "More" sheet. */
   onOpenStats: () => void;
+  /** Open Settings → Hosts, from the slots panel. */
+  onOpenHostSettings?: () => void;
   createTask: (projectId: number, title: string) => Promise<unknown>;
   onCreated: () => void;
   clearDoneTasks: (opts?: {
@@ -214,6 +217,7 @@ export function TaskFilterBar({
   const slotsControl = (
     <TaskSlotsControl
       onPickHost={onPickHost}
+      onOpenHostSettings={onOpenHostSettings}
       // The compact toolbar has no room for the button, so its panel carries it.
       onOpenStats={compact !== null ? onOpenStats : undefined}
     />
@@ -350,7 +354,11 @@ export function TaskFilterBar({
     return (
       <div className="tasks-panel-toolbar tasks-panel-toolbar--phone" inert={covered}>
         <div className="tasks-phone-toolbar-row">
-          <PhoneHostStatus covered={covered} onPickHost={onPickHost} />
+          <PhoneHostStatus
+            covered={covered}
+            onPickHost={onPickHost}
+            onOpenHostSettings={onOpenHostSettings}
+          />
           {/* "Needs you" is a filter on the phone, not a lane (#3014): the
               quick view the filter sheet also offers, one tap away. */}
           <button

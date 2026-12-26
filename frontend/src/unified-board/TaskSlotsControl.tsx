@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Task } from "../api/index.js";
 import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
@@ -29,25 +29,37 @@ const LOAD_TITLE =
 export function TaskSlotsControl({
   onPickHost,
   onOpenStats,
+  onOpenHostSettings,
 }: {
   /** Narrow the board to one host. Unset = there is no host filter to set. */
   onPickHost?: (hostId: string) => void;
+  /** Open Settings → Hosts. */
+  onOpenHostSettings?: () => void;
   /** Set where the toolbar has no Stats button of its own (#4484). */
   onOpenStats?: () => void;
 }) {
   const config = useSlotsConfig();
   if (!config) return null;
-  return <SlotsButton config={config} onPickHost={onPickHost} onOpenStats={onOpenStats} />;
+  return (
+    <SlotsButton
+      config={config}
+      onPickHost={onPickHost}
+      onOpenStats={onOpenStats}
+      onOpenHostSettings={onOpenHostSettings}
+    />
+  );
 }
 
 function SlotsButton({
   config,
   onPickHost,
   onOpenStats,
+  onOpenHostSettings,
 }: {
   config: ResolvedTaskMasterConfig;
   onPickHost?: (hostId: string) => void;
   onOpenStats?: () => void;
+  onOpenHostSettings?: () => void;
 }) {
   const tasks = useDashboardStore((s) => s.tasks);
   const { used, max, waitingForHost } = useMemo(
@@ -89,6 +101,7 @@ function SlotsButton({
           config={config}
           onPickHost={onPickHost}
           onOpenStats={onOpenStats}
+          onOpenHostSettings={onOpenHostSettings}
           close={close}
         />
       )}
@@ -101,11 +114,13 @@ export function TaskSlotsPanel({
   config,
   onPickHost,
   onOpenStats,
+  onOpenHostSettings,
   close,
 }: {
   config: ResolvedTaskMasterConfig;
   onPickHost?: (hostId: string) => void;
   onOpenStats?: () => void;
+  onOpenHostSettings?: () => void;
   close: () => void;
 }) {
   const { tasks, hosts } = useDashboardStore(
@@ -173,6 +188,13 @@ export function TaskSlotsPanel({
               })
             }
             onOpenTask={onOpenTask}
+            onOpenHostSettings={
+              onOpenHostSettings &&
+              (() => {
+                close();
+                onOpenHostSettings();
+              })
+            }
           />
         ))}
         {slots.unknownHost.length > 0 && (
@@ -206,10 +228,12 @@ function HostRow({
   row,
   onPick,
   onOpenTask,
+  onOpenHostSettings,
 }: {
   row: HostSlots;
   onPick?: () => void;
   onOpenTask: (task: Task) => void;
+  onOpenHostSettings?: () => void;
 }) {
   const { host, name, used, limit } = row;
   return (
@@ -258,9 +282,60 @@ function HostRow({
         )}
         <LoadValue label="Memory" host={name} value={row.memory} />
       </dl>
+      {row.cores !== null && (
+        <CoresLine text={row.cores} host={name} onOpenSettings={onOpenHostSettings} />
+      )}
       {row.staleAge && <div className="task-slots-stale">Stale reading: {row.staleAge}</div>}
-      <TaskLinks tasks={row.running} onOpen={onOpenTask} />
+      <TaskLinks tasks={row.running} shares={row.taskShares} onOpen={onOpenTask} />
     </li>
+  );
+}
+
+/**
+ * The host's cores for tasks, and what the two words mean. A button rather than
+ * a title, so it opens on touch and can hold a link.
+ */
+function CoresLine({
+  text,
+  host,
+  onOpenSettings,
+}: {
+  text: string;
+  host: string;
+  onOpenSettings?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const helpId = useId();
+  return (
+    <div>
+      <div className="task-slots-cores">
+        <span>{text}</span>
+        <button
+          type="button"
+          className="task-slots-help-btn"
+          aria-label={`About cores for tasks on ${host}`}
+          aria-expanded={open}
+          aria-controls={open ? helpId : undefined}
+          onClick={() => setOpen((v) => !v)}
+        >
+          ?
+        </button>
+      </div>
+      {open && (
+        <div id={helpId} className="task-slots-help">
+          Guaranteed cores are always there for tasks and other background sessions. Borrowed cores
+          are idle ones lent on top, and taken back when the rest of the host needs them.
+          {onOpenSettings && (
+            <>
+              {" "}
+              <button type="button" className="task-slots-help-link" onClick={onOpenSettings}>
+                Settings → Hosts
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -314,13 +389,22 @@ function LoadValue({
   );
 }
 
-function TaskLinks({ tasks, onOpen }: { tasks: Task[]; onOpen: (task: Task) => void }) {
+function TaskLinks({
+  tasks,
+  shares,
+  onOpen,
+}: {
+  tasks: Task[];
+  shares?: ReadonlyMap<number, string>;
+  onOpen: (task: Task) => void;
+}) {
   if (tasks.length === 0) return null;
   return (
     <ul className="task-slots-tasks">
       {tasks.map((task) => (
         <li key={task.id}>
           <TaskLink task={task} onOpen={onOpen} />
+          {shares?.has(task.id) && <div className="task-slots-reason">{shares.get(task.id)}</div>}
         </li>
       ))}
     </ul>

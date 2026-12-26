@@ -26,10 +26,12 @@ const HOST_REFRESH_MS = 60_000;
 export function PhoneHostStatus({
   covered,
   onPickHost,
+  onOpenHostSettings,
 }: {
   /** A sidebar view, the Inbox or Settings is over the board: nothing is polled. */
   covered: boolean;
   onPickHost?: (hostId: string) => void;
+  onOpenHostSettings?: () => void;
 }) {
   const config = useSlotsConfig();
   const hosts = useDashboardStore((s) => s.hosts);
@@ -82,7 +84,12 @@ export function PhoneHostStatus({
         portal={false}
       >
         <div className="tasks-phone-filter-body">
-          <TaskSlotsPanel config={config} onPickHost={onPickHost} close={close} />
+          <TaskSlotsPanel
+            config={config}
+            onPickHost={onPickHost}
+            onOpenHostSettings={onOpenHostSettings}
+            close={close}
+          />
         </div>
       </BottomSheet>
     </>

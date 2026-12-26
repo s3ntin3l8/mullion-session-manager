@@ -14,6 +14,7 @@ import {
   transcriptEnd,
   transcriptEndPattern,
 } from "../scripts/demo/seed.mjs";
+import { stubTaskSlots } from "./hooks-task-slots.mjs";
 import { seedTasksMergeCancelled } from "./hooks-tasks-merge-cancelled.mjs";
 
 // Scenes that show a held transcript in a terminal, by the script they open.
@@ -768,78 +769,6 @@ async function stubCheckoutPicker(context) {
   );
 }
 
-// The worker slots panel (tasks-slots, tasks-slots-phone): this machine with
-// room, a full "mac-mini" with a task waiting for it, and an offline laptop.
-// One of each reading (#4563): this machine is a container (CPU only), the
-// mac-mini has a load average too, and the laptop is an older agent. The
-// shared demo has no worker on any host, its remote host never connects, and
-// this machine's real load would differ in every shot.
-async function stubTaskSlots(context) {
-  const capacity = (platform, logicalCores, loadAverage1m, totalGb, freeGb, sampledAt, cpu) => ({
-    ...cpu,
-    platform,
-    logicalCores,
-    loadAverage1m,
-    memory: { totalBytes: totalGb * GiB, freeBytes: freeGb * GiB },
-    sessions: { tracked: 0, alive: 0 },
-    sampledAt,
-  });
-  const fresh = "2026-10-01T09:00:00Z";
-  await patchHosts(context, (hosts) => {
-    const rows = hosts.map((host) =>
-      host.isLocal
-        ? {
-            ...host,
-            health: "online",
-            capacity: capacity("linux", 16, 5.6, 64, 38.4, fresh, {
-              busyCores1m: 5.6,
-              loadSource: "busy-cores",
-            }),
-          }
-        : {
-            ...host,
-            health: "online",
-            capacity: capacity("darwin", 10, 13.2, 32, 4.1, fresh, {
-              busyCores1m: 5.9,
-              loadSource: "loadavg",
-            }),
-          },
-    );
-    const remote = rows.find((h) => h.id === DEMO_REMOTE_HOST_ID);
-    if (!remote) return rows;
-    const laptop = {
-      ...remote,
-      id: "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28",
-      name: "travel-laptop",
-      health: "offline",
-      role: "burst",
-      maxConcurrentTasks: 1,
-      capacity: capacity("linux", 8, 0.4, 16, 9.5, "2026-10-01T08:20:00Z"),
-    };
-    return [...rows, laptop];
-  });
-  const onMac = { workerHostId: DEMO_REMOTE_HOST_ID };
-  // By title. The orbit-api row has two: the seed's, then its GitHub issue's once synced.
-  const changes = {
-    "Add rate limiting to the login route": onMac,
-    "Orders list is slow with more than 10k rows": onMac,
-    "Orders list is slow with >10k rows": onMac,
-    "Cache the session lookup": { status: "in_progress", workerHostId: "local" },
-    "Document the session cookie lifetime": {
-      status: "claimed",
-      failureReason: "Waiting for a free worker slot on mac-mini",
-    },
-  };
-  await patchGet(context, "/api/tasks", (tasks) =>
-    tasks.map((task) => ({ ...task, ...changes[task.title] })),
-  );
-  // The seed's own limit is one slot, which would read "3 of 1".
-  await patchGet(context, "/api/settings", (settings) => ({
-    ...settings,
-    taskMaster: { ...settings.taskMaster, maxConcurrent: 5 },
-  }));
-}
-
 // The host status button of the phone's Tasks row (tasks-phone,
 // tasks-selection-phone, tasks-phone-host-warning): both hosts with the fixed
 // reading, since the demo's remote host never connects. `remoteOffline` is the warning scene.
@@ -989,7 +918,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   if (scene.name === "settings-hosts-updating") await stubUpdatingHosts(context);
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {
-    await stubTaskSlots(context);
+    await stubTaskSlots(context, { patchGet, patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }
   if (scene.name === "session-handoff" || scene.name === "session-handoff-host") {
     // Keep the scripted demo terminal and give its row a Claude Code launch command.

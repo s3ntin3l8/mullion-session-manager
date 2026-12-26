@@ -526,6 +526,7 @@ export function KanbanBoardOverlay(props: {
   phone?: boolean;
   // A sidebar view, the Inbox or Settings is over the board (#4386).
   covered?: boolean;
+  onOpenHostSettings?: () => void;
   // The left rail is showing the board's statuses (see UnifiedBoard).
   railStatusList?: boolean;
 }) {
@@ -550,6 +551,7 @@ export function KanbanBoardOverlay(props: {
             onSessionEnded={props.onSessionEnded}
             phone={props.phone}
             covered={props.covered}
+            onOpenHostSettings={props.onOpenHostSettings}
             railStatusList={props.railStatusList}
           />
         </Suspense>

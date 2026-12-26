@@ -27,7 +27,13 @@ function mount({
   enabled = true,
   phone = false,
   paused = false,
-}: { enabled?: boolean; phone?: boolean; paused?: boolean } = {}) {
+  onOpenHostSettings,
+}: {
+  enabled?: boolean;
+  phone?: boolean;
+  paused?: boolean;
+  onOpenHostSettings?: () => void;
+} = {}) {
   resetStore({
     projects: [makeProject({ id: 1, name: "one" }), makeProject({ id: 2, name: "two" })],
     hosts: [
@@ -66,7 +72,14 @@ function mount({
     refreshHosts,
     openRightSidebarTask,
   });
-  render(<UnifiedBoard onOpenSession={() => {}} onSessionEnded={() => {}} phone={phone} />);
+  render(
+    <UnifiedBoard
+      onOpenSession={() => {}}
+      onSessionEnded={() => {}}
+      phone={phone}
+      onOpenHostSettings={onOpenHostSettings}
+    />,
+  );
 }
 
 const button = () => screen.getByRole("button", { name: /^\d+\/\d+ .*slots/ });
@@ -161,6 +174,50 @@ describe("worker slots button", () => {
     const load = view.getByText("1.3 per core").closest("[title]")!;
     expect(load.getAttribute("title")).toContain("waiting for the CPU or the disk");
     expect(view.queryByRole("meter", { name: "Load on This machine" })).toBeNull();
+  });
+
+  it("shows the cores for tasks, explains them and links to Settings (#4349)", async () => {
+    const onOpenHostSettings = vi.fn();
+    mount({ onOpenHostSettings });
+    act(() => {
+      useDashboardStore.setState((s) => ({
+        tasks: s.tasks.map((t) => (t.title === "Beta" ? { ...t, sessionId: 7 } : t)),
+        hosts: s.hosts.map((h) =>
+          h.isLocal
+            ? {
+                ...h,
+                capacity: {
+                  platform: "linux",
+                  logicalCores: 32,
+                  loadAverage1m: 1,
+                  memory: { totalBytes: 2, freeBytes: 1 },
+                  sessions: { tracked: 1, alive: 1 },
+                  sampledAt: new Date().toISOString(),
+                  resources: {
+                    coresForAll: 25,
+                    guaranteedCores: 19,
+                    borrowCores: 28,
+                    otherBusyCores: 1,
+                    sessions: { "7": { busyCores: 9.8, share: 16, workers: 16, working: true } },
+                  },
+                },
+              }
+            : h,
+        ),
+      }));
+    });
+    await open();
+    const view = within(panel());
+    expect(view.getByText("Tasks use 9.8 of 25 cores (19 guaranteed, 6 borrowed)")).toBeTruthy();
+    expect(view.getByText("9.8 of 16 cores · 16 test workers")).toBeTruthy();
+    const about = view.getByRole("button", { name: "About cores for tasks on This machine" });
+    expect(about).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(about);
+    expect(about).toHaveAttribute("aria-expanded", "true");
+    expect(panel().textContent).toContain("Borrowed cores are idle ones");
+    fireEvent.click(view.getByRole("button", { name: "Settings → Hosts" }));
+    expect(onOpenHostSettings).toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Worker slots" })).toBeNull();
   });
 
   it("sets the host filter from a host and closes", async () => {

@@ -108,6 +108,8 @@
     "frontend/src/unified-board/taskStatsText.ts"
   ],
   "tasks-slots": [
+    "frontend/src/unified-board/taskShares.ts",
+    "visual/hooks-task-slots.mjs",
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/taskSlots.ts",
     "frontend/src/unified-board/FilterPopover.tsx"
@@ -170,6 +172,8 @@
     "frontend/src/notification-bell/feed.ts"
   ],
   "tasks-slots-phone": [
+    "frontend/src/unified-board/taskShares.ts",
+    "visual/hooks-task-slots.mjs",
     "frontend/src/unified-board/TaskSlotsControl.tsx",
     "frontend/src/unified-board/PhoneHostStatus.tsx",
     "frontend/src/unified-board/taskSlots.ts"
