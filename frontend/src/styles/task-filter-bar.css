@@ -482,6 +482,39 @@ button.task-slots-host-name:hover,
   flex: none;
   width: 72px;
 }
+.task-slots-cores {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.task-slots-cores > span {
+  min-width: 0;
+}
+.task-slots-help-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.task-slots-help {
+  color: var(--muted);
+}
+.task-slots-help-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .task-slots-stale {
   color: var(--status-warn-fg);
 }

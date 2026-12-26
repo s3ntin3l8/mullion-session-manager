@@ -832,8 +832,8 @@ The strip is on every layout, phone included.
   to "5/9"; the panel still says whether auto-claim is paused. Its panel lists each host
   (the local one as "This machine") with its used slots and its own limit
   ("no own limit" when it has none), its state (unreachable, parked, burst),
-  its CPU usage and free memory, and its running tasks; then the claimed tasks
-  under **Waiting**, each with the reason stored on it. A running task whose
+  its CPU usage and free memory, its cores for tasks, and its running tasks;
+  then the claimed tasks under **Waiting**, each with the reason stored on it. A running task whose
   host is not recorded, or no longer registered, is listed under "Unknown
   host", so the rows always add up to the total. "CPU" is the busy cores over
   about the last minute divided by the core count. Below it, "Load" is the load
@@ -843,7 +843,18 @@ The strip is on every layout, phone included.
   per core, which may pass 100%. A host that sent no capacity report, or has no
   usable reading yet, reads "unknown", as does the CPU load of an older Windows
   agent reporting 0; a reading older than two minutes, or from a host that is
-  not online, is marked stale. Clicking a host
+  not online, is marked stale.
+  The cores line reads "Tasks use 14.2 of 25 cores (19 guaranteed, 6
+  borrowed)": the use of all background sessions against what they may use now,
+  with the parentheses only while something is borrowed, and "Tasks may use 25
+  cores" where no session's use is known. Its "?" button explains guaranteed and
+  borrowed and links to Settings → Hosts. Under each running task is its use and
+  share with its number of test workers ("9.8 of 16 cores · 16 test workers";
+  "share 16 cores · …" where its use is unknown), or "waiting" while it is not
+  working. A task without a reading shows only its title, and a host that
+  reports no resource decision (an older agent, or no background session) has no
+  cores line. These values go stale with the rest of the host's reading.
+  Clicking a host
   sets the board's host filter to it, clicking a task opens it. The hosts are
   refreshed when the panel opens and every 15 seconds while it is open.
 - **Host status on the phone** (`frontend/src/unified-board/PhoneHostStatus.tsx`,

@@ -208,3 +208,63 @@ describe("shownHostDots", () => {
     expect(shownHostDots(dots).map((d) => d.id)).toEqual(["local", "b", "burst", "e", "g"]);
   });
 });
+
+describe("cores for tasks (#4349)", () => {
+  const session = { busyCores: 9.8, share: 16, workers: 16, working: true };
+  const resources = {
+    coresForAll: 25,
+    guaranteedCores: 19,
+    borrowCores: 28,
+    otherBusyCores: 1,
+    sessions: {
+      "11": session,
+      "12": { busyCores: 4.4, share: 9, workers: 9, working: true },
+      "13": { busyCores: 0, share: 8, workers: 8, working: false },
+    },
+  };
+  const tasks = [11, 12, 13, 14, null].map((sessionId, i) =>
+    makeTask({ id: i + 1, status: "in_progress", workerHostId: "a", sessionId }),
+  );
+  const row = (over: Partial<typeof resources> | null, ageMs = 0) => {
+    const base = host("a", 1, { ageMs });
+    const capacity =
+      over === null ? base.capacity : { ...base.capacity!, resources: { ...resources, ...over } };
+    return computeTaskSlots(tasks, [{ ...base, capacity }], config, NOW).hosts[0];
+  };
+
+  it("names what is borrowed, and each task's use and share", () => {
+    const { cores, taskShares } = row({});
+    expect(cores).toBe("Tasks use 14.2 of 25 cores (19 guaranteed, 6 borrowed)");
+    // A task with no session, or none the host reports, has no entry.
+    expect([...taskShares]).toEqual([
+      [1, "9.8 of 16 cores · 16 test workers"],
+      [2, "4.4 of 9 cores · 9 test workers"],
+      [3, "waiting"],
+    ]);
+  });
+
+  it("leaves out the parentheses without borrowing", () => {
+    expect(row({ coresForAll: 19 }).cores).toBe("Tasks use 14.2 of 19 cores");
+  });
+
+  it("shows the share and leaves out an unknown use", () => {
+    const { cores, taskShares } = row({
+      sessions: { "11": { ...session, busyCores: null, share: 1, workers: 1 } } as never,
+    });
+    expect(cores).toBe("Tasks may use 25 cores (19 guaranteed, 6 borrowed)");
+    expect(taskShares.get(1)).toBe("share 1 core · 1 test worker");
+  });
+
+  it("says nothing for a host without the field", () => {
+    const { cores, taskShares } = row(null);
+    expect(cores).toBeNull();
+    expect(taskShares.size).toBe(0);
+  });
+
+  it("keeps the texts of an old reading, which the row marks stale", () => {
+    const old = row({}, CAPACITY_STALE_AFTER_MS + 60_000);
+    expect(old.staleAge).not.toBeNull();
+    expect(old.cores).toContain("Tasks use 14.2");
+    expect(old.taskShares.get(1)).toContain("9.8 of 16 cores");
+  });
+});

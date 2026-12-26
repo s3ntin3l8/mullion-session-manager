@@ -11,6 +11,7 @@ import { formatCapacityAge, formatHostCapacity } from "../hostCapacity.js";
 import { repairChip } from "../hostStatus.js";
 import { namedHostStatus } from "../lib/hostStatusWords.js";
 import { orderTasksForColumn } from "../tasksBoard.js";
+import { coresText, taskShareTexts } from "./taskShares.js";
 
 /** What a claimed task with no stored reason is waiting for. */
 export const DEFAULT_WAIT_REASON = "Waiting for a free slot";
@@ -41,6 +42,10 @@ export interface HostSlots {
   memory: MeterValue;
   /** Set when the CPU and memory reading is too old to be current: its age. */
   staleAge: string | null;
+  /** The cores for tasks, in words; null where the host does not report them. */
+  cores: string | null;
+  /** Per running task id: its use and share. */
+  taskShares: ReadonlyMap<number, string>;
 }
 
 export interface SlotCounts {
@@ -143,6 +148,7 @@ export function computeHostSlots(
     .map((host) => {
       const mine = running.filter((t) => t.workerHostId === host.id);
       const capacity = formatHostCapacity(host, nowMs);
+      const resources = host.capacity?.resources;
       return {
         host,
         name: host.isLocal ? "This machine" : host.name,
@@ -155,6 +161,8 @@ export function computeHostSlots(
           capacity.known && capacity.stale
             ? (formatCapacityAge(capacity.ageMs) ?? "age unknown")
             : null,
+        cores: resources ? coresText(resources) : null,
+        taskShares: resources ? taskShareTexts(resources, mine) : new Map(),
       };
     });
 }

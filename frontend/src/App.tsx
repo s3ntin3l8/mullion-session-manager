@@ -1649,6 +1649,7 @@ export function App() {
                   onSessionEnded={onSessionEnded}
                   phone={isMobile}
                   covered={phoneBoardCovered}
+                  onOpenHostSettings={() => openSettings("hosts")}
                   railStatusList={leftRailShown}
                 />
               )}

@@ -166,6 +166,7 @@ export function UnifiedBoard({
   onSessionEnded,
   phone = false,
   covered = false,
+  onOpenHostSettings,
   railStatusList = false,
   selectedTaskId: selectedTaskIdProp,
 }: {
@@ -177,6 +178,7 @@ export function UnifiedBoard({
   phone?: boolean;
   // Phone tier: a sidebar view, the Inbox or Settings is over the board (#4386).
   covered?: boolean;
+  onOpenHostSettings?: () => void;
   // Whether the left rail is on screen with its status list (rail/RailStatusList.tsx):
   // the stacked board's own status strip would only repeat it.
   railStatusList?: boolean;
@@ -719,6 +721,7 @@ export function UnifiedBoard({
             projects={projects}
             phone={phone}
             covered={covered || statsOpen}
+            onOpenHostSettings={onOpenHostSettings}
             compact={compactToolbar}
             facetsShown={facetsShown}
             creating={creating}
