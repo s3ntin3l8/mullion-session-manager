@@ -47,6 +47,31 @@ describe("openTerminalPath", () => {
     });
   });
 
+  it.each([
+    ["a null cwd", null, "/remote/proj"],
+    ["the primary's path", "/proj", "/proj"],
+  ])("binds the editor to a session on another host with %s", (_, cwd, root) => {
+    useDashboardStore.setState({
+      sessions: [{ id: 4, projectId: 7, cwd, resolvedHostId: "other" } as Session],
+      projects: [
+        {
+          id: 7,
+          name: "demo",
+          cwd: "/proj",
+          hostId: "local",
+          hostCwds: { other: "/remote/proj/" },
+        } as unknown as Project,
+      ],
+    });
+    expect(openTerminalPath(api, 4, layout, `${root}/src/a.ts`)).toBe(true);
+    expect(openFileEditorPanel).toHaveBeenCalledWith(api, 7, expect.any(Array), layout, {
+      path: "src/a.ts",
+      sessionId: 4,
+      line: undefined,
+    });
+    expect(openExternalFilePanel).not.toHaveBeenCalled();
+  });
+
   it("opens a path outside the root in the read-only viewer", () => {
     expect(openTerminalPath(api, 1, layout, "~/.claude/plans/p.md")).toBe(true);
     expect(openTerminalPath(api, 1, layout, "/etc/hosts", 2)).toBe(true);
