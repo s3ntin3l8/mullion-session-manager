@@ -1831,6 +1831,14 @@ eligible yet — the task stays queued and is retried with a growing delay (a
 held task waiting for its required host is simply re-checked every poll tick).
 The reason is not hidden:
 
+A task also waits, without any of this, when its hosts have no room: every
+eligible host is at its **Max task workers** limit, or is
+[overloaded](multi-host.md#overloaded-hosts). It keeps its place in the queue,
+the card shows `Waiting for a free worker slot on <host(s)>` (for an overloaded
+host followed by why, such as
+`(host desktop is overloaded: starting a program takes 4 s)`), and the wait
+never counts toward the 6-hour give-up below.
+
 - **Board card and task detail** show "Not dispatched yet (3h ago): …" in a
   warning tone with a clock icon — distinct from the red triangle a terminal
   `failed` task gets, because the task is still being retried. "(3h ago)" is

@@ -98,7 +98,11 @@ describe("HostCapacityTracker (issue #1721)", () => {
   it("records and returns a host's numbers with their age", () => {
     const tracker = new HostCapacityTracker();
     tracker.record("host-1", capacity, 1234);
-    expect(tracker.get("host-1")).toEqual({ capacity, sampledAt: 1234 });
+    expect(tracker.get("host-1")).toEqual({
+      capacity,
+      sampledAt: 1234,
+      receivedAt: expect.any(Number),
+    });
   });
 
   it("has no entry for a host that never reported", () => {
@@ -113,6 +117,7 @@ describe("HostCapacityTracker (issue #1721)", () => {
     expect(tracker.get("host-1")).toEqual({
       capacity: { ...capacity, logicalCores: 4 },
       sampledAt: 2000,
+      receivedAt: expect.any(Number),
     });
   });
 

@@ -561,6 +561,39 @@ describe("retryTask (#483)", () => {
     await app.close();
   });
 
+  it("holds a retry while its host is overloaded, and starts it afterwards (#4348)", async () => {
+    const app = await buildApp();
+    const cwd = createGitRepo();
+    const projectId = await createProject(app, cwd);
+    const task = await insertFailedTaskWithPreservedBranch(app, projectId, cwd, 75);
+    const current = vi.spyOn(app.resourceManager, "current").mockReturnValue({
+      coresForAll: 1,
+      guaranteedCores: 1,
+      borrowCores: 1,
+      otherBusyCores: 0,
+      sessions: {},
+      overloaded: { reason: "starting a program takes 4 s", since: new Date().toISOString() },
+    });
+
+    const held = await retryTask(app, task.id);
+
+    expect(held).toMatchObject({ ok: false, reason: "host-cap" });
+    const row = getTask(app, task.id);
+    expect(row).toMatchObject({
+      status: "claimed",
+      dispatchHeld: true,
+      dispatchFailingSince: null,
+    });
+    expect(row.failureReason).toContain("is overloaded: starting a program takes 4 s");
+
+    current.mockRestore();
+    const { dispatchQueuedRetry } = await import("../../src/services/task-claim.js");
+    expect((await dispatchQueuedRetry(app, task.id)).ok).toBe(true);
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("delivers the task prompt as the agent's initial-prompt argv on resume, not via stashSeed", async () => {
     const app = await buildApp();
     const cwd = createGitRepo();

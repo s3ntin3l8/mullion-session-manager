@@ -120,6 +120,16 @@ export interface HostResources {
   otherBusyCores: number | null;
   /** Per background session id. */
   sessions: Record<string, HostSessionResources>;
+  /**
+   * Set while the host can take no further task (#4348): why, and since when
+   * (ISO-8601). Absent from an agent built before this.
+   */
+  overloaded?: HostOverload | null;
+}
+
+export interface HostOverload {
+  reason: string;
+  since: string;
 }
 
 export interface HostSessionResources {

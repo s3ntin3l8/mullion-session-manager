@@ -22,8 +22,13 @@ import { CONCURRENCY_CAPPED_STATUSES } from "./task-state.js";
 
 export { WORKER_SLOT_WAIT_PREFIX };
 
-export function workerSlotWaitDetail(hostNames: readonly string[]): string {
-  return `${WORKER_SLOT_WAIT_PREFIX}${hostNames.join(", ")}`;
+export function workerSlotWaitDetail(
+  hostNames: readonly string[],
+  /** Issue #4348 — why each overloaded one of them takes nothing. */
+  overloaded: readonly string[] = [],
+): string {
+  const why = overloaded.length > 0 ? ` (${overloaded.join("; ")})` : "";
+  return `${WORKER_SLOT_WAIT_PREFIX}${hostNames.join(", ")}${why}`;
 }
 
 /** The `in_progress` workers each host holds a slot for, by `worker_host_id`. */

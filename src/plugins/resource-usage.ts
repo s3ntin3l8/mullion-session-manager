@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { createResourceSampler, type ResourceSampler } from "../services/resource-usage.js";
 import { createResourceManager, type ResourceManager } from "../services/resource-manager.js";
 import { currentBackgroundShare, followResourceManager } from "../services/background-pool.js";
+import { createStartProbe } from "../services/host-start-probe.js";
 import { getAvailableHostCores } from "../services/host-resources.js";
 
 declare module "fastify" {
@@ -22,6 +23,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     onError: (err) => app.log.debug({ err }, "could not sample background sessions"),
   });
   app.decorate("resourceUsage", sampler);
+  const startProbe = createStartProbe();
   const manager = createResourceManager({
     sampler,
     logicalCores: () => getAvailableHostCores(),
@@ -31,6 +33,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     totalMemoryBytes: () => os.totalmem(),
     // macOS counts only unused pages as free, not what it can reclaim.
     freeMemoryBytes: () => (process.platform === "darwin" ? null : os.freemem()),
+    startProbe,
     log: app.log,
   });
   app.decorate("resourceManager", manager);
@@ -46,6 +49,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     unsubscribe();
     stopWriting();
     manager.stop();
+    startProbe.reset();
     sampler.stop();
     await stopFollowing();
   });

@@ -134,7 +134,7 @@ export function previewTaskPlacement(
   if (decision.slotsFull !== undefined) {
     return {
       hostId: null,
-      reason: workerSlotWaitDetail(decision.slotsFull),
+      reason: workerSlotWaitDetail(decision.slotsFull, decision.overloaded),
       source: "project",
       placement: project.placement,
       requirement: null,

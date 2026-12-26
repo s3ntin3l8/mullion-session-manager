@@ -66,6 +66,8 @@ export interface HostCapacityEntry {
   capacity: HostCapacity;
   /** When the numbers were measured (epoch ms). */
   sampledAt: number;
+  /** When this server got them (epoch ms, its own clock). */
+  receivedAt: number;
 }
 
 /**
@@ -92,7 +94,7 @@ export class HostCapacityTracker {
 
   /** Records a fresh reading, replacing whatever was cached before. */
   record(hostId: string, capacity: HostCapacity, sampledAt: number = Date.now()): void {
-    this.entries.set(hostId, { capacity, sampledAt });
+    this.entries.set(hostId, { capacity, sampledAt, receivedAt: Date.now() });
   }
 
   /** Drops tracked entries for hosts that no longer exist — called once per

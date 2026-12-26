@@ -969,6 +969,46 @@ decision survives a primary restart.
 Park one from **Settings → Hosts** (the row's kebab menu), or over the
 API: `PATCH /api/hosts/:id` with `{"drained": true}`.
 
+### Overloaded hosts
+
+The task limit per host (**Max task workers**) is a fixed number. On top of it,
+each host decides for itself whether it can take **one more task**, from what it
+measures while background sessions run on it. It is overloaded when one of these
+has held for 60 s:
+
+- **Too little processor time.** The cores left for tasks (the host's cores,
+  less what everything else uses, less the 10% reserve, and at most the
+  guaranteed ones), divided by the working sessions plus one, are below 2. On a
+  host with fewer than 4 guaranteed cores this applies only while a session is
+  working, so that it can always clear. High processor use alone is not
+  overload: one busy test run on an otherwise idle host is what the cores are
+  for.
+- **Too little memory.** Less than 10% of the host's memory is free, or the
+  background sessions use over 90% of their memory limit. macOS does not report
+  free memory in a usable way, so only the second half applies there.
+- **Slow to respond.** Starting `git --version` took longer than 2 s in two
+  checks in a row. A host checks once a minute, only while a background session
+  is alive and never two at a time; a check stopped after 10 s counts as slow.
+  The two checks already span the 60 s.
+
+It ends once none of them has held for 60 s. The reason is the one the overload
+began with. The thresholds are in `RESOURCE_THRESHOLDS`
+(`src/services/resource-manager.ts`), and the host reports the result as
+`resources.overloaded: { reason, since }` (see
+[Capacity reporting](#capacity-reporting)).
+
+An overloaded host takes no new **task worker**, after every other placement
+rule: `host desktop is overloaded: starting a program takes 4 s`. That covers
+`auto` projects, `pinned` ones, a task's `Host:`/`Platform:` choice and a
+queued retry. Sessions you or a coordinator start are not affected, and nothing
+running is stopped or moved. When every otherwise eligible host is full or
+overloaded, the task waits as for a free worker slot (see
+[tasks.md](tasks.md#a-queued-task-that-cannot-dispatch)).
+
+A host counts as **not** overloaded when nothing says it is: an older agent that
+does not send the field, a report older than 2 minutes (or three heartbeats, if
+that is longer), or no background session on it, since nothing is measured then.
+
 ### Dispatching a child session to another host
 
 Automatic placement chooses a host for you. A coordinating session can also
