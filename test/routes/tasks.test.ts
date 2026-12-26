@@ -90,6 +90,8 @@ describe("GET /api/tasks nudge fields (#3179)", () => {
 
   it("carries this spell's count, the cap and the last nudge time; a stale spell reads 0", async () => {
     const app = await buildTestApp();
+    // Booted before seeding: startup re-queues a sessionless in_progress row (#4408).
+    await app.ready();
     const [project] = app.db
       .insert(projects)
       .values({ name: "nudge-route", cwd: os.tmpdir() })

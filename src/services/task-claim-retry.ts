@@ -426,6 +426,7 @@ async function retryOnHost(
             ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
             : {}),
           resumeQueued: false,
+          dispatchReservation: "retry",
           // Issue #3194 — the retry owns a host from here on; the waiting
           // markers are dropped with the reservation.
           retryHostId: null,
@@ -550,6 +551,7 @@ async function retryOnHost(
       .update(tasks)
       .set({
         status: "failed",
+        dispatchReservation: null,
         failureReason: reason,
         failureDiagnostics: null,
         // Issue #3194 — the retry is not waiting for a host any more.
@@ -836,6 +838,7 @@ async function retryOnHost(
           status: "in_progress",
           startedAt: new Date(),
           sessionId: kept.id,
+          dispatchReservation: null,
           worktreePath: kept.cwd,
           agentCommand: command,
           model: model ?? null,
@@ -897,6 +900,7 @@ async function retryOnHost(
       status: "in_progress",
       startedAt: new Date(),
       sessionId: result.row.id,
+      dispatchReservation: null,
       worktreePath: result.row.cwd,
       agentCommand: command,
       model: model ?? null,

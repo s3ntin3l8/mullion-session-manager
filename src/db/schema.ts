@@ -1842,6 +1842,11 @@ export const tasks = sqliteTable(
     // A `claimed` row that is a queued RETRY: when a slot frees, the dispatch
     // sweep resumes the preserved branch instead of cutting a fresh worktree.
     resumeQueued: integer("resume_queued", { mode: "boolean" }).notNull().default(false),
+    // #4408 — which dispatch holds a sessionless `in_progress` reservation.
+    // Written by the two reservations (task-claim-dispatch.ts,
+    // task-claim-retry.ts), cleared by their final write and `release()`, and
+    // read by task-stranded-dispatch.ts after a server stop in between.
+    dispatchReservation: text("dispatch_reservation", { enum: ["claim", "retry"] }),
     // Suggestions-round workers that ended within RAPID_EXIT_MS with the PR
     // head unchanged.
     suggestionsRapidExits: integer("suggestions_rapid_exits").notNull().default(0),

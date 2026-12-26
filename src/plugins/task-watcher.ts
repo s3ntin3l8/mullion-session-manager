@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { startTaskWatcher } from "../services/task-watcher.js";
+import { recoverStrandedDispatches } from "../services/task-stranded-dispatch.js";
 import { ACTIVE_TASK_STATUSES } from "../services/task-state.js";
 import { resolveBackend } from "../services/session-backend.js";
 import { HostRequestError } from "../services/remote-host-client.js";
@@ -247,6 +248,11 @@ export const taskWatcherPlugin = fp(async (app: FastifyInstance) => {
         app.log.warn({ err }, "task-watcher: boot-time orphan worktree sweep threw");
       });
     }
+    // #4408 — before the first dispatch sweep, while nothing is in flight.
+    // Not awaited: ending a left-over worker can mean a slow remote host.
+    void recoverStrandedDispatches(app).catch((err) => {
+      app.log.warn({ err }, "task-watcher: stranded dispatch recovery threw");
+    });
     cleanup = startTaskWatcher(app);
   });
 
