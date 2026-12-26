@@ -206,6 +206,7 @@ export interface InconclusiveRetryTask {
   autoReturnCapAnnouncedAt: Date | null;
   inconclusiveReviewRearmCount: number;
   autoReturnRounds: number;
+  reviewProviderLimitedSessionId?: number | null;
 }
 
 /** When an inconclusive review will be re-armed automatically, or `null` when
@@ -221,6 +222,7 @@ export function inconclusiveRetryDueAt(
   if (task.lastReviewVerdictAt === null) return null;
   if (!hasCompleteReviewHandlePair(task)) return null;
   if (task.autoReturnCapAnnouncedAt !== null) return null;
+  if (typeof task.reviewProviderLimitedSessionId === "number") return null;
   if (task.inconclusiveReviewRearmCount >= MAX_AUTOMATIC_INCONCLUSIVE_REARMS) return null;
   if (
     task.autoReturnRounds >=
@@ -259,6 +261,8 @@ export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstan
         // own territory — it requires an actual human push, not a timer;
         // excluded here so the two sweeps never both touch the same row.
         isNull(tasks.autoReturnCapAnnouncedAt),
+        // #4610 — a held review is waiting, not stalled; the verdict is older.
+        isNull(tasks.reviewProviderLimitedSessionId),
         lt(tasks.inconclusiveReviewRearmCount, MAX_AUTOMATIC_INCONCLUSIVE_REARMS),
       ),
     )
@@ -345,6 +349,7 @@ async function flagExhaustedInconclusiveReviews(app: FastifyInstance): Promise<v
           and(isNotNull(tasks.reviewRunIngestedId), isNotNull(tasks.reviewRunId)),
         ),
         isNull(tasks.autoReturnCapAnnouncedAt),
+        isNull(tasks.reviewProviderLimitedSessionId),
         gte(tasks.inconclusiveReviewRearmCount, MAX_AUTOMATIC_INCONCLUSIVE_REARMS),
       ),
     )
@@ -422,6 +427,8 @@ export function staleReviewFlagPatch(task: { needsHumanReason: string | null }):
     }
   | Record<string, never> {
   if (task.needsHumanReason === "review-post-failed") return { ...CLEARED_NEEDS_HUMAN };
+  // #4610 — the held reviewer delivered after all.
+  if (task.needsHumanReason === "rate-limited") return { ...CLEARED_NEEDS_HUMAN };
   if (task.needsHumanReason === "review-inconclusive") {
     return { ...CLEARED_NEEDS_HUMAN, autoReturnCapAnnouncedAt: null };
   }

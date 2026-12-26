@@ -222,7 +222,8 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         // Same claim slot and stale rule as the session spawn.
         const claimed = app.db
           .update(tasks)
-          .set({ reviewSpawnClaimedAt: new Date(now) })
+          // A wait on a session reviewer's limit (#4610) ends with a new reviewer.
+          .set({ reviewSpawnClaimedAt: new Date(now), reviewProviderLimitedSessionId: null })
           .where(
             and(
               eq(tasks.id, task.id),

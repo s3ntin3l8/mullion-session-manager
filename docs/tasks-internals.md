@@ -1896,6 +1896,29 @@ has no fresh id per round the way a session does. Two reconcile passes drive it:
   so it cannot queue a second run behind one in flight. `review_status` on the
   relay still reports such a run as `stuck: dead_run`.
 
+- **A reviewer session at its usage limit is held the same way** (#4610,
+  `task-review-session-hold.ts`), for every CLI reviewer on every host. The
+  condition: the current review session stopped on a rate limit, wrote no
+  findings file, and `readSessionRateLimitReset` names a future reset. Then
+  `reviewProviderLimitedSessionId` names that session and
+  `reviewProviderResetAt` the reset. No verdict, round comment, round or
+  inconclusive re-arm is spent. A limit with no known reset, and a reviewer
+  that stops for any other reason, take the ordinary path.
+  With `reviewProviderAutoRetry` on, `retryHeldReviewSessions` (the top of
+  `processPendingReviewSpawns`) ends the held session once the reset plus two
+  minutes has passed, at most once per reset window, and the normal spawn path
+  starts a fresh one. The session is terminated before the handle is cleared, so
+  two reviewers never share a worktree, and the clear is a compare-and-set on the
+  held session still being the task's review. While a review is held, another
+  task with the same reviewer agent on the same host starts none: it waits with
+  the same card line (the marker set, no review handle) and starts by itself
+  after the reset, whatever the setting. A reset further out than
+  `rateLimitMaxParkHours` is not waited for: the task stays `reviewing` with
+  `needsHumanReason: "rate-limited"`. A findings file written during the hold is
+  ingested as usual, and **Re-review** starts a new review at once, also after
+  changing the task's reviewer. The card and task detail read "Codex at its usage
+  limit, review resumes 14:42".
+
 The UI never reads the id: a run has no session to open, so the card and task detail
 show a "Hermes review" badge (running while `reviewRunIngestedId` differs from
 `reviewRunId`, finished once equal), and the Review section (findings, approval

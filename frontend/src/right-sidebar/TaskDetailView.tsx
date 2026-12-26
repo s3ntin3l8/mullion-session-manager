@@ -435,6 +435,13 @@ export function TaskDetailView({
                 </span>
               )}
             </dd>
+            {/* #4610 — a session reviewer's limit; a Hermes one is on its chip. */}
+            {providerLimit?.reviewer && (
+              <>
+                <dt>Phase</dt>
+                <dd>{reviewProviderLimitText(providerLimit)}</dd>
+              </>
+            )}
             {phaseText && (
               <>
                 <dt>Phase</dt>

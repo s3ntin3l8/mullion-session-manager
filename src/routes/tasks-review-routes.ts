@@ -30,6 +30,7 @@ import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
 import { CLEARED_REVIEW_RUN, hasReviewHandle } from "../services/task-review-handle.js";
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
+import { releaseLimitedReviewSession } from "../services/task-review-session-hold.js";
 import { isParkedWithoutCommit } from "../services/task-unchanged-round.js";
 
 export function registerTaskReviewRoutes(
@@ -380,7 +381,10 @@ export function registerTaskReviewRoutes(
     // clearing the held run; the next tick dispatches a fresh one (the fresh
     // `reviewingAt` keeps Hermes from replaying the failed run). Costs no round.
     if (isReviewProviderLimited(existing)) {
-      const retried = retryProviderLimitedReview(app, taskId, existing.reviewRunId!);
+      const retried =
+        existing.reviewRunId !== null
+          ? retryProviderLimitedReview(app, taskId, existing.reviewRunId)
+          : await releaseLimitedReviewSession(app, existing);
       if (!retried) return reply.conflict("Task's review state changed before this ran");
       return retried;
     }

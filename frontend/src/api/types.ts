@@ -1623,7 +1623,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // #4096 — the review provider is rate-limited: the review run ended with no
   // verdict and no round spent. Derived server-side (routes/tasks.ts); null
   // otherwise. `resetAt` is null when the provider's message named no time.
-  reviewProviderLimit?: { resetAt: string | null } | null;
+  // #4610 — `reviewer` names the agent when the review runs as a session.
+  reviewProviderLimit?: { resetAt: string | null; reviewer?: string } | null;
   // The approving review's post failed for good: held for a human whatever
   // other needs-human reason the task carries.
   reviewPostFailed?: boolean;

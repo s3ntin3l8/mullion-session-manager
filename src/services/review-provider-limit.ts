@@ -66,18 +66,22 @@ export function classifyProviderLimit(
 }
 
 /**
- * Is this task's review held by a provider rate limit? True while the run the
- * limit was recorded against is still the task's current one.
+ * Is this task's review held by a provider rate limit? True while the run or
+ * session the limit was recorded against is still the task's current one, and
+ * for a task with no review that waits on another task's held session (#4610).
  */
 export function isReviewProviderLimited(task: {
   status: string;
+  reviewSessionId: number | null;
   reviewRunId: string | null;
   reviewProviderLimitedRunId: string | null;
+  reviewProviderLimitedSessionId: number | null;
 }): boolean {
+  if (task.status !== "reviewing") return false;
+  if (task.reviewRunId !== null) return task.reviewProviderLimitedRunId === task.reviewRunId;
+  const held = task.reviewProviderLimitedSessionId;
   return (
-    task.status === "reviewing" &&
-    task.reviewRunId !== null &&
-    task.reviewProviderLimitedRunId === task.reviewRunId
+    typeof held === "number" && (task.reviewSessionId === null || task.reviewSessionId === held)
   );
 }
 

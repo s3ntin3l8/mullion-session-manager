@@ -56,6 +56,43 @@ export function attachDemoFailedSetup(
   });
 }
 
+/**
+ * Hold a demo task's review at the reviewer's usage limit (the
+ * tasks-reviewer-limited scene): an ended Codex review session, named as the
+ * held one. False when the task is missing.
+ */
+export function attachDemoLimitedReviewer(
+  app: FastifyInstance,
+  taskId: number,
+  resetAt: Date,
+): boolean {
+  return app.db.transaction((tx) => {
+    const task = tx.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    if (!task) return false;
+    const session = tx
+      .insert(sessions)
+      .values({
+        projectId: task.projectId,
+        command: "codex",
+        cwd: "/tmp",
+        name: `Task #${taskId} · review`,
+        status: "killed",
+        taskId,
+      })
+      .returning({ id: sessions.id })
+      .get();
+    tx.update(tasks)
+      .set({
+        reviewSessionId: session.id,
+        reviewProviderLimitedSessionId: session.id,
+        reviewProviderResetAt: resetAt,
+      })
+      .where(eq(tasks.id, taskId))
+      .run();
+    return true;
+  });
+}
+
 // The Android virtual devices the demo's local host lists (`GET /api/avds`),
 // so the Devices view's "Create an emulator" form has an existing AVD to pick
 // (#3749). The first is the one the seeded emulator row runs. Names only: the

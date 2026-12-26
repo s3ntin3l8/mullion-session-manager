@@ -844,6 +844,12 @@ export function TaskCard({
           {needsHumanText(task.needsHumanReason)}, needs a human
         </div>
       )}
+      {/* #4610 — the reviewer's quota resets too far out to be waited for. */}
+      {task.status === "reviewing" && task.needsHumanReason === "rate-limited" && (
+        <div className="task-card-review-round task-card-review-round-capped" role="status">
+          {needsHumanText(task.needsHumanReason)}, needs a human
+        </div>
+      )}
       {task.status === "reviewing" && task.needsHumanReason === "review-inconclusive" && (
         <div
           className="task-card-review-round task-card-review-round-capped"

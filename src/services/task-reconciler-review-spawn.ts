@@ -6,6 +6,12 @@ import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNull, lt, lte, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
+import {
+  clearReviewerWait,
+  retryHeldReviewSessions,
+  settleReviewerRelease,
+  waitForLimitedReviewer,
+} from "./task-review-session-hold.js";
 import { resolveTaskWorkerHost, isTaskHostHeld } from "./session-live-info.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead } from "./task-unpushed-hold.js";
@@ -116,6 +122,8 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   await pushFinishedRebases(app);
 
   const now = Date.now();
+  // #4610 — a held review whose reset passed is cleared here, to spawn below.
+  await retryHeldReviewSessions(app, now);
 
   const rows = app.db
     .select({ task: tasks, project: projects })
@@ -208,8 +216,10 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
             // has already refused the null case, so this never fires on its own.
             reviewCommand === null
           ) {
+            clearReviewerWait(app, task);
             return;
           }
+          if (waitForLimitedReviewer(app, task, reviewCommand, now)) return;
 
           const reviewCliModelAgent = commandModelCli(reviewCommand);
           const reviewModel = commandIsOpencode(reviewCommand)
@@ -329,6 +339,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
             reviewModel,
             reviewSmallModel,
           );
+          settleReviewerRelease(task.id);
         });
       }
     }),

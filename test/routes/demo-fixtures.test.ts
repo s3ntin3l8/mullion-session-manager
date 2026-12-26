@@ -190,6 +190,35 @@ describe("demo fixture routes", () => {
     await app.close();
   });
 
+  it("hold a task's review at the reviewer's usage limit", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/tasks",
+      payload: { projectId, tasks: [{ title: "Held", status: "reviewing" }] },
+    });
+    const taskId = created.json().tasks[0].id as number;
+    const hold = (id: number) =>
+      app.inject({
+        method: "POST",
+        url: "/api/demo/fixtures/reviewer-limited",
+        payload: { taskId: id, resetAt: "2026-10-01T14:42:00.000Z" },
+      });
+
+    expect((await hold(999_999)).statusCode).toBe(404);
+    expect((await hold(taskId)).statusCode).toBe(204);
+    const listed = (await app.inject({ method: "GET", url: "/api/tasks" }))
+      .json()
+      .find((t: { id: number }) => t.id === taskId);
+    expect(listed.reviewProviderLimit).toEqual({
+      resetAt: "2026-10-01T14:42:00.000Z",
+      reviewer: "Codex",
+    });
+    await app.close();
+  });
+
   it("insert an open blocker, so a demo card can show what it unblocks", async () => {
     process.env.MULLION_DEMO = "true";
     const app = await buildApp();

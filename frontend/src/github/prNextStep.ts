@@ -103,10 +103,13 @@ export function taskReReviewEligible(
     | "reviewFindingsIngestedSessionId"
     | "reviewRunId"
     | "reviewRunIngestedId"
+    | "reviewProviderLimit"
   >,
 ): boolean {
+  if (task.status !== "reviewing") return false;
+  // A review held by a usage limit can be asked again before it has a verdict.
+  if (task.reviewProviderLimit) return true;
   return (
-    task.status === "reviewing" &&
     task.lastReviewVerdict !== null &&
     ((task.reviewSessionId !== null && task.reviewFindingsIngestedSessionId !== null) ||
       (task.reviewRunId !== null && task.reviewRunIngestedId !== null))

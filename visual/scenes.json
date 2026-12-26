@@ -962,6 +962,36 @@
       }
     },
     {
+      "name": "tasks-reviewer-limited",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Display\"]"
+        },
+        {
+          "click": "text=Show archived"
+        },
+        {
+          "press": "Escape"
+        },
+        {
+          "waitFor": "text=Codex at its usage limit, review resumes"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-connection-lost",
       "path": "/",
       "serial": true,
