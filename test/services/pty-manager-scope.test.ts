@@ -154,6 +154,17 @@ describe("PtyManager", () => {
       });
     });
 
+    it("reports no background CPU limit, without throwing, where there is no backend", async () => {
+      await withPlatform("freebsd", async () => {
+        const bsdManager = new PtyManager({ sessionsDir });
+        try {
+          expect(bsdManager.enforcesBackgroundCpuLimit()).toBe(false);
+        } finally {
+          bsdManager.killAll();
+        }
+      });
+    });
+
     it("resolves a usable scope on darwin — the primary boots and its local sessions run", async () => {
       await withPlatform("darwin", async () => {
         const macManager = new PtyManager({ sessionsDir });

@@ -188,7 +188,8 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
 
   it("keeps the limit and the sessions over an agent restart", async () => {
     const s = setup();
-    // The agent before the restart set nothing that outlives it but the job.
+    // This first backend never caps, so it holds no handle on the parent job:
+    // only the master's keeps it findable, as after a real agent exit.
     await s.start("1", BURN, "background");
     const restarted = new WindowsScopeBackend({ sessionsDir: s.dir });
     await cap(restarted, 0.25);

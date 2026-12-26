@@ -432,8 +432,9 @@ it, or Windows is too old), the agent logs one warning and launches background
 sessions without the limit; it tries again at each launch and each change. A
 session can also fail to join the job: after a restart that puts the agent in
 another outer job (some service wrappers or terminals do), new sessions cannot
-join while older ones keep the job alive. That is logged once, those sessions
-run without the limit, and the host stops reporting it. The host reports whether the
+join while older ones still run in it, because the parent job already nests
+under the old outer job. That is logged once, those sessions run without the
+limit, and the host stops reporting it. The host reports whether the
 limit is in place (`backgroundCpuLimit` in its capacity); until it does, for
 example on an agent that predates the limit, Settings → Hosts says that the
 value only sets the number of test workers. Sessions that were already running

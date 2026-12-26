@@ -1888,7 +1888,13 @@ export class PtyManager {
 
   /** See ScopeBackend.enforcesBackgroundCpuLimit. */
   enforcesBackgroundCpuLimit(): boolean {
-    return this.scope.enforcesBackgroundCpuLimit?.() ?? false;
+    try {
+      return this.scope.enforcesBackgroundCpuLimit?.() ?? false;
+    } catch {
+      // No backend for this platform, so no limit. Synchronous, so the getter's
+      // throw would otherwise fail the caller's whole capacity report.
+      return false;
+    }
   }
 
   /** Set the limits all background sessions on this host share. */
