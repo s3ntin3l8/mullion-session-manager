@@ -74,6 +74,8 @@ export function reasonMessage(reason: string | undefined, detail: string | undef
       return "This worktree has uncommitted changes.";
     case "conflicts":
       return "This worktree has unresolved merge conflicts.";
+    case "status-failed":
+      return "Git status could not be read, so this worktree was left in place.";
     case "still-running":
       return detail === "alive"
         ? "The session has ended but its process is still running in this worktree."

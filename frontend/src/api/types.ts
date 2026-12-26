@@ -544,6 +544,7 @@ export type WorktreeKeptReason =
   | "branch-missing"
   | "dirty"
   | "conflicts"
+  | "status-failed"
   | "remove-failed";
 
 export interface Session {
@@ -1233,6 +1234,7 @@ export type RemoveWorktreeReason =
   | "dirty"
   | "conflicts"
   | "not-a-repo"
+  | "status-failed"
   | "remove-failed"
   | "sessions-active"
   | "directory-gone"

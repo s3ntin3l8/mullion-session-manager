@@ -23,3 +23,21 @@ export function revParse(cwd: string, ref: string): string {
     .toString()
     .trim();
 }
+
+/** Makes every `git status` in `worktreePath` exit non-zero, leaving its files
+ * alone. Returns the undo. */
+export function breakGitStatus(worktreePath: string): () => void {
+  const index = execFileSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    {
+      cwd: worktreePath,
+      env: gitEnv(),
+    },
+  )
+    .toString()
+    .trim();
+  const saved = fs.readFileSync(index);
+  fs.writeFileSync(index, "not an index");
+  return () => fs.writeFileSync(index, saved);
+}

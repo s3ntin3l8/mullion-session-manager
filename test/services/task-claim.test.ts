@@ -10,6 +10,7 @@ import { deriveTaskBranchName } from "../../src/services/git-worktree.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
 import { fakeSessionBackend, git, createGitRepo } from "../helpers/task-claim.js";
+import { breakGitStatus } from "../helpers/git-worktree-fixture.js";
 
 // Same fakes as test/routes/tasks.test.ts — claimTask spawns a real
 // session via createSessionRecord, faked so this file exercises the
@@ -784,6 +785,35 @@ describe("claimTask", () => {
       expect(row.sessionId).toBeNull();
       // The dirty leftover is never destroyed — a human needs to resolve it.
       expect(fs.existsSync(leftover.path)).toBe(true);
+
+      fs.rmSync(cwd, { recursive: true, force: true });
+    });
+
+    it("releases the claim and keeps the leftover worktree when its git status fails, then dispatches once it works", async () => {
+      const app = await buildApp();
+      const cwd = createGitRepo();
+      const projectId = await createProject(app, cwd);
+      const task = insertReadyTask(app, projectId, 70);
+      const branch = deriveTaskBranchName(task);
+      const { createWorktree } = await import("../../src/services/git-worktree.js");
+      const leftover = await createWorktree({
+        cwd,
+        baseRef: "main",
+        seed: branch,
+        branchName: branch,
+      });
+      const worktreePath = leftover!.path!;
+      const repair = breakGitStatus(worktreePath);
+
+      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+
+      expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
+      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).failureReason).toContain("git status");
+      expect(fs.existsSync(path.join(worktreePath, ".git"))).toBe(true);
+
+      repair();
+      await expect(dispatchClaimedTask(app, task.id)).resolves.toMatchObject({ ok: true });
 
       fs.rmSync(cwd, { recursive: true, force: true });
     });
