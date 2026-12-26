@@ -193,6 +193,25 @@ describe("a follow-up round on a broken task worktree (#4379)", () => {
     expect(movedAside(t.worktree)).toEqual([]);
   });
 
+  it("ends a session whose cwd reaches the worktree through a symlink", async () => {
+    const t = await setup({ status: "done", live: true });
+    const alias = `${t.cwd}-alias`;
+    // "junction" needs no privilege on Windows and is ignored elsewhere.
+    fs.symlinkSync(t.cwd, alias, "junction");
+    onTestFinished(() => fs.rmSync(alias, { force: true }));
+    t.app.db
+      .update(sessions)
+      .set({ cwd: path.join(alias, path.relative(t.cwd, t.worktree)) })
+      .where(eq(sessions.id, t.old.id))
+      .run();
+    halfRemove(t.cwd, t.worktree);
+
+    expect((await t.reject()).statusCode).toBe(200);
+
+    expect(t.terminate).toHaveBeenCalledWith(String(t.old.id));
+    expect(movedAside(t.worktree)).toHaveLength(1);
+  });
+
   it("refuses, leaving the folder, when the old session cannot be ended", async () => {
     const t = await setup({
       status: "done",
