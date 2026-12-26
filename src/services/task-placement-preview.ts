@@ -26,7 +26,7 @@ import { describeTarget, previewPlacement, resolveTargetHost } from "./placement
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { TASK_LAUNCH_NEEDS } from "./task-claim.js";
-import { workerSlotWaitDetail } from "./task-worker-slots.js";
+import { overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { hostChoiceApplies } from "./task-config-edit.js";
 import { effectivePlacementRequirement } from "./task-placement-resolve.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
@@ -106,6 +106,17 @@ export function previewTaskPlacement(
       ...TASK_LAUNCH_NEEDS,
     });
     if (targeted.ok) {
+      const wait = overloadWaitDetail(app, targeted.decision.hostId);
+      if (wait !== null) {
+        return {
+          hostId: null,
+          reason: wait,
+          source,
+          placement: project.placement,
+          requirement,
+          wouldWait: true,
+        };
+      }
       return {
         hostId: targeted.decision.hostId,
         reason: targeted.decision.reason,
@@ -134,7 +145,7 @@ export function previewTaskPlacement(
   if (decision.slotsFull !== undefined) {
     return {
       hostId: null,
-      reason: workerSlotWaitDetail(decision.slotsFull),
+      reason: workerSlotWaitDetail(decision.slotsFull, decision.overloaded),
       source: "project",
       placement: project.placement,
       requirement: null,
@@ -149,6 +160,18 @@ export function previewTaskPlacement(
       placement: project.placement,
       requirement: null,
       ...(decision.refusal.transient ? { wouldWait: true } : {}),
+    };
+  }
+  // The same last check as dispatch: a fallback can name an overloaded host.
+  const wait = overloadWaitDetail(app, decision.hostId);
+  if (wait !== null) {
+    return {
+      hostId: null,
+      reason: wait,
+      source: "project",
+      placement: project.placement,
+      requirement: null,
+      wouldWait: true,
     };
   }
   return {

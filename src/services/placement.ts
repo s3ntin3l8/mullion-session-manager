@@ -15,7 +15,8 @@ import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
-import { countWorkersByHost } from "./task-worker-slots.js";
+import { hostOverloadReason, overloadedDetail, overloadedHost } from "./host-overload.js";
+import { countWorkersByHost, workerSlotWaitDetail } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
 
@@ -151,6 +152,8 @@ export interface PlacementCandidate {
    * transaction, because this read happens outside it.
    */
   taskSlots?: { used: number; limit: number };
+  /** Issue #4348 — why the host says it can take no further task, if it does. */
+  overloaded?: string | null;
 }
 
 /** The part of a negotiated protocol placement reads. */
@@ -289,6 +292,9 @@ export interface PlacementDecision {
    * running on the fallback host.
    */
   slotsFull?: string[];
+  /** Issue #4348 — set with `slotsFull` when any of those hosts is overloaded:
+   * the sentence for each. */
+  overloaded?: string[];
   /** Issue #4351 — hosts that would be eligible if they were not being
    * updated, by name, set only when nothing else is. The caller waits. */
   updating?: string[];
@@ -578,14 +584,20 @@ function decideHost(
   if (eligible.length === 0) {
     // Issue #4016 — hosts that passed every other rule and are full. When any
     // exist, nothing else is eligible: the task waits for a slot there.
-    const full = candidates
-      .filter(
-        (candidate) =>
-          context.respectTaskSlots === true &&
-          candidate.taskSlots !== undefined &&
-          exclusionReason(candidate, context) === taskLimitReason(candidate),
-      )
-      .map((candidate) => candidate.hostName ?? candidate.hostId);
+    // Issue #4348 — an overloaded host is waited for in the same way.
+    const waitable = candidates.filter((candidate) => {
+      if (context.respectTaskSlots !== true) return false;
+      const reason = exclusionReason(candidate, context);
+      return (
+        reason !== null &&
+        ((candidate.taskSlots !== undefined && reason === taskLimitReason(candidate)) ||
+          (!!candidate.overloaded && reason === overloadReason(candidate)))
+      );
+    });
+    const full = waitable.map((candidate) => candidate.hostName ?? candidate.hostId);
+    const overloaded = waitable
+      .filter((c) => !!c.overloaded && exclusionReason(c, context) === overloadReason(c))
+      .map(overloadReason);
     // Issue #4351 — a held host's agent may be restarting, so it is judged as
     // online and with a reading: what matters is that it could run this.
     const updating = candidates
@@ -598,6 +610,7 @@ function decideHost(
               beingUpdated: false,
               online: true,
               taskSlots: undefined,
+              overloaded: null,
               capacity: candidate.capacity ?? ASSUMED_CAPACITY,
             },
             context,
@@ -611,6 +624,7 @@ function decideHost(
       excluded,
       fellBack: true,
       ...(full.length > 0 ? { slotsFull: full } : {}),
+      ...(overloaded.length > 0 ? { overloaded } : {}),
       ...(updating.length > 0 ? { updating } : {}),
     };
   }
@@ -751,6 +765,8 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
     const { used, limit } = candidate.taskSlots;
     if (used >= limit) return taskLimitReason(candidate);
   }
+  // Issue #4348 — after every other rule, and for task workers only.
+  if (context.respectTaskSlots === true && candidate.overloaded) return overloadReason(candidate);
   return null;
 }
 
@@ -762,6 +778,10 @@ const TASK_LIMIT_MARKER = " is at its task worker limit (";
 function taskLimitReason(candidate: PlacementCandidate): string {
   const { used, limit } = candidate.taskSlots!;
   return `host ${candidate.hostName ?? candidate.hostId}${TASK_LIMIT_MARKER}${used}/${limit})`;
+}
+
+function overloadReason(candidate: PlacementCandidate): string {
+  return overloadedDetail(candidate.hostName ?? candidate.hostId, candidate.overloaded!);
 }
 
 /** Marks an exclusion reason as negotiated-support, so `chooseHost` can surface it. */
@@ -930,6 +950,7 @@ function collectCandidates(
           }
         : {}),
       isLocal,
+      overloaded: hostOverloadReason(app, host.id),
       approved: !host.approvalPending,
       // Only "online" is eligible. The local host reads as online by
       // construction (host-heartbeat.ts says so explicitly); a remote host
@@ -1026,12 +1047,15 @@ function decide(
   const capabilityFlag = constraints.capabilities.length > 0;
   const restricted = platformFlag || capabilityFlag || constraints.hosts.length > 0;
   if (project.placement !== "auto") {
+    // Issue #4348 — a pinned project's task waits for its host too.
+    const overload = launch.respectTaskSlots ? overloadedHost(app, project.hostId) : null;
     const decision: PlacementDecision = {
       hostId: project.hostId,
-      reason: `pinned to the project's host ${project.hostId}`,
+      reason: overload?.detail ?? `pinned to the project's host ${project.hostId}`,
       considered: [],
-      excluded: [],
-      fellBack: false,
+      excluded: overload ? [{ hostId: project.hostId, reason: overload.detail }] : [],
+      fellBack: overload !== null,
+      ...(overload ? { slotsFull: [overload.name], overloaded: [overload.detail] } : {}),
     };
     if (announce) {
       app.log.info(
@@ -1285,6 +1309,8 @@ export type TargetPlacementResult =
        * with `transient`.
        */
       slotsFull?: string[];
+      /** Issue #4348 — with `slotsFull`, as on `PlacementDecision`. */
+      overloaded?: string[];
       /** Issue #4351 — every host that matches is being updated. */
       updating?: string[];
     };
@@ -1494,9 +1520,12 @@ export function resolveTargetHost(
     // pinned to it: a slot frees when its running task finishes.
     return {
       ok: false,
-      detail: `no free worker slot on ${decision.slotsFull.join(", ")}`,
+      detail: decision.overloaded
+        ? workerSlotWaitDetail(decision.slotsFull, decision.overloaded)
+        : `no free worker slot on ${decision.slotsFull.join(", ")}`,
       transient: true,
       slotsFull: decision.slotsFull,
+      ...(decision.overloaded ? { overloaded: decision.overloaded } : {}),
     };
   }
   if (decision.fellBack && decision.updating !== undefined) {

@@ -69,6 +69,7 @@ import { ensureTaskWorktree } from "./task-worktree-repair.js";
 
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchHooks } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
+import { overloadedHost } from "./host-overload.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 import { isSameCommit } from "./task-unchanged-round.js";
 
@@ -304,6 +305,17 @@ async function retryOnHost(
   const workerHostId = decision.hostId;
   if (!claimHostStep(workerHostId, `retrying task #${task.issueNumber ?? task.id}`)) {
     return holdForUpdate(workerHostId);
+  }
+  // Issue #4348 — like a full host: the retry waits for it, and is not moved.
+  const overload = overloadedHost(app, workerHostId);
+  if (overload) {
+    const detail = workerSlotWaitDetail([overload.name], [overload.detail]);
+    holdForWorkerSlot(app, task, detail, {
+      placementRequirement: requirementJson,
+      retryHostId: null,
+      retryStrandedOnHost: false,
+    });
+    return { ok: false, reason: "host-cap", hostId: workerHostId, detail };
   }
   // The project root ON THE WORKER'S HOST. Null when the project is not
   // mapped there — and then there is no directory to resume the worktree in,

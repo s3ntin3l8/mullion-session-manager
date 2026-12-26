@@ -1846,6 +1846,14 @@ eligible yet — the task stays queued and is retried with a growing delay (a
 held task waiting for its required host is simply re-checked every poll tick).
 The reason is not hidden:
 
+A task also waits, without any of this, when its hosts have no room: every
+eligible host is at its **Max task workers** limit, or is
+[overloaded](multi-host.md#overloaded-hosts). It keeps its place in the queue,
+the card shows `Waiting for a free worker slot on <host(s)>` (for an overloaded
+host followed by why, such as
+`(host desktop is overloaded: starting a program takes 4 s)`), and the wait
+never counts toward the 6-hour give-up below.
+
 - **Board card and task detail** show "Not dispatched yet (3h ago): …" in a
   warning tone with a clock icon — distinct from the red triangle a terminal
   `failed` task gets, because the task is still being retried. "(3h ago)" is
@@ -1857,7 +1865,8 @@ The reason is not hidden:
   recovery (`failed → ready`) applies. Retry has nothing to resume at that
   point, since no worktree was ever cut, so it does exactly that: it resets
   the task to `ready`.
-- **One wait is exempt from the 6-hour give-up**: a _retry_ waiting for its
+- **One more wait is exempt from the 6-hour give-up**, besides the wait for
+  room on a host described above: a _retry_ waiting for its
   original host because the preserved branch is **confirmed to be on that
   host and not on `origin`** (`#3194` — there is nowhere else to run it).
   Failing it would throw the work away without freeing anything. Such a wait

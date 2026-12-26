@@ -87,7 +87,12 @@ import {
   type DispatchHooks,
   type DispatchTaskOutcome,
 } from "./task-claim-types.js";
-import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
+import {
+  holdForWorkerSlot,
+  hostSlotRefusal,
+  workerSlotWaitDetail,
+  overloadWaitDetail,
+} from "./task-worker-slots.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
@@ -455,7 +460,7 @@ async function dispatchToHost(
     // Issue #4016 — every host the task may use is at its worker limit: a
     // capacity wait (no 6h give-up), also for a task pinned to the host.
     if (!targeted.ok && targeted.slotsFull !== undefined) {
-      return holdSlotWait(workerSlotWaitDetail(targeted.slotsFull));
+      return holdSlotWait(workerSlotWaitDetail(targeted.slotsFull, targeted.overloaded));
     }
     // Issue #4351 — a capacity wait too: no 6h give-up.
     if (!targeted.ok && targeted.updating !== undefined) {
@@ -497,7 +502,7 @@ async function dispatchToHost(
       return holdSlotWait(hostUpdatingReason(auto.updating.join(", ")));
     }
     if (auto.slotsFull !== undefined) {
-      return holdSlotWait(workerSlotWaitDetail(auto.slotsFull));
+      return holdSlotWait(workerSlotWaitDetail(auto.slotsFull, auto.overloaded));
     }
     // Issue #2241 — the project's platform flag leaves no host. Same rule as a
     // directive: hold while a host that satisfies it could come online, fail
@@ -518,6 +523,9 @@ async function dispatchToHost(
     }
     placement = auto;
   }
+  // Issue #4348 — judged on the host actually dispatched to.
+  const overloadWait = overloadWaitDetail(app, placement.hostId);
+  if (overloadWait !== null) return holdSlotWait(overloadWait);
   // Lazy checkout materialization: the chosen host has no checkout of the
   // project yet. The clone is a background job (never held inside this tick):
   // hold the claim while it runs; the next sweep tick re-places and continues

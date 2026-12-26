@@ -66,6 +66,8 @@ export interface HostCapacityEntry {
   capacity: HostCapacity;
   /** When the numbers were measured (epoch ms). */
   sampledAt: number;
+  /** When this server got them (epoch ms, its own clock). */
+  receivedAt: number;
 }
 
 /**
@@ -83,6 +85,9 @@ export interface HostCapacityEntry {
  * Map.
  */
 export class HostCapacityTracker {
+  /** The interval the heartbeat that fills this was last armed with. */
+  heartbeatSeconds = 0;
+
   private entries = new Map<string, HostCapacityEntry>();
 
   /** The cached entry for a host, or undefined when it never reported. */
@@ -92,7 +97,7 @@ export class HostCapacityTracker {
 
   /** Records a fresh reading, replacing whatever was cached before. */
   record(hostId: string, capacity: HostCapacity, sampledAt: number = Date.now()): void {
-    this.entries.set(hostId, { capacity, sampledAt });
+    this.entries.set(hostId, { capacity, sampledAt, receivedAt: Date.now() });
   }
 
   /** Drops tracked entries for hosts that no longer exist — called once per

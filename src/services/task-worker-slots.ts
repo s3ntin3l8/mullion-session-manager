@@ -17,13 +17,29 @@ import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { hosts, tasks } from "../db/schema.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../shared/constants.js";
+import { overloadedHost } from "./host-overload.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CONCURRENCY_CAPPED_STATUSES } from "./task-state.js";
 
 export { WORKER_SLOT_WAIT_PREFIX };
 
-export function workerSlotWaitDetail(hostNames: readonly string[]): string {
-  return `${WORKER_SLOT_WAIT_PREFIX}${hostNames.join(", ")}`;
+export function workerSlotWaitDetail(
+  hostNames: readonly string[],
+  /** Issue #4348 — why each overloaded one of them takes nothing. */
+  overloaded: readonly string[] = [],
+): string {
+  const why = overloaded.length > 0 ? ` (${overloaded.join("; ")})` : "";
+  return `${WORKER_SLOT_WAIT_PREFIX}${hostNames.join(", ")}${why}`;
+}
+
+/**
+ * Issue #4348 — why a task placed on `hostId` waits after all, or null:
+ * placement's fallback to the home host can name an overloaded one that another
+ * rule had excluded first.
+ */
+export function overloadWaitDetail(app: FastifyInstance, hostId: string): string | null {
+  const overload = overloadedHost(app, hostId);
+  return overload ? workerSlotWaitDetail([overload.name], [overload.detail]) : null;
 }
 
 /** The `in_progress` workers each host holds a slot for, by `worker_host_id`. */

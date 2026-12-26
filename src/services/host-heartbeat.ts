@@ -617,6 +617,7 @@ export function startHostHeartbeat(
     if (timer) clearInterval(timer);
     timer = null;
     enabled = intervalSeconds > 0;
+    hostCapacityTracker.heartbeatSeconds = intervalSeconds;
     if (intervalSeconds <= 0) {
       // Forget every verdict so no host keeps showing a stale "online"
       // while nothing is checking it — the same "pending" state a server
