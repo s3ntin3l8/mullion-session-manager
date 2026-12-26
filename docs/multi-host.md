@@ -991,9 +991,11 @@ of these has held for 60 s:
   10 s.
 - **Slow to respond.** Starting `git --version` took longer than 2 s in two
   checks in a row. A host checks once a minute, only while a background session
-  is alive and never two at a time; a check stopped after 10 s counts as slow.
-  The two checks already span the 60 s. `git` and `vm_stat` are never started on
-  the server's own thread, and a shutdown waits until a running one is gone.
+  is alive and never two at a time; a check stopped after 10 s counts as slow,
+  and counts again for every minute it is still not gone (no second one is
+  started). The two checks already span the 60 s. `git` and `vm_stat` are never
+  started on the server's own thread, and a shutdown waits until a running one
+  is gone.
 
 It ends once none of them has held for 60 s. The reason is the one the overload
 began with. The thresholds are in `RESOURCE_THRESHOLDS`

@@ -63,6 +63,50 @@ describe("the program start check (#4348)", () => {
     expect(checker.result()).toEqual({ sinceMs: 0, lastMs: 10_000 });
   });
 
+  it("counts a check that stays hung as slow again every interval", async () => {
+    const { checker, start, at, finish } = probe();
+    at(0);
+    checker.poll();
+    await vi.advanceTimersByTimeAsync(10_000);
+    at(59_000);
+    checker.poll();
+    expect(checker.result()).toBeNull();
+    at(60_000);
+    checker.poll();
+    expect(checker.result()).toEqual({ sinceMs: 0, lastMs: 10_000 });
+    at(180_000);
+    checker.poll();
+    expect(checker.result()).not.toBeNull();
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // Once it is gone, a fast check ends it.
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    checker.poll();
+    expect(start).toHaveBeenCalledTimes(2);
+    at(180_030);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checker.result()).toBeNull();
+  });
+
+  it("counts a hung check afresh after a reset", async () => {
+    const { checker, start, at } = probe();
+    at(0);
+    checker.poll();
+    at(300_000);
+    checker.reset();
+    for (const atMs of [359_000, 360_000]) {
+      at(atMs);
+      checker.poll();
+      expect(checker.result()).toBeNull();
+    }
+    at(420_000);
+    checker.poll();
+    expect(checker.result()).toEqual({ sinceMs: 300_000, lastMs: 10_000 });
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it("kills a running check on reset and ignores its outcome", async () => {
     const { checker, kill, check, at, finish } = probe();
     await check(0, 3_000);
