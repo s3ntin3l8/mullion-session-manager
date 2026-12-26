@@ -198,9 +198,7 @@ async function finishInterruptedPull(
     timeoutMs,
   );
   if (reset.code !== 0) {
-    if (reset.timedOut && (await inspectInterruptedPull(cut.top))) {
-      await removeKilledGitLock(cut.top);
-    }
+    if (reset.timedOut) await removeLockIfStillBehind(cut.top, cut.target);
     if (isLockError(reset.stderr)) return busyResult(reset.stderr);
     return {
       pulled: false,
@@ -212,12 +210,22 @@ async function finishInterruptedPull(
   return null;
 }
 
+/** For a merge or reset to `target` that hit its limit. HEAD moves last, so
+ * one that had not moved leaves that git's own lock, whatever it had written. */
+async function removeLockIfStillBehind(cwd: string, target: string): Promise<void> {
+  const head = await runGit(cwd, ["rev-parse", "HEAD"], PULL_CHECK_TIMEOUT_MS, gitReadOnlyEnv());
+  if (head.code === 0 && head.stdout.trim() !== target) await removeKilledGitLock(cwd);
+}
+
 /** After a merge that did not succeed: "interrupted" when it left a half
  * written tree, else the record goes if the tree is clean. */
-async function afterFailedMerge(cwd: string, timedOut: boolean): Promise<GitPullResult | null> {
-  const cut = await inspectInterruptedPull(cwd);
-  if (cut) {
-    if (timedOut) await removeKilledGitLock(cut.top);
+async function afterFailedMerge(
+  cwd: string,
+  target: string,
+  timedOut: boolean,
+): Promise<GitPullResult | null> {
+  if (timedOut) await removeLockIfStillBehind(cwd, target);
+  if (await inspectInterruptedPull(cwd)) {
     return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL };
   }
   const status = await runGit(
@@ -379,7 +387,7 @@ async function pullCheckedOutBranch(
     return { pulled: true };
   }
 
-  const cutOff = await afterFailedMerge(cwd, mergeRes.timedOut === true);
+  const cutOff = await afterFailedMerge(cwd, target, mergeRes.timedOut === true);
   if (cutOff) return cutOff;
   if (isLockError(mergeRes.stderr)) return busyResult(mergeRes.stderr);
   if (mergeRes.timedOut) {

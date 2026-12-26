@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { gitReadOnlyEnv } from "./git-env.js";
+import { gitEnv, gitReadOnlyEnv } from "./git-env.js";
 import { runGitResult, type GitResult } from "./git-run.js";
 
 // A fast-forward that was cut off while git wrote files leaves HEAD and the
@@ -17,37 +17,43 @@ export const PULL_CHECK_TIMEOUT_MS = 60_000;
 const GITLINK_MODE = "160000";
 const ZERO_OID = /^0+$/;
 
-function git(cwd: string, args: string[], input?: string): Promise<GitResult> {
+/** A read. A write takes `gitEnv()` instead: see gitReadOnlyEnv(). */
+function git(
+  cwd: string,
+  args: string[],
+  input?: string,
+  env: NodeJS.ProcessEnv = gitReadOnlyEnv(),
+): Promise<GitResult> {
   return runGitResult({
     cwd,
     args,
     timeoutMs: PULL_CHECK_TIMEOUT_MS,
-    env: gitReadOnlyEnv(),
+    env,
     ...(input === undefined ? {} : { input }),
   });
 }
 
 export function recordPullTarget(cwd: string, commit: string): Promise<GitResult> {
-  return git(cwd, ["update-ref", PULL_TARGET_REF, commit]);
+  return git(cwd, ["update-ref", PULL_TARGET_REF, commit], undefined, gitEnv());
 }
 
 /** Succeeds when there is no record. */
 export async function clearPullTarget(cwd: string): Promise<void> {
-  await git(cwd, ["update-ref", "-d", PULL_TARGET_REF]);
+  await git(cwd, ["update-ref", "-d", PULL_TARGET_REF], undefined, gitEnv());
 }
 
 /**
  * Removes the `index.lock` a Windows tree kill left behind: git gets no chance
- * to. Call it only when that git has ended at its limit and left a cut-off
- * state: HEAD had not moved, so it was still writing files and the lock is its
- * own. Left there, finishing is refused. Elsewhere git removes its lock on
+ * to. Call it only when that git has ended at its limit and HEAD had not moved:
+ * it was still writing files (or had written none yet), so the lock is its own.
+ * Left there, every later pull is refused. Elsewhere git removes its lock on
  * SIGTERM, so one found afterwards may be another process's.
  */
-export async function removeKilledGitLock(top: string): Promise<void> {
+export async function removeKilledGitLock(cwd: string): Promise<void> {
   if (process.platform !== "win32") return;
-  const res = await git(top, ["rev-parse", "--git-path", "index.lock"]);
+  const res = await git(cwd, ["rev-parse", "--git-path", "index.lock"]);
   if (res.code !== 0) return;
-  fs.rmSync(path.resolve(top, res.stdout.replace(/\r?\n$/, "")), { force: true });
+  fs.rmSync(path.resolve(cwd, res.stdout.replace(/\r?\n$/, "")), { force: true });
 }
 
 /** One path that differs between HEAD and the recorded target. */
@@ -70,7 +76,8 @@ export interface InterruptedPull {
 /**
  * The cut-off pull this checkout is in, or null. It is one only when the
  * recorded target exists, HEAD is behind it, nothing is staged and every
- * changed or untracked path is one the pull itself writes.
+ * changed or untracked path is one the pull itself writes, including the
+ * changes `git status` hides behind assume-unchanged.
  */
 export async function inspectInterruptedPull(cwd: string): Promise<InterruptedPull | null> {
   const topRes = await git(cwd, ["rev-parse", "--show-toplevel"]);
@@ -146,7 +153,54 @@ export async function inspectInterruptedPull(cwd: string): Promise<InterruptedPu
     if (!inRange.has(key(file))) return null;
     changed++;
   }
-  return changed === 0 ? null : { top, target, range, key };
+  if (changed === 0 || (await hasHiddenEdit(top, inRange, key))) return null;
+  return { top, target, range, key };
+}
+
+/**
+ * Whether a file outside the pull's range that is marked assume-unchanged
+ * differs from HEAD. `status` does not show it, but `reset --hard` overwrites
+ * it. Also true when that could not be established. Only for a checkout with
+ * nothing staged, so that an index entry is HEAD's.
+ */
+async function hasHiddenEdit(
+  top: string,
+  inRange: Set<string>,
+  key: (file: string) => string,
+): Promise<boolean> {
+  const res = await git(top, ["ls-files", "-v", "-s", "-z"]);
+  if (res.code !== 0) return true;
+  const known = new Map<string, Set<string>>();
+  const regular: string[] = [];
+  try {
+    // "<tag> <mode> <oid> <stage>\t<path>\0"
+    for (const record of res.stdout.split("\0")) {
+      // A lower-case tag is assume-unchanged. "s" is also skip-worktree, which
+      // the reset leaves alone.
+      const tag = record[0];
+      if (!tag || tag === "s" || tag === tag.toUpperCase()) continue;
+      const tab = record.indexOf("\t");
+      const file = record.slice(tab + 1);
+      const [, mode, oid] = record.slice(0, tab).split(" ");
+      if (inRange.has(key(file)) || mode === GITLINK_MODE) continue;
+      known.set(key(file), new Set([oid]));
+      // A file or link in place of a parent directory is replaced too.
+      const parts = file.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        if (!lstatOrNull(path.join(top, ...parts.slice(0, i)))?.isDirectory()) return true;
+      }
+      const full = path.join(top, file);
+      const stat = lstatOrNull(full);
+      if (stat?.isFile()) {
+        regular.push(file);
+      } else if (!stat?.isSymbolicLink() || (await hashLink(top, full)) !== oid) {
+        return true;
+      }
+    }
+  } catch {
+    return true;
+  }
+  return (await differingFiles(top, regular, known, key))?.length !== 0;
 }
 
 /** lstat, or null when nothing is there (also below a path that is a file). */
@@ -191,6 +245,30 @@ async function hashFiles(
   return hashes;
 }
 
+/** git's hash of a symlink: of the path it points to. Null on failure. */
+async function hashLink(top: string, full: string): Promise<string | null> {
+  const res = await git(top, ["hash-object", "--no-filters", "--stdin"], fs.readlinkSync(full));
+  return res.code === 0 ? res.stdout.trim() : null;
+}
+
+/** The regular files whose content is none of their known versions, compared
+ * with the checkout filters applied (line endings), then byte for byte. Null
+ * when a file could not be hashed. */
+async function differingFiles(
+  top: string,
+  files: string[],
+  known: Map<string, Set<string>>,
+  key: (file: string) => string,
+): Promise<string[] | null> {
+  const unmatched = (hashes: Map<string, string>, list: string[]) =>
+    list.filter((file) => !known.get(key(file))?.has(hashes.get(file) ?? ""));
+  const filtered = await hashFiles(top, files, []);
+  if (!filtered) return null;
+  const differing = unmatched(filtered, files);
+  const raw = await hashFiles(top, differing, ["--no-filters"]);
+  return raw ? unmatched(raw, differing) : null;
+}
+
 /**
  * The files a `reset --hard` to the target would overwrite or delete although
  * their content is neither the old nor the new version: a half-written file, an
@@ -206,9 +284,6 @@ export async function listUnexpectedFiles(pull: InterruptedPull): Promise<string
     entry.oids.forEach((oid) => oids.add(oid));
     known.set(key(entry.path), oids);
   }
-  const matches = (file: string, oid: string | undefined) =>
-    oid !== undefined && (known.get(key(file))?.has(oid) ?? false);
-
   const unexpected = new Set<string>();
   const regular: string[] = [];
   try {
@@ -233,13 +308,9 @@ export async function listUnexpectedFiles(pull: InterruptedPull): Promise<string
       if (stat.isFile()) {
         regular.push(entry.path);
       } else if (stat.isSymbolicLink()) {
-        const res = await git(
-          top,
-          ["hash-object", "--no-filters", "--stdin"],
-          fs.readlinkSync(full),
-        );
-        if (res.code !== 0) return null;
-        if (!matches(entry.path, res.stdout.trim())) unexpected.add(entry.path);
+        const oid = await hashLink(top, full);
+        if (oid === null) return null;
+        if (!known.get(key(entry.path))?.has(oid)) unexpected.add(entry.path);
       } else if (stat.isDirectory()) {
         // A submodule's own directory is left alone by the reset.
         const submodule =
@@ -257,14 +328,8 @@ export async function listUnexpectedFiles(pull: InterruptedPull): Promise<string
     return null;
   }
 
-  // With the checkout filters applied (line endings), then byte for byte.
-  const filtered = await hashFiles(top, regular, []);
-  if (!filtered) return null;
-  const differing = regular.filter((file) => !matches(file, filtered.get(file)));
-  const raw = await hashFiles(top, differing, ["--no-filters"]);
-  if (!raw) return null;
-  for (const file of differing) {
-    if (!matches(file, raw.get(file))) unexpected.add(file);
-  }
+  const differing = await differingFiles(top, regular, known, key);
+  if (!differing) return null;
+  differing.forEach((file) => unexpected.add(file));
   return [...unexpected].sort();
 }

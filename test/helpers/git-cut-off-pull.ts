@@ -49,6 +49,11 @@ export function cutOffRepo() {
     target,
     git,
     write,
+    /** One more upstream commit on top of `target`. */
+    commitUpstream(files: Record<string, string>) {
+      for (const [file, content] of Object.entries(files)) writeIn(remote, file, content);
+      return commit("more");
+    },
     read: (file: string) => fs.readFileSync(path.join(clone, file), "utf8"),
     /** The recorded pull target, or "". */
     record: () => git(["for-each-ref", "--format=%(objectname)", PULL_TARGET_REF]),

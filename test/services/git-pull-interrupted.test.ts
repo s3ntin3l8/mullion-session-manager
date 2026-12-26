@@ -40,6 +40,41 @@ describe("a pull that was cut off (#4549)", () => {
     expect(repo.read("zz.txt")).toBe("z2\n");
   }, 60_000);
 
+  it("leaves no lock behind when the limit hits before anything is written", async () => {
+    // Undo the deletion, and make the first write one of a new file.
+    repo.commitUpstream({ "gone.txt": "gone1\n", "0.txt": "0\n" });
+    repo.git(["config", "filter.slow.smudge", "sleep 20; cat"]);
+    repo.write(".git/info/attributes", "0.txt filter=slow\n");
+
+    const cut = await runGitPull(repo.clone, { mergeTimeoutMs: 4_000 });
+    expect(cut).toMatchObject({ reason: "pull-failed", detail: "git merge timed out" });
+    expect(fs.existsSync(path.join(repo.clone, ".git", "index.lock"))).toBe(false);
+    expect(repo.record()).toBe("");
+    repo.git(["config", "--unset", "filter.slow.smudge"]);
+
+    expect(await runGitPull(repo.clone)).toMatchObject({ pulled: true });
+  }, 60_000);
+
+  it.each([
+    ["edited", () => repo.write("keep.txt", "mine\n")],
+    ["deleted", () => fs.rmSync(path.join(repo.clone, "keep.txt"))],
+  ])("is dirty-tree with an assume-unchanged file %s outside the pull", async (_name, change) => {
+    repo.halfPull();
+    repo.git(["update-index", "--assume-unchanged", "keep.txt"]);
+    change();
+    for (const result of [await runGitPull(repo.clone), await finish([])]) {
+      expect(result).toMatchObject({ pulled: false, reason: "dirty-tree" });
+    }
+    expect(repo.git(["rev-parse", "HEAD"])).toBe(repo.base);
+  });
+
+  it("finishes past an untouched assume-unchanged file", async () => {
+    repo.halfPull();
+    repo.git(["update-index", "--assume-unchanged", "keep.txt"]);
+    expect(await finish()).toEqual({ pulled: true, branch: "main" });
+    expectAtUpstream();
+  });
+
   it("lists a truncated and an empty file, and overwrites them only once named", async () => {
     repo.halfPull();
     repo.write("a.txt", "a");

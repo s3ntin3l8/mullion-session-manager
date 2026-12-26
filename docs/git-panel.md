@@ -75,7 +75,8 @@ host (see [`multi-host.md`](multi-host.md), "Session-scoped git routes").
 Before the merge the pull records its target as `refs/worktree/mullion/pull-target`,
 per worktree. When git is stopped partway, the next pull answers `interrupted`
 instead of `dirty-tree` if HEAD is behind that record, nothing is staged and every
-changed or untracked path is one the pull writes. **Finish pull** (project row,
+changed or untracked path is one the pull writes, including edits `git status` hides
+behind `assume-unchanged`. **Finish pull** (project row,
 Source Control, the other hosts' pull controls) repeats that check, then runs
 `git reset --hard <target>` and a normal pull. Files that match neither the old nor
 the new version are listed first and overwritten only once the request's `confirm`
