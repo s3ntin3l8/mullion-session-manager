@@ -17,6 +17,7 @@ import { markTaskMerged, notifyTaskMerged } from "./task-merged.js";
 import { CLEARED_MERGE_ERROR, mergeRecordedSet, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { holdBlockedPullRequest } from "./task-merge-blocked.js";
+import { holdForStaleBase, type RefreshOutcome } from "./task-merge-stale-base.js";
 import {
   attemptAutoRebase,
   REBASE_ATTEMPT_STALE_MS,
@@ -208,7 +209,9 @@ async function rebaseBehindPullRequest(
   project: typeof projects.$inferSelect,
   token: string,
   pr: { headRef: string; baseRef: string },
-): Promise<void> {
+  // The note a successful push leaves, in place of the "behind" one.
+  pushedNote?: string,
+): Promise<RefreshOutcome> {
   if (
     task.rebaseStartedAt !== null &&
     Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
@@ -218,7 +221,7 @@ async function rebaseBehindPullRequest(
       task.id,
       `Branch was behind ${pr.baseRef} — an auto-rebase attempt is in progress`,
     );
-    return;
+    return "waiting";
   }
   const workerHostId = resolveTaskWorkerHost(app, task);
   const workerCwd = projectCwdOnHost(project, workerHostId, parseHostCwds(project.hostCwds));
@@ -228,7 +231,7 @@ async function rebaseBehindPullRequest(
       task.id,
       `Branch was behind ${pr.baseRef} — the worker's host has no path for this project, so the rebase cannot run there`,
     );
-    return;
+    return "failed";
   }
   const rebasedRes = await rebaseRemoteHostBranch(
     app,
@@ -243,24 +246,27 @@ async function rebaseBehindPullRequest(
       task.id,
       `Branch was behind ${pr.baseRef} — could not rebase it (${rebasedRes.detail})`,
     );
-    return;
+    return "failed";
   }
   const rebased = rebasedRes.value;
   if (!rebased.ok) {
     if (rebased.reason === "conflicts") {
-      await attemptAutoRebase(app, task, project, pr.baseRef, {
+      const outcome = await attemptAutoRebase(app, task, project, pr.baseRef, {
         conflicts: rebased.conflicts?.length
           ? { paths: rebased.conflicts, generated: rebased.generated }
           : undefined,
       });
-      return;
+      if (outcome === "spawned") return "refreshed";
+      // `declined`/`blocked` left a conflict for a human: hold, do not count it
+      // toward the merge-anyway escape.
+      return outcome === "waiting" ? "waiting" : "held";
     }
     recordMergeError(
       app,
       task.id,
       `Branch was behind ${pr.baseRef} — could not rebase it (${rebased.reason})`,
     );
-    return;
+    return "failed";
   }
   if (rebased.reason === "already-up-to-date") {
     recordMergeError(
@@ -268,7 +274,7 @@ async function rebaseBehindPullRequest(
       task.id,
       `Branch was behind ${pr.baseRef} — already up to date on origin, retrying`,
     );
-    return;
+    return "failed";
   }
   if (!rebased.headSha || !rebased.remoteHeadSha) {
     recordMergeError(
@@ -276,7 +282,7 @@ async function rebaseBehindPullRequest(
       task.id,
       `Branch was behind ${pr.baseRef} — rebase did not return commit SHAs to push`,
     );
-    return;
+    return "failed";
   }
   const pushed = await pushHostBranch(app, workerHostId, workerCwd, pr.headRef, token, {
     expectedRemoteSha: rebased.remoteHeadSha,
@@ -298,9 +304,11 @@ async function rebaseBehindPullRequest(
     recordMergeError(
       app,
       task.id,
-      `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
+      pushedNote ?? `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
     );
+    return "refreshed";
   }
+  return "failed";
 }
 
 async function attemptMerge(
@@ -327,7 +335,8 @@ async function attemptMerge(
   if (!token) return;
 
   try {
-    const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, task.prNumber);
+    const prNumber = task.prNumber;
+    const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, prNumber);
     const readiness = classifyMergeReadiness(pr, task.mergeOverrideHeadSha);
 
     // A finished auto-rebase attempt is judged while the PR reads settled and
@@ -341,6 +350,15 @@ async function attemptMerge(
     ) {
       await settleRapidRebaseExit(app, task, project);
     }
+
+    // Asked right before each merge this sweep makes by itself.
+    const staleBase = () =>
+      holdForStaleBase(
+        app,
+        task,
+        { repoRef, token, prNumber, headSha: pr.headSha, baseRef: pr.baseRef },
+        (note) => rebaseBehindPullRequest(app, task, project, token, pr, note),
+      );
 
     switch (readiness) {
       case "already-done": {
@@ -361,6 +379,7 @@ async function attemptMerge(
         // "Merge anyway" answers a check hold, not unread comments, so it
         // does not skip this.
         if (!(await allReviewCommentsRead(app, task, project))) return;
+        if (await staleBase()) return;
         await mergePullRequest(token, repoRef.owner, repoRef.repo, task.prNumber, {
           sha: pr.headSha,
           commitTitle: pr.title,
@@ -482,6 +501,7 @@ async function attemptMerge(
           mergeableState: pr.mergeableState,
           mergeable: pr.mergeable,
           credentialSource,
+          staleBase,
         });
         if (outcome === "merged") {
           await finishOwnMerge(app, task, project, repoRef, token, pr.headRef);

@@ -90,7 +90,9 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
   }
 
   it("sends it back to its worker with the feedback in the re-seed prompt", async () => {
-    const { app, cwd, task, oldSessionId, resume, spawnCalls } = await approvedTask();
+    const { app, cwd, task, oldSessionId, resume, spawnCalls } = await approvedTask({
+      staleBaseRefreshes: 2,
+    });
 
     const res = await POST(app, `/api/tasks/${task.id}/reject`, { feedback: "fix the red check" });
 
@@ -101,6 +103,7 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
     const row = await readTaskRow(app, task.id);
     expect(row.mergeRequestedAt).toBeNull();
     expect(row.mergeError).toBeNull();
+    expect(row.staleBaseRefreshes).toBe(0);
     expect(row.worktreePath).toBe(cwd);
     expect(row.mergedAt).toBeNull();
     // A human send-back spends neither automatic cap.

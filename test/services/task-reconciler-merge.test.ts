@@ -37,6 +37,10 @@ vi.mock("../../src/services/github-write.js", async (io) => ({
   ...gh,
 }));
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
+// These PRs' base changed none of their files (task-merge-stale-base.test.ts).
+vi.mock("../../src/services/task-pr-base-changes.js", () => ({
+  readBaseChangesSinceChecks: async () => ({ state: "current" }),
+}));
 
 const { reconcileTasks, resetMergeBackoff, MERGE_UNCONFIRMED_PREFIX } =
   await import("../../src/services/task-reconciler.js");

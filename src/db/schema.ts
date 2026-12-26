@@ -1495,6 +1495,11 @@ export const tasks = sqliteTable(
     // PR's current head, so a later push voids it. Never read by the `blocked`
     // arm: a red REQUIRED check is not overridable.
     mergeOverrideHeadSha: text("merge_override_head_sha"),
+    // How often the merge sweep refreshed the branch because the base changed
+    // one of the PR's files after its checks ran (task-merge-stale-base.ts).
+    // Capped, so two such PRs cannot keep refreshing each other; cleared by a
+    // recorded merge or a return to the worker.
+    staleBaseRefreshes: integer("stale_base_refreshes").notNull().default(0),
     // Issue #1039 — the PR head SHA a review round's ingested findings were
     // actually about, recorded at every ingest write alongside
     // reviewFindingsIngestedSessionId above (task-reconciler.ts's

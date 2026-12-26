@@ -68,6 +68,7 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
   return {
     ...extra,
     mergedAt,
+    staleBaseRefreshes: 0,
     endedSupersededAt: null,
     supersededByPrNumber: null,
     supersededLeftoverFiles: null,
@@ -76,6 +77,7 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     pendingReviewReturn: null,
   } as T & {
     mergedAt: Date;
+    staleBaseRefreshes: 0;
     endedSupersededAt: null;
     supersededByPrNumber: null;
     supersededLeftoverFiles: null;
