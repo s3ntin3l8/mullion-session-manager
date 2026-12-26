@@ -26,6 +26,21 @@ export function comparable(p: string): string {
   return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
+/** The folder, with its parent's symlinks resolved, when it is inside the
+ * project's `.mullion-worktrees/`, else null. Task worktrees are nowhere else,
+ * and nothing outside it is read, renamed or deleted. */
+export function insideTaskWorktrees(projectCwd: string, worktreePath: string): string | null {
+  const root = realPath(path.join(projectCwd, ".mullion-worktrees"));
+  const folder = path.resolve(worktreePath);
+  // The last part is not followed: a link in there is an entry of that folder.
+  const entry = path.join(realPath(path.dirname(folder)), path.basename(folder));
+  // `relative` compares as the host does (Windows ignores case). The prefix test
+  // is written on the very value returned: CodeQL's js/path-injection query
+  // takes that shape as a sanitizer for the fs calls that use it.
+  const contained = path.resolve(root, path.relative(root, entry));
+  return contained.startsWith(root + path.sep) ? contained : null;
+}
+
 export type OwnWorktreeProbe =
   | { answered: true; own: boolean }
   /** git failed (`code: null`: it did not run to its end) or said too little. */

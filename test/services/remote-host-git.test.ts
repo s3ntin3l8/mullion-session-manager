@@ -5,6 +5,7 @@ import {
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
+  WORKTREE_REMOVE_WORST_CASE_MS,
   WORKTREE_RESUME_WORST_CASE_MS,
 } from "../../src/services/git-worktree-timeouts.js";
 import { describe, it, expect, vi } from "vitest";
@@ -229,8 +230,8 @@ describe("RemoteHostClient", () => {
           "http://example.invalid:1234/internal/git-worktree/clear-orphan",
           expect.objectContaining({ method: "POST" }),
         );
-        // 160 s of sequential git calls plus 180 s for the delete.
-        expect(timeout).toHaveBeenLastCalledWith(340_000);
+        // The removal, 150 s of other git calls and 180 s for the delete.
+        expect(timeout).toHaveBeenLastCalledWith(WORKTREE_REMOVE_WORST_CASE_MS + 310_000);
       } finally {
         timeout.mockRestore();
       }
@@ -538,6 +539,16 @@ describe("RemoteHostClient", () => {
           60_000,
       );
 
+      timeoutSpy.mockRestore();
+    });
+
+    it("waits longer for git.removeWorktree than the host's worst case (#4643)", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { removed: true })));
+
+      await client().git.removeWorktree("/x/y");
+
+      expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(WORKTREE_REMOVE_WORST_CASE_MS);
       timeoutSpy.mockRestore();
     });
 

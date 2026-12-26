@@ -9,6 +9,7 @@ import { trackHostRequest } from "./host-holds.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
   TASK_WORKTREE_REPAIR_WORST_CASE_MS,
+  WORKTREE_REMOVE_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -115,9 +116,8 @@ const GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 5_000;
 
 // Mutations (#4328): each is the sum of the agent's sequential git limits, plus
 // headroom for their kill grace and the round trip.
-/** git-worktree.ts's removeWorktreeIfClean: a status, then `worktree remove` and
- * `worktree prune`. */
-const REMOVE_IF_CLEAN_WORST_CASE_MS = GIT_STATUS_TIMEOUT_MS + 2 * WORKTREE_GIT_TIMEOUT_MS;
+/** git-worktree.ts's removeWorktreeIfClean: a status, then removeWorktree. */
+const REMOVE_IF_CLEAN_WORST_CASE_MS = GIT_STATUS_TIMEOUT_MS + WORKTREE_REMOVE_WORST_CASE_MS;
 /** The above, behind one queued sync on the same path's lock. */
 const GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS =
   REMOVE_IF_CLEAN_WORST_CASE_MS + WORKTREE_GIT_TIMEOUT_MS + 10_000;
@@ -130,16 +130,17 @@ const gitPruneRequestTimeoutMs = (orphans: number): number =>
 /** pruneWorktreeMetadata: one `git worktree prune`. */
 const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
 /** clearOrphanedTaskWorktree (#4350), in git calls that run in sequence: one
- * status; seven git-worktree(-failed-add).ts calls (worktree remove and prune,
- * then the branch lookup, a second prune, and the delete's rev-parse, merge-base
- * and update-ref); five git-refs.ts reads (the default base ref's up to four
+ * status; removeWorktree; five git-worktree(-failed-add).ts calls (the branch
+ * lookup, a second prune, and the delete's rev-parse, merge-base and
+ * update-ref); five git-refs.ts reads (the default base ref's up to four
  * lookups and the delete's worktree list). The allowance is for the delete of a
  * leftover that is not a repository: it has no time limit, and one holding
  * node_modules is slow on a loaded Windows host. */
 const GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS = 180_000;
 const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
   GIT_STATUS_TIMEOUT_MS +
-  7 * WORKTREE_GIT_TIMEOUT_MS +
+  WORKTREE_REMOVE_WORST_CASE_MS +
+  5 * WORKTREE_GIT_TIMEOUT_MS +
   5 * GIT_REFS_TIMEOUT_MS +
   GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS;
 /** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
@@ -212,23 +213,19 @@ const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 14 * 10_000 + 15_000;
 // inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
 const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 
-// Issue #345 — a dock-preview worktree's force-remove/sync
-// (`git worktree remove --force`/`reset --hard`) can take longer than
-// the client's 5s default on a large repo — the agent's own runGit already
-// allows 15s (GIT_TIMEOUT_MS, git-worktree.ts) per invocation before it
-// gives up. removeWorktree (remove, then prune) runs TWO sequential runGit
-// calls agent-side —
-// worst case 2×15s = 30s BEFORE the agent even replies, so this timeout
-// needs real headroom beyond that, not just beyond a single 15s call
-// (Hermes review, this PR — the original 30s left zero headroom and could
-// abort a request the instant before the agent's response arrived,
-// orphaning a real worktree the primary never tracked: an unrecoverable
-// leak, same class as the accepted restart-leak limitation). 45s gives 15s
-// of margin for network RTT on top of the 30s agent-side worst case.
-// Distinct from the previews facet's PREVIEW_REQUEST_TIMEOUT_MS (that one
-// covers the browser dev-server proxy, an unrelated "preview" — dock-preview
-// worktrees are a different feature despite the name collision).
+// Issue #345 — a dock-preview worktree's sync (`git reset --hard`) can take
+// longer than the client's 5s default on a large repo: the agent's own runGit
+// allows 15s (WORKTREE_GIT_TIMEOUT_MS) per invocation before it gives up, so
+// this needs real headroom beyond that, or a request could abort the instant
+// before the agent's response arrived. Distinct from the previews facet's
+// PREVIEW_REQUEST_TIMEOUT_MS (that one covers the browser dev-server proxy, an
+// unrelated "preview" — dock-preview worktrees are a different feature despite
+// the name collision).
 const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
+
+// Issue #4643 — force-remove waits longer than the host's worst case, so the
+// primary never gives up on a removal that is still running.
+const GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS = WORKTREE_REMOVE_WORST_CASE_MS + 30_000;
 
 // Issue #4329 — the two calls that run a `git worktree add` wait longer than
 // the agent's worst case, cleanup after a failed add included, plus headroom.
@@ -455,7 +452,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const result = await request<{ removed: boolean }>(
         "/internal/git-worktree/force-remove",
         jsonPost({ worktreePath, parentCwd }),
-        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+        GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS,
       );
       return result.removed;
     },
@@ -1036,8 +1033,8 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
 
     /** Issue #3428 — clears a branch preview's leftover dock-preview worktree
      * on this agent's checkout — mirrors /internal/worktree-clear-stale's
-     * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove (two
-     * git calls): the dock-preview worktree timeout. */
+     * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove: its
+     * timeout. */
     clearStalePreviewWorktree(
       cwd: string,
       worktreePath: string,
@@ -1045,7 +1042,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/worktree-clear-stale",
         jsonPost({ cwd, path: worktreePath }),
-        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+        GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS,
       );
     },
 

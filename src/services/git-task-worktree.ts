@@ -6,7 +6,8 @@
 // Nothing here deletes: a folder with files in it is renamed aside.
 import { existsSync, lstatSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
-import { comparable, probeOwnWorktree, realPath } from "./git-own-worktree.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { comparable, insideTaskWorktrees, probeOwnWorktree } from "./git-own-worktree.js";
 import { runGitResult } from "./git-run.js";
 import {
   deriveWorktreePath,
@@ -14,6 +15,7 @@ import {
   TASK_BRANCH_NAME_RE,
   withPathLock,
 } from "./git-worktree.js";
+import { TASK_WORKTREE_RENAME_RETRY_DELAYS_MS } from "./git-worktree-timeouts.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 
 const GIT_TIMEOUT_MS = 10_000;
@@ -41,7 +43,8 @@ export type TaskWorktreeState =
 export type TaskWorktreeRepair =
   | { outcome: "ready"; path: string; branch: string; movedTo?: string }
   | { outcome: "failed"; detail: string; movedTo?: string }
-  | { outcome: "unknown"; detail: string };
+  /** `inUse`: the folder could not be renamed because something holds it. */
+  | { outcome: "unknown"; detail: string; inUse?: boolean };
 
 export interface TaskWorktreeRepairRequest {
   cwd: string;
@@ -58,21 +61,6 @@ export function sameHostPath(a: string, b: string): boolean {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** The folder, with its parent's symlinks resolved, when it is inside the
- * project's `.mullion-worktrees/`, else null. Task worktrees are nowhere else,
- * and nothing outside it is read or renamed. */
-function insideTaskWorktrees(projectCwd: string, worktreePath: string): string | null {
-  const root = realPath(path.join(projectCwd, ".mullion-worktrees"));
-  const folder = path.resolve(worktreePath);
-  // The last part is not followed: a link in there is an entry of that folder.
-  const entry = path.join(realPath(path.dirname(folder)), path.basename(folder));
-  // `relative` compares as the host does (Windows ignores case). The prefix test
-  // is written on the very value returned: CodeQL's js/path-injection query
-  // takes that shape as a sanitizer for the fs calls that use it.
-  const contained = path.resolve(root, path.relative(root, entry));
-  return contained.startsWith(root + path.sep) ? contained : null;
 }
 
 async function inRepository(cwd: string): Promise<boolean> {
@@ -154,6 +142,39 @@ function asideName(worktreePath: string, now: Date): string {
   return candidate;
 }
 
+/** What a rename answers while a process holds files in the folder. */
+const IN_USE_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function isGoneOrEmpty(folder: string): boolean {
+  try {
+    const stat = lstatSync(folder, { throwIfNoEntry: false });
+    return stat === undefined || (stat.isDirectory() && readdirSync(folder).length === 0);
+  } catch {
+    return false;
+  }
+}
+
+/** Renames `folder` aside, waiting out a process that still holds it. Returns
+ * the new name, or null when the folder became missing or empty meanwhile. */
+async function renameAside(folder: string, now: Date): Promise<string | null> {
+  for (let attempt = 0; ; attempt++) {
+    const aside = asideName(folder, now);
+    try {
+      renameSync(folder, aside);
+      return aside;
+    } catch (err) {
+      const wait = TASK_WORKTREE_RENAME_RETRY_DELAYS_MS[attempt];
+      if (!IN_USE_CODES.has((err as NodeJS.ErrnoException).code ?? "")) throw err;
+      if (wait === undefined) {
+        if (isGoneOrEmpty(folder)) return null;
+        throw err;
+      }
+      await sleep(wait);
+      if (isGoneOrEmpty(folder)) return null;
+    }
+  }
+}
+
 /**
  * Makes the task's worktree usable again: a missing or empty folder is cut from
  * the task's branch, a folder with files is renamed aside first. The local
@@ -187,22 +208,31 @@ export async function repairTaskWorktree(
     }
     let movedTo: string | undefined;
     if (found.content === "files") {
-      const aside = asideName(folder, opts.now ?? new Date());
+      let aside: string | null;
       try {
-        renameSync(folder, aside);
+        aside = await renameAside(folder, opts.now ?? new Date());
+      } catch (err) {
+        const detail = `could not rename it aside: ${errorText(err)}`;
+        return IN_USE_CODES.has((err as NodeJS.ErrnoException).code ?? "")
+          ? { outcome: "unknown", detail, inUse: true }
+          : { outcome: "failed", detail };
+      }
+      if (aside !== null) {
         movedTo = aside;
         // A `.git` FILE names the registration the new worktree is about to
         // take again: git in the old folder would then act on the live branch.
         const link = path.join(aside, ".git");
-        if (lstatSync(link, { throwIfNoEntry: false })?.isFile()) {
-          renameSync(link, `${link}.broken`);
+        try {
+          if (lstatSync(link, { throwIfNoEntry: false })?.isFile()) {
+            renameSync(link, `${link}.broken`);
+          }
+        } catch (err) {
+          return {
+            outcome: "failed",
+            detail: `could not rename it aside: ${errorText(err)}`,
+            movedTo,
+          };
         }
-      } catch (err) {
-        return {
-          outcome: "failed",
-          detail: `could not rename it aside: ${errorText(err)}`,
-          movedTo,
-        };
       }
     }
     let detail = "";

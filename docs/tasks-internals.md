@@ -1217,6 +1217,25 @@ reviewing` transition itself — `task-reconciler.ts`'s
   as it is. When auto-rebase's removal leaves files behind, `mergeError` says
   `could not remove the old worktree: …` and the leftovers take the same repair.
 
+  **A removal that stops halfway, and a folder still in use (#4643).**
+  `git worktree remove --force` has its own limit
+  (`WORKTREE_REMOVE_TIMEOUT_MS`, 120 s), and the primary's request limits for
+  the routes that remove a worktree are derived from it. When git fails or times
+  out with the folder still there, `removeWorktree` deletes the rest with
+  `fs.rm` and prunes, only inside the project's `.mullion-worktrees/`
+  (`git-worktree-leftover.ts`; a link there is removed, not followed, and a
+  locked worktree is left alone). The repair's rename is retried for about 10 s
+  on `EPERM`, `EBUSY` and `EACCES`; a folder that becomes missing or empty
+  meanwhile needs no rename. When it is still held, the answer is **could not
+  tell**: auto-rebase and the conflict return try again on a later tick and
+  spend nothing. After 30 minutes of that for one task (in memory, so a restart
+  starts it again) it is parked with the usual note. Any other rename error
+  parks at once. `clearStaleNeedsHumanReasons` also lifts a park for an
+  unusable worktree once the folder is missing or empty and the task's branch is
+  on the host, along with the `Conflicts with …` note in `mergeError`; the same note
+  is lifted only once, so a cause the folder does not show cannot cycle. A park
+  for a worktree on the wrong branch keeps the rules above.
+
   **Review dispatch waits for unpublished commits (#3382, #3639, #3808).**
   A Hermes run reviews a clone of the PR head, and a session reviewer reads
   the worktree. Both dispatch passes release their spawn claim and hold while
@@ -3017,6 +3036,9 @@ the task's branch to fix the conflict instead of just backing off:
   too if the worktree can't be recreated afterward. Force-removing a
   worktree with a live process still attached to it would yank the
   directory out from under a running agent, not just leak one.
+- A removal that git does not finish is completed by hand, and a folder that is
+  still in use makes the attempt wait without counting it: see "A removal that
+  stops halfway" above (#4643).
 - The seed prompt (`buildRebasePrompt`) asks the worker to rebase onto the
   current base, resolve conflicts, re-run the repo's own verification gate,
   and — unlike every other Task Master spawn — pushes the result inside its

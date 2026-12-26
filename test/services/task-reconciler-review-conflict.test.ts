@@ -54,6 +54,7 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { MAX_REBASE_ATTEMPTS } = await import("../../src/services/task-auto-rebase.js");
+const worktreeRepair = await import("../../src/services/task-worktree-repair.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler-shared.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -225,6 +226,26 @@ describe.each([
     expect(prompt).toContain("conflicts with main");
     expect(prompt).toContain("git merge");
     expect(prompt).toContain("origin/main");
+  });
+
+  it("waits, unparked, while the worktree folder is still in use (#4643)", async () => {
+    const { app, taskId } = await dirtyTask(agent, {
+      task: { rebaseAttempts: MAX_REBASE_ATTEMPTS },
+    });
+    const ensure = vi
+      .spyOn(worktreeRepair, "ensureTaskWorktree")
+      .mockResolvedValue({ outcome: "unknown", detail: "in use", inUse: true });
+
+    expect(await tick(app, taskId)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: null,
+      lastAutoReturnReason: null,
+    });
+    expect((await getTask(app, taskId)).mergeError ?? "").not.toContain("will not retry");
+    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+
+    ensure.mockRestore();
+    expect((await tick(app, taskId)).status).toBe("in_progress");
   });
 
   it("sends the task back to its worker when auto-rebase declines before reaching the cap", async () => {

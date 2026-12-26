@@ -41,7 +41,7 @@ const promote = await import("../../src/services/task-promote.js");
 const reseed = await import("../../src/services/task-reseed.js");
 const hostGit = await import("../../src/services/host-git.js");
 const liveInfo = await import("../../src/services/session-live-info.js");
-const { reattachBeforeRound, clearOffBranchHold } =
+const { reattachBeforeRound, clearOffBranchHold, parkOffBranch } =
   await import("../../src/services/task-off-branch.js");
 const { clearStaleNeedsHumanReasons, resetStaleNeedsHumanChecksForTests } =
   await import("../../src/services/task-stale-needs-human.js");
@@ -331,6 +331,69 @@ describe("a task worktree off its branch (#4523)", () => {
       });
     },
   );
+
+  describe("a hold for an unusable worktree (#4643)", () => {
+    async function parked() {
+      const t = await setup({ status: "reviewing", needsHumanReason: "off-branch" });
+      t.app.db
+        .update(tasks)
+        .set({
+          ciHoldNote: `The task's worktree ${t.worktree} cannot be used: in use. Fix that.`,
+          mergeError: "Conflicts with main — sending it back to the worker failed",
+        })
+        .where(eq(tasks.id, t.taskId))
+        .run();
+      return t;
+    }
+
+    it("is lifted once the folder is gone and the branch is there", async () => {
+      const t = await parked();
+      fs.rmSync(t.worktree, { recursive: true });
+
+      await clearStaleNeedsHumanReasons(t.app);
+
+      expect(getTask(t.app, t.taskId)).toMatchObject({
+        needsHumanReason: null,
+        ciHoldNote: null,
+        mergeError: null,
+      });
+    });
+
+    it("is not lifted a second time for the same note", async () => {
+      const t = await parked();
+      fs.rmSync(t.worktree, { recursive: true });
+      const { ciHoldNote } = getTask(t.app, t.taskId);
+      await clearOffBranchHold(t.app, getTask(t.app, t.taskId));
+      parkOffBranch(t.app, getTask(t.app, t.taskId), ciHoldNote!);
+
+      await clearOffBranchHold(t.app, getTask(t.app, t.taskId));
+
+      expect(getTask(t.app, t.taskId).needsHumanReason).toBe("off-branch");
+    });
+
+    it("stays when the branch is missing", async () => {
+      const t = await parked();
+      fs.rmSync(t.worktree, { recursive: true });
+      git(t.repo, ["worktree", "prune"]);
+      git(t.repo, ["branch", "-D", t.branch]);
+
+      await clearStaleNeedsHumanReasons(t.app);
+
+      expect(getTask(t.app, t.taskId).needsHumanReason).toBe("off-branch");
+    });
+
+    it("stays when the host cannot be reached", async () => {
+      const t = await parked();
+      fs.rmSync(t.worktree, { recursive: true });
+      vi.spyOn(liveInfo, "resolveTaskWorkerHost").mockReturnValue("gone-host");
+      const answer = { ok: false as const, reason: "unreachable" as const, detail: "asleep" };
+      vi.spyOn(hostGit, "reattachHostTaskBranch").mockResolvedValue(answer);
+
+      await clearStaleNeedsHumanReasons(t.app);
+
+      expect(getTask(t.app, t.taskId).needsHumanReason).toBe("off-branch");
+    });
+  });
 
   it("drops the hold and its note when the human gives up", async () => {
     const t = await setup({

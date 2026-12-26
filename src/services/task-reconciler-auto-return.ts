@@ -290,6 +290,11 @@ export async function autoReturnTask(
     project,
     `task auto-return (${opts.reason})`,
   );
+  // #4643 — a conflict return parks on a failed re-seed, so a folder still in
+  // use is left for a later tick before anything is written.
+  if (opts.reason === "conflict" && worktree.outcome === "unknown" && worktree.inUse) {
+    return { ok: false, skipped: true };
+  }
   const roundStartHeadSha = await resolveRoundStartHeadSha(
     app,
     worktree.outcome === "ready" ? task : { ...task, worktreePath: null },

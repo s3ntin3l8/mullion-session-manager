@@ -31,7 +31,12 @@ import {
   runWorktreeAdd,
   WORKTREE_ADD_TIMEOUT_MESSAGE,
 } from "./git-worktree-failed-add.js";
-import { WORKTREE_GIT_TIMEOUT_MS, WORKTREE_REBASE_TIMEOUT_MS } from "./git-worktree-timeouts.js";
+import {
+  WORKTREE_GIT_TIMEOUT_MS,
+  WORKTREE_REBASE_TIMEOUT_MS,
+  WORKTREE_REMOVE_TIMEOUT_MS,
+} from "./git-worktree-timeouts.js";
+import { removeLeftoverFolder } from "./git-worktree-leftover.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 import { forkPreviewBranch } from "../shared/constants.js";
@@ -683,6 +688,9 @@ export function withPathLock<T>(worktreePath: string, fn: () => Promise<T>): Pro
  * serialization" section above) — a sync still queued behind this call sees
  * `removingPaths` and bails rather than racing the removal. Returns `true`
  * if the removal succeeded, `false` on failure.
+ *
+ * A removal that git did not finish (it failed or timed out) is finished by
+ * `removeLeftoverFolder`, only inside `.mullion-worktrees/` (#4643).
  */
 export async function removeWorktree(worktreePath: string, parentCwd?: string): Promise<boolean> {
   removingPaths.add(worktreePath);
@@ -691,8 +699,18 @@ export async function removeWorktree(worktreePath: string, parentCwd?: string): 
       const gitDir = parentCwd ?? path.resolve(worktreePath, "../..");
       // --force is needed because HMR dev servers commonly modify files or
       // generate build artifacts, leaving the worktree dirty.
-      const removeResult = await runGit(gitDir, ["worktree", "remove", "--force", worktreePath]);
-      if (removeResult.code !== 0) return false;
+      const removeResult = await runGit(
+        gitDir,
+        ["worktree", "remove", "--force", worktreePath],
+        {},
+        WORKTREE_REMOVE_TIMEOUT_MS,
+      );
+      if (
+        removeResult.code !== 0 &&
+        !(await removeLeftoverFolder(gitDir, worktreePath, removeResult.stderr))
+      ) {
+        return false;
+      }
       // Prune stale administrative files — idempotent even if nothing to prune.
       await runGit(gitDir, ["worktree", "prune"]);
       return true;
