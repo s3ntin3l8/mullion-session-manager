@@ -1,0 +1,829 @@
+{
+  "total": 34,
+  "changed": 4,
+  "new": 0,
+  "removed": 0,
+  "same": 30,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.fold.dark.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.fold.light.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.tablet.dark.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.tablet.light.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 1921,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1076,
+        "y": 695,
+        "width": 287,
+        "height": 72,
+        "share": 1.6
+      },
+      "text": {
+        "lines": [
+          "- definition: none (default)",
+          "+ definition:",
+          "+ text: none (default)",
+          "+ button \"Edit\"",
+          "- paragraph: Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change.",
+          "+ paragraph: The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "region \"Task Task #900 Cache the session lookup…\" (div[data-testid=task-detail-view])",
+        "x": 1053,
+        "y": 45,
+        "width": 339,
+        "height": 855
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 1915,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1077,
+        "y": 695,
+        "width": 286,
+        "height": 72,
+        "share": 1.6
+      },
+      "text": {
+        "lines": [
+          "- definition: none (default)",
+          "+ definition:",
+          "+ text: none (default)",
+          "+ button \"Edit\"",
+          "- paragraph: Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change.",
+          "+ paragraph: The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "region \"Task Task #900 Cache the session lookup…\" (div[data-testid=task-detail-view])",
+        "x": 1053,
+        "y": 45,
+        "width": 339,
+        "height": 855
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.dark.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.light.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-cancelled.desktop.dark.png",
+      "scene": "tasks-merge-cancelled",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-cancelled.desktop.light.png",
+      "scene": "tasks-merge-cancelled",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-pending.desktop.dark.png",
+      "scene": "tasks-merge-pending",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-pending.desktop.light.png",
+      "scene": "tasks-merge-pending",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-detail.phone.dark.png",
+      "scene": "tasks-phone-detail",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-detail.phone.light.png",
+      "scene": "tasks-phone-detail",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-workflow-approval.desktop.dark.png",
+      "scene": "tasks-workflow-approval",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 1921,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1076,
+        "y": 515,
+        "width": 287,
+        "height": 72,
+        "share": 1.6
+      },
+      "text": {
+        "lines": [
+          "- definition: none (default)",
+          "+ definition:",
+          "+ text: none (default)",
+          "+ button \"Edit\"",
+          "- paragraph: Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change.",
+          "+ paragraph: The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "p.sb-dim in region \"Task #3 Orders list is slow with >10k r…\"",
+        "x": 1076,
+        "y": 553,
+        "width": 293,
+        "height": 35
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-workflow-approval.desktop.light.png",
+      "scene": "tasks-workflow-approval",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 1915,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1077,
+        "y": 515,
+        "width": 286,
+        "height": 72,
+        "share": 1.6
+      },
+      "text": {
+        "lines": [
+          "- definition: none (default)",
+          "+ definition:",
+          "+ text: none (default)",
+          "+ button \"Edit\"",
+          "- paragraph: Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change.",
+          "+ paragraph: The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "p.sb-dim in region \"Task #3 Orders list is slow with >10k r…\"",
+        "x": 1076,
+        "y": 553,
+        "width": 293,
+        "height": 35
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

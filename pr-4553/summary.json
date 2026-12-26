@@ -1,0 +1,851 @@
+{
+  "total": 28,
+  "changed": 8,
+  "new": 0,
+  "removed": 0,
+  "same": 20,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-failed.desktop.dark.png",
+      "scene": "settings-hosts-update-failed",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 20974,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.94 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 3.46 · 12.3 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-failed.desktop.light.png",
+      "scene": "settings-hosts-update-failed",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 17156,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.94 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 4.17 · 12.4 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-unavailable.desktop.dark.png",
+      "scene": "settings-hosts-update-unavailable",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 19254,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.41 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 3.41 · 12.5 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 212
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-unavailable.desktop.light.png",
+      "scene": "settings-hosts-update-unavailable",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 15476,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.41 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 3.41 · 12.4 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.dock",
+        "x": 336,
+        "y": 500,
+        "width": 1056,
+        "height": 400
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-updating.desktop.dark.png",
+      "scene": "settings-hosts-updating",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 22768,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 453,
+        "share": 27.2
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 6.18 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 4.17 · 12.4 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 4
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 394
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-updating.desktop.light.png",
+      "scene": "settings-hosts-updating",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 15249,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 453,
+        "share": 27.2
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 6.18 · 12.1 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 4.17 · 12.2 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 4
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 394
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts.desktop.dark.png",
+      "scene": "settings-hosts",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 19715,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.18 · 12.1 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 2.84 · 12.5 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.settings-list in dialog \"Settings\"",
+        "x": 437,
+        "y": 283,
+        "width": 778,
+        "height": 212
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts.desktop.light.png",
+      "scene": "settings-hosts",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 15898,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 437,
+        "y": 341,
+        "width": 778,
+        "height": 468,
+        "share": 28.1
+      },
+      "text": {
+        "lines": [
+          "- text: This machine local · Linux · 4 cores · load 5.41 · 12.2 GB free of 15.3 GB · Mullion 1.0.0 always online main M…",
+          "+ text: This machine local · Linux · 4 cores · load 2.84 · 12.5 GB free of 15.6 GB · Mullion 1.0.0 always online main M…",
+          "- text: Background CPU",
+          "- spinbutton \"Background CPU for Local\"",
+          "- text: \"% 2 of 4 cores Background memory\"",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for Local\"",
+          "+ text: \"% May borrow up to\"",
+          "+ spinbutton \"May borrow up to for Local\"",
+          "+ text: \"% 2 of 4 cores guaranteed, up to 3 when the rest is idle. The same value in both turns borrowing off. Backgrou…",
+          "+ text: Guaranteed for tasks",
+          "+ spinbutton \"Guaranteed for tasks for mac-mini\""
+        ],
+        "more": 1
+      },
+      "element": {
+        "label": "div.dock",
+        "x": 336,
+        "y": 500,
+        "width": 1056,
+        "height": 400
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

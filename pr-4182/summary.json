@@ -1,0 +1,745 @@
+{
+  "total": 26,
+  "changed": 8,
+  "new": 0,
+  "removed": 0,
+  "same": 18,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 3926,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 107,
+        "width": 415,
+        "height": 195,
+        "share": 6.2
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.kanban-column-body in region \"Tasks\"",
+        "x": 285,
+        "y": 96,
+        "width": 207,
+        "height": 206
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 3819,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 107,
+        "width": 418,
+        "height": 195,
+        "share": 6.3
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.kanban-column-body in region \"Tasks\"",
+        "x": 285,
+        "y": 96,
+        "width": 207,
+        "height": 206
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.fold.dark.png",
+      "scene": "tablet-tasks-board",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 7229,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 506,
+        "width": 320,
+        "height": 302,
+        "share": 3.2
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 476,
+        "y": 576,
+        "width": 320,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.fold.light.png",
+      "scene": "tablet-tasks-board",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 7230,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 506,
+        "width": 320,
+        "height": 302,
+        "share": 3.2
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 476,
+        "y": 576,
+        "width": 320,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.tablet.dark.png",
+      "scene": "tablet-tasks-board",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 7229,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 506,
+        "width": 320,
+        "height": 302,
+        "share": 2.5
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 476,
+        "y": 576,
+        "width": 320,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.tablet.light.png",
+      "scene": "tablet-tasks-board",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 7230,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 506,
+        "width": 320,
+        "height": 302,
+        "share": 2.5
+      },
+      "text": {
+        "lines": [
+          "- text: Speed up orders query with an index just now orbit-api pinned · this machine",
+          "+ text: Speed up orders query with an index just now orbit-api pinned · this machine Next up",
+          "- text: just now aurora-web pinned · this machine In Progress 2",
+          "+ text: \"just now aurora-web pinned · this machine Queue #2 In Progress 2\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 476,
+        "y": 576,
+        "width": 320,
+        "height": 232
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 625,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1138,
+        "y": 11,
+        "width": 139,
+        "height": 9,
+        "share": 0.1
+      },
+      "text": {
+        "lines": [
+          "- text: \"Task #40 Cache the session lookup (CI timeout)\"",
+          "+ text: \"Task #28 Cache the session lookup (CI timeout)\"",
+          "- 'region \"Task Task #40 Cache the session lookup (CI timeout)\"':",
+          "+ 'region \"Task Task #28 Cache the session lookup (CI timeout)\"':"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.sb-vh-title in complementary \"Tasks sidebar\"",
+        "x": 1097,
+        "y": 8,
+        "width": 221,
+        "height": 33
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 620,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1138,
+        "y": 11,
+        "width": 137,
+        "height": 9,
+        "share": 0.1
+      },
+      "text": {
+        "lines": [
+          "- text: \"Task #41 Cache the session lookup (CI timeout)\"",
+          "+ text: \"Task #29 Cache the session lookup (CI timeout)\"",
+          "- 'region \"Task Task #41 Cache the session lookup (CI timeout)\"':",
+          "+ 'region \"Task Task #29 Cache the session lookup (CI timeout)\"':"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.sb-vh-title in complementary \"Tasks sidebar\"",
+        "x": 1097,
+        "y": 8,
+        "width": 221,
+        "height": 33
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-tab.desktop.dark.png",
+      "scene": "tasks-tab",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-tab.desktop.light.png",
+      "scene": "tasks-tab",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}
