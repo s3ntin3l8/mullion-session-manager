@@ -8,6 +8,7 @@ import { and, eq, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -184,7 +185,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
       await runTaskStep(app, task.id, async () => {
         if (task.needsHumanReason === "off-branch") return; // #4523
         if (isParkedWithoutCommit(task)) return;
-        if (!task.worktreePath || task.prNumber === null) return;
+        if (!task.worktreePath || task.prNumber === null || isAheadHeld(task)) return;
         if (isTaskHostHeld(app, task)) return;
         // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a
         // Hermes run started in that gap would be stopped by the retry.

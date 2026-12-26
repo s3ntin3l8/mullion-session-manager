@@ -1,0 +1,299 @@
+// The hold before a reviewing task's push (task-ahead-hold.ts): an approved task
+// that changes the same files merges first. Driven through reconciler ticks.
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { TestApp } from "../helpers/task-reconciler-harness.js";
+import * as h from "../helpers/task-reconciler-harness.js";
+import {
+  reconcilerMocks,
+  setupReconcilerTestLifecycle,
+  createSessionAndTaskWithBase,
+  getTask,
+  gitStatus,
+  mockFinishedSessionIds,
+  mockPr,
+  openApp,
+  setTask,
+} from "../helpers/task-reconciler-harness.js";
+
+const fake = vi.hoisted(() => ({
+  ownFiles: vi.fn(),
+  prFiles: vi.fn(),
+  rebase: vi.fn(),
+  baseRef: vi.fn(),
+}));
+
+vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
+vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
+vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
+vi.mock("node-pty", () => h.mockNodePtyFactory());
+vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
+vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
+vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
+vi.mock("../../src/services/host-git.js", async (io) => ({
+  ...(await h.mockHostGitFactory(io)),
+  resolveHostBaseRef: fake.baseRef,
+}));
+vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
+vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
+vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
+vi.mock("../../src/services/git-branch-changes.js", () => ({ readBranchChanges: fake.ownFiles }));
+vi.mock("../../src/services/git-branch-ops.js", async (io) => ({
+  ...(await io<object>()),
+  rebaseBranch: fake.rebase,
+}));
+vi.mock("../../src/services/task-pr-base-changes.js", async (io) => ({
+  ...(await io<object>()),
+  readPrChangedPaths: fake.prFiles,
+}));
+
+const { reconcileTasks, resetDraftPrRetryBackoff } =
+  await import("../../src/services/task-reconciler.js");
+const { deriveApprovalState, deriveReviewPhase } =
+  await import("../../src/services/task-approval-state.js");
+const { MAX_AHEAD_HOLD_MS } = await import("../../src/services/task-ahead-hold.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
+const { eq } = await import("drizzle-orm");
+
+const {
+  mockOpenDraftPRForTask,
+  mockResolveHostGitStatus,
+  mockResolveRepoRef,
+  mockResolveGitHubToken,
+  mockGetPullRequestByNumber,
+  mockFetchCheckRunsForHead,
+  mockGetPullRequestReviewDecision,
+} = reconcilerMocks;
+
+setupReconcilerTestLifecycle("task-ahead-hold");
+
+const changes = (...files: string[]) => ({ key: "k", files });
+
+beforeEach(() => {
+  mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+  mockResolveGitHubToken.mockResolvedValue("tok");
+  mockResolveHostGitStatus.mockResolvedValue(gitStatus("abc1234", true));
+  // "unknown": the merge sweep waits, and the task ahead can still merge.
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "unknown" }));
+  mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "success" }]);
+  mockOpenDraftPRForTask.mockResolvedValue({
+    ok: true,
+    prUrl: "https://github.com/o/r/pull/11",
+    prNumber: 11,
+  });
+  fake.ownFiles
+    .mockReset()
+    .mockResolvedValue(changes("internal/match.go", "internal/poller.go", "README.md"));
+  fake.prFiles
+    .mockReset()
+    .mockResolvedValue(new Set(["internal/match.go", "internal/poller.go", "other.go"]));
+  fake.rebase.mockReset().mockResolvedValue({ ok: true });
+  fake.baseRef.mockReset().mockResolvedValue({ ok: true, value: { baseRef: "origin/main" } });
+});
+
+/** B's worker has just finished its turn; A is approved and waits for its merge. */
+async function scenario(options: { mergeOnApprove?: boolean } = {}) {
+  const app = await openApp();
+  const { taskId, sessionId } = await createSessionAndTaskWithBase(app, "in_progress");
+  const { projectId } = await getTask(app, taskId);
+  app.db
+    .update(projects)
+    .set({ mergeOnApprove: options.mergeOnApprove ?? true })
+    .where(eq(projects.id, projectId))
+    .run();
+  const [ahead] = app.db
+    .insert(tasks)
+    .values({
+      projectId,
+      title: "ahead",
+      status: "done",
+      claimedAt: new Date(),
+      completedAt: new Date(),
+      prNumber: 9,
+      prUrl: "https://github.com/o/r/pull/9",
+      mergeRequestedAt: new Date(),
+    })
+    .returning()
+    .all();
+  mockFinishedSessionIds(app, sessionId);
+  return { app, taskId, aheadId: ahead.id };
+}
+
+const pushes = (taskId: number) =>
+  mockOpenDraftPRForTask.mock.calls.filter((call) => call[1].id === taskId).length;
+
+async function tick(app: TestApp, taskId: number) {
+  await reconcileTasks(app);
+  return getTask(app, taskId);
+}
+
+describe("hold before the push for an approved task", () => {
+  it("holds the push, then rebases and pushes once after the task ahead merged", async () => {
+    const { app, taskId, aheadId } = await scenario();
+
+    const held = await tick(app, taskId);
+    expect(held.status).toBe("reviewing");
+    expect(held.aheadHoldNote).toBe(
+      "Waiting for #9 to merge first (both change match.go, poller.go)",
+    );
+    expect(held.githubSyncError).toBeNull();
+    expect(held.failureReason).toBeNull();
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(0);
+    expect(fake.rebase).not.toHaveBeenCalled();
+
+    await setTask(app, aheadId, { mergedAt: new Date(), mergeRequestedAt: null });
+    const released = await tick(app, taskId);
+    expect(released.aheadHoldNote).toBeNull();
+    expect(released.prNumber).toBe(11);
+    expect(fake.rebase).toHaveBeenCalledWith("/tmp/mullion-task-worktree", "origin/main");
+    expect(fake.rebase.mock.invocationCallOrder[0]).toBeLessThan(
+      mockOpenDraftPRForTask.mock.invocationCallOrder[0],
+    );
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it("pushes on the same tick when no file is shared, Markdown not counted", async () => {
+    fake.prFiles.mockResolvedValue(new Set(["README.md", "other.go"]));
+    const { app, taskId } = await scenario();
+    const row = await tick(app, taskId);
+    expect(row.aheadHoldNote).toBeNull();
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it.each([
+    ["the project does not merge on approve", () => {}, { mergeOnApprove: false }],
+    ["its files cannot be read", () => fake.ownFiles.mockResolvedValue(null), {}],
+    [
+      "GitHub cannot be asked",
+      () => mockGetPullRequestByNumber.mockRejectedValue(new Error("offline")),
+      {},
+    ],
+  ])("does not hold when %s", async (_name, arrange, options) => {
+    const { app, taskId } = await scenario(options);
+    arrange();
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it("gives up after the time limit, also across a restart, and does not hold again", async () => {
+    const { app, taskId } = await scenario();
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(0);
+    const longAgo = new Date(Date.now() - MAX_AHEAD_HOLD_MS - 60_000);
+    await setTask(app, taskId, { aheadHoldStartedAt: longAgo, reviewingAt: longAgo });
+
+    await app.close();
+    const restarted = await openApp();
+    const row = await tick(restarted, taskId);
+    expect(pushes(taskId)).toBe(1);
+    expect(row.aheadHoldNote).toBeNull();
+    // The task ahead is still open, so nothing to rebase onto.
+    expect(fake.rebase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a red check",
+      () => mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "failure" }]),
+    ],
+    [
+      "a conflict",
+      () => mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" })),
+    ],
+    [
+      "a closed pull request",
+      () => mockGetPullRequestByNumber.mockResolvedValue(mockPr({ state: "closed" })),
+    ],
+    [
+      "a request for changes",
+      () => mockGetPullRequestReviewDecision.mockResolvedValue("CHANGES_REQUESTED"),
+    ],
+  ])("ends on the next sweep for %s on the task ahead", async (_name, arrange) => {
+    const { app, taskId } = await scenario();
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(0);
+    arrange();
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+    expect(fake.rebase).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["needs a human", { needsHumanReason: "blocked-threads" as const }],
+    ["was sent back from done", { status: "reviewing" as const, mergeRequestedAt: null }],
+  ])("releases when the task ahead %s", async (_name, patch) => {
+    const { app, taskId, aheadId } = await scenario();
+    await tick(app, taskId);
+    await setTask(app, aheadId, patch);
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it("pushes the branch as it is when the rebase cannot run", async () => {
+    fake.rebase.mockRejectedValue(new Error("host gone"));
+    const { app, taskId, aheadId } = await scenario();
+    await tick(app, taskId);
+    await setTask(app, aheadId, { mergedAt: new Date() });
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it("retries a push that failed after the rebase, without rebasing again", async () => {
+    const { app, taskId, aheadId } = await scenario();
+    await setTask(app, taskId, { prNumber: 11, prUrl: "https://github.com/o/r/pull/11" });
+    await tick(app, taskId);
+    mockOpenDraftPRForTask.mockResolvedValueOnce({ ok: false, reason: "push-failed" });
+    await setTask(app, aheadId, { mergedAt: new Date() });
+    const owed = await tick(app, taskId);
+    expect(owed.aheadHoldNote).toBe("Rebased after a merge, pushing the branch");
+    // Inside the backoff: no second attempt.
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(1);
+
+    resetDraftPrRetryBackoff(taskId);
+    expect((await tick(app, taskId)).aheadHoldNote).toBeNull();
+    expect(pushes(taskId)).toBe(2);
+    expect(fake.rebase).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start a hold under a review that is already running", async () => {
+    const { app, taskId } = await scenario();
+    await setTask(app, taskId, { status: "reviewing", reviewingAt: new Date(), reviewRunId: "r1" });
+    const row = await tick(app, taskId);
+    expect(row.aheadHoldNote).toBeNull();
+    expect(pushes(taskId)).toBe(1);
+  });
+
+  it("drops the line of a task that left reviewing while held", async () => {
+    const { app, taskId } = await scenario();
+    await tick(app, taskId);
+    await setTask(app, taskId, { status: "done" });
+    expect((await tick(app, taskId)).aheadHoldNote).toBeNull();
+    expect(pushes(taskId)).toBe(0);
+  });
+
+  it("announces no approval and no review phase while held", () => {
+    const row = {
+      status: "reviewing",
+      prNumber: 9,
+      reviewSessionId: 1,
+      reviewFindingsIngestedSessionId: 1,
+      reviewRunId: null,
+      reviewRunIngestedId: null,
+      lastReviewVerdict: "clean",
+      projectAutoApprove: false,
+      rebaseStartedAt: null,
+      worktreePath: "/tmp",
+      aheadHoldNote: "Waiting",
+    };
+    expect(deriveApprovalState(row, true)).toBeNull();
+    expect(
+      deriveReviewPhase({ ...row, reviewSessionId: null }, 1, {
+        taskMasterEnabled: true,
+        reviewerConfigured: true,
+      }).reviewPhase,
+    ).toBeNull();
+  });
+});

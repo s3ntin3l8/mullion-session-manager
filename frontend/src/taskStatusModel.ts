@@ -268,6 +268,8 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
     case "in_progress":
       return { lead: "A worker is working on it. The review starts when it finishes." };
     case "reviewing": {
+      // Held before the push: nothing to review or approve yet.
+      if (task.aheadHoldNote) return { lead: `${task.aheadHoldNote}.` };
       const phase = reviewPhaseText(
         task.reviewPhase,
         task.reReviewAt,

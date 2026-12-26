@@ -362,3 +362,23 @@ describe("readBaseChangesSinceChecks", () => {
     expect(await read()).toEqual({ state: "stale", files: ["pr1.go"] });
   });
 });
+
+describe("the files a pull request changes (the hold before the push)", () => {
+  const query = { owner: "o", repo: "r", token: "tok", baseRef: "main", headSha: "sha-head" };
+  const read = async () =>
+    (await import("../../src/services/task-pr-base-changes.js")).readPrChangedPaths(query);
+
+  it("lists a rename as both paths and leaves Markdown out", async () => {
+    fake.request.mockResolvedValueOnce({
+      files: [{ filename: "b.go", previous_filename: "a.go" }, { filename: "README.md" }],
+    });
+    expect([...(await read())!].sort()).toEqual(["a.go", "b.go"]);
+  });
+
+  it("answers null when GitHub gives no list or fails", async () => {
+    fake.request.mockResolvedValueOnce({});
+    expect(await read()).toBeNull();
+    fake.request.mockRejectedValueOnce(new Error("offline"));
+    expect(await read()).toBeNull();
+  });
+});

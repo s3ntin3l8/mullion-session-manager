@@ -1510,6 +1510,14 @@ export const tasks = sqliteTable(
     // Capped, so two such PRs cannot keep refreshing each other; cleared by a
     // recorded merge or a return to the worker.
     staleBaseRefreshes: integer("stale_base_refreshes").notNull().default(0),
+    // The push of a reviewing task held until an approved task that changes the
+    // same files has merged (task-ahead-hold.ts). `startedAt` stays after the
+    // hold ends: it says this worker round (`reviewingAt`) already had one.
+    aheadHoldStartedAt: integer("ahead_hold_started_at", { mode: "timestamp" }),
+    aheadHoldEndedAt: integer("ahead_hold_ended_at", { mode: "timestamp" }),
+    aheadHoldTaskId: integer("ahead_hold_task_id"),
+    // The card's line; null when no hold is on.
+    aheadHoldNote: text("ahead_hold_note"),
     // Issue #1039 — the PR head SHA a review round's ingested findings were
     // actually about, recorded at every ingest write alongside
     // reviewFindingsIngestedSessionId above (task-reconciler.ts's

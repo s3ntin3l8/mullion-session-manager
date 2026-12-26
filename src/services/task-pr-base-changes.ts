@@ -137,8 +137,36 @@ const paths = (compare: Compare): Set<string> =>
   new Set(
     (compare.files ?? [])
       .flatMap((f) => [f.filename, f.previous_filename])
-      .filter((p): p is string => p !== undefined && !MARKDOWN.test(p)),
+      .filter((p): p is string => p !== undefined && isCountedPath(p)),
   );
+
+/** Whether a path counts for this check and for the hold before the push. */
+export const isCountedPath = (file: string): boolean => !MARKDOWN.test(file);
+
+/**
+ * The counted files a pull request changes against its base, a rename as both
+ * paths; `null` when they cannot be read. A truncated list holds what it has.
+ */
+export async function readPrChangedPaths(query: {
+  owner: string;
+  repo: string;
+  token: string;
+  baseRef: string;
+  headSha: string;
+}): Promise<Set<string> | null> {
+  try {
+    const compare = await githubRequest<Compare>(
+      query.token,
+      query.owner,
+      query.repo,
+      "GET",
+      `/compare/${encodeURIComponent(query.baseRef)}...${query.headSha}?per_page=1`,
+    );
+    return compare.files ? paths(compare) : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * `current`, `stale` with the files both sides changed, or `unknown` (a failed

@@ -56,7 +56,8 @@ export type PrCheckRunsSource =
   | "approval-gate"
   | "park-release"
   | "manual-rerun"
-  | "stale-reason-clear";
+  | "stale-reason-clear"
+  | "ahead-hold";
 
 /** Once per task per hour — see the header. */
 const warnUnreadableCheckRuns = createThrottledWarn(60 * 60_000);

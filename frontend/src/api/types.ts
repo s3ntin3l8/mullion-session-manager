@@ -1676,6 +1676,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // reason) behind the four CI-hold reasons above, or for "off-branch" where
   // the worktree is and what to do. Null otherwise.
   ciHoldNote: string | null;
+  /** Why a reviewing task's branch is not pushed yet; null or absent when it is not held. */
+  aheadHoldNote?: string | null;
   // Re-runs of the failed jobs accepted for the returned head; `ci-still-red` names it.
   ciRerunCount: number;
   // The open issue a "ci-unfixable" park waits on; the task resumes when it closes.

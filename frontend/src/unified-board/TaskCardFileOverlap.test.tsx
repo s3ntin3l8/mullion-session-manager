@@ -84,3 +84,15 @@ describe("a file-overlap hold (#4158)", () => {
     expect(taskNextStep(queued).lead).toBe(`${REASON}.`);
   });
 });
+
+describe("a hold before the push", () => {
+  const NOTE = "Waiting for #9 to merge first (both change match.go)";
+  const held = makeTask({ id: 1, status: "reviewing", aheadHoldNote: NOTE });
+
+  it("shows on the reviewing card and is the next-step sentence", () => {
+    tasks = [held];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(taskNextStep(held).lead).toBe(`${NOTE}.`);
+  });
+});

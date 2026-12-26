@@ -21,6 +21,8 @@ export interface ApprovalStateRow {
   reviewPostFailed?: boolean;
   /** The ingested review ended unfinished (#3348). Optional so a row that omits it reads as finished. */
   lastReviewUnfinished?: boolean | null;
+  /** The push is held for an approved task to merge (task-ahead-hold.ts). */
+  aheadHoldNote?: string | null;
 }
 
 // #2234 — an approving review whose findings are in leaves the task waiting
@@ -44,6 +46,8 @@ export function deriveApprovalState(
   // #4523 — the approval does not cover what the worktree holds; the card says so.
   if (row.needsHumanReason === "off-branch") return null;
   if (isParkedWithoutCommit(row)) return "awaiting-human";
+  // A held round is not on GitHub yet: it asks nothing of a human.
+  if (row.aheadHoldNote) return null;
   // A turn-capped Hermes review can still read as approving; the sweep will
   // not merge it (#3348). A row that omits the flag (or a session review,
   // which never sets it) reads as finished.
@@ -75,6 +79,8 @@ export interface ReviewPhaseRow {
   prNumber?: number | null;
   /** The last GitHub sync/push failure; optional so a row that omits it reads as none. */
   githubSyncError?: string | null;
+  /** The push is held (task-ahead-hold.ts); the card says why itself. */
+  aheadHoldNote?: string | null;
 }
 
 /** What the spawn pass needs to be willing to start a reviewer at all. */
@@ -137,6 +143,7 @@ export function deriveReviewPhase(
   if (row.status !== "reviewing" || row.reviewSessionId !== null) return none;
   if (row.needsHumanReason === "off-branch") return none; // #4523 — nothing will start
   if (isParkedWithoutCommit(row)) return none;
+  if (row.aheadHoldNote) return none; // no review until the push
   // A dispatched run is a live review, like a session: nothing is "coming".
   if (typeof row.reviewRunId === "string") return none;
   if (!canSpawnReviewer(row, ctx)) {

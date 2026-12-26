@@ -54,6 +54,8 @@ import {
 import {
   draftPrRetryBackoff,
   maybeOpenDraftPR,
+  processAheadHolds,
+  pushForReview,
   retryStrandedDraftPRs,
 } from "./task-reconciler-draft-pr.js";
 import { processHermesDispatch, processHermesRuns } from "./task-reconciler-hermes.js";
@@ -250,6 +252,9 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // outstanding needs to keep being retried regardless of what's currently
   // claimed/in_progress.
   await processMergeRequests(app);
+  // Right after the merges, so a push held for one of them goes out this tick
+  // and its review is dispatched below.
+  await processAheadHolds(app);
   // A hand-merge never sets mergeRequestedAt, so the sweep above never sees it
   // and only the (best-effort) webhook would close the issue: poll for it.
   await repollUnmergedDoneTasks(app, finishMergedDoneTask);
@@ -564,7 +569,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
                 shellTail,
                 derivedStatus: derived.status,
                 checkReviewingGate,
-                openDraftPr: maybeOpenDraftPR,
+                openDraftPr: pushForReview,
               });
             }
           });

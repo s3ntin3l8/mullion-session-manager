@@ -28,6 +28,7 @@ import {
   REBASE_ATTEMPT_STALE_MS,
   rebaseWorkerFinished,
 } from "./task-auto-rebase.js";
+import { isAheadHeld } from "./task-ahead-hold.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { recordRebasePushAncestry } from "./task-rebase-ancestry.js";
 import {
@@ -387,7 +388,7 @@ export async function pushFinishedRebases(app: FastifyInstance): Promise<void> {
     rows.map(({ task, project }) =>
       // Skips a task whose slow work is still running.
       runTaskStep(app, task.id, async () => {
-        await pushFinishedRebase(app, task, project);
+        if (!isAheadHeld(task)) await pushFinishedRebase(app, task, project);
       }),
     ),
   );
