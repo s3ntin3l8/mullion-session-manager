@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `rebase_interrupted_by` text;

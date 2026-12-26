@@ -29,6 +29,7 @@ import {
   rebaseWorkerFinished,
 } from "./task-auto-rebase.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
+import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { openDraftPRForTask } from "./task-promote.js";
 import { recordRebasePushAncestry } from "./task-rebase-ancestry.js";
 import {
@@ -38,6 +39,11 @@ import {
   unfinishedRebaseReason,
 } from "./task-rebase-tip.js";
 import { recordMergeError } from "./task-merge-human.js";
+import {
+  isWorkerHostUnreachable,
+  noteRebaseOutage,
+  noteRebaseOutageError,
+} from "./task-rebase-outage.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { clearUnpushedHoldState, isUnpushedHoldSyncError } from "./task-unpushed-hold.js";
@@ -175,6 +181,8 @@ function clearDivergedPark(app: FastifyInstance, taskId: number): void {
     .update(tasks)
     .set({
       headDivergence: null,
+      // The head moved, so no outage on record can give this attempt back.
+      rebaseInterruptedBy: null,
       ...(row.needsHumanReason === "head-diverged" ? { needsHumanReason: null } : {}),
       ...(isUnpushedHoldSyncError(row.githubSyncError) ? { githubSyncError: null } : {}),
     })
@@ -199,6 +207,10 @@ async function sweepTask(
     attempts.set(task.id, state);
   }
   if (state.settled) return false;
+  // #4285 — while the pause lasts no read below is even attempted.
+  if (await isProjectGitHubPaused(app, project)) {
+    noteRebaseOutage(app, task, "github-rate-limit");
+  }
   if (Date.now() < state.retryAfter) return false;
 
   // Past its window (or ended early) the attempt's worker need not be alive,
@@ -223,7 +235,12 @@ async function sweepTask(
   // stopped rebase/merge is a half-finished rebase.
   const hostId = resolveTaskWorkerHost(app, task);
   const tip = await readTip(app, task, hostId);
-  if (tip === null) return skip("the worktree cannot be read");
+  if (tip === null) {
+    if (await isWorkerHostUnreachable(app, hostId)) {
+      noteRebaseOutage(app, task, "host-unreachable");
+    }
+    return skip("the worktree cannot be read");
+  }
   if (tip === "unsupported") {
     return skipForNow("the worker's host agent cannot report the worktree");
   }
@@ -282,7 +299,9 @@ async function sweepTask(
       return skipForNow("the branch does not contain the base commit it was to be rebased onto");
     }
   } else {
-    const prHead = await readPrHeadSha(app, task, project);
+    const prHead = await readPrHeadSha(app, task, project, (err) =>
+      noteRebaseOutageError(app, task, err),
+    );
     // The worker (or an earlier tick) already pushed this head.
     if (prHead === tipSha) {
       state.settled = true;
@@ -308,6 +327,10 @@ async function sweepTask(
   }
   const detail = outcome.detail ? `: ${outcome.detail}` : "";
   logOnce(app, task.id, state, `push failed (${outcome.reason})${detail}`);
+  // The push reports a failure rather than throwing: ask what is down now.
+  if (await isWorkerHostUnreachable(app, hostId)) {
+    noteRebaseOutage(app, task, "host-unreachable");
+  }
   // Every outcome below that does not settle or prompt (dirty tree, no
   // worktree, approval pending, ...) retries on a backoff, not every tick.
   state.retryAfter = Date.now() + RETRY_BACKOFF_MS;
@@ -357,6 +380,7 @@ async function pushFinishedRebase(
     // Issue #4351 — a push is a changing step: not on a held host, and counted.
     return (await onTaskHost(app, task, () => sweepTask(app, task, project))) ?? false;
   } catch (err) {
+    noteRebaseOutageError(app, task, err);
     app.log.warn({ err, taskId: task.id }, "task rebase push: sweep failed");
     return false;
   }

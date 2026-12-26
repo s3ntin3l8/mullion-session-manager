@@ -1806,6 +1806,14 @@ export const tasks = sqliteTable(
     // could not run (fail open: never recorded as true). Cleared when a new
     // attempt is spawned and wherever rebaseAttempts is reset.
     rebasePushContainedBaseTip: integer("rebase_push_contained_base_tip", { mode: "boolean" }),
+    // The outage that interrupted the current rebase attempt (#4285,
+    // task-rebase-outage.ts): its worker's host was unreachable, or GitHub's
+    // rate limit stopped Mullion. Such an attempt is given back if the PR head
+    // never moved. Cleared like the attempt's other markers; kept when the
+    // give-backs are spent, for the park message.
+    rebaseInterruptedBy: text("rebase_interrupted_by", {
+      enum: ["host-unreachable", "github-rate-limit"],
+    }),
     // The PR head a red-CI auto-return last sent to the worker. A red check on
     // this SAME head means the worker came back without pushing a fix (a lost
     // runner or abandoned job is not something code can change), so Mullion

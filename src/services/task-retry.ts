@@ -105,6 +105,7 @@ export async function enqueueRetry(
       rebaseAttempts: 0,
       // A fresh budget starts with no push-time ancestry fact.
       rebasePushContainedBaseTip: null,
+      rebaseInterruptedBy: null,
       // Spelled out so the reset below never reads as a queued resume.
       resumeQueued: hasBranch,
       // Clear the prior attempt's leftovers so the retry carries no old

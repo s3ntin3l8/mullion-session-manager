@@ -22,6 +22,7 @@ import {
   baseOutranMessage,
   settleRapidRebaseExit,
 } from "./task-auto-rebase.js";
+import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
 import { judgeConflictReturn } from "./task-conflict-return.js";
 import { MAX_REBASE_OUTRUNS } from "./worker-rapid-exit.js";
 import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
@@ -300,7 +301,10 @@ async function resolveConflictingReview(
   await settleRapidRebaseExit(app, task, project);
   // #4353 — a conflict round handed off this very tick is judged here.
   await judgeConflictReturn(app, task, project);
-  if (project.autoApprove && task.rebaseAttempts < MAX_REBASE_ATTEMPTS) {
+  if (
+    project.autoApprove &&
+    (task.rebaseAttempts < MAX_REBASE_ATTEMPTS || isInterruptedRebaseUnjudged(task))
+  ) {
     const outcome = await attemptAutoRebase(app, task, project, baseRef, { alreadySettled: true });
     if (outcome === "blocked") {
       parkConflict(
