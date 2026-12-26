@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.95](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.94...v0.3.95) (2026-12-26)
+
+
+### Features
+
+* **files:** the checkout picker also works in the Files view ([519b504](https://github.com/s3ntin3l8/mullion-session-manager/commit/519b50497fdeaec94feeffb3c1aed8706f9bb081))
+* **git:** a checkout picker in Source Control shows the project on any host ([94499b7](https://github.com/s3ntin3l8/mullion-session-manager/commit/94499b7b26f810884976bd0334e7abcc9ef6c56e))
+* **tasks:** hold a review until the reviewer's usage limit resets ([8329235](https://github.com/s3ntin3l8/mullion-session-manager/commit/8329235facfa7f7616c5f157237d9dbd9a707589))
+* **tasks:** hold new tasks while a host is overloaded ([beb1b16](https://github.com/s3ntin3l8/mullion-session-manager/commit/beb1b16616f10d277aba9434a5287f2ca27e9a7c))
+* **tasks:** show each task's CPU use and share in the slots panel ([e2bfbf1](https://github.com/s3ntin3l8/mullion-session-manager/commit/e2bfbf1c86bc198322d51430eda94d1c3d426615))
+* **windows:** limit background sessions together with a job object ([275920b](https://github.com/s3ntin3l8/mullion-session-manager/commit/275920b2d4f14a89123726eda3c77dc0da301b27))
+
+
+### Bug Fixes
+
+* **files:** a terminal file link on another host opens the primary's copy ([3ffcf6a](https://github.com/s3ntin3l8/mullion-session-manager/commit/3ffcf6ab44f1320fcec024b52ecf237fc06c86f7))
+* **files:** one checkout bound two ways does not share the unsaved-edit guard ([db98f13](https://github.com/s3ntin3l8/mullion-session-manager/commit/db98f13f923436e4664bf40e2869c94357e09ab5)), refs [#4607](https://github.com/s3ntin3l8/mullion-session-manager/issues/4607)
+* **github:** clone private repos with a contents token, and say why pre-provision skips a host ([#4616](https://github.com/s3ntin3l8/mullion-session-manager/issues/4616)) ([f3a1509](https://github.com/s3ntin3l8/mullion-session-manager/commit/f3a1509460fb82e1e199ad12d881ab2c7d0c58e4))
+* **hosts:** detect agent usage limits and clear stale session states on every host ([3ff975a](https://github.com/s3ntin3l8/mullion-session-manager/commit/3ff975abfff468eb60109cb74fec6439325ead7e))
+* **tasks:** an over-budget suggestions round can reset the main checkout ([88f4a4b](https://github.com/s3ntin3l8/mullion-session-manager/commit/88f4a4b4c2a00fc71a19d8323549c2f6e9b5a272)), refs [#4593](https://github.com/s3ntin3l8/mullion-session-manager/issues/4593)
+* **tasks:** do not let a worker round push over commits a person added to the pull request branch ([979b8c1](https://github.com/s3ntin3l8/mullion-session-manager/commit/979b8c1d7ead17ffeeca1a3390b0190929c8d14e))
+* **tasks:** re-run a cancelled CI job after approval too, and offer the re-run button ([867c60c](https://github.com/s3ntin3l8/mullion-session-manager/commit/867c60c4e0c95a0a5d24b7c9320135b4f9a781cf))
+* **tasks:** recover a task left in_progress without a session when the server stops mid-dispatch ([cf328b3](https://github.com/s3ntin3l8/mullion-session-manager/commit/cf328b3877ace685441109b4ab02f593ed023b4e))
+* **windows:** pass Codex folder paths in a form that survives Git Bash ([#4617](https://github.com/s3ntin3l8/mullion-session-manager/issues/4617)) ([bf41e8d](https://github.com/s3ntin3l8/mullion-session-manager/commit/bf41e8d17acb58794ff48469ec8529bba76d6012))
+
 ## [0.3.94](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.93...v0.3.94) (2026-12-26)
 
 
