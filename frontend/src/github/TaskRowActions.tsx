@@ -32,9 +32,9 @@ const OFF_HINT = " — Task Master is off";
  * need the whole task (its session, its review state), so a task the store
  * has not loaded shows nothing rather than a guess.
  *
- * Approve is one tap from a list, so it arms first (#3011's precedent). The
- * one case a row can't host — a tracking epic's "close it anyway?" — opens
- * the task, whose detail asks.
+ * Approve is one tap from a list, so it arms first (#3011's precedent). What a
+ * row can't host — a tracking epic's "close it anyway?", and what to do with
+ * open review findings — opens the task, whose detail asks.
  */
 export function TaskRowActions({
   taskId,
@@ -128,13 +128,15 @@ function TaskRowButtons({
               disabled={!tmOn || running !== null}
               onConfirm={() =>
                 void run("approve", () => actions.approve()).then((outcome) => {
-                  if (outcome !== "tracking-epic") return;
+                  if (outcome !== "tracking-epic" && outcome !== "open-threads") return;
                   // Guidance, not a failure: a notice, and the task's detail,
                   // whose Approve asks to close the epic anyway.
                   useDashboardStore.getState().pushToast({
                     kind: "info",
                     message:
-                      "This task tracks an epic with open sub-issues: approve it from the task.",
+                      outcome === "open-threads"
+                        ? "Review findings are still open: approve it from the task."
+                        : "This task tracks an epic with open sub-issues: approve it from the task.",
                   });
                   openTask(task.id);
                 })

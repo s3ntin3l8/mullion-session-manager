@@ -75,6 +75,11 @@
     "frontend/src/unified-board/taskLanes.ts",
     "src/shared/task-queue-order.ts"
   ],
+  "tasks-approve-open-threads": [
+    "frontend/src/OpenThreadsApprovalConfirm.tsx",
+    "frontend/src/TaskActions.tsx",
+    "frontend/src/useTaskActions.ts"
+  ],
   "tasks-merge-cancelled": [
     "frontend/src/right-sidebar/RerunFailedJobsButton.tsx",
     "frontend/src/right-sidebar/TaskDetailView.tsx",

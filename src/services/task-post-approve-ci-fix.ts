@@ -138,6 +138,7 @@ async function reopen(
       supersededByPrNumber: null,
       supersededLeftoverFiles: null,
       mergeRequestedAt: null,
+      openThreadsAccepted: null,
       mergeError: null,
       mergeWaiting: false,
       mergeOverrideHeadSha: null,

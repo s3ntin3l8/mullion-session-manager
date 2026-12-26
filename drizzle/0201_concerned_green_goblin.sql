@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `open_threads_accepted` integer;

@@ -20,6 +20,11 @@ import type { TaskStatus } from "../../../src/shared/constants.js";
 /** #4490 — names the action a request is part of, so it can be undone. */
 const undoQuery = (undo?: string) => (undo ? `?undo=${undo}` : "");
 
+export interface ApproveTaskOptions {
+  force?: boolean;
+  openThreads?: "resolve" | "leave";
+}
+
 export const tasksApi = {
   undoTaskAction: (token: string) =>
     request<TaskUndoResult>(`/api/task-undo/${token}`, { method: "POST" }),
@@ -206,9 +211,12 @@ export const tasksApi = {
   // open children; the UI re-prompts the human and re-issues with
   // `force=true` to acknowledge the warning). Mirrors `deleteTask`'s own
   // `?force=true` (#1014) shape.
-  approveTask: (id: number, opts?: { force?: boolean }) =>
+  // `openThreads` answers the 409 (`open-review-threads`) an approval over
+  // still-open review findings gets.
+  approveTask: (id: number, opts?: ApproveTaskOptions) =>
     request<Task>(`/api/tasks/${id}/approve${opts?.force ? "?force=true" : ""}`, {
       method: "POST",
+      ...(opts?.openThreads ? { body: JSON.stringify({ openThreads: opts.openThreads }) } : {}),
     }),
 
   // "Merge now" / "Retry merge" — re-arms the merge sweep for a `done` task

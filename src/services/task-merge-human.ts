@@ -254,6 +254,24 @@ export async function describeBlockingThreads(
   };
 }
 
+/** #4647 — the message and summary for a PR with changes requested whose
+ * conversations are also open. Mullion's own count only when its last verdict is
+ * not an approving one. Null: none count, or they could not all be read. */
+export async function describeChangesRequestedThreads(
+  result: PrReviewThreadsResult,
+  resolveMullionLogins: (viewerLogin: string | null) => Promise<ReadonlySet<string>>,
+  countOwn: boolean,
+): Promise<{ message: string; detail: MergeBlockedThreads | null } | null> {
+  if (result.truncated || result.threads.every((t) => t.isResolved)) return null;
+  const foreign = await foreignOpenThreads(result, resolveMullionLogins);
+  const count = countOwn ? result.threads.filter((t) => !t.isResolved).length : foreign.length;
+  if (count === 0) return null;
+  return {
+    message: `${count} review conversation${count === 1 ? " is" : "s are"} still open; changes were requested on the PR`,
+    detail: foreign.length > 0 ? summarizeBlockedThreads(foreign) : null,
+  };
+}
+
 /** Summarise foreign open threads for the task card (capped). */
 export function summarizeBlockedThreads(
   threads: PrReviewThreadsResult["threads"],

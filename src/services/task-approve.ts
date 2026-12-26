@@ -55,6 +55,11 @@ export type ApproveOutcome =
   // already exists" retry case this is adjacent to).
   | { ok: false; reason: "cas-lost"; prUrl: string; prNumber: number };
 
+export interface ApproveOptions {
+  /** A human chose to have Mullion's open review threads resolved (#4647). */
+  resolveOpenThreads?: boolean;
+}
+
 /**
  * Promotes a "reviewing" task's PR to non-draft/ready-for-review and flips
  * the task to "done" — the exact sequence a human's approve click runs,
@@ -74,8 +79,11 @@ export async function approveTask(
   task: TaskRow,
   project: ProjectRow,
   via: "approve" | "auto-approve",
+  opts: ApproveOptions = {},
 ): Promise<ApproveOutcome> {
-  return withReviewReturnHeld(app, task.id, () => promoteAndComplete(app, task, project, via));
+  return withReviewReturnHeld(app, task.id, () =>
+    promoteAndComplete(app, task, project, via, opts),
+  );
 }
 
 async function promoteAndComplete(
@@ -83,6 +91,7 @@ async function promoteAndComplete(
   task: TaskRow,
   project: ProjectRow,
   via: "approve" | "auto-approve",
+  opts: ApproveOptions,
 ): Promise<ApproveOutcome> {
   // #4523 — a commit off the branch would be left out of the merge and then
   // lost with the worktree.
@@ -114,6 +123,8 @@ async function promoteAndComplete(
       mergeError: null,
       mergeWaiting: false,
       mergeOverrideHeadSha: null,
+      // #4647 — only a human's explicit choice, never auto-approve.
+      openThreadsAccepted: via === "approve" && opts.resolveOpenThreads ? new Date() : null,
       // A human approving past a failed approving-review post acts on the hold
       // (holdsForReviewPost); leave it set and processMergeRequests would skip
       // the merge on every tick.

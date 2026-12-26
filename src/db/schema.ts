@@ -1753,6 +1753,11 @@ export const tasks = sqliteTable(
     // "blocked-threads"`. Only meaningful while that reason is set; null when
     // the thread list was unavailable (the generic message stands).
     mergeBlockedThreads: text("merge_blocked_threads"),
+    // #4647 — a human approved over a non-approving verdict and chose to have
+    // Mullion's own review threads resolved. Written by the approve route in the
+    // same write that sets `done`; cleared on send-back, on reopen and when a
+    // review is ingested. Auto-approve never sets it.
+    openThreadsAccepted: integer("open_threads_accepted", { mode: "timestamp" }),
     // #758 — how many times the merge sweep has spawned a worker to resolve
     // a real conflict (`dirty` mergeableState) with the base branch. A
     // deliberately SEPARATE counter/cap from `autoReturnRounds` above: this

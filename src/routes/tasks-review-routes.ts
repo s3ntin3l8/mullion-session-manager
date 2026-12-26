@@ -32,6 +32,8 @@ import { CLEARED_REVIEW_RUN, hasReviewHandle } from "../services/task-review-han
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
 import { releaseLimitedReviewSession } from "../services/task-review-session-hold.js";
 import { isParkedWithoutCommit } from "../services/task-unchanged-round.js";
+import { countOpenThreads, resolveAcceptedOpenThreads } from "../services/task-accepted-threads.js";
+import { isApprovingVerdict } from "../services/task-prompt.js";
 
 export function registerTaskReviewRoutes(
   app: FastifyInstance,
@@ -77,6 +79,11 @@ export function registerTaskReviewRoutes(
     const project = getProjectOr404(existing.projectId);
     if (!project) return reply.notFound("Project not found");
 
+    const openThreads = (request.body as { openThreads?: unknown } | null | undefined)?.openThreads;
+    if (openThreads !== undefined && openThreads !== "resolve" && openThreads !== "leave") {
+      return reply.badRequest('openThreads must be "resolve" or "leave"');
+    }
+
     // #1020 — advisory-only tracking-epic guard. An Approve that would close
     // a tracking epic (`subIssueTotal > 0`) with outstanding OPEN children
     // (`subIssueTotal - subIssueCompleted > 0`) used to close the parent
@@ -110,9 +117,28 @@ export function registerTaskReviewRoutes(
       });
     }
 
+    // #4647 — approving over findings that are still open needs an answer.
+    if (openThreads === undefined && !isApprovingVerdict(existing.lastReviewVerdict)) {
+      const counts = await countOpenThreads(app, existing, project);
+      if (counts && counts.own > 0) {
+        return reply.code(409).send({
+          statusCode: 409,
+          error: "Conflict",
+          message:
+            `${counts.own} review conversation${counts.own === 1 ? "" : "s"} opened by Mullion ` +
+            `${counts.own === 1 ? "is" : "are"} still open. ` +
+            'Re-issue with openThreads "resolve" or "leave".',
+          code: "open-review-threads",
+          openThreads: counts,
+        });
+      }
+    }
+
     // Issue #4351 — the promotion pushes from the task's host.
     const outcome = await onTaskHost(app, existing, () =>
-      approveTask(app, existing, project, "approve"),
+      approveTask(app, existing, project, "approve", {
+        resolveOpenThreads: openThreads === "resolve",
+      }),
     );
     if (!outcome) {
       return reply.conflict("The task's host is being updated, approve again after it");
@@ -161,6 +187,8 @@ export function registerTaskReviewRoutes(
           );
       }
     }
+    // With merge-on-approve off no sweep runs, so this is the one try.
+    if (!project.mergeOnApprove) await resolveAcceptedOpenThreads(app, outcome.task, project);
     return outcome.task;
   });
 

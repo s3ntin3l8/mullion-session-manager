@@ -826,6 +826,8 @@ async function ingestReviewOutcome(
       // A fresh review of the current head supersedes any carried
       // approval — the verdict above is now earned, not inherited.
       approvalCarriedAt: null,
+      // #4647 — an approval over findings does not cover a new review's.
+      openThreadsAccepted: null,
       // Task 409707 — anchors reannounceInconclusiveReviewsAfterGrace's
       // grace window; see that column's own doc comment in schema.ts.
       lastReviewVerdictAt: new Date(now),

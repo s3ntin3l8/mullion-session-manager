@@ -1453,7 +1453,13 @@ non-Abandon-path task) are not gated either way.
   dropping uncommitted work. On a tracking epic with open sub-issues,
   Approve is advisory, not blocking — it 409s with a warning the task detail
   turns into a two-stage confirmation, and re-POSTing with `?force=true`
-  closes it anyway.
+  closes it anyway. Approving over review findings asks too: when the last
+  verdict is not an approving one and Mullion's own review conversations are
+  still open, the task detail offers **Resolve them and approve**, **Approve and
+  leave them open** and **Cancel**. Resolving posts one comment on the pull
+  request saying a person approved with the findings open; other people's
+  conversations are never touched. See
+  [`tasks-internals.md`](tasks-internals.md#approving-over-open-review-findings-4647).
 - **Superseded** (`reviewing → done`, automatic) — the task's PR was closed
   (or its auto-rebase ran) and the branch holds nothing beyond the base. The
   task is `done` with `endedSupersededAt` set: there is nothing to merge, so the
@@ -2473,7 +2479,9 @@ extensive design comments.
   [`tasks-internals.md`](tasks-internals.md#merge-on-approve) for what each
   `mergeable_state` means and what the sweep does about it, and
   [`tasks-internals.md`](tasks-internals.md#auto-rebase-758) if the project
-  has `autoApprove` on and the PR is `dirty`.
+  has `autoApprove` on and the PR is `dirty`. In a repository that requires
+  resolved conversations, "N review conversations are still open" is the cause:
+  resolve them on GitHub, or choose **Resolve them and approve** at Approve.
 - **The task detail says "Merge status could not be confirmed".** The merge request
   timed out on the wire, and a timeout does not say whether GitHub applied it.
   The sweep first re-reads the PR: if it merged, the task is finished as usual;
