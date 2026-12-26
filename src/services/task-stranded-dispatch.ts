@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { resolveHostBranches } from "./host-git.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { killSession } from "./session-lifecycle.js";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import {
@@ -95,6 +96,11 @@ function unlinkedWorkers(app: FastifyInstance, taskId: number) {
  * fresh claim from its retry (a claim leaves an earlier spell's `baseSha` and
  * `seedDelivered` in place), so the task's host is asked: an existing branch is
  * resumed, never cut again. `null` while the host cannot answer.
+ *
+ * The host asked is the one the retry dispatcher will resume on, never
+ * `tasks.workerHostId`, which it does not read. The two differ without a
+ * worker session row only where no worker ran, so the branch left there holds
+ * no work and the task is claimed afresh.
  */
 async function branchSurvives(
   app: FastifyInstance,
@@ -103,7 +109,7 @@ async function branchSurvives(
   if (task.branchName === null) return false;
   const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
   if (!project) return false;
-  const hostId = task.workerHostId ?? project.hostId;
+  const hostId = resolveTaskWorkerHost(app, task, { hostId: project.hostId });
   const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
   if (cwd === null) return false;
   const branches = await resolveHostBranches(app, hostId, cwd);

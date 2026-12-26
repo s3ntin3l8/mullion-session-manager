@@ -223,6 +223,25 @@ describe("recovery of a dispatch the server stopped in (#4408)", () => {
     expect(row(id).resumeQueued).toBe(false);
   });
 
+  it("asks the host the retry would resume on, not the old reservation's", async () => {
+    // Placed on another host, stopped before any worker session row.
+    const id = await legacyRow({ workerHostId: "host-b" });
+    const second = useBackend();
+    const branches = vi
+      .spyOn(hostGitModule, "resolveHostBranches")
+      .mockImplementation(async (_app, hostId) => ({
+        ok: true,
+        value: hostId === "host-b" ? [{ name: BRANCH, isCurrent: false }] : [],
+      }));
+    await restart();
+    await started(id);
+
+    expect(branches).toHaveBeenCalledWith(expect.anything(), "local", "/srv/proj");
+    expect(second.createWorktree).toHaveBeenCalled();
+    expect(second.resumeTaskWorktree).not.toHaveBeenCalled();
+    expect(row(id).resumeQueued).toBe(false);
+  });
+
   it("waits for the host of an old row, and survives a failed write", async () => {
     const id = await legacyRow({});
     useBackend();

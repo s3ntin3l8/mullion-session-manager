@@ -2317,7 +2317,8 @@ process is safe. A fresh claim goes back to `claimed` with `release()`'s own
 column changes. A retry or park resume (`tasks.dispatchReservation = "retry"`,
 written by the reservation and cleared by the final write and `release()`) goes
 back with `resumeQueued: true`, so its branch is resumed and never cut again. A
-row from before that column has no marker: the task's host is asked whether
+row from before that column has no marker: the host a retry would resume on
+(`resolveTaskWorkerHost`, not the reservation's `workerHostId`) is asked whether
 `branchName` exists there, an existing branch is resumed, and the row waits
 while the host cannot answer. First, any `active` session
 of the task that no task links is ended (and gives up ownership of the worktree,
