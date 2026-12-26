@@ -64,6 +64,14 @@ import {
   severityPrefix,
   type FindingKind,
 } from "./task-review-kind.js";
+import {
+  REBASE_SIGNING_HINT,
+  fetchBranchHint,
+  rebaseConflictHints,
+  type RebaseConflictInfo,
+} from "./task-prompt-git.js";
+
+export type { RebaseConflictInfo };
 
 /**
  * Greedily wraps `text` to `width` columns, breaking on whitespace and
@@ -1210,7 +1218,8 @@ export function buildRejectPrompt(
   const rejection = opts.feedback
     ? `A human reviewed this task and requested changes:\n\n${opts.feedback}`
     : "A human reviewed this task and asked for more work on it.";
-  return `${preamble}${SECTION_BREAK}${rejection}${SECTION_BREAK}${taskSpec(opts.task)}`;
+  const body = `${rejection}\n\n${fetchBranchHint(opts.branchName)}.`;
+  return `${preamble}${SECTION_BREAK}${body}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }
 
 /**
@@ -1229,6 +1238,8 @@ export function buildRejectFollowUpPrompt(opts: {
     : "A human reviewed this task and asked for more work on it.";
   const lines = [
     rejection,
+    "",
+    `${fetchBranchHint(opts.branchName)}.`,
     "",
     `Keep working on ${opts.branchName} in the same worktree: address the feedback, re-run the`,
     "repo's verification gate, and commit. Ending your turn sends the task back to review.",
@@ -1702,9 +1713,10 @@ export function buildCiFailurePrompt(
   const failureKind = workflowOnly ? "workflow" : "check";
   const failure =
     `A CI ${failureKind} failed on this task's PR after it reached review.\n\n${actionsSummary}\n\n${checks}` +
+    `${fetchBranchHint(opts.branchName)}. ` +
     (workflowOnly
-      ? "Pull the latest changes and inspect the failed run in GitHub Actions for validation or startup errors. Fix the cause if this PR can address it, then commit and finish again. "
-      : "Pull the latest changes, read the failing check's log, and fix it — then commit and finish again. ") +
+      ? "Then inspect the failed run in GitHub Actions for validation or startup errors. Fix the cause if this PR can address it, then commit and finish again. "
+      : "Then read the failing check's log, and fix it — then commit and finish again. ") +
     "Mullion pushes the branch itself when you do; do not `git push`." +
     (opts.ciUnfixablePath
       ? "\n\nSome failures cannot be fixed from this PR: an upstream advisory with no patched " +
@@ -1756,7 +1768,8 @@ export function buildReviewFeedbackPrompt(
 ): string {
   const preamble = buildTaskMasterPreamble(opts);
   const feedback = `An automated review of your work found the following:\n\n${opts.findings}`;
-  return `${preamble}${SECTION_BREAK}${feedback}${SECTION_BREAK}${taskSpec(opts.task)}`;
+  const body = `${feedback}\n\n${fetchBranchHint(opts.branchName)}.`;
+  return `${preamble}${SECTION_BREAK}${body}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }
 
 /**
@@ -1776,6 +1789,8 @@ export function buildSuggestionsPrompt(
     "",
     opts.suggestions,
     "",
+    `${fetchBranchHint(opts.branchName)}.`,
+    "",
     "Apply the ones you agree with. Skip any you judge wrong or out of scope, and",
     "say why in your final message. Keep each change small and do not widen the",
     "scope of this task. Run the repo's verification gate again before you commit.",
@@ -1788,52 +1803,6 @@ export function buildSuggestionsPrompt(
   ].join("\n");
   return `${preamble}${SECTION_BREAK}${body}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }
-
-/** The files a mechanical rebase stopped on, as the prompt reports them. */
-export interface RebaseConflictInfo {
-  paths: string[];
-  /** The subset that is generated output (a head containing "Code generated"). */
-  generated?: string[];
-}
-
-/**
- * The rebase hints both conflict prompts share: the conflicted paths when
- * known, the rule for a generated file, and the migration-number check. A
- * conflict is always resolved by rebasing, never by merging the base branch in.
- */
-function rebaseConflictHints(baseRef: string, conflicts?: RebaseConflictInfo): string {
-  const listed = conflicts?.paths ?? [];
-  const generated = conflicts?.generated ?? [];
-  const paths =
-    listed.length > 0
-      ? `The rebase stopped on: ${listed.map((p) => `\`${p}\``).join(", ")}.\n\n`
-      : "";
-  const generatedNote =
-    generated.length > 0
-      ? `These conflicted files are generated ("Code generated" in their header): ${generated
-          .map((p) => `\`${p}\``)
-          .join(", ")}. Do not hand-merge them: resolve the source they are generated from, ` +
-        "then regenerate them with the repo's generator.\n\n"
-      : "";
-  return (
-    paths +
-    generatedNote +
-    'Any file whose header says "Code generated" is generated output: resolve its source, ' +
-    "regenerate it with the repo's generator, and do not hand-merge it.\n\n" +
-    "After the rebase, check for duplicate numeric prefixes in migration directories: " +
-    `\`git ls-tree --name-only origin/${baseRef} <migrations dir>/\` against the same on your branch ` +
-    "(and `git ls-tree --name-only HEAD <migrations dir>/`). If your branch's migration number " +
-    "is now taken on the base, renumber your migration(s) past the base's highest.\n\n" +
-    "Never merge the base branch into this branch: always rebase, so history stays linear and " +
-    "the diff holds only this task's own changes."
-  );
-}
-
-/** A rebase started while signing was on keeps that choice in its own
- * `gpg_sign_opt` file, which `commit.gpgsign=false` does not override (#4378). */
-const REBASE_SIGNING_HINT =
-  "If signing fails on `git rebase --continue`, run `git rebase --abort` and start the rebase " +
-  "again.";
 
 /**
  * The auto-rebase worker's prompt (`task-reconciler.ts`'s `attemptAutoRebase`,
@@ -1869,8 +1838,7 @@ export function buildRebasePrompt(
   const instructions =
     `Your pull request for ${opts.branchName} has a merge conflict with ${opts.baseRef} that is ` +
     "blocking it from being merged.\n\n" +
-    `Run \`git fetch origin\` first. If \`origin/${opts.branchName}\` has commits you lack, rebase ` +
-    `onto that first so the push does not drop them, then rebase onto the latest ` +
+    `${fetchBranchHint(opts.branchName)}, then rebase onto the latest ` +
     `\`origin/${opts.baseRef}\` and resolve every conflict. ${REBASE_SIGNING_HINT}\n\n` +
     "Generated files are not merged by hand. If a conflicted file is generated (a lockfile, a " +
     "secrets or import-boundary baseline, a snapshot, a timing table such as a shard-durations " +
@@ -1954,6 +1922,7 @@ export function buildPrReviewCommentsPrompt(
         "Do not fetch or act on those. If a comment above only makes sense with them, say so in " +
         "your final message instead of guessing.\n\n"
       : "") +
+    `${fetchBranchHint(opts.branchName)}. ` +
     "Address each one, then finish your turn as usual. You don't need to reply on GitHub or " +
     "resolve the thread yourself — Mullion picks up your commits and re-checks automatically.";
   return `${preamble}${SECTION_BREAK}${feedback}${SECTION_BREAK}${taskSpec(opts.task)}`;

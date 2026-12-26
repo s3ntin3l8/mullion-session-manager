@@ -54,7 +54,8 @@
 import { GitHubRateLimitError } from "./github-fetch.js";
 import type { FastifyInstance } from "fastify";
 import type { ComparedPush } from "./git-push.js";
-import type { tasks, projects } from "../db/schema.js";
+import { tasks, type projects } from "../db/schema.js";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { resolveGitHubToken, resolveWorkflowWriteToken } from "./github-integration.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import {
@@ -72,6 +73,7 @@ import {
   resolveHostGitStatus,
   resyncHostStaleWorktree,
   resolveHostBaseRef,
+  inspectHostHeadDivergence,
   pushHostBranch,
   resolveRepoRef,
 } from "./host-git.js";
@@ -587,6 +589,50 @@ function workflowRefusalDetail(stderr: string, hasPullRequest: boolean): string 
   return `GitHub refused the push over workflow permission, which the approval check did not see${quoted}. ${advice}`;
 }
 
+/** Shows a refused push on a `reviewing` task's card (`head-diverged`, with
+ * what the worktree has against the remote tip). Another hold is left alone. */
+async function parkDiverged(
+  app: FastifyInstance,
+  task: TaskRow,
+  hostId: string,
+  remoteHeadSha: string | undefined,
+): Promise<void> {
+  const inspected = remoteHeadSha
+    ? await inspectHostHeadDivergence(
+        app,
+        hostId,
+        task.worktreePath!,
+        task.branchName!,
+        remoteHeadSha,
+      )
+    : null;
+  const info = inspected?.ok && !inspected.value.unknown ? inspected.value : null;
+  app.db
+    .update(tasks)
+    .set({
+      needsHumanReason: "head-diverged",
+      headDivergence: info ? JSON.stringify(info) : null,
+    })
+    .where(
+      and(
+        eq(tasks.id, task.id),
+        eq(tasks.status, "reviewing"),
+        or(isNull(tasks.needsHumanReason), eq(tasks.needsHumanReason, "head-diverged")),
+      ),
+    )
+    .run();
+}
+
+/** A push that went through ends a `head-diverged` park. */
+function clearDivergedPark(app: FastifyInstance, task: TaskRow): void {
+  if (task.needsHumanReason !== "head-diverged") return;
+  app.db
+    .update(tasks)
+    .set({ needsHumanReason: null, headDivergence: null })
+    .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, "head-diverged")))
+    .run();
+}
+
 /** The push every caller below shares, once preparePromotion (and, on the
  * create sub-path, resolveBaseBranch) has already succeeded. `pushBranch`
  * is idempotent (a plain `git push -u origin <branch>`, no `--force` — see
@@ -635,8 +681,17 @@ async function pushForPromotion(
         { taskId: task.id },
         "task promote: the worktree is only behind the task's branch on origin — not pushed",
       );
+    } else {
+      clearDivergedPark(app, task);
     }
     return null;
+  }
+  // #4409 — checked before the stderr patterns: this detail quotes commit subjects.
+  if (value.foreignRemoteCommits) {
+    const detail = value.detail ?? "The pull request branch has commits the worktree never had";
+    await parkDiverged(app, task, worktreeHostId, value.remoteHeadSha);
+    recordGithubSyncError(app, task.id, detail);
+    return { ok: false, reason: "push-failed", detail };
   }
   // Backstop for a host whose agent cannot report workflow paths: GitHub
   // refuses a workflow edit pushed without `workflows` permission, so say
