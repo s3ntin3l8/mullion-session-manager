@@ -443,7 +443,7 @@ function SourceControlView({
                   {pullError}
                 </ErrorText>
               )}
-              {pullError === INTERRUPTED_PULL_MESSAGE && effectiveProjectId != null && (
+              {pullError === INTERRUPTED_PULL_MESSAGE && (
                 <FinishPull
                   key={effectiveProjectId}
                   projectId={effectiveProjectId}
