@@ -245,7 +245,8 @@ the live parent, typed in once the parent is idle
 `src/services/child-finish-notifier.ts`).
 
 - **Finished its turn** or **exited**: the child's name and id, with up to 2 KiB
-  of its final message quoted as the child's own output.
+  of its final message quoted as the child's own output. A turn is reported once:
+  Claude Code's `idle_prompt` notification a minute later does not repeat it.
 - **Stopped on an API error** (a `stop_failure` hook): for example `Child session
 12 ("docs") stopped on an API error (rate_limit), resets 14:05 UTC. It is still
 running; prompt it to continue.` The reset time is there when the provider

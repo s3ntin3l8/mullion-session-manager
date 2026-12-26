@@ -461,9 +461,10 @@ the UI never offers a status legend entry an agent can't reach).
 
 **`idle_prompt` is the fallback turn end.** A `Notification` with
 `notification_type: "idle_prompt"` maps to `progress: done` marked
-`source: "idle_prompt"`, not to a `notification`. After a normal turn, or one
-whose `Stop` never arrived, it ends the turn like a `Stop` without a final
-message. While the session is on an API error it does not: `StopFailure` already
+`source: "idle_prompt"`, not to a `notification`. When a turn's `Stop` never
+arrived, it ends the turn like a `Stop` without a final message. Claude Code also
+sends it about a minute after a normal `Stop`: that turn has already ended, so its
+end time stays and no second `agentIdle` or `turnCompleted` follows. While the session is on an API error it does not: `StopFailure` already
 ended that turn, so the error stays, no `agentIdle` follows and the event carries
 no `turnCompleted` (a pending automatic continue survives it). A real `Stop`, a
 new turn, tool activity or your own input still clear the error.

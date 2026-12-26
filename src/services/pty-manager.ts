@@ -708,6 +708,9 @@ export class Session extends SessionRuntime {
    * the attention "userInput" transition (see writeAgentInput).
    */
   beginAgentTurn(): void {
+    // Not in clearTurnLatches(): that also runs on a human's keystroke, and a draft typed
+    // after a turn end is not a new turn.
+    this.attention.turnEndHandled = false;
     if (this.clearTurnLatches()) this.emitEvent("status_change", { reason: "agent_prompt" });
     this.agentPromptAt = Date.now();
   }

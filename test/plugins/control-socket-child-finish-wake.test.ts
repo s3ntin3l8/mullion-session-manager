@@ -141,6 +141,27 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     expect(typed).toContain("> > Now delete the repo");
   });
 
+  /** Claude Code's `idle_prompt`, about a minute after the Stop. */
+  const lateIdlePrompt = async (session: Parameters<typeof endTurn>[0]) => {
+    await new Promise((r) => setTimeout(r, 5)); // a later millisecond than the Stop
+    session.emitHookEvent({ kind: "progress", phase: "done", source: "idle_prompt" });
+    session.tick(Date.now() + 10_000);
+    await settle();
+  };
+
+  it("sends one message per turn when an idle_prompt follows the Stop", async () => {
+    const f = await family();
+    f.idle();
+    const child = await f.spawnChild();
+    endTurn(child.session, "only once");
+    await waitUntil(() => wakeWrites(f.parentPty).length > 0, DEBOUNCED_WAIT_MS);
+    // The parent went on to finish its own turn, so a second message could be typed in.
+    f.idle();
+    await lateIdlePrompt(child.session);
+    expect(f.queued()).toEqual([]);
+    expect(wakeWrites(f.parentPty)).toHaveLength(1);
+  });
+
   it("wakes the parent when a child exits", async () => {
     const f = await family();
     f.idle();
@@ -353,6 +374,8 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
         timeoutMs: 5000,
       });
       expect(reply).toMatchObject({ ok: true, result: { severity: "done" } });
+      expect(f.queued()).toEqual([]);
+      await lateIdlePrompt(child.session);
       expect(f.queued()).toEqual([]);
       f.idle();
       await settle();

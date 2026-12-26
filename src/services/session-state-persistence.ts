@@ -367,6 +367,7 @@ export function applyStoredState(
   // the turn is latched AND nothing is outstanding — the same condition
   // resolveDeferredTurnEnd() checks before firing.
   if (attention.lastTurnEndedAt !== null) {
+    attention.turnEndHandled = true;
     attention.turnEndPingSent =
       filterOutstandingBackgroundTasks(attention.backgroundTasks).length === 0;
   }

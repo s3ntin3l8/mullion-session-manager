@@ -171,6 +171,7 @@ function setup(enabled = true) {
       lastAssistantMessage: null,
       currentTodo: null,
       lastTurnEndedAt: null,
+      turnEndHandled: false,
       turnEndPingSent: false,
       turnPromptSource: null,
       workFinishedAt: null,

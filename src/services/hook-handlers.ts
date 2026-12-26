@@ -145,6 +145,7 @@ export interface SessionHookContext {
   lastTurnEndedAt: number | null;
   turnResumedAt: number | null;
   turnOpen: boolean;
+  turnEndHandled: boolean;
   turnEndPingSent: boolean;
   /**
    * Issue #1735 — who authored the current turn, as the CLI's turn-start
@@ -403,9 +404,11 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // Claude Code's `idle_prompt` follows a StopFailure about a minute later.
       // The turn already ended, on the error: it is not a second, completed one.
       const idleAfterError = progress.source === "idle_prompt" && ctx.errorState === "api_error";
-      if (progress.phase === "done" && !progress.terminatedByError && !idleAfterError) {
-        extras.turnCompleted = true;
-      }
+      // It also follows a normal Stop by about a minute. Ending that turn again would repeat
+      // the "Finished" ping (and a parent's child message). It still ends a turn with no Stop.
+      const idleAfterTurnEnd = progress.source === "idle_prompt" && ctx.turnEndHandled;
+      const endsTurn = progress.phase === "done" && !idleAfterError && !idleAfterTurnEnd;
+      if (endsTurn && !progress.terminatedByError) extras.turnCompleted = true;
       // Issue #4197 — the agent loop moved on: no tool call is still running.
       ctx.toolInFlight = null;
       ctx.emitEvent("status_change", extras);
@@ -452,6 +455,15 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
         ctx.clearIfConfirmedKind("question");
         // Everything below ends the turn or clears the error: neither applies.
         if (idleAfterError) return;
+        if (idleAfterTurnEnd) {
+          // A tool failure reported after the turn end (a background agent's) is still over.
+          ctx.errorState = "idle";
+          ctx.errorAt = null;
+          ctx.errorDetail = null;
+          ctx.cancelDeferred("toolFailure");
+          return;
+        }
+        ctx.turnEndHandled = true;
         // Rich statuses — latches the `finished` status (see
         // SessionInfo.lastTurnEndedAt's doc comment for why this must be a
         // latch rather than read off attentionState.confirmedKind). Stays
@@ -530,7 +542,10 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
           ctx.resolveDeferredTurnEnd();
         }
       }
-      if (progress.phase !== "done") ctx.turnResumedAt = ctx.now;
+      if (progress.phase !== "done") {
+        ctx.turnResumedAt = ctx.now;
+        ctx.turnEndHandled = false;
+      }
       // Any progress signal (thinking/generating/done) proves the agent
       // loop is alive and advancing — a previous tool failure was either
       // handled or superseded by the agent's own recovery, so the error
@@ -1018,6 +1033,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       ctx.lastTurnEndedAt = null;
       ctx.turnResumedAt = ctx.now;
       ctx.turnOpen = true;
+      ctx.turnEndHandled = false;
       // Issue #3970 — the previous turn's final message is superseded.
       ctx.lastAssistantMessage = null;
       // Issue #1735 — the "the work is done" signal is released with the
