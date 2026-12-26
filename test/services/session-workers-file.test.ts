@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  sessionWorkersPath,
+  writeSessionWorkersFile,
+} from "../../src/services/session-workers-file.js";
+import {
+  cleanupSessionFiles,
+  sweepOrphanedSessionTmpDirs,
+} from "../../src/services/session-files-cleanup.js";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-workers-"));
+});
+
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe("writeSessionWorkersFile", () => {
+  it("writes the number alone, and only when it changed", () => {
+    const file = sessionWorkersPath(dir, "7");
+    writeSessionWorkersFile(dir, "7", 8);
+    expect(fs.readFileSync(file, "utf8")).toBe("8");
+
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(file, past, past);
+    writeSessionWorkersFile(dir, "7", 8);
+    expect(fs.statSync(file).mtimeMs).toBeLessThan(Date.now() - 30_000);
+
+    writeSessionWorkersFile(dir, "7", 3);
+    expect(fs.readFileSync(file, "utf8")).toBe("3");
+    expect(fs.readdirSync(dir)).toEqual(["7.workers"]);
+  });
+
+  it("is removed with the session's files, a left-over temporary file too", async () => {
+    writeSessionWorkersFile(dir, "7", 8);
+    fs.writeFileSync(path.join(dir, "7.workers.new"), "8");
+
+    await cleanupSessionFiles(dir, "7");
+
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe("the orphan sweep", () => {
+  it("removes a dead session's workers files", async () => {
+    writeSessionWorkersFile(dir, "7", 8);
+    fs.writeFileSync(path.join(dir, "7.workers.new"), "8");
+
+    const swept = await sweepOrphanedSessionTmpDirs(dir, (ids) => new Set(ids), new Set(), 0);
+
+    expect(swept).toBe(1);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+});

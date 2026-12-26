@@ -558,3 +558,13 @@ saved, not silently dropped at launch time.
 | `SSH_AUTH_SOCK`          | set to `MULLION_SSH_AUTH_SOCK`'s configured path when that's non-empty; otherwise this session's inherited ambient `SSH_AUTH_SOCK` (if any) is left untouched; otherwise, on a host that materializes an SSH-agent bridge socket, set to that path (`<SESSIONS_DIR>/ssh-agent.sock`) — resolved once at process boot, not per session; see [`ssh-agent.md`](ssh-agent.md)'s Precedence section                                                                                                                                                                                                |
 
 Additionally, resource governor concurrency caps (`VITEST_MAX_WORKERS` and `PYTEST_XDIST_AUTO_NUM_WORKERS` for `pytest -n auto`) are computed once at session spawn based on available host cores and 1-minute load average (on Windows, the average number of busy logical cores over about the last minute) via `computeAdaptiveWorkers()`, while `MAKEFLAGS` is sized to `-j <cores> -l <cores>` from raw cores to rely on make's native load-limiting backoff, unless explicitly pre-set in the session environment.
+
+A background session (Task Master worker or child session) starts with the resource manager's number instead, in `-j` too, and its bash and zsh command shells follow later numbers: see [`sessions.md`](sessions.md#the-current-number-in-each-command). It gets these as well:
+
+| Variable                | Description                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------- |
+| `MULLION_WORKERS_FILE`  | `<sessionsDir>/<id>.workers`: the current number of test workers (forward slashes on Windows) |
+| `MULLION_WORKERS_SET`   | the number Mullion last set; a variable holding something else is not replaced                |
+| `MULLION_WORKERS_KEEP`  | which of `vitest`, `pytest` and `make` were set by someone else                               |
+| `BASH_ENV`              | Mullion's file that reads the number, after your own `BASH_ENV`                               |
+| `MULLION_USER_BASH_ENV` | your own `BASH_ENV`, when you had one                                                         |

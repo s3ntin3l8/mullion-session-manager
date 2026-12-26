@@ -510,6 +510,7 @@ export class SessionRuntime {
   // toInfo()'s public surface, just as injectAgentGuide is not.
   readonly taskId: number | undefined;
   readonly background: boolean;
+  private readonly workerNumber?: () => number | undefined;
   /**
    * Whether this session's scope runs in the background pool, for resource
    * sampling. Unlike `background`, it includes task sessions and is restored
@@ -942,6 +943,7 @@ export class SessionRuntime {
     smallModel?: string;
     taskId?: number;
     background?: boolean;
+    workerNumber?: () => number | undefined;
     gitIdentity?: GitIdentity;
     githubAuthMode?: SessionGithubMode;
   }) {
@@ -992,6 +994,7 @@ export class SessionRuntime {
     this.githubAuthMode = opts.githubAuthMode;
     this.taskId = opts.taskId;
     this.background = opts.background ?? false;
+    this.workerNumber = opts.workerNumber;
     this.inBackgroundPool = this.taskId !== undefined || this.background;
     this.env = opts.env ?? {};
     this.projectId = opts.projectId ?? null;
@@ -1539,6 +1542,7 @@ export class SessionRuntime {
       background: this.background,
       gitIdentity: this.gitIdentity,
       githubAuthMode: this.githubAuthMode,
+      workers: this.workerNumber?.(),
     });
     this.hooksActive = plan.hooksActive;
     this.hookEmits = plan.hookEmits;

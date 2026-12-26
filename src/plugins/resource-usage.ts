@@ -36,11 +36,15 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
   app.decorate("resourceManager", manager);
   // After the manager's own sample listener, so it reads this sample's decision.
   const stopFollowing = followResourceManager(app, sampler);
+  // Also after the manager's: each background session's number, in its file.
+  const stopWriting = sampler.onSample(() => app.pty.writeWorkerNumbers(manager.current()));
+  app.pty.setWorkerNumberSource((id) => manager.workersForLaunch(id));
   const unsubscribe = app.pty.onBackgroundSpawn(() => sampler.sync());
   // A session adopted before this plugin registered has already spawned.
   app.addHook("onReady", async () => sampler.sync());
   app.addHook("onClose", async () => {
     unsubscribe();
+    stopWriting();
     manager.stop();
     sampler.stop();
     await stopFollowing();

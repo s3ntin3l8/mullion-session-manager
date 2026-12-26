@@ -6,6 +6,7 @@ import {
   getUserShellRecoverKeys,
   mergePaths,
 } from "./user-shell-env.js";
+import { isShimBashEnv } from "./shell-integration.js";
 
 // Mullion-owned config keys (see src/plugins/env.ts's schema) that must
 // never bleed from the server process into a spawned terminal session.
@@ -106,6 +107,12 @@ const RUNTIME_ONLY_SERVER_ENV_KEYS = [
   "MULLION_FORWARDER_PATH",
   "MULLION_FORWARDER_NODE",
   "MULLION_WORKTREES_IN_DOT_WT",
+  // A background session's test-worker file (shell-integration.ts). Its
+  // BASH_ENV is handled in buildSessionEnv, which gives the user's own back.
+  "MULLION_WORKERS_FILE",
+  "MULLION_WORKERS_SET",
+  "MULLION_WORKERS_KEEP",
+  "MULLION_USER_BASH_ENV",
   // The service's own rotated log path (scripts/run-with-env.sh): a child
   // server inheriting it would open a second writer on the same file.
   "MULLION_LOG_FILE",
@@ -297,6 +304,11 @@ export function buildSessionEnv(
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const env = { ...base };
+  // Started from inside a background session: BASH_ENV is that server's shim.
+  if (env.BASH_ENV && isShimBashEnv(env.BASH_ENV)) {
+    if (env.MULLION_USER_BASH_ENV) env.BASH_ENV = env.MULLION_USER_BASH_ENV;
+    else delete env.BASH_ENV;
+  }
   for (const key of SERVER_ENV_KEYS) {
     delete env[key];
   }

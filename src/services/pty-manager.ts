@@ -24,6 +24,7 @@ import { deriveInstanceId, type SessionLiveness } from "./session-process.js";
 import { getScopeBackend } from "./scope/index.js";
 import { TERMINATE_SPAWN_WAIT_MS } from "./terminate-budget.js";
 import { sessionSocketPath } from "./scope/dtach.js";
+import { writeSessionWorkersFile } from "./session-workers-file.js";
 import type { BackgroundPoolLimits, ScopeBackend } from "./scope/types.js";
 import {
   cleanupSessionFiles,
@@ -39,7 +40,7 @@ export { getSkipPermissionFlag, SKIP_PERMISSION_FLAGS } from "./launch-plan.js";
 // (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
 // re-export). Re-exported below so every existing backend importer of this
 // module keeps working unchanged.
-import type { NotificationEvent } from "../shared/types.js";
+import type { HostResources, NotificationEvent } from "../shared/types.js";
 
 export type { NotificationEvent };
 
@@ -906,6 +907,7 @@ export class PtyManager {
   // `scope` getter below.
   private scopeBackend: ScopeBackend | null = null;
   private readonly backgroundSpawnListeners = new Set<() => void>();
+  private workerNumberSource?: (id: string) => number;
   // A caller-supplied backend, bypassing platform selection. Tests use it to
   // inject a stub; production never sets it.
   private readonly scopeOverride: ScopeBackend | undefined;
@@ -1240,6 +1242,7 @@ export class PtyManager {
         projectReviewerAgent: opts.projectReviewerAgent,
         model: opts.model,
         smallModel: opts.smallModel,
+        workerNumber: () => this.workerNumberSource?.(opts.id),
         taskId: opts.taskId,
         background: opts.background,
         gitIdentity: opts.gitIdentity,
@@ -1328,6 +1331,26 @@ export class PtyManager {
   /** Whether the session's agent is in a turn, as its hooks report it. */
   agentInTurn(id: string): boolean {
     return this.withSession(id, false, (session) => session.agentInTurn);
+  }
+
+  /** Where a launching background session gets its number of test workers. */
+  setWorkerNumberSource(source: (id: string) => number): void {
+    this.workerNumberSource = source;
+  }
+
+  /** Writes each running background session's number of test workers to its file. */
+  writeWorkerNumbers(resources: HostResources | null): void {
+    if (!resources) return;
+    for (const id of this.backgroundSessionIds()) {
+      const workers = resources.sessions[id]?.workers;
+      if (workers === undefined) continue;
+      try {
+        writeSessionWorkersFile(this.sessionsDir, id, workers);
+      } catch (err) {
+        // The next sample tries again.
+        console.warn(`[pty-manager] could not write the workers file for session ${id}:`, err);
+      }
+    }
   }
 
   /** Called after a background session's spawn settles. Returns the unsubscribe. */

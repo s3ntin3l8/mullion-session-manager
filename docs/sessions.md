@@ -395,9 +395,11 @@ could borrow keeps its own 45% quota until it is relaunched.
 Each host calculates how many cores its background sessions get together and
 each one's share (`services/resource-manager.ts`, evaluated after each
 [resource reading](architecture.md#resource-readings)). The cores for all are
-applied to the limit above. **The shares and worker numbers are not applied
-yet:** no limit and no environment variable follows from them. The host capacity
-report carries them as `resources`, absent while no background session runs.
+applied to the limit above. The worker numbers reach each session's next command
+(see [the current number in each command](#the-current-number-in-each-command)).
+**The shares are not applied yet:** no limit follows from them. The host
+capacity report carries both as `resources`, absent while no background session
+runs.
 
 With N the logical cores, G the guaranteed cores (the "Guaranteed for tasks" percent
 above), B the most that may be borrowed ("May borrow up to" percent of N rounded
@@ -435,6 +437,39 @@ a server restart, only the measured use counts.
 cores for all, so that a test run keeps its workers when borrowed cores are
 taken back. At most one worker per GB of memory still available to background
 sessions (not counted on macOS), at least 2, at most N.
+
+### The current number in each command
+
+A background session starts with the manager's number in `VITEST_MAX_WORKERS`,
+`PYTEST_XDIST_AUTO_NUM_WORKERS` and the `-j` of `MAKEFLAGS`. Whenever the number
+changes it is written to `<sessionsDir>/<id>.workers`, and the next command shell
+reads it from there (`MULLION_WORKERS_FILE`), using builtins only. A test run
+that already started keeps its workers.
+
+A variable is replaced only while it holds the number Mullion last set
+(`MULLION_WORKERS_SET`), and `MAKEFLAGS` only while it is exactly Mullion's own.
+A value from the session's environment, a startup file or in front of a command
+is left alone. The one limit: a value set in front of a command that equals the
+current number cannot be told apart from it. A missing or invalid file changes
+nothing and prints nothing.
+
+Only bash and zsh command shells read the new number: bash through `BASH_ENV`
+(your own `BASH_ENV` still runs first), zsh through the `ZDOTDIR` shim's
+`.zshenv`, which only a session whose `$SHELL` is zsh has; a `~/.zshenv` that
+sets `ZDOTDIR` sends later zsh shells past it, so they keep the launch value.
+`sh`, `dash`,
+PowerShell, cmd and fish keep the launch value, as does a shell started with a
+cleared environment. Interactive sessions are not affected.
+
+Which shell each agent CLI runs its commands in, from documentation and source
+(December 2026; none was started to check, and a CLI release can change it):
+
+| CLI         | Linux and macOS                                                                                                                                                                                                                    | Windows                                                                                                                                               |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `CLAUDE_CODE_SHELL`, else a bash or zsh `$SHELL`, else zsh, then bash ([env vars](https://code.claude.com/docs/en/env-vars)): **current number**. Some sandboxed commands drop `BASH_ENV` and keep the launch value                | Git Bash for the Bash tool: **current number**. The PowerShell tool keeps the launch value ([tools](https://code.claude.com/docs/en/tools-reference)) |
+| Codex       | the account's login shell (not `$SHELL`), `-lc` or `-c` ([`shell_detect.rs`](https://github.com/openai/codex/blob/main/codex-rs/shell-command/src/shell_detect.rs)): **current number** for bash, and zsh when `$SHELL` is zsh     | PowerShell, else cmd: keeps the launch value                                                                                                          |
+| opencode    | the configured shell, else `$SHELL`, else zsh (macOS) or bash (Linux), `-c` ([`shell/select.ts`](https://github.com/anomalyco/opencode/tree/v2.6.7/packages/core/src/shell)): **current number**. fish or nu keep the launch value | the configured shell or `$SHELL`, else PowerShell first: keeps the launch value unless that shell is Git Bash                                         |
+| agy         | closed source. Its tool description names `bash -c`, which would read the current number; **not verified**                                                                                                                         | not verified: assume it keeps the launch value                                                                                                        |
 
 ## The subagent registry
 

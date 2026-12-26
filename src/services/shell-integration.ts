@@ -1,7 +1,19 @@
-import { mkdirSync, openSync, writeSync, closeSync, constants as fsConstants } from "node:fs";
+import {
+  mkdirSync,
+  openSync,
+  writeSync,
+  closeSync,
+  readFileSync,
+  renameSync,
+  lstatSync,
+  unlinkSync,
+  constants as fsConstants,
+} from "node:fs";
 import path from "node:path";
 import { hostLoad1m } from "./host-load.js";
 import { computeAdaptiveWorkers, getAvailableHostCores } from "./host-resources.js";
+import { shellPath } from "./session-workers-file.js";
+import { BASH_ENV_CONTENT, ZSH_WORKERS_SNIPPET } from "./shell-workers-snippet.js";
 
 // Injects an OSC 7 ("here is my current working directory") announcement
 // into a session's interactive shell — issue: sidebar worktree display.
@@ -74,9 +86,9 @@ function sourceUserDotfile(file: string): string {
 /**
  * Writes the four zsh ZDOTDIR shim files under `<sessionsDir>/shell-
  * integration/zsh/`. Idempotent and cheap (a handful of small text files) —
- * called once per PtyManager construction, not per session, and simply
- * overwrites on every call so an upgraded Mullion's shim content is always
- * current rather than stuck on whatever version first wrote the directory.
+ * called on every launch of a zsh session, and rewrites
+ * any file whose content differs, so an upgraded Mullion's shim content is
+ * always current rather than stuck on whatever version first wrote the directory.
  *
  * All FOUR startup files are shimmed, not just `.zshrc` — this is required,
  * not a stylistic choice. `ZDOTDIR` points at this shim directory from spawn
@@ -92,35 +104,68 @@ function sourceUserDotfile(file: string): string {
 export function ensureShellIntegrationFiles(sessionsDir: string): string {
   const zdotdir = path.join(sessionsDir, "shell-integration", "zsh");
   mkdirSync(zdotdir, { recursive: true });
-  writeShimFileSync(path.join(zdotdir, ".zshenv"), sourceUserDotfile(".zshenv"));
+  writeShimFileSync(
+    path.join(zdotdir, ".zshenv"),
+    sourceUserDotfile(".zshenv") + ZSH_WORKERS_SNIPPET,
+  );
   writeShimFileSync(path.join(zdotdir, ".zprofile"), sourceUserDotfile(".zprofile"));
   writeShimFileSync(path.join(zdotdir, ".zlogin"), sourceUserDotfile(".zlogin"));
   writeShimFileSync(path.join(zdotdir, ".zshrc"), zshrcContent());
   return zdotdir;
 }
 
+/** Where the file `BASH_ENV` names lives, relative to the sessions directory. */
+const BASH_ENV_SHIM = ["shell-integration", "bash", "bash_env"] as const;
+
+/** Whether `value` is a `BASH_ENV` that a Mullion server set (this one or another). */
+export function isShimBashEnv(value: string): boolean {
+  return value.replaceAll("\\", "/").endsWith(`/${BASH_ENV_SHIM.join("/")}`);
+}
+
+function ensureBashEnvFile(sessionsDir: string): string {
+  const file = path.join(sessionsDir, ...BASH_ENV_SHIM);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeShimFileSync(file, BASH_ENV_CONTENT);
+  return file;
+}
+
 /**
- * Writes `content` to `filePath`, refusing to follow a symlink already at
- * that path (`O_NOFOLLOW`) — this shim's filenames are fixed and
- * predictable (".zshenv", ".zshrc", ...) even though the directory holding
- * them lives under host-local `SESSIONS_DIR` storage, so a plain
- * `writeFileSync` would silently follow a symlink an attacker with prior
- * write access to that directory had planted at one of these exact names
- * (CodeQL's js/insecure-temporary-file). `O_TRUNC`, not `O_EXCL`, since
- * these files are meant to be idempotently overwritten on every
- * `ensureShellIntegrationFiles` call (see its own doc comment) — `O_EXCL`
- * would fail outright on every call after the first.
+ * Writes `content` to `filePath` through a temporary file and a rename: other
+ * sessions' shells read these files at any moment, and must never see half of
+ * one. Unchanged content is left alone.
+ *
+ * The shim's filenames are fixed and predictable (".zshenv", ".zshrc", ...), so
+ * a symlink planted at one of them must not be followed (CodeQL's
+ * js/insecure-temporary-file): only a regular file is read, the temporary file
+ * is created exclusively, and the rename replaces a link instead of following it.
  */
 function writeShimFileSync(filePath: string, content: string): void {
-  const fd = openSync(
-    filePath,
-    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
-    0o600,
-  );
+  let exists = false;
+  try {
+    const stat = lstatSync(filePath);
+    exists = stat.isFile();
+    if (exists && readFileSync(filePath, "utf8") === content) return;
+  } catch {
+    // Not there yet.
+  }
+  const temp = `${filePath}.${process.pid}.new`;
+  try {
+    unlinkSync(temp);
+  } catch {
+    // Nothing left over.
+  }
+  const fd = openSync(temp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
   try {
     writeSync(fd, content);
   } finally {
     closeSync(fd);
+  }
+  try {
+    renameSync(temp, filePath);
+  } catch (err) {
+    unlinkSync(temp);
+    // Windows refuses while a shell has the old file open: the next launch retries.
+    if (!exists) throw err;
   }
 }
 
@@ -136,6 +181,10 @@ function writeShimFileSync(filePath: string, content: string): void {
  * from raw cores with make's native load-limiting backoff, preserving any
  * caller-pre-set values. `MULLION_HOST_CORES` is published as a convenience.
  *
+ * A background session (`workers` set) starts with the resource manager's number
+ * instead, in `-j` too, and gets what its command shells need to follow later
+ * numbers: the file, `BASH_ENV`, and the zsh shim's snippet (#4346).
+ *
  * Shell integration hook injection is a no-op for any shell this doesn't know
  * how to instrument (see this file's own doc comment). Must be called AFTER
  * `env.HOME` is already set to the real value (buildSessionEnv/session-env.ts
@@ -149,10 +198,17 @@ export function applyShellIntegrationEnv(
   shell: string,
   env: NodeJS.ProcessEnv,
   sessionsDir: string,
+  workers?: { file: string; number?: number },
 ): void {
   const totalCores = getAvailableHostCores();
   env.MULLION_HOST_CORES = String(totalCores);
-  const initialWorkers = computeAdaptiveWorkers(totalCores, hostLoad1m());
+  const initialWorkers = workers?.number ?? computeAdaptiveWorkers(totalCores, hostLoad1m());
+  // What the caller set stays theirs, even when it equals Mullion's number.
+  const kept = [
+    env.VITEST_MAX_WORKERS && "vitest",
+    env.PYTEST_XDIST_AUTO_NUM_WORKERS && "pytest",
+    env.MAKEFLAGS && "make",
+  ].filter(Boolean);
   if (!env.VITEST_MAX_WORKERS) {
     env.VITEST_MAX_WORKERS = String(initialWorkers);
   }
@@ -161,7 +217,15 @@ export function applyShellIntegrationEnv(
   }
   if (!env.MAKEFLAGS) {
     // MAKEFLAGS uses raw core capacity for -j with -l load-limiting, so make itself backs off under load.
-    env.MAKEFLAGS = `-j ${totalCores} -l ${totalCores}`;
+    env.MAKEFLAGS = `-j ${workers ? initialWorkers : totalCores} -l ${totalCores}`;
+  }
+  if (workers) {
+    env.MULLION_WORKERS_FILE = shellPath(workers.file);
+    env.MULLION_WORKERS_SET = String(initialWorkers);
+    env.MULLION_WORKERS_KEEP = kept.join(" ");
+    // Whatever the session's shell: an agent may run its commands in bash.
+    if (env.BASH_ENV) env.MULLION_USER_BASH_ENV = env.BASH_ENV;
+    env.BASH_ENV = shellPath(ensureBashEnvFile(sessionsDir));
   }
 
   // path.win32 splits on both separators, and ".exe" is dropped: on Windows

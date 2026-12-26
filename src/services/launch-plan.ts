@@ -28,6 +28,7 @@ import type { SessionGithubMode } from "./session-github-token.js";
 import { githubCredentialHelperCommand, githubWrapperBinDir } from "./session-github-helper.js";
 import type { GitIdentity } from "./git-env.js";
 import { applyShellIntegrationEnv } from "./shell-integration.js";
+import { sessionWorkersPath, writeSessionWorkersFile } from "./session-workers-file.js";
 import { writeSessionAgentGuide } from "./agent-guide.js";
 import { writeSessionBriefing } from "./project-briefing.js";
 import { writeSessionWorkflowConventions } from "./workflow-conventions.js";
@@ -288,6 +289,9 @@ export interface LaunchPlanSession {
   readonly taskId: number | undefined;
   /** See CreateSessionOptions.background (session-types.ts). */
   readonly background?: boolean;
+  /** The resource manager's number of test workers for this launch; read only
+   * for a background session. Undefined: the load-based one is used. */
+  readonly workers?: number;
 }
 
 export interface LaunchPlan {
@@ -407,7 +411,29 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // hook (ZDOTDIR shim for zsh, PROMPT_COMMAND for bash) so this session's
   // shell announces its cwd on every prompt draw, feeding Session.liveCwd.
   // A no-op for any other $SHELL — see shell-integration.ts.
-  applyShellIntegrationEnv(shell, sessionEnv, session.sessionsDir);
+  // A child session (`background`) runs like a Task Master worker.
+  const isTaskSession = session.taskId !== undefined;
+  const isBackground = isTaskSession || session.background === true;
+  applyShellIntegrationEnv(
+    shell,
+    sessionEnv,
+    session.sessionsDir,
+    isBackground
+      ? { file: sessionWorkersPath(session.sessionsDir, session.id), number: session.workers }
+      : undefined,
+  );
+  // Written now too: a relaunch must not read an earlier launch's number.
+  if (isBackground) {
+    try {
+      writeSessionWorkersFile(
+        session.sessionsDir,
+        session.id,
+        Number(sessionEnv.MULLION_WORKERS_SET),
+      );
+    } catch (err) {
+      console.warn(`[launch-plan] failed to write workers file for session ${session.id}:`, err);
+    }
+  }
   // Phase 2 (issue #172): injected AFTER the scrub above (not before), so
   // this session's own hook socket/token survive it — SERVER_ENV_KEYS lists
   // both purely so a *nested* Mullion re-scrubs them from ITS OWN sessions,
@@ -678,7 +704,6 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
         ? `${withResume} ${initialPromptArgs}`.trimEnd()
         : withResume;
 
-  const isTaskSession = session.taskId !== undefined;
   const totalCores = getAvailableHostCores();
   const taskQuotaPercent = computeTaskMasterCpuQuota(totalCores);
   // The host's resolved MULLION_SESSION_CPU_QUOTA — not process.env: env.ts
@@ -688,9 +713,7 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   const manualQuota = getHostCpuQuota();
   const validManualQuota = manualQuota && /^[1-9]\d*%$/.test(manualQuota) ? manualQuota : undefined;
   const manualQuotaPercent = validManualQuota ? Number.parseInt(validManualQuota, 10) : undefined;
-  // A child session (`background`) runs like a Task Master worker, except that
-  // an operator's lower manual quota still applies to it.
-  const isBackground = isTaskSession || session.background === true;
+  // An operator's lower manual quota still applies to a child session.
   const childQuotaPercent =
     !isTaskSession && manualQuotaPercent !== undefined && manualQuotaPercent < taskQuotaPercent
       ? manualQuotaPercent

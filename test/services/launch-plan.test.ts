@@ -1178,3 +1178,28 @@ describe("buildLaunchPlan — session TMPDIR isolation", () => {
     warnSpy.mockRestore();
   });
 });
+
+describe("buildLaunchPlan — a background session's test workers (#4346)", () => {
+  it("launches with the manager's number and writes it to the workers file", () => {
+    const sessionsDir = mkTmpDir("launch-plan-workers-");
+    delete process.env.VITEST_MAX_WORKERS;
+
+    const plan = buildLaunchPlan(baseSession({ sessionsDir, background: true, workers: 3 }));
+
+    expect(plan.env.VITEST_MAX_WORKERS).toBe("3");
+    expect(plan.env.MULLION_WORKERS_SET).toBe("3");
+    expect(fs.readFileSync(path.join(sessionsDir, "42.workers"), "utf8")).toBe("3");
+    expect(plan.env.BASH_ENV).toBeDefined();
+  });
+
+  it("leaves an interactive session as before, whatever the manager says", () => {
+    const sessionsDir = mkTmpDir("launch-plan-workers-interactive-");
+    delete process.env.BASH_ENV;
+
+    const plan = buildLaunchPlan(baseSession({ sessionsDir, workers: 3 }));
+
+    expect(plan.env.BASH_ENV).toBeUndefined();
+    expect(plan.env.MULLION_WORKERS_FILE).toBeUndefined();
+    expect(fs.existsSync(path.join(sessionsDir, "42.workers"))).toBe(false);
+  });
+});

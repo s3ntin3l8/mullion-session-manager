@@ -287,3 +287,33 @@ describe("createResourceManager", () => {
     manager.stop();
   });
 });
+
+describe("the number of test workers for a launching session (#4346)", () => {
+  function manager(ids: string[]) {
+    return createResourceManager({
+      sampler: {
+        latest: () => null,
+        average: () => ({ otherBusyCores: 0, sessions: new Map() }),
+        onSample: () => () => {},
+      } as unknown as ResourceManagerDependencies["sampler"],
+      logicalCores: () => 28,
+      sessionIds: () => ids,
+      inTurn: () => true,
+      share: () => ({ cpuPercent: 70, memoryPercent: 70 }),
+      totalMemoryBytes: () => 128 * GIB,
+      freeMemoryBytes: () => 128 * GIB,
+      log: { info: () => {}, warn: () => {} },
+    });
+  }
+
+  it("is the whole share alone, and a part of it next to working sessions", () => {
+    expect(manager([]).workersForLaunch("9")).toBe(19);
+    expect(manager(["1", "2", "3"]).workersForLaunch("9")).toBe(4);
+  });
+
+  it("counts a relaunching session once and keeps no decision", () => {
+    const relaunch = manager(["9"]);
+    expect(relaunch.workersForLaunch("9")).toBe(19);
+    expect(relaunch.current()).toBeNull();
+  });
+});
