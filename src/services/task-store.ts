@@ -118,6 +118,8 @@ const TASK_ROW_COLUMNS = {
   // the one manual re-run was spent on this parked head; the Re-run button reads them.
   ciFailureKind: tasks.ciFailureKind,
   ciFailureCause: tasks.ciFailureCause,
+  prBlockedNote: tasks.prBlockedNote,
+  prBlockedKind: tasks.prBlockedKind,
   ciManualRerunHeadSha: tasks.ciManualRerunHeadSha,
   // The head "Re-run failed jobs" was judged for on a `done` task.
   ciCancelledRerunHeadSha: tasks.ciCancelledRerunHeadSha,

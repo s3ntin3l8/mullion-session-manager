@@ -65,6 +65,7 @@ import { processHermesDispatch, processHermesRuns } from "./task-reconciler-herm
 import { finishMergedDoneTask, processMergeRequests } from "./task-reconciler-merge.js";
 import { resumeCiBlockedTasks } from "./task-ci-blocker.js";
 import { processReviewingPrState } from "./task-reconciler-pr-state.js";
+import { processBlockedPrs } from "./task-pr-blocked.js";
 import {
   processConventionalTitlesAutoEnable,
   processReleaseRequests,
@@ -242,6 +243,8 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // #2103 — the slow, all-projects safety net for a PR merged/closed under a
   // reviewing task (projects without autoApprove never reach the call above).
   await processReviewingPrState(app);
+  // #4636 — after the sweeps that end a task, so an ended one is not read.
+  await processBlockedPrs(app);
   // #2252 — after the auto-approve and merged-PR sweeps, so a task either
   // just took, or whose PR already ended, is not announced.
   await notifyApprovalsAwaitingHuman(app);

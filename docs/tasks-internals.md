@@ -2746,6 +2746,34 @@ closed to be reopened after a rebase, must survive that:
 The `reopened` webhook action is not handled. A task ended after its window
 stays ended.
 
+### Blocked pull requests nobody would merge (#4636)
+
+With auto-approve and merge-on-approve both off, neither the auto-approve sweep
+nor the merge sweep reads a task's checks. `processBlockedPrs`
+(`task-pr-blocked.ts`) covers exactly what they do not select: a task with a PR,
+no `mergedAt` and no `endedSupersededAt` that is `reviewing` in a project whose
+`autoApprove` is false or null, or `done` with `mergeRequestedAt` null. It is
+display only: it writes nothing to GitHub and never touches a task's status,
+worker, `mergeError` or `needsHumanReason` (the merge sweep and the board read
+those as a requested merge that failed).
+
+It stores two columns, set and cleared together, which the API task row returns:
+
+- `prBlockedNote`: one line, flattened, redacted and capped like `ciHoldNote`,
+  naming the first of these that applies: the red checks (latest run per name; a
+  code-scanning check with its output title), a merge conflict, or unresolved
+  review conversations when GitHub reports `blocked`.
+- `prBlockedKind`: `checks`, `code-scanning` (only when every red check is a
+  code-scanning one), `conflict` or `threads`.
+
+A read that finds none of these clears both, as does a merged or closed PR.
+Every tick also clears them, without a request, from tasks that left the covered
+states. Running checks are not a block. A lookup that did not answer (the PR,
+the check runs, the threads, or a `mergeable` GitHub is still computing) leaves
+them as they are. A task is read at most once every 5 minutes, at most 10 tasks
+per tick (longest unread first), and not while its project's GitHub credential
+is paused or Task Master is off.
+
 ### Superseded tasks and their issue (#4338)
 
 A task that ends `done` (superseded), by either route (a closed PR, or
