@@ -109,6 +109,9 @@ export interface SessionTarget {
   // nowhere else to read it from — it's DB-less, so it never saw the
   // primary's sessions.env column.
   env?: Record<string, string>;
+  // #4628 — for streams.attach() only; see CreateSessionOptions.githubAuthMode.
+  // An older agent ignores it.
+  githubAuthMode?: "task";
 }
 
 export type SpawnSessionOptions = SessionTarget;
@@ -122,6 +125,8 @@ export interface ReattachSessionOptions {
   rows: number;
   env?: Record<string, string>;
   background?: boolean;
+  /** See CreateSessionOptions.githubAuthMode. */
+  githubAuthMode?: "task";
   /** Replay a turn end the restart dropped, if it happened at/after this ms epoch. */
   replayStopSince?: number;
 }

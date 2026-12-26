@@ -883,6 +883,10 @@ export const sessions = sqliteTable(
     // deleted, and the sweep reads a missing task as "no task links this
     // session". NULL for every manual session and for rows predating the column.
     taskId: integer("task_id"),
+    // #4628 — which GitHub identity the session's own git/gh acts as, decided
+    // once at creation (services/session-github-role.ts) so it outlives the
+    // task, the parent and a restart. NULL only on rows predating the column.
+    githubRole: text("github_role", { enum: ["manual", "worker", "reviewer"] }),
     // #3982 — the session asked to be told when its pull request needs it (CI failed,
     // conflicts, a review, new comments, merged or closed). Set by the session itself
     // (`sessions.watch_pr`) or through PATCH /api/sessions/:id; the poller's

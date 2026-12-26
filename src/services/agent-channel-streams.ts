@@ -100,6 +100,7 @@ export function attachStreamQuery(opts: {
   projectId?: number;
   env?: Record<string, string>;
   background?: boolean;
+  githubAuthMode?: "task";
 }): Record<string, string> {
   return {
     id: opts.id,
@@ -110,6 +111,7 @@ export function attachStreamQuery(opts: {
     ...(opts.projectId !== undefined ? { projectId: String(opts.projectId) } : {}),
     ...(opts.env !== undefined ? { env: JSON.stringify(opts.env) } : {}),
     ...(opts.background === true ? { background: "1" } : {}),
+    ...(opts.githubAuthMode !== undefined ? { githubAuthMode: opts.githubAuthMode } : {}),
   };
 }
 

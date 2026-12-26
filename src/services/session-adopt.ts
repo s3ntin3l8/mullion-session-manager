@@ -4,6 +4,7 @@ import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { sessionCwdOnHost } from "./session-host.js";
+import { decideSessionGithubRole } from "./session-github-role.js";
 import { replayDroppedCodexStop } from "./codex-stop-replay.js";
 import { replayDroppedClaudeStop } from "./claude-stop-replay.js";
 import type { SessionInfo } from "./pty-manager.js";
@@ -23,6 +24,8 @@ export interface AttachSessionParams {
   env?: Record<string, string>;
   /** See CreateSessionOptions.background. */
   background?: boolean;
+  /** See CreateSessionOptions.githubAuthMode. */
+  githubAuthMode?: "task";
 }
 
 type SessionRow = typeof sessions.$inferSelect;
@@ -82,6 +85,8 @@ export function attachParamsFromRow(
     rows,
     // A relaunch of a child keeps its constraints.
     ...(row.parentSessionId !== null ? { background: true } : {}),
+    // #4628 — a relaunch must not fall back to the host's own GitHub login.
+    ...(decideSessionGithubRole(app, row) !== "manual" ? { githubAuthMode: "task" as const } : {}),
     // Issue #822 — row.env is the only source for it (no access to the
     // original create-time opts), same "read straight off the row" posture
     // as cwd/command above.

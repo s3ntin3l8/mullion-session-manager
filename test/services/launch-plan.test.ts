@@ -883,6 +883,11 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       expect(Number(env.GIT_CONFIG_COUNT)).toBeLessThanOrEqual(GIT_CONFIG_MAX_ENTRIES);
     });
 
+    it("blocks the push of a task-credential session with no taskId (a child, #4628)", () => {
+      const env = buildLaunchPlan(baseSession({ githubAuthMode: "task" })).env;
+      expect(entries(env).map(([k]) => k)).toContain("remote.origin.pushurl");
+    });
+
     it("puts the gh wrapper dir first on PATH, only when a credential mode is set", () => {
       const withMode = buildLaunchPlan(baseSession({ githubAuthMode: "manual" })).env;
       expect(withMode.PATH?.split(path.delimiter)[0]).toMatch(/hooks[\\/]bin$/);

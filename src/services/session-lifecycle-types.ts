@@ -1,3 +1,4 @@
+import type { SessionGithubRole } from "./session-github-role.js";
 import type { TerminalPalette } from "./terminal-query-reply.js";
 import type { UsageRoundReason } from "../shared/api-types/tasks.js";
 import type { PlacementTarget } from "./placement.js";
@@ -226,8 +227,13 @@ export type CreateSessionParams = CreateSessionBody & {
   // session with a `taskId`: the review agent is `"reviewer"` (read-only,
   // reviewer App first), every other Task Master session is a `"worker"`
   // (the default). Without a `taskId` the session is manual (the user's
-  // account). Same posture as `taskId`: set by the spawn sites, never a route.
+  // account) unless it is a child, which takes its parent's role (#4628). Same
+  // posture as `taskId`: set by the spawn sites, never a route.
   taskRole?: "worker" | "reviewer";
+  // #4628 — the GitHub role this session takes over from the one it replaces
+  // (restore, handoff, promote). Never a route's input: unset, the role follows
+  // from `taskId`/`parentSessionId` (session-github-role.ts).
+  githubRole?: SessionGithubRole;
   // Issue #4176 — what spawned this task session, stored on its `session_usage`
   // row. Set by every spawn site that passes `taskId`.
   roundReason?: UsageRoundReason;

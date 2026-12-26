@@ -431,6 +431,12 @@ unless this host has in-app auth disabled entirely (see the scope caveat near
 the top of this file), in which case every connection, including yours,
 already resolves to full scope and it takes effect.
 
+**GitHub access.** A child's `git` and `gh` never get more than yours. From a
+Task Master worker or reviewer, the child gets the same restricted token as you
+(for its own project's repository), never the user's account or the host's own
+`gh` login, and its `git push origin` is blocked. So do not delegate a push,
+merge or other write you cannot do yourself.
+
 `skipPermissions` IS honoured from inside a session, but only ever as far as
 your own session's posture allows: **a child can never be more permissive
 than the session that spawned it.** Leave it out and the child inherits your
