@@ -791,6 +791,8 @@ async function ingestReviewOutcome(
         ? { reviewFindingsIngestedSessionId: latch.sessionId }
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
+      // A new review ends any hold for a round that added no commit.
+      roundOwesCommit: false,
       // #3348 — only a Hermes run that did not complete. A session that exits
       // after writing findings is a supported completion (#576); `finished`
       // is false for it, but marking that unfinished would stop auto-approve

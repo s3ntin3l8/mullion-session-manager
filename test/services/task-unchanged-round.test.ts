@@ -20,6 +20,8 @@ import {
   openApp,
   setTask,
   mockSessionInfo,
+  mockFinishedSessionIds,
+  writeFindings,
   type TestApp,
 } from "../helpers/task-reconciler-harness.js";
 
@@ -198,5 +200,14 @@ describe("reconcileTasks — a round that added no commit waits for a person", (
     await reconcileTasks(app);
 
     expect(sessionCount(app)).toBe(before + 1);
+
+    // The new review's verdict ends the hold for good.
+    const reviewer = (await getTask(app, taskId)).reviewSessionId!;
+    writeFindings(app, taskId, 1, '{"verdict":"clean","findings":[]}');
+    mockFinishedSessionIds(app, reviewer);
+    await setTask(app, taskId, { roundOwesCommit: true });
+    await reconcileTasks(app);
+
+    expect((await getTask(app, taskId)).roundOwesCommit).toBe(false);
   });
 });
