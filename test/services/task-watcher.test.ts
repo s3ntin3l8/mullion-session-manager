@@ -997,8 +997,14 @@ describe("startTaskWatcher", () => {
 
       await vi.advanceTimersByTimeAsync(60_000);
 
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 10, { auto: true });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 11, { auto: true });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 10, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 11, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
 
       cleanup();
       vi.useRealTimers();
@@ -1020,9 +1026,18 @@ describe("startTaskWatcher", () => {
 
       await vi.advanceTimersByTimeAsync(60_000);
 
-      expect(mockEnqueueTask).not.toHaveBeenCalledWith(app, 70, { auto: true });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 71, { auto: true });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 72, { auto: true });
+      expect(mockEnqueueTask).not.toHaveBeenCalledWith(app, 70, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 71, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 72, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
 
       cleanup();
       vi.useRealTimers();
@@ -1039,7 +1054,10 @@ describe("startTaskWatcher", () => {
       const sqlText = new SQLiteSyncDialect().sqlToQuery(lastReadyTasksWhere as SQL).sql;
       expect(sqlText).toContain('"archived_at" is null');
       expect(sqlText).toContain('"status"');
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 12, { auto: true });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 12, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
 
       cleanup();
       vi.useRealTimers();
@@ -1054,7 +1072,10 @@ describe("startTaskWatcher", () => {
 
       await vi.advanceTimersByTimeAsync(60_000);
 
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 20, { auto: true });
+      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 20, {
+        auto: true,
+        overlapCheckedAt: expect.any(Date),
+      });
 
       cleanup();
       vi.useRealTimers();

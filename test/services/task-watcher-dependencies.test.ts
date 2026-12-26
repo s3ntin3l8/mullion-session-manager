@@ -213,7 +213,10 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
   // Checking the non-`app` args is both sufficient and avoids that getter
   // entirely.
   function expectClaimedWith(taskId: number) {
-    expect(mockEnqueueTask).toHaveBeenCalledWith(expect.anything(), taskId, { auto: true });
+    expect(mockEnqueueTask).toHaveBeenCalledWith(expect.anything(), taskId, {
+      auto: true,
+      overlapCheckedAt: expect.any(Date),
+    });
   }
 
   // The one sweep tick every test below drives — see the file header for

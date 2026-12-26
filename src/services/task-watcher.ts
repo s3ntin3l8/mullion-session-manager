@@ -1272,7 +1272,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         // a capacity signal, so every failure here is warn-worthy and none
         // of them should stop the sweep the way "cap" used to.
         const claimedForEpics = epics.claiming(row.id);
-        const outcome = await enqueueTask(app, row.id, { auto: true });
+        const outcome = await enqueueTask(app, row.id, { auto: true, ...fileOverlap.asOf });
         if (outcome.ok) {
           claimedForEpics();
           remaining--;

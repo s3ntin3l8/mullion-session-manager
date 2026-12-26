@@ -27,7 +27,8 @@ vi.mock("../../src/services/git-branch-changes.js", async (importOriginal) => {
   return { ...actual, readBranchChanges };
 });
 
-const { dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask, dispatchQueuedRetry } =
+  await import("../../src/services/task-claim.js");
 const { dispatchQueuedTasks, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
@@ -230,10 +231,75 @@ describe("file-overlap hold at dispatch (#4354)", () => {
     expect(row(app, task.id)).toMatchObject({ status: "in_progress", failureReason: null });
   });
 
-  it("does not hold a queued retry", async () => {
+  const at = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000);
+  const resume = { resumeQueued: true, branchName: "mullion/task-gone" };
+
+  // #4567 — auto-claim does not count a blocked task, so it can queue a resume
+  // on the same file, and the blocked task can still start first.
+  it("holds a queued resume for a task that started after it was queued", async () => {
     const { app, add } = await setup();
-    await add({ status: "in_progress" });
-    const retry = await add({ resumeQueued: true, branchName: "mullion/task-gone" });
+    const unblocked = await add({ boardOrder: 0 });
+    const parked = await add({ ...resume, boardOrder: 1, queuedAt: at(60) });
+
+    await dispatchQueuedTasks(app);
+
+    expect(row(app, unblocked.id).status).toBe("in_progress");
+    expect(row(app, parked.id)).toMatchObject({
+      status: "claimed",
+      failureReason: reasonFor(unblocked.id),
+    });
+
+    set(app, unblocked.id, { status: "reviewing" });
+    await dispatchQueuedTasks(app);
+    expect(row(app, parked.id).status).toBe("claimed");
+
+    set(app, unblocked.id, { status: "done" });
+    await sweepUntil(app, () => expect(row(app, parked.id).status).not.toBe("claimed"));
+    expect(row(app, parked.id).failureReason ?? "").not.toContain(FILE_OVERLAP_HOLD_PREFIX);
+  });
+
+  it("starts only one of a resume and a claim whose dispatches overlap", async () => {
+    const { app, add } = await setup();
+    const fresh = await add();
+    const parked = await add({ ...resume, queuedAt: at(60) });
+
+    const [first, second] = await Promise.all([
+      dispatchClaimedTask(app, fresh.id),
+      dispatchQueuedRetry(app, parked.id),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second).toMatchObject({ ok: false, reason: "file-overlap-held" });
+    expect(row(app, parked.id).status).toBe("claimed");
+  });
+
+  it("keeps a resume's reason current while every slot is taken", async () => {
+    const { app, add } = await setup({ maxConcurrent: 1 });
+    const holder = await add({ status: "in_progress", startedAt: at(0) });
+    const parked = await add({
+      ...resume,
+      queuedAt: at(60),
+      retryHostId: "gone",
+      retryStrandedOnHost: true,
+    });
+
+    await dispatchQueuedTasks(app);
+
+    // The confirmed wait for the host outlives the file hold (#3232).
+    expect(row(app, parked.id)).toMatchObject({
+      failureReason: reasonFor(holder.id),
+      retryHostId: "gone",
+      retryStrandedOnHost: true,
+    });
+    // The board offers no "Start fresh" meanwhile.
+    const res = await app.inject({ method: "GET", url: `/api/tasks/${parked.id}` });
+    expect(res.json()).toMatchObject({ retryHostId: null });
+  });
+
+  it("does not hold a retry queued while the holder was already running", async () => {
+    const { app, add } = await setup();
+    await add({ status: "in_progress", startedAt: at(60) });
+    const retry = await add({ ...resume, queuedAt: at(0) });
 
     await dispatchQueuedTasks(app);
 

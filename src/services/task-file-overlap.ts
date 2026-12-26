@@ -19,7 +19,7 @@ import { broadcastTaskEvent } from "./task-events.js";
  * changed by more than a few lines waits, so two workers do not edit the same
  * file at once. Asked twice: by `autoClaimReadyTasks` before it queues a ready
  * task (`createFileOverlapGate`), and by dispatch before it starts a queued
- * fresh claim, manual or automatic (`createStartedOverlapGate`, #4354).
+ * task (`createStartedOverlapGate`, #4354).
  */
 
 // An extension starts with a letter, so `filelength@v0.3.0` is no file.
@@ -98,6 +98,7 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       issueNumber: tasks.issueNumber,
       body: tasks.body,
       status: tasks.status,
+      startedAt: tasks.startedAt,
       sessionId: tasks.sessionId,
       worktreePath: tasks.worktreePath,
       branchName: tasks.branchName,
@@ -260,6 +261,9 @@ export interface FileOverlapCandidate {
   projectId: number;
   issueNumber: number | null;
   body: string | null;
+  /** A queued retry or resume; with `queuedAt`, narrows who holds it at start. */
+  resumeQueued?: boolean;
+  queuedAt?: Date | null;
 }
 
 /**
@@ -323,14 +327,19 @@ export async function createFileOverlapGate(
 ): Promise<{
   check(task: FileOverlapCandidate): boolean;
   claimed(task: FileOverlapCandidate): Promise<void>;
+  /** When the holders were read, as `enqueueTask` options. */
+  asOf: { overlapCheckedAt: Date };
 }> {
   const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
   // No git calls at all while no candidate names such a file.
   const active =
     avoidFileOverlap && candidates.some((c) => countedPaths(c.body, fileOverlapIgnore).length > 0);
+  // Taken before the holders are read: a start during the read is a later one.
+  const asOf = { overlapCheckedAt: new Date() };
   const holders = active ? await loadHolders(app) : [];
 
   return {
+    asOf,
     /** True when the task must wait; records why on its row. */
     check(task) {
       let reason: string | null = null;
@@ -354,7 +363,9 @@ export async function createFileOverlapGate(
 
 /**
  * Writes (or with `null` clears) a queued task's hold reason. A hold is a plain
- * wait: it ends any give-up clock, and only a hold reason is ever cleared.
+ * wait: it ends any give-up clock, and only a hold reason is ever cleared. A
+ * retry's wait for its host is left standing: only a positive "the branch is on
+ * origin" may withdraw its confirmation (#3232, task-retry-host.ts).
  */
 export function recordQueuedOverlapHold(
   app: FastifyInstance,
@@ -370,7 +381,11 @@ export function recordQueuedOverlapHold(
   if (reason === null && !current.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)) return;
   app.db
     .update(tasks)
-    .set({ failureReason: reason, dispatchHeld: false, dispatchFailingSince: null })
+    .set({
+      failureReason: reason,
+      dispatchHeld: false,
+      dispatchFailingSince: null,
+    })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
     .run();
   if (reason !== null) app.log.info({ taskId: task.id }, `task dispatch: ${reason}`);
@@ -399,12 +414,17 @@ export interface StartedOverlapGate {
  * other. Who has started is asked again every time, so a task dispatched
  * earlier in the sweep counts and a finished one releases; each holder's files
  * are read once.
+ *
+ * #4567 — a queued retry or resume waits only for a task that started after it
+ * was queued. One already running then was counted by auto-claim, or a manual
+ * retry chose to run next to it; one that started later was not counted (it
+ * was queued, such as for a GitHub blocker).
  */
 export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGate {
   const reads = new Map<number, Promise<void>>();
   const holders = new Map<number, Holder>();
-  const startedRows = (projectId: number) =>
-    selectHolderRows(
+  const holderRows = ({ projectId, resumeQueued, queuedAt }: FileOverlapCandidate) => {
+    const started = selectHolderRows(
       app,
       and(
         eq(tasks.projectId, projectId),
@@ -412,6 +432,10 @@ export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGa
         isNull(tasks.archivedAt),
       ),
     );
+    if (!resumeQueued) return started;
+    // Both columns hold whole seconds: a tie counts as started later.
+    return started.filter((row) => queuedAt && row.startedAt && row.startedAt >= queuedAt);
+  };
   const namedBy = (task: FileOverlapCandidate) => {
     const { avoidFileOverlap, fileOverlapIgnore } = getStoredSettings(app.db).taskMaster;
     return avoidFileOverlap ? countedPaths(task.body, fileOverlapIgnore) : [];
@@ -420,7 +444,7 @@ export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGa
   const peek: StartedOverlapGate["peek"] = (task) => {
     const named = namedBy(task);
     if (named.length === 0) return null;
-    for (const row of startedRows(task.projectId)) {
+    for (const row of holderRows(task)) {
       const holder = holders.get(row.id);
       if (!holder) return undefined;
       const reason = holderReason(holder, named);
@@ -435,7 +459,7 @@ export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGa
       for (;;) {
         const answer = peek(task);
         if (answer !== undefined) return answer;
-        for (const row of startedRows(task.projectId)) {
+        for (const row of holderRows(task)) {
           let read = reads.get(row.id);
           if (!read) {
             read = holderFor(app, row).then((holder) => void holders.set(row.id, holder));

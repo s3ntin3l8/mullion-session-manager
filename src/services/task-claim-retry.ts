@@ -30,6 +30,7 @@ import { decideRetryHost } from "./task-retry-host.js";
 import { holdRetry } from "./task-retry-hold.js";
 import { getHostRow } from "./host-registry.js";
 import { failQueuedTask } from "./task-queue-fail.js";
+import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
 
 // Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
 // no-branch refusal) call it through task-claim.ts's own surface.
@@ -92,6 +93,9 @@ export type RetryTaskOutcome =
         // `claimed` and is looked at again on the next sweep; it is NOT
         // failed after 6h (the give-up does not apply to this wait).
         | "retry-waiting"
+        // Issue #4567 — a task that started after this one was queued holds a
+        // file it names; the retry stays `claimed` until that one is finished.
+        | "file-overlap-held"
         // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
         // on the replacement host (the clone failed). This is the ONE
         // failure here that does NOT fail the row: the retry stays `claimed`
@@ -194,6 +198,16 @@ async function retryOnHost(
   // was queued waits without taking a concurrency slot or failing.
   const quotaHeld = runwayQuotaHold(app, task, project, command);
   if (quotaHeld) return quotaHeld;
+
+  // #4567 — before any host, checkout or slot work, like a fresh claim's check.
+  const fileOverlap = hooks.fileOverlap ?? createStartedOverlapGate(app);
+  const holdForOverlap = (detail: string): RetryTaskOutcome => {
+    recordQueuedOverlapHold(app, task, detail);
+    return { ok: false, reason: "file-overlap-held", detail };
+  };
+  const overlapped = await fileOverlap.check(task);
+  if (overlapped !== null) return holdForOverlap(overlapped);
+  recordQueuedOverlapHold(app, task, null);
 
   const seedCapable = commandSupportsSeed(command);
 
@@ -367,53 +381,68 @@ async function retryOnHost(
   // cap is not charged against the retry's budget.
   const taskMasterConfig = resolveTaskMasterConfig(app);
   const maxConcurrent = taskMasterConfig.maxConcurrent;
-  const reservation = app.db.transaction((tx) => {
-    const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (!current || current.status !== "claimed" || !current.resumeQueued) {
-      return { reserved: false as const };
-    }
-    // Defensive: enqueueRetry resets a branchless task to ready instead of
-    // queuing it, so a queued branchless row was written by something else.
-    if (!current.branchName) return { reserved: false as const, noBranch: true as const };
-    const inFlight = tx
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
-      .all();
-    if (inFlight.length >= maxConcurrent) {
-      return { reserved: false as const, capped: true as const };
-    }
-    // Issue #4016 — the per-host gate, after the global one; see
-    // dispatchClaimedTask's reservation.
-    const projectFull = projectSlotRefusal(tx, current.projectId);
-    if (projectFull !== null) return { reserved: false as const, projectFull };
-    const hostFull = hostSlotRefusal(tx, workerHostId);
-    if (hostFull !== null) return { reserved: false as const, hostFull };
-    if (hooks.isHostBusy?.(workerHostId)) {
-      return { reserved: false as const, hostBusy: true as const };
-    }
-    tx.update(tasks)
-      .set({
-        status: "in_progress",
-        claimedAt: new Date(),
-        ...NO_LOST_CONNECTION,
-        startedAt: new Date(),
-        workerHostId,
-        ...(isSlotWaitDetail(current.failureReason)
-          ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
-          : {}),
-        resumeQueued: false,
-        // Issue #3194 — the retry owns a host from here on; the waiting
-        // markers are dropped with the reservation.
-        retryHostId: null,
-        retryStrandedOnHost: false,
-      })
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
-      .run();
-    return { reserved: true as const, branchName: current.branchName, task: current };
-  });
+  const reserve = () =>
+    app.db.transaction((tx) => {
+      const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
+      if (!current || current.status !== "claimed" || !current.resumeQueued) {
+        return { reserved: false as const };
+      }
+      // Defensive: enqueueRetry resets a branchless task to ready instead of
+      // queuing it, so a queued branchless row was written by something else.
+      if (!current.branchName) return { reserved: false as const, noBranch: true as const };
+      const inFlight = tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
+        .all();
+      if (inFlight.length >= maxConcurrent) {
+        return { reserved: false as const, capped: true as const };
+      }
+      // Asked again with the slot: another task may have started meanwhile.
+      const overlap = fileOverlap.peek(current);
+      if (overlap !== null) return { reserved: false as const, overlap: { reason: overlap } };
+      // Issue #4016 — the per-host gate, after the global one; see
+      // dispatchClaimedTask's reservation.
+      const projectFull = projectSlotRefusal(tx, current.projectId);
+      if (projectFull !== null) return { reserved: false as const, projectFull };
+      const hostFull = hostSlotRefusal(tx, workerHostId);
+      if (hostFull !== null) return { reserved: false as const, hostFull };
+      if (hooks.isHostBusy?.(workerHostId)) {
+        return { reserved: false as const, hostBusy: true as const };
+      }
+      tx.update(tasks)
+        .set({
+          status: "in_progress",
+          claimedAt: new Date(),
+          ...NO_LOST_CONNECTION,
+          startedAt: new Date(),
+          workerHostId,
+          ...(isSlotWaitDetail(current.failureReason)
+            ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
+            : {}),
+          resumeQueued: false,
+          // Issue #3194 — the retry owns a host from here on; the waiting
+          // markers are dropped with the reservation.
+          retryHostId: null,
+          retryStrandedOnHost: false,
+        })
+        .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+        .run();
+      return { reserved: true as const, branchName: current.branchName, task: current };
+    });
+  let reservation = reserve();
+  // A task started whose files are not read yet: read them and ask again.
+  while ("overlap" in reservation && reservation.overlap?.reason === undefined) {
+    // The row as it is now: an edited issue may name other files.
+    const [current] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+    await fileOverlap.check(current ?? task);
+    reservation = reserve();
+  }
 
   if (!reservation.reserved) {
+    if ("overlap" in reservation && reservation.overlap?.reason !== undefined) {
+      return holdForOverlap(reservation.overlap.reason);
+    }
     if ("capped" in reservation && reservation.capped) {
       return { ok: false, reason: "cap", limit: maxConcurrent, detail: capDetail(maxConcurrent) };
     }
