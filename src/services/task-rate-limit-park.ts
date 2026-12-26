@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { CLEARED_BUDGET } from "./task-budget.js";
 import type { FastifyInstance } from "fastify";
 import { sessions, tasks } from "../db/schema.js";
 import { RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
@@ -122,6 +123,7 @@ export async function parkRateLimitedTask(
       status: "ready",
       sessionId: null,
       claimedAt: null,
+      ...CLEARED_BUDGET,
       startedAt: null,
       rateLimitUntil: reset,
       rateLimitMessage: message,

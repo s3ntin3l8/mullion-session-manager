@@ -4,6 +4,7 @@
 // declined to). Every former `continue` in this branch is a `return`:
 // the sweep has nothing left to do for this task afterwards.
 
+import { freshBudget } from "./task-budget.js";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects, type sessions } from "../db/schema.js";
@@ -213,7 +214,12 @@ export async function handoffInProgressWorker(args: {
           .update(tasks)
           .set(
             reseeded
-              ? { claimedAt: new Date(), rapidExitRetryAfter: null, ...NO_LOST_CONNECTION }
+              ? {
+                  claimedAt: new Date(),
+                  ...freshBudget(),
+                  rapidExitRetryAfter: null,
+                  ...NO_LOST_CONNECTION,
+                }
               : { rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS) },
           )
           .where(eq(tasks.id, task.id))

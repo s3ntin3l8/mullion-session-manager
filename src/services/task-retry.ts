@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { CLEARED_BUDGET } from "./task-budget.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -122,6 +123,7 @@ export async function enqueueRetry(
       retryStrandedOnHost: false,
       completedAt: null,
       claimedAt: null,
+      ...CLEARED_BUDGET,
       startedAt: null,
       sessionId: null,
       // Stale "needs a human" markers from the failed run (give-up from review).

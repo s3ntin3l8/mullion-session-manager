@@ -1,4 +1,5 @@
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
+import { CLEARED_BUDGET, freshBudget } from "./task-budget.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -633,6 +634,7 @@ async function dispatchToHost(
         .set({
           status: "in_progress",
           claimedAt: new Date(),
+          ...freshBudget(),
           ...NO_LOST_CONNECTION,
           startedAt: new Date(),
           workerHostId: placement.hostId,
@@ -711,6 +713,7 @@ async function dispatchToHost(
       .set({
         status: "claimed",
         claimedAt: null,
+        ...CLEARED_BUDGET,
         startedAt: null,
         failureReason: reason,
         failureDiagnostics: null,
