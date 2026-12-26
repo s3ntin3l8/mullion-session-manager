@@ -1682,6 +1682,10 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // reason) behind the four CI-hold reasons above, or for "off-branch" where
   // the worktree is and what to do. Null otherwise.
   ciHoldNote: string | null;
+  // Why the PR cannot be merged, where neither auto-approve nor merge-on-approve
+  // reads it, and which kind of block it is. Both null or absent otherwise.
+  prBlockedNote?: string | null;
+  prBlockedKind?: "checks" | "code-scanning" | "conflict" | "threads" | null;
   /** Why a reviewing task's branch is not pushed yet; null or absent when it is not held. */
   aheadHoldNote?: string | null;
   // Re-runs of the failed jobs accepted for the returned head; `ci-still-red` names it.

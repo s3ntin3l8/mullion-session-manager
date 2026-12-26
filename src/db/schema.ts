@@ -2312,6 +2312,15 @@ export const tasks = sqliteTable(
     // spawn a duplicate worker for work another task already owns). Null =
     // "not superseded" — the safe default for every pre-existing row.
     supersededAt: integer("superseded_at", { mode: "timestamp" }),
+    // #4636 — why the PR cannot be merged, one safe line, for a task neither the
+    // auto-approve nor the merge sweep reads. Display only; written and cleared
+    // by `task-pr-blocked.ts` alone, together with `prBlockedKind`. Null when
+    // nothing was found to block it.
+    prBlockedNote: text("pr_blocked_note"),
+    // `code-scanning` only when every red check is a code-scanning one.
+    prBlockedKind: text("pr_blocked_kind", {
+      enum: ["checks", "code-scanning", "conflict", "threads"],
+    }),
   },
   // De-dup mechanism for the watcher's poll sweep: insert-or-ignore/update
   // per (project, issue) rather than a "last-seen cursor" — see #214's
