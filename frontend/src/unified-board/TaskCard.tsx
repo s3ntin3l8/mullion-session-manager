@@ -18,6 +18,7 @@ import {
   isCiHoldReason,
   isMergeNeedsHumanReason,
   needsHumanText,
+  isUnchangedRoundPark,
   reviewPhaseText,
   reviewReturnText,
 } from "../needsHuman.js";
@@ -824,6 +825,16 @@ export function TaskCard({
           title={task.ciHoldNote || undefined}
         >
           {needsHumanText(task.needsHumanReason, task.ciHoldNote, "short")}, needs a human
+        </div>
+      )}
+      {/* The round badge below says it once a round was spent and nothing is approved. */}
+      {isUnchangedRoundPark(task) && (task.autoReturnRounds === 0 || !!task.approvalState) && (
+        <div
+          className="task-card-review-round task-card-review-round-capped"
+          role="status"
+          data-testid="unchanged-round-needs-human"
+        >
+          {needsHumanText(task.needsHumanReason)}, needs a human
         </div>
       )}
       {task.status === "reviewing" && task.needsHumanReason === "review-inconclusive" && (

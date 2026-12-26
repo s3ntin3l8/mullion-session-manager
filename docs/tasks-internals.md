@@ -1556,6 +1556,19 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   of the human's own commit is never read as a stall. A human push
   re-arms the task through the same `reannounceCappedTasksAfterHumanPush` sweep
   as before, which clears the reason with the stamp.
+- **A round that adds no commit is not reviewed again.** A round started by a
+  `changes-requested` verdict or by a human's **Send back** sets
+  `tasks.roundOwesCommit`. When it ends with the worktree HEAD still at
+  `roundStartHeadSha`, the `in_progress -> reviewing` handoff
+  (`task-unchanged-round.ts`) parks it at once: `no-progress`, or
+  `dirty-worktree` when files are uncommitted (after the commit nudge). No
+  review is dispatched, the last verdict and findings stay, and an approved task
+  that was sent back is not auto-approved. The worker's last message is kept in
+  `tasks.workerLastMessage` (2,000 characters), shown only in Mullion, and
+  cleared when the next round starts. **Re-review**, **Send back** or a human
+  push ends the hold. A worktree or start commit that cannot be read, and a
+  round that ended in a rate limit, are handled as before. A suggestions round
+  keeps its carried approval, and CI and rebase rounds keep their own handling.
 - **A review that stays inconclusive asks a human.** `reannounceInconclusiveReviewsAfterGrace`
   re-arms an inconclusive review once (`MAX_AUTOMATIC_INCONCLUSIVE_REARMS`).
   When the re-arm count has reached that bound and the latest round (a session

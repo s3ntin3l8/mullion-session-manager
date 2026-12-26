@@ -5,6 +5,7 @@ import {
   holdNeedsPerson,
   isCiHoldReason,
   isMergeNeedsHumanReason,
+  isUnchangedRoundPark,
   needsHumanText,
 } from "../needsHuman.js";
 
@@ -78,6 +79,9 @@ export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind 
       ),
       kind: "stopped",
     };
+  }
+  if (isUnchangedRoundPark(t)) {
+    return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }
   if (t.approvalState === "awaiting-human") {
     return { reason: approvalStateText(t.approvalState, t.autoReturnRounds), kind: "review" };

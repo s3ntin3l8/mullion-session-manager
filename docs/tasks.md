@@ -1199,6 +1199,10 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
 
 - `cap`, `no-progress`, `finding-persisted` — the review loop stopped (round
   cap, a worker that came back unchanged, the same finding open twice).
+  When a worker answering a review or **Send back** ends its round without a
+  commit, no new review starts: the task waits for you with `no-progress`, and
+  the task detail shows **The worker's last message**. **Re-review** reviews the
+  same commit; **Send back** starts the worker again.
 - `review-return-failed` — Mullion could not restart the worker for feedback
   waiting on it (review findings or suggestions, new PR comments, a failed
   check), five times with its host reachable. The card names the host. Use
@@ -1303,7 +1307,8 @@ merges. The first two are set whatever the task's status (`reviewing` or
   merge), so a commit there would not reach the pull request. Nothing is pushed,
   reviewed or started. The task detail names the commit and what to do; fix the
   worktree, then use **Retry** (a failed task) or **Send back**.
-- `dirty-worktree` — a follow-up round already had commits past base, so it
+- `dirty-worktree` — the worker's changes are not committed: commit or discard
+  them. A follow-up round already had commits past base, so it
   could leave `in_progress` with uncommitted edits still in the worktree. The
   worker is asked to commit its work and delete scratch files (twice, the same
   nudge budget as any other continuation). When those nudges are spent, or the

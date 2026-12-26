@@ -61,6 +61,7 @@ import { rateLimitedEmptyHandoff } from "./task-in-progress-grace.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
+import { isParkedWithoutCommit, isSameCommit } from "./task-unchanged-round.js";
 
 // Task Master trial 220921 / PR #743's incident — `derived.status ===
 // "finished"` used to be trusted as "the review is over, and if there's no
@@ -790,6 +791,8 @@ async function ingestReviewOutcome(
         ? { reviewFindingsIngestedSessionId: latch.sessionId }
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
+      // A new review ends any hold for a round that added no commit.
+      roundOwesCommit: false,
       // #3348 — only a Hermes run that did not complete. A session that exits
       // after writing findings is a supported completion (#576); `finished`
       // is false for it, but marking that unfinished would stop auto-approve
@@ -1060,6 +1063,14 @@ async function reannounceCappedTasksAfterHumanPush(app: FastifyInstance): Promis
       // advisory review that re-parks if there was nothing to find; that's
       // the safer direction to be wrong in.
       if (task.lastReviewedHeadSha !== null && pr.headSha === task.lastReviewedHeadSha) return;
+      // Nor for a round that added no commit, while the head is still where it began.
+      if (
+        isParkedWithoutCommit(task) &&
+        task.roundStartHeadSha &&
+        isSameCommit(pr.headSha, task.roundStartHeadSha)
+      ) {
+        return;
+      }
       // Exception: an inconclusive-review flag with no baseline has no push to
       // detect; re-arming would restart a review Mullion stopped.
       if (!task.lastReviewedHeadSha && task.needsHumanReason === "review-inconclusive") return;

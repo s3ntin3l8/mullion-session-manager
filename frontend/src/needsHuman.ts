@@ -105,6 +105,21 @@ export function isMergeNeedsHumanReason(
   );
 }
 
+/** A `reviewing` task parked because its worker's round left nothing to
+ * review. The announce stamp is what separates it from a `dirty-worktree` hold
+ * a review is still running beside. */
+export function isUnchangedRoundPark(task: {
+  status: string;
+  needsHumanReason: NeedsHumanReason | null;
+  autoReturnCapAnnouncedAt: string | null;
+}): boolean {
+  return (
+    task.status === "reviewing" &&
+    !!task.autoReturnCapAnnouncedAt &&
+    (task.needsHumanReason === "no-progress" || task.needsHumanReason === "dirty-worktree")
+  );
+}
+
 export function needsHumanText(
   reason: NeedsHumanReason | null | undefined,
   note?: string | null,
@@ -168,7 +183,7 @@ export function needsHumanText(
     case "review-inconclusive":
       return "the review ended without a verdict twice — retry the review or review by hand";
     case "no-progress":
-      return "worker returned without a change";
+      return "the worker came back without a commit";
     case "finding-persisted":
       return "same finding still open after two rounds";
     case "rebase-exhausted":
@@ -198,7 +213,7 @@ export function needsHumanText(
     case "head-diverged":
       return "the worktree and pull request heads have diverged";
     case "dirty-worktree":
-      return "Uncommitted changes in the worktree — commit or discard them";
+      return "the worker's changes are not committed — commit or discard them";
     default:
       return "round cap reached";
   }

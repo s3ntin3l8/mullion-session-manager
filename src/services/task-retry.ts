@@ -135,6 +135,7 @@ export async function enqueueRetry(
       // against a commit the new tree can never match — an empty rate-limited
       // turn looks ahead and is handed to review.
       ...(hasBranch ? {} : { roundStartHeadSha: null }),
+      workerLastMessage: null,
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
       approvalCarriedAt: null,

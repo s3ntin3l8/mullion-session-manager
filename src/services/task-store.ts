@@ -91,6 +91,9 @@ const TASK_ROW_COLUMNS = {
   // three-state distinction (see TaskCard.tsx/TaskDetail.tsx).
   autoReturnCapAnnouncedAt: tasks.autoReturnCapAnnouncedAt,
   needsHumanReason: tasks.needsHumanReason,
+  // deriveApprovalState reads it: a round that added no commit is a person's.
+  roundOwesCommit: tasks.roundOwesCommit,
+  workerLastMessage: tasks.workerLastMessage,
   // #4327 — raw record; withTaskDerived replaces it with what the board shows.
   pendingReviewReturn: tasks.pendingReviewReturn,
   // The check names (and the worker's reason) behind `ci-unfixable` /

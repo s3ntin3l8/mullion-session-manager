@@ -1218,7 +1218,7 @@ describe("UnifiedBoard task columns", () => {
   });
 
   it.each([
-    ["no-progress", /Round 1 · worker returned without a change, needs a human/],
+    ["no-progress", /Round 1 · the worker came back without a commit, needs a human/],
     ["finding-persisted", /Round 1 · same finding still open after two rounds, needs a human/],
     ["cap", /Round 1 · round cap reached, needs a human/],
     [null, /Round 1 · round cap reached, needs a human/],

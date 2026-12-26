@@ -298,6 +298,8 @@ export async function autoReturnTask(
       approvalCarriedAt:
         (opts.carryApproval ?? false) || opts.reason === "suggestions" ? new Date() : null,
       lastAutoReturnReason: opts.reason,
+      roundOwesCommit: opts.reason === "review",
+      workerLastMessage: null,
       // #4353 — a new conflict return is judged afresh.
       ...(opts.reason === "conflict" ? { conflictReturnProgress: null } : {}),
       // Issue #1038 — every caller of autoReturnTask already gated on
@@ -440,6 +442,8 @@ export async function autoReturnTask(
         // as every other field in this write.
         claimedAt: task.claimedAt,
         roundStartHeadSha: task.roundStartHeadSha,
+        roundOwesCommit: task.roundOwesCommit,
+        workerLastMessage: task.workerLastMessage,
         resumeSeedPrompt: task.resumeSeedPrompt,
         resumeRoundReason: task.resumeRoundReason,
         // The suggestions rapid-exit ledger rolls back with the round: a

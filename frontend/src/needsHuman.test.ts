@@ -14,7 +14,7 @@ import {
 describe("needsHumanText", () => {
   it("names each reason the automatic loop stopped", () => {
     expect(needsHumanText("cap")).toBe("round cap reached");
-    expect(needsHumanText("no-progress")).toBe("worker returned without a change");
+    expect(needsHumanText("no-progress")).toBe("the worker came back without a commit");
     expect(needsHumanText("review-inconclusive")).toBe(
       "the review ended without a verdict twice — retry the review or review by hand",
     );
@@ -38,7 +38,7 @@ describe("needsHumanText", () => {
 
   it("#3553 — names uncommitted work left in the worktree", () => {
     expect(needsHumanText("dirty-worktree")).toBe(
-      "Uncommitted changes in the worktree — commit or discard them",
+      "the worker's changes are not committed — commit or discard them",
     );
   });
 

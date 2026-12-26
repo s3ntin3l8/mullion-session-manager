@@ -988,6 +988,12 @@ button.sb-chip--label[aria-pressed="true"] {
   background: var(--status-warn-bg);
   border: 1px solid var(--status-warn-border);
 }
+/* The agent wrote it: keep its line breaks, and break long paths. */
+.task-worker-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .sc-callout-cta {
   display: flex;
   gap: 6px;

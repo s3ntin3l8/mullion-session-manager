@@ -206,6 +206,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     reReviewAt: null,
     rebaseAttempts: 0,
     autoReturnCapAnnouncedAt: null,
+    workerLastMessage: null,
     needsHumanReason: null,
     worktreePath: null,
     branchName: null,

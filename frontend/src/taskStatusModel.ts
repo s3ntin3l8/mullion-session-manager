@@ -1,7 +1,7 @@
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { supersededText } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
-import { reviewPhaseText } from "./needsHuman.js";
+import { isUnchangedRoundPark, reviewPhaseText } from "./needsHuman.js";
 import { formatRelativeUntil } from "./relativeTime.js";
 
 // The status-first view of a task (the Tasks sidebar's detail, epic #2847):
@@ -290,6 +290,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
             ? "The worker gets the feedback once it can be restarted."
             : "The worker gets the review's findings once it can be restarted.",
         };
+      }
+      if (isUnchangedRoundPark(task)) {
+        return { lead: "A human decides: Send back, re-review, or approve." };
       }
       if (task.approvalState === "awaiting-human") {
         return { lead: "Reviewed. Approve to merge, or reject to send it back to the worker." };

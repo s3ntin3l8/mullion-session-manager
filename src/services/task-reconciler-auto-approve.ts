@@ -94,6 +94,7 @@ import {
   resetAutoApproveBackoff,
 } from "./task-reconciler-shared.js";
 import type { AutoApproveHoldReason } from "../shared/types.js";
+import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
 // Auto-approve sweep — a per-project projects.autoApprove setting has a
 // "reviewing" task approve itself, no human click, once ALL of these hold:
@@ -1270,6 +1271,8 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
     await runTaskStep(app, task.id, async () => {
       if (task.needsHumanReason === "off-branch") return; // #4523
+      // A person sent the approved work back and nothing changed: theirs to decide.
+      if (isParkedWithoutCommit(task) && isApprovingVerdict(task.lastReviewVerdict)) return;
       // An approving verdict whose review has not landed on GitHub yet: GitHub
       // may still hold an older CHANGES_REQUESTED, so approving now would run
       // into it (retryPendingReviewPosts clears the marker once it lands).

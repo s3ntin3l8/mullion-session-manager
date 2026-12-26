@@ -35,6 +35,7 @@ import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { ingestReviewOutcome } from "./task-reconciler-review-ingest.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS } from "./task-reconciler-review-spawn.js";
+import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
 // ---------------------------------------------------------------------------
 // Hermes as the review agent (#2369). A review there is an HTTP run stored on
@@ -182,6 +183,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
     rows.map(async ({ task, project }) => {
       await runTaskStep(app, task.id, async () => {
         if (task.needsHumanReason === "off-branch") return; // #4523
+        if (isParkedWithoutCommit(task)) return;
         if (!task.worktreePath || task.prNumber === null) return;
         if (isTaskHostHeld(app, task)) return;
         // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a

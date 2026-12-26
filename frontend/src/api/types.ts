@@ -1658,6 +1658,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   // three states, not two: not capped / capped-but-not-announced (still
   // working) / capped-and-announced (needs a human).
   autoReturnCapAnnouncedAt: string | null;
+  /** The final message of a worker whose round added no commit; plain text. */
+  workerLastMessage: string | null;
   // Why the automatic loop stopped. The review-loop reasons ("cap",
   // "no-progress", "finding-persisted") are only meaningful while the announce
   // stamp above is set; the merge-tied ones ("rebase-exhausted",

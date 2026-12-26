@@ -17,7 +17,11 @@ import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { computeTaskDiffStat, syncTaskTransition } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { isApprovingVerdict, parseCommitTitle } from "./task-prompt.js";
-import { CLEARED_REVIEW_RUN, hasReviewHandle } from "./task-review-handle.js";
+import {
+  CLEARED_REVIEW_RUN,
+  hasIngestedCurrentReview,
+  hasReviewHandle,
+} from "./task-review-handle.js";
 import { rereviewRequestKey } from "./task-review-signals.js";
 import { reattachBeforeRound } from "./task-off-branch.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
@@ -30,6 +34,7 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { turnEndedOnApiError } from "./session-status.js";
+import { decideUnchangedRound, workerLastMessage } from "./task-unchanged-round.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -239,13 +244,17 @@ export async function handoffInProgressWorker(args: {
       rapidExitNeedsHuman = true;
     }
   }
+  // A verdict or "Send back" round that added no commit waits for a person.
+  const unchanged = offBranch === null ? await decideUnchangedRound(app, task, hostId) : null;
+  // Its last verdict stays. A review still in flight is superseded as usual.
+  const keepReview = carryApproval || (unchanged !== null && hasIngestedCurrentReview(task));
   const updated = app.db
     .update(tasks)
     .set({
       status: "reviewing",
       reviewingAt: now,
       ...(rereviewRequested ? { autoReturnRounds: task.autoReturnRounds + 1 } : {}),
-      ...(carryApproval
+      ...(keepReview
         ? {}
         : {
             reviewSessionId: null,
@@ -284,6 +293,12 @@ export async function handoffInProgressWorker(args: {
             suggestionsRapidExits: task.suggestionsRapidExits + 1,
           }
         : {}),
+      // The flag outlives the round only while it holds the task.
+      roundOwesCommit: unchanged !== null,
+      workerLastMessage: unchanged !== null ? workerLastMessage(info) : null,
+      ...(unchanged !== null
+        ? { needsHumanReason: unchanged, autoReturnCapAnnouncedAt: now, approvalCarriedAt: null }
+        : {}),
       // #3553 — wins over the rapid-exit reason: the uncommitted files are
       // what a human has to deal with.
       ...(gate.needsHumanReason ? { needsHumanReason: gate.needsHumanReason } : {}),
@@ -307,7 +322,7 @@ export async function handoffInProgressWorker(args: {
     // the MIDDLE of the "-> reviewing" transition, with recordTaskTransition
     // and syncTaskTransition still to come. A kill failure must not block
     // either of those.
-    if (task.reviewSessionId !== null && !carryApproval) {
+    if (task.reviewSessionId !== null && !keepReview) {
       void killSession(app, task.reviewSessionId).catch((err) => {
         app.log.warn(
           { err, taskId: task.id, reviewSessionId: task.reviewSessionId },
@@ -316,8 +331,8 @@ export async function handoffInProgressWorker(args: {
       });
     }
     // A Hermes review run is superseded the same way (the write above nulled
-    // its columns unless the approval was carried).
-    if (!carryApproval) stopHermesRunQuietly(app, task.reviewRunId);
+    // its columns unless the review was kept).
+    if (!keepReview) stopHermesRunQuietly(app, task.reviewRunId);
     recordTaskTransition(app, {
       taskId: task.id,
       projectId: project.id,

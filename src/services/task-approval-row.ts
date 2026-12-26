@@ -28,7 +28,10 @@ export function withApprovalState<
   app: FastifyInstance,
   row: T,
   taskMasterEnabled: boolean,
-): Omit<T, "projectAutoApprove" | "projectDefaultReviewAgent" | "lastReviewUnfinished"> & {
+): Omit<
+  T,
+  "projectAutoApprove" | "projectDefaultReviewAgent" | "lastReviewUnfinished" | "roundOwesCommit"
+> & {
   approvalState: ApprovalState | null;
   /** The review run id is a synthetic `unsent:` marker: dispatch gave up, no run exists. */
   reviewRunUnsent: boolean;
@@ -37,6 +40,7 @@ export function withApprovalState<
     projectAutoApprove: _projectAutoApprove,
     projectDefaultReviewAgent: _projectDefaultReviewAgent,
     lastReviewUnfinished: _lastReviewUnfinished,
+    roundOwesCommit: _roundOwesCommit,
     ...rest
   } = row;
   // Only a reviewing task with no live review session can carry a phase.
