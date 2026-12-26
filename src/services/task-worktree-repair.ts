@@ -193,7 +193,12 @@ async function endSessionsIn(
     }
     app.db
       .update(tasks)
-      .set({ reviewSessionId: null, reviewSeedDelivered: null, reviewSpawnClaimedAt: null })
+      .set({
+        reviewSessionId: null,
+        reviewSeedDelivered: null,
+        reviewSpawnClaimedAt: null,
+        reviewProviderLimitedSessionId: null,
+      })
       .where(and(eq(tasks.id, task.id), eq(tasks.reviewSessionId, session.id)))
       .run();
   }

@@ -78,6 +78,7 @@ import { killSession } from "../services/session-lifecycle.js";
 import { KNOWN_AGENTS } from "../services/agent-detect.js";
 import { HERMES_REVIEW_AGENT, hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
+import { reviewerDisplayName } from "../services/task-review-session-hold.js";
 
 // A review agent is a CLI, "hermes" (the external reviewer, #2369 — not a CLI,
 // so not in KNOWN_AGENTS), or "none"; null falls through to the next tier.
@@ -279,6 +280,8 @@ function withAutoReturnCapped<
     reviewPostPending: string | null;
     reviewProviderLimitedRunId: string | null;
     reviewProviderResetAt: Date | null;
+    reviewProviderLimitedSessionId: number | null;
+    reviewProviderLimitedCommand: string | null;
     status: string;
     mergeError: string | null;
     mergeWaiting: boolean;
@@ -311,12 +314,14 @@ function withAutoReturnCapped<
   | "inconclusiveReviewRearmCount"
   | "reviewProviderLimitedRunId"
   | "reviewProviderResetAt"
+  | "reviewProviderLimitedSessionId"
+  | "reviewProviderLimitedCommand"
 > & {
   /** The parked red check was a timeout or infrastructure failure and the one re-run is unspent / spent. */
   ciRerun: "offered" | "requested" | null;
   autoReturnCapped: boolean;
   /** #4096 — the review provider is rate-limited; `resetAt` is null when its message named no time. */
-  reviewProviderLimit: { resetAt: Date | null } | null;
+  reviewProviderLimit: { resetAt: Date | null; reviewer?: string } | null;
   /** "Merge anyway" is offered: only named non-required checks hold the merge. */
   mergeOverridable: boolean;
   /** ISO timestamp when an inconclusive review will be re-armed automatically, or null. */
@@ -332,6 +337,8 @@ function withAutoReturnCapped<
     inconclusiveReviewRearmCount: _inconclusiveReviewRearmCount,
     reviewProviderLimitedRunId: _limitedRunId,
     reviewProviderResetAt,
+    reviewProviderLimitedSessionId: _limitedSessionId,
+    reviewProviderLimitedCommand,
     ...rest
   } = row;
   const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
@@ -351,7 +358,15 @@ function withAutoReturnCapped<
           ? "requested"
           : "offered"
         : null,
-    reviewProviderLimit: isReviewProviderLimited(row) ? { resetAt: reviewProviderResetAt } : null,
+    reviewProviderLimit: isReviewProviderLimited(row)
+      ? {
+          resetAt: reviewProviderResetAt,
+          // #4610 — a Hermes hold names no session, and keeps its own text.
+          ...(row.reviewRunId === null && reviewProviderLimitedCommand
+            ? { reviewer: reviewerDisplayName(reviewProviderLimitedCommand) }
+            : {}),
+        }
+      : null,
     ...mergeHuman.reviewPostFlags(reviewPostPending),
     mergeOverridable: isMergeOverridable(row),
     autoReturnCapped:

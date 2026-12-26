@@ -62,6 +62,10 @@ export function deriveApprovalState(
 }
 
 export interface ReviewPhaseRow {
+  /** #4610 — set with no review: waiting on the reviewer's usage limit. */
+  reviewProviderLimitedSessionId?: number | null;
+  /** The same, on a serialized row: the API's derived field replaces the id. */
+  reviewProviderLimit?: object | null;
   status: string;
   /** With `needsHumanReason`, says the last round added no commit. */
   roundOwesCommit?: boolean | null;
@@ -141,6 +145,9 @@ export function deriveReviewPhase(
 ): ReviewPhaseResult {
   const none = { reviewPhase: null, reReviewAt: null };
   if (row.status !== "reviewing" || row.reviewSessionId !== null) return none;
+  // #4610 — waiting on the reviewer's usage limit, which the card says itself.
+  if (typeof row.reviewProviderLimitedSessionId === "number" || row.reviewProviderLimit)
+    return none;
   if (row.needsHumanReason === "off-branch") return none; // #4523 — nothing will start
   if (isParkedWithoutCommit(row)) return none;
   if (row.aheadHoldNote) return none; // no review until the push

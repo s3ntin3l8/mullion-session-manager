@@ -62,6 +62,8 @@ export function countTasksInReview(app: FastifyInstance): number {
     // A rate-limited external review that nothing will retry.
     if (
       isReviewProviderLimited(task) &&
+      // A task waiting on another's limit starts by itself after the reset.
+      (task.reviewSessionId !== null || task.reviewRunId !== null) &&
       (!taskMaster.reviewProviderAutoRetry || task.reviewProviderResetAt === null)
     ) {
       return false;

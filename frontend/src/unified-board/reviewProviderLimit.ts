@@ -7,15 +7,19 @@ import { formatDeadlineTime } from "../relativeTime.js";
 export interface ReviewProviderLimit {
   /** ISO time the limit lifts; null when the provider's message named none. */
   resetAt: string | null;
+  /** #4610 — the reviewer's name, for a review that runs as a session. */
+  reviewer?: string;
 }
 
 export function reviewProviderLimitText(
   limit: ReviewProviderLimit,
   now: Date = new Date(),
 ): string {
-  const base = "Review provider rate-limited";
+  const { reviewer } = limit;
+  const base = reviewer ? `${reviewer} at its usage limit` : "Review provider rate-limited";
   if (limit.resetAt === null) return base;
   const reset = new Date(limit.resetAt);
   if (Number.isNaN(reset.getTime())) return base;
-  return `${base}, resets ${formatDeadlineTime(reset.getTime(), now)}`;
+  const when = formatDeadlineTime(reset.getTime(), now);
+  return reviewer ? `${base}, review resumes ${when}` : `${base}, resets ${when}`;
 }

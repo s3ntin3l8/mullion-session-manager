@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import {
   attachDemoFailedSetup,
+  attachDemoLimitedReviewer,
   DEMO_SIMULATORS,
   insertDemoDevices,
   insertDemoRemoteHost,
@@ -231,6 +232,32 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
       const { taskId, sessionId } = request.body;
       if (!attachDemoFailedSetup(app, taskId, sessionId)) {
         return reply.notFound("task or session not found");
+      }
+      return reply.code(204).send();
+    },
+  );
+
+  // A review held at the reviewer's usage limit, for the
+  // "tasks-reviewer-limited" scene.
+  app.post<{ Body: { taskId: number; resetAt: string } }>(
+    "/api/demo/fixtures/reviewer-limited",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["taskId", "resetAt"],
+          additionalProperties: false,
+          properties: {
+            taskId: { type: "integer", minimum: 1 },
+            resetAt: { type: "string", format: "date-time" },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { taskId, resetAt } = request.body;
+      if (!attachDemoLimitedReviewer(app, taskId, new Date(resetAt))) {
+        return reply.notFound("task not found");
       }
       return reply.code(204).send();
     },

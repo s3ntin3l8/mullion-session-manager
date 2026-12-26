@@ -70,6 +70,11 @@ const TASK_ROW_COLUMNS = {
   // `reviewProviderLimit` and strips them.
   reviewProviderLimitedRunId: tasks.reviewProviderLimitedRunId,
   reviewProviderResetAt: tasks.reviewProviderResetAt,
+  // #4610 — the same for a held review session; its command names the reviewer.
+  reviewProviderLimitedSessionId: tasks.reviewProviderLimitedSessionId,
+  reviewProviderLimitedCommand: sql<
+    string | null
+  >`(select command from sessions where sessions.id = ${tasks.reviewProviderLimitedSessionId})`,
   reviewFindings: tasks.reviewFindings,
   // How many auto-rebases the task has been through (the drawer says so).
   // `rebaseStartedAt`, which `reviewPhase`/`reReviewAt` are derived from, is

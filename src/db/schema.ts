@@ -1351,6 +1351,10 @@ export const tasks = sqliteTable(
     // time of the window the automatic retry already spent its one attempt on:
     // a retry fires only for a reset strictly later than it.
     reviewProviderLimitedRunId: text("review_provider_limited_run_id"),
+    // #4610 — the same hold for a reviewer that runs as a session: names the held
+    // review session. Equal to `reviewSessionId`, this task's review is held;
+    // set with no review at all, the task waits for that session's limit.
+    reviewProviderLimitedSessionId: integer("review_provider_limited_session_id"),
     reviewProviderResetAt: integer("review_provider_reset_at", { mode: "timestamp" }),
     reviewProviderRetriedResetAt: integer("review_provider_retried_reset_at", {
       mode: "timestamp",

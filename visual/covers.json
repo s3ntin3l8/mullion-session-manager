@@ -1,4 +1,5 @@
 {
+  "tasks-reviewer-limited": ["frontend/src/unified-board/reviewProviderLimit.ts"],
   "project-git-pull": [
     "frontend/src/git/useProjectPull.ts",
     "frontend/src/git/useHostPull.ts",

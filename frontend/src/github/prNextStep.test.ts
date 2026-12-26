@@ -136,5 +136,8 @@ describe("taskReReviewEligible", () => {
   it("refuses while neither review has been ingested", () => {
     expect(taskReReviewEligible({ ...base, reviewSessionId: 1 })).toBe(false);
     expect(taskReReviewEligible({ ...base, reviewRunId: "r1" })).toBe(false);
+    // A review held by a usage limit can be asked again without a verdict.
+    const held = { ...base, lastReviewVerdict: null, reviewProviderLimit: { resetAt: null } };
+    expect(taskReReviewEligible(held)).toBe(true);
   });
 });

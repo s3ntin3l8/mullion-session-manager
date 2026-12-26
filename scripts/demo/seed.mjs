@@ -1022,6 +1022,32 @@ export async function seedDemo({
     });
   }
 
+  // A review held at the reviewer's usage limit (tasks-reviewer-limited
+  // scene). Archived, so only a view that shows archived tasks lists it.
+  const limited = await api("/api/demo/fixtures/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId: orbitProject.id,
+      tasks: [
+        {
+          title: "fix(export): Keep the column order in exported orders",
+          status: "reviewing",
+          agent: "claude",
+          branchName: "fix/export-columns",
+          reviewingAt: ago(20),
+          archivedAt: ago(1),
+        },
+      ],
+    }),
+  });
+  // The merge base's app has no such route.
+  await api("/api/demo/fixtures/reviewer-limited", {
+    method: "POST",
+    body: JSON.stringify({ taskId: limited.tasks?.[0]?.id, resetAt: ago(-342) }),
+  }).catch((err) => {
+    if (!String(err).includes("-> 404")) throw err;
+  });
+
   // One project ahead of the others, and one epic marked "Do next" (auto-claim
   // is paused, so the mark queues nothing). The merge base's app has neither:
   // it refuses the field and has no such route.

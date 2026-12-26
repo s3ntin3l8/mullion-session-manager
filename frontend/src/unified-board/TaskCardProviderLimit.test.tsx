@@ -92,4 +92,35 @@ describe("a review held by the provider rate limit", () => {
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.getByText("Review provider rate-limited")).toBeInTheDocument();
   });
+
+  it("names the session reviewer and when its review resumes (#4610)", () => {
+    const resetAt = new Date(2030, 0, 2, 14, 42).toISOString();
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        reviewSessionId: 7,
+        reviewProviderLimit: { resetAt, reviewer: "Codex" },
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(
+      screen.getByText(/^Codex at its usage limit, review resumes .*(14|0?2):42/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Review in progress/)).toBeNull();
+  });
+
+  it("asks for a human when the reset is too far out to wait for (#4610)", () => {
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        reviewSessionId: 7,
+        needsHumanReason: "rate-limited",
+        reviewProviderLimit: { resetAt: null, reviewer: "Codex" },
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.getByText("provider quota exhausted, needs a human")).toBeInTheDocument();
+  });
 });

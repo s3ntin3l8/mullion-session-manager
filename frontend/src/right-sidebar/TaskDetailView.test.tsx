@@ -244,6 +244,17 @@ describe("TaskDetailView review reviewer", () => {
     expect(row.textContent).toContain("Hermes · Review provider rate-limited");
     expect(row.textContent).not.toContain("Hermes · running");
   });
+  it("names a session reviewer at its usage limit (#4610)", () => {
+    const t = task({
+      status: "reviewing",
+      reviewSessionId: 7,
+      reviewProviderLimit: { resetAt: null, reviewer: "Codex" },
+    } as never);
+    setTasks([t]);
+    renderDetail(t.id);
+    const view = screen.getByTestId("task-detail-view");
+    expect(within(view).getByText("Codex at its usage limit")).toBeTruthy();
+  });
   it("says finished and not sent for the other run states", () => {
     const fin = task({ status: "reviewing", reviewRunId: "r", reviewRunIngestedId: "r" } as never);
     setTasks([fin]);

@@ -60,7 +60,13 @@ describe("parseProviderResetAt", () => {
 
 describe("hold and retry predicates", () => {
   it("is held only while the limited run is the task's current run", () => {
-    const base = { status: "reviewing", reviewRunId: "r1", reviewProviderLimitedRunId: "r1" };
+    const base = {
+      status: "reviewing",
+      reviewRunId: "r1",
+      reviewProviderLimitedRunId: "r1",
+      reviewSessionId: null,
+      reviewProviderLimitedSessionId: null,
+    };
     expect(isReviewProviderLimited(base)).toBe(true);
     expect(isReviewProviderLimited({ ...base, reviewRunId: "r2" })).toBe(false);
     expect(isReviewProviderLimited({ ...base, reviewRunId: null })).toBe(false);

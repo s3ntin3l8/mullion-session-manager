@@ -46,6 +46,7 @@ import {
   isApprovingVerdict,
 } from "./task-prompt.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
+import { holdLimitedReviewSession } from "./task-review-session-hold.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { rereviewRequestKey } from "./task-review-signals.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
@@ -413,6 +414,20 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
             // durable `continue` only applies when there's no live
             // `api_error` (a fresh non-rate_limit error must still fall
             // through to the inconclusive path, not be silently graced).
+            // #4610 — a reviewer stopped by its usage limit is held until the
+            // reset: no verdict, comment or round, however long that takes.
+            if (
+              parsed === null &&
+              (await holdLimitedReviewSession(app, {
+                task,
+                session,
+                info,
+                status: derived.status,
+                now,
+              }))
+            ) {
+              return;
+            }
             if (info !== null && parsed === null && !turnEndedOnApiError(derived.status)) {
               if (isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)) {
                 return;
@@ -793,6 +808,8 @@ async function ingestReviewOutcome(
       lastReviewVerdict: verdict,
       // A new review ends any hold for a round that added no commit.
       roundOwesCommit: false,
+      // #4610 — a verdict (findings written during a hold) ends the hold.
+      reviewProviderLimitedSessionId: null,
       // #3348 — only a Hermes run that did not complete. A session that exits
       // after writing findings is a supported completion (#576); `finished`
       // is false for it, but marking that unfinished would stop auto-approve

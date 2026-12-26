@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `review_provider_limited_session_id` integer;
