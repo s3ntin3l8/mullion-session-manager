@@ -58,7 +58,7 @@ export const BASH_ENV_CONTENT =
   // Only a name's characters reach `eval`. An unknown user stays as written.
   "  case \"$_mullion_env\" in '~'*)\n" +
   "    _mullion_tilde=${_mullion_env%%/*}\n" +
-  '    case "${_mullion_tilde#?}" in *[!A-Za-z0-9_.-]*) ;; *)\n' +
+  '    case "${_mullion_tilde#?}" in *[!A-Za-z0-9_.+-]*) ;; *)\n' +
   '      _mullion_env=${_mullion_env#"$_mullion_tilde"}\n' +
   '      eval "_mullion_home=$_mullion_tilde" ;;\n' +
   "    esac ;;\n" +

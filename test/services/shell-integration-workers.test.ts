@@ -168,14 +168,22 @@ describe("the user's own startup files", () => {
     expect(result).toEqual({ status: 0, stdout: "yes 8 3", stderr: "" });
   });
 
-  it.skipIf(!BASH).each([["~/mine.sh"], ["~/$NAME.sh"]])("expands the ~ in %s", (value) => {
-    fs.writeFileSync(path.join(home, "mine.sh"), "export MINE=yes\n");
-    const env = launchEnv(BASH!, { BASH_ENV: value, NAME: "mine" });
+  it.skipIf(!BASH).each([["~/mine.sh"], ["~/$NAME.sh"], ["~+/mine.sh"]])(
+    "expands the ~ in %s",
+    (value) => {
+      fs.writeFileSync(path.join(home, "mine.sh"), "export MINE=yes\n");
+      const env = launchEnv(BASH!, { BASH_ENV: value, NAME: "mine" });
 
-    const result = run(BASH!, ["-e", "-u", "-c", 'printf "%s" "$MINE"'], env);
+      // `~+` is the working directory.
+      const result = spawnSync(BASH!, ["-e", "-u", "-c", 'printf "%s" "$MINE"'], {
+        cwd: home,
+        env,
+        encoding: "utf8",
+      });
 
-    expect(result).toEqual({ status: 0, stdout: "yes", stderr: "" });
-  });
+      expect(result).toMatchObject({ status: 0, stdout: "yes", stderr: "" });
+    },
+  );
 
   it.skipIf(!BASH)("reads a bare BASH_ENV name from the working directory, not PATH", () => {
     const onPath = path.join(dir, "bin");

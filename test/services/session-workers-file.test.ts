@@ -36,14 +36,18 @@ describe("writeSessionWorkersFile", () => {
   });
 
   it.skipIf(process.platform === "win32")("follows no link planted at either name", () => {
-    const victim = path.join(dir, "victim");
-    fs.writeFileSync(victim, "8");
-    fs.symlinkSync(victim, sessionWorkersPath(dir, "7"));
-    fs.symlinkSync(victim, path.join(dir, "7.workers.new"));
+    // The read's target holds the number being written: a read that followed the
+    // link would see "unchanged" and leave the link in place.
+    const read = path.join(dir, "read-victim");
+    fs.writeFileSync(read, "3");
+    fs.symlinkSync(read, sessionWorkersPath(dir, "7"));
+    const written = path.join(dir, "write-victim");
+    fs.writeFileSync(written, "8");
+    fs.symlinkSync(written, path.join(dir, "7.workers.new"));
 
     writeSessionWorkersFile(dir, "7", 3);
 
-    expect(fs.readFileSync(victim, "utf8")).toBe("8");
+    expect(fs.readFileSync(written, "utf8")).toBe("8");
     expect(fs.lstatSync(sessionWorkersPath(dir, "7")).isFile()).toBe(true);
   });
 
@@ -61,6 +65,9 @@ describe("the orphan sweep", () => {
   it("removes a dead session's workers files", async () => {
     writeSessionWorkersFile(dir, "7", 8);
     fs.writeFileSync(path.join(dir, "7.workers.new"), "8");
+    // Aged: a just-written file's mtime can be a fraction later than `Date.now()`.
+    const past = new Date(Date.now() - 60_000);
+    for (const name of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, name), past, past);
 
     const swept = await sweepOrphanedSessionTmpDirs(dir, (ids) => new Set(ids), new Set(), 0);
 
