@@ -153,11 +153,13 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
 
   it("holds a program that uses every core near the cap, also when it changes", async () => {
     const s = setup();
+    // Started before the cap: under it, next to the burner, its own start-up
+    // can last into the measurement.
+    await s.start("2", IDLE, "background");
     // A quarter of one core, so that any runner can tell it from more.
     await cap(s.backend, 0.25);
     expect(s.backend.enforcesBackgroundCpuLimit()).toBe(true);
     await s.start("1", BURN, "background");
-    await s.start("2", IDLE, "background");
 
     const [busy, idle] = await coresUsed(s.backend, ["1", "2"]);
     expect(busy).toBeLessThan(0.5);
