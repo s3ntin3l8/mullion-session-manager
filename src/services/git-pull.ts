@@ -1,6 +1,22 @@
 import fs from "node:fs";
 import { gitEnv, gitReadOnlyEnv } from "./git-env.js";
-import { GIT_LOCK_RETRY_DELAYS_MS, isLockError, runGitResult, type GitResult } from "./git-run.js";
+import {
+  GIT_LOCK_RETRY_DELAYS_MS,
+  GIT_TREE_KILL_WAIT_MS,
+  isLockError,
+  runGitResult,
+  type GitResult,
+  type GitTimeoutPolicy,
+} from "./git-run.js";
+import {
+  clearPullTarget,
+  inspectInterruptedPull,
+  listUnexpectedFiles,
+  PULL_CHECK_TIMEOUT_MS,
+  recordPullTarget,
+  removeKilledGitLock,
+  type InterruptedPull,
+} from "./git-pull-interrupted.js";
 import { isGitRepo } from "./git-status.js";
 import type { GitPullReason, GitPullResult } from "../shared/types.js";
 
@@ -15,8 +31,27 @@ export type { GitPullReason, GitPullResult };
 // as git-fetch.ts and git-branch-delete.ts.
 
 export const PULL_FETCH_TIMEOUT_MS = 30_000;
-export const PULL_MERGE_TIMEOUT_MS = 10_000;
+// Also the finish action's `reset --hard`. A checkout far behind on a busy host
+// writes thousands of files (#4549).
+export const PULL_MERGE_TIMEOUT_MS = 300_000;
 export const PULL_STATUS_TIMEOUT_MS = 5_000;
+/** The reads and ref writes around the merge: the record, the cut-off check
+ * and the tree-is-clean check, each at most PULL_CHECK_TIMEOUT_MS. */
+const PULL_CHECKS_WORST_CASE_MS = 10 * PULL_CHECK_TIMEOUT_MS;
+/** A pull's longest run: status, fetch, status, merge, the checks around it,
+ * both lock-retry backoffs and a tree kill. */
+export const PULL_WORST_CASE_MS =
+  2 * PULL_STATUS_TIMEOUT_MS +
+  PULL_FETCH_TIMEOUT_MS +
+  PULL_MERGE_TIMEOUT_MS +
+  PULL_CHECKS_WORST_CASE_MS +
+  2 * GIT_LOCK_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) +
+  GIT_TREE_KILL_WAIT_MS;
+/** The finish action: the check, its file hashing and the reset, then a pull. */
+export const PULL_FINISH_WORST_CASE_MS =
+  PULL_WORST_CASE_MS + PULL_CHECKS_WORST_CASE_MS + PULL_MERGE_TIMEOUT_MS + GIT_TREE_KILL_WAIT_MS;
+
+const INTERRUPTED_DETAIL = "An earlier pull was cut off before it finished.";
 
 function runGit(
   cwd: string,
@@ -31,8 +66,37 @@ function runGit(
 // isLockError moved with it and is re-exported here for existing importers.
 export { isLockError };
 
-function runGitWithLockRetry(cwd: string, args: string[], timeoutMs: number): Promise<GitResult> {
-  return runGitResult({ cwd, args, timeoutMs, lockRetryDelaysMs: GIT_LOCK_RETRY_DELAYS_MS });
+function runGitWithLockRetry(
+  cwd: string,
+  args: string[],
+  timeoutMs: number,
+  onTimeout?: GitTimeoutPolicy,
+): Promise<GitResult> {
+  return runGitResult({
+    cwd,
+    args,
+    timeoutMs,
+    lockRetryDelaysMs: GIT_LOCK_RETRY_DELAYS_MS,
+    ...(onTimeout ? { onTimeout } : {}),
+  });
+}
+
+/** For a git command that writes files: the call returns only once git has
+ * really ended, so the clone is not released while it still writes. */
+function runGitOnWorktree(cwd: string, args: string[], timeoutMs: number): Promise<GitResult> {
+  return runGitWithLockRetry(
+    cwd,
+    args,
+    timeoutMs,
+    process.platform === "win32" ? "kill-tree" : "await-close-escalate",
+  );
+}
+
+export interface GitPullOptions {
+  /** Finish a cut-off pull first. `confirm` names the files that may be
+   * overwritten although they match neither version. */
+  finish?: { confirm?: string[] };
+  mergeTimeoutMs?: number;
 }
 
 // How old a lock file must be before Pull calls it orphaned. A deliberate
@@ -90,6 +154,7 @@ function busyResult(stderr: string, now = Date.now()): GitPullResult {
  * - `unborn-head`: HEAD has no commits yet
  * - `detached-head`: checkout is in detached HEAD state
  * - `dirty-tree`: uncommitted changes or merge conflicts present
+ * - `interrupted`: the changes are what an earlier, cut-off pull left behind
  * - `no-upstream`: current branch has no configured tracking branch
  * - `not-fast-forward`: local branch has diverged from upstream
  * - `already-up-to-date`: behind count is 0 (no-op success)
@@ -97,16 +162,85 @@ function busyResult(stderr: string, now = Date.now()): GitPullResult {
  * - `stale-lock`: the held lock file is over 10 minutes old (likely orphaned)
  * - `pull-failed`: unexpected fetch or merge error
  */
-export async function runGitPull(cwd: string): Promise<GitPullResult> {
+export async function runGitPull(
+  cwd: string,
+  options: GitPullOptions = {},
+): Promise<GitPullResult> {
   let branch: string | undefined;
-  const result = await pullCheckedOutBranch(cwd, (name) => {
+  const result = await pullCheckedOutBranch(cwd, options, (name) => {
     branch = name;
   });
   return branch === undefined ? result : { ...result, branch };
 }
 
+/** Brings a cut-off pull's checkout to its target. Null when it did; otherwise
+ * the answer to give, with nothing changed unless the reset itself failed. */
+async function finishInterruptedPull(
+  cut: InterruptedPull,
+  confirm: string[],
+  timeoutMs: number,
+): Promise<GitPullResult | null> {
+  const files = await listUnexpectedFiles(cut);
+  if (files === null) {
+    return {
+      pulled: false,
+      reason: "pull-failed",
+      detail: "Could not compare the files with the cut-off pull's target",
+    };
+  }
+  const named = new Set(confirm);
+  if (named.size !== files.length || !files.every((file) => named.has(file))) {
+    return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL, files };
+  }
+  const reset = await runGitOnWorktree(
+    cut.top,
+    ["reset", "--quiet", "--hard", "--no-recurse-submodules", cut.target],
+    timeoutMs,
+  );
+  if (reset.code !== 0) {
+    if (reset.timedOut) await removeLockIfStillBehind(cut.top, cut.target);
+    if (isLockError(reset.stderr)) return busyResult(reset.stderr);
+    return {
+      pulled: false,
+      reason: "pull-failed",
+      detail: reset.timedOut ? "git reset timed out" : reset.stderr.trim().slice(0, 300),
+    };
+  }
+  await clearPullTarget(cut.top);
+  return null;
+}
+
+/** For a merge or reset to `target` that hit its limit. HEAD moves last, so
+ * one that had not moved leaves that git's own lock, whatever it had written. */
+async function removeLockIfStillBehind(cwd: string, target: string): Promise<void> {
+  const head = await runGit(cwd, ["rev-parse", "HEAD"], PULL_CHECK_TIMEOUT_MS, gitReadOnlyEnv());
+  if (head.code === 0 && head.stdout.trim() !== target) await removeKilledGitLock(cwd);
+}
+
+/** After a merge that did not succeed: "interrupted" when it left a half
+ * written tree, else the record goes if the tree is clean. */
+async function afterFailedMerge(
+  cwd: string,
+  target: string,
+  timedOut: boolean,
+): Promise<GitPullResult | null> {
+  if (timedOut) await removeLockIfStillBehind(cwd, target);
+  if (await inspectInterruptedPull(cwd)) {
+    return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL };
+  }
+  const status = await runGit(
+    cwd,
+    ["status", "--porcelain"],
+    PULL_CHECK_TIMEOUT_MS,
+    gitReadOnlyEnv(),
+  );
+  if (status.code === 0 && status.stdout === "") await clearPullTarget(cwd);
+  return null;
+}
+
 async function pullCheckedOutBranch(
   cwd: string,
+  { finish, mergeTimeoutMs = PULL_MERGE_TIMEOUT_MS }: GitPullOptions,
   onBranch: (name: string) => void,
 ): Promise<GitPullResult> {
   if (!isGitRepo(cwd)) {
@@ -158,14 +292,25 @@ async function pullCheckedOutBranch(
   if (isDetached) {
     return { pulled: false, reason: "detached-head", detail: "Cannot pull with detached HEAD" };
   }
+  let finished = false;
   if (!isClean || hasConflicts) {
-    return {
-      pulled: false,
-      reason: "dirty-tree",
-      detail: hasConflicts
-        ? "Worktree has unresolved merge conflicts"
-        : "Worktree has uncommitted changes",
-    };
+    const cut = hasConflicts ? null : await inspectInterruptedPull(cwd);
+    if (!cut) {
+      return {
+        pulled: false,
+        reason: "dirty-tree",
+        detail: hasConflicts
+          ? "Worktree has unresolved merge conflicts"
+          : "Worktree has uncommitted changes",
+      };
+    }
+    if (!finish) return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL };
+    const refused = await finishInterruptedPull(cut, finish.confirm ?? [], mergeTimeoutMs);
+    if (refused) return refused;
+    finished = true;
+  } else {
+    // A record left by a pull that was repaired some other way.
+    await clearPullTarget(cwd);
   }
   if (!hasUpstream) {
     return {
@@ -218,20 +363,36 @@ async function pullCheckedOutBranch(
   }
 
   if (behind === 0) {
-    return { pulled: true, reason: "already-up-to-date" };
+    return finished ? { pulled: true } : { pulled: true, reason: "already-up-to-date" };
+  }
+
+  // The merge's target is recorded first, so that a cut-off merge can be told
+  // apart from the user's own changes. That commit is what gets merged: a fetch
+  // by someone else cannot move it in between.
+  const upstream = await runGit(cwd, ["rev-parse", "--verify", "@{u}^{commit}"]);
+  if (upstream.code !== 0) {
+    return { pulled: false, reason: "pull-failed", detail: upstream.stderr.trim().slice(0, 300) };
+  }
+  const target = upstream.stdout.trim();
+  const record = await recordPullTarget(cwd, target);
+  if (record.code !== 0) {
+    if (isLockError(record.stderr)) return busyResult(record.stderr);
+    return { pulled: false, reason: "pull-failed", detail: record.stderr.trim().slice(0, 300) };
   }
 
   // Fast-forward merge upstream
-  const mergeRes = await runGitWithLockRetry(
-    cwd,
-    ["merge", "--ff-only", "@{u}"],
-    PULL_MERGE_TIMEOUT_MS,
-  );
+  const mergeRes = await runGitOnWorktree(cwd, ["merge", "--ff-only", target], mergeTimeoutMs);
   if (mergeRes.code === 0) {
+    await clearPullTarget(cwd);
     return { pulled: true };
   }
 
+  const cutOff = await afterFailedMerge(cwd, target, mergeRes.timedOut === true);
+  if (cutOff) return cutOff;
   if (isLockError(mergeRes.stderr)) return busyResult(mergeRes.stderr);
+  if (mergeRes.timedOut) {
+    return { pulled: false, reason: "pull-failed", detail: "git merge timed out" };
+  }
 
   const stderr = mergeRes.stderr.trim();
   if (/Not possible to fast-forward|not fast-forward/i.test(stderr)) {

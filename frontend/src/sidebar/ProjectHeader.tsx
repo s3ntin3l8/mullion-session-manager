@@ -5,6 +5,8 @@ import { deleteProjectAndEndSessions } from "./projectActions.js";
 import { ProjectEditModal } from "./ProjectEditModal.js";
 import { behindBase, commitsBehind } from "../git/gitSync.js";
 import { useProjectPull } from "../git/useProjectPull.js";
+import { FinishPull } from "../git/FinishPull.js";
+import { INTERRUPTED_PULL_MESSAGE } from "../git/gitReasons.js";
 import { ProjectPullLines } from "./ProjectPullLines.js";
 import { LOCAL_HOST_ID } from "../api/index.js";
 import type { Host, Project, Session } from "../api/index.js";
@@ -383,6 +385,9 @@ export function ProjectHeader({
         <div className="project-row-error" title={pullError}>
           {pullError}
         </div>
+      )}
+      {pullError === INTERRUPTED_PULL_MESSAGE && !projectPull.multi && (
+        <FinishPull key={project.id} projectId={project.id} onDone={setPullError} />
       )}
       <ProjectPullLines projectId={project.id} pull={projectPull} />
     </>

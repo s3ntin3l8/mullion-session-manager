@@ -24,6 +24,7 @@ describe("formatPullReasonMessage copy", () => {
     "pull-failed": /The pull operation failed/i,
     busy: /already running/i,
     "stale-lock": /leftover git lock/i,
+    interrupted: /cut off before it finished/,
   };
 
   const cases: Array<{ reason: string; detail?: string; matches: RegExp }> = [

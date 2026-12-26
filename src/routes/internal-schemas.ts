@@ -836,6 +836,25 @@ export const gitPullSchema = schemaFor({
   required: ["cwd"],
 });
 
+export interface GitPullFinishBody {
+  cwd: string;
+  confirm?: string[];
+}
+
+// Issue #4549 — finishes a cut-off pull. Not schemaFor: `confirm` is a list of
+// file names with no useful cap (a pull can write thousands).
+export const gitPullFinishSchema = {
+  body: {
+    type: "object",
+    required: ["cwd"],
+    additionalProperties: false,
+    properties: {
+      cwd: GIT_FIELD_DEFS.cwd,
+      confirm: { type: "array", items: { type: "string" } },
+    },
+  },
+};
+
 export interface GitCheckoutBody {
   cwd: string;
   branch: string;

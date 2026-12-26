@@ -162,9 +162,16 @@ export const gitApi = {
     ),
 
   // Issue #745 — Manual fast-forward git pull trigger (`git merge --ff-only @{u}`).
-  postProjectGitPull: (projectId: number, target?: CheckoutTarget) =>
+  // `finish` completes a cut-off pull first (#4549); `confirm` names the files
+  // that may be overwritten.
+  postProjectGitPull: (
+    projectId: number,
+    target?: CheckoutTarget,
+    finish?: { confirm?: string[] },
+  ) =>
     request<GitPullResult>(withTarget(`/api/projects/${projectId}/git-pull`, target), {
       method: "POST",
+      ...(finish ? { body: JSON.stringify({ finish: true, confirm: finish.confirm }) } : {}),
     }),
 
   // Issue #1672 — the guarded checkout / create / rebase of the project's own

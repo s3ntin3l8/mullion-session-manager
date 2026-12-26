@@ -205,5 +205,19 @@ export function useProjectPull(
     );
   };
 
-  return { multi, entry, lines, pull, retry, dismiss };
+  /** Writes a finish action's answer into its host's line. */
+  const settle = (hostId: string, message: string | null): void => {
+    const current = project && usePullState.getState().lines[project.id];
+    if (!project || !current) return;
+    setLines(
+      project.id,
+      current.map((l) =>
+        l.hostId === hostId
+          ? { ...l, status: message ? "problem" : "ok", message: message ?? "Pulled successfully." }
+          : l,
+      ),
+    );
+  };
+
+  return { multi, entry, lines, pull, retry, dismiss, settle };
 }

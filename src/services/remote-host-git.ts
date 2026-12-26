@@ -52,15 +52,11 @@ import {
   type GitStatusResult,
 } from "./git-status.js";
 import { FETCH_ORIGIN_TIMEOUT_MS, GIT_TIMEOUT_MS as GIT_REFS_TIMEOUT_MS } from "./git-refs.js";
-import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS, GIT_LOCK_RETRY_DELAYS_MS } from "./git-run.js";
+import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
 import { GIT_TIMEOUT_MS as GIT_DIFF_TIMEOUT_MS } from "./git-diff.js";
 import { GIT_TIMEOUT_MS as GIT_LOG_TIMEOUT_MS } from "./git-log.js";
 import { GIT_TIMEOUT_MS as GIT_BRANCH_DELETE_TIMEOUT_MS } from "./git-branch-delete.js";
-import {
-  PULL_FETCH_TIMEOUT_MS,
-  PULL_MERGE_TIMEOUT_MS,
-  PULL_STATUS_TIMEOUT_MS,
-} from "./git-pull.js";
+import { PULL_FINISH_WORST_CASE_MS, PULL_WORST_CASE_MS } from "./git-pull.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
 // RemoteHostClient git facet (issue #3289 / #3625; convention in
@@ -143,13 +139,9 @@ const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
 /** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
  * `branch -d`). */
 const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 15_000;
-/** git-pull.ts: status, fetch, status, merge, and both lock-retry backoffs. */
-const GIT_PULL_REQUEST_TIMEOUT_MS =
-  2 * PULL_STATUS_TIMEOUT_MS +
-  PULL_FETCH_TIMEOUT_MS +
-  PULL_MERGE_TIMEOUT_MS +
-  2 * GIT_LOCK_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) +
-  15_000;
+/** git-pull.ts's worst cases, plus headroom. */
+export const GIT_PULL_REQUEST_TIMEOUT_MS = PULL_WORST_CASE_MS + 15_000;
+const GIT_PULL_FINISH_REQUEST_TIMEOUT_MS = PULL_FINISH_WORST_CASE_MS + 15_000;
 /** commitWipChanges: `add -u`, `ls-files`, `add`, `commit`. */
 const GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS = 4 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
 /** resyncStaleWorktree: eight git calls, ending in `reset --hard`. */
@@ -758,6 +750,17 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * GitPullResult shape. */
     pull(cwd: string): Promise<GitPullResult> {
       return request("/internal/git-pull", jsonPost({ cwd }), GIT_PULL_REQUEST_TIMEOUT_MS);
+    },
+
+    /** Finishes a cut-off pull (#4549). Its own path, so that an agent too old
+     * to know it answers 404 and changes nothing: on the pull path it would
+     * drop the unknown field and pull. */
+    finishPull(cwd: string, confirm: string[] = []): Promise<GitPullResult> {
+      return request(
+        "/internal/git-pull-finish",
+        jsonPost({ cwd, confirm }),
+        GIT_PULL_FINISH_REQUEST_TIMEOUT_MS,
+      );
     },
 
     /** The guarded checkout / create / rebase on this agent's filesystem
