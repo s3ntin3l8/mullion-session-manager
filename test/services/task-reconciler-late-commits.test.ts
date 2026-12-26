@@ -190,6 +190,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
       const row = await getTask(app, taskId);
       expect(row.autoReturnCapAnnouncedAt).toBeNull();
       expect(row.needsHumanReason).toBeNull();
+      expect(row.humanPushRearmed).toBe(true);
       expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
     });
 

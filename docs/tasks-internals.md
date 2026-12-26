@@ -1242,7 +1242,8 @@ reviewing` transition itself — `task-reconciler.ts`'s
   else is never overwritten; any other head keeps the hold above. Afterwards the
   review handle and carried approval are cleared, so the new head is checked and
   reviewed like any other; a parked review round is re-armed as a human push
-  re-arms it. A `rebase-exhausted` or
+  re-arms it (`tasks.humanPushRearmed` included, so the next verdict is not
+  judged against the parked round). A `rebase-exhausted` or
   `head-diverged` park is lifted, but no rebase attempt is given back, so a new
   conflict parks the task again. While such commits are waiting, auto-approve
   holds with `unpushed-commits` (a dirty tree is left to approval's own

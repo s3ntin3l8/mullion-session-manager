@@ -1567,7 +1567,8 @@ export const tasks = sqliteTable(
     // (services/task-unchanged-round.ts).
     roundOwesCommit: integer("round_owes_commit", { mode: "boolean" }).notNull().default(false),
     // #4626 — a human pushed to a parked task's branch and the review of that
-    // push has no verdict yet. Set by reannounceCappedTasksAfterHumanPush. While
+    // push has no verdict yet. Set by reannounceCappedTasksAfterHumanPush, and by
+    // a late push of the worker's own commits to a parked task (#4570). While
     // set, the verdict is not judged against the worker round before the push.
     // Cleared by the next conclusive verdict, and by the handoff of any worker
     // round that runs first. Not surfaced to the board.

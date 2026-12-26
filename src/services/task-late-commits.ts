@@ -135,7 +135,13 @@ function afterPush(app: FastifyInstance, taskId: number, headSha: string): void 
       // (reannounceCappedTasksAfterHumanPush), and here rather than there: that
       // runs after auto-approve and reads a cached head.
       ...(row.autoReturnCapAnnouncedAt !== null
-        ? { autoReturnCapAnnouncedAt: null, ...CLEARED_NEEDS_HUMAN, lastReviewedHeadSha: headSha }
+        ? {
+            autoReturnCapAnnouncedAt: null,
+            ...CLEARED_NEEDS_HUMAN,
+            lastReviewedHeadSha: headSha,
+            // #4626 — the next verdict is not about the round that was parked.
+            humanPushRearmed: true,
+          }
         : {}),
       reviewSessionId: null,
       reviewSeedDelivered: null,
