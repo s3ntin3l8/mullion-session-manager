@@ -155,12 +155,19 @@ describe("per-host sweeps on an agent host (#4609)", () => {
     app.pty.emitHookEvent("46094", { kind: "stop_failure", error: "boom" });
     app.pty.emitHookEvent("46095", { kind: "subagent", state: "started" });
 
+    // Jumps the clock, then lets the sweeps tick: stepping through hours of every
+    // app timer takes longer than the test timeout on a busy host.
+    const jump = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      await vi.advanceTimersByTimeAsync(TICK_MS * 2);
+    };
+
     // Past the default staleErrorSeconds (30 min), not yet staleBusySeconds.
-    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    await jump(31 * 60_000);
     expect(failed.toInfo().errorState).toBe("idle");
     expect(busy.toInfo().subagentCount).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(2 * 3_600_000);
+    await jump(2 * 3_600_000);
     expect(busy.toInfo().subagentCount).toBe(0);
 
     const sweep = vi.spyOn(app.pty, "sweepStaleErrors");
