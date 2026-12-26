@@ -36,8 +36,12 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { FEATURE_IDLE_CONFIRM_MS, resetFeatureWorkerStateForTests, recordFeatureStop } =
-  await import("../../src/services/task-feature-worker.js");
+const {
+  FEATURE_IDLE_CONFIRM_MS,
+  FEATURE_UNTYPABLE_MS,
+  resetFeatureWorkerStateForTests,
+  recordFeatureStop,
+} = await import("../../src/services/task-feature-worker.js");
 const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 
 const START = Date.parse("2026-12-24T10:00:00Z");
@@ -167,6 +171,8 @@ describe("reconcileTasks — feature builds (#4620)", () => {
     await recordFeatureStop(app, await h.getTask(app, taskId), "question", "which one?");
     advance(MINUTE);
     worker = { lastGenuineUserInputAt: Date.now(), workFinishedAt: null };
+    expect((await tick(app, taskId)).featureStopAt).not.toBeNull();
+    worker = { lastSubmitAt: Date.now(), workFinishedAt: null };
     const row = await tick(app, taskId);
     expect(row.featureStopAt).toBeNull();
     expect(row.needsHumanReason).toBeNull();
@@ -343,6 +349,25 @@ describe("reconcileTasks — feature builds (#4620)", () => {
       await tick(app, first.taskId);
       expect(mockPrompt).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it.each(["nudge", "limit"])("asks a person when the %s cannot be typed", async (kind) => {
+    const { app, taskId } = await setup();
+    mockPrompt.mockResolvedValue("declined");
+    worker = kind === "limit" ? failed() : finished();
+    await tick(app, taskId);
+    advance(FEATURE_IDLE_CONFIRM_MS);
+    expect((await tick(app, taskId)).featureStopAt).toBeNull();
+    advance(2 * FEATURE_UNTYPABLE_MS);
+    expect((await tick(app, taskId)).needsHumanReason).toBe("feature-stop");
+  });
+
+  it("does not hand off a done build whose child works again", async () => {
+    const { app, taskId } = await setup();
+    await addChild(app, working);
+    await h.setTask(app, taskId, { featureDoneAt: new Date() });
+    worker = finished();
+    expect((await tick(app, taskId)).status).toBe("in_progress");
   });
 
   it("clears the waits when the task leaves in_progress", async () => {

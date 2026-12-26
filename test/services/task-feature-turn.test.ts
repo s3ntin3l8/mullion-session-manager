@@ -1,4 +1,5 @@
 // The pure rules of a feature build's ended turn (#4620).
+import { isSubmitInput } from "../../src/services/terminal-input-classify.js";
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "../../src/services/pty-manager.js";
 import {
@@ -59,6 +60,11 @@ describe("isChildWorking", () => {
     expect(isChildWorking(undefined, "idle", now)).toBe(true);
   });
 
+  it("stops counting a silent child with no turn end on record", () => {
+    const quiet = info({ lastTurnEndedAt: null, lastActivityAt: now - 11 * 60_000 });
+    expect(isChildWorking(quiet, "idle", now)).toBe(false);
+  });
+
   it("does not wait for a shell job left running after the turn", () => {
     const tail = info({
       lastTurnEndedAt: now - 10 * 60_000,
@@ -76,4 +82,17 @@ describe("taskBudgetMinutes", () => {
     expect(taskBudgetMinutes({ featureMode: true }, config)).toBe(1440);
     expect(taskBudgetMinutes({ featureMode: true }, { ...config, featureBudgetHours: 0 })).toBe(0);
   });
+});
+
+describe("isSubmitInput", () => {
+  it.each(["\r", "hello\r", "\r\n", "\x1b[13u", "\x1b[13;1u"])("%j submits", (data) => {
+    expect(isSubmitInput(data)).toBe(true);
+  });
+
+  it.each(["a", "\x1b", "\x1b[A", "\x1b\r", "\x1b[13;2u", "\x1b[200~a\r\x1b[201~"])(
+    "%j does not",
+    (data) => {
+      expect(isSubmitInput(data)).toBe(false);
+    },
+  );
 });

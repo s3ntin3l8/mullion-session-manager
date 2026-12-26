@@ -486,7 +486,8 @@ to wait for its child sessions and for a person, so it declares which
 - `mullion task stop --kind plan|preview|question --note <text>` stores the
   stop, sets `needsHumanReason = 'feature-stop'` and sends the ordinary
   needs-a-person notification. `mullion task done` is refused while a child is
-  still in a turn or the worktree is dirty. Both are for the worker session of
+  still in a turn, the worktree is dirty or it has no commits past the base.
+  Both are for the worker session of
   a feature build in `in_progress` only.
 - `decideFeatureTurn` (`task-feature-turn.ts`) orders the cases: `done` hands
   off to `reviewing` as usual; a stop waits for the person; a busy child waits
@@ -497,7 +498,8 @@ to wait for its child sessions and for a person, so it declares which
 - A child is **busy** while it is in a turn (working, a subagent, a background
   job that is not just a shell left running, blocked on a dialog), or its host
   or exit cannot be read yet. A child that finished or hit an API error is not:
-  its session stays open, and waiting on it would never end. A message still
+  its session stays open, and waiting on it would never end. Nor is one with no
+  turn end on record that has printed nothing for 10 minutes. A message still
   queued for the orchestrator counts as busy too, and "nothing declared, nothing
   busy" must hold for `FEATURE_IDLE_CONFIRM_MS` (60 s) before it is acted on, so
   a child that just finished is not read as silence.
@@ -506,8 +508,10 @@ to wait for its child sessions and for a person, so it declares which
   on an API error clears it: it is never "done".
 - A stop is answered by `POST /api/tasks/:id/feature-reply` (optional `text`,
   else "Continue"), typed through `promptLiveTaskWorker`; a second copy of the
-  same reply is refused. A person typing into the orchestrator's terminal also
-  clears the stop.
+  same reply is refused. A person submitting input (Enter, not just any key) in
+  the orchestrator's terminal also clears the stop.
+- A nudge or a rate-limit prompt that cannot be typed for
+  `FEATURE_UNTYPABLE_MS` (30 min) becomes a stop for a person.
 - On a rate or quota limit the session and its children are kept (never parked
   to `ready`). The orchestrator is prompted once at the stated reset, or after
   `rateLimitGraceMinutes` when none is known.

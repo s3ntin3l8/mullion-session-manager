@@ -39,6 +39,8 @@ export const FEATURE_IDLE_CONFIRM_MS = 60_000;
 /** A finished turn this much later than a rate limit means the orchestrator
  * carried on by itself; an earlier one is the failed turn reading as done. */
 const LIMIT_RECOVERED_MS = 60_000;
+/** How long a prompt may fail to be typed before a person is asked. */
+export const FEATURE_UNTYPABLE_MS = 30 * 60_000;
 // Clock skew between a remote worker host and this process.
 const SKEW_MS = 5_000;
 
@@ -264,7 +266,18 @@ async function handleRateLimit(args: SweepArgs): Promise<boolean> {
   if (now.getTime() < task.featureLimitUntil.getTime()) return true;
 
   const outcome = await promptLiveTaskWorker(app, task, FEATURE_LIMIT_PROMPT, "feature limit");
-  if (outcome === "typed") {
+  if (outcome !== "typed") {
+    // The budget is paused while this waits, so it must not wait for good.
+    if (now.getTime() - task.featureLimitUntil.getTime() >= FEATURE_UNTYPABLE_MS) {
+      await recordFeatureStop(
+        app,
+        task,
+        "question",
+        "The usage limit should have reset, but the orchestrator cannot be typed into.",
+        now,
+      );
+    }
+  } else {
     app.db
       .update(tasks)
       .set({ featureLimitUntil: null, featurePromptedAt: now })
@@ -294,13 +307,13 @@ export async function sweepFeatureWorker(args: SweepArgs): Promise<void> {
   // Keeps the budget counted at the top of the tick.
   task.budgetUsedMs = args.task.budgetUsedMs;
 
+  // Submitted input, not any key: looking around the terminal answers nothing.
   if (
     task.featureStopAt !== null &&
-    info.lastGenuineUserInputAt !== null &&
-    info.lastGenuineUserInputAt !== undefined &&
-    info.lastGenuineUserInputAt > task.featureStopAt.getTime()
+    typeof info.lastSubmitAt === "number" &&
+    info.lastSubmitAt > task.featureStopAt.getTime() + SKEW_MS
   ) {
-    answerFeatureStop(app, task, new Date(info.lastGenuineUserInputAt));
+    answerFeatureStop(app, task, new Date(info.lastSubmitAt));
     return;
   }
 
@@ -322,8 +335,12 @@ export async function sweepFeatureWorker(args: SweepArgs): Promise<void> {
   if (info.agentTurnInFlight === true || (promptedAt > 0 && endedAt <= promptedAt)) return;
 
   // `done` is called inside a turn, so only a turn ending after it counts.
+  // A child busy again means work was started after it.
   const done =
-    !errored && hasDeclaredDone(task) && endedAt >= (task.featureDoneAt?.getTime() ?? 0) - SKEW_MS;
+    !errored &&
+    hasDeclaredDone(task) &&
+    endedAt >= (task.featureDoneAt?.getTime() ?? 0) - SKEW_MS &&
+    !(await hasBusyChildren(app, task.sessionId!, { countQueuedNews: false }));
   const stopped = task.featureStopAt !== null;
   const decision: FeatureTurnDecision = decideFeatureTurn({
     done,
@@ -362,6 +379,16 @@ export async function sweepFeatureWorker(args: SweepArgs): Promise<void> {
   }
 
   if ((await promptLiveTaskWorker(app, task, buildFeatureNudge(), "feature nudge")) !== "typed") {
+    if (now.getTime() - seen.since >= FEATURE_UNTYPABLE_MS) {
+      idleSince.delete(task.id);
+      await recordFeatureStop(
+        app,
+        task,
+        "question",
+        "The orchestrator ended its turn without a next step and cannot be typed into.",
+        now,
+      );
+    }
     return;
   }
   idleSince.delete(task.id);

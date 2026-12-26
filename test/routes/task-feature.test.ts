@@ -10,7 +10,8 @@ import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 
-const { mockPrompt, mockBusy, mockStatus } = vi.hoisted(() => ({
+const { mockPrompt, mockBusy, mockStatus, mockCommits } = vi.hoisted(() => ({
+  mockCommits: vi.fn(),
   mockPrompt: vi.fn(),
   mockBusy: vi.fn(),
   mockStatus: vi.fn(),
@@ -22,6 +23,9 @@ vi.mock("../../src/services/task-reseed.js", async (io) => ({
 vi.mock("../../src/services/task-feature-worker.js", async (io) => ({
   ...(await io<typeof FeatureWorker>()),
   hasBusyChildren: mockBusy,
+}));
+vi.mock("../../src/services/commits-past-base.js", () => ({
+  resolveCommitsPastBase: mockCommits,
 }));
 vi.mock("../../src/services/host-git.js", async (io) => ({
   ...(await io<typeof HostGit>()),
@@ -68,6 +72,7 @@ describe("feature build routes (#4620)", () => {
     mockPrompt.mockReset().mockResolvedValue("typed");
     mockBusy.mockReset().mockResolvedValue(false);
     mockStatus.mockReset().mockResolvedValue(git(true));
+    mockCommits.mockReset().mockResolvedValue({ state: "ahead" });
   });
 
   const newTask = (over: Partial<typeof tasks.$inferInsert> = {}) => {
@@ -140,6 +145,13 @@ describe("feature build routes (#4620)", () => {
     const res = await done(task.sessionId!);
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toContain("uncommitted");
+    expect(read(task.id).featureDoneAt).toBeNull();
+  });
+
+  it("refuses done with nothing committed", async () => {
+    const task = newTask();
+    mockCommits.mockResolvedValue({ state: "none" });
+    expect((await done(task.sessionId!)).statusCode).toBe(409);
     expect(read(task.id).featureDoneAt).toBeNull();
   });
 

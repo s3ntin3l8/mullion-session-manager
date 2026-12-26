@@ -39,6 +39,9 @@ const IN_TURN: ReadonlySet<SessionStatus> = new Set([
   "working",
 ]);
 
+/** How long a child with no turn end on record may be silent and still count. */
+const CHILD_SILENT_MS = 10 * 60_000;
+
 /**
  * Whether a live child session is still in a turn, so it will finish later and
  * wake its parent. A child that ended its turn (or hit an API error: the parent
@@ -57,8 +60,11 @@ export function isChildWorking(
   if (isShellTailHandoff(derivedStatus, info, { claimedAt: new Date(0) }, now)) return false;
   if (derivedStatus === "api_error" || derivedStatus === "rate_limited") return false;
   if (info.agentTurnInFlight === true || IN_TURN.has(derivedStatus)) return true;
-  // No turn has ended yet: it was only just spawned or prompted.
-  return derivedStatus !== "finished" && info.lastTurnEndedAt === null;
+  if (derivedStatus === "finished" || info.lastTurnEndedAt !== null) return false;
+  // No turn end on record: just spawned, or a keypress or interrupt cleared it,
+  // or its agent reports none. Only one that still prints is taken to work.
+  const printedAt = info.lastActivityAt;
+  return printedAt === null || printedAt === undefined || now - printedAt < CHILD_SILENT_MS;
 }
 
 /** `mullion task done` counts only for the worker round it was called in. */

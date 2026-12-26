@@ -4,6 +4,7 @@
 // is a person's. The reconciler reads what they store (task-feature-worker.ts).
 
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { resolveCommitsPastBase } from "../services/commits-past-base.js";
 import { resolveHostGitStatus } from "../services/host-git.js";
 import { sanitizePromptText } from "../services/hook-adapters/shared.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
@@ -80,8 +81,8 @@ export async function taskFeatureRoutes(app: FastifyInstance) {
           "A child session is still in a turn. Wait for it to finish (or kill it), then call this again.",
         );
       }
+      const hostId = resolveTaskWorkerHost(app, task);
       if (task.worktreePath) {
-        const hostId = resolveTaskWorkerHost(app, task);
         const result = await resolveHostGitStatus(app, hostId, task.worktreePath);
         const status = result.ok ? result.value.status : null;
         if (status && (!status.isClean || status.hasConflicts)) {
@@ -89,6 +90,12 @@ export async function taskFeatureRoutes(app: FastifyInstance) {
             "The worktree has uncommitted changes. Commit them (or remove stray files), then call this again.",
           );
         }
+      }
+      // The handoff would fail a build with nothing on its branch.
+      if ((await resolveCommitsPastBase(app, task, hostId)).state === "none") {
+        return reply.conflict(
+          "The feature branch has no commits in this worktree. Pull the merged parts, then call this again.",
+        );
       }
       recordFeatureDone(app, task);
       return { ok: true, taskId: task.id };
