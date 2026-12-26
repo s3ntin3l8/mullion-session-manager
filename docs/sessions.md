@@ -414,7 +414,7 @@ its own 45% quota until it is relaunched.
 
 #### On Windows
 
-The masters of background sessions join one parent job object per instance
+The masters of background sessions join a parent job object of the instance
 before they create their session's own job, which nests inside it. The parent
 job has a CPU rate control as a hard cap: the current cores for all background
 sessions, as a share of all the machine's cores. A change applies to running
@@ -423,6 +423,16 @@ interactive sessions are limited. No handle of the job ends anything when it is
 closed, and the job stays findable while the agent or any background session's
 master runs, so an agent restart keeps both the limit and the sessions.
 
+There is usually one parent job. The first master to join it nests it under
+whatever outer job that master is in, and Windows then refuses masters from
+another one. That happens after a restart that puts the agent in a new outer job
+(some service wrappers or terminals do) while older sessions still run. Such a
+master joins the next of up to eight parent jobs (the same name with `-2` to
+`-8`). The cap is divided equally between the parent jobs that have processes,
+so their caps together stay within it, however many sessions each one holds. It
+is divided again at each launch, each change and each CPU reading, so when the
+sessions of one have ended, the others get its part at the next of these.
+
 There is no memory limit: a job memory limit makes allocations fail instead of
 slowing the program down. "Background memory" only counts towards the number of
 test workers there. The weights (`CPUWeight`, `IOWeight`) do not exist either.
@@ -430,11 +440,9 @@ test workers there. The weights (`CPUWeight`, `IOWeight`) do not exist either.
 If the parent job or its rate control cannot be set up (an outer job forbids
 it, or Windows is too old), the agent logs one warning and launches background
 sessions without the limit; it tries again at each launch and each change. A
-session can also fail to join the job: after a restart that puts the agent in
-another outer job (some service wrappers or terminals do), new sessions cannot
-join while older ones still run in it, because the parent job already nests
-under the old outer job. That is logged once, those sessions run without the
-limit, and the host stops reporting it. The host reports whether the
+session can also fail to join any parent job (its outer job forbids nesting, or
+all eight already nest under other ones). That is logged once, those sessions
+run without the limit, and the host stops reporting it. The host reports whether the
 limit is in place (`backgroundCpuLimit` in its capacity); until it does, for
 example on an agent that predates the limit, Settings → Hosts says that the
 value only sets the number of test workers. Sessions that were already running

@@ -3,12 +3,23 @@
 // with real masters and programs that use every core.
 
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { openPoolJob, openSessionJob, poolJobName } from "../../src/pty-host/job.mjs";
+import {
+  openPoolJob,
+  openSessionJob,
+  poolJobName,
+  poolSlotNames,
+} from "../../src/pty-host/job.mjs";
+import { POOL_JOB_ENV, POOL_RATE_ENV, TOKEN_ENV } from "../../src/pty-host/protocol.mjs";
 import { sessionSocketPath } from "../../src/services/scope/dtach.js";
-import { WindowsScopeBackend } from "../../src/services/scope/windows.js";
+import {
+  cpuRateFor,
+  resolvePtyHostPath,
+  WindowsScopeBackend,
+} from "../../src/services/scope/windows.js";
 
 const onWindows = process.platform === "win32";
 
@@ -85,8 +96,28 @@ describe("the parent job over a stand-in kernel32", () => {
     expect(functions.AssignProcessToJobObject).toHaveBeenCalledWith(1n, -1n);
     expect(functions.CloseHandle).not.toHaveBeenCalled();
     const refused = await load({ AssignProcessToJobObject: () => 0 });
-    expect(refused.job.joinPoolJob("pool")).toBe(false);
-    expect(refused.functions.CloseHandle).toHaveBeenCalledWith(1n);
+    expect(refused.job.joinPoolJob("pool", 100)).toBe(false);
+    expect(refused.functions.CreateJobObjectW).toHaveBeenCalledTimes(8);
+    expect(refused.functions.CloseHandle).toHaveBeenCalledTimes(8);
+    expect(refused.functions.SetInformationJobObject).not.toHaveBeenCalled();
+  });
+
+  it("takes the next parent job when one refuses, and divides the cap", async () => {
+    let attempts = 0;
+    const { job, functions } = await load({
+      AssignProcessToJobObject: () => (++attempts === 1 ? 0 : 1),
+      // Every job reports one process.
+      QueryInformationJobObject: (_h: bigint, _class: number, info: Buffer) => {
+        info.writeUInt32LE(1, 4);
+        return 1;
+      },
+    });
+    expect(job.joinPoolJob("pool", 800)).toBe(true);
+    expect(attempts).toBe(2);
+    const rates = functions.SetInformationJobObject.mock.calls.map((call) =>
+      (call[2] as Buffer).readUInt32LE(4),
+    );
+    expect(rates).toEqual(Array(8).fill(100));
   });
 });
 
@@ -98,6 +129,26 @@ for (let i = 0; i < require("node:os").availableParallelism(); i++) {
 }
 `;
 const IDLE = "setTimeout(() => {}, 120000);";
+
+const pidsOf = (job: ReturnType<typeof openSessionJob>) => {
+  try {
+    return job?.pids() ?? [];
+  } finally {
+    job?.close();
+  }
+};
+
+/** The cores each session used over the next seconds. */
+async function coresUsed(backend: WindowsScopeBackend, ids: string[]) {
+  // For a changed cap to take effect.
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  const before = await backend.sampleCpu(ids);
+  const from = performance.now();
+  await new Promise((resolve) => setTimeout(resolve, 4_000));
+  const after = await backend.sampleCpu(ids);
+  const elapsedUsec = (performance.now() - from) * 1000;
+  return ids.map((id) => (after.get(id)! - before.get(id)!) / elapsedUsec);
+}
 
 describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
   const cleanups: Array<() => unknown> = [];
@@ -130,26 +181,6 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
 
   const cap = (backend: WindowsScopeBackend, cores: number) =>
     backend.applyBackgroundPool({ cpuQuotaPercent: cores * 100, memoryHighBytes: 1 });
-
-  const pidsOf = (job: ReturnType<typeof openSessionJob>) => {
-    try {
-      return job?.pids() ?? [];
-    } finally {
-      job?.close();
-    }
-  };
-
-  /** The cores each session used over the next seconds. */
-  async function coresUsed(backend: WindowsScopeBackend, ids: string[]) {
-    // For a changed cap to take effect.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    const before = await backend.sampleCpu(ids);
-    const from = performance.now();
-    await new Promise((resolve) => setTimeout(resolve, 4_000));
-    const after = await backend.sampleCpu(ids);
-    const elapsedUsec = (performance.now() - from) * 1000;
-    return ids.map((id) => (after.get(id)! - before.get(id)!) / elapsedUsec);
-  }
 
   it("holds a program that uses every core near the cap, also when it changes", async () => {
     const s = setup();
@@ -211,4 +242,99 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
       expect.arrayContaining(pidsOf(openSessionJob(sessionSocketPath(s.dir, "2")))),
     );
   }, 90_000);
+});
+
+// Joins an outer job of its own, then starts a background session from inside
+// it: what an agent restarted inside a new outer job does.
+const FROM_OUTER_JOB = `
+const { spawnSync } = require("node:child_process");
+const [jobModule, outer, entry, endpoint, program] = process.argv.slice(1);
+import(jobModule).then(({ createSessionJob }) => {
+  if (!createSessionJob(outer)) process.exit(3);
+  const launch = spawnSync(process.execPath, [entry, "-n", endpoint, process.execPath, "-e", program], {
+    stdio: "ignore",
+  });
+  process.exit(launch.status ?? 1);
+});
+`;
+
+/** The CPU rate set on the job called `name`, in hundredths of a percent. */
+function rateOf(name: string): number {
+  const { functions: k } = process.getBuiltinModule("node:ffi").dlopen("kernel32.dll", {
+    OpenJobObjectW: { arguments: ["uint32", "int32", "buffer"], return: "pointer" },
+    QueryInformationJobObject: {
+      arguments: ["pointer", "int32", "buffer", "uint32", "pointer"],
+      return: "int32",
+    },
+    CloseHandle: { arguments: ["pointer"], return: "int32" },
+  });
+  const handle = k.OpenJobObjectW!(4, 0, Buffer.from(`${name}\0`, "utf16le"));
+  const info = Buffer.alloc(8);
+  k.QueryInformationJobObject!(handle, 15, info, 8, 0n);
+  k.CloseHandle!(handle);
+  return info.readUInt32LE(4);
+}
+
+describe.runIf(onWindows)("background sessions from two outer jobs", () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0).reverse()) await fn();
+    vi.unstubAllEnvs();
+  }, 90_000);
+
+  it("limits both, and their caps sum to at most the configured one", async () => {
+    vi.stubEnv("MULLION_HOME", "");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pty-pool-outer-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
+    const backend = new WindowsScopeBackend({ sessionsDir: dir });
+    const cores = 0.5;
+    await backend.applyBackgroundPool({ cpuQuotaPercent: cores * 100, memoryHighBytes: 1 });
+    const rate = cpuRateFor(cores * 100, os.cpus().length);
+    const [first, second] = poolSlotNames(poolJobName(dir)) as [string, string];
+
+    const startFromOuterJob = (id: string) => {
+      cleanups.push(() => backend.stop(id));
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          FROM_OUTER_JOB,
+          new URL("../../src/pty-host/job.mjs", import.meta.url).href,
+          sessionSocketPath(dir, `outer-${id}`),
+          resolvePtyHostPath(),
+          sessionSocketPath(dir, id),
+          BURN,
+        ],
+        {
+          env: {
+            ...process.env,
+            [TOKEN_ENV]: "test-token",
+            [POOL_JOB_ENV]: first,
+            [POOL_RATE_ENV]: String(rate),
+          },
+          timeout: 30_000,
+        },
+      );
+    };
+    const sessionIn = (slot: string, id: string) => {
+      const pool = pidsOf(openPoolJob(slot));
+      const session = pidsOf(openSessionJob(sessionSocketPath(dir, id)));
+      return session.length > 0 && session.every((pid) => pool.includes(pid));
+    };
+
+    startFromOuterJob("1");
+    expect(sessionIn(first, "1")).toBe(true);
+    expect(rateOf(first)).toBe(rate);
+
+    startFromOuterJob("2");
+    expect(sessionIn(second, "2")).toBe(true);
+    // Divided by the master itself, before its program started.
+    expect(rateOf(first) + rateOf(second)).toBeLessThanOrEqual(rate);
+    const used = await coresUsed(backend, ["1", "2"]);
+    expect(used[0]! + used[1]!).toBeLessThan(cores + 0.25);
+
+    await backend.stop("2");
+    await backend.sampleCpu(["1"]);
+    expect(rateOf(first)).toBe(rate);
+  }, 120_000);
 });

@@ -14,7 +14,12 @@ export function createSessionJob(endpoint: string): SessionJob | null;
 export function openSessionJob(endpoint: string): SessionJob | null;
 export function poolJobName(sessionsDir: string): string;
 export function openPoolJob(name: string): SessionJob | null;
-export function joinPoolJob(name: string): boolean;
+export function joinPoolJob(name: string, rate?: number): boolean;
+export function poolSlotNames(name: string): string[];
+export function balancePoolJobs(
+  jobs: Array<Pick<SessionJob, "pids" | "setCpuHardCap">>,
+  rate: number,
+): boolean;
 export function hasLeftovers(job: Pick<SessionJob, "pids" | "imageName">, self: number): boolean;
 export function lingerWhileOccupied(
   job: Pick<SessionJob, "pids" | "imageName">,

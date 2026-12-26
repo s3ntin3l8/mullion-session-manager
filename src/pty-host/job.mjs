@@ -20,6 +20,12 @@
 // session job nests under it, and the parent carries the shared CPU hard cap.
 // The agent only opens that job; it never joins it.
 //
+// The first master to join a parent job nests it under whatever outer job that
+// master is in, and Windows then refuses masters from another outer job (an
+// agent restarted inside a new one, issue #4588). So there are several parent
+// jobs ("slots"): a master takes the first that accepts it, and the cap is
+// divided between those that have processes (balancePoolJobs).
+//
 // The kernel32 calls go through Node's built-in FFI (node:ffi), so no native
 // module is needed. Where it is not available, createSessionJob() and
 // openSessionJob() answer null and the caller carries on without a job.
@@ -37,6 +43,8 @@ const CPU_RATE_CONTROL_ENABLE = 0x1;
 const CPU_RATE_CONTROL_HARD_CAP = 0x4;
 /** Far more processes than one session holds. */
 const MAX_JOB_PROCESSES = 4096;
+/** One per outer job that background sessions can be running from at once. */
+const POOL_JOB_SLOTS = 8;
 
 /** How often a lingering master looks at what is left in its job. */
 export const LINGER_POLL_MS = 2_000;
@@ -82,6 +90,23 @@ export function sessionJobName(endpoint) {
 export function poolJobName(sessionsDir) {
   const hash = createHash("sha256").update(sessionsDir.toLowerCase()).digest("hex").slice(0, 32);
   return `Global\\mullion-bg-${hash}`;
+}
+
+/** The names of all parent jobs that go with `name` (poolJobName), in the order tried. */
+export function poolSlotNames(name) {
+  return Array.from({ length: POOL_JOB_SLOTS }, (_, i) => (i === 0 ? name : `${name}-${i + 1}`));
+}
+
+/**
+ * Divides a CPU rate of `rate` between the parent jobs that have processes, so
+ * that their caps sum to at most `rate`. The empty ones get the same cap; who
+ * joins one balances again. A job that cannot be queried counts as occupied.
+ * False when Windows refused a cap.
+ */
+export function balancePoolJobs(jobs, rate) {
+  const occupied = jobs.filter((job) => job.pids()?.length !== 0).length;
+  const share = Math.max(1, Math.floor(rate / Math.max(1, occupied)));
+  return jobs.map((job) => job.setCpuHardCap(share)).every(Boolean);
 }
 
 const wide = (text) => Buffer.from(`${text}\0`, "utf16le");
@@ -191,18 +216,28 @@ export function openPoolJob(name) {
 }
 
 /**
- * Puts THIS process (a session master, never the agent) into the parent job
- * `name`, before it creates its session job, which then nests inside. The
- * handle is kept. False when not possible: the session then runs unlimited.
+ * Puts THIS process (a session master, never the agent) into a parent job of
+ * `name`, the first of its slots that accepts it, before it creates its session
+ * job, which then nests inside. The handle is kept. With `rate`, the cap on all
+ * of them together, the slots are balanced again at once, before the program
+ * starts. False when not possible: the session then runs unlimited.
  */
-export function joinPoolJob(name) {
+export function joinPoolJob(name, rate) {
   const k = api();
   if (!k) return false;
-  const handle = k.CreateJobObjectW(0n, wide(name));
-  if (!handle) return false;
-  if (k.AssignProcessToJobObject(handle, k.GetCurrentProcess())) return true;
-  k.CloseHandle(handle);
-  return false;
+  const joined = poolSlotNames(name).some((slot) => {
+    const handle = k.CreateJobObjectW(0n, wide(slot));
+    if (!handle) return false;
+    if (k.AssignProcessToJobObject(handle, k.GetCurrentProcess())) return true;
+    k.CloseHandle(handle);
+    return false;
+  });
+  if (joined && rate) {
+    const jobs = poolSlotNames(name).map(openPoolJob).filter(Boolean);
+    balancePoolJobs(jobs, rate);
+    for (const job of jobs) job.close();
+  }
+  return joined;
 }
 
 /** The existing job for `endpoint`, to query and terminate; null when there is none. */

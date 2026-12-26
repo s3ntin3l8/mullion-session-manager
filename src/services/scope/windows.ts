@@ -2,9 +2,16 @@ import { execFile, type ExecFileException } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { openPoolJob, openSessionJob, poolJobName, type SessionJob } from "../../pty-host/job.mjs";
+import {
+  balancePoolJobs,
+  openPoolJob,
+  openSessionJob,
+  poolJobName,
+  poolSlotNames,
+  type SessionJob,
+} from "../../pty-host/job.mjs";
 import { EXIT_ENDPOINT_IN_USE } from "../../pty-host/master.mjs";
-import { POOL_JOB_ENV, TOKEN_ENV } from "../../pty-host/protocol.mjs";
+import { POOL_JOB_ENV, POOL_RATE_ENV, TOKEN_ENV } from "../../pty-host/protocol.mjs";
 import type { CgroupProcess } from "../cgroup-inventory.js";
 import {
   createPtyHostToken,
@@ -182,12 +189,18 @@ export interface WindowsScopeBackendOptions {
  * it themselves (pty-host.mjs); this process only opens it. No memory limit is
  * set: a job memory limit makes allocations fail instead of slowing the
  * program down, which is not what systemd's `MemoryHigh` does.
+ *
+ * Masters from different outer jobs cannot share a parent job (issue #4588),
+ * so there are several, and the cap is divided between those with processes:
+ * at each change, launch and CPU reading.
  */
 export class WindowsScopeBackend implements ScopeBackend {
   readonly kind = "pty-host";
 
-  /** Held for this process's lifetime, which keeps the parent job findable. */
-  private poolJob: SessionJob | null = null;
+  /** Held for this process's lifetime, which keeps the parent jobs findable. */
+  private poolJobs: SessionJob[] | null = null;
+  /** The CPU rate of all of them together, once set. */
+  private poolRate = 0;
   /** The limits last asked for, to try again at the next launch. */
   private poolLimits: BackgroundPoolLimits | null = null;
   /** Set once the parent job has a cap: a later failed change leaves it in place. */
@@ -228,16 +241,30 @@ export class WindowsScopeBackend implements ScopeBackend {
   }
 
   private capPool(limits: BackgroundPoolLimits): void {
-    const job = (this.poolJob ??= openPoolJob(poolJobName(this.opts.sessionsDir)));
-    if (!job) throw new Error("the parent job object could not be created");
+    const jobs = (this.poolJobs ??= this.openPoolJobs());
     // A Mullion started by hand from inside one of its own background sessions.
-    if (job.pids()?.includes(process.pid)) {
+    if (jobs.some((job) => job.pids()?.includes(process.pid))) {
       throw new Error("Mullion itself is running inside the parent job");
     }
-    if (!job.setCpuHardCap(cpuRateFor(limits.cpuQuotaPercent, os.cpus().length))) {
+    const rate = cpuRateFor(limits.cpuQuotaPercent, os.cpus().length);
+    if (!balancePoolJobs(jobs, rate)) {
       throw new Error("Windows refused the CPU rate control");
     }
+    this.poolRate = rate;
     this.poolCapped = true;
+  }
+
+  private openPoolJobs(): SessionJob[] {
+    return poolSlotNames(poolJobName(this.opts.sessionsDir)).map((name) => {
+      const job = openPoolJob(name);
+      if (!job) throw new Error("the parent job object could not be created");
+      return job;
+    });
+  }
+
+  /** Divides the cap again: sessions may have started or ended since. */
+  private rebalancePool(): void {
+    if (this.poolCapped && this.poolJobs) balancePoolJobs(this.poolJobs, this.poolRate);
   }
 
   /**
@@ -256,12 +283,11 @@ export class WindowsScopeBackend implements ScopeBackend {
 
   /**
    * A master that could not join runs unlimited: its outer job forbids it, or
-   * it differs from the one the parent job already nests in (an agent restarted
-   * inside another job while older sessions live). The host then stops saying
+   * every parent job already nests in another one. The host then stops saying
    * that it limits, until a launch joins again.
    */
   private checkJoinedPool(id: string): void {
-    const pool = this.poolJob?.pids();
+    const pool = this.poolJobs?.flatMap((job) => job.pids() ?? []);
     const job = openSessionJob(this.endpointFor(id));
     if (!job) return;
     try {
@@ -280,6 +306,7 @@ export class WindowsScopeBackend implements ScopeBackend {
   }
 
   sampleCpu(ids: string[]): Promise<Map<string, number>> {
+    this.rebalancePool();
     return Promise.resolve(this.readJobs(ids, (job) => job.cpuUsec()));
   }
 
@@ -372,8 +399,12 @@ export class WindowsScopeBackend implements ScopeBackend {
       : { ...spec.env };
     // Only this launch decides it, not what Mullion itself may have inherited.
     delete env[POOL_JOB_ENV];
+    delete env[POOL_RATE_ENV];
     const pooled = isSessionMaster && spec.pool === "background" && this.poolReady();
-    if (pooled) env[POOL_JOB_ENV] = poolJobName(this.opts.sessionsDir);
+    if (pooled) {
+      env[POOL_JOB_ENV] = poolJobName(this.opts.sessionsDir);
+      if (this.poolCapped) env[POOL_RATE_ENV] = String(this.poolRate);
+    }
     const endpoint = this.endpointFor(spec.id);
     const outcome: LaunchOutcome = { exitCode: null };
     try {
@@ -391,7 +422,10 @@ export class WindowsScopeBackend implements ScopeBackend {
       }
       throw err;
     }
-    if (pooled) this.checkJoinedPool(spec.id);
+    if (pooled) {
+      this.rebalancePool();
+      this.checkJoinedPool(spec.id);
+    }
   }
 
   /**

@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ScopeLaunchSpec } from "../../src/services/scope/types.js";
+import type * as JobModule from "../../src/pty-host/job.mjs";
 
 interface StandInJob {
   pids: () => number[] | null;
@@ -18,6 +19,7 @@ interface StandInJob {
 
 let sessionJobs: Map<string, StandInJob>;
 let poolJob: StandInJob | null;
+let slotJobs: Map<string, StandInJob>;
 let launches: Array<NodeJS.ProcessEnv>;
 
 function standInJob(overrides: Partial<StandInJob> = {}): StandInJob {
@@ -31,9 +33,11 @@ function standInJob(overrides: Partial<StandInJob> = {}): StandInJob {
   };
 }
 
-vi.mock("../../src/pty-host/job.mjs", () => ({
+vi.mock("../../src/pty-host/job.mjs", async (importOriginal) => ({
+  ...(await importOriginal<typeof JobModule>()),
   openSessionJob: (endpoint: string) => sessionJobs.get(endpoint) ?? null,
-  openPoolJob: () => poolJob,
+  // Every slot without a job of its own is the one stand-in.
+  openPoolJob: (name: string) => slotJobs.get(name) ?? poolJob,
   poolJobName: () => "pool-name",
 }));
 
@@ -45,7 +49,7 @@ vi.mock("../../src/services/scope/spawn.js", () => ({
 
 const { WindowsScopeBackend, cpuRateFor } = await import("../../src/services/scope/windows.js");
 const { sessionSocketPath } = await import("../../src/services/scope/dtach.js");
-const { POOL_JOB_ENV } = await import("../../src/pty-host/protocol.mjs");
+const { POOL_JOB_ENV, POOL_RATE_ENV } = await import("../../src/pty-host/protocol.mjs");
 
 const SESSIONS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "scope-windows-pool-"));
 afterAll(() => fs.rmSync(SESSIONS_DIR, { recursive: true, force: true }));
@@ -67,6 +71,7 @@ let warn: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   sessionJobs = new Map();
   poolJob = standInJob();
+  slotJobs = new Map();
   launches = [];
   vi.restoreAllMocks();
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -96,6 +101,35 @@ describe("the background pool", () => {
     await scope.start(spec("2"));
     await scope.start({ ...spec("3", "background"), argv: ["other"] });
     expect(launches.map((env) => env[POOL_JOB_ENV])).toEqual(["pool-name", undefined, undefined]);
+  });
+
+  it("divides the cap between the parent jobs with processes", async () => {
+    let second = [8];
+    const caps = [vi.fn((_rate: number) => true), vi.fn((_rate: number) => true)];
+    slotJobs.set("pool-name", standInJob({ pids: () => [5], setCpuHardCap: caps[0] }));
+    slotJobs.set("pool-name-2", standInJob({ pids: () => second, setCpuHardCap: caps[1] }));
+    const scope = backend();
+    await scope.applyBackgroundPool(LIMITS);
+    const rate = cpuRateFor(100, os.cpus().length);
+    const half = Math.floor(rate / 2);
+    expect(caps.map((cap) => cap.mock.lastCall![0])).toEqual([half, half]);
+
+    // A master is told the whole cap, to divide it itself once it has joined.
+    await scope.start(spec("1", "background"));
+    expect(launches[0]![POOL_RATE_ENV]).toBe(String(rate));
+
+    second = [];
+    await scope.sampleCpu([]);
+    expect(caps[0]!.mock.lastCall![0]).toBe(rate);
+  });
+
+  it("finds a session in a later parent job", async () => {
+    slotJobs.set("pool-name-2", standInJob({ pids: () => [7] }));
+    const scope = backend();
+    await scope.applyBackgroundPool(LIMITS);
+    sessionJobs.set(endpoint("1"), standInJob({ pids: () => [7] }));
+    await scope.start(spec("1", "background"));
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it.each([

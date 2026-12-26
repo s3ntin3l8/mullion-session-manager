@@ -14,6 +14,7 @@ import {
   FRAME_HELLO,
   FRAME_RESIZE,
   POOL_JOB_ENV,
+  POOL_RATE_ENV,
   TOKEN_ENV,
   createDeframer,
   encodeExit,
@@ -263,6 +264,7 @@ export function serve(endpoint, program, args, opts) {
     const env = { ...process.env };
     delete env[TOKEN_ENV];
     delete env[POOL_JOB_ENV];
+    delete env[POOL_RATE_ENV];
     // A pipe's DEFAULT access lets every local user open it read-only:
     // narrow it to this user and SYSTEM (#2065; a no-op for a unix socket).
     // Not awaited — the program starts alongside; until the ACL lands, the
