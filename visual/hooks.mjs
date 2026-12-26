@@ -733,11 +733,14 @@ async function stubProjectPull(context) {
 }
 
 // The worker slots panel (tasks-slots, tasks-slots-phone): this machine with
-// room, a full "mac-mini" with a task waiting for it, and an offline laptop. The
+// room, a full "mac-mini" with a task waiting for it, and an offline laptop.
+// One of each reading (#4563): this machine is a container (CPU only), the
+// mac-mini has a load average too, and the laptop is an older agent. The
 // shared demo has no worker on any host, its remote host never connects, and
 // this machine's real load would differ in every shot.
 async function stubTaskSlots(context) {
-  const capacity = (platform, logicalCores, loadAverage1m, totalGb, freeGb, sampledAt) => ({
+  const capacity = (platform, logicalCores, loadAverage1m, totalGb, freeGb, sampledAt, cpu) => ({
+    ...cpu,
     platform,
     logicalCores,
     loadAverage1m,
@@ -749,8 +752,22 @@ async function stubTaskSlots(context) {
   await patchHosts(context, (hosts) => {
     const rows = hosts.map((host) =>
       host.isLocal
-        ? { ...host, health: "online", capacity: capacity("linux", 16, 5.6, 64, 38.4, fresh) }
-        : { ...host, health: "online", capacity: capacity("darwin", 10, 13.2, 32, 4.1, fresh) },
+        ? {
+            ...host,
+            health: "online",
+            capacity: capacity("linux", 16, 5.6, 64, 38.4, fresh, {
+              busyCores1m: 5.6,
+              loadSource: "busy-cores",
+            }),
+          }
+        : {
+            ...host,
+            health: "online",
+            capacity: capacity("darwin", 10, 13.2, 32, 4.1, fresh, {
+              busyCores1m: 5.9,
+              loadSource: "loadavg",
+            }),
+          },
     );
     const remote = rows.find((h) => h.id === DEMO_REMOTE_HOST_ID);
     if (!remote) return rows;

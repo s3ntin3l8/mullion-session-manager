@@ -72,15 +72,22 @@ export interface HostCapacity {
   /** `os.availableParallelism()` — how many things can run at once here. */
   logicalCores: number;
   /**
-   * The host's 1-minute load (`hostLoad1m()`, services/host-load.ts).
-   *
-   * On Linux and macOS it is `os.loadavg()[0]`. Windows reports no load
-   * average, so there it is the average number of busy logical cores over
-   * about the last minute, from 0 to the core count. Both divide by the core
-   * count into a comparable load per core. A Windows agent built before this
-   * reported a constant 0.
+   * The host's 1-minute load (`hostLoad1m()`, services/host-load.ts), read as
+   * `loadSource` says. A load average (Linux outside a container, macOS) also
+   * counts waiting work, so it can exceed the core count. Busy cores (Windows,
+   * a Linux container) is the average number of busy logical cores over about
+   * the last minute. Both divide by the core count into a comparable load per
+   * core. A Windows agent built before busy cores were used reports a constant 0.
    */
   loadAverage1m: number;
+  /**
+   * The average number of busy logical cores over about the last minute, on
+   * every platform, never above `logicalCores`. Null until there is a usable
+   * reading. Absent from an agent built before this.
+   */
+  busyCores1m?: number | null;
+  /** What `loadAverage1m` was read from. Absent from an agent built before this. */
+  loadSource?: "loadavg" | "busy-cores";
   /** Total and free memory, in bytes. */
   memory: { totalBytes: number; freeBytes: number };
   /**

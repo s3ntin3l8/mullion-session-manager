@@ -30,6 +30,23 @@ describe("claimPacing (#4159)", () => {
     });
   });
 
+  it.each([
+    [1, "busy-cores", 0.95, true],
+    [1, "busy-cores", 0.94, false],
+    [1, "loadavg", 0.96, false],
+    [1, undefined, 0.96, false],
+    [0.5, "busy-cores", 0.5, true],
+    [0.5, "busy-cores", 0.49, false],
+    [0.5, "loadavg", 0.5, true],
+  ] as const)(
+    "with a limit of %s, a %s host at %s per core is held: %s (#4563)",
+    (maxLoadPerCore, loadSource, loadPerCore, held) => {
+      const host = { hostId: "local", name: null, loadPerCore, loadSource };
+      const { hosts } = claimPacing(signals({ hosts: [host] }), { ...settings, maxLoadPerCore });
+      expect(hosts.has("local")).toBe(held);
+    },
+  );
+
   it("allows one new claim for an agent near its provider quota", () => {
     const at = (quota: number | null, remaining = 3) =>
       claimPacing(signals({ remaining, agents: [agent(quota)] }), settings).agents.get("claude");

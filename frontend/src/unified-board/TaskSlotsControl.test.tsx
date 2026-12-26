@@ -15,6 +15,7 @@ import {
   makeTaskMasterEnv,
 } from "../test/fixtures.js";
 import { expectNameHasVisibleText } from "../test/a11y.js";
+import { useDashboardStore } from "../store/index.js";
 import { resetStore } from "../test/resetStore.js";
 import filterBarCss from "../styles/task-filter-bar.css?raw";
 
@@ -131,6 +132,35 @@ describe("worker slots button", () => {
     const waiting = within(panel()).getByRole("region", { name: "Waiting" });
     expect(waiting.textContent).toContain("Gamma");
     expect(waiting.textContent).toContain(reason);
+  });
+
+  it("shows CPU and, for a host with a load average, the load per core (#4563)", async () => {
+    mount();
+    const sampledAt = new Date().toISOString();
+    const capacity = {
+      platform: "linux",
+      logicalCores: 8,
+      loadAverage1m: 10.4,
+      busyCores1m: 4.72,
+      loadSource: "loadavg" as const,
+      memory: { totalBytes: 2, freeBytes: 1 },
+      sessions: { tracked: 0, alive: 0 },
+      sampledAt,
+    };
+    act(() => {
+      useDashboardStore.setState((s) => ({
+        hosts: s.hosts.map((h) => (h.isLocal ? { ...h, capacity } : h)),
+      }));
+    });
+    await open();
+    const view = within(panel());
+    expect(view.getByRole("meter", { name: "CPU on This machine" })).toHaveAttribute(
+      "aria-valuetext",
+      "59%",
+    );
+    const load = view.getByText("1.3 per core").closest("[title]")!;
+    expect(load.getAttribute("title")).toContain("waiting for the CPU or the disk");
+    expect(view.queryByRole("meter", { name: "Load on This machine" })).toBeNull();
   });
 
   it("sets the host filter from a host and closes", async () => {

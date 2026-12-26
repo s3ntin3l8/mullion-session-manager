@@ -97,6 +97,44 @@ describe("computeTaskSlots", () => {
     expect(only(host("a", 4, { platform: "win32" })).cpu.text).toBe("50%");
   });
 
+  const reporting = (busyCores1m: number | null, load: number, loadSource = "loadavg") => {
+    const base = host("a", load);
+    return {
+      ...base,
+      capacity: { ...base.capacity!, busyCores1m, loadSource: loadSource as "loadavg" },
+    };
+  };
+
+  it("shows usage under CPU and the load per core apart from it (#4563)", () => {
+    expect(only(reporting(4.72, 10.4))).toMatchObject({
+      cpu: { percent: 59, text: "59%" },
+      load: "1.3 per core",
+      cpuFromLoad: false,
+    });
+    expect(only(reporting(2, 2, "busy-cores"))).toMatchObject({
+      cpu: { text: "25%" },
+      load: null,
+      cpuFromLoad: false,
+    });
+  });
+
+  it("says unknown, not 0%, for a null busy-cores reading (#4563)", () => {
+    expect(only(reporting(null, 4))).toMatchObject({
+      cpu: { percent: null, text: "unknown" },
+      load: "0.5 per core",
+    });
+  });
+
+  it.each([
+    ["CPU at 95%", reporting(7.6, 1), true],
+    ["CPU under 95%", reporting(7.5, 1), false],
+    ["a load of 1 per core", reporting(1, 8), true],
+    ["busy cores as the load, under 95%", reporting(7.5, 8, "busy-cores"), false],
+    ["no CPU reading and a low load", reporting(null, 1), false],
+  ])("warns about %s: %#", (_name, input, overloaded) => {
+    expect(hostDot(only(input)).overloaded).toBe(overloaded);
+  });
+
   it("marks a reading past the threshold stale", () => {
     expect(only(host("a", 1, { ageMs: CAPACITY_STALE_AFTER_MS })).staleAge).toBeNull();
     expect(only(host("a", 1, { ageMs: CAPACITY_STALE_AFTER_MS + 60_000 })).staleAge).toBe(

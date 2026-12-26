@@ -1,14 +1,22 @@
 import os from "node:os";
+import { inLinuxContainer } from "./host-container.js";
 
 /**
- * The host's 1-minute CPU load, on every platform Mullion runs on.
+ * The host's CPU load, on every platform Mullion runs on.
  *
- * `os.loadavg()` is always `[0, 0, 0]` on Windows, which placement would read
- * as an idle machine. There the value is instead the average number of busy
- * logical cores over about the last minute, from the change in
- * `os.cpus()[].times` — 0 to the core count, so load per core stays comparable
- * with a Unix load average (which also counts waiting work, so it can exceed
- * the core count; this cannot).
+ * Two readings. The average number of busy logical cores over about the last
+ * minute, from the change in `os.cpus()[].times` (0 to the core count), is
+ * sampled everywhere. `hostLoad1m()` is the Unix load average, except where
+ * that says nothing about this host, and then it is the busy cores:
+ *
+ *  - Windows: `os.loadavg()` is always `[0, 0, 0]`, which placement would read
+ *    as an idle machine.
+ *  - A Linux container: `/proc/loadavg` can count the whole physical server's
+ *    threads, while `/proc/stat` (under LXC's lxcfs) is limited to the
+ *    container.
+ *
+ * Load per core stays comparable between the two, but a load average also
+ * counts waiting work, so it can exceed the core count; busy cores cannot.
  *
  * Reading those counters is one cheap in-process call: no child process.
  */
@@ -88,34 +96,49 @@ function takeSample(): void {
   if (samples.length > MAX_SAMPLES) samples.shift();
 }
 
-function windowsLoad(): number {
+/**
+ * The busy cores over the sampled window, or null until there is a usable
+ * reading: no sampler, or one that has not covered enough time yet.
+ */
+export function hostBusyCores1m(): number | null {
   if (samples.length >= 2) {
     const load = busyCores(samples[0], samples[samples.length - 1]);
     if (load !== null) return load;
   }
-  // Not a full interval yet: measure from the one sample to now, and failing
-  // that, since boot (every counter starts at zero).
+  // Not a full interval yet: measure from the one sample to now.
   const now = snapshot();
   const [first] = samples;
   if (first && !discontinuous(first, now)) {
     const elapsed = now.reduce((sum, times, core) => sum + coreDelta(first[core], times)!.total, 0);
-    if (elapsed >= MIN_INTERVAL_MS * now.length) return busyCores(first, now) ?? 0;
+    if (elapsed >= MIN_INTERVAL_MS * now.length) return busyCores(first, now);
   }
+  return null;
+}
+
+/** The busy cores, and failing a recent reading, those since boot (every counter starts at zero). */
+function busyCoresLoad(): number {
+  const recent = hostBusyCores1m();
+  if (recent !== null) return recent;
+  const now = snapshot();
   const boot = now.map(() => ({ user: 0, nice: 0, sys: 0, idle: 0, irq: 0 }));
   return busyCores(boot, now) ?? 0;
 }
 
+/** What `hostLoad1m()` reads on this host. */
+export function hostLoadSource(): "loadavg" | "busy-cores" {
+  return process.platform === "win32" || inLinuxContainer() ? "busy-cores" : "loadavg";
+}
+
 export function hostLoad1m(): number {
-  if (process.platform !== "win32") return os.loadavg()[0] ?? 0;
-  return windowsLoad();
+  if (hostLoadSource() === "loadavg") return os.loadavg()[0] ?? 0;
+  return busyCoresLoad();
 }
 
 /**
- * Keeps the Windows load window filled. A no-op elsewhere. Returns the stop
- * function; the one shared timer ends when the last caller has stopped.
+ * Keeps the busy-cores window filled. Returns the stop function; the one shared
+ * timer ends when the last caller has stopped.
  */
 export function startHostLoadSampling(): () => void {
-  if (process.platform !== "win32") return () => {};
   if (users++ === 0) {
     takeSample();
     timer = setInterval(takeSample, HOST_LOAD_SAMPLE_INTERVAL_MS);

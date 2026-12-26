@@ -25,6 +25,8 @@ const fixedDeps = {
   platform: () => "darwin",
   availableParallelism: () => 16,
   loadavg: () => [2.1, 1.8, 1.5],
+  busyCores: () => 4.5,
+  loadSource: () => "loadavg" as const,
   totalmem: () => 34359738368,
   freemem: () => 21474836480,
 };
@@ -36,6 +38,18 @@ describe("measureHostCapacity (issue #1721)", () => {
     expect(capacity.logicalCores).toBe(16);
     expect(capacity.loadAverage1m).toBe(2.1);
     expect(capacity.memory).toEqual({ totalBytes: 34359738368, freeBytes: 21474836480 });
+  });
+
+  it("reports the busy cores and what the load was read from (#4563)", () => {
+    const capacity = measureHostCapacity(fakeApp([]), fixedDeps);
+    expect(capacity).toMatchObject({ busyCores1m: 4.5, loadSource: "loadavg" });
+  });
+
+  it("never reports more busy cores than it has, and null without a reading", () => {
+    const over = measureHostCapacity(fakeApp([]), { ...fixedDeps, busyCores: () => 20 });
+    expect(over.busyCores1m).toBe(16);
+    const none = measureHostCapacity(fakeApp([]), { ...fixedDeps, busyCores: () => null });
+    expect(none.busyCores1m).toBeNull();
   });
 
   it("counts the sessions this host tracks, and how many are alive", () => {

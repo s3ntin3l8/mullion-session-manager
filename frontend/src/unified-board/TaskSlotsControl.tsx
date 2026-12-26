@@ -14,8 +14,10 @@ import { useSlotsConfig } from "./useSlotsConfig.js";
 import type { HostSlots, MeterValue } from "./taskSlots.js";
 
 const HOST_REFRESH_MS = 15_000;
-const CPU_TITLE =
+const CPU_LOAD_TITLE =
   "The 1-minute load average per CPU core. Over 100% means work is queuing for the CPU.";
+const LOAD_TITLE =
+  "The 1-minute load average per CPU core. It also counts work waiting for the CPU or the disk.";
 
 /**
  * The board's "5/9 slots" button and the panel behind it: which hosts hold the
@@ -241,7 +243,19 @@ function HostRow({
       </div>
       {limit !== null && <SlotsMeter label={`Slots on ${name}`} used={used} max={limit} />}
       <dl className="task-slots-load">
-        <LoadValue label="CPU load" title={CPU_TITLE} host={name} value={row.cpu} />
+        {row.cpuFromLoad ? (
+          <LoadValue label="CPU load" title={CPU_LOAD_TITLE} host={name} value={row.cpu} />
+        ) : (
+          <LoadValue label="CPU" host={name} value={row.cpu} />
+        )}
+        {row.load !== null && (
+          <LoadValue
+            label="Load"
+            title={LOAD_TITLE}
+            host={name}
+            value={{ percent: null, text: row.load }}
+          />
+        )}
         <LoadValue label="Memory" host={name} value={row.memory} />
       </dl>
       {row.staleAge && <div className="task-slots-stale">Stale reading: {row.staleAge}</div>}

@@ -9,7 +9,7 @@ import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { agentQuotaPercent } from "./runway-quarantine.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveAgentCommand } from "./task-agent-resolve.js";
-import { primaryLoadPerCore } from "./task-claim-pacing-load.js";
+import { primaryLoad } from "./task-claim-pacing-load.js";
 import { claimPacing, type HostPacingSignal } from "./task-claim-pacing.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { previewTaskPlacement } from "./task-placement-preview.js";
@@ -41,15 +41,16 @@ function hostSignals(app: FastifyInstance, now: number): HostPacingSignal[] {
   return listHosts(app).flatMap((host): HostPacingSignal[] => {
     // The primary is measured on demand, so its reading is always fresh.
     if (host.id === LOCAL_HOST_ID) {
-      const loadPerCore = primaryLoadPerCore(app);
-      return loadPerCore === null ? [] : [{ hostId: host.id, name: null, loadPerCore }];
+      const load = primaryLoad(app);
+      return load === null ? [] : [{ hostId: host.id, name: null, ...load }];
     }
     const entry = app.hostCapacityTracker?.get(host.id);
     if (!entry || Math.abs(now - entry.sampledAt) > MAX_CAPACITY_AGE_MS) return [];
-    const { loadAverage1m, logicalCores } = entry.capacity;
+    const { loadAverage1m, logicalCores, loadSource } = entry.capacity;
     if (logicalCores <= 0) return [];
     const name = host.name || host.id;
-    return [{ hostId: host.id, name, loadPerCore: loadAverage1m / logicalCores }];
+    const loadPerCore = loadAverage1m / logicalCores;
+    return [{ hostId: host.id, name, loadPerCore, loadSource }];
   });
 }
 

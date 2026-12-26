@@ -24,7 +24,13 @@ vi.mock("../src/services/task-nudge.js", async (importOriginal) => ({
 // tasks unclaimed in any suite run on a busy host. No reading means no limit;
 // task-watcher-pacing.test.ts opts back in with vi.unmock.
 vi.mock("../src/services/task-claim-pacing-load.js", () => ({
-  primaryLoadPerCore: () => null,
+  primaryLoad: () => null,
+}));
+
+// In a container the load is read from the CPU counters instead of
+// os.loadavg() (#4563). Pinned off, so a suite reads the same wherever it runs.
+vi.mock("../src/services/host-container.js", () => ({
+  inLinuxContainer: () => false,
 }));
 
 // Give every test file an isolated SQLite database so parallel workers never

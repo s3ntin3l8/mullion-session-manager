@@ -947,9 +947,10 @@ it is (#2006). It is never run on a host where it would break.
 - Hosts are compared by **load per core**, not by raw load: load 4 on a
   16-core machine is a quarter of its capacity, load 4 on a 4-core machine
   is all of it.
-- A **Windows** host has no load average, so it reports the average number of
-  busy logical cores over about the last minute, from 0 to its core count: a
-  fully busy one is about 1.0 load per core, an idle one about 0. See
+- A **Windows** host has no load average, and a **Linux container**'s can be
+  the whole physical server's, so both report the average number of busy
+  logical cores over about the last minute, from 0 to the core count: a fully
+  busy one is about 1.0 load per core, an idle one about 0. See
   [Capacity reporting](#capacity-reporting).
 
 **Placement never fails a spawn.** If no host is eligible, the project's own
@@ -1781,6 +1782,8 @@ channel):
   "platform": "darwin",
   "logicalCores": 16,
   "loadAverage1m": 2.1,
+  "busyCores1m": 1.8,
+  "loadSource": "loadavg",
   "memory": { "totalBytes": 34359738368, "freeBytes": 21474836480 },
   "sessions": { "tracked": 3, "alive": 3 },
   "sampledAt": "2026-10-24T10:00:00.000Z"
@@ -1844,16 +1847,28 @@ primitives are cheap — and its `platform` is this process's own, so the
 response never contradicts itself (`platform: "linux"` beside
 `capacity.platform: "linux"`, never `null` beside `"linux"`).
 
-**Load on Windows.** `os.loadavg()` is always zero on Windows, so a Windows
-host reports the average number of busy logical cores over about the last
-minute instead (`src/services/host-load.ts`): the change in
-`os.cpus()[].times`, sampled every 5 seconds over a 60-second window. It runs
-from 0 to the core count, so a fully busy host scores about 1.0 load per core
-and an idle one about 0 (it does not count queued work, so unlike a Unix load
-average it cannot exceed 1.0 per core). Just after boot it covers the shorter
-span available, or the time since the machine started. The field is the same
-`loadAverage1m`, so an older primary benefits too; an older Windows agent
-still reports 0.
+**Load and busy cores.** Every host, primary and agent, samples the change in
+`os.cpus()[].times` every 5 seconds over a 60-second window
+(`src/services/host-load.ts`) and reports the average number of busy logical
+cores as `busyCores1m`, never above `logicalCores`, and `null` until a reading
+covers enough time. `loadSource` says what `loadAverage1m` was read from:
+
+- `"loadavg"`: Linux outside a container, and macOS. The Unix load average,
+  which also counts work waiting for the CPU or the disk.
+- `"busy-cores"`: Windows, where `os.loadavg()` is always zero, and a Linux
+  container (recognised once at start by `/run/systemd/container` or
+  `/.dockerenv`), where `/proc/loadavg` can count the whole physical server.
+  It runs from 0 to the core count, so a fully busy host scores about 1.0 load
+  per core. Just after boot it covers the shorter span available, or the time
+  since the machine started.
+
+A container's reading is only as limited as its `/proc/stat`: LXC with lxcfs
+shows the container's own, while a plain Docker container sees the whole
+machine's counters.
+
+The field stays `loadAverage1m`, so an older primary benefits too. An older
+agent sends neither new field and is treated as before (an older Windows one
+still reports 0).
 
 ## Which host and directory a session's tools use
 
