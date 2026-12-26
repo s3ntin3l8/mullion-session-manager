@@ -211,6 +211,8 @@ describe("internal routes (agent role, issue #26)", () => {
     const cpus = vi
       .spyOn(os, "cpus")
       .mockReturnValue(Array.from({ length: 8 }, () => ({ times }) as os.CpuInfo));
+    // Busy cores are capped to these, so the test machine's own count must not show.
+    const parallelism = vi.spyOn(os, "availableParallelism").mockReturnValue(8);
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     try {
       const res = await app.inject({
@@ -223,6 +225,7 @@ describe("internal routes (agent role, issue #26)", () => {
     } finally {
       Object.defineProperty(process, "platform", { value: platform, configurable: true });
       cpus.mockRestore();
+      parallelism.mockRestore();
       await app.close();
     }
   });
