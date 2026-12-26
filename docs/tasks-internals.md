@@ -1626,10 +1626,15 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   unreadable head is never a stall; a worktree with commits the PR lacks is not
   `no-progress` either, #3639, while one that is only behind is, #4468). `cap` is the third reason. Both checks only run when a worker
   was actually sent back after the last verdict (`claimedAt` newer than
-  `lastReviewVerdictAt`) — after a human-push re-arm no worker ran, so the review
-  of the human's own commit is never read as a stall. A human push
-  re-arms the task through the same `reannounceCappedTasksAfterHumanPush` sweep
-  as before, which clears the reason with the stamp.
+  `lastReviewVerdictAt`). A human push re-arms the task through
+  `reannounceCappedTasksAfterHumanPush`, which clears the reason with the stamp
+  and sets `tasks.humanPushRearmed`. While that is set the next verdict is about
+  the human's own commit, so it is not judged as a stall, nor held back for a
+  rate-limited round before the push: a `changes-requested` goes back to the
+  worker, or parks as `cap`. This holds even when the round before the push was
+  what parked the task (it added no commit). The next conclusive verdict clears
+  it (an inconclusive one does not), and so does the handoff of a worker round
+  that runs first.
 - **A round that adds no commit is not reviewed again.** A round started by a
   `changes-requested` verdict or by a human's **Send back** sets
   `tasks.roundOwesCommit`. When it ends with the worktree HEAD still at
