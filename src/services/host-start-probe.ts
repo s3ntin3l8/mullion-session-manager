@@ -12,8 +12,6 @@ export function createStartProbe(
   const now = options.now ?? (() => performance.now());
   let running: StartedProgram | null = null;
   let lastStartMs: number | null = null;
-  /** From when the running check's next slow count is measured. */
-  let countedMs = 0;
   /** The checks that were slow without a fast one between them. */
   let slow: { count: number; sinceMs: number; lastMs: number } | null = null;
   /** Bumped by reset(), so that a check which outlives it counts for nothing. */
@@ -30,7 +28,6 @@ export function createStartProbe(
    * across a gap between background sessions. */
   function reset(): void {
     generation++;
-    countedMs = now();
     running?.kill();
     slow = null;
   }
@@ -38,15 +35,7 @@ export function createStartProbe(
   return {
     poll(): void {
       const startedMs = now();
-      if (running) {
-        // A launch can hang for minutes: with no second process, each interval
-        // it is still not gone counts as one more slow check.
-        if (startedMs - countedMs >= RESOURCE_THRESHOLDS.startCheckIntervalMs) {
-          record(countedMs, RESOURCE_THRESHOLDS.startCheckTimeoutMs);
-          countedMs = startedMs;
-        }
-        return;
-      }
+      if (running) return;
       if (
         lastStartMs !== null &&
         startedMs - lastStartMs < RESOURCE_THRESHOLDS.startCheckIntervalMs
@@ -54,7 +43,6 @@ export function createStartProbe(
         return;
       }
       lastStartMs = startedMs;
-      countedMs = startedMs;
       const started = generation;
       let stopped = false;
       // Armed first: the deadline bounds the start itself, too.
