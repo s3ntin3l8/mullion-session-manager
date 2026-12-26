@@ -82,6 +82,8 @@ function changedFilesCacheFor(app: FastifyInstance): ChangedFilesCache {
 }
 
 interface Holder {
+  /** The issue this task is parked on, or null (`parkedOn`). */
+  parkedOn: number | null;
   taskId: number;
   projectId: number;
   issueNumber: number | null;
@@ -105,6 +107,8 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       baseSha: tasks.baseSha,
       resumeQueued: tasks.resumeQueued,
       failureReason: tasks.failureReason,
+      needsHumanReason: tasks.needsHumanReason,
+      ciBlockerIssue: tasks.ciBlockerIssue,
       hostId: projects.hostId,
       cwd: projects.cwd,
       hostCwds: projects.hostCwds,
@@ -114,6 +118,30 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
     .where(where)
     .orderBy(tasks.id)
     .all();
+}
+
+/** The issue a task in review waits on before its CI can pass, or null. */
+function parkedOn(row: {
+  status: string;
+  needsHumanReason: string | null;
+  ciBlockerIssue: number | null;
+}): number | null {
+  const parked = row.status === "reviewing" && row.needsHumanReason === "ci-unfixable";
+  return parked ? row.ciBlockerIssue : null;
+}
+
+/**
+ * #4530 — a task is a CI fix when a task of its project is parked on its issue.
+ * Parked tasks do not hold it: they wait for it.
+ */
+function isCiFix(
+  task: FileOverlapCandidate,
+  inFlight: { projectId: number; parkedOn: number | null }[],
+): boolean {
+  return (
+    task.issueNumber !== null &&
+    inFlight.some((t) => t.projectId === task.projectId && t.parkedOn === task.issueNumber)
+  );
 }
 
 /**
@@ -188,6 +216,7 @@ async function holderFor(
     for (const file of holdingFiles(changed)) files.add(file);
   }
   return {
+    parkedOn: parkedOn(task),
     taskId: task.id,
     projectId: task.projectId,
     issueNumber: task.issueNumber,
@@ -344,8 +373,10 @@ export async function createFileOverlapGate(
     check(task) {
       let reason: string | null = null;
       const named = countedPaths(task.body, fileOverlapIgnore);
+      const ciFix = isCiFix(task, holders);
       for (const holder of holders) {
         if (holder.projectId !== task.projectId) continue;
+        if (ciFix && holder.parkedOn !== null) continue;
         reason = holderReason(holder, named);
         if (reason !== null) break;
       }
@@ -419,12 +450,15 @@ export interface StartedOverlapGate {
  * was queued. One already running then was counted by auto-claim, or a manual
  * retry chose to run next to it; one that started later was not counted (it
  * was queued, such as for a GitHub blocker).
+ *
+ * #4530 — as at auto-claim, parked tasks do not hold a CI fix.
  */
 export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGate {
   const reads = new Map<number, Promise<void>>();
   const holders = new Map<number, Holder>();
-  const holderRows = ({ projectId, resumeQueued, queuedAt }: FileOverlapCandidate) => {
-    const started = selectHolderRows(
+  const holderRows = (task: FileOverlapCandidate) => {
+    const { projectId, resumeQueued, queuedAt } = task;
+    let started = selectHolderRows(
       app,
       and(
         eq(tasks.projectId, projectId),
@@ -432,6 +466,8 @@ export function createStartedOverlapGate(app: FastifyInstance): StartedOverlapGa
         isNull(tasks.archivedAt),
       ),
     );
+    const inFlight = started.map((row) => ({ projectId, parkedOn: parkedOn(row) }));
+    if (isCiFix(task, inFlight)) started = started.filter((row) => parkedOn(row) === null);
     if (!resumeQueued) return started;
     // Both columns hold whole seconds: a tie counts as started later.
     return started.filter((row) => queuedAt && row.startedAt && row.startedAt >= queuedAt);
