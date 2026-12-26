@@ -30,6 +30,19 @@ describe("ensureShellIntegrationFiles", () => {
     }
   });
 
+  // Windows has no O_NOFOLLOW, and creating a symlink there needs a privilege.
+  it.skipIf(process.platform === "win32")("replaces a link planted at a shim's name", () => {
+    const sessionsDir = mkTmpDir("shell-integration-link-");
+    const file = path.join(ensureShellIntegrationFiles(sessionsDir), ".zlogin");
+    const target = path.join(sessionsDir, "target");
+    fs.renameSync(file, target);
+    fs.symlinkSync(target, file);
+
+    ensureShellIntegrationFiles(sessionsDir);
+
+    expect(fs.lstatSync(file).isFile()).toBe(true);
+  });
+
   it("has .zshenv/.zprofile/.zlogin source the user's real counterpart via MULLION_USER_ZDOTDIR", () => {
     const sessionsDir = mkTmpDir("shell-integration-source-");
     const zdotdir = ensureShellIntegrationFiles(sessionsDir);

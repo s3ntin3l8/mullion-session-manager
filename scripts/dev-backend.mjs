@@ -34,6 +34,10 @@ export const SESSION_INJECTED_ENV_KEYS = [
   "MULLION_FORWARDER_PATH",
   "MULLION_FORWARDER_NODE",
   "MULLION_WORKTREES_IN_DOT_WT",
+  "MULLION_WORKERS_FILE",
+  "MULLION_WORKERS_SET",
+  "MULLION_WORKERS_KEEP",
+  "MULLION_USER_BASH_ENV",
   "MULLION_LOG_FILE",
   "MULLION_OPENCODE_INSTRUCTIONS",
   "OPENCODE_CONFIG_CONTENT",
@@ -42,6 +46,12 @@ export const SESSION_INJECTED_ENV_KEYS = [
 /** `base` without the variables a hosting Mullion session injected. */
 export function devBackendEnv(base = process.env) {
   const env = { ...base };
+  // A background session's BASH_ENV is the hosting server's own file: give the
+  // user's back, as session-env.ts does, before its record of it is removed.
+  if (env.BASH_ENV?.replaceAll("\\", "/").endsWith("/shell-integration/bash/bash_env")) {
+    if (env.MULLION_USER_BASH_ENV) env.BASH_ENV = env.MULLION_USER_BASH_ENV;
+    else delete env.BASH_ENV;
+  }
   for (const key of SESSION_INJECTED_ENV_KEYS) delete env[key];
   return env;
 }

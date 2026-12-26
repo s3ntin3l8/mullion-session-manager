@@ -500,3 +500,28 @@ describe("buildSessionEnv recovered SDK variables", () => {
     expect(buildSessionEnv({}).ANDROID_HOME).toBeUndefined();
   });
 });
+
+describe("buildSessionEnv inside a background session (#4346)", () => {
+  const shim = "/srv/sessions/shell-integration/bash/bash_env";
+  const outer = {
+    BASH_ENV: shim,
+    MULLION_WORKERS_FILE: "/srv/sessions/7.workers",
+    MULLION_WORKERS_SET: "8",
+    MULLION_WORKERS_KEEP: "",
+  };
+
+  it("strips the outer server's worker variables and BASH_ENV", () => {
+    const env = buildSessionEnv({ ...outer }, "linux");
+    expect(env.BASH_ENV).toBeUndefined();
+    expect(env.MULLION_WORKERS_FILE).toBeUndefined();
+    expect(env.MULLION_WORKERS_SET).toBeUndefined();
+    expect(env.MULLION_WORKERS_KEEP).toBeUndefined();
+  });
+
+  it("gives the user their own BASH_ENV back, and leaves any other alone", () => {
+    const env = buildSessionEnv({ ...outer, MULLION_USER_BASH_ENV: "/home/u/.env" }, "linux");
+    expect(env.BASH_ENV).toBe("/home/u/.env");
+    expect(env.MULLION_USER_BASH_ENV).toBeUndefined();
+    expect(buildSessionEnv({ BASH_ENV: "/home/u/.env" }, "linux").BASH_ENV).toBe("/home/u/.env");
+  });
+});

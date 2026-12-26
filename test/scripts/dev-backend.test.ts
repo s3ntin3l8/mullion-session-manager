@@ -29,6 +29,15 @@ describe("dev-backend.mjs", () => {
     expect(env.PORT).toBe("3450");
   });
 
+  it("gives the user's BASH_ENV back in place of a hosting session's", () => {
+    const shim = "C:\\data\\sessions\\shell-integration\\bash\\bash_env";
+    expect(devBackendEnv({ BASH_ENV: shim, MULLION_USER_BASH_ENV: "~/mine.sh" }).BASH_ENV).toBe(
+      "~/mine.sh",
+    );
+    expect(devBackendEnv({ BASH_ENV: shim })).not.toHaveProperty("BASH_ENV");
+    expect(devBackendEnv({ BASH_ENV: "/home/me/env.sh" }).BASH_ENV).toBe("/home/me/env.sh");
+  });
+
   it("does not modify the environment it was given", () => {
     const base = { MULLION_SOCKET_PATH: "/live/mullion.sock" };
     devBackendEnv(base);

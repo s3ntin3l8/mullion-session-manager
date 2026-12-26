@@ -22,6 +22,7 @@ import {
   claudeSessionBundleDir,
 } from "./hook-adapters/claude-code.js";
 import { sessionPromptPath } from "./windows-prompt-file.js";
+import { sessionWorkersPath, sessionWorkersTempPath } from "./session-workers-file.js";
 
 /**
  * Path to this session's isolated temporary directory (`<sessionsDir>/<id>.tmp`).
@@ -95,6 +96,8 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
     // The pty-host session token (Windows, #1728) — the backend's stop()
     // removes it too; this covers a session whose stop never ran.
     fsPromises.unlink(ptyHostTokenPath(sessionsDir, id)),
+    fsPromises.unlink(sessionWorkersPath(sessionsDir, id)),
+    fsPromises.unlink(sessionWorkersTempPath(sessionsDir, id)),
     // `show_html` items (not in the orphan sweep: see session-html-items.ts).
     removeSessionHtmlItems(sessionsDir, id),
   ]);
@@ -106,7 +109,7 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
  * absent — the liveness check, not the file's presence, decides a session is dead.
  */
 const SESSION_ARTIFACT_RE =
-  /^([^./]+)\.(?:tmp|opencode-config|mullion-bundle|opencode-tier0\.md|opencode-seed\.md|hooks\.json|mcp\.json|token|pty-token|state\.json|agent-guide\.md|workflow-conventions\.md|briefing\.md|prompt\.txt)$/;
+  /^([^./]+)\.(?:tmp|opencode-config|mullion-bundle|opencode-tier0\.md|opencode-seed\.md|hooks\.json|mcp\.json|token|pty-token|state\.json|agent-guide\.md|workflow-conventions\.md|briefing\.md|prompt\.txt|workers|workers\.new)$/;
 
 /** Artifacts that are directories; every other suffix is a plain file. */
 const DIRECTORY_ARTIFACT_SUFFIXES = new Set(["tmp", "opencode-config", "mullion-bundle"]);

@@ -200,6 +200,8 @@ export interface ResourceManagerDependencies {
 
 export interface ResourceManager {
   evaluate(): void;
+  /** The number of test workers for a background session that is about to launch. */
+  workersForLaunch(id: string): number;
   /** The current decision, or null while no background session runs. */
   current(): HostResources | null;
   /** Called when the cores, or a session's share, worker number or working state changed. */
@@ -236,18 +238,12 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
     }
   }
 
-  function evaluate(): void {
-    const ids = deps.sessionIds();
-    if (ids.length === 0) {
-      pool = null;
-      publish(null);
-      return;
-    }
+  function decideFor(ids: string[]) {
     const { cpuPercent, memoryPercent, borrowPercent } = deps.share();
     const usage = deps.sampler.average(RESOURCE_THRESHOLDS.sessionAverageMs).sessions;
     const otherBusyCores = deps.sampler.average(RESOURCE_THRESHOLDS.otherAverageMs).otherBusyCores;
     const latest = deps.sampler.latest();
-    const next = decide(
+    const decision = decide(
       {
         nowMs: now(),
         logicalCores: deps.logicalCores(),
@@ -268,6 +264,17 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       },
       pool,
     );
+    return { decision, otherBusyCores };
+  }
+
+  function evaluate(): void {
+    const ids = deps.sessionIds();
+    if (ids.length === 0) {
+      pool = null;
+      publish(null);
+      return;
+    }
+    const { decision: next, otherBusyCores } = decideFor(ids);
     if (pool && pool.cores !== next.pool.cores) {
       deps.log.info(
         { from: pool.cores, to: next.pool.cores, otherBusyCores },
@@ -282,6 +289,11 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
 
   return {
     evaluate,
+    workersForLaunch(id) {
+      // Decided as if it already ran; nothing is kept.
+      const ids = [...deps.sessionIds().filter((other) => other !== id), id];
+      return decideFor(ids).decision.resources.sessions[id]!.workers;
+    },
     current: () => (deps.sessionIds().length === 0 ? null : resources),
     subscribe(listener) {
       listeners.add(listener);

@@ -255,6 +255,8 @@ describe("createResourceSampler", () => {
       backgroundSessionIds: () => ids,
       sampleSessionCpu: async () => new Map(),
       sampleSessionMemory: async () => new Map(),
+      setWorkerNumberSource: () => {},
+      writeWorkerNumbers: () => {},
       onBackgroundSpawn: (listener: () => void) => {
         spawned = listener;
         return unsubscribe;

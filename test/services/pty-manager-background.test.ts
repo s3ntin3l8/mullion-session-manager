@@ -37,6 +37,28 @@ describe("PtyManager background sessions", () => {
     unsubscribe();
   });
 
+  it("writes each live background session's number of test workers", () => {
+    vi.spyOn(Session.prototype, "spawn").mockResolvedValue();
+    const pty = manager();
+    pty.getOrCreate({ ...params, id: "1", taskId: 7 });
+    pty.getOrCreate({ ...params, id: "2" });
+    vi.spyOn(Session.prototype, "isAlive", "get").mockReturnValue(true);
+    const share = { busyCores: null, share: 4, workers: 4, working: true };
+
+    pty.writeWorkerNumbers(null);
+    pty.writeWorkerNumbers({
+      coresForAll: 8,
+      guaranteedCores: 8,
+      borrowCores: 8,
+      otherBusyCores: 0,
+      sessions: { "1": share, "2": share, "99": share },
+    });
+
+    expect(fs.readFileSync(path.join(dir, "1.workers"), "utf8")).toBe("4");
+    expect(fs.existsSync(path.join(dir, "2.workers"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "99.workers"))).toBe(false);
+  });
+
   it("still knows a session is in the background after a restart", () => {
     vi.spyOn(Session.prototype, "spawn").mockResolvedValue();
     fs.writeFileSync(
