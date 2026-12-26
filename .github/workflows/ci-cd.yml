@@ -470,6 +470,7 @@ jobs:
           test/services/windows-session-path.test.ts
           test/services/windows-session-path-gitbash.test.ts
           test/services/windows-prompt-file.test.ts
+          test/services/hook-adapters/codex-windows-quoting.test.ts
           test/services/session-env.test.ts
           test/services/session-workers-file.test.ts
           test/services/shell-integration-workers.test.ts
