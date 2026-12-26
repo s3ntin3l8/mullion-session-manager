@@ -204,6 +204,27 @@ describe("internal routes (agent role, issue #26)", () => {
     await app.close();
   });
 
+  // #4348 — the primary's readers get the overload's onset with its reason.
+  it("passes on why the host is overloaded, and since when", async () => {
+    const app = await buildApp();
+    const overloaded = { reason: "starting a program takes 4 s", since: "2026-12-26T10:00:00Z" };
+    vi.spyOn(app.resourceManager, "current").mockReturnValue({
+      coresForAll: 6,
+      guaranteedCores: 6,
+      borrowCores: 6,
+      otherBusyCores: 0,
+      sessions: {},
+      overloaded,
+    });
+    const res = await app.inject({
+      method: "GET",
+      url: "/internal/capacity",
+      headers: agentAuth(app),
+    });
+    expect(res.json().resources.overloaded).toEqual(overloaded);
+    await app.close();
+  });
+
   it("reports the sampled CPU load on Windows, where os.loadavg() is zero", async () => {
     const app = await buildApp();
     const platform = process.platform;

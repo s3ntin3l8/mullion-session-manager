@@ -15,7 +15,7 @@ export function hostOverloadReason(app: FastifyInstance, hostId: string): string
   // At least three heartbeats, where those are far apart.
   const maxAgeMs = Math.max(
     RESOURCE_THRESHOLDS.reportMaxAgeMs,
-    3 * app.config.HOST_HEARTBEAT_INTERVAL_SECONDS * 1000,
+    3 * app.hostCapacityTracker!.heartbeatSeconds * 1000,
   );
   // By this server's clock: `sampledAt` is the agent's.
   if (Date.now() - entry.receivedAt > maxAgeMs) return null;

@@ -26,7 +26,8 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
-const { previewPlacement } = await import("../../src/services/placement.js");
+const { previewPlacement, resolveTargetHost } = await import("../../src/services/placement.js");
+const { hostOverloadReason } = await import("../../src/services/host-overload.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -186,6 +187,55 @@ describe("dispatch and an overloaded host (#4348)", () => {
     await dispatchQueuedTasks(app);
 
     expect(row(app, task).status).toBe("in_progress");
+    await app.close();
+  });
+
+  it("waits when placement falls back to an overloaded home host", async () => {
+    // Parked is reported ahead of overloaded, so placement names no full host.
+    const { app, ids, queue, project } = await setup(["desktop"]);
+    report(app, ids[0]!, true);
+    app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, ids[0]!)).run();
+    app.db.update(projects).set({ hostId: ids[0]! }).where(eq(projects.id, project.id)).run();
+    const task = queue();
+
+    await dispatchQueuedTasks(app);
+
+    expect(row(app, task)).toMatchObject({
+      status: "claimed",
+      failureReason: waiting,
+      dispatchHeld: true,
+      workerHostId: null,
+    });
+    await app.close();
+  });
+
+  it("keeps a report for three heartbeats of the interval set in Settings", async () => {
+    const { app, ids } = await setup(["desktop"]);
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { hosts: { heartbeatSeconds: 180 } },
+    });
+    report(app, ids[0]!, true);
+    const entry = app.hostCapacityTracker!.get(ids[0]!)!;
+    entry.receivedAt = Date.now() - 150_000;
+    expect(hostOverloadReason(app, ids[0]!)).toBe(REASON);
+    entry.receivedAt = Date.now() - 10 * 60_000;
+    expect(hostOverloadReason(app, ids[0]!)).toBeNull();
+    await app.close();
+  });
+
+  it("says why in the preview of an explicit target", async () => {
+    const { app, ids, project } = await setup(["desktop"]);
+    report(app, ids[0]!, true);
+    const target = resolveTargetHost(app, {
+      project,
+      target: { hostId: ids[0]! },
+      unattended: true,
+      respectTaskSlots: true,
+      announce: false,
+    });
+    expect(target).toMatchObject({ ok: false, detail: waiting });
     await app.close();
   });
 

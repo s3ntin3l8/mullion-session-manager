@@ -85,6 +85,9 @@ export interface HostCapacityEntry {
  * Map.
  */
 export class HostCapacityTracker {
+  /** The interval the heartbeat that fills this was last armed with. */
+  heartbeatSeconds = 0;
+
   private entries = new Map<string, HostCapacityEntry>();
 
   /** The cached entry for a host, or undefined when it never reported. */

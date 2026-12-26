@@ -16,7 +16,7 @@ import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { hostOverloadReason, overloadedDetail, overloadedHost } from "./host-overload.js";
-import { countWorkersByHost } from "./task-worker-slots.js";
+import { countWorkersByHost, workerSlotWaitDetail } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
 
@@ -1520,7 +1520,9 @@ export function resolveTargetHost(
     // pinned to it: a slot frees when its running task finishes.
     return {
       ok: false,
-      detail: `no free worker slot on ${decision.slotsFull.join(", ")}`,
+      detail: decision.overloaded
+        ? workerSlotWaitDetail(decision.slotsFull, decision.overloaded)
+        : `no free worker slot on ${decision.slotsFull.join(", ")}`,
       transient: true,
       slotsFull: decision.slotsFull,
       ...(decision.overloaded ? { overloaded: decision.overloaded } : {}),

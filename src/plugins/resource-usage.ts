@@ -5,6 +5,7 @@ import { createResourceSampler, type ResourceSampler } from "../services/resourc
 import { createResourceManager, type ResourceManager } from "../services/resource-manager.js";
 import { currentBackgroundShare, followResourceManager } from "../services/background-pool.js";
 import { createStartProbe } from "../services/host-start-probe.js";
+import { createDarwinMemoryReader } from "../services/host-memory.js";
 import { getAvailableHostCores } from "../services/host-resources.js";
 
 declare module "fastify" {
@@ -24,6 +25,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
   });
   app.decorate("resourceUsage", sampler);
   const startProbe = createStartProbe();
+  const darwinMemory = process.platform === "darwin" ? createDarwinMemoryReader() : null;
   const manager = createResourceManager({
     sampler,
     logicalCores: () => getAvailableHostCores(),
@@ -33,7 +35,10 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     totalMemoryBytes: () => os.totalmem(),
     // macOS counts only unused pages as free, not what it can reclaim.
     freeMemoryBytes: () => (process.platform === "darwin" ? null : os.freemem()),
+    ...(darwinMemory ? { overloadFreeMemoryBytes: darwinMemory } : {}),
     startProbe,
+    // Watches the host while no background session runs, too.
+    hostCpus: () => os.cpus().map((cpu) => cpu.times),
     log: app.log,
   });
   app.decorate("resourceManager", manager);
@@ -49,7 +54,7 @@ export const resourceUsagePlugin = fp(async (app: FastifyInstance) => {
     unsubscribe();
     stopWriting();
     manager.stop();
-    startProbe.reset();
+    await startProbe.stop();
     sampler.stop();
     await stopFollowing();
   });

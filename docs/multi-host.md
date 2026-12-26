@@ -973,8 +973,8 @@ API: `PATCH /api/hosts/:id` with `{"drained": true}`.
 
 The task limit per host (**Max task workers**) is a fixed number. On top of it,
 each host decides for itself whether it can take **one more task**, from what it
-measures while background sessions run on it. It is overloaded when one of these
-has held for 60 s:
+measures, with or without background sessions on it. It is overloaded when one
+of these has held for 60 s:
 
 - **Too little processor time.** The cores left for tasks (the host's cores,
   less what everything else uses, less the 10% reserve, and at most the
@@ -984,8 +984,9 @@ has held for 60 s:
   overload: one busy test run on an otherwise idle host is what the cores are
   for.
 - **Too little memory.** Less than 10% of the host's memory is free, or the
-  background sessions use over 90% of their memory limit. macOS does not report
-  free memory in a usable way, so only the second half applies there.
+  background sessions use over 90% of their memory limit. On macOS the free
+  memory includes what the system can reclaim, read from `vm_stat` at most every
+  10 s.
 - **Slow to respond.** Starting `git --version` took longer than 2 s in two
   checks in a row. A host checks once a minute, only while a background session
   is alive and never two at a time; a check stopped after 10 s counts as slow.
@@ -1006,8 +1007,10 @@ overloaded, the task waits as for a free worker slot (see
 [tasks.md](tasks.md#a-queued-task-that-cannot-dispatch)).
 
 A host counts as **not** overloaded when nothing says it is: an older agent that
-does not send the field, a report older than 2 minutes (or three heartbeats, if
-that is longer), or no background session on it, since nothing is measured then.
+does not send the field, or a report older than 2 minutes (or three heartbeats at
+the interval in **Settings → Hosts**, if that is longer). When the last
+background session ends, the check of program starts stops and its results are
+dropped; an overload that had begun still lasts until no rule has held for 60 s.
 
 ### Dispatching a child session to another host
 

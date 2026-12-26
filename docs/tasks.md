@@ -1850,7 +1850,8 @@ never counts toward the 6-hour give-up below.
   recovery (`failed → ready`) applies. Retry has nothing to resume at that
   point, since no worktree was ever cut, so it does exactly that: it resets
   the task to `ready`.
-- **One wait is exempt from the 6-hour give-up**: a _retry_ waiting for its
+- **One more wait is exempt from the 6-hour give-up**, besides the wait for
+  room on a host described above: a _retry_ waiting for its
   original host because the preserved branch is **confirmed to be on that
   host and not on `origin`** (`#3194` — there is nowhere else to run it).
   Failing it would throw the work away without freeing anything. Such a wait

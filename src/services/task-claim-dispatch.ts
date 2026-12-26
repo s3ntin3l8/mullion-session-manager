@@ -88,6 +88,7 @@ import {
   type DispatchTaskOutcome,
 } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
+import { overloadedHost } from "./host-overload.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
@@ -517,6 +518,12 @@ async function dispatchToHost(
       );
     }
     placement = auto;
+  }
+  // Issue #4348 — the host actually dispatched to: placement's fallback to the
+  // home host can name an overloaded one that another rule had excluded first.
+  const overload = overloadedHost(app, placement.hostId);
+  if (overload) {
+    return holdSlotWait(workerSlotWaitDetail([overload.name], [overload.detail]));
   }
   // Lazy checkout materialization: the chosen host has no checkout of the
   // project yet. The clone is a background job (never held inside this tick):

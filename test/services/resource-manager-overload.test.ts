@@ -117,7 +117,7 @@ describe("overload over time (#4348)", () => {
 });
 
 describe("the resource manager's overload (#4348)", () => {
-  function harness() {
+  function harness(extra: Partial<ResourceManagerDependencies> = {}) {
     let sample = () => {};
     const state = { ids: ["1"], free: GIB, nowMs: 0 };
     const startProbe = { poll: vi.fn(), result: () => null, reset: vi.fn() };
@@ -146,6 +146,7 @@ describe("the resource manager's overload (#4348)", () => {
       startProbe,
       now: () => state.nowMs,
       log,
+      ...extra,
     };
     const manager = createResourceManager(deps);
     const run = (seconds: number) => {
@@ -175,15 +176,59 @@ describe("the resource manager's overload (#4348)", () => {
     expect(log.info).toHaveBeenCalledWith({ overloaded: null }, "host is no longer overloaded");
   });
 
-  it("forgets it with the last background session", () => {
+  it("keeps judging the host after the last background session ends", () => {
     const { manager, state, run, startProbe } = harness();
     run(70);
     state.ids = [];
-    run(5);
+    run(70);
     expect(startProbe.reset).toHaveBeenCalled();
-    state.ids = ["1"];
-    run(5);
-    expect(manager.current()?.overloaded).toBeNull();
+    expect(manager.current()).toMatchObject({
+      sessions: {},
+      overloaded: { reason: "less than 10% of its memory is free" },
+    });
+    state.free = 32 * GIB;
+    run(60);
+    expect(manager.current()?.overloaded).toBeTruthy();
+    run(10);
+    expect(manager.current()).toBeNull();
+  });
+
+  it("watches a host with no background session on its own timer", () => {
+    vi.useFakeTimers();
+    try {
+      // Every other processor tick is busy: nothing is left for a task.
+      let ticks = 0;
+      const cpus = () =>
+        Array.from({ length: 28 }, () => ({
+          user: (ticks += 1) && ticks * 1000,
+          nice: 0,
+          sys: 0,
+          irq: 0,
+          idle: 0,
+        }));
+      const { manager, state, startProbe } = harness({ hostCpus: cpus });
+      state.ids = [];
+      state.free = 32 * GIB;
+      for (let i = 0; i < 16; i++) {
+        state.nowMs += 5_000;
+        vi.advanceTimersByTime(5_000);
+      }
+      expect(manager.current()?.overloaded?.reason).toBe(
+        "less than 2 processor cores are left for one more task",
+      );
+      expect(startProbe.poll).not.toHaveBeenCalled();
+      manager.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("judges memory by the overload reading where there is one", () => {
+    const { manager, state, run } = harness({ overloadFreeMemoryBytes: () => GIB });
+    state.free = 32 * GIB;
+    run(70);
+    expect(manager.current()?.overloaded?.reason).toBe("less than 10% of its memory is free");
   });
 
   it("drops a verdict that sampling stopped renewing", () => {

@@ -1,6 +1,7 @@
 import type { HostOverload, HostResources, HostSessionResources } from "../shared/types.js";
 import { backgroundCpuCores, borrowCeiling } from "../shared/background-pool.js";
-import type { ResourceSampler } from "./resource-usage.js";
+import { RESOURCE_SAMPLE_INTERVAL_MS, type ResourceSampler } from "./resource-usage.js";
+import { busyCores, type CpuSnapshot } from "./host-load.js";
 
 // Decides how many cores a host's background sessions may use together and what
 // each one's share is (#4344). It only calculates: background-pool.ts applies the
@@ -320,6 +321,10 @@ export interface ResourceManagerDependencies {
   totalMemoryBytes: () => number;
   /** Null where the OS does not report memory that is available. */
   freeMemoryBytes: () => number | null;
+  /** Memory the overload rule judges, where `freeMemoryBytes` cannot say (macOS). */
+  overloadFreeMemoryBytes?: () => number | null;
+  /** With this, the host is also watched while no background session runs. */
+  hostCpus?: () => CpuSnapshot;
   /** Times a program start; `poll` begins the next check when one is due. */
   startProbe?: { poll(): void; result(): SlowStart | null; reset(): void };
   now?: () => number;
@@ -333,7 +338,8 @@ export interface ResourceManager {
   evaluate(): void;
   /** The number of test workers for a background session that is about to launch. */
   workersForLaunch(id: string): number;
-  /** The current decision, or null while no background session runs. */
+  /** The current decision. While no background session runs it is null, unless
+   * the host is overloaded. */
   current(): HostResources | null;
   /** Called when the cores, or a session's share, worker number or working state changed. */
   subscribe(listener: (resources: HostResources | null) => void): () => void;
@@ -358,6 +364,8 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
   let resources: HostResources | null = null;
   let evaluatedAtMs = 0;
   const overload = createOverloadTracker();
+  /** The last processor reading taken while no background session ran. */
+  let idleCpus: CpuSnapshot | null = null;
 
   function publish(next: HostResources | null): void {
     const changed = decidedValues(next) !== decidedValues(resources);
@@ -401,15 +409,70 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
     return { decision, otherBusyCores, memoryPercent, latest };
   }
 
+  function judge(
+    next: HostResources,
+    reading: Pick<
+      OverloadReading,
+      "otherBusyCores" | "memoryPercent" | "backgroundMemoryBytes" | "slowStart"
+    >,
+  ): HostOverload | null {
+    evaluatedAtMs = now();
+    const overloaded = overload.update(
+      evaluatedAtMs,
+      overloadConditions({
+        ...reading,
+        logicalCores: deps.logicalCores(),
+        guaranteedCores: next.guaranteedCores,
+        workingSessions: Object.values(next.sessions).filter((s) => s.working).length,
+        totalMemoryBytes: deps.totalMemoryBytes(),
+        freeMemoryBytes: (deps.overloadFreeMemoryBytes ?? deps.freeMemoryBytes)(),
+      }),
+    );
+    if ((overloaded === null) !== !resources?.overloaded) {
+      deps.log.info(
+        { overloaded },
+        overloaded ? "host is overloaded" : "host is no longer overloaded",
+      );
+    }
+    return overloaded;
+  }
+
+  /** With no background session only the host itself is judged, and nothing is probed. */
+  function evaluateIdle(): void {
+    pool = null;
+    deps.startProbe?.reset();
+    const { cpuPercent, memoryPercent, borrowPercent } = deps.share();
+    const cpus = deps.hostCpus?.() ?? null;
+    const otherBusyCores = cpus && idleCpus ? busyCores(idleCpus, cpus) : null;
+    idleCpus = cpus;
+    const { resources: idle } = decide(
+      {
+        nowMs: now(),
+        logicalCores: deps.logicalCores(),
+        cpuPercent,
+        borrowPercent,
+        otherBusyCores,
+        sessions: [],
+        memoryAvailableBytes: null,
+      },
+      null,
+    );
+    const overloaded = judge(idle, {
+      otherBusyCores,
+      memoryPercent,
+      backgroundMemoryBytes: 0,
+      slowStart: null,
+    });
+    publish(overloaded ? { ...idle, overloaded } : null);
+  }
+
   function evaluate(): void {
     const ids = deps.sessionIds();
     if (ids.length === 0) {
-      pool = null;
-      overload.reset();
-      deps.startProbe?.reset();
-      publish(null);
+      evaluateIdle();
       return;
     }
+    idleCpus = null;
     deps.startProbe?.poll();
     const { decision: next, otherBusyCores, memoryPercent, latest } = decideFor(ids);
     if (pool && pool.cores !== next.pool.cores) {
@@ -419,31 +482,29 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       );
     }
     pool = next.pool;
-    evaluatedAtMs = now();
-    const overloaded = overload.update(
-      evaluatedAtMs,
-      overloadConditions({
-        logicalCores: deps.logicalCores(),
-        guaranteedCores: next.resources.guaranteedCores,
-        otherBusyCores,
-        workingSessions: Object.values(next.resources.sessions).filter((s) => s.working).length,
-        totalMemoryBytes: deps.totalMemoryBytes(),
-        freeMemoryBytes: deps.freeMemoryBytes(),
-        memoryPercent,
-        backgroundMemoryBytes: [...(latest?.sessions.values() ?? [])].reduce(
-          (sum, session) => sum + (session.memoryBytes ?? 0),
-          0,
-        ),
-        slowStart: deps.startProbe?.result() ?? null,
-      }),
-    );
-    if ((overloaded === null) !== !resources?.overloaded) {
-      deps.log.info(
-        { overloaded },
-        overloaded ? "host is overloaded" : "host is no longer overloaded",
-      );
-    }
+    const overloaded = judge(next.resources, {
+      otherBusyCores,
+      memoryPercent,
+      backgroundMemoryBytes: [...(latest?.sessions.values() ?? [])].reduce(
+        (sum, session) => sum + (session.memoryBytes ?? 0),
+        0,
+      ),
+      slowStart: deps.startProbe?.result() ?? null,
+    });
     publish({ ...next.resources, overloaded });
+  }
+
+  // The sampler runs only while a background session does.
+  let idleTimer: NodeJS.Timeout | undefined;
+  if (deps.hostCpus) {
+    idleTimer = setInterval(() => {
+      try {
+        if (deps.sessionIds().length === 0) evaluateIdle();
+      } catch (err) {
+        deps.log.warn({ err }, "could not judge the host's load");
+      }
+    }, RESOURCE_SAMPLE_INTERVAL_MS);
+    idleTimer.unref();
   }
 
   const unsubscribe = deps.sampler.onSample(evaluate);
@@ -456,9 +517,12 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       return decideFor(ids).decision.resources.sessions[id]!.workers;
     },
     current() {
-      if (deps.sessionIds().length === 0 || !resources) return null;
+      if (!resources) return null;
       // Sampling failed or hangs: an old verdict must not hold tasks for ever.
       const stale = now() - evaluatedAtMs > RESOURCE_THRESHOLDS.reportMaxAgeMs;
+      if (deps.sessionIds().length === 0) {
+        return resources.overloaded && !stale ? { ...resources, sessions: {} } : null;
+      }
       return stale && resources.overloaded ? { ...resources, overloaded: null } : resources;
     },
     subscribe(listener) {
@@ -466,6 +530,7 @@ export function createResourceManager(deps: ResourceManagerDependencies): Resour
       return () => listeners.delete(listener);
     },
     stop() {
+      clearInterval(idleTimer);
       unsubscribe();
       listeners.clear();
     },

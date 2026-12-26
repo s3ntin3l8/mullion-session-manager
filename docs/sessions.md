@@ -449,7 +449,7 @@ applied to the limit above. The worker numbers reach each session's next command
 (see [the current number in each command](#the-current-number-in-each-command)).
 **The shares are not applied yet:** no limit follows from them. The host
 capacity report carries both as `resources`, absent while no background session
-runs.
+runs, unless the host is [overloaded](multi-host.md#overloaded-hosts).
 
 With N the logical cores, G the guaranteed cores (the "Guaranteed for tasks" percent
 above), B the most that may be borrowed ("May borrow up to" percent of N rounded

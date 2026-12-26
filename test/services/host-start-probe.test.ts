@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createStartProbe, startGit } from "../../src/services/host-start-probe.js";
+import { createStartProbe, startProgram } from "../../src/services/host-start-probe.js";
 
 describe("the program start check (#4348)", () => {
   afterEach(() => vi.useRealTimers());
@@ -84,7 +84,58 @@ describe("the program start check (#4348)", () => {
     expect(() => checker.poll()).not.toThrow();
   });
 
-  it("runs git", async () => {
-    await expect(startGit().done).resolves.toBeUndefined();
+  it("keeps the once-a-minute cadence across a reset", async () => {
+    const { checker, start, check } = probe();
+    await check(0, 10);
+    checker.reset();
+    await check(10_000, 10);
+    expect(start).toHaveBeenCalledTimes(1);
+    await check(60_000, 10);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("arms the deadline before the program is started", async () => {
+    vi.useFakeTimers();
+    const kill = vi.fn();
+    const clear = vi.spyOn(globalThis, "setTimeout");
+    let armed = false;
+    const checker = createStartProbe({
+      start: () => {
+        armed = clear.mock.calls.length > 0;
+        return { done: new Promise<void>(() => {}), kill };
+      },
+    });
+    checker.poll();
+    expect(armed).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(kill).toHaveBeenCalled();
+    clear.mockRestore();
+  });
+
+  it("waits on stop for the running check's process", async () => {
+    let finish = () => {};
+    const kill = vi.fn();
+    const checker = createStartProbe({
+      start: () => ({ done: new Promise<void>((resolve) => (finish = resolve)), kill }),
+    });
+    checker.poll();
+    let stopped = false;
+    const stopping = checker.stop().then(() => (stopped = true));
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    expect(kill).toHaveBeenCalled();
+    finish();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it("runs git in a worker thread and reports how long it took", async () => {
+    await expect(startProgram().done).resolves.toEqual(expect.any(Number));
+  });
+
+  it("kills the process, even when asked before it exists", async () => {
+    const program = startProgram(process.execPath, ["-e", "setTimeout(() => {}, 60_000)"]);
+    program.kill();
+    await expect(program.done).resolves.toEqual(expect.any(Number));
   });
 });
