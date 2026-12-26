@@ -20,6 +20,7 @@ const BASE = {
   branchName: "mullion/task-42",
   worktreePath: "/srv/repo/.mullion-worktrees/mullion-task-42",
   budgetMinutes: 120,
+  hasSetupRecipe: false,
 };
 
 const FINDINGS_PATH = "/srv/mullion-sessions/task-42.review.0.md";

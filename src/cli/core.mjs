@@ -162,6 +162,7 @@ Commands:
   project list|actions|targets|dock|tooling
   project setup [<projectId>] [--set <cmd> [--run] | --clear]   the setup recipe new worktrees
                                run (--run also runs it once, here, and reports the result)
+  project setup --wait [--timeout <s>]   wait for this session's setup run (exit 0 for ok/none)
   preview create|get|delete|list
   dock start|stop|list
   file read <path> | write <path> [--create] [--expected-mtime <ms>] (content on stdin) | ls [<path>]

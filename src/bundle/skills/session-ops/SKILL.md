@@ -243,6 +243,13 @@ recipe** — the command Mullion runs in every new worktree and checkout — wit
 `run: true` to run it once in your session's directory and get the exit code
 and log tail back before you rely on it.
 
+Where the project has a recipe, Mullion runs it in your fresh worktree while you
+work. Do not install dependencies in parallel: before the first command that
+needs them, run `mullion project setup --wait [--timeout <seconds>]` (MCP
+`wait_for_setup`). On `ok`, do not reinstall; on `failed`, `timeout` or `none`,
+check whether they are there and install them if not; on `running` (the wait's
+own limit passed), wait again.
+
 What you _can_ do for a dev-server-shaped task, at session scope:
 
 - Read your own scrollback (`mullion session logs`, or `get_scrollback`) —

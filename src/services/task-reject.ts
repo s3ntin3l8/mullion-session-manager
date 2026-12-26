@@ -86,6 +86,7 @@ async function resolveRejectSeed(
     agentCommand: task.agentCommand,
     delegation: task.agentCommand ? resolveWorkerDelegation(app, task.agentCommand, task) : null,
     issueLabel: app.config.MULLION_TASK_LABEL,
+    hasSetupRecipe: Boolean(project?.setupRecipe?.trim()),
   });
 }
 

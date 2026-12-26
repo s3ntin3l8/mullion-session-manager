@@ -8,8 +8,9 @@
 
 import fs from "node:fs";
 import { SETUP_RECIPE_RUN_REQUEST_TIMEOUT_MS } from "./review-protocol.mjs";
+import { WAIT_DEFAULT_TIMEOUT_MS, WAIT_SOCKET_SLACK_MS } from "./client.mjs";
 import { CliUsageError, readStdin, requestOwnSessionFallback, requireOne } from "./core-common.mjs";
-import { extractFlags } from "./core-flags.mjs";
+import { extractFlags, parseWaitFlags } from "./core-flags.mjs";
 
 const projectCommands = {
   async list(client) {
@@ -54,11 +55,34 @@ const projectCommands = {
   // #3592 — `setup [<projectId>]` reads the setup recipe; `--set <cmd>` sets
   // it, `--clear` removes it, and `--run` (with --set) also runs it once in
   // the session's directory (the global `--session` picks it at full scope).
-  // No projectId = the session's own project.
+  // No projectId = the session's own project. `--wait` (#4359) instead waits
+  // for the session's own setup run (the global `--session` names it at full
+  // scope) and exits 0 only for `ok` and `none`.
   async setup(client, args, opts = {}) {
-    const usage = "usage: project setup [<projectId>] [--set <cmd> [--run] | --clear]";
-    const { flags, rest } = extractFlags(args, { set: "string", clear: "boolean", run: "boolean" });
+    const usage =
+      "usage: project setup [<projectId>] [--set <cmd> [--run] | --clear] | --wait [--timeout <s>]";
+    const { flags, rest } = extractFlags(args, {
+      set: "string",
+      clear: "boolean",
+      run: "boolean",
+      wait: "boolean",
+      timeout: "string",
+    });
     if (rest.length > 1) throw new CliUsageError(usage);
+    if (flags.timeout !== undefined && !flags.wait) {
+      throw new CliUsageError("--timeout only applies together with --wait");
+    }
+    if (flags.wait) {
+      if (flags.set !== undefined || flags.clear || flags.run || rest.length > 0) {
+        throw new CliUsageError(usage);
+      }
+      const body = parseWaitFlags({ timeout: flags.timeout });
+      if (opts.session !== undefined) body.sessionId = opts.session;
+      const result = await client.request("projects.wait_setup", body, {
+        timeoutMs: (body.timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      });
+      return { json: result, exitCode: ["ok", "none"].includes(result.status) ? 0 : 1 };
+    }
     if (flags.set !== undefined && flags.clear) {
       throw new CliUsageError("--set and --clear are mutually exclusive");
     }

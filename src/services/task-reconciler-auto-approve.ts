@@ -444,6 +444,7 @@ async function attemptReturnRedCiToWorker(
       agentCommand: task.agentCommand,
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
       issueLabel: app.config.MULLION_TASK_LABEL,
+      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       rereviewRequestPath:
         carryApproval && task.lastReviewVerdictAt
           ? taskRereviewRequestPath(
@@ -717,6 +718,7 @@ async function attemptReturnPrCommentsToWorker(
           agentCommand: task.agentCommand,
           delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
           issueLabel: app.config.MULLION_TASK_LABEL,
+          hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
           suggestions: newComments
             .map(
               (c) =>
@@ -763,6 +765,7 @@ async function attemptReturnPrCommentsToWorker(
       agentCommand: task.agentCommand,
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "pr-comment"),
       issueLabel: app.config.MULLION_TASK_LABEL,
+      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       comments: newComments.map((c): PrReviewCommentInfo => ({
         author: c.author,
         path: c.path,

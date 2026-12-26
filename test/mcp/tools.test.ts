@@ -98,6 +98,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "set_dock_config",
       "get_setup_recipe",
       "set_setup_recipe",
+      "wait_for_setup",
       "read_project_file",
       "write_project_file",
       "list_project_files",

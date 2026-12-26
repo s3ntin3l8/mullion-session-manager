@@ -17,6 +17,7 @@ const BASE = {
   branchName: "mullion/task-42",
   worktreePath: "/srv/repo/.mullion-worktrees/mullion-task-42",
   budgetMinutes: 120,
+  hasSetupRecipe: false,
 };
 
 // The CLI-aware delegation clause. `buildTaskMasterPreamble` is the single

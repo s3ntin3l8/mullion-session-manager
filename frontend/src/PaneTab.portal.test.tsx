@@ -350,14 +350,16 @@ describe("portaled SetupBadge (#4122)", () => {
     const leading = container.querySelector<HTMLElement>(".pane-tab-leading")!;
     const slot = leading.querySelector<HTMLElement>(".pane-tab-setup-slot")!;
     const portal = container.querySelector<HTMLElement>(".pane-tab-setup-portal")!;
-    const badgeButton = screen.getByRole("button", { name: "setup failed, view the setup log" });
+    const badgeButton = screen.getByRole("button", {
+      name: "dependency install failed, view the setup log",
+    });
 
     const tablist = screen.getByRole("tablist");
     expect(tab).toHaveAttribute("aria-labelledby", leading.id);
     expectNoNestedInteractive(tablist);
     expect(tab.querySelectorAll("button")).toHaveLength(0);
     expect(tablist.querySelectorAll("button")).toHaveLength(0);
-    expect(slot).toHaveTextContent("setup failed");
+    expect(slot).toHaveTextContent("dependency install failed");
     expect(portal.closest('[role="tab"], [role="tablist"]')).toBeNull();
     expect(portal).toContainElement(badgeButton);
 

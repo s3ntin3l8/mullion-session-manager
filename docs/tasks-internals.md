@@ -918,7 +918,11 @@ terra < sol < astra` (from the descriptions `codex debug models` prints). **`opu
   worktree has no dependencies, so install them with the repo's own package
   manager and lockfile (never sudo), a syntax-only check or a command that
   failed to start is not a check, and a check that cannot run goes on a
-  `Not run locally:` line.
+  `Not run locally:` line. Where the project has a setup recipe, the worker is
+  told instead that Mullion is installing them: not to start an install while
+  it runs, to run `mullion project setup --wait` before the first command that
+  needs them, and to install them itself only if the wait did not answer `ok`
+  and they are missing.
 
 The review agent gets its own shorter preamble instead — it keeps the
 advisory "you are not expected to make changes" framing and adds the hazard

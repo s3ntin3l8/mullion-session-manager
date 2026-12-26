@@ -62,6 +62,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   set_dock_config: { args: {}, reaches: "op:projects.set_dock_config" },
   get_setup_recipe: { args: {}, reaches: "op:projects.get_setup_recipe" },
   set_setup_recipe: { args: { recipe: null }, reaches: "op:projects.set_setup_recipe" },
+  wait_for_setup: { args: {}, reaches: "op:projects.wait_setup" },
   read_project_file: { args: { path: "README.md" }, reaches: "op:files.read" },
   write_project_file: { args: { path: "a.txt", content: "x" }, reaches: "op:files.write" },
   list_project_files: { args: {}, reaches: "op:files.list" },

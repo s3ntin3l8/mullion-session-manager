@@ -1,4 +1,7 @@
-// MCP tools for an agent session's own project's setup recipe (#3592).
+// MCP tools for an agent session's own project's setup recipe (#3592), and
+// waiting for its own setup run (#4359).
+import { normalizeWaitArgs, waitDefaultNote, WAIT_TIMEOUT_PROP } from "./tools-wait.mjs";
+
 const projectIdProp = {
   type: "string",
   description: "The project (full scope; defaults to your own project in a session).",
@@ -44,6 +47,42 @@ export const setSetupRecipe = {
       recipe: args?.recipe,
       run: args?.run,
       sessionId: args?.sessionId,
+    });
+    return JSON.stringify(result);
+  },
+};
+
+function waitForSetupDescription(host) {
+  return (
+    "Wait for Mullion's setup recipe (the dependency install it runs in your fresh worktree) to " +
+    "finish. Call it before the first command that needs dependencies, and do not start an " +
+    "install while it runs. Returns {status, timedOut, logTail?}: `ok` (do not reinstall), " +
+    "`failed` / `timeout` (the install did not finish; logTail has the end of its log), `none` " +
+    "(no setup run for this session) or `running` with timedOut:true. " +
+    waitDefaultNote(host)
+  );
+}
+
+export const waitForSetup = {
+  name: "wait_for_setup",
+  description: waitForSetupDescription(undefined),
+  descriptionFor: waitForSetupDescription,
+  inputSchema: {
+    type: "object",
+    properties: {
+      sessionId: {
+        type: "string",
+        description: "Full scope only: the session to wait for. Omit in a session.",
+      },
+      timeoutSeconds: WAIT_TIMEOUT_PROP,
+    },
+  },
+  async handler(args, client, ctx) {
+    const { timeoutMs } = normalizeWaitArgs(args, ctx);
+    const result = await client.waitForSetup({
+      sessionId: args?.sessionId,
+      timeoutMs,
+      signal: ctx?.signal,
     });
     return JSON.stringify(result);
   },

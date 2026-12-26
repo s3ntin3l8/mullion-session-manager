@@ -540,6 +540,20 @@ export class MullionClient {
     );
   }
 
+  /** Wait for a session's setup run to settle (#4359); `sessionId` is full
+   * scope only. The socket timeout outlasts the wait. */
+  waitForSetup({ sessionId, timeoutMs, signal } = {}) {
+    return this.controlRequest(
+      "projects.wait_setup",
+      {
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      },
+      (timeoutMs ?? WAIT_DEFAULT_TIMEOUT_MS) + WAIT_SOCKET_SLACK_MS,
+      { signal },
+    );
+  }
+
   /** The caller's own project's dock controls and what is running (#2494). */
   listDockControls(projectId) {
     return this.controlRequest("docks.list", projectId !== undefined ? { projectId } : {});

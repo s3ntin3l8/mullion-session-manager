@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { devices, hosts, tasks, TASK_STATUSES } from "../db/schema.js";
+import { eq } from "drizzle-orm";
+import { devices, hosts, sessions, tasks, TASK_STATUSES } from "../db/schema.js";
 import type { IosSimulator, SimulatorCatalog } from "./ios-simulators.js";
 
 export { TASK_STATUSES };
@@ -23,6 +24,35 @@ export function insertDemoTasks(
         .get(),
     ),
   );
+}
+
+/**
+ * Give a demo task a running worker whose setup recipe failed (the
+ * tasks-setup-failed scene). False when either row is missing.
+ */
+export function attachDemoFailedSetup(
+  app: FastifyInstance,
+  taskId: number,
+  sessionId: number,
+): boolean {
+  return app.db.transaction((tx) => {
+    const task = tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, taskId)).get();
+    const session = tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (!task || !session) return false;
+    tx.update(sessions).set({ setupStatus: "failed" }).where(eq(sessions.id, sessionId)).run();
+    // Stamped with the server's own clock, not the seed's fixed one: the task
+    // watcher reads the budget from it and would fail the task, ending the session.
+    const now = new Date();
+    tx.update(tasks)
+      .set({ sessionId, claimedAt: now, startedAt: now })
+      .where(eq(tasks.id, taskId))
+      .run();
+    return true;
+  });
 }
 
 // The Android virtual devices the demo's local host lists (`GET /api/avds`),

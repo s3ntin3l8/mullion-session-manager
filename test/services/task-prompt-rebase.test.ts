@@ -9,6 +9,7 @@ describe("buildRebasePrompt generated files", () => {
     branchName: "mullion/task-42",
     worktreePath: "/srv/repo/.mullion-worktrees/mullion-task-42",
     budgetMinutes: 60,
+    hasSetupRecipe: false,
     agentCommand: "claude",
     baseRef: "main",
   });
@@ -47,6 +48,7 @@ describe("rebase conflict prompts", () => {
     branchName: "mullion/task-42",
     worktreePath: "/srv/repo/.mullion-worktrees/mullion-task-42",
     budgetMinutes: 60,
+    hasSetupRecipe: false,
     agentCommand: "claude",
     baseRef: "main",
     conflicts: {

@@ -208,6 +208,35 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
     expect(t.targetBackend.terminate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: "the session was killed", set: { status: "killed" as const }, recipe: "printf x" },
+    { name: "the project's recipe was removed", set: { status: "active" as const }, recipe: null },
+  ])("does not leave the setup running when $name", async ({ set, recipe }) => {
+    const t = await openTransfer();
+    t.app.db
+      .update(projects)
+      .set({ setupRecipe: "printf x" })
+      .where(eq(projects.id, t.project.id))
+      .run();
+    t.targetBackend.spawn.mockRejectedValueOnce(lost(t));
+    const res = await t.handoff();
+    const { sessionId } = res.json();
+    const read = () => t.app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()!;
+    // Kept through the unknown outcome: recovery may still start the recipe.
+    expect(read().setupStatus).toBe("running");
+
+    t.app.db.update(sessions).set(set).where(eq(sessions.id, sessionId)).run();
+    t.app.db
+      .update(projects)
+      .set({ setupRecipe: recipe })
+      .where(eq(projects.id, t.project.id))
+      .run();
+    t.targetBackend.liveness.mockResolvedValueOnce({ [String(sessionId)]: "alive" });
+    await reconcileHandoffs(t.app);
+    expect(records(t.app)).toEqual([]);
+    expect(read().setupStatus).toBeNull();
+  });
+
   it("keeps a session that started and ended before the host was reached", async () => {
     const { t, id, row } = await loseSpawn();
     settleNow(t.app);

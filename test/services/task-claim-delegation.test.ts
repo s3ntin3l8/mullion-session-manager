@@ -119,4 +119,27 @@ describe("worker spawns pass the delegation context to the prompt", () => {
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
   });
+
+  it("claim: a project with a setup recipe gets the wait wording (#4359)", async () => {
+    const { app, cwd, projectId } = await setup();
+    await app.inject({
+      method: "PATCH",
+      url: `/api/projects/${projectId}`,
+      payload: { setupRecipe: "npm ci" },
+    });
+    const [task] = app.db
+      .insert(tasks)
+      .values({ projectId, issueNumber: 93, title: "t", body: "details", status: "ready" })
+      .returning()
+      .all();
+
+    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await dispatchClaimedTask(app, task.id)).ok).toBe(true);
+
+    const prompt = vi.mocked(buildWorkerPrompt).mock.results[0]?.value;
+    expect(prompt).toContain("mullion project setup --wait");
+    expect(prompt).not.toContain("A fresh worktree");
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
 });

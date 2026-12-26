@@ -418,6 +418,7 @@ async function returnConflictingPrToWorker(
       agentCommand,
       delegation: resolveWorkerDelegation(app, agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
+      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       baseRef,
       reason,
     });
