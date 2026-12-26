@@ -259,6 +259,7 @@
   ],
   "settings-hosts": [
     "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
@@ -274,6 +275,7 @@
   ],
   "settings-hosts-update-failed": [
     "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
     "frontend/src/settings/sections/BridgesSection.tsx",
     "frontend/src/settings/sections/AutomationTokensSection.tsx",
@@ -287,6 +289,7 @@
   ],
   "settings-hosts-update-unavailable": [
     "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
@@ -300,6 +303,7 @@
   ],
   "settings-hosts-updating": [
     "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",

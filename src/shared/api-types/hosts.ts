@@ -152,6 +152,11 @@ export interface UpdateStatus {
   version?: string;
   updatedAt?: number;
   error?: string;
+  /** When the run began, Unix seconds by the updating host's clock. */
+  startedAt?: number;
+  /** How long the running update has taken, worked out on that host. Only set
+   * while it runs; an older agent sends neither field. */
+  elapsedSeconds?: number;
 }
 
 /** Issue #4351 — a safe update of one agent host, from the hold to its release. */

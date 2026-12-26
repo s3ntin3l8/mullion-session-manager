@@ -285,7 +285,8 @@ if [ "$PLATFORM_KIND" = "windows" ]; then
   fi
 fi
 
-# Matches self-update.sh's own NPM_CI_TIMEOUT_SECONDS.
+# The limit for `npm ci` and for the Chromium install here. self-update.sh
+# gives its `npm ci` longer, since it runs on a host that is already busy.
 NPM_CI_TIMEOUT_SECONDS=600
 
 # Issue #3577 — the agent-side enrollment-token bootstrap is gone. An old

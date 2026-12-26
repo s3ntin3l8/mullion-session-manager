@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { buildFakeRelease } from "../helpers/fake-release.js";
 import { pinnedPath } from "../helpers/pinned-path.js";
 import { placeNodeBinary } from "../helpers/node-binary.js";
+import { STALE_STATUS_SECONDS } from "../../src/services/update-apply.js";
 import {
   OLD_WRAPPER_EXE,
   WRAPPER_DIR,
@@ -101,6 +102,28 @@ exit 0
   placeNodeBinary(path.join(binDir, "node"));
 }
 
+describe("scripts/self-update.sh's time limits", () => {
+  const script = fs.readFileSync(SELF_UPDATE_SCRIPT, "utf8");
+  const constant = (name: string): number => {
+    const match = new RegExp(`^${name}=(\\d+)\\r?$`, "m").exec(script);
+    expect(match, name).not.toBeNull();
+    return Number(match![1]);
+  };
+
+  it("keeps the lock and the status alive longer than the slowest allowed run", () => {
+    const downloads = [...script.matchAll(/curl .*--max-time (\d+)/g)].map((m) => Number(m[1]));
+    const steps = [...script.matchAll(/run_with_timeout "\$(\w+)"/g)].map((m) => constant(m[1]!));
+    expect(downloads).toHaveLength(2);
+    expect(steps).toHaveLength(2);
+    const sum = [...downloads, ...steps].reduce((a, b) => a + b, 0);
+
+    expect(constant("STALE_LOCK_SECONDS")).toBeGreaterThan(sum);
+    expect(STALE_STATUS_SECONDS).toBeGreaterThan(
+      constant("NPM_CI_TIMEOUT_SECONDS") + constant("CHROMIUM_TIMEOUT_SECONDS"),
+    );
+  });
+});
+
 describeOnLinux("scripts/self-update.sh", () => {
   let mullionHome: string;
   let binDir: string;
@@ -116,7 +139,13 @@ describeOnLinux("scripts/self-update.sh", () => {
     fs.rmSync(binDir, { recursive: true, force: true });
   });
 
-  function readStatus(): { phase: string; version?: string; error?: string } {
+  function readStatus(): {
+    phase: string;
+    version?: string;
+    error?: string;
+    startedAt?: number;
+    updatedAt?: number;
+  } {
     return JSON.parse(fs.readFileSync(path.join(mullionHome, ".update-status.json"), "utf8"));
   }
 
@@ -904,12 +933,87 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
     expect(fs.existsSync(path.join(mullionHome, "releases"))).toBe(false);
   });
 
+  it("respects a lock younger than 3600 seconds", async () => {
+    const lockDir = path.join(mullionHome, ".update.lock");
+    fs.mkdirSync(lockDir);
+    const heldSince = new Date(Date.now() - 3500 * 1000);
+    fs.utimesSync(lockDir, heldSince, heldSince);
+    const { tarballPath, checksumPath } = await buildFakeRelease("9.9.3");
+
+    await expect(
+      runScript({
+        version: "9.9.3",
+        assetUrl: `file://${tarballPath}`,
+        checksumUrl: `file://${checksumPath}`,
+      }),
+    ).rejects.toThrow(/already in progress/);
+    expect(fs.existsSync(lockDir)).toBe(true);
+  });
+
+  // A `date` that answers a later second on every call, so a `startedAt` read
+  // again for each status would differ from phase to phase.
+  function writeTickingDate() {
+    writeShim(
+      binDir,
+      "date",
+      `#!/usr/bin/env bash
+if [ "$*" != "+%s" ]; then exec /bin/date "$@"; fi
+DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+n=$(($(cat "$DIR/date.count" 2>/dev/null || echo 1000) + 1))
+echo "$n" > "$DIR/date.count"
+echo "$n"
+`,
+    );
+  }
+
+  it("writes the same startedAt in every phase of a run", async () => {
+    writeTickingDate();
+    // Each command the script runs during a phase records the status of then.
+    const seen = path.join(binDir, "seen.jsonl");
+    const record = `tr -d '\\n' < "${mullionHome}/.update-status.json" >> "${seen}"; echo >> "${seen}"`;
+    writeShim(binDir, "npm", `#!/usr/bin/env bash\n${record}\n`);
+    writeShim(binDir, "systemctl", `#!/usr/bin/env bash\n${record}\n`);
+    const { tarballPath, checksumPath } = await buildFakeRelease("9.9.2");
+
+    await runScript({
+      version: "9.9.2",
+      assetUrl: `file://${tarballPath}`,
+      checksumUrl: `file://${checksumPath}`,
+    });
+
+    const statuses = fs
+      .readFileSync(seen, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as ReturnType<typeof readStatus>)
+      .concat(readStatus());
+    expect(statuses.map((s) => s.phase)).toEqual(
+      expect.arrayContaining(["installing", "restarting", "done"]),
+    );
+    expect(new Set(statuses.map((s) => s.startedAt)).size).toBe(1);
+    expect(statuses.at(-1)!.updatedAt).toBeGreaterThan(statuses.at(-1)!.startedAt!);
+  });
+
+  it("writes startedAt in a failed status too", async () => {
+    writeTickingDate();
+
+    await expect(
+      runScript({
+        version: "9.9.1",
+        assetUrl: `file://${path.join(binDir, "missing.tgz")}`,
+        checksumUrl: `file://${path.join(binDir, "missing.sha256")}`,
+      }),
+    ).rejects.toThrow();
+
+    expect(readStatus()).toMatchObject({ phase: "failed", startedAt: 1001 });
+  });
+
   it("recovers from a stale lock left by a crashed prior run", async () => {
     const lockDir = path.join(mullionHome, ".update.lock");
     fs.mkdirSync(lockDir);
-    // Older than STALE_LOCK_SECONDS (2400s, post-#647 correction) — must be
-    // treated as abandoned, not a genuinely running update.
-    const staleTime = new Date(Date.now() - 3000 * 1000);
+    // Older than STALE_LOCK_SECONDS (3600s) — must be treated as abandoned,
+    // not a genuinely running update.
+    const staleTime = new Date(Date.now() - 3700 * 1000);
     fs.utimesSync(lockDir, staleTime, staleTime);
     const { tarballPath, checksumPath } = await buildFakeRelease("9.9.5");
 

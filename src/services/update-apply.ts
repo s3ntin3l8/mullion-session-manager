@@ -29,7 +29,9 @@ export const IN_FLIGHT_PHASES = new Set(["downloading", "installing", "verifying
 // fresh attempt — a UX tradeoff, not a safety one — so raising the former
 // (to keep its margin healthy as steps are added) doesn't need to raise this
 // one too.
-export const STALE_STATUS_SECONDS = 1800;
+// It must still outlast the longest phase: `installing` is written once and
+// covers both `npm ci` and the Chromium install.
+export const STALE_STATUS_SECONDS = 3600;
 
 export function isStale(status: UpdateStatus): boolean {
   if (status.updatedAt === undefined) return true;
@@ -60,10 +62,20 @@ export function readStatusFile(mullionHome: string): UpdateStatus | null {
 export function readStatus(mullionHome: string): UpdateStatus {
   try {
     const raw = fs.readFileSync(statusFilePath(mullionHome), "utf8");
-    return JSON.parse(raw) as UpdateStatus;
+    return withElapsed(JSON.parse(raw) as UpdateStatus);
   } catch {
     return { phase: "idle" };
   }
+}
+
+/** How long the running update has taken, by this host's own clock. Left out
+ * when the clock moved so that the answer is negative or longer than an update
+ * can be. */
+function withElapsed(status: UpdateStatus): UpdateStatus {
+  if (!IN_FLIGHT_PHASES.has(status.phase) || typeof status.startedAt !== "number") return status;
+  const elapsed = Math.floor(Date.now() / 1000 - status.startedAt);
+  if (!(elapsed >= 0 && elapsed <= STALE_STATUS_SECONDS)) return status;
+  return { ...status, elapsedSeconds: elapsed };
 }
 
 export interface ApplyUpdateBody {

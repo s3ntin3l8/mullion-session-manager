@@ -2189,6 +2189,15 @@ error, and the dot recovers on its own once the process comes back up.
 restart flips, so the final phase (`done`/`failed`) is still readable
 immediately after the restart completes.
 
+Every phase in that file carries `startedAt` (Unix seconds, set once per run).
+While an update runs, the agent's status also carries `elapsedSeconds`, worked
+out by the agent's own clock, and Settings shows it beside the step
+("Installing… 3 min"; from 2 minutes of installing, a note that this can take
+several minutes). An agent from before this sends neither, and the step shows
+without a time. `npm ci` may take 30 minutes and the Chromium install 10; an
+in-flight status counts as interrupted only after 60 minutes without a new
+phase.
+
 ### Updating a host with work running on it
 
 Sessions run detached from the agent and survive its restart. What a restart

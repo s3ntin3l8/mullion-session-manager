@@ -93,9 +93,11 @@ const HANDOFF_AGENTS = [
   { id: "agent:codex", title: "codex", command: "codex", kind: "agent", available: true },
 ];
 // The settings-hosts-updating scene (#4351): one host waiting for running
-// steps, and a second one (not in the demo, so only the page knows it) whose
-// finished update lost a session.
+// steps, a second one (not in the demo, so only the page knows it) whose
+// finished update lost a session, and a third one whose packages are still
+// installing (#4392).
 const DEMO_SECOND_HOST_ID = "9b3e1f4a-6c2d-4e8b-8a7f-1c5d9e2b4f61";
+const DEMO_THIRD_HOST_ID = "2a7d9c1e-4f8b-4a36-9d52-8e1b3c6f0a74";
 function hostUpdateStub(run) {
   return {
     hostVersion: "0.3.0",
@@ -130,6 +132,7 @@ async function stubUpdatingHosts(context) {
       ...hosts.filter((host) => host !== remote),
       online,
       { ...online, id: DEMO_SECOND_HOST_ID, name: "build-box" },
+      { ...online, id: DEMO_THIRD_HOST_ID, name: "slow-laptop" },
     ];
   });
 }
@@ -149,6 +152,10 @@ const STUBBED_GETS = {
       hostVersion: "0.4.0",
       upToDate: true,
       updatable: false,
+    },
+    [`/api/hosts/${DEMO_THIRD_HOST_ID}/update`]: {
+      ...hostUpdateStub({ phase: "updating", sessionCount: 2 }),
+      status: { phase: "installing", elapsedSeconds: 200 },
     },
   },
   // A behind agent whose release lookup hit a GitHub rate limit (#4252). The

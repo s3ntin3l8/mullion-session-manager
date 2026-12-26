@@ -12,6 +12,7 @@ import { ErrorText } from "../../ui/ErrorText.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { reloadAfterUpdate } from "../../postUpdateReload.js";
 import { formatBytes } from "../../formatBytes.js";
+import { showSlowInstallHint, SLOW_INSTALL_HINT, updatePhaseText } from "../updatePhaseText.js";
 
 function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / 86400);
@@ -413,10 +414,14 @@ function UpdatesSubsection() {
             )}
           {applying && status && (
             <span className="settings-info-value" style={{ flex: "unset" }}>
-              {status.phase}…
+              {updatePhaseText(status)}
             </span>
           )}
         </div>
+      )}
+
+      {applying && status && showSlowInstallHint(status) && (
+        <div className="settings-footer-note">{SLOW_INSTALL_HINT}</div>
       )}
 
       {status?.phase === "failed" && (

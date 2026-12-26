@@ -833,3 +833,21 @@ describe("spawnSelfUpdate", async () => {
     expect(spawnCalls).toHaveLength(0);
   });
 });
+
+describe("readStatus elapsedSeconds", () => {
+  it.each([
+    ["a running update", "installing", -90, 90],
+    ["a clock that went back", "installing", 600, undefined],
+    ["a clock that jumped ahead", "installing", -86_400, undefined],
+    ["a finished run", "done", -60, undefined],
+  ])("for %s", async (_case, phase, offset, expected) => {
+    const { readStatus } = await import("../../src/services/update-apply.js");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "update-elapsed-"));
+    const startedAt = Math.floor(Date.now() / 1000) + offset;
+    fs.writeFileSync(path.join(home, ".update-status.json"), JSON.stringify({ phase, startedAt }));
+    const elapsed = readStatus(home).elapsedSeconds;
+    fs.rmSync(home, { recursive: true, force: true });
+    if (expected === undefined) expect(elapsed).toBeUndefined();
+    else expect(elapsed! - expected).toBeLessThanOrEqual(5);
+  });
+});

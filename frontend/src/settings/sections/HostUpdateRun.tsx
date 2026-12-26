@@ -1,5 +1,6 @@
-import type { HostUpdateRun } from "../../api/index.js";
+import type { HostUpdateRun, UpdateStatus } from "../../api/index.js";
 import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
+import { showSlowInstallHint, SLOW_INSTALL_HINT, updatePhaseText } from "../updatePhaseText.js";
 import { SecondaryButton } from "../../ui/primitives.js";
 
 // Issue #4351 — a host row's safe update: the current step, then what became
@@ -7,14 +8,18 @@ import { SecondaryButton } from "../../ui/primitives.js";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function summary(run: HostUpdateRun, errorShownAbove: boolean): string {
+function summary(
+  run: HostUpdateRun,
+  status: UpdateStatus | undefined,
+  errorShownAbove: boolean,
+): string {
   switch (run.phase) {
     case "waiting":
       return run.waitingFor.length > 0
         ? `Waiting for ${plural(run.waitingFor.length, "step")} to finish`
         : "Waiting";
     case "updating":
-      return "Updating";
+      return status?.elapsedSeconds === undefined ? "Updating" : updatePhaseText(status);
     case "checking":
       return `Checking ${plural(run.sessionCount ?? 0, "session")}`;
     case "failed":
@@ -35,11 +40,14 @@ function summary(run: HostUpdateRun, errorShownAbove: boolean): string {
 
 export function HostUpdateRunStatus({
   run,
+  status,
   errorShownAbove = false,
   onForce,
   onDismiss,
 }: {
   run: HostUpdateRun;
+  /** The agent's own update status, for the step and the time it has taken. */
+  status?: UpdateStatus;
   errorShownAbove?: boolean;
   onForce: () => void;
   onDismiss: () => void;
@@ -51,7 +59,12 @@ export function HostUpdateRunStatus({
       role="status"
       style={{ flexBasis: "100%", fontSize: "0.65625rem", color: "var(--dim)" }}
     >
-      <span style={{ color: bad ? "var(--y)" : undefined }}>{summary(run, errorShownAbove)}</span>
+      <span style={{ color: bad ? "var(--y)" : undefined }}>
+        {summary(run, status, errorShownAbove)}
+      </span>
+      {run.phase === "updating" && status && showSlowInstallHint(status) && (
+        <div>{SLOW_INSTALL_HINT}</div>
+      )}
       {run.blocked && (
         <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
           {run.waitingFor.map((step, i) => (

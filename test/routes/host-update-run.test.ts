@@ -26,6 +26,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
     applyStatus: number;
     updatePhase: string;
     updatedAt: number;
+    elapsedSeconds?: number;
     /** Session id -> alive; a missing id is "unknown". */
     alive: Record<string, boolean>;
     aliveAfterApply?: Record<string, boolean>;
@@ -97,6 +98,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
     agent.get("/internal/updates/status", async () => ({
       phase: agentState.updatePhase,
       updatedAt: agentState.updatedAt,
+      elapsedSeconds: agentState.elapsedSeconds,
       error: agentState.updatePhase === "failed" ? "npm ci failed" : undefined,
     }));
     agent.post("/internal/updates/apply", async (_req, reply) => {
@@ -197,6 +199,50 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       expect(run).toMatchObject({ phase: "done", sessionCount: 2, lost: [], unchecked: [] });
       expect(agentState.applied).toBe(1);
       expect(isHostHeld(hostId)).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("passes the agent's step and elapsed time to the row only while updating", async () => {
+    const { app, hostId, addSession, close } = await setup();
+    try {
+      const a = addSession("a");
+      agentState.alive = { [a]: true };
+      // Long enough to read the row while the run is still checking.
+      hostUpdateTimings.livenessMs = 5_000;
+      agentState.versionAfterApply = "0.0.1";
+      agentState.updatePhase = "installing";
+      agentState.elapsedSeconds = 200;
+      await apply(app, hostId);
+
+      await vi.waitFor(
+        async () => {
+          const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
+          expect(res.json()).toMatchObject({
+            run: { phase: "updating" },
+            status: { phase: "installing", elapsedSeconds: 200 },
+          });
+        },
+        { timeout: 1_500, interval: 10 },
+      );
+
+      // Unknown liveness keeps the run checking.
+      agentState.alive = {};
+      agentState.version = appVersion;
+      await vi.waitFor(
+        async () => {
+          const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
+          expect(res.json()).toMatchObject({
+            run: { phase: "checking" },
+            status: { phase: "idle" },
+          });
+        },
+        { timeout: 1_500, interval: 10 },
+      );
+
+      agentState.alive = { [a]: true };
+      expect((await finished(app, hostId)).phase).toBe("done");
     } finally {
       await close();
     }

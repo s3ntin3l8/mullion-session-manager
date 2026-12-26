@@ -2309,6 +2309,9 @@
         },
         {
           "waitFor": "text=\"Updated, 1 of 5 sessions lost\""
+        },
+        {
+          "waitFor": "text=\"Installing… 3 min\""
         }
       ],
       "settle": 500

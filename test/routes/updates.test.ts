@@ -234,6 +234,7 @@ describe("updates route", () => {
       const res = await app.inject({ method: "GET", url: "/api/updates/status" });
 
       expect(res.json()).toMatchObject({ phase: "installing", version: "0.1.5" });
+      expect(res.json()).not.toHaveProperty("elapsedSeconds"); // no startedAt
       await app.close();
     });
   });
@@ -328,7 +329,8 @@ describe("updates route", () => {
         JSON.stringify({
           phase: "installing",
           version: "0.1.4",
-          updatedAt: Math.floor(Date.now() / 1000),
+          updatedAt: Math.floor(Date.now() / 1000) - 2400,
+          startedAt: Math.floor(Date.now() / 1000) - 2400,
         }),
       );
       const app = await buildApp();
@@ -341,6 +343,8 @@ describe("updates route", () => {
 
       expect(res.statusCode).toBe(409);
       expect(spawnMock).not.toHaveBeenCalled();
+      const status = await app.inject({ method: "GET", url: "/api/updates/status" });
+      expect(status.json().elapsedSeconds).toBeGreaterThanOrEqual(2400);
       await app.close();
     });
 
@@ -351,13 +355,13 @@ describe("updates route", () => {
       fs.writeFileSync(path.join(scriptDir, "self-update.sh"), "#!/usr/bin/env bash\n");
       // Left mid-phase by a process that never reached completion — e.g. a
       // SIGKILL/OOM/host reboot during a prior update — older than
-      // STALE_STATUS_SECONDS (1800s). See Hermes review, PR #54.
+      // STALE_STATUS_SECONDS (3600s). See Hermes review, PR #54.
       fs.writeFileSync(
         path.join(mullionHome, ".update-status.json"),
         JSON.stringify({
           phase: "installing",
           version: "0.1.4",
-          updatedAt: Math.floor(Date.now() / 1000) - 3600,
+          updatedAt: Math.floor(Date.now() / 1000) - 3700,
         }),
       );
       const app = await buildApp();
