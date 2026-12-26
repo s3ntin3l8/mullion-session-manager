@@ -2466,6 +2466,28 @@ head, and holds the review with a `githubSyncError` while that is refused (for
 example uncommitted changes). If the head moves during the review, the
 worktree's own commit is recorded as `lastReviewedHeadSha`.
 
+**Commits someone else pushed (#4409).** People push to a task's PR branch,
+and nothing brings such a commit into the worker's worktree. So before an
+unpinned push of a `mullion/task-*` branch, `pushBranch` lists the fetched
+remote commits the local branch never had (`git-push-foreign.ts`). A remote
+commit is accounted for when the local branch's reflog reaches it (the worker
+amended, rebased or reset it away), when it is patch-equivalent to a local one,
+when it is on the default branch, or when it is a merge of the default branch
+whose tree is the automatic merge of its parents ("Update branch"; needs git
+2.38 on the host, otherwise such a merge blocks too). Anything else, and any
+comparison that fails, stops the push with `foreignRemoteCommits`; the lease
+otherwise names the sha that was examined. A failed fetch, or a branch not on
+the remote yet, pushes as before, and an older agent's reply has no such field.
+
+Promotion then fails with `push-failed`, naming the commits, which is what
+approve and `task-push` return. A `reviewing` task is also marked
+`needsHumanReason: "head-diverged"` with the `headDivergence` details, and the
+review hold above keeps any review from starting on the old head. The prompts
+that return a worker (review findings, rejection, red CI, PR comments) tell it
+to fetch and rebase onto `origin/<branch>` first; the next successful push
+clears the mark. Pushes that pass `compared` already lease against a known sha
+and are not checked.
+
 **An approval of an older head.** When a session review approves (either
 approving verdict) and the recorded commit differs from the PR head, the ingest
 write also clears the review handle, so a fresh review of the new head starts

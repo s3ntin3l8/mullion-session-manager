@@ -51,36 +51,29 @@
 // rebases a commit it already ended a turn on rewrites history on a branch
 // Mullion has already pushed — the plain push this file used to always run
 // then rejects every subsequent attempt non-fast-forward, forever, since
-// nothing else in the auto-return path ever un-sticks it. Mullion owns the
-// `mullion/task-*` namespace exclusively (the worker preamble forbids
-// pushing at all), so a rewrite here is expected, not a hazard to block —
-// `pushBranch` below force-pushes with a lease whenever `branch` matches
-// that prefix, and pushes normally otherwise (a hand-made or
+// nothing else in the auto-return path ever un-sticks it. A rewrite of the
+// worker's own commits on a `mullion/task-*` branch is therefore expected, not
+// a hazard to block — `pushBranch` below force-pushes with a lease whenever
+// `branch` matches that prefix, and pushes normally otherwise (a hand-made or
 // promoted-session branch a human owns).
 //
-// The lease reads `--force-with-lease=<branch>` with NO explicit `:<sha>` —
-// git fills that in from whatever `refs/remotes/origin/<branch>` already is
-// locally at push time. That's exactly why this fetches the branch
-// immediately beforehand: nothing in the auto-return path fetches on its
-// own, so a stale remote-tracking ref would make the (implicit) lease
-// reject a push it should allow, reproducing the exact stuck-in-review loop
-// this exists to fix. An earlier version of this fix resolved the sha with
-// an explicit `rev-parse` and passed it as `--force-with-lease=<branch>:<sha>`
-// — verified empirically (a real bare remote, three cases: a legitimate
-// rewrite, a genuinely stale/concurrently-moved branch, and a brand-new
-// branch with no tracking ref at all) to behave identically to the bare
-// form once the fetch above has already run, so the extra round-trip was
-// dropped as pure overhead.
+// The branch is fetched immediately before the push: nothing in the
+// auto-return path fetches on its own, and a stale remote-tracking ref would
+// make the lease reject a push it should allow. The lease then names the
+// fetched sha explicitly, so a later fetch in the shared clone cannot move it
+// to a commit nobody examined. If the branch doesn't exist on the remote yet
+// (first push) the fetch fails, and the bare `--force-with-lease=<branch>` git
+// treats as an ordinary push is used instead (verified).
 //
-// Honest limit: fetching immediately before every push means this always
-// leases against the freshest state it can see, so it does NOT protect
-// against a write that happened before that fetch — only against one
-// landing in the brief window between the fetch and the push itself (still
-// the direction we want to fail in, and the only case a bare `--force`
-// wouldn't cover at all). If the branch doesn't exist on the remote yet
-// (first push) the fetch fails to find it, `refs/remotes/origin/<branch>`
-// stays unresolved, and git treats the bare lease as an ordinary push in
-// that case (verified) — no separate no-lease fallback needed for it.
+// Commits from someone else (#4409): people do push to a task's pull request
+// branch, and a lease taken on a fresh fetch would let the next round's push
+// delete their commit. So before pushing, git-push-foreign.ts lists the remote
+// commits the worktree never had. A remote commit is accounted for when the
+// local branch's reflog reaches it (amended, rebased or reset away), when it
+// is patch-equivalent to a local one, when it is on the default branch, or
+// when it is a plain merge of the default branch. Anything else, or a
+// comparison that fails, stops the push with `foreignRemoteCommits`. A failed
+// fetch pushes as before, under the bare lease.
 //
 // Behind the remote (#4326): the lease cannot tell a rewrite from a branch
 // that is merely behind, since both match the sha just fetched. GitHub can
@@ -93,6 +86,7 @@
 // that rewind is still delivered. An unreadable or empty reflog counts as
 // "never was". A failed fetch or ancestry check pushes as before.
 import { runGitCommand } from "./git-run.js";
+import { compareWithRemote } from "./git-push-foreign.js";
 import { isPlainBranchName } from "./git-refs.js";
 
 // 120s, not 30s: sized for a real push over a slow link now that
@@ -124,6 +118,12 @@ export interface PushResult {
    * the remote already has every local commit (see this file's header). Absent
    * from an agent build that predates it. */
   behindRemote?: boolean;
+  /** Nothing was pushed: the remote branch holds commits the local one never
+   * had (empty when the two could not be compared). Only with `ok: false`.
+   * Absent from an agent build that predates it. */
+  foreignRemoteCommits?: string[];
+  /** The remote tip those commits were found on. */
+  remoteHeadSha?: string;
 }
 
 /** True when the local branch is a strict ancestor of the fetched remote one
@@ -154,11 +154,11 @@ async function isOnlyBehindRemote(
  *
  * For a `mullion/task-*` branch (the only ones Mullion ever pushes to,
  * outside a human's own promoted-session branch), fetches the branch first
- * and force-pushes with a bare `--force-with-lease` (no explicit sha —
- * see this file's header comment for why that's equivalent here) so a
+ * and force-pushes with a `--force-with-lease` naming the fetched sha, so a
  * rewritten task branch can still be delivered; a task branch that is only
- * behind the remote one is left unpushed (`behindRemote`). Any other branch is
- * pushed exactly as before, never forced.
+ * behind the remote one is left unpushed (`behindRemote`), and so is one whose
+ * remote holds commits it never had (`foreignRemoteCommits`). Any other branch
+ * is pushed exactly as before, never forced.
  *
  * Never throws. Every failure path (spawn error, non-zero exit, timeout)
  * resolves `{ ok: false, detail }` with `detail` already redacted of the
@@ -179,8 +179,10 @@ export async function pushBranch(
     return { ok: false, detail: "A compared push requires a Mullion task branch" };
   }
 
+  // The sha the lease names; null keeps git's own tracking ref.
+  let examined: string | null = null;
   if (forceable && !compared) {
-    // Best-effort — freshens refs/remotes/origin/<branch> so the bare
+    // Best-effort — freshens refs/remotes/origin/<branch> so the
     // --force-with-lease below reads a value we just confirmed, not
     // whatever this worktree's own tracking ref happened to hold. A
     // failure here (network blip, or the branch genuinely doesn't exist on
@@ -195,8 +197,26 @@ export async function pushBranch(
       encodedCredential,
       GIT_FETCH_TIMEOUT_MS,
     );
-    if (fetched.ok && (await isOnlyBehindRemote(cwd, branch, token, encodedCredential))) {
-      return { ok: true, behindRemote: true };
+    if (fetched.ok) {
+      if (await isOnlyBehindRemote(cwd, branch, token, encodedCredential)) {
+        return { ok: true, behindRemote: true };
+      }
+      const { foreign, remoteSha } = await compareWithRemote(
+        cwd,
+        branch,
+        headerValue,
+        token,
+        encodedCredential,
+      );
+      if (foreign) {
+        return {
+          ok: false,
+          detail: foreign.detail,
+          foreignRemoteCommits: foreign.shas,
+          remoteHeadSha: foreign.remoteSha,
+        };
+      }
+      examined = remoteSha;
     }
   }
 
@@ -213,7 +233,10 @@ export async function pushBranch(
         `${compared.sourceSha}:${ref}`,
       ]
     : ["push", "--no-verify", "-u", "origin", branch];
-  if (forceable && !compared) pushArgs.splice(1, 0, `--force-with-lease=${branch}`);
+  if (forceable && !compared) {
+    const lease = examined ? `${branch}:${examined}` : branch;
+    pushArgs.splice(1, 0, `--force-with-lease=${lease}`);
+  }
 
   const result = await runGitCommand(
     cwd,
