@@ -123,6 +123,58 @@ describe("the background pool", () => {
     expect(caps[0]!.mock.lastCall![0]).toBe(rate);
   });
 
+  it("holds only the parent jobs with processes and the unreadable ones", async () => {
+    let first = [5];
+    const occupied = standInJob({ pids: () => first });
+    const unreadable = standInJob({ pids: () => null });
+    slotJobs.set("pool-name", occupied);
+    slotJobs.set("pool-name-2", unreadable);
+    const scope = backend();
+    await scope.applyBackgroundPool(LIMITS);
+    expect(occupied.close).not.toHaveBeenCalled();
+    expect(unreadable.close).not.toHaveBeenCalled();
+    expect(poolJob!.close).toHaveBeenCalledTimes(6);
+
+    first = [];
+    await scope.sampleCpu([]);
+    expect(occupied.close).toHaveBeenCalledTimes(1);
+    expect(unreadable.close).not.toHaveBeenCalled();
+    expect(scope.enforcesBackgroundCpuLimit()).toBe(true);
+  });
+
+  it("releases an emptied parent job before a launch", async () => {
+    let pids = [5];
+    const slot = standInJob({ pids: () => pids });
+    slotJobs.set("pool-name", slot);
+    const scope = backend();
+    await scope.applyBackgroundPool(LIMITS);
+    pids = [];
+    await scope.start(spec("1", "background"));
+    expect(slot.close).toHaveBeenCalled();
+  });
+
+  it("logs a refused division once, and again after one that worked", async () => {
+    let refuse = false;
+    poolJob = standInJob({ setCpuHardCap: () => !refuse });
+    const scope = backend();
+    await scope.applyBackgroundPool(LIMITS);
+    const read = async (times: number) => {
+      for (let i = 0; i < times; i++) await scope.sampleCpu([]);
+    };
+
+    refuse = true;
+    await read(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not divide"));
+    expect(scope.enforcesBackgroundCpuLimit()).toBe(false);
+    refuse = false;
+    await read(1);
+    expect(scope.enforcesBackgroundCpuLimit()).toBe(true);
+    refuse = true;
+    await read(3);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   it("finds a session in a later parent job", async () => {
     slotJobs.set("pool-name-2", standInJob({ pids: () => [7] }));
     const scope = backend();

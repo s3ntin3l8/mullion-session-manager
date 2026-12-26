@@ -304,7 +304,7 @@ PR).
   (Task Scheduler, a service wrapper) does not get in the way: since Windows 8
   jobs nest. The session's job sets no
   limits (closing a handle ends nothing, and no process can break away); the
-  one CPU cap sits on the parent job of the background sessions (below,
+  CPU cap sits on the parent jobs of the background sessions (below,
   "The shared background limit" in [`sessions.md`](sessions.md)). The master holds the
   job's handle, which is what keeps its name findable, so after the program
   exits it stays until nothing but console hosts is left in the job. `stop()`
