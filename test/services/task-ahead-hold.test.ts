@@ -24,6 +24,7 @@ const fake = vi.hoisted(() => ({
   baseRef: vi.fn(),
   sha: vi.fn(),
   unpushed: vi.fn(),
+  reviews: vi.fn(),
 }));
 
 vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
@@ -39,7 +40,10 @@ vi.mock("../../src/services/host-git.js", async (io) => ({
 }));
 vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
 vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
+vi.mock("../../src/services/github-write.js", async (io) => ({
+  ...(await h.mockGithubWriteFactory(io)),
+  listPullRequestReviews: fake.reviews,
+}));
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 vi.mock("../../src/services/git-branch-changes.js", () => ({ readBranchChanges: fake.ownFiles }));
 vi.mock("../../src/services/git-branch-ops.js", async (io) => ({
@@ -108,6 +112,7 @@ beforeEach(() => {
   fake.rebase.mockReset().mockResolvedValue({ ok: true });
   fake.baseRef.mockReset().mockResolvedValue({ ok: true, value: { baseRef: "origin/main" } });
   fake.sha.mockReset().mockResolvedValue("sha-new");
+  fake.reviews.mockReset().mockResolvedValue([]);
   // What the real comparison answers for a worktree that does not exist.
   fake.unpushed
     .mockReset()
@@ -141,6 +146,14 @@ async function scenario(options: { mergeOnApprove?: boolean } = {}) {
   mockFinishedSessionIds(app, sessionId);
   return { app, taskId, aheadId: ahead.id };
 }
+
+const review = (state: string, author = "someone", authorIsBot = false) => ({
+  author,
+  authorIsBot,
+  state,
+  commitId: "sha-head",
+  submittedAt: null,
+});
 
 const pushes = (taskId: number) =>
   mockOpenDraftPRForTask.mock.calls.filter((call) => call[1].id === taskId).length;
@@ -233,6 +246,17 @@ describe("hold before the push for an approved task", () => {
       "a request for changes",
       () => mockGetPullRequestReviewDecision.mockResolvedValue("CHANGES_REQUESTED"),
     ],
+    [
+      "a request for changes where no review is required",
+      () => fake.reviews.mockResolvedValue([review("CHANGES_REQUESTED"), review("COMMENTED")]),
+    ],
+    [
+      "a bot's request for changes that the decision leaves out",
+      () => {
+        mockGetPullRequestReviewDecision.mockResolvedValue("APPROVED");
+        fake.reviews.mockResolvedValue([review("CHANGES_REQUESTED", "reviewer[bot]", true)]);
+      },
+    ],
   ])("ends on the next sweep for %s on the task ahead", async (_name, arrange) => {
     const { app, taskId } = await scenario();
     await tick(app, taskId);
@@ -287,6 +311,17 @@ describe("hold before the push for an approved task", () => {
       { name: "CI", conclusion: null },
       { name: "CI", conclusion: "failure" },
     ]);
+    const { app, taskId } = await scenario();
+    await tick(app, taskId);
+    await tick(app, taskId);
+    expect(pushes(taskId)).toBe(0);
+  });
+
+  it.each([
+    ["was followed by an approval", [review("CHANGES_REQUESTED"), review("APPROVED")]],
+    ["was dismissed", [review("DISMISSED")]],
+  ])("keeps holding when a request for changes %s", async (_name, reviews) => {
+    fake.reviews.mockResolvedValue(reviews);
     const { app, taskId } = await scenario();
     await tick(app, taskId);
     await tick(app, taskId);

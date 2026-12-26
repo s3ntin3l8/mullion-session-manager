@@ -9,7 +9,11 @@ import { tasks, type projects } from "../db/schema.js";
 import { readBranchChanges } from "./git-branch-changes.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken } from "./github-integration.js";
-import { getPullRequestByNumber, getPullRequestReviewDecision } from "./github-write.js";
+import {
+  getPullRequestByNumber,
+  getPullRequestReviewDecision,
+  listPullRequestReviews,
+} from "./github-write.js";
 import { isRedCheckConclusion, latestCheckRunsByName } from "./github.js";
 import { resolveHostBaseRef, resolveHostBranchChanges, resolveRepoRef } from "./host-git.js";
 import { parseHostCwds } from "./host-cwds.js";
@@ -65,6 +69,27 @@ async function github(app: FastifyInstance, project: ProjectRow): Promise<Github
 }
 
 /**
+ * GitHub's `reviewDecision` alone misses a block: it is null without a
+ * required-review rule, and it leaves out a bot's review. So the standing
+ * reviews are read too, as `derivePrPhase` does.
+ */
+async function changesRequested(gh: Github, prNumber: number): Promise<boolean> {
+  const { owner, repo } = gh.repoRef;
+  const decision = await getPullRequestReviewDecision(gh.token, owner, repo, prNumber);
+  if (decision === "CHANGES_REQUESTED") return true;
+  const standing = new Map<string, { state: string; authorIsBot: boolean }>();
+  // Oldest first. A later comment does not lift a block, so it does not count.
+  for (const review of await listPullRequestReviews(gh.token, owner, repo, prNumber)) {
+    if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)) {
+      standing.set(review.author, review);
+    }
+  }
+  return [...standing.values()].some(
+    (r) => r.state === "CHANGES_REQUESTED" && (decision === null || r.authorIsBot),
+  );
+}
+
+/**
  * Whether the task ahead can still merge without help. Read live, so a check
  * that turns red ends the hold on the next sweep. Anything unreadable is
  * `stuck`: a missing answer never holds.
@@ -110,8 +135,7 @@ async function readAhead(
         return stuck;
       }
     }
-    const decision = await getPullRequestReviewDecision(gh.token, owner, repo, ahead.prNumber);
-    if (decision === "CHANGES_REQUESTED") return stuck;
+    if (await changesRequested(gh, ahead.prNumber)) return stuck;
     return { state: "waiting", headSha: pr.headSha, baseRef: pr.baseRef };
   } catch {
     return stuck;
