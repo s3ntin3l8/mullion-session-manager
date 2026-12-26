@@ -923,7 +923,7 @@ function validateStopFailure(payload: Record<string, unknown>): ParseHookMessage
 
 /** A zoned ISO 8601 instant. A zoneless one would be read in the reader's zone,
  * which is what `resetAt` exists to avoid. */
-function isIsoInstant(value: string): boolean {
+export function isIsoInstant(value: string): boolean {
   return (
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(value) &&
     !Number.isNaN(Date.parse(value))

@@ -10,6 +10,7 @@ import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
 import { sessionEvents } from "../db/schema.js";
 import { parseClaudeCodeResetTime } from "./claude-reset-time.js";
 import { parseCodexResetTime } from "./codex-reset-time.js";
+import { isIsoInstant } from "./hook-protocol.js";
 import { parseRelativeResetDuration } from "./relative-reset-duration.js";
 import { commandIsMcode, commandIsOpencode } from "./hook-adapters/index.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -184,9 +185,11 @@ export function rateLimitDetail(
 
 /** The reset a single event states: its `resetAt`, else parsed from its text
  * and anchored to the event's own timestamp. `resetAt` comes from another host,
- * so one that is unreadable or not after the event is ignored. */
+ * so one that is unreadable, zoneless or not after the event is ignored. Checked
+ * here too: a remote host's events skip `parseHookMessage` on this one. */
 export function parseStopFailureReset(failure: StopFailureEvent): Date | null {
-  const stated = failure.resetAt ? Date.parse(failure.resetAt) : Number.NaN;
+  const stated =
+    failure.resetAt && isIsoInstant(failure.resetAt) ? Date.parse(failure.resetAt) : Number.NaN;
   if (stated > failure.at) return new Date(stated);
   if (failure.message === null) return null;
   const at = new Date(failure.at);

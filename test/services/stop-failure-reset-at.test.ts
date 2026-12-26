@@ -37,7 +37,7 @@ describe("stop_failure resetAt", () => {
   });
 
   it("falls back to the text when absent, unreadable or before the event", () => {
-    for (const resetAt of [null, "soon", "2029-01-01T00:00:00.000Z"]) {
+    for (const resetAt of [null, "soon", "2030-01-01T12:00:00", "2029-01-01T00:00:00.000Z"]) {
       const reset = parseStopFailureReset({ message: TEXT, resetAt, at: AT });
       expect(reset?.toISOString()).toBe("2030-01-01T20:00:00.000Z");
     }
