@@ -10,6 +10,10 @@ export interface CreateSessionOptions {
   /** An agent spawned this session (it has a parent): it launches with the
    * background CPU/IO constraints (launch-plan.ts). Decided on the primary. */
   background?: boolean;
+  /** #4628 — for a relaunch from a row, which carries no `githubAuth`: keeps a
+   * restricted session on the task credential chain. The token itself is then
+   * recovered on demand (session-github-auth.ts). */
+  githubAuthMode?: "task";
   id: string;
   cwd: string;
   /** Shell command line to run inside the session, e.g. "claude", "bash". */

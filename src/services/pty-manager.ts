@@ -1260,7 +1260,7 @@ export class PtyManager {
         taskId: opts.taskId,
         background: opts.background,
         gitIdentity: opts.gitIdentity,
-        githubAuthMode: opts.githubAuth?.mode,
+        githubAuthMode: opts.githubAuth?.mode ?? opts.githubAuthMode,
       });
       // #2246 — after the Session exists (a throwing constructor must not
       // leave a token behind), before its process can ask for it.

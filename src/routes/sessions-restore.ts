@@ -13,6 +13,7 @@ import type { FastifyInstance } from "fastify";
 import { isUsableCwd } from "../services/scope/spawn.js";
 import { getSessionRow, handOverRestoredSession } from "../services/session-store.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
+import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { adapterCanRestoreConversation } from "../services/hook-adapters/index.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getStoredSettings } from "../services/settings.js";
@@ -89,6 +90,7 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
           env: parseEnv(row.env),
           resumeAgentSessionId,
           background: row.parentSessionId !== null ? true : undefined,
+          githubRole: decideSessionGithubRole(app, row),
         });
         if (!created.ok) {
           return reply.badGateway(

@@ -62,13 +62,23 @@ export const RESYNC_POLL_INTERVAL_MS = 100;
 export function attachSocketToSession(
   app: FastifyInstance,
   socket: SocketLike,
-  { id, cwd, command, cols, rows, env, background }: AttachSessionParams,
+  attach: AttachSessionParams,
 ): void {
+  const { id, cwd, command, cols, rows, env, background, githubAuthMode } = attach;
   // Captured before getOrCreate, which spawns-and-marks-alive any
   // not-yet-tracked or dead session — this is the only place that still
   // reflects whether we're reattaching to a client that was already running.
   const wasAlive = app.pty.get(id)?.isAlive ?? false;
-  const session = app.pty.getOrCreate({ id, cwd, command, cols, rows, env, background });
+  const session = app.pty.getOrCreate({
+    id,
+    cwd,
+    command,
+    cols,
+    rows,
+    env,
+    background,
+    githubAuthMode,
+  });
 
   const backlog = session.getScrollback();
   app.log.info(

@@ -390,7 +390,9 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   Object.assign(
     sessionEnv,
     buildGitConfigEnv({
-      taskPushBlock: session.taskId !== undefined,
+      // #4628 — a child of a worker or reviewer has no taskId, but its parent's
+      // GitHub role, and so its push block.
+      taskPushBlock: session.taskId !== undefined || session.githubAuthMode === "task",
       identity: session.gitIdentity,
       disableSigning: session.taskId !== undefined && session.signCommits !== true,
       credentialHelper: session.githubAuthMode && {

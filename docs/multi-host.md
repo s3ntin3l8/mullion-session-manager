@@ -2763,6 +2763,9 @@ as your Unix user and finds your `gh` login). Mullion supplies them, and
 | Task Master worker     | The main GitHub App, scoped to the repo: issues write, contents/PRs read | Mullion's first; the host's helper chain is reset |
 | Task Master reviewer   | The reviewer App, read-only; the main App's read token otherwise         | Mullion's first                                   |
 
+A child session gets its parent's row of this table
+([GitHub credentials of a session](sessions.md#github-credentials-of-a-session)).
+
 Task Master's own writes (push, PR, merge, review) stay server-side and never
 use these tokens, and a task session's `git push` stays blocked
 (`GIT_CONFIG_TASK_PUSH_BLOCK_ENV`) — which is why the worker token cannot write
