@@ -3,6 +3,7 @@ import {
   parkOffBranch,
   reattachBeforeRound,
 } from "../services/task-off-branch.js";
+import { ensureTaskWorktree } from "../services/task-worktree-repair.js";
 import { onTaskHost } from "../services/session-live-info.js";
 import type { FastifyInstance } from "fastify";
 import {
@@ -234,6 +235,21 @@ export function registerTaskReviewRoutes(
           const reopened = await reopenApprovedTaskForReject(app, existing, project);
           if (!reopened.ok) return reply.conflict(reopened.reason);
           target = reopened.task;
+        }
+        // #4379 — also before the transition: a broken worktree is repaired,
+        // and one that cannot be refuses the reject. A live worker on a host
+        // that does not answer is left alone, as before.
+        else if (project) {
+          const worktree = await ensureTaskWorktree(app, target, project, "task reject");
+          if (worktree.outcome === "failed") {
+            parkOffBranch(app, target, worktree.note);
+            return reply.conflict(worktree.note);
+          }
+          if (worktree.outcome === "unknown" && worker.kind !== "unreachable") {
+            return reply.conflict(
+              `The task's worktree could not be checked (${worktree.detail}), reject again shortly`,
+            );
+          }
         }
         // #4523 — before the transition: no worker starts on a worktree that
         // is off the task's branch, and no round is used up.

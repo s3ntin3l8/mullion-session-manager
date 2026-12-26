@@ -5,6 +5,7 @@
 // side) and task-review-post.test.ts (the retry sweep), which register these
 // factories with their own `vi.mock` calls.
 import path from "node:path";
+import { checkHostTaskWorktree } from "./unchecked-worktree.js";
 import fs from "node:fs";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { eq } from "drizzle-orm";
@@ -30,6 +31,8 @@ const OVERRIDES = {
   "host-git": {
     resolveRepoRef: mockResolveRepoRef,
     resolveRepoRefResult: mockResolveRepoRefResult,
+    // Made-up worktree paths: see unchecked-worktree.ts.
+    checkHostTaskWorktree,
   },
   "github-integration": {
     resolveGitHubToken: mockResolveGitHubToken,

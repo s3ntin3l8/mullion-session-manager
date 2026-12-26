@@ -661,7 +661,7 @@ const removingPaths = new Set<string>();
  * tolerates it regardless. The map entry is removed once this call's link
  * is the last one in the chain, so it never grows unboundedly across the
  * process's lifetime. */
-function withPathLock<T>(worktreePath: string, fn: () => Promise<T>): Promise<T> {
+export function withPathLock<T>(worktreePath: string, fn: () => Promise<T>): Promise<T> {
   const previous = pathOps.get(worktreePath) ?? Promise.resolve();
   const settled = previous.then(fn, fn);
   const tail = settled.then(
@@ -1355,7 +1355,12 @@ export async function clearOrphanedTaskWorktree(
 export async function resumeTaskWorktree(
   cwd: string,
   branchName: string,
-  opts: { fromOrigin?: boolean; unsigned?: boolean } = {},
+  opts: {
+    fromOrigin?: boolean;
+    unsigned?: boolean;
+    /** Told git's own words when the final add fails. Local callers only. */
+    onError?: (detail: string) => void;
+  } = {},
 ): Promise<WorktreeResult | null> {
   // The shared guard, as in createWorktree's cwd check.
   if (!isSafeAbsolutePath(cwd)) return null;
@@ -1431,7 +1436,10 @@ export async function resumeTaskWorktree(
     baseDir,
     worktreePath,
   );
-  if (result.code !== 0) return null;
+  if (result.code !== 0) {
+    opts.onError?.(gitStderrTail(result.stderr));
+    return null;
+  }
   return { path: worktreePath, branch: branchName };
 }
 

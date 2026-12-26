@@ -1,6 +1,7 @@
 import { GIT_CLONE_TIMEOUT_MS } from "../../src/services/git-run.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
+  TASK_WORKTREE_REPAIR_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -467,6 +468,12 @@ describe("RemoteHostClient", () => {
       expect(last()).toBeGreaterThan(WORKTREE_CHECKOUT_WORST_CASE_MS);
       await client().sessions.resumeTaskWorktree("/x", "mullion/task-1");
       expect(last()).toBeGreaterThan(WORKTREE_RESUME_WORST_CASE_MS);
+      await client().git.repairTaskWorktree({
+        cwd: "/x",
+        worktreePath: "/x/.mullion-worktrees/w",
+        branchName: "mullion/task-1",
+      });
+      expect(last()).toBeGreaterThan(TASK_WORKTREE_REPAIR_WORST_CASE_MS);
 
       timeoutSpy.mockRestore();
     });

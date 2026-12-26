@@ -31,6 +31,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
+import { parkOffBranch } from "./task-off-branch.js";
 import { recordTaskTransition } from "./task-state.js";
 
 /** Times a `done` task is put back into review for a post-approve red check. */
@@ -115,8 +116,12 @@ async function reopen(
 
   // Approve removed the worktree (cleanupTaskWorktree on `-> done`); the worker
   // round needs it back.
-  const worktree = await recreateDoneTaskWorktree(app, task, project, "post-approve CI fix");
-  if (!worktree) return "skipped";
+  const recreated = await recreateDoneTaskWorktree(app, task, project, "post-approve CI fix");
+  if (!recreated.ok) {
+    if (recreated.broken) parkOffBranch(app, task, recreated.reason);
+    return "skipped";
+  }
+  const { worktree } = recreated;
 
   // CAS on `done`, unmerged, and the attempt count read above: a merge, an
   // archive or a racing tick wins. The merge request is dropped here and

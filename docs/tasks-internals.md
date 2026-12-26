@@ -1112,6 +1112,45 @@ reviewing` transition itself — `task-reconciler.ts`'s
   back on the branch. An answer git or the host cannot give, including an agent
   too old for the route (logged once per host), changes nothing.
 
+  **A broken task worktree (#4379).** Task worktrees live inside the project
+  checkout, so git run in a folder that lost its `.git` answers for the main
+  checkout. Every start of a worker, reviewer or rebase agent in an existing
+  task worktree (re-seed, auto-return, Send back, retry, review spawn,
+  auto-rebase) first goes through `ensureTaskWorktree`
+  (`src/services/task-worktree-repair.ts`; auto-rebase skips it for a worktree
+  it has just found usable). The check runs on the worker's host
+  (`checkTaskWorktree` in `git-task-worktree.ts`;
+  `/internal/git-task-worktree/check` for a remote one) and answers:
+
+  - **usable**: the folder has its own `.git`, `git rev-parse --show-toplevel`
+    is that folder, and it is a linked worktree, not the main checkout. Dirty
+    or mid-rebase is usable, and nothing touches it.
+  - **broken**: the folder is missing, empty, or has files and no working
+    `.git`.
+  - **could not tell** (host unreachable or busy, git timeout): nothing starts,
+    nothing is failed or spent, and a later tick tries again. A human's reject
+    is refused, except that a live worker on a silent host is left alone.
+  - **no repository**: the project folder is in no git checkout, so there is
+    nothing to fall into or cut from; the start goes ahead as before.
+
+  A broken one is repaired first. The task's sessions running in the folder are
+  ended (a next prompt never goes to them); if one cannot be, nothing is
+  renamed. A folder with files is renamed to `broken-<timestamp>-<name>` beside
+  it, never deleted (the name is outside the `mullion-task-` prefix the orphan
+  sweeps remove; delete it by hand once nothing in it is wanted). Its `.git` file becomes `.git.broken`, so git there cannot act on the new worktree's registration. The branch is
+  then checked out again with `resumeTaskWorktree`, keeping unpushed commits.
+  If that fails, no agent starts and no round is spent. The reason names the
+  folder and git's own error: Send back, review spawn and auto-return hold the
+  task with `needsHumanReason: "off-branch"` and a `ciHoldNote`, a retry fails
+  the task again with it as `failureReason`, and auto-rebase records it in
+  `mergeError`. An agent too old for the routes starts as before (logged
+  once per host).
+
+  `recreateDoneTaskWorktree` (Send back, post-approve CI fix) uses the same
+  repair and now leaves a usable leftover worktree, with its uncommitted work,
+  as it is. When auto-rebase's removal leaves files behind, `mergeError` says
+  `could not remove the old worktree: …` and the leftovers take the same repair.
+
   **Review dispatch waits for unpublished commits (#3382, #3639, #3808).**
   A Hermes run reviews a clone of the PR head, and a session reviewer reads
   the worktree. Both dispatch passes release their spawn claim and hold while

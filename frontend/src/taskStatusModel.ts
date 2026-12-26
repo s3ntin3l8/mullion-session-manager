@@ -276,7 +276,10 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (phase) return { lead: `${phase}.` };
       if (task.needsHumanReason === "off-branch") {
         return {
-          lead: "A human decides: put the worktree back on the task's branch, then Send back.",
+          // #4379 — the same hold covers a worktree that could not be repaired.
+          lead: task.ciHoldNote?.startsWith("The task's worktree ")
+            ? "A human decides: fix what stops the worktree, then Send back."
+            : "A human decides: put the worktree back on the task's branch, then Send back.",
         };
       }
       if (task.needsHumanReason === "review-return-failed") {

@@ -25,6 +25,7 @@ import {
 import { rereviewRequestKey } from "./task-review-signals.js";
 import { reattachBeforeRound } from "./task-off-branch.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
+import { parkOffBranch } from "./task-off-branch.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { recordTaskTransition } from "./task-state.js";
 import {
@@ -200,7 +201,13 @@ export async function handoffInProgressWorker(args: {
           project,
           task.suggestionsSeedPrompt,
           "task suggestions round (rapid-exit re-seed)",
-          { force: true, roundReason: "suggestions" },
+          {
+            force: true,
+            roundReason: "suggestions",
+            onFailure: ({ offBranch }) => {
+              if (offBranch !== undefined) parkOffBranch(app, task, offBranch);
+            },
+          },
         );
         app.db
           .update(tasks)

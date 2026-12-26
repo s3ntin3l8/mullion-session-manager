@@ -1,8 +1,14 @@
 import type { ReattachResult } from "./git-reattach-task-branch.js";
+import type {
+  TaskWorktreeRepair,
+  TaskWorktreeRepairRequest,
+  TaskWorktreeState,
+} from "./git-task-worktree.js";
 import type { BaseMergeCheck } from "./git-merge-check.js";
 import { trackHostRequest } from "./host-holds.js";
 import {
   REBASE_REMOTE_WORST_CASE_MS,
+  TASK_WORKTREE_REPAIR_WORST_CASE_MS,
   WORKTREE_CHECKOUT_WORST_CASE_MS,
   WORKTREE_CREATE_WORST_CASE_MS,
   WORKTREE_GIT_TIMEOUT_MS,
@@ -228,6 +234,8 @@ const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 // the agent's worst case, cleanup after a failed add included, plus headroom.
 const GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS = WORKTREE_CREATE_WORST_CASE_MS + 30_000;
 const GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS = WORKTREE_CHECKOUT_WORST_CASE_MS + 30_000;
+
+const GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS = TASK_WORKTREE_REPAIR_WORST_CASE_MS + 30_000;
 
 // Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
@@ -892,6 +900,25 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         "/internal/git-reattach-task-branch",
         jsonPost({ cwd, branch }),
         GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** #4379 — an agent that predates it answers 404. */
+    checkTaskWorktree(worktreePath: string, projectCwd?: string): Promise<TaskWorktreeState> {
+      const project =
+        projectCwd === undefined ? "" : `&projectCwd=${encodeURIComponent(projectCwd)}`;
+      return request(
+        `/internal/git-task-worktree/check?worktreePath=${encodeURIComponent(worktreePath)}${project}`,
+        undefined,
+        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    repairTaskWorktree(body: TaskWorktreeRepairRequest): Promise<TaskWorktreeRepair> {
+      return request(
+        "/internal/git-task-worktree/repair",
+        jsonPost(body),
+        GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS,
       );
     },
 

@@ -16,6 +16,10 @@ import { gitEnv } from "../../src/services/git-env.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
 
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
+
 vi.mock("node-pty", () => ({
   spawn: vi.fn(() => ({
     onData: () => ({ dispose: () => {} }),

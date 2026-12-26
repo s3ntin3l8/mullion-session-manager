@@ -24,6 +24,10 @@ import { seedHostResponse } from "../helpers/hosts.js";
 import { GET, POST, PATCH } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
+
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());

@@ -4,6 +4,8 @@ import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { refreshSessionUsage } from "./task-usage.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
+import { checkHostTaskWorktree } from "./host-git.js";
+import { ensureTaskWorktree } from "./task-worktree-repair.js";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
 import { projects as projectsTable, sessions, tasks } from "../db/schema.js";
@@ -772,11 +774,35 @@ async function rebaseOnHost(
   // The path is derived from the worker's root (where it was cut from), not
   // the project's, which may not exist on the worker's host.
   const stalePath = deriveWorktreePath(workerCwd, branchName);
+  let removalError: string | undefined;
   await forceRemoveCheckout(app, project.id, workerHostId, stalePath, workerCwd).catch((err) => {
+    removalError = err instanceof Error ? err.message : String(err);
     app.log.warn({ err, taskId: task.id, stalePath }, "auto-rebase: stale worktree kept");
   });
 
-  const worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
+  // #4379 — a removal that stopped halfway leaves a folder git cannot add on.
+  const left = await checkHostTaskWorktree(app, workerHostId, stalePath, workerCwd);
+  let leftover: string | undefined;
+  let repairNote: string | undefined;
+  let hostCouldNotSay = false;
+  let worktree: { path: string; branch: string } | null = null;
+  if (left.ok && left.value.state === "broken" && left.value.content === "files") {
+    const names = left.value.entries?.join(", ");
+    leftover = `could not remove the old worktree: ${removalError ?? `files were left in ${stalePath}${names ? ` (${names})` : ""}`}`;
+  }
+  const ensured =
+    left.ok && left.value.state === "usable"
+      ? null
+      : await ensureTaskWorktree(app, task, project, "task auto-rebase", {
+          worktreePath: stalePath,
+          hostId: workerHostId,
+        });
+  if (ensured?.outcome === "failed") repairNote = ensured.note;
+  else if (ensured?.outcome === "unknown") {
+    hostCouldNotSay = true;
+    repairNote = ensured.detail;
+  } else if (ensured?.repaired) worktree = { path: stalePath, branch: branchName };
+  else worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
   if (!worktree) {
     if (hasReviewHandle(task)) {
       app.db
@@ -791,9 +817,14 @@ async function rebaseOnHost(
     recordMergeError(
       app,
       task.id,
-      `Conflicts with main — could not recreate the worktree for ${branchName} (branch missing or checked out elsewhere), needs manual resolution`,
+      repairNote !== undefined
+        ? `Conflicts with main — ${leftover === undefined ? "" : `${leftover}. `}${hostCouldNotSay ? "Auto-rebase waiting: " : ""}${repairNote}`
+        : leftover !== undefined
+          ? `Conflicts with main — ${leftover}`
+          : `Conflicts with main — could not recreate the worktree for ${branchName} (branch missing or checked out elsewhere), needs manual resolution`,
     );
-    return "declined";
+    // A host that could not say is tried again, not treated as a refusal.
+    return hostCouldNotSay ? "waiting" : "declined";
   }
 
   const taskMasterConfig = resolveTaskMasterConfig(app);
@@ -899,7 +930,7 @@ async function rebaseOnHost(
       ...CLEARED_BASE_CONFLICT_REPEATS,
       rapidExitRetryAfter: null,
       rateLimitMessage: null,
-      mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
+      mergeError: `Conflicts with main — an auto-rebase attempt is in progress${leftover === undefined ? "" : ` (${leftover})`}`,
       mergeWaiting: true,
     })
     .where(and(eq(tasks.id, task.id), inArray(tasks.status, ["done", "reviewing"])))

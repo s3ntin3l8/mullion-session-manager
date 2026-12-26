@@ -60,6 +60,8 @@ const {
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  // Made-up worktree paths: see unchecked-worktree.ts.
+  checkHostTaskWorktree: (await import("../helpers/unchecked-worktree.js")).checkHostTaskWorktree,
   resolveHostGitStatus: mockResolveHostGitStatus,
   resolveRepoRef: mockResolveRepoRef,
 }));

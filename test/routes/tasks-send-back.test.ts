@@ -17,6 +17,10 @@ import { registerTaskTransitionListener } from "../../src/services/task-state.js
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
+
 // POST /api/tasks/:id/reject on an APPROVED task ("Send back"): a `done`,
 // unmerged task with a PR goes back to `reviewing` with its worktree recreated
 // and then through the ordinary reject spell. The worker that approved it has
@@ -187,7 +191,7 @@ describe("POST /api/tasks/:id/reject on an approved, unmerged task", () => {
   });
 
   it("refuses when the worktree cannot be recreated", async () => {
-    await expectRefused({}, /worktree could not be recreated/, null);
+    await expectRefused({}, /task's worktree .+ could not be recreated/, null);
   });
 
   it("refuses a task whose agent takes no seed", async () => {

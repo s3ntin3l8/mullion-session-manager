@@ -13,6 +13,10 @@ vi.mock("node:child_process", async (importOriginal) => {
   return mockChildProcessSpawn(actual);
 });
 
+// Made-up worktree paths: the worktree check (#4379) has its own suites.
+vi.mock("../../src/services/host-git.js", async (io) =>
+  (await import("../helpers/unchecked-worktree.js")).uncheckedWorktrees(io),
+);
 vi.mock("../../src/services/git-worktree.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resumeTaskWorktree: vi.fn().mockResolvedValue({

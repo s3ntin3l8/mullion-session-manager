@@ -8,6 +8,7 @@
  * runtime `src/` imports at module top level.
  */
 import { vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
+import { checkHostTaskWorktree } from "./unchecked-worktree.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -240,6 +241,8 @@ export async function mockHostGitFactory(importOriginal: ImportOriginal) {
     commitHostWipChanges: reconcilerMocks.mockCommitHostWipChanges,
     pushHostBranch: reconcilerMocks.mockPushHostBranch,
     rebaseRemoteHostBranch: reconcilerMocks.mockRebaseRemoteHostBranch,
+    // Made-up worktree paths: see unchecked-worktree.ts.
+    checkHostTaskWorktree,
   };
 }
 
