@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, AuthExpiredError } from "./api/index.js";
-import { sessionTarget } from "./api/target.js";
+import { checkoutRef, refKey, refTarget, type CheckoutRef } from "./api/target.js";
 import type { ProjectDirEntry, ProjectFileContent, ProjectSearchListing } from "./api/index.js";
 import { CodeEditor } from "./components/CodeEditor.js";
 import { NonTextFileView, type NonTextReason } from "./components/NonTextFileView.js";
@@ -36,7 +36,7 @@ import {
 import { isMacPlatform } from "./browserKeyMap.js";
 import { ConfirmButton } from "./ui/ConfirmButton.js";
 import { EmptyStateNote } from "./ui/EmptyState.js";
-import { hasOwnCheckout, sessionHostId } from "./lib/checkoutContext.js";
+import { fileHostName, hasOwnCheckout, sessionHostId } from "./lib/checkoutContext.js";
 import { useDashboardStore } from "./store/index.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
 
@@ -47,6 +47,9 @@ export interface FileEditorPanelParams {
   /** Roots the editor at this session's cwd (e.g. its worktree) instead of
    * the project's. */
   sessionId?: number;
+  /** Roots the editor at the project's checkout on this host. Absent (with no
+   * `sessionId`) = the project's own checkout. */
+  hostId?: string;
   /** Bumped by whoever re-targets an already-open panel, so the same `path`
    * is reopened even if the user navigated away from it. */
   rev?: number;
@@ -103,14 +106,25 @@ function FileEditorBody({
   panelId: string;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const { projectId, sessionId } = params;
+  const { projectId, sessionId, hostId } = params;
+  // Everything this body reads and writes goes to this one checkout.
+  const checkout = checkoutRef(sessionId, hostId);
   useDirtyFilesVersion(); // re-render when any panel's file gains/loses unsaved edits
-  const rootCwd = useDashboardStore((st) =>
-    sessionId === undefined
-      ? st.projects.find((p) => p.id === projectId)?.cwd
-      : st.sessions.find((x) => x.id === sessionId)?.cwd,
-  );
-  const decorate = useTreeGitDecorations(projectId, sessionId);
+  const rootCwd = useDashboardStore((st) => {
+    if (sessionId !== undefined) return st.sessions.find((x) => x.id === sessionId)?.cwd;
+    const project = st.projects.find((p) => p.id === projectId);
+    return hostId === undefined ? project?.cwd : project?.hostCwds?.[hostId];
+  });
+  // The host the files are on: what a dragged row carries, and what a message
+  // names when the project is on several.
+  const treeHostId = useDashboardStore((st) => {
+    const project = st.projects.find((p) => p.id === projectId);
+    const session = st.sessions.find((x) => x.id === sessionId);
+    return hostId ?? (session && project ? sessionHostId(session, project) : project?.hostId);
+  });
+  const hostName = useDashboardStore((st) => fileHostName(st, projectId, checkout));
+  const onHost = hostName ? ` on ${hostName}` : "";
+  const decorate = useTreeGitDecorations(projectId, checkout);
   const editorOnly = params.mode === "editor";
   const [dirs, setDirs] = useState<Record<string, DirState>>({});
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([""]));
@@ -120,8 +134,8 @@ function FileEditorBody({
   // this panel was showing, else one for the file it is asked to open.
   const [restored] = useState(
     () =>
-      findPanelDraft(projectId, panelId, { sessionId }) ??
-      (params.path ? getDraft(projectId, sessionId, params.path) : undefined),
+      findPanelDraft(projectId, panelId, { checkout }) ??
+      (params.path ? getDraft(projectId, checkout, params.path) : undefined),
   );
   const [file, setFile] = useState<ProjectFileContent | null>(restored?.file ?? null);
   const [draft, setDraft] = useState(restored?.text ?? "");
@@ -176,14 +190,14 @@ function FileEditorBody({
   const openPath = file?.path;
   useEffect(() => {
     if (!file) return;
-    if (dirty) putDraft(projectId, sessionId, file, draft, panelId);
-    else releaseCleanDraft(projectId, sessionId, file.path, panelId);
-  }, [projectId, sessionId, file, draft, dirty, panelId]);
+    if (dirty) putDraft(projectId, checkout, file, draft, panelId);
+    else releaseCleanDraft(projectId, checkout, file.path, panelId);
+  }, [projectId, checkout, file, draft, dirty, panelId]);
 
   const loadDir = useCallback(
     async (dirPath: string): Promise<boolean> => {
       try {
-        const listing = await api.listProjectFiles(projectId, dirPath, sessionTarget(sessionId));
+        const listing = await api.listProjectFiles(projectId, dirPath, refTarget(checkout));
         setDirs((prev) => ({
           ...prev,
           [dirPath]: { entries: listing.entries, truncated: listing.truncated },
@@ -196,7 +210,7 @@ function FileEditorBody({
         return false;
       }
     },
-    [projectId, sessionId],
+    [projectId, checkout],
   );
 
   const openFile = useCallback(
@@ -205,7 +219,7 @@ function FileEditorBody({
       setActionError(null);
       setConflict(false);
       // An unsaved draft of this file wins over the copy on disk.
-      const held = getDraft(projectId, sessionId, filePath);
+      const held = getDraft(projectId, checkout, filePath);
       if (held) {
         checkNow.current = true;
         setFile(held.file);
@@ -216,7 +230,7 @@ function FileEditorBody({
         return;
       }
       try {
-        const loaded = await api.readProjectFile(projectId, filePath, sessionTarget(sessionId));
+        const loaded = await api.readProjectFile(projectId, filePath, refTarget(checkout));
         if (seq !== openSeq.current) return;
         // A background reload (the file changed on disk) was started when there was
         // no draft; the user may have typed while the read was in flight. Never
@@ -245,7 +259,7 @@ function FileEditorBody({
         setTreeOpen(false);
       }
     },
-    [projectId, sessionId],
+    [projectId, checkout],
   );
 
   // Loads and expands every ancestor folder of `filePath`, so the tree shows
@@ -290,7 +304,7 @@ function FileEditorBody({
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const found = await api.searchProjectFiles(projectId, q, sessionTarget(sessionId));
+          const found = await api.searchProjectFiles(projectId, q, refTarget(checkout));
           if (seq !== searchSeq.current) return;
           setSearch(found);
           setSearchError(null);
@@ -302,7 +316,7 @@ function FileEditorBody({
       })();
     }, 200);
     return () => clearTimeout(timer);
-  }, [query, projectId, sessionId]);
+  }, [query, projectId, checkout]);
 
   const clearSearch = useCallback(() => {
     searchSeq.current++;
@@ -351,9 +365,9 @@ function FileEditorBody({
           file.path,
           saved,
           overwrite ? {} : { expectedMtimeMs: file.mtimeMs },
-          sessionTarget(sessionId),
+          refTarget(checkout),
         );
-        settleSavedDraft(projectId, sessionId, file.path, saved, {
+        settleSavedDraft(projectId, checkout, file.path, saved, {
           size: res.size,
           mtimeMs: res.mtimeMs,
         });
@@ -361,7 +375,7 @@ function FileEditorBody({
           prev ? { ...prev, content: saved, size: res.size, mtimeMs: res.mtimeMs } : prev,
         );
         setConflict(false);
-        refreshGitStatuses();
+        refreshGitStatuses(checkout);
       } catch (err) {
         if (err instanceof ApiError && err.code === "conflict") setConflict(true);
         // The reload that would sign in again waits for this draft.
@@ -372,26 +386,26 @@ function FileEditorBody({
         setSaving(false);
       }
     },
-    [file, projectId, sessionId],
+    [file, projectId, checkout],
   );
 
   const handleSaveClick = useCallback(() => void handleSave(false), [handleSave]);
 
   const handleDiscard = useCallback(() => {
     if (!file) return;
-    deleteDraft(projectId, sessionId, file.path);
+    deleteDraft(projectId, checkout, file.path);
     setDraft(file.content);
     setActionError(null);
     setConflict(false);
     // The base was stale: show what is on disk now.
     if (conflict) void openFile(file.path);
-  }, [file, conflict, projectId, sessionId, openFile]);
+  }, [file, conflict, projectId, checkout, openFile]);
 
   const handleReload = useCallback(() => {
     if (!file) return;
-    deleteDraft(projectId, sessionId, file.path);
+    deleteDraft(projectId, checkout, file.path);
     void openFile(file.path);
-  }, [file, projectId, sessionId, openFile]);
+  }, [file, projectId, checkout, openFile]);
 
   // The open file can change under us — an agent in a terminal edits it. While
   // it is open, look at its mtime now and then (a cheap stat, not a re-read),
@@ -409,7 +423,7 @@ function FileEditorBody({
       if (inFlight || document.visibilityState === "hidden") return;
       inFlight = true;
       try {
-        const st = await api.statProjectFile(projectId, openPath, sessionTarget(sessionId));
+        const st = await api.statProjectFile(projectId, openPath, refTarget(checkout));
         if (!stopped) checkNow.current = false;
         // Size too: a write that keeps the mtime (a coarse-grained filesystem, a
         // tool restoring timestamps) would otherwise go unnoticed.
@@ -420,7 +434,7 @@ function FileEditorBody({
         if (stopped) return;
         // Gone from disk: keep what is on screen (it may be the only copy) and say so.
         if (err instanceof ApiError && err.code === "not_found") {
-          setActionError(`${openPath} was deleted on disk. Saving will recreate it.`);
+          setActionError(`${openPath} was deleted on disk${onHost}. Saving will recreate it.`);
         }
         // anything else (a network blip, rate limit): the next tick tries again
       } finally {
@@ -438,7 +452,7 @@ function FileEditorBody({
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [projectId, sessionId, openPath, loadedMtime, loadedSize, openFile]);
+  }, [projectId, checkout, openPath, loadedMtime, loadedSize, openFile, onHost]);
 
   const handleCreate = useCallback(async () => {
     const name = (newEntry?.name ?? "").trim();
@@ -455,25 +469,19 @@ function FileEditorBody({
     setTreeError(null);
     try {
       if (newEntry.kind === "dir") {
-        await api.mkdirProjectDir(projectId, target, sessionTarget(sessionId));
+        await api.mkdirProjectDir(projectId, target, refTarget(checkout));
       } else {
-        await api.writeProjectFile(
-          projectId,
-          target,
-          "",
-          { create: true },
-          sessionTarget(sessionId),
-        );
+        await api.writeProjectFile(projectId, target, "", { create: true }, refTarget(checkout));
       }
       setNewEntry(null);
       await loadDir(selectedDir);
-      refreshGitStatuses();
+      refreshGitStatuses(checkout);
       setExpanded((prev) => new Set(prev).add(selectedDir));
       if (newEntry.kind === "file") await openFile(target);
     } catch (err) {
       setTreeError(errorMessage(err, "Failed to create"));
     }
-  }, [newEntry, selectedDir, projectId, sessionId, loadDir, openFile]);
+  }, [newEntry, selectedDir, projectId, checkout, loadDir, openFile]);
 
   // Forget cached listings / expansion for `entryPath` and everything below.
   const forgetSubtree = useCallback((entryPath: string) => {
@@ -491,7 +499,7 @@ function FileEditorBody({
   // listing of a closed one so expanding it later doesn't show stale rows.
   const relist = useCallback(
     (changed: string[]) => {
-      refreshGitStatuses(); // a rename/move/delete changed the working tree
+      refreshGitStatuses(checkout); // a rename/move/delete changed the working tree
       for (const dirPath of changed) {
         if (dirPath === "" || expandedRef.current.has(dirPath)) void loadDir(dirPath);
         else
@@ -503,7 +511,7 @@ function FileEditorBody({
     },
     [loadDir],
   );
-  const mutations = useFileTreeMutations({ projectId, sessionId, onChanged: relist });
+  const mutations = useFileTreeMutations({ projectId, sessionId, hostId, onChanged: relist });
 
   // `path` is no longer there (deleted, or renamed/moved away): other editor
   // panels that were open on it close, and this one reopens the file if it
@@ -511,9 +519,9 @@ function FileEditorBody({
   const pathGone = useCallback(
     (path: string) => {
       forgetSubtree(path);
-      emitFilePathGone({ projectId, sessionId, path });
+      emitFilePathGone({ projectId, sessionId, hostId, path });
     },
-    [projectId, sessionId, forgetSubtree],
+    [projectId, sessionId, hostId, forgetSubtree],
   );
   // The open file (text or not) if it is `path` or lies under it.
   const openFileUnder = useCallback(
@@ -537,10 +545,10 @@ function FileEditorBody({
         setFile(null);
         setDraft("");
         setNonText(null);
-        setFileNote(`${entryPath} was deleted.`);
+        setFileNote(`${entryPath} was deleted${onHost}.`);
       }
     },
-    [mutations, pathGone, file, nonText],
+    [mutations, pathGone, file, nonText, onHost],
   );
 
   const handleRename = useCallback(async () => {
@@ -589,6 +597,7 @@ function FileEditorBody({
   const tree = useTreeUploads({
     projectId,
     sessionId,
+    hostId,
     dirs,
     expanded,
     selectedDir,
@@ -596,14 +605,14 @@ function FileEditorBody({
     loadDir,
     onTruncated: () =>
       setTreeError("That folder is too large to upload in one go — some files were left out"),
-    onBatchDone: refreshGitStatuses,
+    onBatchDone: () => refreshGitStatuses(checkout),
   });
   const { dropKey, dropProps } = useTreeDropTarget({
     onUpload: tree.onUpload,
     onTruncated: tree.onTruncated,
     move: {
-      tree: { projectId, sessionId: sessionId ?? null },
-      canMove: (drag) => !hasDirtyFileUnder(projectId, sessionId, drag.path),
+      tree: { projectId, sessionId: sessionId ?? null, hostId: treeHostId },
+      canMove: (drag) => !hasDirtyFileUnder(projectId, checkout, drag.path),
       onMove: (drag, toDir) => void moveInto(drag, toDir),
     },
     // A drag resting on a closed folder opens it so the target can be reached.
@@ -624,7 +633,7 @@ function FileEditorBody({
           const indent = { paddingLeft: 6 + depth * 14 };
           // Renaming/deleting the open file (or a folder above it) while it
           // has unsaved edits would orphan the draft.
-          const affectsDirtyFile = hasDirtyFileUnder(projectId, sessionId, entryPath);
+          const affectsDirtyFile = hasDirtyFileUnder(projectId, checkout, entryPath);
           const isRenaming = renaming?.path === entryPath;
           const mainRow = isRenaming ? (
             <TextInput
@@ -695,6 +704,7 @@ function FileEditorBody({
                   startFileDrag(e.dataTransfer, {
                     projectId,
                     sessionId: sessionId ?? null,
+                    hostId: treeHostId,
                     path: entryPath,
                     kind: isDir ? "dir" : "file",
                     rootCwd,
@@ -709,11 +719,7 @@ function FileEditorBody({
                     {!isDir && !unopenable && (
                       <a
                         className="git-panel-toggle-reset"
-                        href={api.projectFileDownloadUrl(
-                          projectId,
-                          entryPath,
-                          sessionTarget(sessionId),
-                        )}
+                        href={api.projectFileDownloadUrl(projectId, entryPath, refTarget(checkout))}
                         download
                         aria-label={`Download ${entry.name}`}
                         title="Download"
@@ -941,7 +947,7 @@ function FileEditorBody({
           <NonTextFileView
             key={nonText.path}
             projectId={projectId}
-            sessionId={sessionId}
+            checkout={checkout}
             path={nonText.path}
             reason={nonText.reason}
           />
@@ -968,7 +974,7 @@ function FileEditorBody({
               <div className="agent-rules-panel-editor-actions">
                 <a
                   className="file-editor-icon-btn"
-                  href={api.projectFileDownloadUrl(projectId, file.path, sessionTarget(sessionId))}
+                  href={api.projectFileDownloadUrl(projectId, file.path, refTarget(checkout))}
                   download
                   aria-label="Download file"
                   title="Download"
@@ -1040,9 +1046,9 @@ export function FileEditorPanel({
   panelId?: string;
 }) {
   // A draft left on a root picked by hand brings that root back.
-  const [sessionId, setSessionId] = useState<number | undefined>(() => {
+  const [checkout, setCheckout] = useState<CheckoutRef>(() => {
     const held = findPanelDraft(params.projectId, panelId);
-    return held ? held.sessionId : params.sessionId;
+    return held ? held.checkout : checkoutRef(params.sessionId, params.hostId);
   });
   const [dirty, setDirty] = useState(false);
   const project = useDashboardStore((s) => s.projects.find((p) => p.id === params.projectId));
@@ -1050,7 +1056,7 @@ export function FileEditorPanel({
   const allSessions = useDashboardStore((s) => s.sessions);
 
   // A re-target from outside (git row "Edit", a terminal path link) bumps
-  // `rev` and names the session to root at (or none = the project). Follow it
+  // `rev` and names the session or host to root at (or neither = the project). Follow it
   // whenever the target changed — including back to the project after the user
   // picked a worktree by hand — but never over unsaved edits. A manual picker
   // choice survives plain re-renders because only a changed rev/sessionId
@@ -1059,17 +1065,15 @@ export function FileEditorPanel({
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
-  const lastTarget = useRef({ rev: params.rev, sessionId: params.sessionId });
+  const targetRef = checkoutRef(params.sessionId, params.hostId);
+  const lastTarget = useRef({ rev: params.rev, checkout: targetRef });
   useEffect(() => {
-    if (
-      lastTarget.current.rev === params.rev &&
-      lastTarget.current.sessionId === params.sessionId
-    ) {
+    if (lastTarget.current.rev === params.rev && lastTarget.current.checkout === targetRef) {
       return;
     }
-    lastTarget.current = { rev: params.rev, sessionId: params.sessionId };
-    if (!dirtyRef.current) setSessionId(params.sessionId);
-  }, [params.rev, params.sessionId]);
+    lastTarget.current = { rev: params.rev, checkout: targetRef };
+    if (!dirtyRef.current) setCheckout(targetRef);
+  }, [params.rev, targetRef]);
 
   const roots = useMemo(() => {
     // One root per checkout: the same path on two hosts is two roots.
@@ -1095,9 +1099,12 @@ export function FileEditorPanel({
     return list;
   }, [allSessions, params.projectId, project, hosts]);
 
+  const sessionId = typeof checkout === "number" ? checkout : undefined;
+  const hostId = typeof checkout === "string" ? checkout : undefined;
+
   return (
     <div className="file-editor-shell">
-      {params.mode !== "editor" && (roots.length > 0 || sessionId !== undefined) && (
+      {params.mode !== "editor" && (roots.length > 0 || checkout !== undefined) && (
         <div className="file-editor-rootbar">
           <label>
             <span className="agent-rules-panel-row-meta">Root</span>{" "}
@@ -1105,9 +1112,11 @@ export function FileEditorPanel({
               small
               ariaLabel="Root"
               disabled={dirty}
-              value={sessionId === undefined ? "" : String(sessionId)}
+              value={checkout === undefined ? "" : String(checkout)}
               title={dirty ? "Save or discard your changes first" : undefined}
-              onChange={(v) => setSessionId(v === "" ? undefined : Number(v))}
+              onChange={(v) =>
+                setCheckout(v === "" ? undefined : v === hostId ? hostId : Number(v))
+              }
               options={[
                 { value: "", label: "Project" },
                 ...roots.map((r) => ({
@@ -1117,14 +1126,17 @@ export function FileEditorPanel({
                 ...(sessionId !== undefined && !roots.some((r) => r.sessionId === sessionId)
                   ? [{ value: String(sessionId), label: `Session ${sessionId}` }]
                   : []),
+                ...(hostId !== undefined
+                  ? [{ value: hostId, label: hosts.find((h) => h.id === hostId)?.name ?? hostId }]
+                  : []),
               ]}
             />
           </label>
         </div>
       )}
       <FileEditorBody
-        key={sessionId ?? "project"}
-        params={{ ...params, sessionId }}
+        key={refKey(checkout) || "project"}
+        params={{ ...params, sessionId, hostId }}
         panelId={panelId}
         onDirtyChange={setDirty}
       />

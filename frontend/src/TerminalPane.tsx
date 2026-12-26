@@ -46,7 +46,7 @@ import { TerminalLinkTooltip } from "./terminal-pane/TerminalLinkTooltip.js";
 import { VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
 import { droppedFiles } from "./lib/dropped-files.js";
 import { hasFileDrag, readFileDrag } from "./lib/fileDrag.js";
-import { resolveDroppedPath } from "./terminal-pane/resolve-dropped-path.js";
+import { droppedPathTarget, resolveDroppedPath } from "./terminal-pane/resolve-dropped-path.js";
 import { attachMountClipboard } from "./terminal-pane/mountClipboard.js";
 import { themePushSequence, useThemeCatchUp } from "./terminal-pane/themePush.js";
 import { attachMountConnection } from "./terminal-pane/mountConnection.js";
@@ -2039,11 +2039,12 @@ export function TerminalPane(props: {
           const { sessions, projects } = useDashboardStore.getState();
           const session = sessions.find((x) => x.id === props.params.sessionId);
           const project = projects.find((p) => p.id === session?.projectId);
-          const path = resolveDroppedPath(payload, {
-            projectId: session?.projectId ?? null,
-            cwd: session?.cwd ?? null,
-            projectCwd: project?.cwd ?? null,
-          });
+          const target = droppedPathTarget(payload, session, project);
+          if (!target.ok) {
+            useDashboardStore.getState().pushToast({ message: target.reason, kind: "error" });
+            return;
+          }
+          const path = resolveDroppedPath(payload, target);
           pastePathRef.current(`${quotePastedPath(path)} `);
           return;
         }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/index.js";
-import { sessionTarget } from "../api/target.js";
+import { refTarget, type CheckoutRef } from "../api/target.js";
 import { imageMimeFor, MAX_IMAGE_PREVIEW_BYTES } from "../lib/imagePreview.js";
 import { DownloadIcon, FileTextIcon } from "../ui/icons.js";
 import { EmptyStateNote } from "../ui/EmptyState.js";
@@ -11,12 +11,12 @@ export type NonTextReason = "binary" | "too_large";
 // preview for an image, otherwise a note — and a Download either way.
 export function NonTextFileView({
   projectId,
-  sessionId,
+  checkout,
   path,
   reason,
 }: {
   projectId: number;
-  sessionId?: number;
+  checkout?: CheckoutRef;
   path: string;
   reason: NonTextReason;
 }) {
@@ -30,7 +30,7 @@ export function NonTextFileView({
     let objectUrl: string | null = null;
     api
       .fetchProjectFileBlob(projectId, path, {
-        target: sessionTarget(sessionId),
+        target: refTarget(checkout),
         type: mime,
         signal: controller.signal,
         maxBytes: MAX_IMAGE_PREVIEW_BYTES,
@@ -56,7 +56,7 @@ export function NonTextFileView({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [projectId, sessionId, path, mime]);
+  }, [projectId, checkout, path, mime]);
 
   // Keyed on the path so a stale result for the previously opened file never
   // shows under the new one's header.
@@ -77,7 +77,7 @@ export function NonTextFileView({
         <div className="agent-rules-panel-editor-actions">
           <a
             className="file-editor-icon-btn"
-            href={api.projectFileDownloadUrl(projectId, path, sessionTarget(sessionId))}
+            href={api.projectFileDownloadUrl(projectId, path, refTarget(checkout))}
             download
             aria-label="Download file"
             title="Download"

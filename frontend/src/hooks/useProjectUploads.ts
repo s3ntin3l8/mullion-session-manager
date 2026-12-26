@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, RateLimitedError } from "../api/index.js";
-import { sessionTarget } from "../api/target.js";
+import { checkoutRef, refTarget } from "../api/target.js";
 import type { UploadItem } from "../lib/dropped-files.js";
 
 // A few files in flight at once: enough to keep a link busy with small files,
@@ -57,16 +57,20 @@ function describeFailure(relativePath: string, err: unknown): string {
 export function useProjectUploads(opts: {
   projectId: number;
   sessionId?: number;
+  hostId?: string;
   /** Fired once a batch has finished (even partly), with the folder it went to
    * and the project/checkout it STARTED in — the host may have been pointed
    * somewhere else since, and must not re-list that folder in the new place. */
-  onUploaded?: (targetDir: string, root: { projectId: number; sessionId?: number }) => void;
+  onUploaded?: (
+    targetDir: string,
+    root: { projectId: number; sessionId?: number; hostId?: string },
+  ) => void;
   /** A hint that `path` (project-relative) is already taken, from a listing the
    * caller already has: such a file is refused without sending its bytes. The
    * server stays the authority — a stale hint only costs a skipped upload. */
   existsHint?: (path: string) => boolean;
 }) {
-  const { projectId, sessionId } = opts;
+  const { projectId, sessionId, hostId } = opts;
   const onUploadedRef = useRef(opts.onUploaded);
   const existsHintRef = useRef(opts.existsHint);
   useEffect(() => {
@@ -132,7 +136,7 @@ export function useProjectUploads(opts: {
             for (let attempt = 0; ; attempt++) {
               try {
                 await api.uploadProjectFile(projectId, target, item.file, {
-                  target: sessionTarget(sessionId),
+                  target: refTarget(checkoutRef(sessionId, hostId)),
                   mkdirs: item.relativePath.includes("/"),
                   signal: controller.signal,
                   onProgress: (done) => {
@@ -174,11 +178,11 @@ export function useProjectUploads(opts: {
           if (failures.length > 0) setErrors(failures);
           // Not after the host component is gone: re-listing then is wasted
           // (and, for a tree that was re-targeted, aimed at the wrong place).
-          onUploadedRef.current?.(targetDir, { projectId, sessionId });
+          onUploadedRef.current?.(targetDir, { projectId, sessionId, hostId });
         }
       }
     },
-    [projectId, sessionId],
+    [projectId, sessionId, hostId],
   );
 
   const cancel = useCallback(() => controllerRef.current?.abort(), []);

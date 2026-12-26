@@ -9,7 +9,7 @@ import { contextKey, sessionHostId } from "../lib/checkoutContext.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 
-// Which checkout Source Control shows, what it can be switched to, and the
+// Which checkout Source Control and Files show, what they can switch to, and the
 // status of the checkouts on other hosts (which the store does not hold).
 
 /** One read of a named host's status; `status: null` = not a git repository. */

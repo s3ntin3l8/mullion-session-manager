@@ -1948,7 +1948,7 @@ the query, or in the JSON body for the file write, mkdir and rename.
 
 The left sidebar's Source Control section offers per-host Pull controls for
 extra checkouts and shows the host's result or refusal; the right sidebar's Git
-view has the checkout picker instead (below). The project menus have one
+and Files views have the checkout picker instead (below). The project menus have one
 **Git pull** that sends one such request per reachable checkout (see
 [`sessions.md`](sessions.md), "The launcher"). The result carries the checked
 out `branch`; an agent too old to send it leaves it out.
@@ -2012,14 +2012,19 @@ project default.
   chips show only that host's, a session opened from it starts there, and the
   branch preview and History links are left out. Auto-fetch stays the setting of
   the project's own checkout.
-- **Files** has a compact `host · checkout · branch` label with a button that
-  switches between the focused session's checkout and the **project default**.
-  It does not follow a named host yet: it shows the project default and says so.
+- **Files** has the same picker, with the same entries. Listing, search, new
+  file and folder, rename, move, delete, upload, download and the tree's git
+  marks all work on the chosen checkout. An offline or drained host shows "This
+  checkout isn't available" and is not asked for anything.
+- A file opened from the tree stays on the checkout it came from: a named host's
+  editor panel stores its `hostId`, one panel per path per host, with the host
+  in the title when the project is on several. A panel without one opens in the
+  project's default checkout, or its session's.
+- A file dragged onto a terminal on another host is refused: its path would be
+  wrong there.
 - The choice is shared by both views and resets when a different session is
   focused or the project changes.
-- Files lists, reads, writes, uploads, renames and deletes go through the file
-  routes with `?sessionId=`; Source Control sends `?sessionId=` or `?hostId=`
-  with every read and write.
+- Both views send `?sessionId=` or `?hostId=` with every read and write.
 - A checkout that cannot be reached (its directory is gone, its host is down, its
   agent is too old) is shown as **unavailable** with the server's reason. The view
   never falls back to the project's files or git state: showing another checkout's
@@ -2028,7 +2033,7 @@ project default.
   host. A listing, status or diff that resolves after another checkout was
   focused is dropped.
 - Work stays bound to where it started. An open editor keeps its own
-  `sessionId` (and is never re-targeted over unsaved edits); a save, rename,
+  `sessionId` or `hostId` (and is never re-targeted over unsaved edits); a save, rename,
   delete, fetch or pull runs against the checkout it was issued from and writes
   its result and error back to that checkout only. Focus moving on never
   redirects it: its outcome is shown again when that checkout is focused.

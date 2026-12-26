@@ -7,6 +7,7 @@ import type {
   Position,
   SerializedDockview,
 } from "dockview";
+import type { CheckoutRef } from "./api/target.js";
 import type { Task, Workspace, CodexHookTrust } from "./api/index.js";
 import { positionToDirection } from "dockview";
 import type { Session, Device } from "./api/index.js";
@@ -1235,31 +1236,47 @@ export function openFileEditorPanel(
  * path in a session's worktree is a different file from the project's. The
  * session segment starts with `@`, which encodeURIComponent never leaves bare,
  * so no file name can be mistaken for it. */
-export function filePanelId(projectId: number, path: string, sessionId?: number): string {
-  return `file-${projectId}-${sessionId === undefined ? "" : `@${sessionId}-`}${encodeURIComponent(path)}`;
+export function filePanelId(projectId: number, path: string, checkout?: CheckoutRef): string {
+  const segment =
+    checkout === undefined
+      ? ""
+      : typeof checkout === "number"
+        ? `@${checkout}-`
+        : `@=${encodeURIComponent(checkout)}@-`;
+  return `file-${projectId}-${segment}${encodeURIComponent(path)}`;
 }
 
 /** Opens `path` in an editor-only file panel (no file tree beside it) — one
  * panel per file, so opening the same file again just focuses it. Used by the
  * right sidebar's Files view, whose own tree already is the browser. With a
- * `sessionId` the file is read and written in that session's checkout. */
+ * session id or host id as `checkout`, the file is read and written there.
+ * `hostName` is named in the title when the project is on several hosts. */
 export function openFileOnlyPanel(
   api: DockviewApi,
   projectId: number,
   projects: { id: number; name: string | null }[],
   layout: LayoutContext,
   path: string,
-  sessionId?: number,
+  checkout?: CheckoutRef,
+  hostName?: string | null,
 ): void {
   const project = projects.find((p) => p.id === projectId);
   const base = path.split("/").pop() || path;
+  const title = project ? `${base} — ${project.name}` : base;
   openOrFocusPanel(
     api,
-    filePanelId(projectId, path, sessionId),
+    filePanelId(projectId, path, checkout),
     {
       component: "file-editor",
-      title: project ? `${base} — ${project.name}` : base,
-      params: { projectId, path, sessionId, mode: "editor", rev: nextRev() },
+      title: hostName ? `${title} (${hostName})` : title,
+      params: {
+        projectId,
+        path,
+        sessionId: typeof checkout === "number" ? checkout : undefined,
+        hostId: typeof checkout === "string" ? checkout : undefined,
+        mode: "editor",
+        rev: nextRev(),
+      },
     },
     layout,
   );
@@ -1273,11 +1290,11 @@ export function closeFilePanelsUnder(
   api: DockviewApi,
   projectId: number,
   path: string,
-  sessionId?: number,
+  checkout?: CheckoutRef,
 ): void {
-  const prefix = filePanelId(projectId, "", sessionId);
-  const exact = filePanelId(projectId, path, sessionId);
-  const under = `${filePanelId(projectId, path, sessionId)}${encodeURIComponent("/")}`;
+  const prefix = filePanelId(projectId, "", checkout);
+  const exact = filePanelId(projectId, path, checkout);
+  const under = `${exact}${encodeURIComponent("/")}`;
   for (const panel of [...api.panels]) {
     if (!panel.id.startsWith(prefix)) continue;
     if (panel.id === exact || panel.id.startsWith(under)) panel.api.close();

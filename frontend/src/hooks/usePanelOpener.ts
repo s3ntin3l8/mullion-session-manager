@@ -22,6 +22,8 @@ import {
 } from "../panelUtils.js";
 import type { ProjectPanelKindConfig } from "../panelUtils.js";
 import { subscribeFilePathGone } from "../lib/filePathEvents.js";
+import { checkoutRef, type CheckoutRef } from "../api/target.js";
+import { fileHostName } from "../lib/checkoutContext.js";
 import type { LayoutContext } from "../lib/layoutTier.js";
 import { BROWSER_PREVIEW_TITLE, browserPreviewTitle } from "../lib/browserTitles.js";
 import { previewOpensInRail } from "../right-sidebar/viewBands.js";
@@ -121,7 +123,7 @@ export interface UsePanelOpenerResult {
   onOpenExternalFile: (projectId: number) => void;
   // Opens a specific file (project-relative path) in the project's file
   // editor — the right sidebar's Files view.
-  onOpenFile: (projectId: number, path: string, sessionId?: number) => void;
+  onOpenFile: (projectId: number, path: string, checkout?: CheckoutRef) => void;
   // The DB-backed Mullion briefing editor.
   onOpenProjectBriefing: (projectId: number) => void;
   // PR-6 — the "scaffold Mullion integration as a PR" wizard.
@@ -381,10 +383,15 @@ export function usePanelOpener({
   );
 
   const onOpenFile = useCallback(
-    (projectId: number, path: string, sessionId?: number) => {
+    (projectId: number, path: string, checkout?: CheckoutRef) => {
       if (!dockviewApi) return;
       leaveTaskView();
-      openFileOnlyPanel(dockviewApi, projectId, projects, layout, path, sessionId);
+      const hostName = fileHostName(
+        { ...useDashboardStore.getState(), projects },
+        projectId,
+        checkout,
+      );
+      openFileOnlyPanel(dockviewApi, projectId, projects, layout, path, checkout, hostName);
     },
     [dockviewApi, projects, layout, leaveTaskView],
   );
@@ -394,7 +401,7 @@ export function usePanelOpener({
   useEffect(() => {
     if (!dockviewApi) return;
     return subscribeFilePathGone((e) =>
-      closeFilePanelsUnder(dockviewApi, e.projectId, e.path, e.sessionId),
+      closeFilePanelsUnder(dockviewApi, e.projectId, e.path, checkoutRef(e.sessionId, e.hostId)),
     );
   }, [dockviewApi]);
 

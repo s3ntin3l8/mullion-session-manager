@@ -20,11 +20,15 @@ export type MoveCheck = { ok: true; to: string } | { ok: false; reason: string }
  * up. Only moves within ONE checkout: a drag from another project's or another
  * worktree's tree is refused (that would be a copy between repositories). */
 export function checkMove(
-  drag: Pick<FileDragPayload, "projectId" | "sessionId" | "path">,
-  tree: { projectId: number; sessionId: number | null },
+  drag: Pick<FileDragPayload, "projectId" | "sessionId" | "hostId" | "path">,
+  tree: { projectId: number; sessionId: number | null; hostId?: string },
   targetDir: string,
 ): MoveCheck {
-  if (drag.projectId !== tree.projectId || drag.sessionId !== tree.sessionId) {
+  if (
+    drag.projectId !== tree.projectId ||
+    drag.sessionId !== tree.sessionId ||
+    drag.hostId !== tree.hostId
+  ) {
     return { ok: false, reason: "That file belongs to a different checkout" };
   }
   if (drag.path === "") return { ok: false, reason: "The project root can't be moved" };
