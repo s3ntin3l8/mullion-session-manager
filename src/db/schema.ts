@@ -1203,6 +1203,9 @@ export const tasks = sqliteTable(
     // #4228 — when the task was marked "Do next"; see shared/task-queue-order.ts.
     // The same trigger clears it once the task has left the queue for good.
     doNextAt: integer("do_next_at", { mode: "timestamp_ms" }),
+    // #4619 — this task builds its whole epic (task-feature-hold.ts holds the
+    // sub-issues). A trigger clears it when the task is cancelled.
+    featureMode: integer("feature_mode", { mode: "boolean" }).notNull().default(false),
     // Set once claimed — links this task to the currently/most-recently
     // spawned worker session. Cascades to null (not delete) on session
     // removal since the task record itself should survive a killed session

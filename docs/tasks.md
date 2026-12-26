@@ -282,6 +282,25 @@ waiting for a free concurrency slot. It never holds a session; see the
   on the next poll, like a board drag. That's a third control next to
   `Manual: true` and the board. Details:
   [`tasks-internals.md`](tasks-internals.md#github-issue-status).
+- **Feature mode** builds a whole epic as one task, for an epic that describes
+  one feature (not one that collects issues of an area). A person starts it
+  with `POST /api/epics/feature-mode` (`{ "repo": "owner/name", "number": N }`;
+  no board button yet, and no control-socket op for sessions). It labels the
+  epic and creates its task if there is none (the epic's author must be
+  trusted), sets `featureMode` on the task and queues it like a manual claim.
+  It is refused (409, with the reason) when the epic is closed, has no open
+  sub-issue, is already in feature mode, has a task outside `backlog`/`ready`,
+  or has a sub-issue whose task is `claimed`, `in_progress` or `reviewing`.
+  - While the build is unfinished, the epic's **direct** sub-issues (later
+    additions included) are not claimed or dispatched: auto-claim, "Do next",
+    Claim and Retry refuse them with "Part of the feature build of #N". A
+    failed build still holds them, so that it can be retried. So does an
+    approved one until its pull request merges.
+  - Cancelling the epic's task ends the build. So does
+    `DELETE /api/epics/feature-mode?repo=owner/name&number=N`, refused while
+    the task is running; an unstarted epic task goes back to `backlog`.
+  - The auto-approve sweep never approves or merges a feature build, also in a
+    project with auto-approve on. A person approves it.
 - **Ready tasks are claimed, and queued ones dispatched, in this order**
   (`shared/task-queue-order.ts`, which the board uses too):
   1. tasks marked **Do next**, the earliest mark first, each with the tasks it

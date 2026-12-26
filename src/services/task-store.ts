@@ -46,6 +46,8 @@ const TASK_ROW_COLUMNS = {
   boardOrder: tasks.boardOrder,
   placedByHand: tasks.placedByHand,
   doNextAt: tasks.doNextAt,
+  // #4619 — read by the board and by deriveApprovalState.
+  featureMode: tasks.featureMode,
   // #4490 — what the queue order reads beside the task's own columns.
   projectPriority: projectPriorityColumn,
   epicDoNextAt: epicDoNextAtColumn,

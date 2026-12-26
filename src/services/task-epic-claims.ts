@@ -6,6 +6,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import type { QueuePlace } from "../shared/task-queue-order.js";
+import { isFeatureHeld } from "./task-feature-hold.js";
 import { noteMarkedClaim, snapshotTask } from "./task-undo.js";
 
 /** Queued tasks per epic mark they rank with. */
@@ -33,8 +34,13 @@ export function startEpicClaims(
 ) {
   const waiting = queuedPerEpic(app, places);
   return {
-    /** True when the task's epic already has as many tasks waiting as it may. */
+    /**
+     * True when the sweep must pass the task over because of its epic: it
+     * already has as many tasks waiting as it may, or it is being built as one
+     * feature (#4619; enqueueTask would refuse the task and warn).
+     */
     full(taskId: number): boolean {
+      if (isFeatureHeld(app.db, taskId)) return true;
       const epic = places.get(taskId)?.doNextEpic ?? null;
       return epic !== null && (waiting.get(epic) ?? 0) >= limit;
     },

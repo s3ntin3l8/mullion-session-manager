@@ -1,5 +1,5 @@
-// The routes behind the board's batch actions. Neither is gated on Task Master:
-// one reads, the others only reorder (like PATCH boardOrder).
+// The routes behind the board's batch actions. Only starting a feature build is
+// gated on Task Master: it queues work. The rest read or only reorder.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { listPrerequisitesOfTasks } from "../services/task-prerequisites.js";
 import { moveTasks } from "../services/task-queue-move.js";
@@ -11,6 +11,9 @@ import {
 } from "../services/task-queue-place.js";
 import { clearDispatchBackoff } from "../services/task-dispatch.js";
 import { markEpic, removeEpicMark } from "../services/task-epic-mark.js";
+import { startFeatureBuild, stopFeatureBuild } from "../services/task-feature-mode.js";
+import type { FeatureModeOutcome } from "../services/task-feature-mode.js";
+import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { applyUndo, undoTokenOf, type UndoQuery } from "../services/task-undo.js";
 import type { QueueDropTarget } from "../shared/task-queue-order.js";
 import type { TaskMoveTarget } from "../shared/types.js";
@@ -130,6 +133,33 @@ export function registerTaskBatchRoutes(app: FastifyInstance) {
     async (request) => {
       removeEpicMark(app, request.query.repo, request.query.number);
       return { notice: null };
+    },
+  );
+
+  // #4619 — people only: there is deliberately no control-socket op for this.
+  const answerFeature = (reply: FastifyReply, outcome: FeatureModeOutcome) => {
+    if (outcome.ok) return { notice: null, taskId: outcome.taskId };
+    if (outcome.reason === "not-found") return reply.notFound(outcome.detail);
+    if (outcome.reason === "github") return reply.badGateway(outcome.detail);
+    return reply.conflict(outcome.detail);
+  };
+  app.post<{ Body: EpicRef }>(
+    "/api/epics/feature-mode",
+    { schema: { body: epicRefSchema } },
+    async (request, reply) => {
+      if (!resolveTaskMasterConfig(app).enabled) {
+        return reply.forbidden("Task Master is disabled");
+      }
+      const { repo, number } = request.body;
+      return answerFeature(reply, await startFeatureBuild(app, repo, number));
+    },
+  );
+  app.delete<{ Querystring: EpicRef }>(
+    "/api/epics/feature-mode",
+    { schema: { querystring: epicRefSchema } },
+    async (request, reply) => {
+      const { repo, number } = request.query;
+      return answerFeature(reply, stopFeatureBuild(app, repo, number));
     },
   );
 

@@ -1,0 +1,291 @@
+// #4619 — starting a feature build over HTTP, and the hold on its sub-issues.
+// Real DB, watcher and claim; GitHub and dispatch stubbed.
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+
+const github = vi.hoisted(() => ({
+  request: vi.fn(),
+  addLabels: vi.fn(),
+}));
+
+vi.mock("../../src/services/task-dispatch.js", () => ({
+  dispatchQueuedTasks: vi.fn(async () => {}),
+  dispatchReviewCapHeld: vi.fn(async () => {}),
+  registerDispatchCleanup: vi.fn(),
+  clearDispatchBackoff: vi.fn(),
+}));
+vi.mock("../../src/plugins/task-watcher.js", async () => {
+  const { default: fp } = await import("fastify-plugin");
+  return { taskWatcherPlugin: fp(async () => {}) };
+});
+vi.mock("../../src/services/task-github-sync.js", () => ({
+  syncTaskTransition: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../src/services/github-request.js", () => ({ githubRequest: github.request }));
+vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  addLabels: github.addLabels,
+}));
+vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  resolveRepoRef: vi.fn(async () => ({ owner: "o", repo: "r" })),
+}));
+vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof GitHubIntegrationModule>()),
+  resolveGitHubToken: vi.fn(async () => "tok"),
+}));
+
+const { buildApp } = await import("../../src/app.js");
+const { closeDb } = await import("../../src/db/client.js");
+const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
+const { dispatchClaimedTask, enqueueTask } = await import("../../src/services/task-claim.js");
+const { eq } = await import("drizzle-orm");
+
+const tmpDb = path.join(os.tmpdir(), `task-feature-mode-test-${process.pid}.db`);
+const url = (n: number) => `https://github.com/o/r/issues/${n}`;
+
+describe("feature mode (#4619)", () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let cleanup: (() => void) | null = null;
+  let projectId: number;
+  let epic: Record<string, unknown>;
+  let subIssues: { number: number; state: string }[];
+
+  beforeAll(async () => {
+    fs.rmSync(tmpDb, { force: true });
+    process.env.DATABASE_URL = `file:${tmpDb}`;
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "5";
+    process.env.MULLION_TASK_POLL_INTERVAL = "1";
+    app = await buildApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+    closeDb();
+    fs.rmSync(tmpDb, { force: true });
+    delete process.env.DATABASE_URL;
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    delete process.env.MULLION_TASK_MAX_CONCURRENT;
+    delete process.env.MULLION_TASK_POLL_INTERVAL;
+  });
+
+  beforeEach(() => {
+    projectId = app.db.insert(projects).values({ name: "p", cwd: "/srv/p" }).returning().get().id;
+    epic = {
+      number: 7,
+      title: "feat: the epic",
+      body: "one feature",
+      html_url: url(7),
+      state: "open",
+      user: { login: "me" },
+      author_association: "OWNER",
+    };
+    subIssues = [
+      { number: 8, state: "open" },
+      { number: 9, state: "closed" },
+    ];
+    github.request.mockReset();
+    github.request.mockImplementation(async (...args: unknown[]) =>
+      String(args[4]).includes("/sub_issues")
+        ? subIssues.map((s) => ({ ...s, title: "part", html_url: url(s.number) }))
+        : epic,
+    );
+    github.addLabels.mockReset();
+    github.addLabels.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup?.();
+    cleanup = null;
+    vi.useRealTimers();
+    app.db.delete(tasks).run();
+    app.db.delete(projects).run();
+    app.db.delete(settings).run();
+  });
+
+  function add(issueNumber: number, values: Partial<typeof tasks.$inferInsert> = {}) {
+    return app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        issueNumber,
+        title: `t${issueNumber}`,
+        htmlUrl: url(issueNumber),
+        status: "ready",
+        boardOrder: issueNumber,
+        dependencyCount: 0,
+        ...values,
+      })
+      .returning()
+      .get().id;
+  }
+  const child = { parentIssueRepo: "o/r", parentIssueNumber: 7 };
+  const row = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+  const epicRow = () => app.db.select().from(tasks).where(eq(tasks.issueNumber, 7)).get();
+
+  const start = () =>
+    app.inject({
+      method: "POST",
+      url: "/api/epics/feature-mode",
+      payload: { repo: "o/r", number: 7 },
+    });
+  const stop = () =>
+    app.inject({ method: "DELETE", url: "/api/epics/feature-mode?repo=o/r&number=7" });
+
+  it("creates the epic's task, labels the issue and queues it", async () => {
+    const res = await start();
+    expect(res.statusCode).toBe(200);
+    expect(github.addLabels).toHaveBeenCalledWith("tok", "o", "r", 7, [
+      app.config.MULLION_TASK_LABEL,
+    ]);
+    expect(epicRow()).toMatchObject({ status: "claimed", featureMode: true, subIssueTotal: 2 });
+
+    const listed = await app.inject({ method: "GET", url: "/api/tasks" });
+    expect(listed.json()[0]).toMatchObject({ featureMode: true });
+  });
+
+  it("queues an existing parked task without touching the label", async () => {
+    const id = add(7, { status: "backlog" });
+    // Ingested by a webhook: no parent stored yet.
+    const part = add(8);
+    expect((await start()).statusCode).toBe(200);
+    expect(github.addLabels).not.toHaveBeenCalled();
+    expect(row(id)).toMatchObject({ status: "claimed", featureMode: true });
+    expect(row(part)).toMatchObject(child);
+  });
+
+  it.each([
+    ["the epic is closed", () => (epic.state = "closed"), "is closed"],
+    ["no sub-issue is open", () => (subIssues = [{ number: 9, state: "closed" }]), "no open"],
+    ["the author is not trusted", () => (epic.author_association = "NONE"), "not trusted"],
+    ["the number is a pull request", () => (epic.pull_request = {}), "pull request"],
+  ])("refuses when %s", async (_name, arrange, message) => {
+    arrange();
+    const res = await start();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toContain(message);
+    expect(github.addLabels).not.toHaveBeenCalled();
+    expect(epicRow()).toBeUndefined();
+  });
+
+  it("refuses a second start", async () => {
+    expect((await start()).statusCode).toBe(200);
+    const res = await start();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toContain("already in feature mode");
+  });
+
+  it("refuses while sub-issues are being worked on, and names them", async () => {
+    add(8, { ...child, status: "in_progress" });
+    add(10, { ...child, status: "reviewing" });
+    const res = await start();
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toContain("#8, #10");
+    expect(epicRow()).toBeUndefined();
+    expect(github.addLabels).not.toHaveBeenCalled();
+  });
+
+  it("refuses when a sub-issue is claimed while the label is being added", async () => {
+    const part = add(8, child);
+    github.addLabels.mockImplementation(async () => {
+      await enqueueTask(app, part, { auto: false });
+    });
+    expect((await start()).statusCode).toBe(409);
+    expect(row(part).status).toBe("claimed");
+    expect(epicRow()?.featureMode).toBe(false);
+  });
+
+  it("holds nothing when GitHub fails to add the label", async () => {
+    const part = add(8, child);
+    github.addLabels.mockRejectedValue(new Error("boom"));
+    expect((await start()).statusCode).toBe(502);
+    expect(epicRow()).toBeUndefined();
+    expect((await enqueueTask(app, part, { auto: false })).ok).toBe(true);
+  });
+
+  it("refuses every way of claiming a part", async () => {
+    await start();
+    const part = add(8, child);
+    const message = "Part of the feature build of #7";
+
+    for (const action of ["claim", "do-next"]) {
+      const res = await app.inject({ method: "POST", url: `/api/tasks/${part}/${action}` });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toBe(message);
+    }
+    const failed = add(11, { ...child, status: "failed", branchName: "mullion/task-x" });
+    const retried = await app.inject({ method: "POST", url: `/api/tasks/${failed}/retry` });
+    expect(retried.statusCode).toBe(409);
+    expect(retried.json().message).toBe(message);
+  });
+
+  it("holds a part that was added after it was queued, until the build ends", async () => {
+    await start();
+    const part = add(12, { ...child, status: "claimed" });
+    expect(await dispatchClaimedTask(app, part)).toMatchObject({ reason: "feature-held" });
+    expect(row(part)).toMatchObject({ status: "claimed", failureReason: expect.any(String) });
+  });
+
+  it("keeps holding while the build failed or its pull request is unmerged", async () => {
+    await start();
+    const id = epicRow()!.id;
+    const part = add(8, child);
+    const tryClaim = () => enqueueTask(app, part, { auto: false });
+
+    app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, id)).run();
+    expect(row(id).featureMode).toBe(true);
+    expect((await tryClaim()).ok).toBe(false);
+
+    app.db.update(tasks).set({ status: "done", prNumber: 3 }).where(eq(tasks.id, id)).run();
+    expect((await tryClaim()).ok).toBe(false);
+
+    app.db.update(tasks).set({ mergedAt: new Date() }).where(eq(tasks.id, id)).run();
+    expect((await tryClaim()).ok).toBe(true);
+  });
+
+  it("ends a queued build, parking the epic again", async () => {
+    await start();
+    expect((await stop()).statusCode).toBe(200);
+    expect(epicRow()).toMatchObject({ status: "backlog", featureMode: false });
+    expect((await enqueueTask(app, add(8, child), { auto: false })).ok).toBe(true);
+    expect((await stop()).statusCode).toBe(404);
+  });
+
+  it("does not end a running build", async () => {
+    await start();
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.issueNumber, 7)).run();
+    expect((await stop()).statusCode).toBe(409);
+    expect(epicRow()?.featureMode).toBe(true);
+  });
+
+  /** Runs poll ticks until `done` holds. */
+  async function sweepUntil(done: () => void) {
+    vi.useFakeTimers();
+    cleanup = startTaskWatcher(app);
+    await vi.advanceTimersByTimeAsync(12_500);
+    await vi.waitFor(done, { timeout: 20_000 });
+    await vi.advanceTimersByTimeAsync(3_000);
+    cleanup();
+    cleanup = null;
+    vi.useRealTimers();
+  }
+
+  it("is skipped by the claim sweep until the build is cancelled", async () => {
+    await start();
+    const id = epicRow()!.id;
+    const part = add(8, child);
+    const other = add(20);
+
+    await sweepUntil(() => expect(row(other).status).toBe("claimed"));
+    expect(row(part).status).toBe("ready");
+
+    app.db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.id, id)).run();
+    expect(row(id).featureMode).toBe(false);
+    await sweepUntil(() => expect(row(part).status).toBe("claimed"));
+  }, 60_000);
+});

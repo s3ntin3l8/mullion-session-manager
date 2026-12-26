@@ -439,6 +439,10 @@ function handleOutcome(
     );
     return;
   }
+  if (outcome.reason === "feature-held") {
+    // #4619 — waits for the feature build to end. It holds no slot.
+    return;
+  }
   if (outcome.reason === "file-overlap-held") {
     // Issue #4354 — a started task holds a file this one names. A plain return,
     // never "stop": it holds no slot and must not delay a later task. No

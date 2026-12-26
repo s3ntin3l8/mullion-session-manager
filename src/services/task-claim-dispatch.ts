@@ -34,6 +34,7 @@ import {
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
 import { failQueuedTask } from "./task-queue-fail.js";
+import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
 
 // Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
 // no-branch refusal) call it through task-claim.ts's own surface.
@@ -298,6 +299,10 @@ async function dispatchToHost(
 
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-queued" };
+
+  // #4619 — a sub-issue added to a feature build after it was queued.
+  const featureHeld = holdQueuedForFeatureBuild(app, task);
+  if (featureHeld !== null) return { ok: false, reason: "feature-held", detail: featureHeld };
 
   // Re-resolved here, not carried from enqueue time: task.agent/reviewAgent
   // were already persisted onto the row by enqueueTask (or predate it, for

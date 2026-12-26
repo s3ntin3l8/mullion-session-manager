@@ -31,6 +31,7 @@ import { decideRetryHost } from "./task-retry-host.js";
 import { holdRetry } from "./task-retry-hold.js";
 import { getHostRow } from "./host-registry.js";
 import { failQueuedTask } from "./task-queue-fail.js";
+import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
 import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
 
 // Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
@@ -114,7 +115,9 @@ export type RetryTaskOutcome =
         | "codex-trust-held"
         // Issue #4020 — the agent's Runway quota ran out after the retry was
         // queued; the retry stays `claimed` until the quarantine lifts.
-        | "quota-held";
+        | "quota-held"
+        // #4619 — a part of a running feature build.
+        | "feature-held";
       detail?: string;
       /** Only set for "cap", "host-cap" and "project-cap" — mirrors claimTask's own shape. */
       limit?: number;
@@ -186,6 +189,10 @@ async function retryOnHost(
 
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
+
+  // #4619 — a sub-issue added to a feature build after it was queued.
+  const featureHeld = holdQueuedForFeatureBuild(app, task);
+  if (featureHeld !== null) return { ok: false, reason: "feature-held", detail: featureHeld };
 
   // enqueueRetry already revalidated the agent/model choice and persisted it
   // on the row, so the queued retry runs with whatever survived.

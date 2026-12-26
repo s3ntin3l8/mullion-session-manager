@@ -1547,6 +1547,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound {
   placedByHand: boolean;
   // #4228 — when it was marked "Do next".
   doNextAt: string | null;
+  /** #4619 — this task builds its whole epic. Optional so older hosts and fixtures read as false. */
+  featureMode?: boolean;
   // #4490 — its project's priority (null = normal), and when its epic was
   // marked "Do next" (epoch ms).
   projectPriority?: "high" | "low" | "normal" | null;
