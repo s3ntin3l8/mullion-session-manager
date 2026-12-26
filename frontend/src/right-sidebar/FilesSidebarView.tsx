@@ -104,7 +104,8 @@ export function FilesSidebarView({
   // belongs to the old one and must not land in the new one's tree.
   const activeRoot = useRef(rootKey);
   useDirtyFilesVersion(); // re-render when a file gains/loses unsaved edits
-  const blocked = (path: string) => hasDirtyFileUnder(projectId, checkout, path);
+  const blocked = (path: string) =>
+    hasDirtyFileUnder(projectId, checkout, path, { hostId, cwd: rootCwd });
 
   const loadDir = useCallback(
     async (dirPath: string) => {

@@ -190,9 +190,12 @@ function FileEditorBody({
   const openPath = file?.path;
   useEffect(() => {
     if (!file) return;
-    if (dirty) putDraft(projectId, checkout, file, draft, panelId);
+    const root = { hostId: treeHostId, cwd: rootCwd };
+    if (dirty) putDraft(projectId, checkout, file, draft, panelId, root);
     else releaseCleanDraft(projectId, checkout, file.path, panelId);
-  }, [projectId, checkout, file, draft, dirty, panelId]);
+  }, [projectId, checkout, file, draft, dirty, panelId, treeHostId, rootCwd]);
+  const hasDraftUnder = (path: string) =>
+    hasDirtyFileUnder(projectId, checkout, path, { hostId: treeHostId, cwd: rootCwd });
 
   const loadDir = useCallback(
     async (dirPath: string): Promise<boolean> => {
@@ -612,7 +615,7 @@ function FileEditorBody({
     onTruncated: tree.onTruncated,
     move: {
       tree: { projectId, sessionId: sessionId ?? null, hostId: treeHostId },
-      canMove: (drag) => !hasDirtyFileUnder(projectId, checkout, drag.path),
+      canMove: (drag) => !hasDraftUnder(drag.path),
       onMove: (drag, toDir) => void moveInto(drag, toDir),
     },
     // A drag resting on a closed folder opens it so the target can be reached.
@@ -633,7 +636,7 @@ function FileEditorBody({
           const indent = { paddingLeft: 6 + depth * 14 };
           // Renaming/deleting the open file (or a folder above it) while it
           // has unsaved edits would orphan the draft.
-          const affectsDirtyFile = hasDirtyFileUnder(projectId, checkout, entryPath);
+          const affectsDirtyFile = hasDraftUnder(entryPath);
           const isRenaming = renaming?.path === entryPath;
           const mainRow = isRenaming ? (
             <TextInput
