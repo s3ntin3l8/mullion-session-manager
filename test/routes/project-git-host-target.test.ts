@@ -14,7 +14,7 @@ import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 const tmpDb = path.join(os.tmpdir(), `project-git-host-target-${process.pid}.db`);
 
 const REMOTE = "/srv/named-host/repo";
-const SHA = "abcdef1234";
+const SHA = "abcdef1234"; // pragma: allowlist secret
 
 interface Recorded {
   url: string;

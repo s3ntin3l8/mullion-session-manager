@@ -13,7 +13,7 @@ describe("pullProjectGit's Git view refresh (#4519)", () => {
     const before = useDashboardStore.getState().gitRefreshTrigger;
 
     await pullProjectGit(7, undefined, "box", true);
-    expect(post).toHaveBeenCalledWith(7, undefined, "box");
+    expect(post).toHaveBeenCalledWith(7, { hostId: "box" });
     expect(useDashboardStore.getState().gitRefreshTrigger).toBe(before);
 
     await pullProjectGit(7);
