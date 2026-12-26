@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.96](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.95...v0.3.96) (2026-12-26)
+
+
+### Features
+
+* **tasks:** change the reviewer of a task that a worker has already claimed ([c54f59d](https://github.com/s3ntin3l8/mullion-session-manager/commit/c54f59dbb28250be9d3006a2f3c0097247bb3b43))
+* **tasks:** let a feature build wait for its child sessions and stop for a person ([3b72a2c](https://github.com/s3ntin3l8/mullion-session-manager/commit/3b72a2c61818608c78670afa5daf3ef3fd0b613c))
+* **tasks:** start an epic as one feature build and hold its sub-issues ([f1b880f](https://github.com/s3ntin3l8/mullion-session-manager/commit/f1b880f97230c059db7c762f516de705ee05c2d0))
+
+
+### Bug Fixes
+
+* **sessions:** tell a parent once, not twice, when a child finishes its turn ([#4638](https://github.com/s3ntin3l8/mullion-session-manager/issues/4638)) ([a09b71e](https://github.com/s3ntin3l8/mullion-session-manager/commit/a09b71ee92c13821b642fe634cb921d1b04e60ac))
+* **tasks:** a review after a human push is parked as "came back without a commit" ([314f229](https://github.com/s3ntin3l8/mullion-session-manager/commit/314f2299be016d885a38d115853b034a5b48482a))
+* **tasks:** an approval survives a push of new commits by task push or the workflow retry ([b4db7b2](https://github.com/s3ntin3l8/mullion-session-manager/commit/b4db7b2f7ae99b1bd7d73b8e1fd72d69ece5b7ee))
+* **tasks:** do not count an auto-rebase attempt that an outage interrupted ([09dbdb5](https://github.com/s3ntin3l8/mullion-session-manager/commit/09dbdb5bc2a7d8a83fd301116335755daacb777c))
+* **tasks:** the review after a human push is told to look at an empty range ([d4f0c8f](https://github.com/s3ntin3l8/mullion-session-manager/commit/d4f0c8f6641ff265d3fa3519869018faea9cf593)), refs [#4630](https://github.com/s3ntin3l8/mullion-session-manager/issues/4630)
+* **tasks:** wait for a worker still running its tests and push its later commits ([ba4748b](https://github.com/s3ntin3l8/mullion-session-manager/commit/ba4748b227bc665fe3d055cf7c40aa33e8ed4f71))
+* **windows:** limit background sessions that cannot join the parent job after an agent restart ([9a02332](https://github.com/s3ntin3l8/mullion-session-manager/commit/9a023322e8ce8798e6adc337e0e7853e5e95b319))
+* **worktrees:** recover when a slow worktree removal leaves a folder that is still in use ([fcc8637](https://github.com/s3ntin3l8/mullion-session-manager/commit/fcc86371df44194437f7b9aca77a8e1f5332616f))
+
 ## [0.3.95](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.94...v0.3.95) (2026-12-26)
 
 
