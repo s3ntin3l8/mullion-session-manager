@@ -21,6 +21,7 @@ import { parseWorkflowChange } from "./workflowChange.js";
 import { ConfirmButton } from "./ui/ConfirmButton.js";
 import { ArchiveTaskAction } from "./ArchiveTaskAction.js";
 import { useTaskActions } from "./useTaskActions.js";
+import { OpenThreadsApprovalConfirm } from "./OpenThreadsApprovalConfirm.js";
 import {
   canClaim,
   canDoNext,
@@ -110,6 +111,7 @@ export function TaskActions({
   // pattern this UI already uses for #1014 Abandon).
   const actions = useTaskActions(task, { onError: setError });
   const { trackingEpicWarning, setTrackingEpicWarning } = actions;
+  const { openThreadsWarning, setOpenThreadsWarning } = actions;
   const submitting = ownSubmitting || actions.submitting;
 
   // #4228 — offered where the mark can be set, and removable wherever it shows.
@@ -474,6 +476,19 @@ export function TaskActions({
         </button>
         {error && <span className="task-detail-error">{error}</span>}
       </div>
+    );
+  }
+
+  if (openThreadsWarning !== null) {
+    const { force } = openThreadsWarning;
+    return (
+      <OpenThreadsApprovalConfirm
+        warning={openThreadsWarning}
+        submitting={submitting}
+        onResolve={() => void actions.approve(force, "resolve")}
+        onLeave={() => void actions.approve(force, "leave")}
+        onCancel={() => setOpenThreadsWarning(null)}
+      />
     );
   }
 

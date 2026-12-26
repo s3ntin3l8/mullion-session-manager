@@ -73,6 +73,22 @@ export async function resolveMullionOwnThreadsIfClean(
 
 type ThreadFetchResult = Awaited<ReturnType<typeof fetchPullRequestReviewThreads>>;
 
+/** A thread Mullion may resolve: every comment in it is one of its own. */
+export function isMullionOwnThread(
+  thread: ThreadFetchResult["threads"][number],
+  mullionLogins: ReadonlySet<string>,
+): boolean {
+  return (
+    thread.comments.length > 0 && thread.comments.every((c) => mullionLogins.has(c.author ?? ""))
+  );
+}
+
+export interface BeforeResolveContext {
+  repoRef: { owner: string; repo: string };
+  token: string;
+  count: number;
+}
+
 /**
  * `resolveMullionOwnThreadsIfClean`, plus whether a later tick should try
  * again: `retry` is true when a GitHub call failed transiently (a rate limit,
@@ -81,11 +97,16 @@ type ThreadFetchResult = Awaited<ReturnType<typeof fetchPullRequestReviewThreads
  * Every other early return (no PR, no token, a truncated enumeration, a
  * permanent error) is `retry: false`: another tick would get the same answer,
  * and `attemptMerge`'s own self-heal still covers those.
+ *
+ * `beforeResolve` runs only when there is something to resolve; answering false
+ * leaves every thread open for a later try. With it, a thread that was resolved
+ * is also marked resolved in `result`, so the caller can count what is left.
  */
 export async function resolveMullionOwnThreadsWithOutcome(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
+  opts: { beforeResolve?: (context: BeforeResolveContext) => Promise<boolean> } = {},
 ): Promise<{ result: ThreadFetchResult | null; retry: boolean }> {
   if (task.prNumber === null) return { result: null, retry: false };
 
@@ -126,17 +147,22 @@ export async function resolveMullionOwnThreadsWithOutcome(
 
   const mullionLogins = await resolveMullionReviewLogins(app, repoRef, result.viewerLogin);
   const ownUnresolved = result.threads.filter(
-    (t) =>
-      !t.isResolved &&
-      t.comments.length > 0 &&
-      t.comments.every((c) => mullionLogins.has(c.author ?? "")),
+    (t) => !t.isResolved && isMullionOwnThread(t, mullionLogins),
   );
   if (ownUnresolved.length === 0) return { result, retry: false };
+
+  if (
+    opts.beforeResolve &&
+    !(await opts.beforeResolve({ repoRef, token, count: ownUnresolved.length }))
+  ) {
+    return { result, retry: true };
+  }
 
   let retry = false;
   for (const thread of ownUnresolved) {
     try {
       await resolveReviewThread(token, thread.id);
+      if (opts.beforeResolve) thread.isResolved = true;
     } catch (err) {
       if (isRetryableGitHubError(err)) retry = true;
       app.log.warn(

@@ -71,6 +71,8 @@ export const reconcilerMocks = {
   mockRemoveWorktree: vi.fn(),
   mockFetchPullRequestReviewThreads: vi.fn(),
   mockResolveReviewThread: vi.fn(),
+  mockCreateComment: vi.fn(),
+  mockListIssueComments: vi.fn(),
 };
 
 type ImportOriginal = () => Promise<Record<string, unknown>>;
@@ -297,6 +299,8 @@ export async function mockGithubWriteFactory(importOriginal: ImportOriginal) {
     getPullRequestReviewDecision: reconcilerMocks.mockGetPullRequestReviewDecision,
     fetchPullRequestReviewThreads: reconcilerMocks.mockFetchPullRequestReviewThreads,
     resolveReviewThread: reconcilerMocks.mockResolveReviewThread,
+    createComment: reconcilerMocks.mockCreateComment,
+    listIssueComments: reconcilerMocks.mockListIssueComments,
     findReleasePullRequest: reconcilerMocks.mockFindReleasePullRequest,
     invalidateReleaseCache: reconcilerMocks.mockInvalidateReleaseCache,
     detectReleaseWorkflow: reconcilerMocks.mockDetectReleaseWorkflow,
@@ -431,6 +435,8 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
         primaryViewerLogin !== null ? new Set([primaryViewerLogin]) : new Set(),
       );
     reconcilerMocks.mockResolveReviewThread.mockReset().mockResolvedValue(undefined);
+    reconcilerMocks.mockCreateComment.mockReset().mockResolvedValue({ id: 1, htmlUrl: "" });
+    reconcilerMocks.mockListIssueComments.mockReset().mockResolvedValue([]);
     reconcilerMocks.mockResumeTaskWorktree.mockReset().mockResolvedValue(null);
     reconcilerMocks.mockRemoveWorktree.mockReset().mockResolvedValue(true);
     reconcilerMocks.mockFetchPullRequestReviewThreads

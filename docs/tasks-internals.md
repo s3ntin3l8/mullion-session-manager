@@ -2860,6 +2860,32 @@ some other way must be noticed:
   badge. There is no separate heal sweep (#2504);
   `test/services/task-merged-heal.test.ts` pins the legacy row.
 
+### Approving over open review findings (#4647)
+
+A human may approve a task whose last review asked for changes. Where the
+repository requires resolved conversations, Mullion's own open threads would
+then hold the merge for good, since the sweep resolves them only after an
+approving verdict.
+
+- `POST /api/tasks/:id/approve` takes an optional `openThreads: "resolve" |
+"leave"`. Without it, when `lastReviewVerdict` is not approving and the PR has
+  unresolved threads Mullion may resolve, the route approves nothing and answers
+  409 `open-review-threads` with `openThreads: { own, others }`. A thread with
+  any comment by someone else counts as `others`. Threads that cannot be read
+  (or are truncated) do not stop the approval.
+- `"resolve"` sets `tasks.openThreadsAccepted` in the same write that sets
+  `done`. Auto-approve never sets it; send-back, reject, a post-approve reopen
+  and an ingested review clear it.
+- With the column set, `resolveAcceptedOpenThreads`
+  (`task-accepted-threads.ts`) posts one PR comment (deduplicated by a hidden
+  marker) and resolves Mullion's own threads: once right after the approval when
+  `mergeOnApprove` is off, and from the merge sweep's `blocked` arm while any are
+  left. Nothing is resolved until the comment is on the PR.
+- When GitHub's review decision is "changes requested", the `blocked` arm also
+  reads the threads and reports "N review conversations are still open; changes
+  were requested on the PR". Mullion's own threads count unless its last verdict
+  is approving.
+
 ### Merge on approve
 
 By default, approving a task does everything above and stops — the PR is

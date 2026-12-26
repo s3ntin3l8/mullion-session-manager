@@ -46,6 +46,7 @@ import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { holdCancelledMergeChecks } from "./task-merge-cancelled.js";
 import {
   describeBlockingThreads,
+  describeChangesRequestedThreads,
   recordMergeError,
   type MergeBlockedThreads,
   type MergeNeedsHumanReason,
@@ -55,6 +56,7 @@ import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { STALE_BASE_NOTE_SUFFIX } from "./task-merge-stale-base.js";
 import { settleWorkflowConflict } from "./task-merge-workflow.js";
 import { resolveMullionOwnThreadsIfClean } from "./task-own-threads.js";
+import { resolveAcceptedOpenThreads } from "./task-accepted-threads.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 
 /** The message a blocked PR falls back to when no check explains it either. */
@@ -124,6 +126,10 @@ export async function holdBlockedPullRequest(
   },
 ): Promise<"merged" | "held"> {
   const { repoRef, token, prNumber, headSha } = args;
+
+  // #4647 — a human approved over the findings: clear Mullion's own threads
+  // first, whatever else holds the PR.
+  const accepted = await resolveAcceptedOpenThreads(app, task, project);
 
   // #737 — `mergeable_state: "blocked"` collapses several distinct
   // reasons GitHub won't merge into one state: a required CHECK red
@@ -277,6 +283,25 @@ export async function holdBlockedPullRequest(
   if (reviewDecision === "CHANGES_REQUESTED") {
     message = "Changes were requested on the PR";
     explainedByReview = true;
+    // #4647 — open conversations hold the merge too, and are the part a human
+    // can clear, so they are named first.
+    try {
+      const blocking = await describeChangesRequestedThreads(
+        accepted?.threads ??
+          (await fetchPullRequestReviewThreads(token, repoRef.owner, repoRef.repo, prNumber)),
+        (viewer) => resolveMullionReviewLogins(app, repoRef, viewer),
+        !isApprovingVerdict(task.lastReviewVerdict),
+      );
+      if (blocking) {
+        message = blocking.message;
+        blockedDetail = blocking.detail;
+      }
+    } catch (err) {
+      app.log.warn(
+        { err, taskId: task.id, prNumber },
+        "task reconcile: failed to count the unresolved review conversations",
+      );
+    }
   } else if (reviewDecision === "REVIEW_REQUIRED") {
     message = "Waiting on a required approving review";
     explainedByReview = true;
@@ -306,9 +331,11 @@ export async function holdBlockedPullRequest(
     // (verdict isn't "clean") or it hit its own early-return
     // (fetch failure/truncation), either way falling through to a
     // fresh fetch just for the count.
-    const selfHealResult = isApprovingVerdict(task.lastReviewVerdict)
-      ? await resolveMullionOwnThreadsIfClean(app, task, project)
-      : null;
+    const selfHealResult =
+      accepted?.threads ??
+      (isApprovingVerdict(task.lastReviewVerdict)
+        ? await resolveMullionOwnThreadsIfClean(app, task, project)
+        : null);
     try {
       const threadsResult =
         selfHealResult ??
@@ -322,6 +349,10 @@ export async function holdBlockedPullRequest(
       if (blocking) {
         message = blocking.message;
         blockedDetail = blocking.detail;
+        explainedByReview = true;
+      } else if (accepted?.resolved) {
+        // GitHub's state was read before the resolve: look again next tick.
+        message = "Review conversations were just resolved; merging on a later check";
         explainedByReview = true;
       }
       threadsRead = true;

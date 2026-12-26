@@ -750,6 +750,48 @@
       }
     },
     {
+      "name": "tasks-approve-open-threads",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "serial": true,
+      "steps": [
+        {
+          "click": "role=button[name=\"Add project\"] >> nth=-1"
+        },
+        {
+          "click": "text=\"aurora-web\" >> nth=-1"
+        },
+        {
+          "click": "role=button[name=\"Collapse dock\"]"
+        },
+        {
+          "click": ".right-rail-btn[aria-label=\"Tasks\"], .right-rail-btn[aria-label^=\"Tasks, \"]"
+        },
+        {
+          "waitFor": "text=need you"
+        },
+        {
+          "click": ".tasks-sidebar-view .sb-row-title:has-text(\"Rate limit the password reset form\")"
+        },
+        {
+          "waitFor": "[data-testid=\"task-detail-view\"]"
+        },
+        {
+          "click": "[data-testid=\"task-detail-view\"] button:has-text(\"Approve task\")"
+        },
+        {
+          "click": "[data-testid=\"task-detail-view\"] button:has-text(\"Confirm approve\")"
+        },
+        {
+          "waitFor": "[data-testid=\"open-threads-confirm\"]"
+        }
+      ],
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-groups",
       "path": "/",
       "tags": ["check", "audit"],

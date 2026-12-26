@@ -1,3 +1,4 @@
+import type { ApproveTaskOptions } from "../api/tasks.js";
 import type { SavedTaskView } from "../../../src/shared/saved-task-views.js";
 import type { CheckoutTarget } from "../api/target.js";
 import type { TaskBucket } from "../github/taskMasterSummary.js";
@@ -537,7 +538,7 @@ export interface TasksSlice {
   // #1020 — `force` bypasses the tracking-epic warning (#1020 advisory,
   // server returns 409 for an approve that would close a tracking epic with
   // open sub-issues; the UI re-prompts and re-issues with `force: true`).
-  approveTask: (id: number, opts?: { force?: boolean }) => Promise<Task>;
+  approveTask: (id: number, opts?: ApproveTaskOptions) => Promise<Task>;
   // "Merge now" / "Retry merge" — re-arms the merge sweep for a `done` task
   // with a linked PR.
   mergeTask: (id: number, opts?: { overrideNonRequiredChecks?: boolean }) => Promise<Task>;

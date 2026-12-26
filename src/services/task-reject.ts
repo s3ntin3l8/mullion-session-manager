@@ -174,6 +174,7 @@ async function writeRejectSpell(
       // A human sent it back: whatever approval a suggestions round was
       // carrying no longer covers the work, so the next finish re-reviews.
       approvalCarriedAt: null,
+      openThreadsAccepted: null,
       // A park resume starts a fresh worker, which needs the full task spec
       // and preamble along with the feedback that failureReason held.
       resumeSeedPrompt: seed,
@@ -307,6 +308,7 @@ export async function reopenApprovedTaskForReject(
   const updated = app.db
     .update(tasksTable)
     .set({
+      openThreadsAccepted: null,
       status: "reviewing",
       reviewingAt: new Date(),
       completedAt: null,

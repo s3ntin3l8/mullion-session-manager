@@ -12,6 +12,19 @@ export function isTrackingEpicConflict(err: unknown): err is ApiError {
   );
 }
 
+/** The open review conversations an Approve has to answer for (#4647). */
+export interface OpenThreadsWarning {
+  own: number;
+  others: number;
+  /** The refused request had `force`, so the answer must carry it too. */
+  force: boolean;
+}
+
+function openThreadsConflict(err: unknown): { own: number; others: number } | null {
+  if (!(err instanceof ApiError) || err.code !== "open-review-threads") return null;
+  return (err.body?.openThreads as { own: number; others: number } | undefined) ?? null;
+}
+
 /**
  * The request side of a task's spawn/promote actions (Claim, Retry, Approve,
  * Re-review): one `submitting` flag, one error, and the per-action failure
@@ -38,6 +51,7 @@ export function useTaskActions(
   const [ownError, setOwnError] = useState<string | null>(null);
   // #1020 — non-null while a tracking-epic warning awaits confirmation.
   const [trackingEpicWarning, setTrackingEpicWarning] = useState<string | null>(null);
+  const [openThreadsWarning, setOpenThreadsWarning] = useState<OpenThreadsWarning | null>(null);
   const setError = opts.onError ?? setOwnError;
 
   const run = async (
@@ -61,19 +75,33 @@ export function useTaskActions(
   };
 
   /** Approve; a tracking epic's 409 sets `trackingEpicWarning` (and returns
-   *  "tracking-epic") instead of an error, so the caller can ask to confirm. */
-  const approve = async (force = false): Promise<"ok" | "tracking-epic" | "error"> => {
+   *  "tracking-epic") instead of an error, so the caller can ask to confirm.
+   *  Open review findings do the same with `openThreadsWarning`. */
+  const approve = async (
+    force = false,
+    openThreads?: "resolve" | "leave",
+  ): Promise<"ok" | "tracking-epic" | "open-threads" | "error"> => {
     setSubmitting(true);
     setError(null);
+    const options = { ...(force ? { force } : {}), ...(openThreads ? { openThreads } : {}) };
     try {
-      await (force ? approveTask(task.id, { force: true }) : approveTask(task.id));
+      await (force || openThreads ? approveTask(task.id, options) : approveTask(task.id));
       setTrackingEpicWarning(null);
+      setOpenThreadsWarning(null);
       return "ok";
     } catch (err) {
       if (isTrackingEpicConflict(err)) {
         setTrackingEpicWarning(err.message);
         return "tracking-epic";
       }
+      const open = openThreadsConflict(err);
+      if (open) {
+        setTrackingEpicWarning(null);
+        setOpenThreadsWarning({ ...open, force });
+        return "open-threads";
+      }
+      // Back to the normal row, which has the error line.
+      setOpenThreadsWarning(null);
       setError(err instanceof ApiError ? err.message : "Failed to approve task");
       return "error";
     } finally {
@@ -87,6 +115,8 @@ export function useTaskActions(
     setError,
     trackingEpicWarning,
     setTrackingEpicWarning,
+    openThreadsWarning,
+    setOpenThreadsWarning,
     claim: () => run(() => claimTask(task.id), "Failed to claim task"),
     unclaim: () => run(() => unclaimTask(task.id), "Failed to move the task back to Ready"),
     retry: () => run(() => retryTask(task.id), "Failed to retry task", true),
