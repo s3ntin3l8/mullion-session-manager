@@ -191,6 +191,19 @@ describe("Files view on another host", () => {
       await screen.findByText(`This checkout isn't available: Host macbook is ${word}`),
     ).toBeTruthy();
     expect(screen.queryByText("local.txt")).toBeNull();
+    // A drop or a picked upload is not sent there either.
+    const send = vi.fn();
+    vi.stubGlobal("XMLHttpRequest", send);
+    const dropped = { types: ["Files"], items: [], files: [new File(["x"], "u.txt")] };
+    await act(async () => {
+      fireEvent.drop(document.querySelector(".files-sidebar-view")!, { dataTransfer: dropped });
+    });
+    const inputs = document.querySelectorAll<HTMLInputElement>('input[type="file"]');
+    const clicked = vi.spyOn(inputs[0]!, "click");
+    await userEvent.click(screen.getByRole("button", { name: /more/i }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /^Upload files to/ }));
+    expect(clicked).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
     expect(calls.some((c) => hostOf(c) === "mac")).toBe(false);
   });
 

@@ -250,12 +250,18 @@ export function FilesSidebarView({
     },
     [mutations, forgetPath, expandDir],
   );
+  // Nothing is sent to a checkout the view says it can't show.
+  const pickUploadIn = (dir: string, input: HTMLInputElement | null) => {
+    if (unavailable === null) tree.pickUploadIn(dir, input);
+  };
   const { dropKey, dropProps } = useTreeDropTarget({
-    onUpload: tree.onUpload,
+    onUpload: (items, dir) => {
+      if (unavailable === null) tree.onUpload(items, dir);
+    },
     onTruncated: tree.onTruncated,
     move: {
       tree: { projectId, sessionId: sessionId ?? null, hostId },
-      canMove: (drag) => !blocked(drag.path),
+      canMove: (drag) => unavailable === null && !blocked(drag.path),
       onMove: (drag, toDir) => void moveInto(drag, toDir),
     },
     // A drag resting on a closed folder opens it so the target can be reached.
@@ -375,12 +381,12 @@ export function FilesSidebarView({
         {
           key: "upload-files",
           label: "Upload files here",
-          onClick: () => tree.pickUploadIn(entryPath, tree.fileInputRef.current),
+          onClick: () => pickUploadIn(entryPath, tree.fileInputRef.current),
         },
         {
           key: "upload-folder",
           label: "Upload a folder here",
-          onClick: () => tree.pickUploadIn(entryPath, tree.folderInputRef.current),
+          onClick: () => pickUploadIn(entryPath, tree.folderInputRef.current),
         },
         {
           key: "new-file",
@@ -571,12 +577,12 @@ export function FilesSidebarView({
           {
             key: "upload-files",
             label: `Upload files to ${selectedDir || "project root"}`,
-            onClick: () => tree.pickUploadIn(selectedDir, tree.fileInputRef.current),
+            onClick: () => pickUploadIn(selectedDir, tree.fileInputRef.current),
           },
           {
             key: "upload-folder",
             label: `Upload a folder to ${selectedDir || "project root"}`,
-            onClick: () => tree.pickUploadIn(selectedDir, tree.folderInputRef.current),
+            onClick: () => pickUploadIn(selectedDir, tree.folderInputRef.current),
           },
           {
             key: "open-editor",
