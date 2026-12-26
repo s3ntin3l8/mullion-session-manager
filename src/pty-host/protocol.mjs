@@ -82,6 +82,8 @@ export const MIN_MASTER_VERSION = 1;
 export const TOKEN_ENV = "MULLION_PTY_HOST_TOKEN";
 /** The parent job a background session's master joins (job.mjs). */
 export const POOL_JOB_ENV = "MULLION_PTY_HOST_POOL_JOB";
+/** The CPU rate of all background sessions together, for that master (job.mjs). */
+export const POOL_RATE_ENV = "MULLION_PTY_HOST_POOL_RATE";
 
 const HEADER_BYTES = 5;
 

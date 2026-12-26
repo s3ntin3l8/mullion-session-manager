@@ -11,6 +11,7 @@ export const MIN_CLIENT_VERSION: number;
 export const MIN_MASTER_VERSION: number;
 export const TOKEN_ENV: "MULLION_PTY_HOST_TOKEN";
 export const POOL_JOB_ENV: "MULLION_PTY_HOST_POOL_JOB";
+export const POOL_RATE_ENV: "MULLION_PTY_HOST_POOL_RATE";
 export function encodeHello(token: string): Buffer;
 export const MAX_FRAME_BYTES: number;
 export function encodeFrame(type: number, payload: Buffer): Buffer;

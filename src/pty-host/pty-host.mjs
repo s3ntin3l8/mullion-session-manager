@@ -34,7 +34,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSessionJob, joinPoolJob, lingerWhileOccupied } from "./job.mjs";
 import { createSession, isServing, serve } from "./master.mjs";
-import { POOL_JOB_ENV, TOKEN_ENV } from "./protocol.mjs";
+import { POOL_JOB_ENV, POOL_RATE_ENV, TOKEN_ENV } from "./protocol.mjs";
 
 const [mode, endpoint, program, ...args] = process.argv.slice(2);
 if (!endpoint || !program || (mode !== "-n" && mode !== "--serve")) {
@@ -50,7 +50,9 @@ if (mode === "-n") {
   // session's job (job.mjs); null everywhere but Windows.
   // A background session first joins the shared parent job, so that the
   // session's own job nests inside it and takes its CPU cap.
-  if (process.env[POOL_JOB_ENV]) joinPoolJob(process.env[POOL_JOB_ENV]);
+  if (process.env[POOL_JOB_ENV]) {
+    joinPoolJob(process.env[POOL_JOB_ENV], Number(process.env[POOL_RATE_ENV]) || undefined);
+  }
   const job = createSessionJob(endpoint);
   const master = serve(endpoint, program, args, {
     // The session token comes from the environment (never argv, which other
