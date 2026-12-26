@@ -19,6 +19,7 @@ import {
   longPathArgs,
   type GitIdentity,
 } from "./git-env.js";
+import { probeOwnWorktree } from "./git-own-worktree.js";
 import { runGitResult, type GitResult } from "./git-run.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
@@ -893,7 +894,9 @@ export interface CommitWipChangesResult {
  * Salvages uncommitted work in `worktreePath` before it's abandoned (#722's
  * "agent ended its turn with no commits" failure path, task-reconciler.ts) —
  * stages tracked modifications plus untracked-and-not-gitignored files, then
- * commits with `--no-verify`.
+ * commits with `--no-verify`. Only in a folder that is the top of its own linked
+ * worktree: in one that lost its `.git`, git answers for the main checkout
+ * (#4578), so anything else returns an `error` with nothing staged.
  *
  * Deliberately NOT `git add -A`: a blind add would sweep in whatever the
  * repo's own `.gitignore` doesn't cover — a build/test artifact (a
@@ -919,6 +922,15 @@ export async function commitWipChanges(
   unsigned = false,
 ): Promise<CommitWipChangesResult> {
   if (!isSafeAbsolutePath(worktreePath)) return { committed: false, error: "unsafe path" };
+
+  const probe = await probeOwnWorktree(worktreePath);
+  if (!probe.answered || !probe.own) {
+    const detail = !probe.answered && probe.stderr ? ` (${probe.stderr})` : "";
+    return {
+      committed: false,
+      error: `${worktreePath} is not a working git worktree of its own, nothing was staged${detail}`,
+    };
+  }
 
   const addTracked = await runGit(worktreePath, ["add", "-u"]);
   if (addTracked.code !== 0) {

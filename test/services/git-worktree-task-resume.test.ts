@@ -17,17 +17,21 @@ import { clearGitStatusCacheForTests } from "../../src/services/git-status.js";
 // all, so Retry can actually resume the work instead of finding a dirty
 // worktree permanently blocking resumeTaskWorktree's `git worktree add`.
 describe("commitWipChanges (#722)", () => {
+  let repoDir: string;
+  // A linked worktree: the only kind of folder a salvage commits in (#4578).
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-wip-commit-"));
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
+    repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-wip-commit-"));
+    initRepo(repoDir);
+    fs.writeFileSync(path.join(repoDir, "a.txt"), "a");
+    commitAll(repoDir, "initial");
+    tmpDir = path.join(repoDir, ".mullion-worktrees", "wip");
+    git(repoDir, ["worktree", "add", "-b", "wip", tmpDir]);
   });
 
   afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
   });
 
   it("commits as the given identity, and as the host's own without one", async () => {
@@ -138,7 +142,7 @@ describe("commitWipChanges (#722)", () => {
   });
 
   it("skips the target repo's own pre-commit hook (--no-verify)", async () => {
-    const hookPath = path.join(tmpDir, ".git", "hooks", "pre-commit");
+    const hookPath = path.join(repoDir, ".git", "hooks", "pre-commit");
     fs.writeFileSync(hookPath, `#!/bin/sh\necho "pre-commit hook ran" >&2\nexit 1\n`, {
       mode: 0o755,
     });
@@ -179,7 +183,7 @@ describe("commitWipChanges (#722)", () => {
 
   it("surfaces a real `git add` failure (index locked) as an error, not a silent no-op", async () => {
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "modified");
-    const lockPath = path.join(tmpDir, ".git", "index.lock");
+    const lockPath = path.join(repoDir, ".git", "worktrees", "wip", "index.lock");
     fs.writeFileSync(lockPath, "");
 
     try {

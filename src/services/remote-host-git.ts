@@ -148,8 +148,8 @@ const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 
 /** git-pull.ts's worst cases, plus headroom. */
 export const GIT_PULL_REQUEST_TIMEOUT_MS = PULL_WORST_CASE_MS + 15_000;
 const GIT_PULL_FINISH_REQUEST_TIMEOUT_MS = PULL_FINISH_WORST_CASE_MS + 15_000;
-/** commitWipChanges: `add -u`, `ls-files`, `add`, `commit`. */
-const GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS = 4 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
+/** commitWipChanges: `rev-parse`, `add -u`, `ls-files`, `add`, `commit`. */
+const GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS = 5 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
 /** resyncStaleWorktree: eight git calls, ending in `reset --hard`. */
 const GIT_RESYNC_REQUEST_TIMEOUT_MS = 8 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
 // A `fetch=1` diff-stats read runs `fetchOriginForGate` on the agent first. Its

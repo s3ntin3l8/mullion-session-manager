@@ -4,8 +4,9 @@
 // the MAIN checkout: an agent started there would work on the user's branch.
 //
 // Nothing here deletes: a folder with files in it is renamed aside.
-import { existsSync, lstatSync, readdirSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
+import { comparable, probeOwnWorktree, realPath } from "./git-own-worktree.js";
 import { runGitResult } from "./git-run.js";
 import {
   deriveWorktreePath,
@@ -48,24 +49,6 @@ export interface TaskWorktreeRepairRequest {
   branchName: string;
   fromOrigin?: boolean;
   unsigned?: boolean;
-}
-
-/** Symlinks resolved as far as the path exists. */
-function realPath(p: string): string {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    const resolved = path.resolve(p);
-    const parent = path.dirname(resolved);
-    return parent === resolved ? resolved : path.join(realPath(parent), path.basename(resolved));
-  }
-}
-
-/** A path as this host compares it: symlinks resolved, separators and (on
- * Windows) case normalised. */
-function comparable(p: string): string {
-  const real = realPath(p);
-  return process.platform === "win32" ? real.toLowerCase() : real;
 }
 
 /** Do two spellings name the same folder on this host? */
@@ -149,21 +132,13 @@ async function inspectFolder(
   };
   // Without its own `.git`, git would answer for a repository above it.
   if (!entries.includes(".git")) return broken;
-  const res = await runGitResult({
-    cwd: folder,
-    args: ["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"],
-    timeoutMs: GIT_TIMEOUT_MS,
-  });
-  if (res.code !== 0) {
-    return res.code !== null && DEAD_DOT_GIT.test(res.stderr)
+  const probe = await probeOwnWorktree(folder);
+  if (!probe.answered) {
+    return probe.code !== null && DEAD_DOT_GIT.test(probe.stderr)
       ? broken
-      : { state: "unknown", detail: res.stderr.trim() || "git did not answer" };
+      : { state: "unknown", detail: probe.stderr || "git did not answer" };
   }
-  const [top, gitDir, commonDir] = res.stdout.split("\n").map((line) => line.trim());
-  if (!top || !gitDir || !commonDir) return { state: "unknown", detail: "unexpected git output" };
-  const of = (p: string) => comparable(path.resolve(folder, p));
-  // A linked worktree keeps its git directory apart from the common one.
-  return of(top) === of(".") && of(gitDir) !== of(commonDir) ? { state: "usable" } : broken;
+  return probe.own ? { state: "usable" } : broken;
 }
 
 /** A free sibling name outside the `mullion-task-` prefix, which the orphan

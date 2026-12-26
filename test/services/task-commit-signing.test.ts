@@ -79,11 +79,15 @@ describe("commit signing on a host whose key is unavailable", () => {
   });
 
   it("salvages a task's work unsigned, and signs as configured otherwise", async () => {
-    write(repo, "wip");
-    const signed = await commitWipChanges(repo);
+    const worktree = path.join(root, "salvage");
+    git(repo, ["worktree", "add", "-b", "salvage", worktree]);
+    write(worktree, "wip");
+    const signed = await commitWipChanges(worktree);
     expect(signed.committed).toBe(false);
     expect(signed.error).toMatch(/failed to (sign|write)/);
-    expect(await commitWipChanges(repo, "salvage", undefined, true)).toEqual({ committed: true });
+    expect(await commitWipChanges(worktree, "salvage", undefined, true)).toEqual({
+      committed: true,
+    });
   });
 
   it("rebases a diverged task branch from origin unsigned", async () => {
