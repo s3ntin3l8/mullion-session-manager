@@ -202,6 +202,28 @@ describe("Source Control checkout picker", () => {
     );
   });
 
+  it("names the known branch while an entry's status is not loaded", async () => {
+    useDashboardStore.setState({
+      activePanelId: "session-9",
+      gitStatuses: {},
+      projects: useDashboardStore.getState().projects.map((p) => ({ ...p, currentBranch: "main" })),
+      sessions: [
+        makeSession({
+          id: 9,
+          projectId: 1,
+          cwd: "/srv/app",
+          resolvedHostId: "mac",
+          liveBranch: "feat/live",
+        }),
+      ],
+    });
+    render(<Harness />);
+    await screen.findByRole("combobox", { name: "Checkout" });
+    expect(picker()).toHaveTextContent("macbook · feat/live");
+    choose("default");
+    expect(picker()).toHaveTextContent("Primary · main");
+  });
+
   it("says in the Files chip that a named host is not shown there", async () => {
     await chooseMac();
     expect(screen.getByText(/Files can't show macbook yet/)).toBeInTheDocument();

@@ -56,9 +56,14 @@ const unavailableWord = (host: Host | undefined): string | null => {
   return hostPullBlocker(host) === null ? null : "offline";
 };
 
-/** "macbook · main · 507 behind · 3 changed"; only the name without a status. */
-function entryLabel(name: string, status: GitStatus | null | undefined): string {
-  if (!status) return name;
+/** "macbook · main · 507 behind · 3 changed"; without a status, the name and
+ *  the branch already known for it, if any. */
+function entryLabel(
+  name: string,
+  status: GitStatus | null | undefined,
+  branch?: string | null,
+): string {
+  if (!status) return [name, branch].filter(Boolean).join(" · ");
   const behind = commitsBehind(status);
   return [
     name,
@@ -128,10 +133,14 @@ export function useViewCheckout(
   const nameOf = (id: string) => hosts.find((h) => h.id === id)?.name ?? id;
   const defaultName = nameOf(projectHostId);
   const options: Array<{ value: string; label: string }> = [
-    { value: "default", label: entryLabel(defaultName, defaultStatus) },
+    { value: "default", label: entryLabel(defaultName, defaultStatus, project?.currentBranch) },
   ];
   if (followedSessionId !== null && followed && project) {
-    const label = entryLabel(nameOf(sessionHostId(followed, project)), followedStatus);
+    const label = entryLabel(
+      nameOf(sessionHostId(followed, project)),
+      followedStatus,
+      followed.liveBranch,
+    );
     options.unshift({
       value: "session",
       // The same words twice would not say which is which.

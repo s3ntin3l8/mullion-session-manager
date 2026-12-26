@@ -140,14 +140,15 @@ export function buildMullionLinks(args: BuildMullionLinksArgs): MullionLinks {
   const { project, tasks, hostId } = args;
   const devServer = project?.devServerUrl ?? null;
   const projectId = project?.id;
-  const sessions = args.sessions.filter(
+  const hostSessions = args.sessions.filter(
     (s) =>
       s.projectId === projectId &&
       s.kind === "terminal" &&
-      isLive(s) &&
       (hostId === undefined || (s.resolvedHostId || project?.hostId) === hostId),
   );
-  const onHost = new Set(sessions.map((s) => s.id));
+  const sessions = hostSessions.filter(isLive);
+  // Killed ones included: a task stays its host's after its session ends.
+  const onHost = new Set(hostSessions.map((s) => s.id));
   const projectTasks = tasks.filter(
     (t) =>
       t.projectId === projectId &&

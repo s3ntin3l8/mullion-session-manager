@@ -40,6 +40,26 @@ describe("buildMullionLinks", () => {
     expect(buildMullionLinks({ project, sessions, tasks: [] }).byBranch.size).toBe(0);
   });
 
+  it("keeps only the chosen host's tasks, also after their session was killed", () => {
+    const sessions = [
+      makeSession({ id: 1, resolvedHostId: "mac" }),
+      makeSession({ id: 2, resolvedHostId: "desktop" }),
+      makeSession({ id: 3, resolvedHostId: "mac", status: "killed" }),
+    ];
+    const tasks = sessions.map((s) =>
+      makeTask({
+        id: s.id,
+        sessionId: s.id,
+        branchName: `mullion/task-${s.id}`,
+        worktreePath: `/wt/t${s.id}`,
+      }),
+    );
+    const links = buildMullionLinks({ project, sessions, tasks, hostId: "mac" });
+    expect([...links.byBranch.keys()].sort()).toEqual(["mullion/task-1", "mullion/task-3"]);
+    expect([...links.byWorktree.keys()].sort()).toEqual(["/wt/t1", "/wt/t3"]);
+    expect(links.byWorktree.get("/wt/t3")?.sessions).toEqual([]);
+  });
+
   it("marks task-owned branches and attaches the task", () => {
     const task = makeTask({
       id: 7,
