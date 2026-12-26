@@ -122,7 +122,7 @@ function hostUpdateStub(run) {
 }
 
 async function stubUpdatingHosts(context) {
-  await patchGet(context, "/api/hosts", (hosts) => {
+  await patchHosts(context, (hosts) => {
     const remote = hosts.find((host) => host.id === DEMO_REMOTE_HOST_ID);
     if (!remote) return hosts;
     const online = { ...remote, health: "online" };
@@ -530,7 +530,9 @@ async function seedTasksDetailCiTimeout(context, demoUrl) {
 // status that can be deleted again at once) through the real fixture route, so
 // the backend computes their fields, then removed from the shared DB; the
 // running one gets its status back in the stubbed answer. The ids are pinned
-// for the reason TASKS_DETAIL_CI_TIMEOUT_ID is.
+// for the reason TASKS_DETAIL_CI_TIMEOUT_ID is. The scene is serial, like
+// tasks-detail: until they are removed, the two failed rows raise the needs-you
+// count of any scene rendering beside it.
 async function stubConnectionLostTasks(context, demoUrl) {
   const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();
   const aurora = projects.find((p) => p.name === "aurora-web");
@@ -602,6 +604,26 @@ function patchGet(context, pathname, edit) {
   );
 }
 
+// This machine's reading in every scene that does not set its own. The real load
+// would differ in every shot: from 100% per core on, the phone's host status
+// button turns amber and says "This machine overloaded".
+const GiB = 1024 ** 3;
+const FIXED_CAPACITY = {
+  platform: "linux",
+  logicalCores: 16,
+  loadAverage1m: 4,
+  memory: { totalBytes: 64 * GiB, freeBytes: 40 * GiB },
+  sessions: { tracked: 0, alive: 0 },
+  sampledAt: "2026-10-01T09:00:00Z",
+};
+
+/** GET /api/hosts with the fixed reading, then a scene's own edit. The last call for a scene wins. */
+function patchHosts(context, edit = (hosts) => hosts) {
+  return patchGet(context, "/api/hosts", (hosts) =>
+    edit(hosts.map((host) => (host.isLocal ? { ...host, capacity: FIXED_CAPACITY } : host))),
+  );
+}
+
 // The tasks-overlap-hold scene's two Ready cards (#4365): the seed's own tasks,
 // given a file-overlap hold in this scene's browser context only. The second
 // path is over 100 characters with no break opportunity.
@@ -626,7 +648,7 @@ async function stubOverlapHold(context) {
 // the handoff dialog would list it as unable to take the session. Here it is
 // online, has Codex, and aurora-web has a checkout there.
 async function stubHandoffHost(context) {
-  await patchGet(context, "/api/hosts", (hosts) =>
+  await patchHosts(context, (hosts) =>
     hosts.map((host) => {
       if (host.id !== DEMO_REMOTE_HOST_ID) return host;
       return {
@@ -651,7 +673,7 @@ async function stubHandoffHost(context) {
 // so it gets no request. The pull itself is stubbed: nothing is fetched.
 async function stubProjectPull(context) {
   const laptopId = "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28";
-  await patchGet(context, "/api/hosts", (hosts) => {
+  await patchHosts(context, (hosts) => {
     const rows = hosts.map((host) =>
       host.id === DEMO_REMOTE_HOST_ID ? { ...host, health: "online" } : host,
     );
@@ -685,7 +707,6 @@ async function stubProjectPull(context) {
 // shared demo has no worker on any host, its remote host never connects, and
 // this machine's real load would differ in every shot.
 async function stubTaskSlots(context) {
-  const GiB = 1024 ** 3;
   const capacity = (platform, logicalCores, loadAverage1m, totalGb, freeGb, sampledAt) => ({
     platform,
     logicalCores,
@@ -695,7 +716,7 @@ async function stubTaskSlots(context) {
     sampledAt,
   });
   const fresh = "2026-10-01T09:00:00Z";
-  await patchGet(context, "/api/hosts", (hosts) => {
+  await patchHosts(context, (hosts) => {
     const rows = hosts.map((host) =>
       host.isLocal
         ? { ...host, health: "online", capacity: capacity("linux", 16, 5.6, 64, 38.4, fresh) }
@@ -737,24 +758,14 @@ async function stubTaskSlots(context) {
 }
 
 // The host status button of the phone's Tasks row (tasks-phone,
-// tasks-selection-phone, tasks-phone-host-warning): both hosts with a fixed
-// reading, since this machine's real load would differ in every shot and the
-// demo's remote host never connects. `remoteOffline` is the warning scene.
+// tasks-selection-phone, tasks-phone-host-warning): both hosts with the fixed
+// reading, since the demo's remote host never connects. `remoteOffline` is the warning scene.
 async function stubPhoneHosts(context, { remoteOffline }) {
-  const GiB = 1024 ** 3;
-  const capacity = {
-    platform: "linux",
-    logicalCores: 16,
-    loadAverage1m: 4,
-    memory: { totalBytes: 64 * GiB, freeBytes: 40 * GiB },
-    sessions: { tracked: 0, alive: 0 },
-    sampledAt: "2026-10-01T09:00:00Z",
-  };
-  await patchGet(context, "/api/hosts", (hosts) =>
+  await patchHosts(context, (hosts) =>
     hosts.map((host) => ({
       ...host,
       health: remoteOffline && host.id === DEMO_REMOTE_HOST_ID ? "offline" : "online",
-      capacity,
+      capacity: FIXED_CAPACITY,
     })),
   );
 }
@@ -863,6 +874,7 @@ async function stubConversation(context) {
 }
 
 export async function beforeScene({ context, page, scene, cfg }) {
+  await patchHosts(context); // first: a scene's own call below replaces it
   if (/^terminal-copy(-conversation)?-phone$/.test(scene.name)) await stubFullscreenTerminal(page);
   if (scene.name === "terminal-copy-conversation-phone") await stubConversation(context);
   // These scenes' cards sit in groups that start folded (#4495).
@@ -975,7 +987,6 @@ export async function beforeScene({ context, page, scene, cfg }) {
       };
       if (stats.memory) {
         if (scene.name === "memory-alert") {
-          const GiB = 1024 ** 3;
           stats.memory = {
             totalBytes: 32 * GiB,
             freeBytes: 1.5 * GiB,

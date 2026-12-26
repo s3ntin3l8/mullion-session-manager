@@ -895,6 +895,7 @@
     {
       "name": "tasks-connection-lost",
       "path": "/",
+      "serial": true,
       "tags": ["check"],
       "viewports": ["desktop"],
       "steps": [
