@@ -138,6 +138,37 @@ describe("reconcileTasks — a 'blocked' hold that needs a person", () => {
     expect(row.mergeError).toBe(WAITING);
     expect(row.mergeWaiting).toBe(false);
   });
+
+  it("is not waiting with an unresolved review thread, running checks or not", async () => {
+    const { app, taskId } = await pendingMerge("blocked");
+    reconcilerMocks.mockFetchPullRequestReviewThreads.mockResolvedValue({
+      viewerLogin: null,
+      threads: [{ isResolved: false, comments: [{ author: "octocat", body: "Rename this." }] }],
+      truncated: false,
+    });
+    mockFetchCheckRunsForHead.mockResolvedValue([running]);
+
+    const row = await tick(app, taskId);
+
+    expect(row.mergeError).toContain("conversation");
+    expect(row.mergeWaiting).toBe(false);
+  });
+
+  it("is not waiting once a stalled status replaces the message", async () => {
+    const { app, taskId } = await pendingMerge("blocked");
+    const startedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+    mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "lint", conclusion: "success", status: "completed", app: "github-actions" },
+      { name: "codecov/patch", conclusion: null, status: "in_progress", app: "codecov", startedAt },
+    ]);
+    reconcilerMocks.mockFetchRunsForHead.mockResolvedValue([]);
+
+    const row = await tick(app, taskId);
+
+    expect(row.mergeError).toContain('"codecov/patch" has been pending');
+    expect(row.needsHumanReason).toBeNull();
+    expect(row.mergeWaiting).toBe(false);
+  });
 });
 
 describe("a waiting hold sent back to its worker", () => {

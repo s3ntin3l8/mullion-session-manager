@@ -857,6 +857,12 @@
         },
         {
           "waitFor": ".task-card-superseded:has-text(\"Done through #35\")"
+        },
+        {
+          "click": ".task-card-title:has-text(\"Show the running version on the about page\")"
+        },
+        {
+          "waitFor": "[data-testid=\"task-status-block\"]:has-text(\"Waiting for 1 check: visual / visual-check\")"
         }
       ],
       "emphasis": {
