@@ -21,9 +21,9 @@ import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js"
 
 // Every string in a `-c` value goes through this. On Windows the launch is
 // `bash.exe -lc "<command>"`, and Git Bash's reading of that command line turns
-// `\\\\` into `\\`, so an ordinary escaped path reached Codex with single
+// `\\` into `\`, so an ordinary escaped path reached Codex with single
 // backslashes and it exited at startup on the invalid TOML. Backslash, both
-// quotes and control characters are written as `\\uXXXX` there instead: the
+// quotes and control characters are written as `\uXXXX` there instead: the
 // text then holds only single backslashes, each before a `u`, and Codex still
 // decodes the exact path. It has to: Windows trust lookup compares the key to
 // the backslash path (ignoring ASCII case only), so a forward-slash key parses
@@ -487,9 +487,8 @@ export function resolveCodexAgentsSkillsDir(): string {
 // Never calls `smol-toml`'s stringifier — these are new, synthesized `-c`
 // arguments, not an edit to a user's existing file, so there is nothing to
 // round-trip or preserve; each override is built as a small, independently
-// valid TOML literal and escaped via `tomlString` (above; shared.js's, hoisted there
-// after Hermes review, PR #1300, once a third `-c`-builder function
-// needed the identical wrapping) before being shell-quoted as one
+// valid TOML literal and escaped via `tomlString` (the platform-aware wrapper above, over
+// shared.js's, hoisted there after Hermes review, PR #1300) before being shell-quoted as one
 // argument. `tomlString` is applied to the three env var names too even
 // though they're compile-time-constant ASCII identifiers that never need
 // it — one code path, no special case.
