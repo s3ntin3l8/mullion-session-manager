@@ -8,8 +8,9 @@ import { collectDeclaredDecisions } from "./task-decisions.js";
 /**
  * What the previous review round found, for a FOLLOW-UP review's delta
  * prompt — the last `## Round N` block of `tasks.reviewFindings`, plus the
- * head SHA that review covered. `undefined` for a first review, and after an
- * inconclusive one (there was nothing to follow up on).
+ * head SHA that review covered. `undefined` for a first review, after an
+ * inconclusive one (there was nothing to follow up on), and when the covered
+ * head was not recorded (a full review, rather than a delta with no base).
  *
  * Also `undefined` when the head has not moved since that review AND no worker
  * round has run since its verdict — which is what a human's "Re-review" is. A
@@ -24,7 +25,7 @@ export function priorRoundFor(
   task: typeof tasks.$inferSelect,
   headSha?: string | null,
 ): { reviewedSha: string | null; findings: string; approved?: boolean } | undefined {
-  if (!task.reviewFindings) return undefined;
+  if (!task.reviewFindings || !task.reviewCoveredHeadSha) return undefined;
   if (
     task.lastReviewVerdict !== "changes-requested" &&
     task.lastReviewVerdict !== "approved-with-suggestions"
@@ -35,14 +36,14 @@ export function priorRoundFor(
     task.claimedAt !== null &&
     task.lastReviewVerdictAt !== null &&
     task.claimedAt.getTime() > task.lastReviewVerdictAt.getTime();
-  if (!workerReturnedSinceVerdict && headSha && task.lastReviewedHeadSha === headSha) {
+  if (!workerReturnedSinceVerdict && headSha && task.reviewCoveredHeadSha === headSha) {
     return undefined;
   }
   const blocks = task.reviewFindings.split(/\n\n(?=## Round )/);
   const last = blocks[blocks.length - 1];
   return last
     ? {
-        reviewedSha: task.lastReviewedHeadSha,
+        reviewedSha: task.reviewCoveredHeadSha,
         findings: last,
         approved: task.lastReviewVerdict === "approved-with-suggestions",
       }

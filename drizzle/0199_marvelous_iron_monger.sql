@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `review_covered_head_sha` text;

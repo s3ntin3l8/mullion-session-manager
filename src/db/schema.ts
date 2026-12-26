@@ -1544,6 +1544,11 @@ export const tasks = sqliteTable(
     // is self-correcting (the very next ingest overwrites it), not a signal
     // that needs resetting on every resume path.
     lastReviewedHeadSha: text("last_reviewed_head_sha"),
+    // #4630 — the head the last review with a verdict covered: the delta base
+    // of the follow-up review. Only ingestReviewOutcome writes it, because
+    // lastReviewedHeadSha is also stamped with heads no review has read (a
+    // human-push re-arm, a CI park). Null means unknown: a full review.
+    reviewCoveredHeadSha: text("review_covered_head_sha"),
     // #3807 — the commit the current worker spell was seeded against. Written
     // by autoReturnTask when the round is seeded, and by Reject and a human
     // Retry when a human starts the next spell (neither clears

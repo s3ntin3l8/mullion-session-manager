@@ -631,6 +631,8 @@ async function ingestReviewOutcome(
   let reviewedHeadSha: string | undefined = input.reviewedHeadSha;
   // The pull request has commits this session's approval never covered.
   let headMoved = false;
+  // `reviewedHeadSha` is then only a guess, so it is not recorded as covered.
+  let coveredUnknown = false;
   if (reviewedHeadSha === undefined && task.prNumber !== null) {
     const repoRef = await resolveRepoRef(app, project);
     const cached = repoRef ? getPRsStatus(repoRef.owner, repoRef.repo) : null;
@@ -658,6 +660,7 @@ async function ingestReviewOutcome(
       const covered = await sessionReviewedHead(app, task, prHeadSha);
       if (covered === null && mustCompare) return deferIngest("the reviewed commit");
       reviewedHeadSha = covered ?? prHeadSha;
+      coveredUnknown = covered === null;
       headMoved = approving && reviewedHeadSha !== prHeadSha;
     }
   }
@@ -844,6 +847,10 @@ async function ingestReviewOutcome(
         ? { autoReturnCapAnnouncedAt: new Date(), needsHumanReason }
         : staleReviewFlagPatch(task)),
       ...(reviewedHeadSha !== undefined ? { lastReviewedHeadSha: reviewedHeadSha } : {}),
+      // An inconclusive review judged nothing, so it covered nothing.
+      ...(verdict !== "inconclusive" && !coveredUnknown && reviewedHeadSha !== undefined
+        ? { reviewCoveredHeadSha: reviewedHeadSha }
+        : {}),
     })
     .where(
       and(
