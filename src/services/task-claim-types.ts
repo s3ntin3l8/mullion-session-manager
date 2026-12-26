@@ -33,6 +33,8 @@ export type DispatchTaskOutcome =
         // Issue #2364 — an open GitHub `blocked_by` dependency; the task
         // stays `claimed` until the blocker closes.
         | "blocked-held"
+        // #4619 — a part of a running feature build.
+        | "feature-held"
         // #4354 — a started task is changing a file this task's issue names.
         | "file-overlap-held"
         // Issue #3341 — local Codex `/hooks` trust is pending; the task

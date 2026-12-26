@@ -1373,6 +1373,7 @@ export async function tasksRoute(app: FastifyInstance) {
           case "not-found":
             return reply.notFound();
           case "not-ready":
+          case "feature-held":
             return reply.conflict(outcome.detail ?? "Task is not ready");
           case "archived":
             return reply.conflict(outcome.detail ?? "Task is archived");

@@ -1,5 +1,6 @@
 // A card's place in its queue, and the "Do next" mark: the board's drop, its
 // claim at a position, and the mark's two routes.
+import { featureBuildHold } from "./task-feature-hold.js";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
@@ -128,6 +129,8 @@ export function markDoNext(
     if (task.status !== "backlog" && task.status !== "ready" && task.status !== "claimed") {
       return refused(`Only Backlog, Ready and queued tasks can be next (status: ${task.status})`);
     }
+    const featureHeld = featureBuildHold(tx, task);
+    if (featureHeld !== null) return refused(featureHeld);
     moved = task.status === "backlog";
     tx.update(tasks)
       .set({

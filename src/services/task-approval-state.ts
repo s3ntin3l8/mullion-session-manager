@@ -15,6 +15,8 @@ export interface ApprovalStateRow {
   reviewRunIngestedId: string | null;
   lastReviewVerdict: string | null;
   projectAutoApprove: boolean | null;
+  /** #4619 — a feature build is approved by a person. */
+  featureMode?: boolean | null;
   /** Optional so a row that omits it reads as none. */
   needsHumanReason?: string | null;
   /** The terminal failed-post hold, which sits beside any other reason (withAutoReturnCapped). */
@@ -57,7 +59,8 @@ export function deriveApprovalState(
   if (row.needsHumanReason === "review-post-failed" || row.reviewPostFailed === true) {
     return "awaiting-human";
   }
-  const sweepWillApprove = !!row.projectAutoApprove && row.prNumber !== null && taskMasterEnabled;
+  const sweepWillApprove =
+    !!row.projectAutoApprove && !row.featureMode && row.prNumber !== null && taskMasterEnabled;
   return sweepWillApprove ? "auto-pending" : "awaiting-human";
 }
 

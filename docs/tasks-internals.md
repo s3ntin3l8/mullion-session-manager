@@ -454,6 +454,29 @@ would also force `WEBHOOK_EVENTS_VERSION` (`github-webhook.ts`) up, which
 re-registers the hook on every connected project — accepted deferred cost,
 filed as a follow-up rather than bundled in.
 
+**Feature mode (#4619).** `tasks.featureMode` marks an epic's task as the
+build of the whole epic (`task-feature-mode.ts` starts and ends it,
+`task-feature-hold.ts` holds the sub-issues).
+
+- `featureBuildHold` is the one predicate. It is read by `enqueueTask` and
+  `enqueueRetry` inside their reservation transaction, by `markDoNext`, by
+  the auto-claim loop (`task-epic-claims.ts`, only to stay quiet), and by both dispatch paths, which
+  write the text on a queued task (`feature-held`: no slot, no give-up clock)
+  for a sub-issue added after it was queued. It matches a task's stored parent
+  against the epic task's issue URL, so a sighting without a parent (a
+  webhook) is only held once a poll has stored it. The start stamps the parent
+  on the sub-issue tasks that exist then.
+- The start reads GitHub, refuses, then adds the label, and only then writes.
+  A failed label write therefore leaves nothing held. The checks run again in
+  the transaction that sets the flag: a sub-issue is either claimed first (the
+  start is refused) or claimed after (it is held), never both.
+- The build is finished when the task is `cancelled`, or `done` with no pull
+  request left to merge. A trigger (`tasks_clear_feature_mode`) clears the
+  flag on every path to `cancelled`.
+- `attemptAutoApprove` returns before approving such a task, and
+  `deriveApprovalState` reports it `awaiting-human`. CI returns and rebases
+  still run.
+
 **Labeling a tracking epic today:** A `mullion-task`-labeled epic issue with
 `Manual: true` in its body is parked in `backlog` by `isManualOnly`
 (`task-watcher.ts`) and never auto-claimed. The `N/M` sub-issue progress

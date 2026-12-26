@@ -806,6 +806,7 @@ export async function createAutoApproveCandidate(
     autoReturnRounds: number;
     sessionId: number | null;
     lastPrReviewCommentAt: Date | null;
+    featureMode: boolean;
   }> = {},
 ) {
   const { tasks } = await import("../../src/db/schema.js");

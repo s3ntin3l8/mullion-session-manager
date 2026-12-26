@@ -1019,6 +1019,10 @@ async function attemptAutoApprove(
     return;
   }
 
+  // #4619 — a person approves a feature build. Below the conflict handling
+  // above, so its branch is still rebased.
+  if (task.featureMode) return;
+
   // #1334 — `mergeable === null` ("unknown", GitHub still computing after a
   // push) is neither confirmed-clean nor confirmed-dirty. The clearing block
   // above already requires `=== true` before trusting a resolved conflict as

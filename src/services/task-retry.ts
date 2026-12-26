@@ -1,3 +1,4 @@
+import { featureBuildHold } from "./task-feature-hold.js";
 import { and, eq } from "drizzle-orm";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import { proposalBlocksRun } from "./task-proposal.js";
@@ -87,6 +88,9 @@ export async function enqueueRetry(
     if (current.supersededAt !== null) {
       return { reserved: false as const, superseded: true as const };
     }
+    // #4619 — a part of a running feature build is not retried on its own.
+    const featureHeld = featureBuildHold(tx, current);
+    if (featureHeld !== null) return { reserved: false as const, featureHeld };
     // A cancelled task can hold a branch too (a rate-limit-parked ready task
     // whose issue was then closed or unlabelled), so the branch alone decides:
     // resetting it to ready would let the next claim delete the commits.
@@ -171,6 +175,9 @@ export async function enqueueRetry(
         reason: "not-failed",
         detail: "Task was filed by Mullion and needs a human Approve before it can run",
       };
+    }
+    if ("featureHeld" in reservation && reservation.featureHeld !== undefined) {
+      return { ok: false, reason: "not-failed", detail: reservation.featureHeld };
     }
     if ("superseded" in reservation && reservation.superseded) {
       app.log.info(

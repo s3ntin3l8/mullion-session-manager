@@ -1126,6 +1126,17 @@ describe("auto-approve hold reason on the task", () => {
   });
 });
 
+describe("auto-approve and a feature build (#4619)", () => {
+  it("leaves an approved, green feature task open for a person", async () => {
+    const { app, taskId } = await candidate({ featureMode: true });
+
+    await expectHeld(app, taskId);
+
+    const listed = await app.inject({ method: "GET", url: "/api/tasks" });
+    expect(listed.json()[0]).toMatchObject({ approvalState: "awaiting-human" });
+  });
+});
+
 describe("auto-approve dirty-tree streak (#3553)", () => {
   // Three consecutive dirty-tree auto-approve refusals park the task; a later
   // clean attempt clears the reason. The promote outcome is mocked — the

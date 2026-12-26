@@ -7,6 +7,7 @@ import { projects, tasks } from "../db/schema.js";
 // service can reuse them directly rather than reaching into routes/ — see
 // those files' own doc comments for the createSessionRecord/killSession and
 // buildLiveInfo/withLiveInfo/withLiveStatus split.
+import { featureBuildHold } from "./task-feature-hold.js";
 import { modelFamily, resolveTaskModelPatch } from "./task-model-patch.js";
 
 // Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
@@ -32,7 +33,13 @@ export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect; queueNotice: string | null }
   | {
       ok: false;
-      reason: "not-found" | "not-ready" | "archived" | "no-seed-channel" | "agent-quarantined";
+      reason:
+        | "not-found"
+        | "not-ready"
+        | "archived"
+        | "no-seed-channel"
+        | "agent-quarantined"
+        | "feature-held";
       detail?: string;
     };
 
@@ -189,6 +196,10 @@ export async function enqueueTask(
     if (!current || current.status !== "ready") {
       return { reserved: false as const, currentStatus: current?.status };
     }
+    // #4619 — inside the reservation, so a feature build that starts alongside
+    // either sees this claim or is seen by it.
+    const featureHeld = featureBuildHold(tx, current);
+    if (featureHeld !== null) return { reserved: false as const, featureHeld };
     const keptBranch = current.resumeQueued === true ? current.branchName : null;
     const patch: Partial<typeof tasks.$inferInsert> = {
       status: "claimed",
@@ -243,6 +254,9 @@ export async function enqueueTask(
     // Archived between the pre-check above and this transaction.
     if ("archived" in reserved) {
       return { ok: false, reason: "archived", detail: "Task is archived and cannot be claimed" };
+    }
+    if ("featureHeld" in reserved) {
+      return { ok: false, reason: "feature-held", detail: reserved.featureHeld };
     }
     return {
       ok: false,
