@@ -67,6 +67,7 @@ import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
 import { capDetail, TASK_LAUNCH_NEEDS, type DispatchHooks } from "./task-claim-types.js";
 import { holdForWorkerSlot, hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
+import { isSameCommit } from "./task-unchanged-round.js";
 
 export type RetryTaskOutcome =
   | { ok: true; session: Awaited<ReturnType<typeof withLiveStatus>>; seedDelivered: boolean }
@@ -701,8 +702,14 @@ async function retryOnHost(
     const roundStartHeadSha = await spellStartHead(worktree.path);
     // A park resume carries its round on, unless that round has committed
     // since it started. A human Retry is a spell of its own.
+    // The two starts can differ in length (a full sha or the status's short
+    // one), so they are compared as commits.
     const roundOwesCommit =
-      resumeSeed !== null && task.roundOwesCommit && roundStartHeadSha === task.roundStartHeadSha;
+      resumeSeed !== null &&
+      task.roundOwesCommit &&
+      roundStartHeadSha !== null &&
+      task.roundStartHeadSha !== null &&
+      isSameCommit(roundStartHeadSha, task.roundStartHeadSha);
 
     // No `worktree:` intent here (unlike claimTask's createSessionRecord
     // call) — the worktree above already exists on disk; `cwd` is used

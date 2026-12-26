@@ -21,6 +21,8 @@ import {
   setTask,
   mockSessionInfo,
   mockFinishedSessionIds,
+  mockPr,
+  ciRun,
   writeFindings,
   type TestApp,
 } from "../helpers/task-reconciler-harness.js";
@@ -41,7 +43,18 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { sessions } = await import("../../src/db/schema.js");
 
-const { mockResolveHostGitStatus, mockReseedTaskIfSessionExited } = reconcilerMocks;
+const {
+  mockResolveHostGitStatus,
+  mockReseedTaskIfSessionExited,
+  mockHermesUsable,
+  mockDispatchTaskReview,
+  mockResolveRepoRef,
+  mockResolveGitHubToken,
+  mockGetPullRequestByNumber,
+  mockMergePullRequest,
+  mockFetchRunsForHead,
+  mockPromoteTaskToPR,
+} = reconcilerMocks;
 
 const START = "startaaa";
 
@@ -182,6 +195,58 @@ describe("reconcileTasks — a round that added no commit waits for a person", (
       approvalState: "awaiting-human",
     });
     expect(sessionCount(app)).toBe(before);
+  });
+
+  it.each(["claude", "hermes"])(
+    "starts no %s review when the earlier review's handle is cleared",
+    async (reviewAgent) => {
+      const { app, taskId } = await round({
+        reviewAgent,
+        prNumber: 9,
+        reviewSessionId: null,
+        reviewFindingsIngestedSessionId: null,
+      });
+      mockResolveHostGitStatus.mockResolvedValue(gitStatus(START, true));
+      mockHermesUsable.mockReturnValue(true);
+      mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+      mockResolveGitHubToken.mockResolvedValue("t");
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: START }));
+      mockDispatchTaskReview.mockResolvedValue({ runId: "run-1" });
+      const before = sessionCount(app);
+
+      await reconcileTasks(app);
+      await reconcileTasks(app);
+
+      expect((await getTask(app, taskId)).needsHumanReason).toBe("no-progress");
+      expect(sessionCount(app)).toBe(before);
+      expect(mockDispatchTaskReview).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not auto-approve a parked task on its earlier approving verdict", async () => {
+    const { app, taskId } = await round({
+      prNumber: 9,
+      lastReviewVerdict: "approved",
+      lastAutoReturnReason: null,
+    });
+    const { projectId } = await getTask(app, taskId);
+    const url = `/api/projects/${projectId}`;
+    await app.inject({ method: "PATCH", url, payload: { autoApprove: true } });
+    mockResolveHostGitStatus.mockResolvedValue(gitStatus(START, true));
+    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+    mockResolveGitHubToken.mockResolvedValue("t");
+    mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: START }));
+    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+    mockPromoteTaskToPR.mockResolvedValue({ ok: true, prUrl: "u", prNumber: 9 });
+
+    await reconcileTasks(app);
+    await reconcileTasks(app);
+
+    expect(await getTask(app, taskId)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: "no-progress",
+    });
+    expect(mockMergePullRequest).not.toHaveBeenCalled();
   });
 
   it("reviews the same commit when a person asks for a re-review", async () => {
