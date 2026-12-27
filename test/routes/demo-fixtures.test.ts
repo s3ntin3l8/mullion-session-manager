@@ -65,6 +65,22 @@ describe("demo fixture routes", () => {
     await app.close();
   });
 
+  it("store what blocks a task's PR, for the tasks-pr-blocked scene", async () => {
+    process.env.MULLION_DEMO = "true";
+    const app = await buildApp();
+    const projectId = await project(app);
+    const blocked = { prBlockedNote: "CodeQL: 1 new alert", prBlockedKind: "code-scanning" };
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/demo/fixtures/tasks",
+      payload: { projectId, tasks: [{ title: "Blocked PR", status: "done", ...blocked }] },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().tasks[0]).toMatchObject(blocked);
+    await app.close();
+  });
+
   it("insert tasks in states the REST API refuses, with timestamps as dates", async () => {
     process.env.MULLION_DEMO = "true";
     const app = await buildApp();

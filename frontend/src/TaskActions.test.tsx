@@ -368,3 +368,57 @@ describe("TaskActions on an approved task whose merge is pending", () => {
     expect(screen.getByText(/needs merge/).parentElement).toHaveTextContent(mergeError);
   });
 });
+
+describe("TaskActions on a task with a blocked PR (#4637)", () => {
+  const NOTE = "CodeQL: 1 new alert";
+  const ALERTS = "https://github.com/o/r/security/code-scanning?query=pr%3A9+is%3Aopen";
+  const blocked = (overrides: Parameters<typeof makeTask>[0]) =>
+    makeTask({
+      id: 1,
+      status: "done",
+      prNumber: 9,
+      prUrl: "https://github.com/o/r/pull/9",
+      mergedAt: null,
+      prBlockedNote: NOTE,
+      prBlockedKind: "code-scanning",
+      ...overrides,
+    });
+  const alerts = () => screen.queryByRole("link", { name: "Open alerts" });
+
+  it("gives the note as why an approved task's PR waits, with the alerts link", () => {
+    render(<TaskActions task={blocked({})} />);
+    expect(screen.getByText("PR blocked.").parentElement).toHaveTextContent(`PR blocked. ${NOTE}.`);
+    expect(screen.queryByText(/Merge on approve is off/)).not.toBeInTheDocument();
+    expect(alerts()).toHaveAttribute("href", ALERTS);
+  });
+
+  it("shows the note beside an enabled Approve while reviewing", () => {
+    render(<TaskActions task={blocked({ status: "reviewing" })} />);
+    expect(screen.getByText("PR blocked.").parentElement).toHaveTextContent(NOTE);
+    expect(screen.getByRole("button", { name: "Approve task" })).toBeEnabled();
+    expect(alerts()).toHaveAttribute("href", ALERTS);
+  });
+
+  it.each(["done", "reviewing"] as const)(
+    "shows a recorded merge error instead of the note on a %s task",
+    (status) => {
+      render(<TaskActions task={blocked({ status, mergeError: "head branch was modified" })} />);
+      expect(screen.getByText(/head branch was modified/)).toBeInTheDocument();
+      expect(screen.queryByText(new RegExp(NOTE))).not.toBeInTheDocument();
+      expect(alerts()).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["checks", "conflict", "threads"] as const)("links no alerts for %s", (kind) => {
+    render(<TaskActions task={blocked({ prBlockedKind: kind })} />);
+    expect(alerts()).not.toBeInTheDocument();
+  });
+
+  it("reads as before without a note", () => {
+    render(<TaskActions task={blocked({ prBlockedNote: null, prBlockedKind: null })} />);
+    expect(screen.getByText("PR open — needs merge.").parentElement).toHaveTextContent(
+      "Merge on approve is off for this project.",
+    );
+    expect(screen.queryByText("PR blocked.")).not.toBeInTheDocument();
+  });
+});

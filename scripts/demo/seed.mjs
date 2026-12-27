@@ -866,6 +866,21 @@ export async function seedDemo({
           completedAt: ago(200),
         },
         {
+          // Approved, and a required check blocks the merge (tasks-pr-blocked
+          // scene). fake-github has no PR 36, so the sweep leaves the note.
+          title: "Sanitise the avatar upload file name",
+          status: "done",
+          prNumber: 36,
+          prUrl: prUrl("aurora-web", 36),
+          branchName: "fix/avatar-file-name",
+          agent: "claude",
+          claimedAt: ago(350),
+          startedAt: ago(345),
+          completedAt: ago(45),
+          prBlockedNote: "CodeQL: 1 new alert including 1 critical severity security vulnerability",
+          prBlockedKind: "code-scanning",
+        },
+        {
           // Its issue was closed by a PR stacked on it, so its own PR was
           // closed with nothing left (tasks-merge-pending scene).
           title: "Show the session count on the project row",
