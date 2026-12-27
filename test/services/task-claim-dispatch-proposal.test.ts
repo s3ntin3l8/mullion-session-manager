@@ -144,6 +144,7 @@ describe("a proposal edited after its approval (#4460)", () => {
       const { app, insert, getTask, edit, workers, close } = await setup();
       const first = insert(81, { boardOrder: 0 });
       const second = insert(82, { boardOrder: 1, queuedAt: new Date(), ...extra });
+      const third = insert(84, { boardOrder: 2, queuedAt: new Date() });
       const claim = await import("../../src/services/task-claim.js");
       const real = claim.dispatchClaimedTask;
       // The first dispatch takes no host, so the second is not put off as
@@ -158,7 +159,8 @@ describe("a proposal edited after its approval (#4460)", () => {
 
       expect(spy).toHaveBeenCalled();
       expect(getTask(second.id)).toMatchObject(sentBack);
-      expect(workers()).toBe(0);
+      expect(getTask(third.id).status).toBe("in_progress");
+      expect(workers()).toBe(1);
       await close();
     },
   );
