@@ -318,6 +318,26 @@ describe("holding a session review at the reviewer's usage limit", () => {
     await setTaskMaster(app, { reviewProviderAutoRetry: false });
   });
 
+  it("re-judges the park limit for an unchanged held and waiting review", async () => {
+    const { app, projectId, taskId } = await limitedReview();
+    await reconcileTasks(app);
+    const waiting = addTask(app, projectId);
+    await reconcileTasks(app);
+    const reasons = async () => [
+      (await getTask(app, taskId)).needsHumanReason,
+      (await getTask(app, waiting)).needsHumanReason,
+    ];
+    expect(await reasons()).toEqual([null, null]);
+
+    await setTaskMaster(app, { rateLimitMaxParkHours: 1 });
+    await reconcileTasks(app);
+    expect(await reasons()).toEqual(["rate-limited", "rate-limited"]);
+
+    await setTaskMaster(app, { rateLimitMaxParkHours: 48 });
+    await reconcileTasks(app);
+    expect(await reasons()).toEqual([null, null]);
+  });
+
   it("lets a human re-review a held task, also with another reviewer", async () => {
     const { app, sessionId, taskId } = await limitedReview();
     await reconcileTasks(app);

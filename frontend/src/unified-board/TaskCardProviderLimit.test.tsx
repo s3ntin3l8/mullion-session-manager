@@ -123,4 +123,18 @@ describe("a review held by the provider rate limit", () => {
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.getByText("provider quota exhausted, needs a human")).toBeInTheDocument();
   });
+
+  it("shows no round badge beside the quota badge", () => {
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "reviewing",
+        reviewSessionId: 7,
+        autoReturnRounds: 2,
+        needsHumanReason: "rate-limited",
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.queryByText(/Round \d/)).toBeNull();
+  });
 });

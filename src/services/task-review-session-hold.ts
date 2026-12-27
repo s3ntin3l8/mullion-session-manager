@@ -81,13 +81,21 @@ export async function holdLimitedReviewSession(
   if (reset === null) return held;
   // Stored in whole seconds.
   const resetAt = new Date(Math.floor(reset.getTime() / 1000) * 1000);
-  if (held && task.reviewProviderResetAt?.getTime() === resetAt.getTime()) return true;
+  // The park cap is judged again: time passes, and a human can raise it.
+  const flag = parkFlagPatch(app, task, resetAt, now);
+  if (
+    held &&
+    task.reviewProviderResetAt?.getTime() === resetAt.getTime() &&
+    Object.keys(flag).length === 0
+  ) {
+    return true;
+  }
   const updated = app.db
     .update(tasks)
     .set({
       reviewProviderLimitedSessionId: session.id,
       reviewProviderResetAt: resetAt,
-      ...parkFlagPatch(app, task, resetAt, now),
+      ...flag,
     })
     .where(
       and(
@@ -178,16 +186,18 @@ export function waitForLimitedReviewer(
     clearReviewerWait(app, task);
     return false;
   }
+  const flag = parkFlagPatch(app, task, limit.resetAt, now);
   if (
     task.reviewProviderLimitedSessionId !== limit.sessionId ||
-    task.reviewProviderResetAt?.getTime() !== limit.resetAt.getTime()
+    task.reviewProviderResetAt?.getTime() !== limit.resetAt.getTime() ||
+    Object.keys(flag).length > 0
   ) {
     app.db
       .update(tasks)
       .set({
         reviewProviderLimitedSessionId: limit.sessionId,
         reviewProviderResetAt: limit.resetAt,
-        ...parkFlagPatch(app, task, limit.resetAt, now),
+        ...flag,
       })
       .where(unreviewed(task.id))
       .run();
@@ -257,14 +267,16 @@ export async function releaseLimitedReviewSession(
   app: FastifyInstance,
   task: TaskRow,
 ): Promise<TaskRow | undefined> {
-  releasedByHuman.add(task.id);
   const sessionId = task.reviewSessionId;
   if (sessionId === null) {
+    releasedByHuman.add(task.id);
     clearReviewerWait(app, task);
     return app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
   }
   if (!(await endHeldSession(app, sessionId))) return undefined;
-  return clearHeldReview(app, task, sessionId, { reviewFindingsIngestedSessionId: null });
+  const cleared = clearHeldReview(app, task, sessionId, { reviewFindingsIngestedSessionId: null });
+  if (cleared) releasedByHuman.add(task.id);
+  return cleared;
 }
 
 /** The automatic retry: once the reset (plus the margin) has passed, at most

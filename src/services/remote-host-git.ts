@@ -190,12 +190,14 @@ const GIT_REBASE_REQUEST_TIMEOUT_MS = REBASE_REMOTE_WORST_CASE_MS + 30_000;
 // sessions facet's UPLOAD_REQUEST_TIMEOUT_MS (remote-host-sessions.ts).
 /** git-push.ts's GIT_TIMEOUT_MS is 120s (one `git push`, raised from 30s so
  * `--no-verify` doesn't have to also budget for a target repo's own
- * pre-push hook — see that file's header comment). Kept in lockstep with
- * that constant on purpose: falling behind it here is exactly the failure
+ * pre-push hook — see that file's header comment). Before that push the agent
+ * may spend 30s fetching the branch and 30s fetching the default branch
+ * (git-push-foreign.ts), plus its local compare reads. Kept above that sum
+ * on purpose: falling behind it here is exactly the failure
  * mode this whole block's own comment warns against — reporting
  * push-failed/host-unreachable on a remote push that's still legitimately
  * running. */
-const GIT_PUSH_REQUEST_TIMEOUT_MS = 140_000;
+const GIT_PUSH_REQUEST_TIMEOUT_MS = 200_000;
 /** The route's worst case: two fetches of FETCH_ORIGIN_TIMEOUT_MS (the default
  * branch only, then the full fallback), plus up to 15 sequential 10 s git
  * calls around them (repo probe, two default-branch lookups of up to 4

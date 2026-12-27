@@ -1,5 +1,5 @@
 // The tasks-merge-cancelled scene's approved task, held by a cancelled check.
-// Created, read back and removed like the tasks-detail one above, under a fixed id.
+// Created, read back and removed like seedTasksDetailCiTimeout in visual/hooks.mjs, under a fixed id.
 // A sibling of hooks.mjs, which is at the file-length limit.
 export async function seedTasksMergeCancelled(context, demoUrl, patchGet) {
   const projects = await (await context.request.get(`${demoUrl}/api/projects`)).json();

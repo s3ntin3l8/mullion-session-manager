@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { pushBranch } from "../../src/services/git-push.js";
 import { gitEnv } from "../../src/services/git-env.js";
+import { isUnpushedHoldSyncError } from "../../src/services/task-unpushed-hold.js";
 
 const BRANCH = "mullion/task-1";
 const TOKEN = "ghp_test_secret_token_do_not_leak_1234567890"; // pragma: allowlist secret
@@ -78,6 +79,8 @@ describe("pushBranch — commits someone else pushed to a task branch", () => {
 
     await expectRefused(human);
     const { detail } = await pushBranch(work, BRANCH, TOKEN);
+    // The card clears this error once the divergence resolves.
+    expect(isUnpushedHoldSyncError(detail)).toBe(true);
     expect(detail).toContain("human: fix");
     expect(detail).toContain(`rebase onto origin/${BRANCH}`);
   });

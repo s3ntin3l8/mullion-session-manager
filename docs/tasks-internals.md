@@ -838,7 +838,7 @@ on it — but a stuck **shell** job (a `until ...; do sleep 5; done` wait loop
 the worker started for its own gate run and never stopped) would otherwise
 hold the session at `derived.status === "background"` forever, since
 nothing re-stamps `backgroundTasksAt` after the final turn and the
-stale-latch sweep can't beat the claim-anchored budget. `isShellTailHandoff`
+stale-latch sweep can't beat the task budget. `isShellTailHandoff`
 (`task-reconciler.ts`) treats the worker's turn as finished once its turn
 ended since the claim and the ONLY thing keeping the session from deriving
 `finished` is outstanding **shell** tasks that have outlived
@@ -867,7 +867,7 @@ force-failed. The budget applies again once that window has elapsed.
 A worker that finished behind a shell tail with no commits is not salvaged either; its
 failure reason says so (`budget exceeded after N minutes; the worker had no commits and was
 waiting on a background shell job`, #3111). The shell-tail helpers live in `task-turn-signals.ts`.
-A finished worker whose worktree cannot be read at the deadline (its host is
+A finished worker whose worktree cannot be read when the budget runs out (its host is
 briefly unreachable, so the commits-past-base verdict is `unknown`) is neither
 salvaged nor failed at once (#2459): with Task Master enabled, the budget failure
 is deferred and the task stays `in_progress` across the first two consecutive unreadable

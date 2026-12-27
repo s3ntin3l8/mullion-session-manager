@@ -5,7 +5,8 @@
 export function fetchBranchHint(branchName: string): string {
   return (
     `Run \`git fetch origin\` first. If \`origin/${branchName}\` has commits you lack, rebase ` +
-    "onto that first so the push does not drop them"
+    'onto that first so the push does not drop them (a "do not switch, rebase onto, or create ' +
+    'another branch" rule is about branch identity, not this update of your own branch)'
   );
 }
 

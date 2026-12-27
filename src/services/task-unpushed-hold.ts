@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, isNull, like, or } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { ComparedPush } from "./git-push.js";
+import { FOREIGN_PUSH_ERROR_PREFIX } from "./git-push-foreign.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import {
   adoptHostRemoteHead,
@@ -75,6 +76,7 @@ export function isUnpushedHoldSyncError(error: string | null | undefined): boole
   if (!error) return false;
   return (
     error.startsWith(PUSH_HOLD_ERROR_PREFIX) ||
+    error.startsWith(FOREIGN_PUSH_ERROR_PREFIX) ||
     (error.startsWith(LEGACY_DIVERGED_ERROR_PREFIX) &&
       error.includes("so the push was not retried."))
   );
@@ -160,6 +162,7 @@ export async function holdForUnpushedHead(
           pendingRound,
           or(
             like(tasks.githubSyncError, `${PUSH_HOLD_ERROR_PREFIX}%`),
+            like(tasks.githubSyncError, `${FOREIGN_PUSH_ERROR_PREFIX}%`),
             like(
               tasks.githubSyncError,
               `${LEGACY_DIVERGED_ERROR_PREFIX}%so the push was not retried.%`,

@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { buildMergeConflictPrompt, buildRebasePrompt } from "../../src/services/task-prompt.js";
+import {
+  buildMergeConflictPrompt,
+  buildRebasePrompt,
+  buildReviewFeedbackPrompt,
+} from "../../src/services/task-prompt.js";
 
 // These tests live in their own file because task-prompt.test.ts is at its
 // max-file-lines ceiling (1365).
@@ -90,6 +94,12 @@ describe("rebase conflict prompts", () => {
     const out = buildMergeConflictPrompt({ ...base, reason: "it conflicts" });
     expect(out).toContain("rebase mullion/task-42 onto `origin/main`");
     expect(out).not.toMatch(/merge `origin\/main` into/);
+  });
+
+  it("says picking up the remote branch is not barred by the branch rule (#4409)", () => {
+    expect(buildReviewFeedbackPrompt({ ...base, findings: "x" })).toContain(
+      "rule is about branch identity, not this update of your own branch",
+    );
   });
 
   it("replays onto the remote task branch first and names the real base in the ls-tree hint", () => {

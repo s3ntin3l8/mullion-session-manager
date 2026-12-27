@@ -32,6 +32,7 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import { classifyProviderLimit, providerRetryDue } from "./review-provider-limit.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
+import { settleReviewerRelease } from "./task-review-session-hold.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { ingestReviewOutcome } from "./task-reconciler-review-ingest.js";
@@ -239,6 +240,8 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
           )
           .run();
         if (claimed.changes === 0) return;
+        // The review a human asked for goes to Hermes: nothing left to release.
+        settleReviewerRelease(task.id);
 
         const releaseClaim = (): void => {
           app.db
