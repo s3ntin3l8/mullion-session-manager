@@ -1172,6 +1172,36 @@ describe("projects route", () => {
       await app.close();
     });
 
+    it("lists no `origin` entry in remoteBranches for a clone with origin/HEAD (#4458)", async () => {
+      const { execFileSync } = await import("node:child_process");
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "projects-git-branches-clone-"));
+      const run = (args: string[]) =>
+        execFileSync("git", args, { cwd: root, stdio: "pipe", env: gitEnv() });
+      run(["init", "-b", "main", "source"]);
+      run(["-C", "source", "commit", "--allow-empty", "-m", "initial", "--no-verify"]);
+      run(["clone", "source", "clone"]);
+
+      const app = await buildApp();
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: {
+          createDir: true,
+          allowDuplicate: true,
+          name: "cloned-repo-branches",
+          cwd: path.join(root, "clone"),
+        },
+      });
+      const res = await app.inject({
+        method: "GET",
+        url: `/api/projects/${created.json().id}/git-branches`,
+      });
+      expect(res.json().remoteBranches).toEqual(["origin/main"]);
+
+      fs.rmSync(root, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("resolves defaultBranch from origin/HEAD for the promote/launcher base-ref pickers (issue #271 follow-up)", async () => {
       const { execFileSync } = await import("node:child_process");
       const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-git-branches-default-"));

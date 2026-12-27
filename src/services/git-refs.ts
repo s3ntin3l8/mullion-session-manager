@@ -174,21 +174,26 @@ export async function listBranches(
  * branch off a remote branch, not just a local one). Kept separate from
  * `listBranches` rather than folding into it: Source Control's own "Branches"
  * section already renders `listBranches`' result unchanged, and merging
- * remotes into that shape would silently change what it displays. Strips
- * the symbolic `origin/HEAD` entry (`for-each-ref` includes it, but it's
- * not a real ref a worktree can branch from). Returns `null` when `cwd`
+ * remotes into that shape would silently change what it displays. Drops
+ * symbolic refs such as `origin/HEAD` (which `%(refname:short)` would print
+ * as a bare `origin`, hence the full ref name). Returns `null` when `cwd`
  * isn't a git repo or `git` itself fails; never throws.
  */
 export async function listRemoteBranches(cwd: string): Promise<string[] | null> {
   if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
 
-  const output = await runGit(cwd, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]);
+  const output = await runGit(cwd, [
+    "for-each-ref",
+    "--format=%(refname)%09%(symref)",
+    "refs/remotes",
+  ]);
   if (output === null) return null;
 
   return output
     .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.endsWith("/HEAD"));
+    .map((line) => line.split("\t"))
+    .filter(([ref, symref]) => ref && !symref)
+    .map(([ref]) => ref.slice("refs/remotes/".length));
 }
 
 /**

@@ -34,6 +34,10 @@ function commitAll(cwd: string, message: string) {
   git(cwd, ["commit", "-m", message, "--no-verify"]);
 }
 
+function commitAllowEmpty(cwd: string) {
+  git(cwd, ["commit", "--allow-empty", "-m", "initial", "--no-verify"]);
+}
+
 describe("listBranches", () => {
   let tmpDir: string;
 
@@ -265,6 +269,17 @@ describe("listRemoteBranches (issue #271)", () => {
     expect(remoteBranches).toContain("origin/main");
     expect(remoteBranches).toContain("origin/feature/x");
     expect(remoteBranches).not.toContain("origin/HEAD");
+    expect(remoteBranches).not.toContain("origin");
+  });
+
+  it("keeps a real branch whose last segment is HEAD", async () => {
+    git(remoteDir, ["init", "--bare", "-b", "main"]);
+    initRepo(tmpDir);
+    commitAllowEmpty(tmpDir);
+    git(tmpDir, ["remote", "add", "origin", remoteDir]);
+    git(tmpDir, ["push", "origin", "main:refs/heads/feature/HEAD"]);
+
+    expect(await listRemoteBranches(tmpDir)).toEqual(["origin/feature/HEAD"]);
   });
 });
 
