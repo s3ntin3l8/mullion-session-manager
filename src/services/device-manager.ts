@@ -361,6 +361,9 @@ export const REVERSE_REMOVE_TIMEOUT_MS = 2_000;
 // The longest a server shutdown waits for devices to let go. Above the WDA
 // runner's 5 s SIGTERM grace, so a stubborn xcodebuild still gets its SIGKILL.
 export const DETACH_TIMEOUT_MS = 8_000;
+/** How long a reattach keeps listing for a live scope's emulator before calling it
+ * gone. Under REMOTE_DEVICE_START_TIMEOUT_MS, so the panel still gets the error. */
+export const REATTACH_LIST_TIMEOUT_MS = 8_000;
 
 /** `promise`, or a rejection once `ms` has passed. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -1726,9 +1729,17 @@ export class DeviceManager {
       // getDevices()): an emulator still coming up is listed `offline`, and
       // getDevices() would drop it and have this kill a booting emulator.
       // attach() then waits for it to reach `device` (#3737).
-      const liveStates = await adbCall(this.opts.adbServerPort, () =>
-        listAdbSerialStates(this.serverClient),
-      );
+      //
+      // One missing listing proves nothing after a restart (a just-launched
+      // emulator, or a restarted adb server that has not rediscovered it).
+      const list = () =>
+        adbCall(this.opts.adbServerPort, () => listAdbSerialStates(this.serverClient));
+      const deadline = Date.now() + REATTACH_LIST_TIMEOUT_MS;
+      let liveStates = await list();
+      while (!liveStates.has(serial) && Date.now() < deadline) {
+        await sleepUnref(BOOT_POLL_INTERVAL_MS);
+        liveStates = await list();
+      }
       this.assertPortAvailable(port, opts.id);
       if (!liveStates.has(serial)) {
         // Confirmed gone, not just unreachable — safe, and necessary (so a
