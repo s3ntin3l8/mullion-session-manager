@@ -37,11 +37,26 @@ export const lateIngestFailures = new Map<
   { key: string; count: number; nextAttemptAt: number }
 >();
 
-/** Test hook: forget every remembered late-read key and ignored file hash. */
+/** Per task: the verdict file and last output of a quiet reviewer, and since
+ * when (on this host's clock) both have been unchanged. See
+ * task-quiet-verdict.ts. */
+export const quietVerdictSeen = new Map<
+  number,
+  {
+    sessionId: number;
+    round: number;
+    contentHash: string;
+    lastActivityAt: number | null;
+    since: number;
+  }
+>();
+
+/** Test hook: forget every remembered late-read key, file hash and quiet verdict. */
 export function resetLateFindingsCaches(): void {
   lastLateReadKey.clear();
   ignoredUnstructured.clear();
   lateIngestFailures.clear();
+  quietVerdictSeen.clear();
 }
 
 /**

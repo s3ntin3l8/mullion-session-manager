@@ -1477,6 +1477,22 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   configure the GitHub-side relay's prompt only. Task Master reviews, including
   Hermes as the review agent, always use `buildReviewPrompt`.
 
+  A structured verdict (the file parses as the JSON above, not the freeform
+  fallback) is normally read once the review session is `finished` or `exited`.
+  A lost or broken agent hook sends neither, so it is also used when the session
+  is quiet (#4652): not `busy` (and with no tool, subagent, compaction or
+  background task still in flight, whatever the status reads), not waiting for a permission, plan decision,
+  answer or gate, and both the file's content and the session's last output time
+  unchanged since a tick at least `QUIET_VERDICT_MS` (2 minutes,
+  `task-quiet-verdict.ts`) ago. The last output time is only compared with
+  itself, so a remote host's clock does not matter, and what was seen is kept in
+  memory, so a backend restart starts the wait again. Such a verdict counts as a
+  finished review (auto-return, suggestions round, auto-approve), and one warning
+  with the task, session, host and agent is logged so the broken hooks can be
+  found. A freeform or half-written file still needs `finished` or an exit. Since
+  no finished turn then proves the file is this reviewer's own, a review is not
+  spawned while the round's old findings file cannot be removed.
+
   A missing file is treated as **inconclusive**, not "no findings" and not
   "approved" — but not on the very first tick that observes it missing.
   `task-reconciler-review-ingest.ts`'s `processReviewingTasks` only accepts a missing file
