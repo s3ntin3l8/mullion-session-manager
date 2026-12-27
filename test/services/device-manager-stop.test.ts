@@ -5,6 +5,7 @@ import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import type * as ChildProcess from "node:child_process";
+import type * as Fs from "node:fs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +14,20 @@ import path from "node:path";
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return mockChildProcessSpawn(actual);
+});
+
+// Runs between createReadStream() and its 'open' event, which comes a turn later.
+let onStreamCreated: (stream: Fs.ReadStream) => void = () => {};
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  return {
+    ...actual,
+    createReadStream: (file: string) => {
+      const stream = actual.createReadStream(file);
+      onStreamCreated(stream);
+      return stream;
+    },
+  };
 });
 
 let mockDeviceList: Array<{ serial: string }> = [];
@@ -49,8 +64,9 @@ function scrcpyClient() {
   };
 }
 const mockStart = vi.fn(async () => scrcpyClient());
+const mockPushServer = vi.fn(async () => {});
 vi.mock("@yume-chan/adb-scrcpy", () => ({
-  AdbScrcpyClient: { pushServer: vi.fn(async () => {}), start: mockStart },
+  AdbScrcpyClient: { pushServer: mockPushServer, start: mockStart },
   AdbScrcpyOptionsLatest: class {},
 }));
 
@@ -102,6 +118,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 beforeEach(() => {
   mockDeviceList = [{ serial: PHONE }, { serial: "emulator-5554" }];
   vi.clearAllMocks();
+  onStreamCreated = () => {};
 });
 
 describe("stopping a device while it connects", () => {
@@ -125,6 +142,25 @@ describe("stopping a device while it connects", () => {
     expect(mockStart).not.toHaveBeenCalled();
     expect(device.toInfo().status).toBe("exited");
     expect(exited).toHaveBeenCalledTimes(1);
+    expect(onSpawnError).not.toHaveBeenCalled();
+  });
+
+  it("pushes nothing when stopped while the scrcpy server file opens", async () => {
+    const { manager, onSpawnError } = build();
+    let opening: Fs.ReadStream | undefined;
+    let stopped: Promise<void> | undefined;
+    onStreamCreated = (stream) => {
+      opening = stream;
+      stopped = manager.terminate("1", "physical");
+    };
+    const device = await manager.getOrCreate(phone);
+    await vi.waitFor(() => expect(opening).toBeDefined());
+    await stopped;
+    await settle();
+
+    expect(opening?.destroyed).toBe(true);
+    expect(mockPushServer).not.toHaveBeenCalled();
+    expect(device.toInfo()).toMatchObject({ status: "exited", error: null });
     expect(onSpawnError).not.toHaveBeenCalled();
   });
 

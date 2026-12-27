@@ -812,6 +812,7 @@ export class Device {
         // hit a newer emulator. Only a late adb connection is ours to close.
         this.status = "exited";
         await this.adb?.close().catch(() => {});
+        this.adb = null;
         return;
       }
       this.status = "error";
@@ -886,7 +887,7 @@ export class Device {
       this.status = "streaming";
     } catch (err) {
       this.status = this.stopped ? "exited" : "error";
-      this.lastError = err instanceof Error ? err.message : String(err);
+      if (!this.stopped) this.lastError = err instanceof Error ? err.message : String(err);
       // See this method's own comment — only what THIS attempt opened,
       // never the scope.
       await this.adb?.close().catch(() => {});
@@ -938,7 +939,7 @@ export class Device {
       this.status = "streaming";
     } catch (err) {
       this.status = this.stopped ? "exited" : "error";
-      this.lastError = err instanceof Error ? err.message : String(err);
+      if (!this.stopped) this.lastError = err instanceof Error ? err.message : String(err);
       // See attach()'s own comment — only what THIS attempt opened; there is
       // no scope to leave alone here in the first place.
       await this.adb?.close().catch(() => {});
@@ -994,6 +995,8 @@ export class Device {
         cause: err,
       });
     }
+    if (this.stopped) nodeStream.destroy();
+    this.assertNotStopped();
     // Node's own web-streams ReadableStream and @yume-chan/stream-extra's
     // (a structurally-identical, DOM-independent redeclaration — see that
     // package's own types.d.ts) are not nominally the same type, hence
