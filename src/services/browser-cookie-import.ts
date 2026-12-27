@@ -105,34 +105,36 @@ function withScratchCopy<T>(
   }
 }
 
-// moz_cookies columns are stable across Firefox versions for the ones read
-// here (name/value/host/path/expiry/isSecure/isHttpOnly) — cookies.sqlite
-// stores values in plaintext, unlike Chrome's OS-keychain-encrypted store,
-// so no decryption step is needed at all.
+// cookies.sqlite stores values in plaintext, unlike Chrome's encrypted store,
+// so no decryption step is needed. From schema version 16 (Firefox 142)
+// moz_cookies.expiry is in milliseconds, before that in seconds.
+function readFirefoxRows(db: Database.Database): ImportedCookie[] {
+  const expiryInMs = (db.pragma("user_version", { simple: true }) as number) >= 16;
+  const rows = db
+    .prepare(`SELECT name, value, host, path, expiry, isSecure, isHttpOnly FROM moz_cookies`)
+    .all() as Array<{
+    name: string;
+    value: string;
+    host: string;
+    path: string;
+    expiry: number;
+    isSecure: number;
+    isHttpOnly: number;
+  }>;
+  return rows.map((row) => ({
+    name: row.name,
+    value: row.value,
+    domain: row.host,
+    path: row.path,
+    // 0 means session cookie.
+    expires: row.expiry > 0 ? (expiryInMs ? Math.floor(row.expiry / 1000) : row.expiry) : undefined,
+    httpOnly: row.isHttpOnly === 1,
+    secure: row.isSecure === 1,
+  }));
+}
+
 export function readFirefoxCookies(profileCookiesPath: string): ImportedCookie[] {
-  return withScratchCopy(profileCookiesPath, firefoxAllowedRoots(), (db) => {
-    const rows = db
-      .prepare(`SELECT name, value, host, path, expiry, isSecure, isHttpOnly FROM moz_cookies`)
-      .all() as Array<{
-      name: string;
-      value: string;
-      host: string;
-      path: string;
-      expiry: number;
-      isSecure: number;
-      isHttpOnly: number;
-    }>;
-    return rows.map((row) => ({
-      name: row.name,
-      value: row.value,
-      domain: row.host,
-      path: row.path,
-      // moz_cookies.expiry is already Unix seconds; 0 means session cookie.
-      expires: row.expiry > 0 ? row.expiry : undefined,
-      httpOnly: row.isHttpOnly === 1,
-      secure: row.isSecure === 1,
-    }));
-  });
+  return withScratchCopy(profileCookiesPath, firefoxAllowedRoots(), readFirefoxRows);
 }
 
 // Chrome's "Basic" (no OS keyring daemon) encryption scheme for "v10"-
@@ -151,8 +153,7 @@ export function readFirefoxCookies(profileCookiesPath: string): ImportedCookie[]
 const CHROME_LINUX_BASIC_KEY = crypto.pbkdf2Sync("peanuts", "saltysalt", 1, 16, "sha1");
 const CHROME_LINUX_BASIC_IV = Buffer.from(" ".repeat(16), "utf8");
 
-function decryptChromeValue(encrypted: Buffer): string | null {
-  if (encrypted.length === 0) return "";
+function decryptChromeValue(encrypted: Buffer): Buffer | null {
   const prefix = encrypted.subarray(0, 3).toString("utf8");
   if (prefix !== "v10" && prefix !== "v11") {
     // Pre-encryption-era Chrome (older, rare) stores the plaintext value in
@@ -168,7 +169,7 @@ function decryptChromeValue(encrypted: Buffer): string | null {
       CHROME_LINUX_BASIC_IV,
     );
     decipher.setAutoPadding(true);
-    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   } catch {
     return null; // OS-keyring-backed encryption in use — can't decrypt without it.
   }
@@ -184,43 +185,63 @@ function chromeTimeToUnixSeconds(chromeMicroseconds: number): number | undefined
   return Math.round(chromeMicroseconds / 1_000_000 - CHROME_EPOCH_OFFSET_SECONDS);
 }
 
-export function readChromeCookies(profileCookiesPath: string): ImportedCookie[] {
-  return withScratchCopy(profileCookiesPath, chromeAllowedRoots(), (db) => {
-    const rows = db
-      .prepare(
-        `SELECT name, value, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly FROM cookies`,
-      )
-      .all() as Array<{
-      name: string;
-      value: string;
-      encrypted_value: Buffer;
-      host_key: string;
-      path: string;
-      expires_utc: number;
-      is_secure: number;
-      is_httponly: number;
-    }>;
+// From cookie database version 24 (Chrome 130) the plaintext starts with the
+// SHA-256 of host_key. Returns null when it doesn't match.
+function stripHostHash(plaintext: Buffer, hostKey: string): Buffer | null {
+  const hash = crypto.createHash("sha256").update(hostKey).digest();
+  return plaintext.subarray(0, hash.length).equals(hash) ? plaintext.subarray(hash.length) : null;
+}
 
-    const cookies: ImportedCookie[] = [];
-    for (const row of rows) {
-      const decrypted =
-        row.encrypted_value && row.encrypted_value.length > 0
-          ? decryptChromeValue(row.encrypted_value)
-          : row.value;
-      if (decrypted === null) continue; // couldn't decrypt (OS-keyring-backed) — skip, don't guess
+function chromeDbVersion(db: Database.Database): number {
+  // No meta table means a database older than any version checked here.
+  if (!db.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'meta'`).get()) return 0;
+  const row = db.prepare(`SELECT value FROM meta WHERE key = 'version'`).get() as
+    { value: string } | undefined;
+  return Number(row?.value ?? 0);
+}
 
-      cookies.push({
-        name: row.name,
-        value: decrypted,
-        domain: row.host_key,
-        path: row.path,
-        expires: chromeTimeToUnixSeconds(row.expires_utc),
-        httpOnly: row.is_httponly === 1,
-        secure: row.is_secure === 1,
-      });
+function readChromeRows(db: Database.Database): ImportedCookie[] {
+  const hostHashed = chromeDbVersion(db) >= 24;
+  const rows = db
+    .prepare(
+      `SELECT name, value, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly FROM cookies`,
+    )
+    .all() as Array<{
+    name: string;
+    value: string;
+    encrypted_value: Buffer;
+    host_key: string;
+    path: string;
+    expires_utc: number;
+    is_secure: number;
+    is_httponly: number;
+  }>;
+
+  const cookies: ImportedCookie[] = [];
+  for (const row of rows) {
+    let value = row.value;
+    if (row.encrypted_value && row.encrypted_value.length > 0) {
+      let plaintext = decryptChromeValue(row.encrypted_value);
+      if (plaintext && hostHashed) plaintext = stripHostHash(plaintext, row.host_key);
+      if (!plaintext) continue; // couldn't decrypt (OS-keyring-backed) — skip, don't guess
+      value = plaintext.toString("utf8");
     }
-    return cookies;
-  });
+
+    cookies.push({
+      name: row.name,
+      value,
+      domain: row.host_key,
+      path: row.path,
+      expires: chromeTimeToUnixSeconds(row.expires_utc),
+      httpOnly: row.is_httponly === 1,
+      secure: row.is_secure === 1,
+    });
+  }
+  return cookies;
+}
+
+export function readChromeCookies(profileCookiesPath: string): ImportedCookie[] {
+  return withScratchCopy(profileCookiesPath, chromeAllowedRoots(), readChromeRows);
 }
 
 export function readBrowserCookies(
@@ -247,63 +268,7 @@ export function readBrowserCookiesFromBuffer(
 
   const db = new Database(scratchPath, { readonly: true });
   try {
-    if (browser === "firefox") {
-      const rows = db
-        .prepare(`SELECT name, value, host, path, expiry, isSecure, isHttpOnly FROM moz_cookies`)
-        .all() as Array<{
-        name: string;
-        value: string;
-        host: string;
-        path: string;
-        expiry: number;
-        isSecure: number;
-        isHttpOnly: number;
-      }>;
-      return rows.map((row) => ({
-        name: row.name,
-        value: row.value,
-        domain: row.host,
-        path: row.path,
-        expires: row.expiry > 0 ? row.expiry : undefined,
-        httpOnly: row.isHttpOnly === 1,
-        secure: row.isSecure === 1,
-      }));
-    } else {
-      const rows = db
-        .prepare(
-          `SELECT name, value, encrypted_value, host_key, path, expires_utc, is_secure, is_httponly FROM cookies`,
-        )
-        .all() as Array<{
-        name: string;
-        value: string;
-        encrypted_value: Buffer;
-        host_key: string;
-        path: string;
-        expires_utc: number;
-        is_secure: number;
-        is_httponly: number;
-      }>;
-
-      const cookies: ImportedCookie[] = [];
-      for (const row of rows) {
-        const decrypted =
-          row.encrypted_value && row.encrypted_value.length > 0
-            ? decryptChromeValue(row.encrypted_value)
-            : row.value;
-        if (decrypted === null) continue;
-
-        cookies.push({
-          name: row.name,
-          value: decrypted,
-          domain: row.host_key,
-          path: row.path,
-          expires: chromeTimeToUnixSeconds(row.expires_utc),
-          httpOnly: row.is_httponly === 1,
-          secure: row.is_secure === 1,
-        });
-      }
-      return cookies;
-    }
+    return browser === "firefox" ? readFirefoxRows(db) : readChromeRows(db);
   } finally {
     db.close();
     fs.rmSync(scratchPath, { force: true });

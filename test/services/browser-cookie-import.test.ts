@@ -4,7 +4,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readFirefoxCookies, readChromeCookies } from "../../src/services/browser-cookie-import.js";
+import {
+  readFirefoxCookies,
+  readChromeCookies,
+  readBrowserCookies,
+  readBrowserCookiesFromBuffer,
+} from "../../src/services/browser-cookie-import.js";
 
 // Real SQLite fixture files built with the exact same column shapes
 // Firefox's cookies.sqlite and Chrome's Cookies file use — see browser-
@@ -16,13 +21,13 @@ import { readFirefoxCookies, readChromeCookies } from "../../src/services/browse
 const CHROME_LINUX_BASIC_KEY = crypto.pbkdf2Sync("peanuts", "saltysalt", 1, 16, "sha1");
 const CHROME_LINUX_BASIC_IV = Buffer.from(" ".repeat(16), "utf8");
 
-function encryptChromeValue(plaintext: string): Buffer {
+function encryptChromeValue(plaintext: string | Buffer): Buffer {
   const cipher = crypto.createCipheriv(
     "aes-128-cbc",
     CHROME_LINUX_BASIC_KEY,
     CHROME_LINUX_BASIC_IV,
   );
-  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const encrypted = Buffer.concat([cipher.update(Buffer.from(plaintext)), cipher.final()]);
   return Buffer.concat([Buffer.from("v10", "utf8"), encrypted]);
 }
 
@@ -300,5 +305,78 @@ describe("readChromeCookies", () => {
 
   it("rejects a path outside known Chrome profile directories", () => {
     expect(() => readChromeCookies("/etc/passwd")).toThrow(/known browser profile directory/i);
+  });
+});
+
+describe("database versions, through the path and upload variants", () => {
+  const readers = {
+    path: readBrowserCookies,
+    upload: (browser: "chrome" | "firefox", dbPath: string) =>
+      readBrowserCookiesFromBuffer(browser, fs.readFileSync(dbPath)),
+  };
+
+  function firefoxDb(userVersion: number, expiry: number): string {
+    const dbPath = tmpDbPath(".mozilla/firefox/abcd1234.default");
+    const db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE moz_cookies (
+        name TEXT, value TEXT, host TEXT, path TEXT,
+        expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER
+      );
+    `);
+    db.pragma(`user_version = ${userVersion}`);
+    db.prepare(`INSERT INTO moz_cookies VALUES ('sid', 'v', 'example.com', '/', ?, 0, 0)`).run(
+      expiry,
+    );
+    db.close();
+    return dbPath;
+  }
+
+  function chromeDb(version: number | null, cookies: Record<string, Buffer>): string {
+    const dbPath = tmpDbPath(".config/google-chrome/Default");
+    const db = new Database(dbPath);
+    db.exec(`
+      CREATE TABLE cookies (
+        name TEXT, value TEXT, encrypted_value BLOB, host_key TEXT, path TEXT,
+        expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER
+      );
+    `);
+    if (version !== null) {
+      db.exec(`CREATE TABLE meta (key LONGVARCHAR PRIMARY KEY, value LONGVARCHAR)`);
+      db.prepare(`INSERT INTO meta VALUES ('version', ?)`).run(String(version));
+    }
+    const insert = db.prepare(
+      `INSERT INTO cookies VALUES (?, '', ?, '.example.com', '/', 0, 0, 0)`,
+    );
+    for (const [name, encrypted] of Object.entries(cookies)) insert.run(name, encrypted);
+    db.close();
+    return dbPath;
+  }
+
+  const hostHash = (host: string) => crypto.createHash("sha256").update(host).digest();
+
+  describe.each(Object.entries(readers))("%s variant", (_variant, read) => {
+    it.each([
+      [15, 2000000000],
+      [16, 2000000000123],
+    ])("returns a Firefox schema %i expiry in seconds", (userVersion, expiry) => {
+      expect(read("firefox", firefoxDb(userVersion, expiry))[0].expires).toBe(2000000000);
+    });
+
+    it.each([null, 23])("keeps the whole Chrome plaintext at version %s", (version) => {
+      const dbPath = chromeDb(version, { sid: encryptChromeValue("token") });
+
+      expect(read("chrome", dbPath).map((c) => c.value)).toEqual(["token"]);
+    });
+
+    it("strips the host hash from version 24 and skips a cookie whose hash is wrong", () => {
+      const dbPath = chromeDb(24, {
+        sid: encryptChromeValue(Buffer.concat([hostHash(".example.com"), Buffer.from("token")])),
+        other: encryptChromeValue(Buffer.concat([hostHash("evil.test"), Buffer.from("token")])),
+        short: encryptChromeValue("token"),
+      });
+
+      expect(read("chrome", dbPath).map((c) => [c.name, c.value])).toEqual([["sid", "token"]]);
+    });
   });
 });

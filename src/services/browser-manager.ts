@@ -41,6 +41,26 @@ export interface LaunchCookie {
   secure: boolean;
 }
 
+/** addCookies() rejects the whole batch for one invalid cookie, so on failure
+ * each is added on its own. The error thrown for the skipped ones carries only
+ * their number: Playwright's own could name a cookie. */
+async function addCookiesSkippingRejected(
+  context: BrowserContext,
+  cookies: LaunchCookie[],
+): Promise<void> {
+  try {
+    await context.addCookies(cookies);
+  } catch {
+    let skipped = 0;
+    for (const cookie of cookies) {
+      await context.addCookies([cookie]).catch(() => skipped++);
+    }
+    if (skipped > 0) {
+      throw new Error(`Skipped ${skipped} of ${cookies.length} cookies the browser rejected`);
+    }
+  }
+}
+
 export interface BrowserManagerOptions {
   /** Mirrors BROWSER_ENABLED — false makes every method throw rather than
    * silently no-op, so a misconfigured caller fails loudly instead of
@@ -559,7 +579,7 @@ export class BrowserManager {
     if (this.loadCookies) {
       try {
         const cookies = await this.loadCookies(projectId);
-        if (cookies.length > 0) await context.addCookies(cookies);
+        if (cookies.length > 0) await addCookiesSkippingRejected(context, cookies);
       } catch (err) {
         // Best-effort — a project with no imported cookie profile (the
         // common case) or a decrypt failure shouldn't block launching the
