@@ -24,7 +24,8 @@
 // master is in, and Windows then refuses masters from another outer job (an
 // agent restarted inside a new one, issue #4588). So there are several parent
 // jobs ("slots"): a master takes the first that accepts it, and the cap is
-// divided between those that have processes (balancePoolJobs).
+// divided between those that have processes (balancePoolJobs). A job keeps its
+// nesting while any handle to it is open, so the agent releases an empty slot.
 //
 // The kernel32 calls go through Node's built-in FFI (node:ffi), so no native
 // module is needed. Where it is not available, createSessionJob() and
@@ -99,9 +100,10 @@ export function poolSlotNames(name) {
 
 /**
  * Divides a CPU rate of `rate` between the parent jobs that have processes, so
- * that their caps sum to at most `rate`. The empty ones get the same cap; who
- * joins one balances again. A job that cannot be queried counts as occupied.
- * False when Windows refused a cap.
+ * that their caps sum to at most the larger of `rate` and the number of those
+ * jobs (1 is the lowest rate Windows accepts). The empty ones get the same cap;
+ * who joins one balances again. A job that cannot be queried counts as
+ * occupied. False when Windows refused a cap.
  */
 export function balancePoolJobs(jobs, rate) {
   const occupied = jobs.filter((job) => job.pids()?.length !== 0).length;
@@ -234,6 +236,8 @@ export function joinPoolJob(name, rate) {
   });
   if (joined && rate) {
     const jobs = poolSlotNames(name).map(openPoolJob).filter(Boolean);
+    // A refused cap does not stop the session: the agent divides again right
+    // after the launch, and logs it (scope/windows.ts).
     balancePoolJobs(jobs, rate);
     for (const job of jobs) job.close();
   }

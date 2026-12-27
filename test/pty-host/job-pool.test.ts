@@ -102,6 +102,19 @@ describe("the parent job over a stand-in kernel32", () => {
     expect(refused.functions.SetInformationJobObject).not.toHaveBeenCalled();
   });
 
+  it("joins even when the cap is refused", async () => {
+    const { job } = await load({ SetInformationJobObject: () => 0 });
+    expect(job.joinPoolJob("pool", 800)).toBe(true);
+  });
+
+  it("gives every job 1 when the rate is lower than the occupied ones", async () => {
+    const { job } = await load();
+    const caps = [vi.fn(() => true), vi.fn(() => true), vi.fn(() => true)];
+    const jobs = caps.map((setCpuHardCap) => ({ pids: () => [1], setCpuHardCap }));
+    expect(job.balancePoolJobs(jobs, 2)).toBe(true);
+    for (const cap of caps) expect(cap).toHaveBeenCalledWith(1);
+  });
+
   it("takes the next parent job when one refuses, and divides the cap", async () => {
     let attempts = 0;
     const { job, functions } = await load({
@@ -282,7 +295,7 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     vi.unstubAllEnvs();
   }, 90_000);
 
-  it("limits both, and their caps sum to at most the configured one", async () => {
+  async function setup() {
     vi.stubEnv("MULLION_HOME", "");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pty-pool-outer-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }));
@@ -321,6 +334,11 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
       const session = pidsOf(openSessionJob(sessionSocketPath(dir, id)));
       return session.length > 0 && session.every((pid) => pool.includes(pid));
     };
+    return { backend, cores, rate, first, second, startFromOuterJob, sessionIn };
+  }
+
+  it("limits both, and their caps sum to at most the configured one", async () => {
+    const { backend, cores, rate, first, second, startFromOuterJob, sessionIn } = await setup();
 
     startFromOuterJob("1");
     expect(sessionIn(first, "1")).toBe(true);
@@ -336,5 +354,22 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     await backend.stop("2");
     await backend.sampleCpu(["1"]);
     expect(rateOf(first)).toBe(rate);
+  }, 120_000);
+
+  it("lets another outer job join a parent job whose sessions have ended", async () => {
+    const { backend, rate, first, startFromOuterJob, sessionIn } = await setup();
+
+    startFromOuterJob("1");
+    expect(sessionIn(first, "1")).toBe(true);
+    // The agent now holds the parent job.
+    await backend.sampleCpu(["1"]);
+    await backend.stop("1");
+    await vi.waitFor(() => expect(pidsOf(openPoolJob(first))).toEqual([]), { timeout: 10_000 });
+    await backend.sampleCpu([]);
+
+    startFromOuterJob("2");
+    expect(sessionIn(first, "2")).toBe(true);
+    expect(rateOf(first)).toBe(rate);
+    expect(backend.enforcesBackgroundCpuLimit()).toBe(true);
   }, 120_000);
 });
