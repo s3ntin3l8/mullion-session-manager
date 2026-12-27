@@ -20,7 +20,8 @@ one window while another still shows an older one, the older window's next
 save is refused, and it says that the workspace was changed in another window.
 Nothing is overwritten until you choose:
 
-- **Load that version** replaces your arrangement with the saved one.
+- **Load that version** replaces your arrangement with the saved one. If that
+  one cannot be fetched, the notice stays and your arrangement is left alone.
 - **Keep mine** saves your arrangement over it.
 
 The two layouts are not merged. Phones and the two-halves view never save a

@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 import { api, ApiError } from "../../api/index.js";
 import type { DashboardState, WorkspacesSlice } from "../types.js";
+import type { Workspace } from "../../api/index.js";
 
 export const RESTORE_FETCH_TIMEOUT_MS = 1500;
 
@@ -20,6 +21,7 @@ type SetState = Parameters<StateCreator<DashboardState, [], [], WorkspacesSlice>
 
 function clearConflict(set: SetState, id: number): void {
   set((state) => {
+    if (!(id in state.layoutConflicts)) return state;
     const rest = { ...state.layoutConflicts };
     delete rest[id];
     return { layoutConflicts: rest };
@@ -48,6 +50,24 @@ async function sendLayout(
     console.error("[store] failed to save workspace layout:", err);
     return "failed";
   }
+}
+
+// The server's current copy, or undefined if it failed or took too long.
+async function fetchLatest(set: SetState, id: number): Promise<Workspace | undefined> {
+  const fetched = (saves.get(id) ?? Promise.resolve())
+    .then(() => api.listWorkspaces())
+    .then((list) => list.find((w) => w.id === id))
+    .catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, RESTORE_FETCH_TIMEOUT_MS);
+  });
+  const fresh = await Promise.race([fetched, timedOut]);
+  clearTimeout(timer);
+  if (fresh) {
+    set((state) => ({ workspaces: state.workspaces.map((w) => (w.id === id ? fresh : w)) }));
+  }
+  return fresh;
 }
 
 export const createWorkspacesSlice: StateCreator<DashboardState, [], [], WorkspacesSlice> = (
@@ -101,23 +121,12 @@ export const createWorkspacesSlice: StateCreator<DashboardState, [], [], Workspa
   saveWorkspaceLayout: (id, layout) =>
     queue(id, () => sendLayout(set, id, layout, revisions.get(id))),
 
-  fetchWorkspaceForRestore: async (id) => {
-    const fetched = (saves.get(id) ?? Promise.resolve())
-      .then(() => api.listWorkspaces())
-      .then((list) => list.find((w) => w.id === id))
-      .catch(() => undefined);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<undefined>((resolve) => {
-      timer = setTimeout(resolve, RESTORE_FETCH_TIMEOUT_MS);
-    });
-    const fresh = await Promise.race([fetched, timedOut]);
-    clearTimeout(timer);
-    if (!fresh) return get().workspaces.find((w) => w.id === id);
-    set((state) => ({ workspaces: state.workspaces.map((w) => (w.id === id ? fresh : w)) }));
-    return fresh;
-  },
+  fetchWorkspaceForRestore: async (id) =>
+    (await fetchLatest(set, id)) ?? get().workspaces.find((w) => w.id === id),
 
   adoptLayoutRevision: (workspace) => {
+    // With a save refused, the grid restores that arrangement, not the server's.
+    if (get().layoutConflicts[workspace.id]) return;
     revisions.set(workspace.id, workspace.layoutRevision);
   },
 
@@ -125,12 +134,14 @@ export const createWorkspacesSlice: StateCreator<DashboardState, [], [], Workspa
     const layout = get().layoutConflicts[id];
     if (!layout) return;
     if (choice === "keep") {
-      // No revision: overwrite. A failure leaves the notice up.
-      if ((await queue(id, () => sendLayout(set, id, layout))) !== "saved") return;
-    } else {
-      await get().fetchWorkspaceForRestore(id);
-      clearConflict(set, id);
+      // No revision: overwrite. A failure leaves the notice up. The grid
+      // already shows this layout, so there is nothing to restore.
+      await queue(id, () => sendLayout(set, id, layout));
+      return;
     }
+    // Without the server's copy there is nothing to load: keep the notice.
+    if (!(await fetchLatest(set, id))) return;
+    clearConflict(set, id);
     set({ layoutReload: { id } });
   },
 

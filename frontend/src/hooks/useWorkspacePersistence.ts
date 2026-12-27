@@ -261,6 +261,9 @@ export function useWorkspacePersistence({
     if (!workspace) return;
 
     useDashboardStore.getState().adoptLayoutRevision(workspace);
+    // #4427 — a refused save stays on screen until the user picks a version.
+    const layout =
+      useDashboardStore.getState().layoutConflicts[activeWorkspaceId] ?? workspace.layout;
 
     // Issue #1426 — a restore is the only thing that can clear an earlier
     // phone taint (see phoneTouchedRef's own comment): mark this incoming
@@ -289,8 +292,8 @@ export function useWorkspacePersistence({
     let closedLegacyPanels = false;
     try {
       dockviewApi.clear();
-      if (workspace.layout) {
-        dockviewApi.fromJSON(workspace.layout as unknown as Parameters<DockviewApi["fromJSON"]>[0]);
+      if (layout) {
+        dockviewApi.fromJSON(layout as unknown as Parameters<DockviewApi["fromJSON"]>[0]);
       }
       // Remove any panels that reference killed sessions — the restored
       // layout may have been saved before those sessions were killed.  This

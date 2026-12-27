@@ -34,6 +34,7 @@ function storeState() {
     saveWorkspaceLayout,
     adoptLayoutRevision,
     layoutReload,
+    layoutConflicts: {},
     settings: { layoutMode },
     markSessionRead,
     ackAttention,

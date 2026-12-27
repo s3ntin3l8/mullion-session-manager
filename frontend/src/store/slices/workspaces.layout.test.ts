@@ -66,7 +66,24 @@ describe("workspace layout revisions (#4427)", () => {
     await state().resolveLayoutConflict(1, "keep");
     expect(save).toHaveBeenLastCalledWith(1, { mine: true }, undefined);
     expect(state().layoutConflicts).toEqual({});
-    expect(state().layoutReload).toEqual({ id: 1 });
+    // The grid already shows it: restoring would remount the panes.
+    expect(state().layoutReload).toBeNull();
+  });
+
+  it("keeps the notice and the screen when the server's version cannot be fetched", async () => {
+    useDashboardStore.setState({ layoutConflicts: { 1: {} } });
+    vi.spyOn(api, "listWorkspaces").mockRejectedValue(new Error("offline"));
+    await state().resolveLayoutConflict(1, "load");
+    expect(state().layoutConflicts).toEqual({ 1: {} });
+    expect(state().layoutReload).toBeNull();
+  });
+
+  it("keeps the old revision when restoring a workspace with a refused save", async () => {
+    useDashboardStore.setState({ layoutConflicts: { 1: {} } });
+    state().adoptLayoutRevision(workspace("theirs"));
+    const save = vi.spyOn(api, "saveWorkspaceLayout").mockRejectedValue(stale);
+    await state().saveWorkspaceLayout(1, {});
+    expect(save.mock.calls[0][2]).toBe("r1");
   });
 
   it("loads the server's version without saving", async () => {

@@ -13,6 +13,7 @@ const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
 const adoptLayoutRevision = vi.fn();
 let layoutReload: { id: number } | null = null;
 const fetchWorkspaceForRestore = vi.fn();
+let layoutConflicts: Record<number, unknown> = {};
 const openRightSidebarView = vi.fn();
 const openRightSidebarTask = vi.fn();
 let sessions: Array<{
@@ -59,6 +60,7 @@ function storeState() {
     adoptLayoutRevision,
     fetchWorkspaceForRestore,
     layoutReload,
+    layoutConflicts,
     openRightSidebarView,
     openRightSidebarTask,
     settings: { layoutMode },
@@ -181,6 +183,7 @@ beforeEach(() => {
   layoutMode = "desktop";
   saveWorkspaceLayout.mockClear();
   layoutReload = null;
+  layoutConflicts = {};
 });
 
 afterEach(() => {
@@ -1131,6 +1134,13 @@ describe("useWorkspacePersistence — two open dashboards (#4427)", () => {
 
     expect(api.fromJSON).toHaveBeenLastCalledWith({ fresh: true });
     expect(api.fromJSON).not.toHaveBeenCalledWith({ stale: true });
+  });
+
+  it("restores a refused arrangement, not the server's, while the notice is up", () => {
+    layoutConflicts = { 1: { mine: true } };
+    const { api } = makeMockApi();
+    renderPersistence(api);
+    expect(api.fromJSON).toHaveBeenLastCalledWith({ mine: true });
   });
 
   it("restores again on a reload, discarding the pending save of the replaced layout", () => {
