@@ -168,6 +168,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "background-pool",
   "session-usage",
   "file-mtime-check",
+  "setup-retire",
 ]);
 
 /**

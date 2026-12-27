@@ -430,10 +430,11 @@ async function reuseOrCreateWorktree(
 > {
   const predictedPath = deriveWorktreePath(cwd, seed);
   const backend = resolveBackend(app, hostId);
+  // Outside the try: a failure after the rename must still report it.
+  let keptBranch: string | undefined;
   try {
     const pathExists = await pathExistsOnHost(app, hostId, predictedPath);
     const reuse = liveSlugPreview?.worktreePath === predictedPath && pathExists;
-    let keptBranch: string | undefined;
     if (pathExists) {
       const checked = await retireHostSetupWorktree(
         app,
@@ -470,7 +471,7 @@ async function reuseOrCreateWorktree(
     // is a persistent condition, not a transient network blip.
     if (err instanceof HostRequestError) {
       app.log.warn({ hostId, err }, "reuseOrCreateWorktree: host rejected the request");
-      return { created: false, reason: "host-rejected", detail: err.message };
+      return { created: false, reason: "host-rejected", detail: err.message, keptBranch };
     }
     app.log.warn({ hostId, err }, "reuseOrCreateWorktree: host unreachable");
     return {
@@ -478,6 +479,7 @@ async function reuseOrCreateWorktree(
       // #2621 — a create that may have landed is not "unreachable": say so.
       reason: isOutcomeUnknown(err) ? "host-outcome-unknown" : "host-unreachable",
       detail: err instanceof Error ? err.message : String(err),
+      keptBranch,
     };
   }
 }

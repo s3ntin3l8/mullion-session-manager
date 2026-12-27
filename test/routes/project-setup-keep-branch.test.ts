@@ -14,10 +14,16 @@ import { createProject, git, initRepo } from "../helpers/project-setup-fixture.j
 
 vi.mock("../../src/services/host-git.js", async (importOriginal) => {
   const actual = await importOriginal<typeof HostGit>();
-  return { ...actual, retireHostSetupWorktree: vi.fn(actual.retireHostSetupWorktree) };
+  return {
+    ...actual,
+    retireHostSetupWorktree: vi.fn(actual.retireHostSetupWorktree),
+    resolveHostBaseRef: vi.fn(actual.resolveHostBaseRef),
+  };
 });
 
-const { retireHostSetupWorktree } = await import("../../src/services/host-git.js");
+const { retireHostSetupWorktree, resolveHostBaseRef } =
+  await import("../../src/services/host-git.js");
+const { HostRequestError } = await import("../../src/services/remote-host-client.js");
 
 const tmpDb = path.join(os.tmpdir(), `project-setup-keep-branch-test-${process.pid}.db`);
 let tmpDir: string;
@@ -105,6 +111,17 @@ describe("project setup: previewing again keeps unsaved work (#4422)", () => {
     expect((await preview()).json().keptBranch).toBe("mullion/setup-demo-previous-2");
     expect(sha("refs/heads/mullion/setup-demo-previous-2")).toBe(second);
     expect(sha(`refs/heads/${kept}`)).toBe(applied);
+  });
+
+  it.each([
+    ["rejects the request", new HostRequestError("refused")],
+    ["becomes unreachable", new Error("gone")],
+  ])("still names the kept branch when the host %s after the rename", async (_label, err) => {
+    await previewAndApply();
+    vi.mocked(resolveHostBaseRef).mockRejectedValueOnce(err);
+    expect((await preview()).statusCode).toBe(500);
+
+    expect((await preview()).json().keptBranch).toBe("mullion/setup-demo-previous-1");
   });
 
   it("still replaces a branch that was pushed", async () => {
