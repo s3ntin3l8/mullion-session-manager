@@ -26,18 +26,30 @@ describe("remote reattach of a restricted session", () => {
 });
 
 describe("remote terminal attach of a restricted session", () => {
-  it("carries the task mode through the attach query to the agent's PtyManager", () => {
-    const stop = new Error("captured");
-    const getOrCreate = vi.fn((_opts: unknown) => {
-      throw stop;
-    });
-    const app = { pty: { get: () => undefined, getOrCreate, sessionsDir: "/nonexistent" } };
+  it("carries the task mode through the attach query to the agent's PtyManager", async () => {
+    const getOrCreate = vi.fn((_opts: unknown) => ({
+      spawnOutcome: () => Promise.resolve(),
+      isAlive: false,
+    }));
+    const app = {
+      pty: {
+        get: () => undefined,
+        getOrCreate,
+        isMasterAliveState: async () => "alive",
+        sessionsDir: "/nonexistent",
+      },
+    };
+    const socket = { readyState: 1, OPEN: 1, on: vi.fn(), close: vi.fn(), send: vi.fn() };
     const base = { id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 };
 
     for (const githubAuthMode of ["task", undefined] as const) {
       const query = attachStreamQuery({ ...base, githubAuthMode });
-      expect(() => acceptAttachStream(app as never, {} as never, query)).toThrow(stop);
-      expect(getOrCreate.mock.lastCall![0]).toMatchObject({ id: "1", githubAuthMode });
+      getOrCreate.mockClear();
+      acceptAttachStream(app as never, socket as never, query);
+      await vi.waitFor(() => expect(getOrCreate).toHaveBeenCalled());
+      expect((getOrCreate.mock.lastCall![0] as { githubAuthMode?: string }).githubAuthMode).toBe(
+        githubAuthMode,
+      );
     }
   });
 });

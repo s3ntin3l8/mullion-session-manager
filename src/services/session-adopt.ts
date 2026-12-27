@@ -16,11 +16,9 @@ export interface AttachSessionParams {
   cols: number;
   rows: number;
   // Issue #822 — see sessions.env's own doc comment (schema.ts). Needed
-  // here, not just at spawn time: a re-bootstrap on reattach
-  // (Session.spawnInternal, pty-manager.ts) rebuilds the launch plan from
-  // whatever this function is handed, and getOrCreate() is a no-op on an
-  // already-live session, so this is genuinely only consulted on the
-  // respawn path — never touches an already-running session's env.
+  // here, not just at spawn time: the Session built on a reattach keeps what
+  // it is handed. getOrCreate() is a no-op on an already-live session, so this
+  // never touches an already-running session's env.
   env?: Record<string, string>;
   /** See CreateSessionOptions.background. */
   background?: boolean;

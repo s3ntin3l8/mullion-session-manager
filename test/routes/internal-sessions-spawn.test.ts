@@ -875,6 +875,12 @@ describe("internal routes: session spawn, liveness, and attach", () => {
     const { app, port } = await listenApp();
     const before = fakePtyChildren.length;
 
+    await app.inject({
+      method: "POST",
+      url: "/internal/sessions",
+      headers: agentAuth(app),
+      payload: { id: "503", cwd: "/tmp", command: "bash", cols: 80, rows: 24 },
+    });
     const ws = new NodeWebSocket(
       `ws://127.0.0.1:${port}/internal/ws/attach?id=503&cwd=%2Ftmp&command=bash&cols=80&rows=24`,
       { headers: agentAuth(app) },
@@ -884,15 +890,14 @@ describe("internal routes: session spawn, liveness, and attach", () => {
       ws.once("close", () => reject(new Error("WS closed instead of opening")));
       ws.once("error", reject);
     });
-    await waitUntil(() => fakePtyChildren.length > before);
+    // The attach connects to the running session rather than starting one.
+    expect(fakePtyChildren.length).toBe(before + 1);
     const pty = fakePtyChildren[fakePtyChildren.length - 1];
 
-    const messagePromise = new Promise<Buffer>((resolve) => {
-      ws.once("message", (data) => resolve(data as Buffer));
-    });
+    const received: string[] = [];
+    ws.on("message", (data) => received.push(String(data)));
     pty.emitData("hello from agent pty");
-    const message = await messagePromise;
-    expect(message.toString("utf8")).toBe("hello from agent pty");
+    await vi.waitFor(() => expect(received).toContain("hello from agent pty"));
 
     ws.close();
     await app.close();

@@ -1,9 +1,8 @@
 // A child session launches with the background (Task Master worker) CPU and IO
-// limits, on the public route and again when it is relaunched from its row.
+// limits, on the public route and again when it is restored.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter } from "node:events";
 import os from "node:os";
-import { WebSocket } from "ws";
 import {
   createInternalPtyHarness,
   createInternalChildProcessHarness,
@@ -75,24 +74,6 @@ async function createFamily() {
 // Booting real apps is past the default timeout on a loaded host.
 describe("background priority for child sessions", { timeout: 60_000 }, () => {
   afterEach(() => app.close());
-
-  it("keeps the limits when a child is relaunched by a terminal attach", async () => {
-    const { parent, child } = await createFamily();
-    // A restarted server tracks neither; the fake dtach socket probes dead, so
-    // attaching launches the program again from the row.
-    await app.close();
-    vi.mocked(spawn).mockClear();
-    app = await buildApp();
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-
-    for (const id of [parent, child]) {
-      const ws = new WebSocket(`${address.replace("http", "ws")}/ws/terminal?sessionId=${id}`);
-      await once(ws, "open"); // rejects on a socket error instead of hanging
-      await vi.waitFor(() => scopeArgs(id));
-      ws.close();
-    }
-    expectLimits(parent, child);
-  });
 
   it("constrains only the child, and keeps that through a restore", async () => {
     const { parent, child } = await createFamily();

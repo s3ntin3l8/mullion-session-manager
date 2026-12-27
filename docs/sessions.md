@@ -385,8 +385,8 @@ quota either way. Sessions a human starts are unchanged.
 - It applies on whichever host runs the child, using that host's cores and
   setting. Only a systemd host has these limits; an agent host on a build that
   predates them still starts the child, without them.
-- Relaunching a child from its row (a re-attach that finds its process gone,
-  promote, restore) keeps the limits, and so does a handoff or side session
+- Relaunching a child from its row (promote, restore) keeps the limits, and so
+  does a handoff or side session
   started from it. A child whose parent was killed with
   "detach" no longer has a parent, so a later relaunch is unconstrained.
 - A restore, promote or handoff session has no parent of its own, so it is
@@ -718,6 +718,12 @@ tool start.
 A session is a `dtach` master inside a transient `systemd --user` scope, so it
 outlives Mullion itself: a redeploy, a restart or a crash of the server re-attaches
 to the running program and nothing is lost.
+
+Opening a terminal only ever **connects** to a running program; it never starts
+one. If the program has ended, the pane says **Session ended**, even before the
+reconciler has marked the row. While a launch is still in progress, or when the
+host cannot say whether the program is running, the pane retries with its usual
+backoff. An agent host on an older build still relaunches on attach.
 
 A **host reboot** kills the scope and the program with it. Mullion cannot bring a
 running process back, but it can bring the _work_ back:

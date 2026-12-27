@@ -165,8 +165,10 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
     await app.close();
   });
 
-  it("launches at worker priority when a primary's attach query says so", async () => {
+  it("reattaches with what a primary's attach query says", async () => {
     const app = await buildApp();
+    vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
+    const getOrCreate = vi.spyOn(app.pty, "getOrCreate");
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     const query = attachStreamQuery({
       id: "905",
@@ -181,20 +183,12 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
       `${address.replace("http", "ws")}/internal/ws/attach?${new URLSearchParams(query)}`,
       { headers: agentAuth(app) },
     );
-    await waitUntil(() =>
-      vi.mocked(childProcessSpawn).mock.calls.some(([f]) => f === "systemd-run"),
+    await vi.waitFor(() =>
+      expect(getOrCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ background: true, githubAuthMode: "task", reattachOnly: true }),
+      ),
     );
-
-    expect(lastSystemdRunArgs()).toContain("CPUWeight=25");
-    // #4628 — the relaunch stays on the task credential chain.
-    expect(app.pty.get("905")).toMatchObject({ githubAuthMode: "task" });
-    if (ws.readyState === ws.CONNECTING) await new Promise((r) => ws.once("open", r));
     ws.close();
-    await app.inject({
-      method: "POST",
-      url: "/internal/sessions/905/terminate",
-      headers: agentAuth(app),
-    });
     await app.close();
   });
 });

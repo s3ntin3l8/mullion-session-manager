@@ -16,7 +16,9 @@ import { StringDecoder } from "node:string_decoder";
 import type { FastifyInstance } from "fastify";
 import type { SocketLike } from "./socket-channel.js";
 import type { AttachSessionParams } from "./session-adopt.js";
-import { MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS } from "./pty-manager.js";
+import { MIN_TERMINAL_COLS, MIN_TERMINAL_ROWS } from "./terminal-size.js";
+import type { Session } from "./pty-manager.js";
+import { ReattachOnlyDeadError } from "./unix-socket.js";
 import type {
   ResizeMessage,
   ExitedMessage,
@@ -49,36 +51,103 @@ export const BACKPRESSURE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 // point a resync (control frame + fresh scrollback replay) is sent.
 export const RESYNC_DRAIN_BYTES = 256 * 1024;
 export const RESYNC_POLL_INTERVAL_MS = 100;
+
+// Keyed by the PtyManager: each route plugin sees its own `app` instance.
+const launching = new WeakMap<FastifyInstance["pty"], Set<number>>();
+
+/** Session ids whose row exists but whose spawn has not returned yet: an attach
+ * must wait for the launch rather than read the missing scope as an exit. */
+export function launchingSessionIds(app: FastifyInstance): Set<number> {
+  const ids = launching.get(app.pty) ?? new Set<number>();
+  launching.set(app.pty, ids);
+  return ids;
+}
+
+type Deliver = (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => void;
+
 /**
- * Spawn/attach a local PtyManager session and wire a WS socket to it:
- * scrollback replay, live data/exit streaming with backpressure, and
- * input/resize handling. This function has no DB dependency — only
+ * Connect a WS socket to a running PtyManager session — never launches a
+ * program (issue #4433). This function has no DB dependency — only
  * `app.pty` — which is what lets it serve as the shared core behind two
- * callers: the primary's own `/ws/terminal` route below (which resolves
+ * callers: the primary's own `/ws/terminal` route (which resolves
  * `cwd`/`command` from the DB first) and an "agent" role's DB-less
  * `/internal/ws/attach` (issue #26, routes/internal.ts), which receives
  * them directly as query params instead.
+ *
+ * A dead master sends `{type:"exited"}`; one that cannot be verified, or is
+ * still launching, just closes so the client retries.
  */
 export function attachSocketToSession(
   app: FastifyInstance,
   socket: SocketLike,
   attach: AttachSessionParams,
 ): void {
-  const { id, cwd, command, cols, rows, env, background, githubAuthMode } = attach;
-  // Captured before getOrCreate, which spawns-and-marks-alive any
-  // not-yet-tracked or dead session — this is the only place that still
-  // reflects whether we're reattaching to a client that was already running.
-  const wasAlive = app.pty.get(id)?.isAlive ?? false;
-  const session = app.pty.getOrCreate({
-    id,
-    cwd,
-    command,
-    cols,
-    rows,
-    env,
-    background,
-    githubAuthMode,
+  // Frames sent while the liveness check is pending are replayed once wired.
+  const early: Parameters<Deliver>[] = [];
+  let deliver: Deliver | undefined;
+  socket.on("message", (data, isBinary) => {
+    if (deliver) deliver(data, isBinary);
+    else early.push([data, isBinary]);
   });
+  const wire = (session: Session, wasAlive: boolean) => {
+    deliver = wireSocket(app, socket, attach, session, wasAlive);
+    for (const frame of early.splice(0)) deliver(...frame);
+  };
+
+  const tracked = app.pty.get(attach.id);
+  if (tracked?.isAlive) return wire(tracked, true);
+  reattachSurviving(app, socket, attach)
+    .then((session) => session && wire(session, false))
+    .catch((err) => {
+      app.log.warn({ err, sessionId: attach.id }, "terminal ws attach failed");
+      socket.close();
+    });
+}
+
+/** The reattached session, or undefined once the socket has been refused. */
+async function reattachSurviving(
+  app: FastifyInstance,
+  socket: SocketLike,
+  attach: AttachSessionParams,
+): Promise<Session | undefined> {
+  const { id } = attach;
+  const reportExit = (): undefined => {
+    const exitedMessage: ExitedMessage = { type: "exited" };
+    socket.send(JSON.stringify(exitedMessage));
+    socket.close();
+  };
+  const liveness = await app.pty.isMasterAliveState(id);
+  if (socket.readyState !== socket.OPEN) return;
+  const tracked = app.pty.get(id);
+  // Another attach may have won while liveness was being read.
+  if (tracked?.isAlive) return tracked;
+  // A spawn in flight may not have created its scope yet: not an exit.
+  if (tracked?.isSpawning || liveness === "unknown") return void socket.close();
+  if (liveness === "dead") return reportExit();
+
+  const session = app.pty.getOrCreate({ ...attach, reattachOnly: true });
+  try {
+    await session.spawnOutcome();
+  } catch (err) {
+    // Only a Session this attach made: an older one holds the exit report.
+    if (!tracked && app.pty.get(id) === session) app.pty.kill(id);
+    if (err instanceof ReattachOnlyDeadError) return reportExit();
+    throw err;
+  }
+  if (socket.readyState !== socket.OPEN) return;
+  if (!session.isAlive) return void socket.close();
+  return session;
+}
+
+/** Replays scrollback, streams data/exit, and returns the input handler. */
+function wireSocket(
+  app: FastifyInstance,
+  socket: SocketLike,
+  attach: AttachSessionParams,
+  session: Session,
+  wasAlive: boolean,
+): Deliver {
+  const { id, cwd, command } = attach;
 
   const backlog = session.getScrollback();
   app.log.info(
@@ -119,7 +188,7 @@ export function attachSocketToSession(
   if (backlog.length > 0) socket.send(backlog);
   sendGeometry();
 
-  // A fresh spawn/respawn already nudges via attachClient() (pty-manager.ts).
+  // A reattach just made already nudges via attachClient() (pty-manager.ts).
   // A reattach to an already-alive client — the common case for a plain
   // browser refresh with Node still running — never respawns, so the
   // scrollback replay above can sit there garbled (e.g. a full-screen TUI's
@@ -188,7 +257,7 @@ export function attachSocketToSession(
   // Per-socket: a multi-byte UTF-8 char split across two binary frames must
   // be reassembled, not decoded to U+FFFD per frame.
   const inputDecoder = new StringDecoder("utf8");
-  socket.on("message", (data, isBinary) => {
+  const onMessage: Deliver = (data, isBinary) => {
     if (isBinary) {
       // RawData is Buffer | ArrayBuffer | Buffer[]; narrow each arm
       // explicitly since Buffer.from() can't take the union directly.
@@ -224,7 +293,7 @@ export function attachSocketToSession(
     }
     // Unrecognized control frames (including a since-removed message type)
     // are dropped silently rather than erroring the socket.
-  });
+  };
 
   socket.on("close", () => {
     stopDrainWatch();
@@ -236,4 +305,5 @@ export function attachSocketToSession(
     // equivalent internal terminate call from the primary).
     app.log.info({ sessionId: id }, "terminal ws detached (session kept alive)");
   });
+  return onMessage;
 }

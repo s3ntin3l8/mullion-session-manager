@@ -11,6 +11,7 @@ import { SocketChannel, type SocketLike } from "../services/socket-channel.js";
 // #2413). Re-exported so every existing importer keeps its path.
 import {
   attachSocketToSession,
+  launchingSessionIds,
   BACKPRESSURE_MAX_BUFFERED_BYTES,
   RESYNC_DRAIN_BYTES,
   RESYNC_POLL_INTERVAL_MS,
@@ -219,7 +220,15 @@ export function proxyToRemoteAttach(
   });
 }
 
-const UNCONFIRMED_LAUNCH = "This session's launch is still being confirmed on its host";
+/** Why a session's launch is not settled yet, if it is not: retry later. */
+function pendingLaunch(app: FastifyInstance, sessionId: number): string | undefined {
+  if (launchingSessionIds(app).has(sessionId)) return "This session is still launching";
+  // Issue #4152 — recovery owns a handoff launch nobody has confirmed.
+  if (unsettledHandoffSessionIds(app).has(sessionId)) {
+    return "This session's launch is still being confirmed on its host";
+  }
+  return undefined;
+}
 
 export interface AttachResult {
   ok: boolean;
@@ -269,18 +278,14 @@ export function resolveAndAttach(
     return { ok: false, status: 400, error: `Session ${sessionId} was killed` };
   }
   // "exited" (session-reconciler.ts) means the program already ended on its
-  // own and the master is gone — same reasoning as "killed": reattaching
-  // would otherwise silently bootstrap a fresh program under this id (the
-  // exact M2-era gap this status exists to close).
+  // own and the master is gone — same reasoning as "killed": there
+  // is no program left to connect to.
   if (row.status === "exited") {
     return { ok: false, status: 400, error: `Session ${sessionId} exited` };
   }
 
-  // Issue #4152 — attaching bootstraps a missing master, without the handoff's
-  // seed, and recovery would then confirm it as the launched session.
-  if (unsettledHandoffSessionIds(app).has(sessionId)) {
-    return { ok: false, status: 409, error: UNCONFIRMED_LAUNCH };
-  }
+  const pending = pendingLaunch(app, sessionId);
+  if (pending) return { ok: false, status: 409, error: pending };
 
   const project = getProjectRow(app.db, row.projectId);
   // B9 — currently unreachable given the DB's notNull FK + `foreign_keys =
@@ -336,15 +341,12 @@ export async function terminalRoute(app: FastifyInstance) {
           return reply.badRequest(`Session ${sessionId} was killed`);
         }
         // "exited" (session-reconciler.ts) means the program already ended
-        // on its own and the master is gone — same reasoning as "killed":
-        // reattaching would otherwise silently bootstrap a fresh program
-        // under this id (the exact M2-era gap this status exists to close).
+        // on its own and the master is gone — same reasoning as "killed".
         if (row.status === "exited") {
           return reply.badRequest(`Session ${sessionId} exited`);
         }
-        if (unsettledHandoffSessionIds(app).has(sessionId)) {
-          return reply.conflict(UNCONFIRMED_LAUNCH);
-        }
+        const pending = pendingLaunch(app, sessionId);
+        if (pending) return reply.conflict(pending);
       },
     },
     (socket, req) => {
