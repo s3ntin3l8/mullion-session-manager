@@ -265,6 +265,14 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   // must be a directory").
   const settingsFiles: Array<{ path: string; contents: string }> = [
     { path: path.join(pluginDir, "server.js"), contents: pluginSource },
+    // server.js imports it (issue #4445).
+    {
+      path: path.join(pluginDir, "forwarder-delivery.mjs"),
+      contents: readFileSync(
+        path.join(path.dirname(resolveOpenCodePluginPath()), "forwarder-delivery.mjs"),
+        "utf8",
+      ),
+    },
   ];
   // Issue #678 — the instruction sources below (agent-guide, workflow
   // conventions, briefing, promote-flow seed) are independently gated and

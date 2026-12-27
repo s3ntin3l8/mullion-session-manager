@@ -6,9 +6,10 @@
 // from `OPENCODE_CONFIG_CONTENT`'s `plugins` — never a write to the user's
 // real ~/.config/opencode or a project's .opencode/.
 //
-// Deliberately plain JavaScript importing only `node:*`, for the same reason
-// forwarder.mjs is: this file is copied byte-for-byte into an ephemeral
-// directory (as `server.js`) and loaded directly by OpenCode's OWN plugin
+// Deliberately plain JavaScript importing only `node:*` and its sibling
+// forwarder-delivery.mjs, for the same reason forwarder.mjs is: both files are
+// copied byte-for-byte into an ephemeral directory (this one as `server.js`)
+// and loaded directly by OpenCode's OWN plugin
 // loader, not imported by Mullion's server process. v2's loader requires
 // exactly `export default { id, setup }`; it provides `effect` and
 // `@opencode/plugin` to plugins but NOT `zod`, so the promote tool below
@@ -54,6 +55,7 @@
 import net from "node:net";
 import path from "node:path";
 import { readFileSync } from "node:fs";
+import { deliverStop, stopRetryDelays } from "./forwarder-delivery.mjs";
 
 /** Per-plugin-instance bookkeeping the otherwise-pure mapper needs across
  * events: v2 reports subagent activity as ordinary events on a CHILD session
@@ -828,15 +830,32 @@ function boundMessage(value, maxBytes = MAX_TEXT_BYTES) {
   );
 }
 
+/** Issue #4445 — the backoffs for a turn end: about 160s of waiting, enough
+ * to cover a Mullion restart plus boot adoption. */
+const TURN_END_RETRY_DELAYS_MS = [
+  1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 30_000, 30_000, 30_000,
+];
+
 /** A lazy, reconnect-on-demand sender: no socket connection is opened at
  * all until the first mappable event actually needs to go out (unlike
  * forwarder.mjs's connect-per-invocation model, this plugin lives for the
  * whole OpenCode process, so one persistent connection is reused instead of
  * one per message). Never throws — a missing/misconfigured socket, or a
  * connection error, silently means "nothing sent," exactly like an agent
- * that never used the hook channel at all. */
+ * that never used the hook channel at all.
+ *
+ * A turn end is the exception (issue #4445): `deliver` sends it on its own
+ * acknowledged connection and retries in the background. `newTurn` drops
+ * those retries, and holds later messages until an attempt already in flight
+ * has finished, so an old turn end cannot land after the new turn's start. */
 function createSender() {
   let conn = null;
+  let turn = new AbortController();
+  let delivery = null;
+  let queue = Promise.resolve();
+  const enqueue = (step) => {
+    queue = queue.then(step).catch(() => {});
+  };
 
   function ensureConnection() {
     if (conn) return conn;
@@ -891,7 +910,29 @@ function createSender() {
 
   return {
     send(message) {
-      ensureConnection()?.send(message);
+      enqueue(() => ensureConnection()?.send(message));
+    },
+    deliver(messages) {
+      enqueue(() => {
+        delivery = deliverStop(
+          process.env.MULLION_HOOK_SOCKET,
+          process.env.MULLION_HOOK_TOKEN,
+          messages.map((message) => boundMessage(message)),
+          undefined,
+          stopRetryDelays(TURN_END_RETRY_DELAYS_MS),
+          { signal: turn.signal, retryUnanswered: true },
+        );
+      });
+    },
+    newTurn() {
+      enqueue(async () => {
+        turn.abort();
+        await delivery;
+        turn = new AbortController();
+      });
+    },
+    close() {
+      turn.abort();
     },
   };
 }
@@ -1206,7 +1247,17 @@ const MullionHookEmitter = {
             const text =
               event?.type === "session.execution.succeeded" ? assistantText.current() : null;
             const messages = mapOpenCodeEvent(event, baseCwd, text, state);
-            forward(gated ? messages?.filter((m) => m.kind !== "permission_request") : messages);
+            const first = messages?.[0]?.kind;
+            if (first === "turn_start") sender.newTurn();
+            // The main session's own execution end (a child's maps to `subagent`).
+            const endsTurn =
+              event?.type?.startsWith("session.execution.") &&
+              first !== "turn_start" &&
+              first !== "subagent";
+            if (endsTurn && messages) sender.deliver(messages);
+            else {
+              forward(gated ? messages?.filter((m) => m.kind !== "permission_request") : messages);
+            }
           } catch {
             // one malformed event must never end the stream
           }
@@ -1269,6 +1320,7 @@ const MullionHookEmitter = {
 
     return async () => {
       abort.abort();
+      sender.close();
       permissionGates.closeAll();
       for (const registration of registrations) {
         try {

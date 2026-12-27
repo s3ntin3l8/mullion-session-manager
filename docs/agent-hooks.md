@@ -231,6 +231,15 @@ foreground delivery with the same id, preserving deduplication even if the
 worker received the hand-off before the send error. This fallback makes one
 attempt with a five-second timeout, below mcode's ten-second hook ceiling.
 
+opencode has no hook process, so its plugin (`src/hooks/opencode-plugin.js`)
+uses the same protocol itself for the messages that end a turn (succeeded,
+failed or interrupted); everything else stays fire-and-forget (issue #4445).
+It retries in the background for about 160 seconds of backoff, also after a
+connection that closed without any reply, since the plugin is only ever
+launched by a server that speaks this protocol. A new turn, or the plugin's
+teardown, drops the pending retries; messages of the new turn wait for an
+attempt already in flight, so an old turn end cannot land after them.
+
 Every message after the handshake is validated JSON, one object per line,
 against a `kind`-discriminated shape. This table (rewritten against the
 current code — issue: extend surfaced session statuses; the previous

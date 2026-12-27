@@ -272,6 +272,9 @@ describeIfOpencode("opencode v2 contract (Mullion's integration assumptions)", (
     const pluginDir = path.join(root, "mullion-plugin");
     mkdirSync(pluginDir);
     copyFileSync(PLUGIN_SOURCE, path.join(pluginDir, "server.js"));
+    // server.js imports it (issue #4445).
+    const delivery = "forwarder-delivery.mjs";
+    copyFileSync(path.join(path.dirname(PLUGIN_SOURCE), delivery), path.join(pluginDir, delivery));
 
     const lines: string[] = [];
     const sockets: net.Socket[] = [];
