@@ -3,6 +3,7 @@
 // load-bearing.
 
 import { recordTaskPush } from "./task-push-record.js";
+import { endEmptiedTask, recordReviewedRebase } from "./task-merge-emptied.js";
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -305,6 +306,18 @@ async function rebaseBehindPullRequest(
     );
     return "failed";
   }
+  // #4660 — nothing to push: the base already holds the branch's change.
+  if (rebased.empty) {
+    const ended = await endEmptiedTask(app, task, project, token, {
+      baseRef: pr.baseRef,
+      fromSha: rebased.remoteHeadSha,
+      empty: rebased.empty,
+    });
+    // Nothing to push either way; a task still to be ended is met again next tick.
+    if (!ended) return "waiting";
+    clearMergeState(app, task, project);
+    return "ended";
+  }
   const pushed = await pushHostBranch(app, workerHostId, workerCwd, pr.headRef, token, {
     expectedRemoteSha: rebased.remoteHeadSha,
     sourceSha: rebased.headSha,
@@ -323,10 +336,16 @@ async function rebaseBehindPullRequest(
     );
   } else {
     recordTaskPush(app, task.id, rebased.headSha);
+    if (rebased.linear) {
+      recordReviewedRebase(app, task, rebased.remoteHeadSha, rebased.headSha);
+    }
     recordMergeError(
       app,
       task.id,
       pushedNote ?? `Branch was behind ${pr.baseRef} — rebased and pushed, waiting for checks`,
+      undefined,
+      null,
+      true,
     );
     return "refreshed";
   }

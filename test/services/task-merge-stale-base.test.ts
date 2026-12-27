@@ -175,6 +175,7 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     );
     expect(row.needsHumanReason).toBeNull();
     expect(row.staleBaseRefreshes).toBe(1);
+    expect(row.mergeWaiting).toBe(true);
     expect(row.status).toBe("done");
 
     // The new head's checks ran after A landed.

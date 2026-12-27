@@ -3047,6 +3047,17 @@ that change a file the PR also changes:
 - A human's "Merge anyway" on that head, and a merge from the GitHub panel, skip
   the check.
 
+**Empty refresh.** A refresh (this one or the `behind` row) can leave nothing:
+the base already holds the branch's change. The host that ran the rebase reports
+it (`git-rebase-empty.ts`) when the rebased tree equals the base's and merging
+the original head would change nothing either; a failed comparison, or an agent
+too old to report it, pushes as usual. Nothing is pushed: the task ends as
+superseded at once (`task-merge-emptied.ts`), naming the one merged PR among the
+base commits that touched its files, its PR is closed with a comment, and its
+issue is settled. The issue is closed when the rebase dropped every commit, it
+started from the reviewed head (or from what the sweep's own rebases made of it,
+`tasks.rebased_head_sha`), and the base is the default branch.
+
 The sweep never gives up on a retryable state — `behind`/`unstable`/`blocked`/
 `unknown` all become resolvable on their own (a check goes green, GitHub
 finishes computing mergeability), and a give-up cap would just strand the

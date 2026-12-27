@@ -495,6 +495,14 @@ export async function holdBlockedPullRequest(
     needsHumanReason === undefined &&
     message === fallback &&
     onlyRunningChecks(runs);
-  recordMergeError(app, task.id, refreshNote ?? message, needsHumanReason, blockedDetail, waiting);
+  recordMergeError(
+    app,
+    task.id,
+    refreshNote ?? message,
+    needsHumanReason,
+    blockedDetail,
+    // The kept note says the checks are awaited, also before any has registered.
+    waiting || (refreshNote !== null && runs.length === 0 && needsHumanReason === undefined),
+  );
   return "held";
 }
