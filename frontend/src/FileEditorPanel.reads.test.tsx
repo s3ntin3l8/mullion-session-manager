@@ -61,8 +61,10 @@ describe("a file read that returns after the user typed", () => {
     type("mine");
     await answer(response());
 
+    expect(
+      await screen.findByText("big.bin was not opened because of unsaved changes."),
+    ).toBeVisible();
     expect(editor()).toHaveValue("mine");
-    expect(screen.getByText("big.bin was not opened because of unsaved changes.")).toBeVisible();
   });
 
   it("keeps the text when a background reload fails", async () => {
@@ -71,8 +73,8 @@ describe("a file read that returns after the user typed", () => {
     type("mine");
     await answer(down());
 
+    expect(await screen.findByText("Host down")).toBeVisible();
     expect(editor()).toHaveValue("mine");
-    expect(screen.getByText("Host down")).toBeVisible();
   });
 
   it("keeps the old content when a reload of a clean buffer fails", async () => {
@@ -81,8 +83,8 @@ describe("a file read that returns after the user typed", () => {
       await reload()
     )(down());
 
+    expect(await screen.findByText("Host down")).toBeVisible();
     expect(editor()).toHaveValue("A=1\n");
-    expect(screen.getByText("Host down")).toBeVisible();
   });
 
   it("lets a file that turned binary replace a clean buffer", async () => {
@@ -91,7 +93,7 @@ describe("a file read that returns after the user typed", () => {
       await reload()
     )(jsonResponse(415, { message: "not text", code: "binary" }));
 
+    expect(await screen.findByText(/Not a UTF-8 text file/)).toBeVisible();
     expect(screen.queryByLabelText("editor:.env")).toBeNull();
-    expect(screen.getByText(/Not a UTF-8 text file/)).toBeVisible();
   });
 });
