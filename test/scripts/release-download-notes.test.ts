@@ -1,5 +1,5 @@
 // scripts/release-download-notes.mjs prepends the Download block to a release's
-// notes (issue #2257); the workflow runs it on every build-tarball run, re-runs
+// notes (issue #2257); the workflow runs it on every publish-tarball run, re-runs
 // included, so it must replace its own block rather than stack a second one.
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";

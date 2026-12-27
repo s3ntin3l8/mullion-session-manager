@@ -7,8 +7,9 @@ repo is live on the next run:
 - `ci-cd.yml` (test-node + test-frontend + test-e2e + test-windows — no Docker image is built)
 - `codeql.yml`, `dependency-review.yml`, `release-please.yml`
 - **Exceptions (custom multi-step jobs, no upstream reusable workflow exists):**
-  `build-tarball` in `release-please.yml`, which assembles/uploads the
-  versioned-release tarball; and `test-e2e` in `ci-cd.yml`, which needs to
+  `build-tarball` and `publish-tarball` in `release-please.yml`, which
+  assemble and upload the versioned-release tarball (see "Release tarball"
+  below); and `test-e2e` in `ci-cd.yml`, which needs to
   `npx playwright install` a real Chromium (and install a pinned, integrity-
   checked `opencode` binary — see "test-e2e" below) before its test step —
   something `ci-node.yml` has no hook for; and `test-windows` in `ci-cd.yml`,
@@ -50,7 +51,8 @@ repo is live on the next run:
 - The caller's grant must cover **every** scope of the reusable workflow:
   - `codeql` needs `security-events: write`
   - `release-please` needs `contents: write` + `pull-requests: write`
-  - `build-tarball` needs `contents: write` (to upload gh release assets)
+  - `publish-tarball` needs `contents: write` (to upload gh release assets);
+    `build-tarball` gets `contents: read` only
   - `actions-cache-prune` needs `actions: write` (to delete caches) +
     `pull-requests: read` (to tell which pull requests are closed)
   - `visual-report-deploy` needs `contents: read` + `pages: write` +
@@ -65,6 +67,27 @@ repo is live on the next run:
     caller copied from the list above without it fails at startup. This repo's
     `visual-refresh.yml` calls the shared `visual-refresh` once for the README and
     PWA images (`bot/refresh-visuals`).
+
+## Release tarball
+
+When release-please creates a release, two jobs in `release-please.yml` attach
+its assets: `mullion-<version>.tgz`, `mullion-<version>.tgz.sha256`,
+`mullion-install.sh` and `mullion-install.ps1`.
+
+- `build-tarball` runs `npm ci`, both builds and
+  `scripts/assemble-release-tarball.sh`, then passes the tarball and checksum on
+  as a workflow artifact. It runs third-party package code, so it has
+  `contents: read`, no `GH_TOKEN` and no stored git credentials.
+- `publish-tarball` has `contents: write`, installs nothing and builds nothing.
+  It verifies the checksum, uploads the assets and adds the Download block to
+  the release notes. The installer scripts and `release-download-notes.mjs`
+  (Node built-ins only; keep it so) come from its own checkout of the tag, not
+  from the artifact. `GH_TOKEN` is set only on the steps that call `gh`.
+
+Keep dependency installs and builds out of `publish-tarball`. A compromised
+dependency can still alter the tarball being built, but no other release and not
+the repository. A failed `publish-tarball` can be re-run alone: it reuses the
+artifact of the earlier attempt.
 
 ## CodeQL configuration
 

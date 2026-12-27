@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Prepends a "Download" block to a GitHub release's notes (issue #2257): the
 // desktop Helper's stable installers and the headless one-liners. Run by
-// .github/workflows/release-please.yml's build-tarball job:
+// .github/workflows/release-please.yml's publish-tarball job:
 //
 //   node scripts/release-download-notes.mjs <notes-file>
 //
