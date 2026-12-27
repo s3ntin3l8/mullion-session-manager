@@ -808,13 +808,10 @@
           "click": "role=button[name=\"Collapse dock\"]"
         },
         {
-          "click": ".right-rail-btn[aria-label=\"Tasks\"], .right-rail-btn[aria-label^=\"Tasks, \"]"
+          "click": ".left-rail-modes [aria-label=\"Tasks\"], .left-rail-modes [aria-label^=\"Tasks, \"]"
         },
         {
-          "waitFor": "text=need you"
-        },
-        {
-          "click": ".tasks-sidebar-view .sb-row-title:has-text(\"Sanitise the avatar upload file name\")"
+          "click": ".task-card-title:has-text(\"Sanitise the avatar upload file name\")"
         },
         {
           "waitFor": "[data-testid=\"task-detail-view\"] a:has-text(\"Open alerts\")"
