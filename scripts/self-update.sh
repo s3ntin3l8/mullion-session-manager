@@ -181,9 +181,10 @@ fail() {
   local msg="$1"
   echo "self-update failed: $msg" >&2
   write_status "failed" "$msg"
-  # Leave any partial release dir behind for `installing`/`verifying`
-  # failures removed explicitly below — current is never touched on any
-  # failure path, so the running app keeps serving regardless.
+  # An `installing`/`verifying` failure removes its partial release dir first
+  # (remove_release_dir, which never removes the one `current` points at), and
+  # no failure path moves `current` off a release, so the running app keeps
+  # serving regardless.
   #
   # On macOS this job is a launchd job of its own, and it is about to exit
   # without reaching its own bootout at the end of the script: the label
@@ -196,6 +197,37 @@ fail() {
     launchctl bootout "$(launchd_gui_domain)/com.mullion.update-$VERSION" 2>/dev/null || true
   fi
   exit 1
+}
+
+# Whether `current` resolves to DIR (issue #4430). `-ef` follows links and
+# junctions, so a trailing slash or a symlinked install root does not hide a
+# match; same_native_path covers the spellings Windows gives a junction's
+# target.
+is_current_release() {
+  local dir="$1" target
+  [ "$dir" -ef "$CURRENT_LINK" ] && return 0
+  target="$(readlink_target "$CURRENT_LINK")" || return 1
+  same_native_path "$dir" "$target"
+}
+
+# The only way this script removes $RELEASE_DIR. A release that was not there
+# when the run began is this run's own partial install, even if a dangling
+# `current` already named it: keeping that would make the next attempt take it
+# for an installed release and never repair it.
+remove_release_dir() {
+  if [ "$RELEASE_EXISTED" = true ] && is_current_release "$RELEASE_DIR"; then
+    echo "keeping $RELEASE_DIR: current points at it" >&2
+    return 0
+  fi
+  rm -rf "$RELEASE_DIR"
+}
+
+verify_failed() {
+  if [ "$REUSE_INSTALLED" = true ]; then
+    fail "$1 — the installed release $RELEASE_DIR is damaged and was left in place"
+  fi
+  remove_release_dir
+  fail "$1"
 }
 
 # --- Windows helpers (issue #2161, part of #1728) ---------------------------
@@ -301,42 +333,61 @@ verify_sha256 "$TMP_DIR" "$TARBALL_NAME.sha256" ||
   fail "checksum verification failed for $TARBALL_NAME"
 
 # --- installing ---
-write_status "installing"
-mkdir -p "$RELEASE_DIR" || fail "could not create $RELEASE_DIR"
-tar -xzf "$TARBALL" -C "$RELEASE_DIR" || {
-  rm -rf "$RELEASE_DIR"
-  fail "could not extract release tarball"
-}
-(cd "$RELEASE_DIR" && run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npm ci --omit=dev) || {
-  rm -rf "$RELEASE_DIR"
-  fail "npm ci --omit=dev failed or timed out after ${NPM_CI_TIMEOUT_SECONDS}s in $RELEASE_DIR"
+# `current` can already point at this version: the link moves before the
+# restart, so a failed restart leaves it moved. A retry then reuses that
+# release — installing into it again would rewrite, and on failure delete, the
+# release the next start runs from (issue #4430).
+RELEASE_EXISTED=false
+REUSE_INSTALLED=false
+if [ -d "$RELEASE_DIR" ]; then
+  RELEASE_EXISTED=true
+  if is_current_release "$RELEASE_DIR"; then
+    REUSE_INSTALLED=true
+  fi
+fi
+
+install_release() {
+  write_status "installing"
+  mkdir -p "$RELEASE_DIR" || fail "could not create $RELEASE_DIR"
+  tar -xzf "$TARBALL" -C "$RELEASE_DIR" || {
+    remove_release_dir
+    fail "could not extract release tarball"
+  }
+  (cd "$RELEASE_DIR" && run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npm ci --omit=dev) || {
+    remove_release_dir
+    fail "npm ci --omit=dev failed or timed out after ${NPM_CI_TIMEOUT_SECONDS}s in $RELEASE_DIR"
+  }
+
+  # Phase 3 (#179) — mirrors deploy/install.sh's own Chromium install step (see
+  # its comment for why this isn't a package.json postinstall hook instead).
+  # PLAYWRIGHT_BROWSERS_PATH must match install.sh's — both point outside any
+  # release dir so the browser survives this exact symlink flip below, and a
+  # host that already has it cached (unchanged version) makes this a fast
+  # no-op rather than a re-download.
+  (cd "$RELEASE_DIR" && PLAYWRIGHT_BROWSERS_PATH="$MULLION_HOME/browsers" \
+    run_with_timeout "$CHROMIUM_TIMEOUT_SECONDS" npx playwright install chromium) || {
+    remove_release_dir
+    fail "playwright install chromium failed or timed out after ${CHROMIUM_TIMEOUT_SECONDS}s in $RELEASE_DIR"
+  }
 }
 
-# Phase 3 (#179) — mirrors deploy/install.sh's own Chromium install step (see
-# its comment for why this isn't a package.json postinstall hook instead).
-# PLAYWRIGHT_BROWSERS_PATH must match install.sh's — both point outside any
-# release dir so the browser survives this exact symlink flip below, and a
-# host that already has it cached (unchanged version) makes this a fast
-# no-op rather than a re-download.
-(cd "$RELEASE_DIR" && PLAYWRIGHT_BROWSERS_PATH="$MULLION_HOME/browsers" \
-  run_with_timeout "$CHROMIUM_TIMEOUT_SECONDS" npx playwright install chromium) || {
-  rm -rf "$RELEASE_DIR"
-  fail "playwright install chromium failed or timed out after ${CHROMIUM_TIMEOUT_SECONDS}s in $RELEASE_DIR"
-}
+if [ "$REUSE_INSTALLED" = true ]; then
+  echo "current already points at $RELEASE_DIR — reusing the installed release" >&2
+else
+  install_release
+fi
 
 # --- verifying ---
 write_status "verifying"
 if [ ! -f "$RELEASE_DIR/dist/server.js" ]; then
-  rm -rf "$RELEASE_DIR"
-  fail "dist/server.js missing from installed release"
+  verify_failed "dist/server.js missing from installed release"
 fi
 # On Windows the task runs <release>/scripts/windows-launcher.mjs: a release
 # that predates the Windows install does not have it, and flipping `current` to
 # one would leave a task that cannot start. Checked here, while `current` is
 # still untouched.
 if is_windows && [ ! -f "$RELEASE_DIR/scripts/windows-launcher.mjs" ]; then
-  rm -rf "$RELEASE_DIR"
-  fail "scripts/windows-launcher.mjs missing from installed release — it predates the Windows install"
+  verify_failed "scripts/windows-launcher.mjs missing from installed release — it predates the Windows install"
 fi
 # Native modules: node-pty is compiled by npm ci above against *this host's*
 # Node ABI; better-sqlite3 loads the N-API prebuild it ships (package.json's
@@ -346,8 +397,7 @@ fi
 # not load it — open an in-memory DB. Run with cwd=$RELEASE_DIR so require()
 # resolves this release's own node_modules, not $MULLION_HOME's.
 (cd "$RELEASE_DIR" && "$NODE_EXEC_PATH" -e "new (require('better-sqlite3'))(':memory:').close(); require('node-pty');") || {
-  rm -rf "$RELEASE_DIR"
-  fail "native module smoke check failed (better-sqlite3/node-pty didn't load)"
+  verify_failed "native module smoke check failed (better-sqlite3/node-pty didn't load)"
 }
 # Loads the actual app module graph (buildApp's own import chain) under real
 # Node ESM, not just the two native addons above — same rationale as that
@@ -359,8 +409,7 @@ fi
 # dist/server.js — it has no import-time side effects (no listen, no DB
 # open) and resolves cleanly on a healthy release.
 (cd "$RELEASE_DIR" && "$NODE_EXEC_PATH" --input-type=module -e "await import('./dist/app.js');") || {
-  rm -rf "$RELEASE_DIR"
-  fail "app module graph failed to load under Node ESM"
+  verify_failed "app module graph failed to load under Node ESM"
 }
 
 # --- restarting ---
