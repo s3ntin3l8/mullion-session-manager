@@ -355,7 +355,7 @@ describe("session restore after a host reboot", () => {
 
   describe("a session on a remote host", () => {
     type Answers = {
-      /** The restore-info entry for every asked id; "404" for an agent without the route. */
+      /** The restore-info entry for every asked id; "404" for an agent without the route, "500" for a failing one. */
       info: unknown;
       launchOptions?: string[];
       cwdGone?: boolean;
@@ -375,7 +375,8 @@ describe("session restore after a host reboot", () => {
         return Object.fromEntries(ids.map((id) => [id, false]));
       });
       if (answers.info !== "404") {
-        agent.post("/internal/sessions/restore-info", async (req) => {
+        agent.post("/internal/sessions/restore-info", async (req, reply) => {
+          if (answers.info === "500") return reply.code(500).send({ message: "boom" });
           const { ids } = req.body as { ids: string[] };
           asked.push(ids);
           return Object.fromEntries(ids.map((id) => [id, answers.info]));
@@ -454,6 +455,7 @@ describe("session restore after a host reboot", () => {
       ["the answer is partial", { rebooted: true }],
       ["the answer is malformed", { rebooted: "yes", agentSessionId: "conv-r" }],
       ["the agent has no such route", "404"],
+      ["the agent fails to answer", "500"],
     ])("is a plain exit for every session when %s", async (_title, info) => {
       const app = await openTestApp();
       allDead(app);

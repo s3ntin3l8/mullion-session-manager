@@ -487,10 +487,12 @@ export function registerSessionRoutes(app: FastifyInstance): void {
   app.post<{ Body: LivenessBody }>(
     "/internal/sessions/restore-info",
     { ...INTERNAL_RATE_LIMIT, schema: restoreInfoSchema },
-    async (request) =>
-      Object.fromEntries(
-        request.body.ids.map((id) => [id, readRestoreInfo(app.pty.sessionsDir, id)]),
-      ),
+    async (request) => {
+      // Null-prototype for the same "__proto__" id reason as liveness above.
+      const result: Record<string, ReturnType<typeof readRestoreInfo>> = Object.create(null);
+      for (const id of request.body.ids) result[id] = readRestoreInfo(app.pty.sessionsDir, id);
+      return result;
+    },
   );
 
   // Mirrors DELETE /api/sessions/:id's app.pty.terminate call — fully ends
