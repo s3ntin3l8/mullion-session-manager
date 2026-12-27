@@ -488,10 +488,11 @@ export function registerSessionRoutes(app: FastifyInstance): void {
     "/internal/sessions/restore-info",
     { ...INTERNAL_RATE_LIMIT, schema: restoreInfoSchema },
     async (request) => {
-      // Null-prototype for the same "__proto__" id reason as liveness above.
-      const result: Record<string, ReturnType<typeof readRestoreInfo>> = Object.create(null);
-      for (const id of request.body.ids) result[id] = readRestoreInfo(app.pty.sessionsDir, id);
-      return result;
+      // Object.fromEntries, not `result[id] = …`: it defines own properties, so a
+      // caller's "__proto__" id cannot reach the prototype.
+      return Object.fromEntries(
+        request.body.ids.map((id) => [id, readRestoreInfo(app.pty.sessionsDir, id)]),
+      );
     },
   );
 
