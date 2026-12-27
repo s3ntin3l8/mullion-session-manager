@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { placeNodeBinary } from "../helpers/node-binary.js";
+import { writeReleaseStubs } from "../helpers/install-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 const INSTALL_SCRIPT = fileURLToPath(new URL("../../deploy/install.sh", import.meta.url));
@@ -103,7 +104,7 @@ esac
 
   function freshHome(): string {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "install-skip-root-"));
-    fs.mkdirSync(path.join(home, "releases", "9.9.9"), { recursive: true });
+    writeReleaseStubs(path.join(home, "releases", "9.9.9"));
     return home;
   }
 

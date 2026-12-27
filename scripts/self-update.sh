@@ -379,38 +379,9 @@ fi
 
 # --- verifying ---
 write_status "verifying"
-if [ ! -f "$RELEASE_DIR/dist/server.js" ]; then
-  verify_failed "dist/server.js missing from installed release"
-fi
-# On Windows the task runs <release>/scripts/windows-launcher.mjs: a release
-# that predates the Windows install does not have it, and flipping `current` to
-# one would leave a task that cannot start. Checked here, while `current` is
-# still untouched.
-if is_windows && [ ! -f "$RELEASE_DIR/scripts/windows-launcher.mjs" ]; then
-  verify_failed "scripts/windows-launcher.mjs missing from installed release — it predates the Windows install"
-fi
-# Native modules: node-pty is compiled by npm ci above against *this host's*
-# Node ABI; better-sqlite3 loads the N-API prebuild it ships (package.json's
-# allowScripts denies its install script, #2066). Confirm both actually load
-# before this release is ever pointed at by `current`. better-sqlite3 resolves
-# its binding lazily, in the Database constructor, so a bare require() would
-# not load it — open an in-memory DB. Run with cwd=$RELEASE_DIR so require()
-# resolves this release's own node_modules, not $MULLION_HOME's.
-(cd "$RELEASE_DIR" && "$NODE_EXEC_PATH" -e "new (require('better-sqlite3'))(':memory:').close(); require('node-pty');") || {
-  verify_failed "native module smoke check failed (better-sqlite3/node-pty didn't load)"
-}
-# Loads the actual app module graph (buildApp's own import chain) under real
-# Node ESM, not just the two native addons above — same rationale as that
-# check: CI's build:smoke-test (package.json) already runs this against the
-# build's own Node, but only this run, against $NODE_EXEC_PATH on the actual
-# deploy target, guards a host running a different Node than CI (0.2.23's
-# web-push regression — a bad named import from a CJS dependency — is the
-# motivating case). dist/app.js is the buildApp factory module, not
-# dist/server.js — it has no import-time side effects (no listen, no DB
-# open) and resolves cleanly on a healthy release.
-(cd "$RELEASE_DIR" && "$NODE_EXEC_PATH" --input-type=module -e "await import('./dist/app.js');") || {
-  verify_failed "app module graph failed to load under Node ESM"
-}
+# The checks live in scripts/portable.sh, shared with deploy/install.sh. All of
+# them run while `current` is still untouched.
+PROBLEM="$(release_problem "$NODE_EXEC_PATH" "$RELEASE_DIR")" || verify_failed "$PROBLEM"
 
 # --- restarting ---
 write_status "restarting"
