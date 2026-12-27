@@ -179,11 +179,16 @@ describe("openCodeAdapter.prepareLaunch (issue #175)", () => {
 
   it("writes the plugin as server.js inside a per-session ephemeral plugin/ directory", () => {
     const plan = openCodeAdapter.prepareLaunch(ctx);
-    expect(plan.settingsFiles).toHaveLength(1);
+    expect(plan.settingsFiles).toHaveLength(2);
     expect(plan.settingsFiles?.[0].path).toBe(
       "/tmp/mullion-sessions/42.opencode-config/plugin/server.js",
     );
     expect(plan.settingsFiles?.[0].contents).toContain("mullion-hook-emitter");
+    // server.js imports its sibling, so it has to be written beside it.
+    expect(plan.settingsFiles?.[1].path).toBe(
+      "/tmp/mullion-sessions/42.opencode-config/plugin/forwarder-delivery.mjs",
+    );
+    expect(plan.settingsFiles?.[1].contents).toContain("export async function deliverStop");
   });
 
   it("references the plugin DIRECTORY from OPENCODE_CONFIG_CONTENT's plugins (v2 rejects a bare file path)", () => {
@@ -922,7 +927,7 @@ describe("openCodeAdapter.prepareLaunch — promote-flow seed injection (issue #
 
   it("still writes the plugin file alongside the seed file", () => {
     const plan = openCodeAdapter.prepareLaunch({ ...baseCtx, seedPrompt: "resume here" });
-    expect(plan.settingsFiles).toHaveLength(2);
+    expect(plan.settingsFiles).toHaveLength(3);
     expect(plan.settingsFiles?.map((f) => f.path)).toContain(
       path.join(sessionsDir, "42.opencode-config", "plugin", "server.js"),
     );
@@ -947,14 +952,14 @@ describe("openCodeAdapter.prepareLaunch — promote-flow seed injection (issue #
 
   it("omits the seed from instructions when seedPrompt is an empty string (mcp entry unaffected, issue #881)", () => {
     const plan = openCodeAdapter.prepareLaunch({ ...baseCtx, seedPrompt: "" });
-    expect(plan.settingsFiles).toHaveLength(1);
+    expect(plan.settingsFiles).toHaveLength(2);
     expect(instructionsEnv(plan)).toBeUndefined();
     expect(JSON.parse(plan.envAdditions!.OPENCODE_CONFIG_CONTENT)).toEqual(expectedBase(baseCtx));
   });
 
   it("omits the seed from instructions when seedPrompt is absent (existing agent-guide-only behavior unaffected)", () => {
     const plan = openCodeAdapter.prepareLaunch(baseCtx);
-    expect(plan.settingsFiles).toHaveLength(1);
+    expect(plan.settingsFiles).toHaveLength(2);
     expect(instructionsEnv(plan)).toBeUndefined();
     expect(JSON.parse(plan.envAdditions!.OPENCODE_CONFIG_CONTENT)).toEqual(expectedBase(baseCtx));
   });

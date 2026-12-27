@@ -48,7 +48,7 @@ describe("opencode-plugin.js reconnect race (Hermes review, PR #258)", () => {
 
     try {
       // First event opens connection A.
-      fake.push({ type: "session.execution.succeeded", data: { sessionID: "1" } });
+      fake.push({ type: "session.compaction.started", data: { sessionID: "1" } });
       await flush();
       expect(createdSockets).toHaveLength(1);
       const socketA = createdSockets[0];
@@ -74,11 +74,11 @@ describe("opencode-plugin.js reconnect race (Hermes review, PR #258)", () => {
 
       // A third event must reuse B (no third connection created) and must
       // actually reach the wire.
-      fake.push({ type: "session.execution.succeeded", data: { sessionID: "1" } });
+      fake.push({ type: "session.compaction.started", data: { sessionID: "1" } });
       await flush();
       expect(createdSockets).toHaveLength(2);
       expect(socketB.write).toHaveBeenCalledWith(
-        `${JSON.stringify({ kind: "progress", phase: "done" })}\n`,
+        `${JSON.stringify({ kind: "compact", state: "started" })}\n`,
       );
     } finally {
       await cleanup();

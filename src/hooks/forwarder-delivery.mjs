@@ -53,6 +53,12 @@ export const STOP_ATTEMPT_TIMEOUT_MS = 5_000;
  * Resolves true when the session acknowledged the delivery and false when
  * the forwarder gave up on it. Never rejects and never throws: a hook
  * failure must never surface to the agent.
+ *
+ * `options` is for a long-lived host (the opencode plugin, issue #4445):
+ * `signal` stops further attempts (the one in flight still finishes) and
+ * stops the backoff from keeping the process alive; `retryUnanswered` also
+ * retries an attempt that got no answer at all, which is safe only when the
+ * server is known to speak this protocol.
  */
 export async function deliverStop(
   socketPath,
@@ -60,20 +66,23 @@ export async function deliverStop(
   messages,
   deliveryId = randomUUID(),
   delays = stopRetryDelays(),
+  { signal, retryUnanswered = false } = {},
 ) {
   // ONE delivery id for the whole retry sequence: every attempt is the same
   // delivery, so the socket can recognise a retry of a message it already
   // dispatched and skip it (see src/services/hook-deliveries.ts).
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     if (attempt > 0) {
-      await sleep(delays[attempt - 1]);
+      await sleep(delays[attempt - 1], signal);
+      if (signal?.aborted) return false;
     }
     const outcome = await attemptStopDelivery(socketPath, token, messages, deliveryId);
     if (outcome === "delivered") return true;
     // "giveup" means another attempt cannot help (see attemptStopDelivery's
     // own comment) — the delivery is dropped, exactly as the fire-and-forget
     // path drops one today.
-    if (outcome === "giveup") return false;
+    if (outcome === "rejected") return false;
+    if (outcome === "giveup" && !retryUnanswered) return false;
   }
   return false;
 }
@@ -85,21 +94,33 @@ export async function deliverStop(
  * waiting out the production bound — production never sets it, and a
  * malformed value falls back to the built-in delays.
  */
-export function stopRetryDelays() {
+export function stopRetryDelays(defaults = STOP_RETRY_DELAYS_MS) {
   const raw = process.env.MULLION_FORWARDER_STOP_RETRY_DELAYS_MS;
-  if (!raw) return STOP_RETRY_DELAYS_MS;
+  if (!raw) return defaults;
   const parsed = raw
     .split(",")
     .map((part) => Number(part.trim()))
     .filter((value) => Number.isFinite(value) && value >= 0);
-  return parsed.length > 0 ? parsed : STOP_RETRY_DELAYS_MS;
+  return parsed.length > 0 ? parsed : defaults;
 }
 
 // Its own copy, not src/shared/sleep.ts's `sleep` (#3693): src/hooks/ is plain
 // JavaScript run as-is and copied into dist/hooks/ byte-for-byte (see
 // forwarder.mjs's header), so it cannot import a TypeScript module.
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    if (signal) {
+      timer.unref();
+      signal.addEventListener("abort", done);
+    }
+  });
 }
 
 /**
@@ -118,7 +139,7 @@ function sleep(ms) {
  *     every message was acknowledged: the socket understands delivery ids
  *     and deduplicates them, so the retry is safe → "retry";
  *   - the socket answered with its own error reply (a malformed message):
- *     the same message fails the same way on every attempt → "giveup";
+ *     the same message fails the same way on every attempt → "rejected";
  *   - the socket never answered at all: it may be an older Mullion that
  *     already dispatched the message, and a retry would then deliver the
  *     same event twice → "giveup".
@@ -186,7 +207,7 @@ function attemptStopDelivery(socketPath, token, messages, deliveryId) {
         if (reply?.error) {
           // The socket's own error reply (a malformed message, say) — the
           // same message fails the same way on every attempt.
-          finish("giveup");
+          finish("rejected");
           return;
         }
       }

@@ -137,7 +137,7 @@ describe("MullionHookEmitter.setup (opencode v2 plugin)", () => {
     fake.push(ev("session.execution.succeeded", { sessionID: "ses_1" }));
 
     const [handshake, progress, agentSession] = await linesPromise;
-    expect(JSON.parse(handshake)).toEqual({ token: "tok-456" });
+    expect(JSON.parse(handshake)).toEqual({ token: "tok-456", deliveryId: expect.any(String) });
     expect(JSON.parse(progress)).toEqual({ kind: "progress", phase: "done" });
     expect(JSON.parse(agentSession)).toEqual({ kind: "agent_session", sessionId: "ses_1" });
   });
