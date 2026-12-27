@@ -88,12 +88,20 @@ function stillNeeded(app: FastifyInstance, dir: string, taskId: number | null): 
  * merged; the host then checks that nothing but deletions is left. */
 function isMergedTask(app: FastifyInstance, projectId: number, taskId: number | null): boolean {
   if (taskId === null) return false;
-  const [task] = app.db
-    .select({ status: tasks.status, mergedAt: tasks.mergedAt })
-    .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.projectId, projectId)))
-    .all();
-  return task?.status === "done" && task.mergedAt !== null;
+  return (
+    app.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.id, taskId),
+          eq(tasks.projectId, projectId),
+          eq(tasks.status, "done"),
+          isNotNull(tasks.mergedAt),
+        ),
+      )
+      .all().length > 0
+  );
 }
 
 /** Every checkout of every project, by host: its own host, and each
