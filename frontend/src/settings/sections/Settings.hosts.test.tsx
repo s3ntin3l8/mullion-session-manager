@@ -70,7 +70,7 @@ describe("Settings -> Hosts", () => {
 
     // The store is a module-level singleton — reset it so a previous
     // test's DELETE doesn't leak into this one.
-    resetStore({ hosts: [] });
+    resetStore({ hosts: [], settingsLoaded: true });
   });
 
   /** The fake backend's route table; a test can extend it. */

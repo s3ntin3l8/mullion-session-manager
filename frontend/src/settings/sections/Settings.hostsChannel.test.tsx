@@ -39,7 +39,7 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
 
     ({ fetchMock, unexpectedCalls } = mockFetch(baseRoutes()));
     vi.stubGlobal("fetch", fetchMock);
-    resetStore({ hosts: [] });
+    resetStore({ hosts: [], settingsLoaded: true });
   });
 
   function baseRoutes(): RouteTable {

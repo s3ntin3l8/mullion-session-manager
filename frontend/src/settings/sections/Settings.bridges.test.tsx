@@ -105,7 +105,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    resetStore({ hosts: [] });
+    resetStore({ hosts: [], settingsLoaded: true });
   });
 
   afterEach(() => {

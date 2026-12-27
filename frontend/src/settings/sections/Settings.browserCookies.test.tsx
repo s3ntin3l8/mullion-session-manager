@@ -104,6 +104,9 @@ const PROJECT_B: Project = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
+// The sections are offered only once the settings are loaded (#4424).
+beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
+
 describe("Settings -> Integrations -> Import Browser Cookies", () => {
   let profilesByProject: Map<number, BrowserCookieProfile[]>;
   let nextId: number;

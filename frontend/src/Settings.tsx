@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { SearchIcon } from "./ui/icons.js";
 import { SettingsShell } from "./settings/SettingsShell.js";
+import { SettingsLoadGate } from "./settings/SettingsLoadGate.js";
 import {
   SECTIONS,
   filterSettingsSections,
@@ -98,26 +99,30 @@ export function Settings({
       navEmpty={<div className="settings-nav-empty">No matching settings.</div>}
     >
       {section === "account" && <AccountSection />}
-      {section === "appearance" && <AppearanceSection />}
-      {section === "terminal" && <TerminalSection />}
-      {section === "input" && <InputSection />}
-      {section === "notifications" && <NotificationsSection />}
-      {section === "sessions" && <SessionsSection />}
-      {section === "launchers" && <LaunchersSection />}
-      {section === "models" && <ModelsSection />}
-      {section === "agent-context" && <AgentContextSection />}
-      {section === "mcp-servers" && <McpServersSection />}
-      {section === "tasks" && <TaskMasterSection onOpenModels={() => setSection("models")} />}
-      {section === "projects" && <ProjectsSection />}
-      {section === "dock" && <DockSection />}
-      {section === "browser" && <BrowserSection />}
-      {section === "devices" && <DevicesSection onPairPhone={onPairPhone} />}
-      {section === "hosts" && <HostsSection />}
-      {section === "github" && <GitHubSection />}
-      {section === "review-relay" && <ReviewRelaySection />}
-      {section === "runway" && <RunwaySection />}
-      {section === "storage" && <StorageSection />}
-      {section === "server" && <ServerInfoSection />}
+      {section !== "account" && (
+        <SettingsLoadGate>
+          {section === "appearance" && <AppearanceSection />}
+          {section === "terminal" && <TerminalSection />}
+          {section === "input" && <InputSection />}
+          {section === "notifications" && <NotificationsSection />}
+          {section === "sessions" && <SessionsSection />}
+          {section === "launchers" && <LaunchersSection />}
+          {section === "models" && <ModelsSection />}
+          {section === "agent-context" && <AgentContextSection />}
+          {section === "mcp-servers" && <McpServersSection />}
+          {section === "tasks" && <TaskMasterSection onOpenModels={() => setSection("models")} />}
+          {section === "projects" && <ProjectsSection />}
+          {section === "dock" && <DockSection />}
+          {section === "browser" && <BrowserSection />}
+          {section === "devices" && <DevicesSection onPairPhone={onPairPhone} />}
+          {section === "hosts" && <HostsSection />}
+          {section === "github" && <GitHubSection />}
+          {section === "review-relay" && <ReviewRelaySection />}
+          {section === "runway" && <RunwaySection />}
+          {section === "storage" && <StorageSection />}
+          {section === "server" && <ServerInfoSection />}
+        </SettingsLoadGate>
+      )}
     </SettingsShell>
   );
 }

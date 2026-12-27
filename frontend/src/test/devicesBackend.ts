@@ -281,7 +281,7 @@ export function createDevicesBackend(): DevicesBackend {
       }));
       vi.stubGlobal("fetch", backend.fetchMock);
 
-      resetStore({ devices: [] });
+      resetStore({ devices: [], settingsLoaded: true });
 
       // Mock WebSocket for the system image install and SDK license hooks.
       MockWebSocket.instances = [];

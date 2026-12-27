@@ -1,5 +1,5 @@
 // The Task Master board's saved views (#4226): `settings.taskBoard.savedViews`.
-// Not through updateSettings: that is debounced and swallows a failed PATCH,
+// Not through updateSettings: that is debounced and hands no failure back,
 // and these writes have to report one.
 
 import type { StateCreator } from "zustand";

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import type { GitHubIntegration } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
+import { useDashboardStore } from "../../store/index.js";
 
 // Mirrors Settings.hosts.test.tsx's fake-in-memory-backend pattern — a fake
 // server over global fetch, not a mocked store, so the real request()
@@ -34,6 +35,9 @@ const DISCONNECTED: GitHubIntegration = {
   githubApp: { ...NOT_CONFIGURED_APP },
   reviewerApp: { ...NOT_CONFIGURED_APP },
 };
+
+// The sections are offered only once the settings are loaded (#4424).
+beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
 describe("Settings -> Integrations", () => {
   let integration: GitHubIntegration;
