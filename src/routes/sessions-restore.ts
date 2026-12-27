@@ -12,24 +12,15 @@
 import type { FastifyInstance } from "fastify";
 import { resolveBackend } from "../services/session-backend.js";
 import { HostAwaitingApprovalError } from "../services/remote-host-errors.js";
-import { getSessionRow, handOverRestoredSession } from "../services/session-store.js";
+import {
+  getSessionRow,
+  handOverRestoredSession,
+  replacementLaunchOptions,
+} from "../services/session-store.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
-import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { adapterCanRestoreConversation } from "../services/hook-adapters/index.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveSessionHostId, withLiveStatus } from "../services/session-live-info.js";
-
-function parseEnv(raw: string | null): Record<string, string> | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 export async function sessionsRestoreRoute(app: FastifyInstance) {
   // Two overlapping restores of one row would both pass the checks below and
@@ -83,21 +74,12 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
             : undefined;
 
         const created = await createSessionRecord(app, {
-          projectId: row.projectId,
-          command: row.command,
-          name: row.name ?? undefined,
-          nameLocked: row.nameLocked,
+          ...replacementLaunchOptions(app, row),
           cwd: row.cwd ?? undefined,
           hostId,
           placementReason: `restored on ${hostId}, where the interrupted session ran`,
           kind: "terminal",
-          skipPermissions: row.skipPermissions ?? undefined,
-          model: row.model ?? undefined,
-          smallModel: row.smallModel ?? undefined,
-          env: parseEnv(row.env),
           resumeAgentSessionId,
-          background: row.parentSessionId !== null ? true : undefined,
-          githubRole: decideSessionGithubRole(app, row),
         });
         if (!created.ok) {
           // The host refused before anything started, and says what to do.
