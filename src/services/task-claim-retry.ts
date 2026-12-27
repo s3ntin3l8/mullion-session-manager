@@ -31,7 +31,8 @@ import {
 import { decideRetryHost } from "./task-retry-host.js";
 import { holdRetry } from "./task-retry-hold.js";
 import { getHostRow } from "./host-registry.js";
-import { failQueuedTask } from "./task-queue-fail.js";
+import { failQueuedTask, sendBackEditedProposal } from "./task-queue-fail.js";
+import { proposalBlocksRun } from "./task-proposal.js";
 import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
 import { createStartedOverlapGate, recordQueuedOverlapHold } from "./task-file-overlap.js";
 
@@ -194,6 +195,9 @@ async function retryOnHost(
 
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
+
+  // Checked on this read: it is the one the prompt is built from.
+  if (proposalBlocksRun(task)) return sendBackEditedProposal(app, task);
 
   // #4619 — a sub-issue added to a feature build after it was queued.
   const featureHeld = holdQueuedForFeatureBuild(app, task);
@@ -418,6 +422,8 @@ async function retryOnHost(
       // Defensive: enqueueRetry resets a branchless task to ready instead of
       // queuing it, so a queued branchless row was written by something else.
       if (!current.branchName) return { reserved: false as const, noBranch: true as const };
+      // Host reads were awaited since the check above.
+      if (proposalBlocksRun(current)) return { reserved: false as const, edited: true as const };
       if (countSlots(tx).total >= maxConcurrent) {
         return { reserved: false as const, capped: true as const };
       }
@@ -466,6 +472,7 @@ async function retryOnHost(
   }
 
   if (!reservation.reserved) {
+    if ("edited" in reservation) return sendBackEditedProposal(app, task);
     if ("overlap" in reservation && reservation.overlap?.reason !== undefined) {
       return holdForOverlap(reservation.overlap.reason);
     }

@@ -33,7 +33,8 @@ import {
   effectivePlacementRequirement,
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
-import { failQueuedTask } from "./task-queue-fail.js";
+import { failQueuedTask, sendBackEditedProposal } from "./task-queue-fail.js";
+import { proposalBlocksRun } from "./task-proposal.js";
 import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
 
@@ -304,6 +305,9 @@ async function dispatchToHost(
 
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-queued" };
+
+  // Checked on this read: it is the one the prompt is built from.
+  if (proposalBlocksRun(task)) return sendBackEditedProposal(app, task);
 
   // #4619 — a sub-issue added to a feature build after it was queued.
   const featureHeld = holdQueuedForFeatureBuild(app, task);
@@ -619,6 +623,8 @@ async function dispatchToHost(
       if (!current || current.status !== "claimed" || current.sessionId !== null) {
         return { reserved: false as const };
       }
+      // Placement and blocker reads were awaited since the check above.
+      if (proposalBlocksRun(current)) return { reserved: false as const, edited: true as const };
       if (countSlots(tx).total >= maxConcurrent) {
         return { reserved: false as const, capped: true as const };
       }
@@ -673,6 +679,7 @@ async function dispatchToHost(
   }
 
   if (!reservation.reserved) {
+    if ("edited" in reservation) return sendBackEditedProposal(app, task);
     if ("overlap" in reservation && reservation.overlap?.reason !== undefined) {
       return holdForOverlap(reservation.overlap.reason);
     }

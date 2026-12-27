@@ -18,7 +18,7 @@
 // an import cycle. registerTaskTransitionListener is task-state.ts's own
 // generic escape hatch for exactly this shape of problem — see its doc
 // comment there.
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
@@ -33,7 +33,8 @@ import {
   type StartedOverlapGate,
 } from "./task-file-overlap.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import { recordTaskTransition, registerTaskTransitionListener } from "./task-state.js";
+import { sendBackEditedProposal } from "./task-queue-fail.js";
+import { registerTaskTransitionListener } from "./task-state.js";
 import { refreshReviewCapHolds } from "./task-review-cap.js";
 import { isTaskBusy, resetTaskWorkForTests, runTaskWork } from "./task-slow-work.js";
 
@@ -229,25 +230,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
     // A queued task whose proposal was edited after approval goes back to the
     // backlog for a fresh Approve instead of starting on text no human saw.
     if (proposalBlocksRun(queuedTask)) {
-      const sent = app.db
-        .update(tasks)
-        .set({
-          status: "backlog",
-          proposalState: "proposed",
-          approvedBodySha: null,
-          queuedAt: null,
-        })
-        .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed"), isNull(tasks.sessionId)))
-        .run();
-      if (sent.changes > 0) {
-        recordTaskTransition(app, {
-          taskId,
-          projectId: queuedTask.projectId,
-          from: "claimed",
-          to: "backlog",
-          via: "dispatch-proposal-edited",
-        });
-      }
+      sendBackEditedProposal(app, { id: taskId, projectId: queuedTask.projectId });
       continue;
     }
 
