@@ -14,7 +14,8 @@ const task = {
   reviewRunId: null,
   reviewRunIngestedId: null,
   autoReturnRounds: 2,
-  lastAutoReturnReason: null,
+  lastReviewedHeadSha: "a",
+  openReviewPoints: null,
 };
 const current = {
   headSha: "a",
@@ -22,6 +23,8 @@ const current = {
   runsAnswered: true,
   mergeable: true,
   mergeableState: "clean",
+  status: "success",
+  checkRuns: { ok: true, runs: [] },
 };
 
 function facts(taskPatch: object = {}, currentPatch: object = {}, now = 1000) {
@@ -31,18 +34,34 @@ function facts(taskPatch: object = {}, currentPatch: object = {}, now = 1000) {
     { ...current, ...currentPatch } as unknown as Args[2],
     now,
     5,
+    { kind: "none" },
   );
 }
 
 const run = (conclusion: string | null) => ({ name: String(conclusion), conclusion });
 const runs = (...conclusions: (string | null)[]) => ({ runs: conclusions.map(run) });
-const checks = (conclusion: string) => ({ checkRuns: { ok: true, runs: [run(conclusion)] } });
+const checks = (conclusion: string, app?: string) => ({
+  checkRuns: { ok: true, runs: [{ ...run(conclusion), app }] },
+});
 const hold = (autoApproveHold: string) => ({ autoApproveHold });
 
 describe("nextStepFacts", () => {
   it.each<[string, object, object, object]>([
     ["a ready task", {}, {}, { ci: "passed", review: "approved", conflict: false, roundsLimit: 5 }],
-    ["a parked task", { needsHumanReason: "cap" }, {}, { operatorHold: "cap" }],
+    ["a capped task", { needsHumanReason: "cap" }, {}, { operatorHold: null }],
+    ["a parked task", { needsHumanReason: "no-progress" }, {}, { operatorHold: "no-progress" }],
+    [
+      "a CI park still red",
+      { needsHumanReason: "ci-still-red" },
+      checks("failure"),
+      { operatorHold: "ci-still-red" },
+    ],
+    [
+      "a CI park on an older head",
+      { needsHumanReason: "ci-still-red", lastReviewedHeadSha: "old" },
+      checks("failure"),
+      { operatorHold: null },
+    ],
     ["an operator hold", hold("push-forbidden"), {}, { operatorHold: "push-forbidden" }],
     ["another hold", hold("ci-pending"), {}, { operatorHold: null }],
     ["a dirty PR", {}, { mergeableState: "dirty" }, { conflict: true }],
@@ -59,11 +78,19 @@ describe("nextStepFacts", () => {
     ["an inconclusive review", { lastReviewVerdict: "inconclusive" }, {}, { review: "none" }],
     ["no review", { reviewSessionId: null }, {}, { review: "none" }],
     [
-      "a done suggestions round",
-      { lastAutoReturnReason: "suggestions" },
+      "an open suggestion",
+      { lastReviewVerdict: "approved-with-suggestions", openReviewPoints: "- x" },
       {},
-      { suggestionsRoundDone: true },
+      { suggestionsOpen: true },
     ],
+    [
+      "a taken-up suggestion",
+      { lastReviewVerdict: "approved-with-suggestions" },
+      {},
+      { suggestionsOpen: false },
+    ],
+    ["a code-scanning check", {}, checks("failure", "github-advanced-security"), { ci: "unknown" }],
+    ["unread checks", {}, { checkRuns: undefined }, { ci: "unknown" }],
   ])("reads %s", (_name, taskPatch, currentPatch, expected) => {
     expect(facts(taskPatch, currentPatch)).toMatchObject(expected);
   });

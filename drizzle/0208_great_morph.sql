@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `open_review_points` text;

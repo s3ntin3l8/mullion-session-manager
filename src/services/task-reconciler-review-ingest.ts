@@ -842,6 +842,11 @@ async function ingestReviewOutcome(
         ? { reviewFindingsIngestedSessionId: latch.sessionId }
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
+      openReviewPoints:
+        parsed &&
+        (verdict === "changes-requested" || (verdict === "approved-with-suggestions" && !nits))
+          ? renderReviewFindingsMarkdown(parsed, "worker-prompt")
+          : null,
       // A new review ends any hold for a round that added no commit.
       roundOwesCommit: false,
       // An inconclusive review judged nothing, so its re-run is still the

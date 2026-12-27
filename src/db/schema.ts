@@ -1976,6 +1976,10 @@ export const tasks = sqliteTable(
     // read it back later, not just at ingestion time — re-parsing the
     // rendered reviewFindings prose is not a gate worth betting a merge on.
     lastReviewVerdict: text("last_review_verdict"),
+    // That review's findings no round has taken up yet (#4511): written with the
+    // verdict, cleared by the round autoReturnTask starts for them. Internal:
+    // app.ts strips it from responses.
+    openReviewPoints: text("open_review_points"),
     // #3348 — a Hermes run that did not complete (its turn cap) was ingested
     // like a finished one, so `lastReviewVerdict` can read "approved" while
     // areas were `not-checked`. Written in the same ingest as the verdict,

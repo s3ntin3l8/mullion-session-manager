@@ -1,8 +1,10 @@
-// The facts `decideNextStep` reads (#4511), built from the task row and the CI
-// lookup the auto-approve sweep already made. No GitHub call, no DB write.
+// The facts `decideNextStep` reads (#4511), built from the task row and the
+// lookups the auto-approve sweep already made. No GitHub call, no DB write.
 
 import type { projects, tasks } from "../db/schema.js";
-import { isPassingCheckConclusion, isRedCheckConclusion, latestCheckRunsByName } from "./github.js";
+import { isPassingCheckConclusion, latestCheckRunsByName } from "./github.js";
+import { workerCiFailures } from "./task-ci-failures.js";
+import type { PrCommentRead } from "./task-pr-comments.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { openPoints, type NextStepFacts } from "./task-next-step.js";
 import { isApprovingVerdict } from "./task-prompt.js";
@@ -17,6 +19,33 @@ const OPERATOR_HOLDS: ReadonlySet<string> = new Set([
   "host-unsupported",
 ]);
 
+type NeedsHumanReason = NonNullable<(typeof tasks.$inferSelect)["needsHumanReason"]>;
+
+/** The `needsHumanReason` values the flow lifts or re-checks itself. Every
+ * other one holds until a person acts. A CI park is read from the head's
+ * current checks (`ciParkStands`). */
+export const SELF_CLEARING_HOLDS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>([
+  "cap",
+  "ci-unfixable",
+  "ci-still-red",
+  "ci-cancelled",
+  "code-scanning-alerts",
+  "dirty-worktree",
+  "head-diverged",
+  "off-branch",
+  "rate-limited",
+  "rebase-exhausted",
+  "review-comments-incomplete",
+  "worker-not-started",
+]);
+
+const CI_PARKS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>([
+  "ci-unfixable",
+  "ci-still-red",
+  "ci-cancelled",
+  "code-scanning-alerts",
+]);
+
 /** Per task: when a blocking point was first seen on the head it now has. */
 const firstBlocking = new Map<number, { headSha: string; at: number }>();
 
@@ -28,17 +57,63 @@ export function firstBlockingTaskIds(): number[] {
   return [...firstBlocking.keys()];
 }
 
+function latestChecks(current: CurrentCiStatus) {
+  return current.checkRuns?.ok ? latestCheckRunsByName(current.checkRuns.runs) : [];
+}
+
+function isCiRunning(current: CurrentCiStatus): boolean {
+  return [...current.runs, ...latestChecks(current)].some((r) => r.conclusion === null);
+}
+
 function classifyCi(current: CurrentCiStatus): NextStepFacts["ci"] {
-  const checks = current.checkRuns?.ok ? latestCheckRunsByName(current.checkRuns.runs) : [];
-  const conclusions = [...current.runs, ...checks].map((r) => r.conclusion);
-  if (conclusions.some((c) => c !== "cancelled" && isRedCheckConclusion(c))) return "failed";
-  if (!current.runsAnswered) return "unknown";
-  if (conclusions.includes(null)) return "pending";
+  // Unanswered checks: the red-CI return stands down, so nothing is called red.
   if (current.checkRuns?.ok === false) return "unknown";
-  // A cancelled check blocks the merge; a cancelled workflow run beside a
-  // passing one does not count.
+  const { redChecks, split } = workerCiFailures(current, current.checkRuns?.runs ?? []);
+  if (redChecks.length > 0 || split.others.length > 0) return "failed";
+  if (!current.runsAnswered) return "unknown";
+  if (isCiRunning(current)) return "pending";
+  if (!current.checkRuns) return "unknown";
+  const checks = latestChecks(current);
+  // A cancelled or code-scanning check blocks the merge, as does a run waiting
+  // for approval; a cancelled workflow run beside a passing one does not count.
   if (checks.some((c) => !isPassingCheckConclusion(c.conclusion))) return "unknown";
-  return conclusions.some((c) => c === "success" || c === "neutral") ? "passed" : "unknown";
+  if (current.runs.some((r) => r.conclusion === "action_required")) return "unknown";
+  return [...current.runs, ...checks].some(
+    (r) => r.conclusion === "success" || r.conclusion === "neutral",
+  )
+    ? "passed"
+    : "unknown";
+}
+
+/** Does a CI park still hold this head? The same test `releaseGreenRedCiPark`
+ * lifts it by. A code-scanning park yields to a failure that is the worker's. */
+function ciParkStands(
+  task: typeof tasks.$inferSelect,
+  current: CurrentCiStatus,
+  ci: NextStepFacts["ci"],
+): boolean {
+  if (task.lastReviewedHeadSha !== current.headSha) return false;
+  if (task.needsHumanReason === "code-scanning-alerts" && ci === "failed") return false;
+  const checks = latestChecks(current);
+  const green =
+    (current.status === "success" || (current.status === null && current.runsAnswered)) &&
+    checks.length > 0 &&
+    checks.every((c) => isPassingCheckConclusion(c.conclusion));
+  return !green;
+}
+
+function operatorHold(
+  task: typeof tasks.$inferSelect,
+  current: CurrentCiStatus,
+  ci: NextStepFacts["ci"],
+): string | null {
+  const reason = task.needsHumanReason;
+  if (reason !== null) {
+    if (!SELF_CLEARING_HOLDS.has(reason)) return reason;
+    if (CI_PARKS.has(reason) && ciParkStands(task, current, ci)) return reason;
+  }
+  const hold = task.autoApproveHold;
+  return hold && OPERATOR_HOLDS.has(hold) ? hold : null;
 }
 
 function reviewState(task: typeof tasks.$inferSelect): NextStepFacts["review"] {
@@ -58,8 +133,10 @@ export function nextStepFacts(
   now: number,
   /** The install-wide `taskMaster.maxAutoReturnRounds`. */
   installRoundsCap: number,
+  comments: PrCommentRead | undefined,
 ): NextStepFacts {
-  const hold = task.autoApproveHold;
+  const review = reviewState(task);
+  const batch = comments?.kind === "read" ? comments : null;
   const points = {
     conflict:
       current.mergeable === false || current.mergeableState === "dirty"
@@ -68,9 +145,18 @@ export function nextStepFacts(
           ? null
           : false,
     ci: classifyCi(current),
-    review: reviewState(task),
-    // Knowing the unanswered ones needs a GitHub read this step does not make.
-    prComments: 0,
+    review,
+    prComments:
+      comments?.kind === "none"
+        ? 0
+        : batch
+          ? batch.approvedBatch
+            ? 0
+            : batch.newComments.length
+          : null,
+    suggestionsOpen:
+      (batch?.approvedBatch === true && batch.nits === null) ||
+      (review === "approved-with-suggestions" && task.openReviewPoints !== null),
   };
 
   let seen = firstBlocking.get(task.id);
@@ -86,11 +172,11 @@ export function nextStepFacts(
   return {
     ...points,
     now,
-    operatorHold: task.needsHumanReason ?? (hold && OPERATOR_HOLDS.has(hold) ? hold : null),
-    lastPrCommentAt: null,
+    ciRunning: isCiRunning(current),
+    operatorHold: operatorHold(task, current, points.ci),
+    lastPrCommentAt: batch?.newestCommentAt.getTime() ?? null,
     firstBlockingAt: seen?.at ?? null,
     roundsUsed: task.autoReturnRounds,
     roundsLimit: resolveMaxAutoReturnRounds(project, installRoundsCap),
-    suggestionsRoundDone: task.lastAutoReturnReason === "suggestions",
   };
 }

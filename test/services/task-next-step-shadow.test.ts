@@ -12,6 +12,8 @@ import {
   createAutoApproveCandidate,
   mockPr,
   ciRun,
+  mockFinishedSessionIds,
+  writeFindings,
 } from "../helpers/task-reconciler-harness.js";
 
 const factsFailure = vi.hoisted(() => ({ on: false }));
@@ -40,11 +42,15 @@ vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(i
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { processAutoApprovals } = await import("../../src/services/task-reconciler-auto-approve.js");
-const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler.js");
+const { resetAutoApproveBackoff, reconcileTasks } =
+  await import("../../src/services/task-reconciler.js");
 const { resetNextStepShadowForTests } = await import("../../src/services/task-next-step-shadow.js");
 const { lastDecisions } = await import("../../src/services/task-next-step-log.js");
 const { firstBlockingTaskIds } = await import("../../src/services/task-next-step-facts.js");
 const { isTaskBusy } = await import("../../src/services/task-slow-work.js");
+
+const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
 
 setupReconcilerTestLifecycle("task-next-step-shadow");
 
@@ -141,5 +147,187 @@ describe("next-step shadow", () => {
     expect((await getTask(app, taskId)).status).toBe("in_progress");
     expect(warnings()).toHaveLength(1);
     expect(actuals()).toEqual([expect.objectContaining({ shadowStep: null })]);
+  });
+});
+
+const green = ciRun("success");
+const run = (conclusion: string | null, name = "CI") => ({
+  ...green[0],
+  name,
+  status: conclusion === null ? "in_progress" : "completed",
+  conclusion,
+});
+const check = (name: string, conclusion: string, app = "github-actions") => ({
+  name,
+  conclusion,
+  app,
+});
+
+/** One visit of a reviewing, approved task; returns its first decision line. */
+async function visit(
+  checks: ReturnType<typeof check>[] | "unanswered",
+  runs: ReturnType<typeof run>[] = green,
+  task: Parameters<typeof setTask>[2] = {},
+) {
+  if (checks === "unanswered") {
+    reconcilerMocks.mockFetchCheckRunsForHead.mockRejectedValue(new Error("timed out"));
+  } else {
+    reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue(checks);
+  }
+  const candidate = await redCandidate({});
+  reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(runs);
+  if (Object.keys(task).length > 0) await setTask(candidate.app, candidate.taskId, task);
+  await processAutoApprovals(candidate.app);
+  return candidate.decisions()[0];
+}
+
+const passing = [check("test", "success")];
+const ciSource = [{ source: "ci", blocking: true }];
+
+describe("next-step facts, as a visit reads them", () => {
+  it.each<[string, Parameters<typeof visit>, object]>([
+    [
+      "a red check of another app beside green runs",
+      [[...passing, check("codecov/patch", "failure", "codecov")]],
+      { step: "repair", sources: ciSource },
+    ],
+    [
+      "a red job in a cancelled run",
+      [[check("test", "failure")], [run("cancelled")]],
+      { step: "repair", sources: ciSource },
+    ],
+    ["an unanswered check list", ["unanswered"], { step: "wait", reason: "ci-pending" }],
+    [
+      "a red check beside a running workflow",
+      [passing, [run("failure", "Lint"), run(null)]],
+      { step: "wait", reason: "collecting", sources: ciSource },
+    ],
+    [
+      "a code-scanning park whose check turned green",
+      [
+        [check("CodeQL", "success", "github-advanced-security")],
+        green,
+        {
+          needsHumanReason: "code-scanning-alerts",
+          autoReturnCapAnnouncedAt: new Date(),
+          lastReviewedHeadSha: "sha-head",
+        },
+      ],
+      { step: "merge" },
+    ],
+    [
+      "a task parked for a dirty worktree",
+      [passing, green, { needsHumanReason: "dirty-worktree" }],
+      { step: "merge" },
+    ],
+  ])("decides %s", async (_name, args, expected) => {
+    expect(await visit(...args)).toMatchObject(expected);
+  });
+
+  it("counts a new trusted comment, reading checks and threads once", async () => {
+    reconcilerMocks.mockFetchPullRequestReviewThreads.mockResolvedValue({
+      viewerLogin: null,
+      truncated: false,
+      threads: [
+        {
+          id: "t1",
+          isResolved: false,
+          comments: [
+            {
+              author: "maintainer",
+              authorType: "User",
+              authorAssociation: "OWNER",
+              createdAt: "2026-08-20T10:00:00Z",
+              path: "src/x.ts",
+              line: 1,
+              body: "Please change this.",
+              reviewState: "COMMENTED",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(await visit(passing)).toMatchObject({
+      sources: [{ source: "pr-comment", blocking: true }],
+    });
+    expect(reconcilerMocks.mockFetchCheckRunsForHead).toHaveBeenCalledTimes(1);
+    expect(reconcilerMocks.mockFetchPullRequestReviewThreads).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** An approved-with-suggestions review, ingested by one reconcile tick. */
+async function ingest(kind: string) {
+  reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue(passing);
+  const candidate = await redCandidate({
+    lastReviewVerdict: null,
+    reviewFindingsIngestedSessionId: null,
+  });
+  const { app, taskId } = candidate;
+  reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(green);
+  mockFinishedSessionIds(app, (await getTask(app, taskId)).reviewSessionId!);
+  writeFindings(
+    app,
+    taskId,
+    0,
+    JSON.stringify({
+      verdict: "approved-with-suggestions",
+      summary: "Fine.",
+      findings: [{ severity: "suggestion", kind, path: "a.ts", line: 1, body: "Rename it." }],
+    }),
+  );
+  await reconcileTasks(app);
+  return candidate;
+}
+
+const row = async (app: Awaited<ReturnType<typeof openApp>>, taskId: number) =>
+  app.db
+    .select()
+    .from(tasks)
+    .all()
+    .find((t) => t.id === taskId)!;
+
+describe("open review points", () => {
+  it("leaves none for collected nits, so the decision is merge", async () => {
+    const { app, taskId, decisions } = await ingest("nit");
+    expect((await row(app, taskId)).openReviewPoints).toBeNull();
+    expect(decisions().at(-1)).toMatchObject({ step: "merge", sources: [] });
+  });
+
+  it("does not bring an applied suggestion back after a CI round", async () => {
+    const { app, taskId, decisions } = await ingest("test");
+    expect((await row(app, taskId)).lastAutoReturnReason).toBe("suggestions");
+    expect((await row(app, taskId)).openReviewPoints).toBeNull();
+    await setTask(app, taskId, { status: "reviewing" });
+    const project = app.db.select().from(projects).all().at(-1)!;
+    await autoReturnTask(app, await row(app, taskId), project, { reason: "ci", seedPrompt: "x" });
+    await setTask(app, taskId, { status: "reviewing" });
+    resetAutoApproveBackoff(taskId);
+    await processAutoApprovals(app);
+
+    expect(decisions().at(-1)).toMatchObject({ step: "merge", sources: [] });
+  });
+
+  it("never leaves through a route that answers with a raw task row", async () => {
+    const { app, taskId } = await redCandidate({});
+    await setTask(app, taskId, { openReviewPoints: "- Rename it." });
+    const res = await app.inject({ method: "DELETE", url: `/api/tasks/${taskId}/archive` });
+
+    expect(res.json()).toMatchObject({ id: taskId });
+    expect(res.json()).not.toHaveProperty("openReviewPoints");
+  });
+
+  it("is restored when the re-seed fails", async () => {
+    const { app, taskId } = await redCandidate({});
+    await setTask(app, taskId, { openReviewPoints: "- Rename it." });
+    reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(false);
+    const project = app.db.select().from(projects).all().at(-1)!;
+    await autoReturnTask(app, await row(app, taskId), project, {
+      reason: "review",
+      seedPrompt: "x",
+    });
+
+    expect((await row(app, taskId)).status).toBe("reviewing");
+    expect((await row(app, taskId)).openReviewPoints).toBe("- Rename it.");
   });
 });

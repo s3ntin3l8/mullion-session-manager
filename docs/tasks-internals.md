@@ -4376,28 +4376,48 @@ one `step` (`wait`, `repair`, `review`, `merge`, `human`) and one `reason`.
 logged next to it.
 
 Open points: a conflict, failed CI, a `changes-requested` review and unanswered PR
-comments are blocking; `approved-with-suggestions` is a non-blocking
-`suggestion`. The first matching rule wins:
+comments are blocking; a `suggestion` is not. The first matching rule wins:
 
-| Rule | When                                                                         | Step     | Reason                   |
-| ---- | ---------------------------------------------------------------------------- | -------- | ------------------------ |
-| 1    | a hold only the operator can clear                                           | `human`  | `operator`               |
-| 3a   | a blocking point, and the auto-return rounds are used up                     | `human`  | `round-limit`            |
-| 3b   | only PR comments block, the last one younger than 5 min                      | `wait`   | `comments-settling`      |
-| 3c   | a conflict, and no review of this head                                       | `repair` | `conflict-before-review` |
-| 3d   | CI, review or mergeability pending, first blocking point younger than 15 min | `wait`   | `collecting`             |
-| 3e   | any other blocking point                                                     | `repair` | `open-points`            |
-| 4a   | no blocking point, mergeability still unknown                                | `wait`   | `mergeability-pending`   |
-| 4b   | no review of this head                                                       | `review` | `needs-review`           |
-| 4b   | review running                                                               | `wait`   | `review-running`         |
-| 4c   | CI pending or unknown                                                        | `wait`   | `ci-pending`             |
-| 4d   | suggestions open and no suggestions round yet                                | `repair` | `suggestions`            |
-| 4e   | otherwise                                                                    | `merge`  | `ready`                  |
+| Rule | When                                                                | Step     | Reason                   |
+| ---- | ------------------------------------------------------------------- | -------- | ------------------------ |
+| 1    | a hold only a person can clear                                      | `human`  | `operator`               |
+| 3a   | a blocking point, and the auto-return rounds are used up            | `human`  | `round-limit`            |
+| 3b   | only PR comments block, the last one younger than 5 min             | `wait`   | `comments-settling`      |
+| 3c   | a conflict, and no review of this head                              | `repair` | `conflict-before-review` |
+| 3d   | something pending (below), first blocking point younger than 15 min | `wait`   | `collecting`             |
+| 3e   | any other blocking point                                            | `repair` | `open-points`            |
+| 4a   | no blocking point, mergeability still unknown                       | `wait`   | `mergeability-pending`   |
+| 4b   | no review of this head                                              | `review` | `needs-review`           |
+| 4b   | review running                                                      | `wait`   | `review-running`         |
+| 4c   | CI pending or unknown                                               | `wait`   | `ci-pending`             |
+| 4d   | a suggestion is open                                                | `repair` | `suggestions`            |
+| 4e   | the PR comments could not all be read                               | `wait`   | `pr-comments-unknown`    |
+| 4f   | otherwise                                                           | `merge`  | `ready`                  |
 
-`review` means a review is due; when it starts stays with the dispatch gate. The
-shadow counts no PR comments (that needs a GitHub read it does not make), and
-reads CI from the sweep's lookup alone, which holds the Actions runs but not yet
-the check runs, so a red check from another app is not seen.
+Pending in 3d is a running review, and, unless the PR conflicts, also CI (a check
+or an Actions run without a conclusion) or unknown mergeability. GitHub starts no
+`pull_request` workflow for a conflicting PR.
+
+The facts, from what the visit read before any path acts (one check-runs call and
+one review-threads call):
+
+- **CI** is `failed` only for what would return the worker (`workerCiFailures`,
+  `task-ci-failures.ts`, shared with the red-CI return). A check list that was
+  not read or not answered is never `passed`. The check list is read once the
+  Actions runs are answered and finished, so while one is running only a failed
+  workflow run is seen.
+- **PR comments** come from `readNewPrComments` (`task-pr-comments.ts`), shared
+  with the PR-comment return. A batch entirely inside an approving review is a
+  `suggestion`, unless it would be collected as nits.
+- **Review suggestions** are open while `tasks.open_review_points` is set: written
+  with the verdict (not for collected nits), cleared when a `review` or
+  `suggestions` round starts. The column is stripped from responses.
+- **Holds.** `SELF_CLEARING_HOLDS` (`task-next-step-facts.ts`) lists the
+  `needsHumanReason` values the flow lifts or re-checks itself; only the others
+  are a `human` step. A CI park still counts while the head it was set on is not
+  green.
+
+`review` means a review is due; when it starts stays with the dispatch gate.
 
 The decision is computed only for tasks the sweep visits (`autoApprove` projects,
 at the sweep's backoff cadence). What it remembers per task is in memory and is

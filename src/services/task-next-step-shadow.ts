@@ -7,6 +7,7 @@ import type { projects, tasks } from "../db/schema.js";
 import { decideNextStep } from "./task-next-step.js";
 import { lastDecisions, warned, warnOnce } from "./task-next-step-log.js";
 import { dropFirstBlocking, firstBlockingTaskIds, nextStepFacts } from "./task-next-step-facts.js";
+import type { PrCommentRead } from "./task-pr-comments.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { isTaskBusy } from "./task-slow-work.js";
 
@@ -37,10 +38,11 @@ export function shadowNextStep(
   current: NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>,
   /** The install-wide `taskMaster.maxAutoReturnRounds`, resolved once per sweep. */
   installRoundsCap: number,
+  comments: PrCommentRead | undefined,
 ): void {
   try {
     const now = Date.now();
-    const facts = nextStepFacts(task, project, current, now, installRoundsCap);
+    const facts = nextStepFacts(task, project, current, now, installRoundsCap, comments);
     const decision = decideNextStep(facts);
     const logged = JSON.stringify([current.headSha, decision]);
     const changed = lastDecisions.get(task.id)?.logged !== logged;

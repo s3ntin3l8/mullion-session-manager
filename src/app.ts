@@ -11,6 +11,7 @@ import { browserPlugin } from "./plugins/browser.js";
 import { runtimeSettingsPlugin } from "./plugins/runtime-settings.js";
 import { devicePlugin } from "./plugins/device.js";
 import { warmCapabilitiesOnReady } from "./services/host-capabilities.js";
+import { withoutOpenReviewPoints } from "./services/task-store.js";
 import { hooksPlugin } from "./plugins/hooks.js";
 import { bundleSyncPlugin } from "./plugins/bundle-sync.js";
 import { sshAgentPlugin } from "./plugins/ssh-agent.js";
@@ -453,6 +454,12 @@ export async function buildApp() {
       );
     }
   }
+
+  // `tasks.open_review_points` is the reconciler's own: a route answering with a
+  // raw task row (top level or as `task`) must not carry it.
+  app.addHook("preSerialization", async (_request, _reply, payload) =>
+    withoutOpenReviewPoints(payload),
+  );
 
   // The SSRF-pinning agents (issue #250) are lazily built module state shared
   // by every outbound caller, not a plugin — but they pool keep-alive sockets,
