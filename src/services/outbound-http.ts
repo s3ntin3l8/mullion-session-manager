@@ -4,18 +4,50 @@
 // HTTP/1.1 gives concurrent requests their own connections.
 //
 // This covers only a fetch() without its own `dispatcher:`. A caller that
-// builds its own undici client must pass `allowH2: false` itself (see
-// pinned-connect.ts).
+// builds its own undici client uses createOutboundDispatcher(), which also
+// keeps Node's environment proxy, or, if it must connect directly, passes
+// `allowH2: false` itself (see pinned-connect.ts).
 
-import { Agent, setGlobalDispatcher } from "undici";
+import { Agent, type Dispatcher, EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+
+/**
+ * Whether Node was started with its environment proxy, decided as Node does:
+ * the command line wins over NODE_OPTIONS, which wins over NODE_USE_ENV_PROXY,
+ * and the last flag wins. These are Node's own settings, needed before the app
+ * config exists, so reading process.env here is intended.
+ */
+function envProxyEnabled(): boolean {
+  const nodeOptions = (process.env.NODE_OPTIONS ?? "").replaceAll('"', "").split(/\s+/);
+  let enabled = process.env.NODE_USE_ENV_PROXY === "1";
+  for (const arg of [...nodeOptions, ...process.execArgv]) {
+    const flag = arg.replaceAll("_", "-");
+    if (flag === "--use-env-proxy") enabled = true;
+    else if (flag === "--no-use-env-proxy") enabled = false;
+  }
+  return enabled;
+}
+
+/**
+ * A new HTTP/1.1-only dispatcher, going through HTTP_PROXY / HTTPS_PROXY (minus
+ * NO_PROXY) when Node's environment proxy is enabled.
+ */
+export function createOutboundDispatcher(): Dispatcher {
+  if (!envProxyEnabled()) return new Agent({ allowH2: false });
+  // `allowH2` reaches the origin, tunneled or direct, but not the connection to
+  // an https proxy, where h2 would put every tunnel on one session again.
+  return new EnvHttpProxyAgent({
+    allowH2: false,
+    proxyTls: { allowH2: false },
+  } as EnvHttpProxyAgent.Options);
+}
 
 /**
  * Make the built-in fetch() speak HTTP/1.1. Called once by the server entry
  * point before the app is built, not by buildApp(): the OIDC integration test
- * owns the global dispatcher for its MockAgent. Returns the installed agent.
+ * owns the global dispatcher for its MockAgent. Returns the installed one.
  */
-export function installOutboundDispatcher(): Agent {
-  const agent = new Agent({ allowH2: false });
-  setGlobalDispatcher(agent);
-  return agent;
+export function installOutboundDispatcher(): Dispatcher {
+  const dispatcher = createOutboundDispatcher();
+  setGlobalDispatcher(dispatcher);
+  return dispatcher;
 }

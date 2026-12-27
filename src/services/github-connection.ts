@@ -7,7 +7,8 @@
 // response, 4xx and 5xx included, is a success: GitHub was reached. Retry,
 // timeout and rate-limit handling stay with the callers.
 
-import { Agent } from "undici";
+import type { Dispatcher } from "undici";
+import { createOutboundDispatcher } from "./outbound-http.js";
 
 const FAILURES_BEFORE_RESET = 5;
 const MIN_RESET_INTERVAL_MS = 60_000;
@@ -26,9 +27,8 @@ export interface GitHubConnectionLogger {
   warn(obj: object, msg: string): void;
 }
 
-// The Agent bypasses the global dispatcher outbound-http.ts installs, so it
-// has to set the protocol itself.
-const newAgent = () => new Agent({ allowH2: false });
+// Its own pool, apart from the global dispatcher, so it can be replaced.
+const newAgent = createOutboundDispatcher;
 
 let agent = newAgent();
 let now: () => number = Date.now;
@@ -68,7 +68,7 @@ function recordSuccess(): void {
   lastSuccessAt = at;
 }
 
-function recordFailure(used: Agent): void {
+function recordFailure(used: Dispatcher): void {
   // A request started on a replaced pool says nothing about the new one.
   // This also makes concurrent failures cause a single reset.
   if (used !== agent) return;
