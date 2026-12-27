@@ -678,6 +678,12 @@ goes into the host's **first `PROJECTS_ROOTS` entry** as `<root>/<repo-name>`.
   `origin` matches, it is reused (`reused: true`). A different repo, a non-empty
   non-git directory or a file moves on to `<name>-2`, `-3`, …; Mullion never
   writes into a non-empty directory.
+- **All or nothing.** git clones into `<root>/.mullion-clone-<pid>-<id>`, which is
+  renamed to the final name only when the clone succeeded and removed when it
+  failed or timed out. A later clone removes the ones a crash left behind. A
+  matching repo whose `HEAD` has no commit (an unfinished clone, unless it is a
+  finished clone of an empty upstream) is not reused: the request fails and names
+  the directory, which you delete by hand.
 - **Auth.** The primary resolves a **read** token for a github.com URL and sends it
   in the signed request body (the channel `/internal/git-push` uses). The agent
   hands it to git as `-c http.extraHeader=…` for that one command, strips it from

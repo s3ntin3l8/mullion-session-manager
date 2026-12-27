@@ -19,6 +19,7 @@
  * in a moment). Neither waits.
  */
 
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 const busy = new Set<string>();
@@ -45,4 +46,20 @@ export function markCloneBusy(hostId: string, cwd: string): void {
 /** Release a clone. */
 export function releaseClone(hostId: string, cwd: string): void {
   busy.delete(cloneKey(hostId, cwd));
+}
+
+// A clone runs in a temporary directory under the projects root and is renamed
+// to its final name once git succeeded (issue #4421). The name is one only
+// Mullion produces, and carries the owning process so a crash's leftover can be
+// told from another instance's running clone.
+const CLONE_TEMP_NAME = /^\.mullion-clone-(\d+)-[0-9a-f]{12}$/;
+
+export function newCloneTempName(): string {
+  return `.mullion-clone-${process.pid}-${randomBytes(6).toString("hex")}`;
+}
+
+/** The pid that created the temporary clone directory `name`, or `null` for any other name. */
+export function cloneTempPid(name: string): number | null {
+  const match = CLONE_TEMP_NAME.exec(name);
+  return match ? Number(match[1]) : null;
 }
