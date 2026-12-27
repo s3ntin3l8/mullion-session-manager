@@ -1,4 +1,14 @@
-import { closeSync, constants, fstatSync, ftruncateSync, openSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  renameSync,
+} from "node:fs";
+import { replaceFile } from "./replace-file.js";
 
 /** The file differs from the one the caller loaded; nothing was written. */
 export class FileChangedError extends Error {
@@ -8,41 +18,61 @@ export class FileChangedError extends Error {
   }
 }
 
+// link(2), unlike rename, never takes an existing file's name. A filesystem
+// without hard links falls back to check-then-rename.
+function publishNewFile(tmp: string, target: string): void {
+  try {
+    linkSync(tmp, target);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST" || existsSync(target)) {
+      throw new FileChangedError();
+    }
+    renameSync(tmp, target);
+  }
+}
+
 /**
- * Replaces `filePath`'s content without following a symlink (ELOOP reaches the
- * caller). `expectedMtimeMs` is what the caller loaded: a number for that
- * version of the file, `null` for "no file then", `undefined` for no check.
- * The check runs on the descriptor that is written to, before truncating.
+ * Atomically replaces `filePath`'s content (replace-file.ts) without following
+ * a symlink (ELOOP reaches the caller). `expectedMtimeMs` is what the caller
+ * loaded: a number for that version of the file, `null` for "no file then",
+ * `undefined` for no check. `verify` throws to abort before publishing.
  */
 export function writeCheckedFile(
   filePath: string,
   content: string,
   expectedMtimeMs: number | null | undefined,
+  verify?: () => void,
 ): void {
-  const onMissing =
-    expectedMtimeMs === undefined
-      ? constants.O_CREAT | constants.O_TRUNC
-      : expectedMtimeMs === null
-        ? constants.O_CREAT | constants.O_EXCL
-        : 0;
-  let fd: number;
-  try {
-    fd = openSync(filePath, constants.O_WRONLY | constants.O_NOFOLLOW | onMissing);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    // Created (EEXIST) or deleted (ENOENT) since the caller loaded it.
-    if (expectedMtimeMs !== undefined && (code === "EEXIST" || code === "ENOENT")) {
+  const assertUnchanged = (mtimeMs: number | undefined) => {
+    if (typeof expectedMtimeMs === "number" && mtimeMs !== expectedMtimeMs) {
       throw new FileChangedError();
     }
-    throw err;
+  };
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, constants.O_WRONLY | constants.O_NOFOLLOW);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    assertUnchanged(undefined); // Deleted since the caller loaded it.
   }
   try {
-    if (typeof expectedMtimeMs === "number") {
-      if (fstatSync(fd).mtimeMs !== expectedMtimeMs) throw new FileChangedError();
-      ftruncateSync(fd, 0);
+    if (fd !== undefined) {
+      if (expectedMtimeMs === null) throw new FileChangedError(); // Created since.
+      assertUnchanged(fstatSync(fd).mtimeMs);
     }
-    writeFileSync(fd, content, "utf8");
+    replaceFile(filePath, content, {
+      existingFd: fd,
+      publish: expectedMtimeMs === null ? publishNewFile : undefined,
+      verify: () => {
+        verify?.();
+        // Again by path: an edit made while the temp file was written must
+        // not be renamed over.
+        if (fd !== undefined && typeof expectedMtimeMs === "number") {
+          assertUnchanged(lstatSync(filePath, { throwIfNoEntry: false })?.mtimeMs);
+        }
+      },
+    });
   } finally {
-    closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
   }
 }
