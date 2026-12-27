@@ -129,9 +129,9 @@ A push to `main` runs both, and so does a pull request whose file list is empty
 or cannot be read. `test-node` and `test-frontend` always run: the result is
 passed as the shared workflow's `run-tests` input, which skips only the test and
 coverage jobs, so lint, typecheck and format still run and the required
-`test-merge` checks still report (as skipped). `test-e2e`, `test-windows` and
-`scaffold-bwrap-latest` run only when the backend does. `patch-coverage` runs
-when at least one suite ran and both calling jobs succeeded.
+`test-merge` checks still report (as skipped). `test-e2e` and `test-windows` run
+only when the backend does. `patch-coverage` runs when at least one suite ran and
+both calling jobs succeeded.
 
 `changes` is not a required check, so the other jobs run under `!cancelled()`
 and treat any output but `false` as true: if it fails, both suites run.
@@ -146,11 +146,11 @@ it to the shared files in the script.
 fails when either is forgotten. It matches the path shapes the tree uses today,
 so a path assembled another way can still slip past it.
 
-`scaffold-bwrap-latest`, `test-e2e`, `test-windows` and `patch-coverage` are
-skipped on a release-please pull request (#4254): it changes only versions, the
-changelog and lockfiles, and the push to `main` already tested the code. The
-condition requires all of: a `pull_request` event, author `github-actions[bot]`,
-a head branch in this repository, and a `release-please--` branch name.
+`test-e2e`, `test-windows` and `patch-coverage` are skipped on a release-please
+pull request (#4254): it changes only versions, the changelog and lockfiles,
+and the push to `main` already tested the code. The condition requires all of:
+a `pull_request` event, author `github-actions[bot]`, a head branch in this
+repository, and a `release-please--` branch name.
 
 Both `test-node` and `test-frontend` run on Node **26** (`node-version:
 "26"`) and pass `strict-checks: true` to the reusable `ci-node.yml`
@@ -495,8 +495,8 @@ repo-wide consistency checks and the whitespace/conflict/secret checks. The
   Locally, vitest also caps its worker pool at `availableParallelism()/3`
   (min 2) unless `VITEST_MAX_WORKERS` is set, which always wins. In
   CI, Linux jobs that use the root `vitest.config.ts` (the backend shards, and
-  the small backend runs in `lint-and-test` and `scaffold-bwrap-latest`) use one
-  worker per core; the frontend and Windows jobs keep Vitest's default.
+  the small backend runs in `lint-and-test`) use one worker per core; the
+  frontend and Windows jobs keep Vitest's default.
 - **`npm run check:patch-coverage`** — the ≥75% patch-coverage rule, the
   same floor Codecov reports as `codecov/patch` on the PR. It is a thin
   wrapper (`scripts/check-patch-coverage-hook.mjs`) over the same
