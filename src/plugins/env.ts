@@ -412,6 +412,17 @@ export const schema = {
       type: "string",
       default: "",
     },
+    // Comma-separated cookie names, or "prefix*" patterns, that the preview
+    // proxy removes before calling a previewed site: a gateway's session
+    // cookie is scoped to the parent domain, so the browser attaches it to
+    // every preview request. The default is the Authentik proxy outpost's
+    // session cookie, "authentik_proxy_<hash of client_id>" (cookie_name() in
+    // goauthentik/authentik, src/outpost/proxy/cookie.rs). Operators of other
+    // gateways add their own. Mullion's own cookies are always removed.
+    PREVIEW_STRIP_COOKIES: {
+      type: "string",
+      default: "authentik_proxy_*",
+    },
     // Absolute path to the versioned-release install root (e.g.
     // ~/opt/mullion), i.e. the parent of `releases/`, `current` (a symlink
     // this process's WorkingDirectory points into), and `data/` — see
@@ -1173,6 +1184,7 @@ declare module "fastify" {
       PREVIEW_AUTH_REQUIRED: boolean;
       PREVIEW_AUTH_DASHBOARD_URL: string;
       PREVIEW_RATE_LIMIT_MAX: number;
+      PREVIEW_STRIP_COOKIES: string;
       MULLION_HOME: string;
       MULLION_UPDATE_REPO: string;
       MULLION_GITHUB_API_URL: string;

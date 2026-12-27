@@ -48,6 +48,7 @@ import {
   verifyPreviewCookie,
   verifyPreviewToken,
 } from "../services/preview-auth.js";
+import { SESSION_COOKIE_NAME } from "../services/auth.js";
 
 function isRemoteProjectTarget(
   target: PreviewTarget,
@@ -114,41 +115,47 @@ function stripPreviewTokenParam(search: string): string {
 // is already covered by HOP_BY_HOP_REQUEST_HEADERS below; passed here too
 // so this call site is explicit about both credentials it must never leak,
 // without relying on a reader to cross-reference the other module.
-//
-// The `mullion_preview` auth cookie needs the same treatment but isn't a
-// header http-proxy.ts's own extraExcluded mechanism can strip (it strips
-// whole headers, not individual cookies within "cookie") — stripCookieValue
-// below removes just that one cookie, leaving any other cookie the browser
-// happens to send untouched.
 const PREVIEW_UPSTREAM_EXCLUDED_HEADERS = ["authorization", "proxy-authorization"];
 
-// Removes a single named cookie from a raw Cookie header value, leaving
-// every other cookie in place — used to strip the `mullion_preview`
-// auth cookie (see PREVIEW_UPSTREAM_EXCLUDED_HEADERS' own comment) before
-// forwarding to an upstream this proxy doesn't control.
-function stripCookieValue(cookieHeader: string, name: string): string | undefined {
+// A gateway deployment attaches a second credential to every preview request:
+// the forward-auth session cookie, scoped to the parent domain, plus the
+// identity headers the gateway adds. A previewed site must not see those
+// either. extraExcluded can't express individual cookies or a header prefix,
+// so stripGatewayCredentials handles them, on every upstream path.
+//
+// The headers are Authentik's (deploy/authentik-middleware-example.yml) and
+// Authelia's (deploy/README.md names it as the other forward-auth gateway).
+const GATEWAY_IDENTITY_HEADER_PREFIX = "x-authentik-";
+const GATEWAY_IDENTITY_HEADERS = ["remote-user", "remote-groups", "remote-name", "remote-email"];
+
+// Mullion's own cookies, stripped whatever PREVIEW_STRIP_COOKIES says.
+const ALWAYS_STRIPPED_COOKIES = [PREVIEW_COOKIE_NAME, SESSION_COOKIE_NAME];
+
+// In-place: drops gateway identity headers, and every cookie whose whole name
+// matches ALWAYS_STRIPPED_COOKIES or PREVIEW_STRIP_COOKIES (a trailing "*"
+// makes an entry a prefix). All other cookies are the previewed app's own.
+function stripGatewayCredentials(app: FastifyInstance, headers: Headers): void {
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith(GATEWAY_IDENTITY_HEADER_PREFIX)) headers.delete(name);
+  }
+  for (const name of GATEWAY_IDENTITY_HEADERS) headers.delete(name);
+
+  const cookieHeader = headers.get("cookie");
+  if (!cookieHeader) return;
+  const configured = app.config.PREVIEW_STRIP_COOKIES.split(",").map((entry) => entry.trim());
+  const patterns = [...ALWAYS_STRIPPED_COOKIES, ...configured];
   const kept = cookieHeader
     .split(";")
     .map((part) => part.trim())
-    .filter((part) => part.length > 0)
     .filter((part) => {
-      const eq = part.indexOf("=");
-      const cookieName = eq === -1 ? part : part.slice(0, eq);
-      return cookieName !== name;
+      const name = part.split("=", 1)[0]!.trim();
+      return (
+        part !== "" &&
+        !patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : name === p))
+      );
     });
-  return kept.length > 0 ? kept.join("; ") : undefined;
-}
-
-// In-place: strips PREVIEW_COOKIE_NAME out of `headers`' own "cookie" value
-// (or removes the header entirely once it's the only cookie present) — see
-// PREVIEW_UPSTREAM_EXCLUDED_HEADERS' doc comment for why this can't just be
-// another entry in that list.
-function stripPreviewAuthCookie(headers: Headers): void {
-  const cookieHeader = headers.get("cookie");
-  if (!cookieHeader) return;
-  const stripped = stripCookieValue(cookieHeader, PREVIEW_COOKIE_NAME);
-  if (stripped === undefined) headers.delete("cookie");
-  else headers.set("cookie", stripped);
+  if (kept.length === 0) headers.delete("cookie");
+  else headers.set("cookie", kept.join("; "));
 }
 
 function buildUpstreamUrl(
@@ -305,7 +312,7 @@ async function handlePreviewRequest(
       upstreamUrl.host,
       PREVIEW_UPSTREAM_EXCLUDED_HEADERS,
     );
-    stripPreviewAuthCookie(headers);
+    stripGatewayCredentials(app, headers);
     try {
       const response = await getRemoteHostClient(app, target.hostId).previews.configuredHttp(
         upstreamUrl.href,
@@ -337,12 +344,12 @@ async function handlePreviewRequest(
     // browser-derived header set carries and replaces it with the primary's
     // own agent-session bearer token before it ever reaches the wire (issue
     // #249 — see that file's own comment on why a delete-then-set, not a
-    // conditional one, is required). The `mullion_preview` auth cookie has
-    // no equivalent scrubbing anywhere on this hop, though — the agent's own
-    // onward fetch to its loopback dev server (internal.ts) only strips
-    // "authorization", not "cookie" — so it must be stripped here, same as
-    // the direct-fetch hop below.
-    stripPreviewAuthCookie(headers);
+    // conditional one, is required). Cookies and gateway identity headers
+    // have no equivalent scrubbing anywhere on this hop, though — the agent's
+    // own onward fetch to its loopback dev server (internal.ts) forwards
+    // them — so they must be stripped here, same as the direct-fetch hop
+    // below.
+    stripGatewayCredentials(app, headers);
     let upstreamResponse: Response;
     try {
       upstreamResponse = await getRemoteHostClient(app, target.hostId).previews.http(
@@ -399,7 +406,7 @@ async function handlePreviewRequest(
     upstreamUrl.host,
     PREVIEW_UPSTREAM_EXCLUDED_HEADERS,
   );
-  stripPreviewAuthCookie(headers);
+  stripGatewayCredentials(app, headers);
   const policy = previewUrlPolicy(target);
   let upstreamResponse: Response;
   try {
