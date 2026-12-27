@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Task } from "../api/index.js";
+import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
 import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
 import { HostStatusLabel } from "../HostStatusLabel.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
@@ -286,7 +287,12 @@ function HostRow({
         <CoresLine text={row.cores} host={name} onOpenSettings={onOpenHostSettings} />
       )}
       {row.staleAge && <div className="task-slots-stale">Stale reading: {row.staleAge}</div>}
-      <TaskLinks tasks={row.running} shares={row.taskShares} onOpen={onOpenTask} />
+      <TaskLinks
+        tasks={row.running}
+        shares={row.taskShares}
+        children={row.children}
+        onOpen={onOpenTask}
+      />
     </li>
   );
 }
@@ -392,10 +398,12 @@ function LoadValue({
 function TaskLinks({
   tasks,
   shares,
+  children: parts,
   onOpen,
 }: {
   tasks: Task[];
   shares?: ReadonlyMap<number, string>;
+  children?: ReadonlyMap<number, TaskWorkingPart[]>;
   onOpen: (task: Task) => void;
 }) {
   if (tasks.length === 0) return null;
@@ -405,6 +413,16 @@ function TaskLinks({
         <li key={task.id}>
           <TaskLink task={task} onOpen={onOpen} />
           {shares?.has(task.id) && <div className="task-slots-reason">{shares.get(task.id)}</div>}
+          {task.featureMode && task.featureWorkerIdle && (
+            <div className="task-slots-reason">Orchestrator waiting, no slot</div>
+          )}
+          {parts?.has(task.id) && (
+            <ul className="task-slots-parts" aria-label={`Working parts of ${task.title}`}>
+              {parts.get(task.id)!.map((part) => (
+                <li key={part.sessionId}>{part.title}</li>
+              ))}
+            </ul>
+          )}
         </li>
       ))}
     </ul>

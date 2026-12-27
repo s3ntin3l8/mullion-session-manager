@@ -48,6 +48,14 @@ const TASK_ROW_COLUMNS = {
   doNextAt: tasks.doNextAt,
   // #4619 — read by the board and by deriveApprovalState.
   featureMode: tasks.featureMode,
+  featureWorkerIdle: tasks.featureWorkerIdle,
+  // #4629 — raw JSON; withTaskDerived parses it.
+  workingPartsRaw: sql<string>`(select json_group_array(json_object(
+      'sessionId', sessions.id, 'key', task_parts.key, 'title', task_parts.title,
+      'hostId', sessions.host_id))
+    from task_parts join sessions on sessions.id = task_parts.session_id
+    where task_parts.task_id = ${tasks.id} and task_parts.child_working
+      and sessions.status = 'active')`,
   featureStopKind: tasks.featureStopKind,
   featureStopNote: tasks.featureStopNote,
   // #4490 — what the queue order reads beside the task's own columns.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { Host } from "../api/index.js";
+import type { Host, Task } from "../api/index.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
 import { makeHost, makeTask } from "../test/fixtures.js";
 import { CAPACITY_STALE_AFTER_MS } from "../hostCapacity.js";
@@ -266,5 +266,41 @@ describe("cores for tasks (#4349)", () => {
     expect(old.staleAge).not.toBeNull();
     expect(old.cores).toContain("Tasks use 14.2");
     expect(old.taskShares.get(1)).toContain("9.8 of 16 cores");
+  });
+});
+
+describe("a feature build's slots (#4629)", () => {
+  const part = (sessionId: number, hostId: string) => ({
+    sessionId,
+    key: `p${sessionId}`,
+    title: `Part ${sessionId}`,
+    hostId,
+  });
+  const build = {
+    id: 1,
+    status: "in_progress",
+    featureMode: true,
+    featureWorkerIdle: true,
+    workerHostId: "local",
+    workingParts: [part(5, "local"), part(6, "mini")],
+  } as unknown as Task;
+
+  it("counts the working children and not the waiting orchestrator", () => {
+    expect(countTaskSlots([build], { maxConcurrent: 4 }).used).toBe(2);
+    const working = { ...build, featureWorkerIdle: false } as Task;
+    expect(countTaskSlots([working], { maxConcurrent: 4 }).used).toBe(3);
+  });
+
+  it("lists a build under each host its children work on", () => {
+    const hosts = [
+      { id: "local", name: "local", isLocal: true },
+      { id: "mini", name: "mini", isLocal: false },
+    ] as unknown as Host[];
+    const rows = computeHostSlots([build], hosts, NOW);
+    expect(rows.map((r) => [r.used, r.running.map((t) => t.id)])).toEqual([
+      [1, [1]],
+      [1, [1]],
+    ]);
+    expect(rows[1]!.children.get(1)).toEqual([part(6, "mini")]);
   });
 });

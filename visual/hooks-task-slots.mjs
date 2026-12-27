@@ -65,10 +65,20 @@ export async function stubTaskSlots(context, { patchGet, patchHosts, remoteHostI
     return [...rows, laptop];
   });
   const onMac = { workerHostId: remoteHostId };
+  // #4629 — a feature build whose orchestrator waits while two parts are built.
+  const part = (sessionId, title, hostId) => ({ sessionId, key: String(sessionId), title, hostId });
   const onLocal = (sessionId) => ({ status: "in_progress", workerHostId: "local", sessionId });
   // By title. The orbit-api row has two: the seed's, then its GitHub issue's once synced.
   const changes = {
-    "Add rate limiting to the login route": onMac,
+    "Add rate limiting to the login route": {
+      ...onMac,
+      featureMode: true,
+      featureWorkerIdle: true,
+      workingParts: [
+        part(9003, "Limit store and counters", remoteHostId),
+        part(9004, "Login route responses", "local"),
+      ],
+    },
     "Orders list is slow with more than 10k rows": onMac,
     "Orders list is slow with >10k rows": onMac,
     "Cache the session lookup": onLocal(9001),

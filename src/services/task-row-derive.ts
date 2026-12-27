@@ -1,3 +1,4 @@
+import type { TaskWorkingPart } from "../shared/api-types/tasks.js";
 import type { FastifyInstance } from "fastify";
 import { FILE_OVERLAP_HOLD_PREFIX } from "../shared/constants.js";
 import { issueDirectiveAgents } from "./task-agent-resolve.js";
@@ -79,6 +80,14 @@ export function withWorkerSessionIds<T extends { workerSessionIdsRaw: string | n
   return { ...rest, workerSessionIds: ids };
 }
 
+// #4629 — the working children of a feature build, from task-store's JSON.
+export function withWorkingParts<T extends { workingPartsRaw: string }>(
+  row: T,
+): Omit<T, "workingPartsRaw"> & { workingParts: TaskWorkingPart[] } {
+  const { workingPartsRaw, ...rest } = row;
+  return { ...rest, workingParts: JSON.parse(workingPartsRaw) as TaskWorkingPart[] };
+}
+
 // A retry held for a file is not waiting for a host, so it gets no "Start
 // fresh" offer. The column keeps the host for when the hold ends (#4567).
 export function withoutHostWaitWhileFileHeld<
@@ -105,13 +114,18 @@ export function withTaskDerived<
     workerSessionIdsRaw: string | null;
     failureReason: string | null;
     retryHostId: string | null;
+    workingPartsRaw: string;
   } & PendingReturnRow,
 >(app: FastifyInstance, row: T) {
   return withPendingReviewReturn(
     app,
-    withWorkerSessionIds(
-      withConnectionRetry(
-        withNudge(withIssueDirectives(app, withPrTitleFallback(withoutHostWaitWhileFileHeld(row)))),
+    withWorkingParts(
+      withWorkerSessionIds(
+        withConnectionRetry(
+          withNudge(
+            withIssueDirectives(app, withPrTitleFallback(withoutHostWaitWhileFileHeld(row))),
+          ),
+        ),
       ),
     ),
   );

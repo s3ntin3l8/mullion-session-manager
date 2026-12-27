@@ -2,9 +2,11 @@
 // slot, where, and what is waiting for one. Pure and React-free.
 //
 // Counted over the store's FULL task list, never the board's filtered one: a
-// slot held by a hidden project's task is just as taken. Only `in_progress`
-// tasks hold a slot, as on the server (task-worker-slots.ts).
+// slot held by a hidden project's task is just as taken. Who holds one is the
+// server's rule (task-slot-usage.ts): an `in_progress` task, but a feature build
+// only while its orchestrator works, plus one per working child of a part.
 import type { Host, Task } from "../api/index.js";
+import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
 import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
 import { formatCapacityAge, formatHostCapacity } from "../hostCapacity.js";
@@ -31,7 +33,10 @@ export interface HostSlots {
   used: number;
   /** Null = the host has no limit of its own. */
   limit: number | null;
+  /** The builds and tasks listed under this host. */
   running: Task[];
+  /** Per feature build id: its working children on this host. */
+  children: ReadonlyMap<number, TaskWorkingPart[]>;
   cpu: MeterValue;
   /** Load per core, shown under CPU; null where the host has no load average to add. */
   load: string | null;
@@ -121,6 +126,11 @@ function memoryValue(host: Host, text: string | null): MeterValue {
   return { percent: Math.round(clampPercent(used)), text };
 }
 
+/** Whether the task's own session holds a slot. */
+function holdsSlot(task: Task): boolean {
+  return task.status === "in_progress" && !(task.featureMode && task.featureWorkerIdle);
+}
+
 /** The counts the button shows; they need neither the hosts nor the time. */
 export function countTaskSlots(
   tasks: readonly Task[],
@@ -128,7 +138,8 @@ export function countTaskSlots(
 ): SlotCounts {
   const claimed = tasks.filter((t) => t.status === "claimed");
   return {
-    used: tasks.filter((t) => t.status === "in_progress").length,
+    used:
+      tasks.filter(holdsSlot).length + tasks.reduce((n, t) => n + (t.workingParts?.length ?? 0), 0),
     max: config.maxConcurrent,
     waiting: claimed.length,
     waitingForHost: claimed.some(
@@ -142,19 +153,30 @@ export function computeHostSlots(
   running: readonly Task[],
   hosts: readonly Host[],
   nowMs: number,
+  /** Every task: a child can still work after its build left `in_progress`. */
+  all: readonly Task[] = running,
 ): HostSlots[] {
   return [...hosts]
     .sort((a, b) => Number(b.isLocal) - Number(a.isLocal))
     .map((host) => {
-      const mine = running.filter((t) => t.workerHostId === host.id);
+      const own = running.filter((t) => t.workerHostId === host.id);
+      const children = new Map<number, TaskWorkingPart[]>();
+      for (const task of all) {
+        const here = task.workingParts?.filter((p) => p.hostId === host.id) ?? [];
+        if (here.length > 0) children.set(task.id, here);
+      }
+      // A build with children here is listed here, wherever its own session runs.
+      const mine = [...own, ...all.filter((t) => children.has(t.id) && !own.includes(t))];
+      const used = own.filter(holdsSlot).length + [...children.values()].flat().length;
       const capacity = formatHostCapacity(host, nowMs);
       const resources = host.capacity?.resources;
       return {
         host,
         name: host.isLocal ? "This machine" : host.name,
-        used: mine.length,
+        used,
         limit: host.maxConcurrentTasks ?? null,
         running: mine,
+        children,
         ...cpuReading(host),
         memory: memoryValue(host, capacity.memory),
         staleAge:
@@ -178,8 +200,10 @@ export function computeTaskSlots(
   return {
     ...countTaskSlots(tasks, config),
     autoClaimPaused: config.autoClaimPaused,
-    hosts: computeHostSlots(running, hosts, nowMs),
-    unknownHost: running.filter((t) => t.workerHostId === null || !known.has(t.workerHostId)),
+    hosts: computeHostSlots(running, hosts, nowMs, tasks),
+    unknownHost: running.filter(
+      (t) => holdsSlot(t) && (t.workerHostId === null || !known.has(t.workerHostId)),
+    ),
     waitingTasks: orderTasksForColumn(tasks, "claimed").map((task) => ({
       task,
       reason: task.failureReason ?? DEFAULT_WAIT_REASON,

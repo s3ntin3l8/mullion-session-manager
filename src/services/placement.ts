@@ -16,6 +16,7 @@ import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
 import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { hostOverloadReason, overloadedDetail, overloadedHost } from "./host-overload.js";
+import type { SlotCountOptions } from "./task-slot-usage.js";
 import { countWorkersByHost, workerSlotWaitDetail } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
@@ -919,6 +920,7 @@ function collectCandidates(
   app: FastifyInstance,
   project: PlacementProject,
   needsAgents = false,
+  slots: SlotCountOptions = {},
 ): CollectedCandidates {
   const localCapacity = measureHostCapacity(app);
   // Issue #2240 — warm the primary's own CLI list in the background; until it
@@ -933,7 +935,7 @@ function collectCandidates(
   const isGit =
     project.cwd !== undefined &&
     cachedProjectOrigin(app, { hostId: project.hostId, cwd: project.cwd }) !== null;
-  const workersByHost = countWorkersByHost(app);
+  const workersByHost = countWorkersByHost(app, slots);
   const candidates = listHosts(app).map((host) => {
     const isLocal = host.id === LOCAL_HOST_ID;
     const health = app.hostHeartbeatTracker?.getHealth(host.id);
@@ -1068,7 +1070,8 @@ function decide(
 
   let collected: CollectedCandidates;
   try {
-    collected = collectCandidates(app, project, requiredAgent !== undefined || capabilityFlag);
+    const needsAgents = requiredAgent !== undefined || capabilityFlag;
+    collected = collectCandidates(app, project, needsAgents, launch.slots);
   } catch (err) {
     // The seam must never fail a spawn, not just the policy: the DB read
     // or the measurement threw BEFORE chooseHost() was reached, and a
@@ -1142,6 +1145,8 @@ export interface LaunchNeeds {
   requiredOperations?: readonly string[];
   /** Issue #4016 — a Task Master worker: a host at its worker cap is excluded. */
   respectTaskSlots?: boolean;
+  /** Issue #4629 — who is asking, where that changes what counts as used. */
+  slots?: SlotCountOptions;
 }
 
 /** The active flags in words: `project allows only darwin hosts; project requires xcode`. */
@@ -1464,6 +1469,7 @@ export function resolveTargetHost(
       app,
       opts.project,
       opts.requiredAgent !== undefined || requiredCapabilities.length > 0,
+      opts.slots,
     );
   } catch (err) {
     app.log.warn({ err, target: opts.target }, "placement: could not evaluate a targeted spawn");

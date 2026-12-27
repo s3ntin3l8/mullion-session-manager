@@ -78,6 +78,7 @@ import type {
   AppSettings,
   TaskWorkerRound,
   TaskWorkerSlot,
+  TaskFeatureSlots,
 } from "../../../src/shared/types.js";
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
@@ -1519,7 +1520,7 @@ export interface ClearDoneResult {
 // Mirrors src/routes/tasks.ts's TASK_ROW_COLUMNS (GET /api/tasks and GET
 // /api/tasks/:id) 1:1 — issue #214/#219, extended through Phase 6 (#233,
 // #215, #217, #220, #283).
-export interface Task extends TaskWorkerSlot, TaskWorkerRound {
+export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots {
   /** #4159 — why auto-claim is passing this ready task over right now. */
   claimPacingReason?: string | null;
   id: number;

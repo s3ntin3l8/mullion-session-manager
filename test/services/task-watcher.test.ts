@@ -181,13 +181,20 @@ function mockApp(
       select: (projection?: Record<string, unknown>) => {
         const isReadyTasksQuery = projection !== undefined && "boardOrder" in projection;
         const isParentTitleQuery = projection !== undefined && "parentIssueNumber" in projection;
+        // #4629 — the slot count's own reads. No feature build here: its joins
+        // answer nothing, and `inFlightRows` stands for the queued tasks alone.
+        const isSlotWorkersQuery = projection !== undefined && "idle" in projection;
+        const noRows = () => ({ all: () => [] });
+        const joined = { innerJoin: () => joined, where: () => ({ ...noRows(), orderBy: noRows }) };
         return {
           from: () => ({
+            innerJoin: () => joined,
             all: () => rows,
             orderBy: () => ({ all: () => rows }),
             where: (cond?: unknown) => ({
               all: () => {
                 if (projection === undefined) return trackedNonTerminal;
+                if (isSlotWorkersQuery) return [];
                 if (!isReadyTasksQuery) return inFlightRows;
                 lastReadyTasksWhere = cond;
                 return readyTasks.map((t) => ({

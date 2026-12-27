@@ -1225,6 +1225,9 @@ export const tasks = sqliteTable(
     // failure already handled, so one failure is prompted once.
     featureLimitUntil: integer("feature_limit_until", { mode: "timestamp_ms" }),
     featureLimitSeenAt: integer("feature_limit_seen_at", { mode: "timestamp_ms" }),
+    // #4629 — a feature build's orchestrator has ended its turn, so it holds no
+    // worker slot (task-slot-refresh.ts).
+    featureWorkerIdle: integer("feature_worker_idle", { mode: "boolean" }).notNull().default(false),
     // Set once claimed — links this task to the currently/most-recently
     // spawned worker session. Cascades to null (not delete) on session
     // removal since the task record itself should survive a killed session
@@ -3038,6 +3041,16 @@ export const taskParts = sqliteTable(
     workflowApprovedSha: text("workflow_approved_sha"),
     // When `branch` was deleted on origin (after the merge, or with the task).
     branchDeletedAt: integer("branch_deleted_at", { mode: "timestamp_ms" }),
+    // #4629 — the part's child is in a turn, so it holds a worker slot.
+    childWorking: integer("child_working", { mode: "boolean" }).notNull().default(false),
+    // A child was refused for want of a slot, since then. `slotNeeds` is what
+    // its launch needs of a host (task-child-slots.ts), as JSON.
+    slotWaitSince: integer("slot_wait_since", { mode: "timestamp_ms" }),
+    slotNeeds: text("slot_needs"),
+    // The orchestrator was told a slot is free: it is held on that host for
+    // this part for a while (task-slot-usage.ts).
+    slotOfferedAt: integer("slot_offered_at", { mode: "timestamp_ms" }),
+    slotOfferedHostId: text("slot_offered_host_id"),
   },
   (table) => [
     uniqueIndex("task_parts_task_key_idx").on(table.taskId, table.key),

@@ -35,6 +35,7 @@ import {
   resolvePlacement,
   resolveTargetHost,
 } from "./placement.js";
+import { workerSlotWaitDetail } from "./task-worker-slots.js";
 
 // Issue #271 — resolves a WorktreeIntent into an actual worktree path,
 // routed to whichever host owns `baseCwd`'s filesystem (resolveBackend).
@@ -201,7 +202,11 @@ export function resolveSessionPlacement(
   | {
       ok: false;
       reason:
-        "host-unknown-project" | "no-target-host" | "host-awaiting-approval" | "host-updating";
+        | "host-unknown-project"
+        | "no-target-host"
+        | "host-awaiting-approval"
+        | "host-updating"
+        | "no-free-slot";
       detail: string;
     }
   | { ok: false; reason: "preparing-checkout"; projectId: number; hostId: string; detail: string } {
@@ -233,6 +238,9 @@ export function resolveSessionPlacement(
       requireCheckout: params.worktreeHandoff !== undefined,
     });
     if (!targeted.ok) {
+      if (targeted.slotsFull) {
+        return { ok: false, reason: "no-free-slot", detail: targeted.detail };
+      }
       return { ok: false, reason: "no-target-host", detail: targeted.detail };
     }
     if (targeted.decision.needsCheckout) {
@@ -294,6 +302,12 @@ export function resolveSessionPlacement(
     requiredAgent: commandAgentBin(params.command) ?? undefined,
     ...needs,
   });
+
+  // #4629 — only a launch that respects the worker slots gets `slotsFull`.
+  if (decision.slotsFull !== undefined) {
+    const detail = workerSlotWaitDetail(decision.slotsFull, decision.overloaded);
+    return { ok: false, reason: "no-free-slot", detail };
+  }
 
   // Issue #2241 — the project's platform flag leaves no host: refuse (409)
   // rather than fall back to the project's own host, which may not satisfy it.

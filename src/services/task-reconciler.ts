@@ -36,6 +36,7 @@ import { evaluateBudgetSalvage } from "./task-budget-salvage.js";
 import { decideInProgressRateLimit, reviewingGateCompareSha } from "./task-in-progress-grace.js";
 import { handoffInProgressWorker } from "./task-in-progress-handoff.js";
 import { hasDeclaredDone, isFeaturePaused, taskBudgetMinutes } from "./task-feature-turn.js";
+import { settleFeatureSlots } from "./task-child-slots.js";
 import { isFeatureWorkerWaiting, sweepFeatureWorker } from "./task-feature-worker.js";
 import { processConflictReturns } from "./task-conflict-return.js";
 // #2416 — one throttle policy for the reconciler's "this state is stuck"
@@ -232,6 +233,8 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // #2637 — alongside the Hermes sweep: a re-seed adopted after an unknown spawn
   // outcome gets its seed typed if it never arrived (never spawns anything).
   await Promise.all([processHermesRuns(app), recheckAdoptedSeeds(app)]);
+  // #4629 — who of each feature build is working, then the parts that wait.
+  await settleFeatureSlots(app);
   // #4408 — a stranded dispatch whose left-over worker was not yet stopped.
   await retryStrandedDispatches(app);
   // #4353 — before every sweep that could rebase, park or return a task whose
