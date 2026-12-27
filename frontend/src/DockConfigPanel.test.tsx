@@ -470,4 +470,44 @@ describe("DockConfigPanel dirty reporting", () => {
     await user.click(screen.getByText("Save"));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
+
+  it("keeps the draft after a 409, then Overwrite saves and Reload reads the disk", async () => {
+    const sent: unknown[] = [];
+    let onDisk = makeResult([{ id: "logs", title: "Logs", command: "tail" }], { mtimeMs: 1 });
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        get: () => jsonResponse(200, onDisk),
+        put: (body) => {
+          const b = body as { controls: DockControlInput[]; expectedMtimeMs?: number };
+          sent.push(b.expectedMtimeMs);
+          return b.expectedMtimeMs === undefined
+            ? jsonResponse(200, makeResult(b.controls, { mtimeMs: 9 }))
+            : jsonResponse(409, { message: "changed" });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DockConfigPanel params={{ projectId: 1 }} />);
+    await user.click(await screen.findByText("Logs"));
+    const title = screen.getByPlaceholderText("Dev server");
+    await user.type(title, " mine");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/changed on disk/)).toBeInTheDocument();
+    expect(title).toHaveValue("Logs mine");
+
+    await user.click(screen.getByRole("button", { name: "Overwrite" }));
+    await waitFor(() => expect(screen.queryByText(/changed on disk/)).toBeNull());
+    expect(sent).toEqual([1, undefined]);
+
+    await user.type(title, "!");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed on disk/);
+    expect(sent.at(-1)).toBe(9);
+    onDisk = makeResult([{ id: "logs", title: "Agent", command: "tail" }], { mtimeMs: 3 });
+    await user.click(screen.getByRole("button", { name: "Reload from disk" }));
+    expect(await screen.findByText("Agent")).toBeInTheDocument();
+    expect(screen.queryByText(/changed on disk/)).toBeNull();
+  });
 });

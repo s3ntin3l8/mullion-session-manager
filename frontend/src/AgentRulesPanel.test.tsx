@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AgentRulesPanel } from "./AgentRulesPanel.js";
 import type { AgentRuleTarget } from "./api/index.js";
@@ -196,6 +196,7 @@ describe("AgentRulesPanel", () => {
     expect(putCall).toBeDefined();
     expect(JSON.parse((putCall![1] as RequestInit).body as string)).toEqual({
       content: "new content",
+      expectedMtimeMs: 2,
     });
   });
 
@@ -430,5 +431,44 @@ describe("AgentRulesPanel", () => {
     const textarea = screen.getByDisplayValue("real content on disk");
     expect(textarea).toHaveAttribute("readonly");
     expect(screen.getByText("Save")).toBeDisabled();
+  });
+
+  it("keeps the draft after a 409, then Overwrite saves and Reload reads the disk", async () => {
+    const sent: unknown[] = [];
+    let onDisk = CODEX_OVERRIDE;
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        list: () => jsonResponse(200, [onDisk]),
+        write: (body) => {
+          sent.push((body as { expectedMtimeMs?: number }).expectedMtimeMs);
+          return sent.at(-1) === undefined
+            ? jsonResponse(200, { ...onDisk, mtimeMs: 9 })
+            : jsonResponse(409, { message: "changed" });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AgentRulesPanel params={{ projectId: 1 }} />);
+    await user.click(await screen.findByText("AGENTS.override.md"));
+    const box = screen.getByRole("textbox");
+    await user.type(box, " mine");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/changed on disk/)).toBeInTheDocument();
+    expect(box).toHaveValue("override rules mine");
+
+    await user.click(screen.getByRole("button", { name: "Overwrite" }));
+    await waitFor(() => expect(screen.queryByText(/changed on disk/)).toBeNull());
+    expect(sent).toEqual([2, undefined]);
+
+    await user.type(box, "!");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/changed on disk/);
+    expect(sent.at(-1)).toBe(9);
+    onDisk = { ...CODEX_OVERRIDE, content: "agent text", mtimeMs: 3 };
+    await user.click(screen.getByRole("button", { name: "Reload from disk" }));
+    await waitFor(() => expect(box).toHaveValue("agent text"));
+    expect(screen.queryByText(/changed on disk/)).toBeNull();
   });
 });

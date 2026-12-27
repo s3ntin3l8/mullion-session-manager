@@ -220,6 +220,7 @@ describe("dock-config service", () => {
         invalid: false,
         reason: null,
         isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
       });
     });
 
@@ -317,6 +318,7 @@ describe("dock-config service", () => {
         invalid: false,
         reason: null,
         isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
       });
     });
 
@@ -336,6 +338,7 @@ describe("dock-config service", () => {
         invalid: false,
         reason: null,
         isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
       });
     });
 

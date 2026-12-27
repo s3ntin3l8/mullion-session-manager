@@ -548,6 +548,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
         required: ["controls"],
         additionalProperties: false,
         properties: {
+          expectedMtimeMs: { type: ["number", "null"] },
           controls: { type: "array", items: { type: "object" } },
         },
       },
@@ -560,9 +561,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
         type: "object",
         required: ["content"],
         additionalProperties: false,
-        properties: {
-          content: { type: "string" },
-        },
+        properties: { expectedMtimeMs: { type: ["number", "null"] }, content: { type: "string" } },
       },
     });
   });

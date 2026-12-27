@@ -29,17 +29,9 @@
 // also cheap here: a `.crs/dock.json` write is a small, local, user-waited
 // operation, not a background sweep.
 
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  closeSync,
-  writeFileSync,
-  readFileSync,
-  constants as fsConstants,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { writeCheckedFile } from "./checked-write.js";
 import type { DockControl } from "./project-config.js";
 import { isReservedSessionEnvKey } from "./session-env-keys.js";
 import { isValidPort } from "./port-probe.js";
@@ -276,6 +268,8 @@ export interface DockConfigReadResult {
    * O_NOFOLLOW), so a caller should treat this target as read-only rather
    * than offer an edit whose Save is guaranteed to fail with a 400. */
   isSymlink: boolean;
+  /** The file's mtime, `null` when there is no file. A write sends it back. */
+  mtimeMs: number | null;
 }
 
 // lstat (unlike stat/existsSync/readFileSync) does NOT follow a symlink —
@@ -353,8 +347,10 @@ export function readDockConfig(cwd: string): DockConfigReadResult {
   // comment here wouldn't have flipped the Security tab's alert state on
   // its own anyway.
   if (!existsSync(filePath)) {
-    return { controls: [], invalid: false, reason: null, isSymlink };
+    return { controls: [], invalid: false, reason: null, isSymlink, mtimeMs: null };
   }
+  // Before the read, so a change in between fails the next save's check.
+  const { mtimeMs } = statSync(filePath);
   const raw = readFileSync(filePath, "utf8");
   let parsed: unknown;
   try {
@@ -365,13 +361,15 @@ export function readDockConfig(cwd: string): DockConfigReadResult {
       invalid: true,
       reason: `Not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
       isSymlink,
+      mtimeMs,
     };
   }
   try {
-    return { controls: validateDockConfig(parsed), invalid: false, reason: null, isSymlink };
+    const controls = validateDockConfig(parsed);
+    return { controls, invalid: false, reason: null, isSymlink, mtimeMs };
   } catch (err) {
     if (err instanceof DockConfigValidationError) {
-      return { controls: [], invalid: true, reason: err.message, isSymlink };
+      return { controls: [], invalid: true, reason: err.message, isSymlink, mtimeMs };
     }
     throw err;
   }
@@ -391,7 +389,11 @@ export function readDockConfig(cwd: string): DockConfigReadResult {
  * write. Formatted with 2-space indentation and a trailing newline to match
  * docs/dock.md's own Quick Start example — this file is meant to be
  * hand-read and git-diffed, not minified. */
-export function writeDockConfig(cwd: string, controls: DockControl[]): void {
+export function writeDockConfig(
+  cwd: string,
+  controls: DockControl[],
+  expectedMtimeMs?: number | null,
+): void {
   const content = JSON.stringify({ controls }, null, 2) + "\n";
   const byteLength = Buffer.byteLength(content, "utf8");
   if (byteLength > MAX_DOCK_CONFIG_BYTES) throw new DockConfigTooLargeError(byteLength);
@@ -431,23 +433,14 @@ export function writeDockConfig(cwd: string, controls: DockControl[]): void {
   if (isSymlinkPath(dockDir)) {
     throw new DockConfigSymlinkError(dockDir);
   }
-  let fd: number;
   try {
     // Dismissed in GHAS as alert #185.
-    fd = openSync(
-      filePath,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
-    );
+    writeCheckedFile(filePath, content, expectedMtimeMs);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ELOOP") {
       throw new DockConfigSymlinkError(filePath);
     }
     throw err;
-  }
-  try {
-    writeFileSync(fd, content, "utf8");
-  } finally {
-    closeSync(fd);
   }
 }
 

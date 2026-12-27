@@ -14,18 +14,11 @@
 // wins when an agent has more than one candidate, e.g. Codex's
 // AGENTS.override.md over AGENTS.md) rather than a flat, unranked list.
 
-import {
-  existsSync,
-  writeFileSync,
-  unlinkSync,
-  mkdirSync,
-  openSync,
-  closeSync,
-  constants as fsConstants,
-} from "node:fs";
+import { existsSync, unlinkSync, mkdirSync } from "node:fs";
 import { readFile, stat as statAsync, lstat as lstatAsync } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { writeCheckedFile } from "./checked-write.js";
 import { resolveCodexHome } from "./hook-adapters/codex.js";
 import { resolveClaudeConfigDir } from "./hook-adapters/claude-code.js";
 import { resolveOpenCodeConfigHome } from "./hook-adapters/opencode-skills.js";
@@ -561,31 +554,27 @@ export class AgentRuleSymlinkError extends Error {
  * project-config.ts's reads: a user actively editing a file needs to know
  * their save didn't take.
  *
- * Opens with O_NOFOLLOW rather than calling writeFileSync(path, ...)
+ * Writes through writeCheckedFile (O_NOFOLLOW) rather than calling writeFileSync(path, ...)
  * directly — see AgentRuleSymlinkError's own comment — which turns a
  * would-be silent overwrite-through-a-symlink into a clean, catchable
  * error instead. */
-export function writeAgentRule(target: TargetDef, projectCwd: string, content: string): void {
+export function writeAgentRule(
+  target: TargetDef,
+  projectCwd: string,
+  content: string,
+  expectedMtimeMs?: number | null,
+): void {
   const byteLength = Buffer.byteLength(content, "utf8");
   if (byteLength > MAX_RULE_FILE_BYTES) throw new AgentRuleTooLargeError(byteLength);
   const absolutePath = resolveTargetPath(target, path.resolve(projectCwd));
   mkdirSync(path.dirname(absolutePath), { recursive: true });
-  let fd: number;
   try {
-    fd = openSync(
-      absolutePath,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
-    );
+    writeCheckedFile(absolutePath, content, expectedMtimeMs);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ELOOP") {
       throw new AgentRuleSymlinkError(absolutePath);
     }
     throw err;
-  }
-  try {
-    writeFileSync(fd, content, "utf8");
-  } finally {
-    closeSync(fd);
   }
 }
 

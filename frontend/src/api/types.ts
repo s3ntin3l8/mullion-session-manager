@@ -1312,6 +1312,8 @@ export interface GitRefsBatchResult {
 // on why an editor needs a separate, unmerged read/write pair).
 export interface DockConfigResult {
   controls: DockControl[];
+  /** Null when there is no file; absent from an older agent. */
+  mtimeMs?: number | null;
   /** True when `.crs/dock.json` exists but doesn't parse/validate — see
    * dock-config.ts's own doc comment for why this is surfaced rather than
    * silently shown as an empty (and therefore overwrite-on-save-able)

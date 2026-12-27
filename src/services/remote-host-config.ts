@@ -189,13 +189,17 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
       return request(`/internal/dock-config${q(cwd)}`);
     },
 
-    writeDockConfig(cwd: string, controls: DockControl[]): Promise<DockConfigReadResult> {
+    writeDockConfig(
+      cwd: string,
+      controls: DockControl[],
+      expectedMtimeMs?: number | null,
+    ): Promise<DockConfigReadResult> {
       return request(
         `/internal/dock-config${q(cwd)}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ controls }),
+          body: JSON.stringify({ controls, expectedMtimeMs }),
         },
         AGENT_QUICK_WRITE_TIMEOUT_MS,
       );
@@ -279,13 +283,18 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
       return request(`/internal/agent-rules/exists${q(cwd)}`);
     },
 
-    writeAgentRule(cwd: string, target: string, content: string): Promise<AgentRuleTarget> {
+    writeAgentRule(
+      cwd: string,
+      target: string,
+      content: string,
+      expectedMtimeMs?: number | null,
+    ): Promise<AgentRuleTarget> {
       return request(
         `/internal/agent-rules/${encodeURIComponent(target)}${q(cwd)}`,
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content }),
+          body: JSON.stringify({ content, expectedMtimeMs }),
         },
         AGENT_QUICK_WRITE_TIMEOUT_MS,
       );

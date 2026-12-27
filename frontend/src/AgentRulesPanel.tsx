@@ -62,6 +62,10 @@ export function AgentRulesPanel({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The mtime of the version the draft started from (null: no file), and
+  // whether a save was refused because the file has changed since.
+  const [baseMtime, setBaseMtime] = useState<number | null>(null);
+  const [conflict, setConflict] = useState(false);
   // Hermes review, PR #458 — handleSave needs the LIVE draft value after its
   // await, not the one closed over at call time, to tell whether the user
   // kept typing during the round trip. A ref is the standard way to read
@@ -78,6 +82,7 @@ export function AgentRulesPanel({
         if (cancelledRef?.current) return;
         setTargets(result);
         setLoadError(false);
+        return result;
       } catch (err) {
         if (cancelledRef?.current) return;
         // Same "don't clear what's already shown" posture as Source Control's own
@@ -122,16 +127,24 @@ export function AgentRulesPanel({
   const selectTarget = useCallback((target: AgentRuleTarget) => {
     setSelectedId(target.id);
     setDraft(target.content ?? "");
+    setBaseMtime(target.mtimeMs);
     setDirty(false);
     setActionError(null);
+    setConflict(false);
   }, []);
+
+  const handleReload = useCallback(async () => {
+    const fresh = (await fetchTargets())?.find((t) => t.id === selectedId);
+    if (fresh) selectTarget(fresh);
+    else setActionError("Failed to reload from disk");
+  }, [fetchTargets, selectedId, selectTarget]);
 
   const handleDiscard = useCallback(() => {
     if (!selected) return;
-    setDraft(selected.content ?? "");
-    setDirty(false);
-    setActionError(null);
-  }, [selected]);
+    // After a refused save the listed copy is stale: read the file again.
+    if (conflict) void handleReload();
+    else selectTarget(selected);
+  }, [selected, conflict, handleReload, selectTarget]);
 
   // Hermes review, PR #458 — a save/delete used to patch only the ONE
   // touched target's client-side state. That leaves a sibling target's
@@ -148,25 +161,36 @@ export function AgentRulesPanel({
   // instead of that project's own host. Both scopes now go through the
   // project-scoped route either way, which the backend routes to
   // project.hostId (see routes/agent-rules.ts's own file header).
-  const handleSave = useCallback(async () => {
-    if (!selected) return;
-    setSaving(true);
-    setActionError(null);
-    const savedContent = draft;
-    try {
-      await api.writeProjectAgentRule(params.projectId, selected.id, savedContent);
-      await fetchTargets();
-      // Hermes review, PR #458 — only clear dirty if the draft is still
-      // exactly what got saved; a remote-hosted project's round trip can
-      // take seconds, long enough for more keystrokes to land, and those
-      // shouldn't get silently marked "saved" when they weren't.
-      if (draftRef.current === savedContent) setDirty(false);
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
-  }, [selected, draft, params.projectId, fetchTargets]);
+  const handleSave = useCallback(
+    async (overwrite = false) => {
+      if (!selected) return;
+      setSaving(true);
+      setActionError(null);
+      const savedContent = draft;
+      try {
+        const written = await api.writeProjectAgentRule(
+          params.projectId,
+          selected.id,
+          savedContent,
+          overwrite ? undefined : baseMtime,
+        );
+        setBaseMtime(written.mtimeMs);
+        setConflict(false);
+        await fetchTargets();
+        // Hermes review, PR #458 — only clear dirty if the draft is still
+        // exactly what got saved; a remote-hosted project's round trip can
+        // take seconds, long enough for more keystrokes to land, and those
+        // shouldn't get silently marked "saved" when they weren't.
+        if (draftRef.current === savedContent) setDirty(false);
+      } catch (err) {
+        if (err instanceof ApiError && err.statusCode === 409) setConflict(true);
+        else setActionError(err instanceof ApiError ? err.message : "Failed to save");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [selected, draft, baseMtime, params.projectId, fetchTargets],
+  );
 
   const handleDelete = useCallback(async () => {
     if (!selected) return;
@@ -175,6 +199,8 @@ export function AgentRulesPanel({
     const draftAtDeleteTime = draft;
     try {
       await api.deleteProjectAgentRule(params.projectId, selected.id);
+      setBaseMtime(null);
+      setConflict(false);
       await fetchTargets();
       // Hermes review, PR #458 (round 6) — same draftRef guard handleSave
       // has: if the user kept typing during the delete's round trip, don't
@@ -287,7 +313,7 @@ export function AgentRulesPanel({
                 )}
                 <button
                   className="git-panel-fetch-btn"
-                  onClick={handleSave}
+                  onClick={() => void handleSave()}
                   disabled={!dirty || saving || selected.truncated || selected.isSymlink}
                 >
                   {saving ? "Saving…" : "Save"}
@@ -298,6 +324,25 @@ export function AgentRulesPanel({
               <div className="agent-rules-panel-notice">
                 Shadowed — a higher-precedence file for {selected.agentLabel} already wins, so this
                 one isn't currently read.
+              </div>
+            )}
+            {conflict && (
+              <div className="agent-rules-panel-notice warning">
+                {selected.fileName} changed on disk since you opened it.{" "}
+                <button
+                  className="git-panel-fetch-btn"
+                  onClick={() => void handleReload()}
+                  disabled={saving}
+                >
+                  Reload from disk
+                </button>{" "}
+                <button
+                  className="git-panel-fetch-btn"
+                  onClick={() => void handleSave(true)}
+                  disabled={saving}
+                >
+                  Overwrite
+                </button>
               </div>
             )}
             {actionError && <div className="agent-rules-panel-notice error">{actionError}</div>}

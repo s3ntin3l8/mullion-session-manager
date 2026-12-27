@@ -29,6 +29,9 @@ import {
   AgentRulesTimeoutError,
   isTransientReadError,
 } from "../services/agent-rules.js";
+import { FileChangedError } from "../services/checked-write.js";
+import { gateOperation } from "../services/host-agents.js";
+import { FILE_MTIME_CHECK_OPERATION } from "../shared/agent-protocol.js";
 import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 const RULES_RATE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
@@ -40,6 +43,7 @@ const writeRuleSchema = {
     additionalProperties: false,
     properties: {
       content: { type: "string" },
+      expectedMtimeMs: { type: ["number", "null"] },
     },
   },
 };
@@ -104,7 +108,10 @@ export async function agentRulesRoute(app: FastifyInstance) {
   // as the write itself — Hermes review, PR #458: it used to sit outside,
   // so a hung read on the immediate read-back surfaced as an uncaught 500
   // instead of the 503 the GET route already maps AgentRulesTimeoutError to.
-  app.put<{ Params: { id: string; target: string }; Body: { content: string } }>(
+  app.put<{
+    Params: { id: string; target: string };
+    Body: { content: string; expectedMtimeMs?: number | null };
+  }>(
     "/api/projects/:id/agent-rules/:target",
     { ...RULES_RATE_LIMIT, schema: { ...targetParamsSchema, ...writeRuleSchema } },
     async (request, reply) => {
@@ -116,11 +123,13 @@ export async function agentRulesRoute(app: FastifyInstance) {
       const target = resolveTarget(request.params.target);
       if (!target) return reply.badRequest("Unknown agent-rules target");
 
+      const { content, expectedMtimeMs } = request.body;
       if (project.hostId === LOCAL_HOST_ID) {
         try {
-          writeAgentRule(target, project.cwd, request.body.content);
+          writeAgentRule(target, project.cwd, content, expectedMtimeMs);
           return await getAgentRule(target, project.cwd);
         } catch (err) {
+          if (err instanceof FileChangedError) return reply.conflict(err.message);
           if (err instanceof AgentRuleTooLargeError) return reply.badRequest(err.message);
           if (err instanceof AgentRuleSymlinkError) return reply.badRequest(err.message);
           if (err instanceof AgentRulesTimeoutError) {
@@ -138,10 +147,12 @@ export async function agentRulesRoute(app: FastifyInstance) {
         }
       }
       try {
+        const gate = await gateOperation(app, project.hostId, FILE_MTIME_CHECK_OPERATION);
         return await getRemoteHostClient(app, project.hostId).config.writeAgentRule(
           project.cwd,
           target.id,
-          request.body.content,
+          content,
+          gate.ok ? expectedMtimeMs : undefined,
         );
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);

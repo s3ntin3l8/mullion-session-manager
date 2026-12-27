@@ -1252,6 +1252,7 @@ export const writeDockConfigBodySchema = {
     additionalProperties: false,
     properties: {
       controls: { type: "array", items: { type: "object" } },
+      expectedMtimeMs: { type: ["number", "null"] },
     },
   },
 };
@@ -1267,6 +1268,7 @@ export const agentRuleWriteBodySchema = {
     additionalProperties: false,
     properties: {
       content: { type: "string" },
+      expectedMtimeMs: { type: ["number", "null"] },
     },
   },
 };

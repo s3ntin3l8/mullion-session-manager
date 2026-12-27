@@ -77,6 +77,7 @@ describe("internal routes: dock-config, agent-rules, skills, bundle-sync, and up
         invalid: false,
         reason: null,
         isSymlink: false,
+        mtimeMs: null,
       });
 
       const put = await app.inject({
