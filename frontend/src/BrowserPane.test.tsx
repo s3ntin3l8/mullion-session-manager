@@ -1021,6 +1021,107 @@ describe("BrowserPane", () => {
     expect(firstSocket.close).toHaveBeenCalled();
   });
 
+  describe("a refused attach (#4429)", () => {
+    const REASON = "Browser pool exhausted: 4/4 instances already running.";
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const closeSocket = () =>
+      act(() => {
+        fakeSocket._closeHandlers.forEach((h) => h());
+      });
+    // Drops the current socket and runs the backoff, returning whether the
+    // pane opened another one.
+    function drop(): boolean {
+      const dropped = fakeSocket;
+      stubFakeWebSocket();
+      act(() => {
+        dropped._closeHandlers.forEach((h) => h());
+      });
+      act(() => {
+        vi.advanceTimersByTime(20_000);
+      });
+      return fakeSocket.addEventListener.mock.calls.length > 0;
+    }
+
+    it("fails with the server's reason and does not reconnect", () => {
+      const { container } = render(<BrowserPane params={{ sessionId: 1 }} />);
+      openSocket();
+      emitControlMessage({ type: "error", code: "attach_refused", message: REASON });
+
+      expect(drop()).toBe(false);
+      const overlay = container.querySelector(".terminal-status-overlay.failed")!;
+      expect(overlay.textContent).toContain(REASON);
+      expect(overlay.textContent).toContain("Retry now");
+    });
+
+    it("Retry clears the reason and starts over with a fresh counter", () => {
+      const { container, getByText, queryByText } = render(
+        <BrowserPane params={{ sessionId: 1 }} />,
+      );
+      openSocket();
+      emitControlMessage({ type: "error", code: "attach_refused", message: REASON });
+      closeSocket();
+      stubFakeWebSocket();
+      act(() => {
+        fireEvent.click(getByText("Retry now"));
+      });
+
+      expect(queryByText(REASON)).toBeNull();
+      expect(container.querySelector(".terminal-status-overlay.connecting")).not.toBeNull();
+      openSocket();
+      expect(drop()).toBe(true);
+    });
+
+    it.each([
+      ["silently", null],
+      // A remote agent from before the `code` field.
+      ["with an uncoded error", REASON],
+    ])("stops after the retry limit when the server closes %s", (_name, message) => {
+      const { container } = render(<BrowserPane params={{ sessionId: 1 }} />);
+      const attempt = () => {
+        openSocket();
+        if (message) emitControlMessage({ type: "error", message });
+        return drop();
+      };
+      for (let i = 0; i < 6; i += 1) expect(attempt()).toBe(true);
+      expect(attempt()).toBe(false);
+
+      const overlay = container.querySelector(".terminal-status-overlay.failed")!;
+      expect(overlay.textContent).toContain("Disconnected");
+      if (message) expect(overlay.textContent).toContain(message);
+    });
+
+    it("keeps an attached socket open on a navigation error", () => {
+      const { container } = render(<BrowserPane params={{ sessionId: 1 }} />);
+      openSocket();
+      emitControlMessage({ type: "url", url: "https://example.com/" });
+      emitControlMessage({ type: "error", message: "Refusing to navigate to file://" });
+
+      expect(fakeSocket.close).not.toHaveBeenCalled();
+      expect(container.querySelector(".terminal-status-overlay")).toBeNull();
+      expect(container.querySelector(".browser-pane-error-toast")).not.toBeNull();
+      expect(drop()).toBe(true);
+    });
+
+    it.each([
+      ["url message", async () => emitControlMessage({ type: "url", url: "https://a.example/" })],
+      ["frame", () => emitBinaryFrame()],
+    ])("resets the retry counter on the first %s", async (_name, attach) => {
+      render(<BrowserPane params={{ sessionId: 1 }} />);
+      for (let i = 0; i < 8; i += 1) {
+        openSocket();
+        await attach();
+        expect(drop()).toBe(true);
+      }
+    });
+  });
+
   describe("an unavailable binding (issue #2687)", () => {
     const REASON =
       "The browser's checkout /w/wt no longer exists. Unbind this session's browser to re-bind it.";

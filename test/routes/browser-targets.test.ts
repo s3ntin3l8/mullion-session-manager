@@ -593,6 +593,7 @@ describe("browser execution targets", () => {
       expect(socket.close).toHaveBeenCalled();
       expect(JSON.parse((socket.send as ReturnType<typeof vi.fn>).mock.calls[0][0])).toMatchObject({
         type: "error",
+        code: "attach_refused",
       });
       // No frame loop was started for the failed attach.
       expect(managed.page.on).not.toHaveBeenCalled();

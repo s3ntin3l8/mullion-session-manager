@@ -231,6 +231,7 @@ describe("Browser pane socket over the outbound channel (issue #3616)", () => {
       const err = await conn.waitForMessage((m) => m.type === "error");
       expect(err).toEqual({
         type: "error",
+        code: "attach_refused",
         message: `Host ${hostId} did not accept the browser socket: Browser feature is disabled`,
       });
       await conn.waitForClose();
@@ -244,6 +245,7 @@ describe("Browser pane socket over the outbound channel (issue #3616)", () => {
     const err = await conn.waitForMessage((m) => m.type === "error");
     expect(err).toEqual({
       type: "error",
+      code: "attach_refused",
       message: "outbound channel is not connected (not falling back to the advertised URL)",
     });
     await conn.waitForClose();
