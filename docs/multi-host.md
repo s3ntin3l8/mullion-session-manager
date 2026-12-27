@@ -2659,10 +2659,12 @@ the limits the agent applies to it, plus headroom. So a terminate on a loaded
 Windows host may take up to 75 s before it is reported, but a host whose channel
 is down still fails at once.
 
-The Task Master auto-rebase sweeps visit tasks one after another, so they wait
-only 5 s for a terminate. The request keeps running under its own limit, the
-task's worktree is left alone until the kill is confirmed, and a later tick
-carries on.
+The Task Master sweeps visit tasks one after another, so a terminate still
+unanswered after 1 s lets the sweep move on. The task is then marked busy, and
+every sweep and dispatch skips it until the work that asked for the kill
+finishes. That work still awaits the terminate under its own limit: an
+auto-rebase leaves the worktree alone until the kill is confirmed, then carries
+on in the same step.
 
 The primary logs one line, `slow host channel request`, for each channel request
 that takes longer than 3 s: `hostId`, `method`, `path` (without its query

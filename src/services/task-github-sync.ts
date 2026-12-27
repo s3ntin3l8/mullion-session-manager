@@ -100,6 +100,12 @@ type ProjectRef = { cwd: string; hostId: string };
 // "approximate is fine" posture as this file's other in-memory state.
 const lastProgressCommentAt = new Map<number, number>();
 
+/** Drops a task's throttle entry, for a terminal transition that does not go
+ * through this module's own sync. */
+export function forgetProgressThrottle(taskId: number): void {
+  lastProgressCommentAt.delete(taskId);
+}
+
 /** Test-only reset — the throttle Map is module-level and would otherwise
  * leak state between test files/cases. */
 export function resetProgressThrottleForTests(): void {

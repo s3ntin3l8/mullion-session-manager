@@ -239,7 +239,8 @@ The dispatch sweep waits for a dispatch only until it has reserved its slot
 (#4332), so a slow worktree create on one host does not delay the others, and
 the watcher tick does not wait for the sweep at all. One create runs per host
 at a time: a task placed on a busy host stays `claimed` and is swept again when
-that create finishes. A dispatch that is slow before it has a slot is left
+the whole dispatch holding that host finishes (worktree create, session spawn and
+live-status read). A dispatch that is slow before it has a slot is left
 running after 15 s, like other slow per-task work.
 
 A resolved `blocked_by` response's blocker count is compared against the
@@ -2873,6 +2874,10 @@ closed to be reopened after a rebase, must survive that:
 The `reopened` webhook action is not handled. A task ended after its window
 stays ended.
 
+A task ended as superseded carries `endedSupersededAt` (persisted on the row).
+The closed-PR flag and the merge re-poll of approved tasks, below, treat it
+differently from other `done` tasks.
+
 ### Blocked pull requests nobody would merge (#4636)
 
 With auto-approve and merge-on-approve both off, neither the auto-approve sweep
@@ -2939,7 +2944,12 @@ some other way must be noticed:
   compare-and-set makes it announce once even when a human re-arms the merge and
   the PR is still closed; `pr-closed` is not in `clearMergeNeedsHumanReason`,
   so clearing `mergeError` does not reset it, and only a recorded merge (`mergeRecordedSet`)
-  does.
+  does. A superseded task (`endedSupersededAt` set) is never flagged: nothing
+  was lost.
+- **Superseded rows.** The re-poll below does not run its merged-or-closed check
+  on a superseded task. It selects one only while `supersededLeftoverFiles` is
+  null or not 0 (its PR is not yet settled), and hands it to `settleLeftoverPr`
+  (`task-leftover-pr.ts`).
 - **Merged by hand, no webhook.** A hand-merge never sets `mergeRequestedAt`, so
   `processMergeRequests` never sees it. `repollUnmergedDoneTasks`
   (`task-merge-repoll.ts`, right after that sweep) reads the PR of every `done`
