@@ -9,6 +9,7 @@ import { resolveGitHubToken, resolveOwnBotLogin } from "./github-integration.js"
 import { pickRepoOwners, repoKey, resolveRepoKeys, type ResolvedRepo } from "./repo-key.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { GitHubApiError, listLabeledIssues, type TaskIssue } from "./github.js";
+import { createReadBackRotation } from "./task-read-back.js";
 import { getIssueState, getIssueSummary, getIssueTitle } from "./github-write.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getStoredSettings } from "./settings.js";
@@ -50,18 +51,6 @@ import {
 import { nextBoardOrder } from "./task-store.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
 import { reviewCapReached } from "./task-review-cap.js";
-
-// Read-back (6.4/#217) — how many previously-tracked-but-now-missing
-// issues get an individual GET check per project per sweep. Bounded so a
-// repo where someone bulk-closes dozens of labeled issues at once can't
-// turn one poll cycle into dozens of extra GitHub requests; the remainder
-// just gets checked on a later sweep (nothing is permanently skipped,
-// only deferred — logged when the cap is hit). #490a — applied
-// INDEPENDENTLY to the close-sync candidate list and the unlabel-sync
-// candidate list (see syncProjectTasks below), not shared between them:
-// sharing one budget would let either kind of churn starve the other out
-// of a sweep entirely.
-const MAX_READBACK_CHECKS_PER_SWEEP = 20;
 
 // #667 — bounds on the lazy dependency check in autoClaimReadyTasks below.
 // The naive "check every ready task with dependencyCount > 0 during ingest"
@@ -789,6 +778,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   const parentMetaFetchedAt = new Map<string, number>();
   // Consecutive failures per parent, for the backoff above. Cleared on success.
   const parentMetaFailures = new Map<string, number>();
+  const nextReadBackBatch = createReadBackRotation(app.log);
 
   // #484 — every connected project, not just local-hosted ones; the
   // `!row.hostId` normalization (a pre-#26 row predating the NOT NULL
@@ -894,7 +884,12 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       let openIssueNumbers: Set<number>;
       if (isOwner) {
         const fetchedAt = Date.now();
-        const issues = await listLabeledIssues(token, repoRef.owner, repoRef.repo, label);
+        const issues = await listLabeledIssues(token, repoRef.owner, repoRef.repo, label, () =>
+          app.log.warn(
+            { projectId, owner: repoRef.owner, repo: repoRef.repo },
+            "[task-watcher] labeled issue read stopped at its page cap — the rest are only read back",
+          ),
+        );
         // Phase 6 (6.9/#233) — a first sighting of an issue is inserted
         // "ready" (auto-claim eligible) unless its body opts out via
         // `Manual: true`, in which case "backlog" — see upsertIssueTask's own
@@ -941,8 +936,8 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // "reviewing only" set to also include backlog/ready for the unlabel
       // check would otherwise let a busy board's backlog/ready churn starve
       // "reviewing" tasks (or vice versa) out of every sweep once either
-      // set alone exceeded the shared cap — see MAX_READBACK_CHECKS_PER_SWEEP's
-      // own doc comment for why a cap exists at all.
+      // set alone exceeded the shared cap — see task-read-back.ts's
+      // comment for why a cap exists at all.
       //
       // Filtered BEFORE the cap below (independent review, PR #474) — not
       // just before the network call. A task whose status can't possibly
@@ -970,30 +965,14 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
         (t) =>
           !openIssueNumbers.has(t.issueNumber!) && (t.status === "backlog" || t.status === "ready"),
       );
-      if (disappearedForClose.length > MAX_READBACK_CHECKS_PER_SWEEP) {
-        app.log.warn(
-          { projectId, total: disappearedForClose.length, checking: MAX_READBACK_CHECKS_PER_SWEEP },
-          "[task-watcher] more issues dropped out of the labeled set than this sweep checks for close-sync — remainder deferred to a later sweep",
-        );
-      }
-      if (disappearedForUnlabel.length > MAX_READBACK_CHECKS_PER_SWEEP) {
-        app.log.warn(
-          {
-            projectId,
-            total: disappearedForUnlabel.length,
-            checking: MAX_READBACK_CHECKS_PER_SWEEP,
-          },
-          "[task-watcher] more issues dropped out of the labeled set than this sweep checks for unlabel-sync — remainder deferred to a later sweep",
-        );
-      }
       const projectRef = { cwd, hostId };
-      for (const task of disappearedForClose.slice(0, MAX_READBACK_CHECKS_PER_SWEEP)) {
+      for (const task of nextReadBackBatch(projectId, "close", disappearedForClose)) {
         await syncClosedIssue(app, task, projectRef);
       }
       // #490a — confirm before acting: "dropped out of the open+labeled
       // set" alone is ambiguous (closed, transferred, deleted, the label
       // renamed, MULLION_TASK_LABEL reconfigured, or this sweep's own
-      // listLabeledIssues call hitting its 100-item page cap — see
+      // listLabeledIssues call hitting its page cap — see
       // docs/github-integration.md's Current limitations). A single fresh
       // GET settles it — and settles BOTH ways a backlog/ready candidate
       // can turn out to genuinely no longer be trackable (Hermes review,
@@ -1014,7 +993,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // reasons triggered it.
       // Normal priority (#4238): it takes a closed or unlabeled issue's task out
       // of `ready`, so holding it back would let auto-claim start an agent on it.
-      for (const task of disappearedForUnlabel.slice(0, MAX_READBACK_CHECKS_PER_SWEEP)) {
+      for (const task of nextReadBackBatch(projectId, "unlabel", disappearedForUnlabel)) {
         try {
           const { state, labels } = await getIssueState(
             token,

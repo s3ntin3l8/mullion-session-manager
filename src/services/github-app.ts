@@ -119,7 +119,7 @@ interface InstallationSummary {
  * Hermes review, PR #504: capped at the first 100 installations (one
  * page, no `Link`-header pagination) — deliberately, matching
  * `github.ts`'s own "glance list, not an exhaustive report" scope for
- * `listLabeledIssues`. An App installed on more than 100 accounts would
+ * the repository widget. An App installed on more than 100 accounts would
  * silently fail to resolve an owner past that page, falling back to the
  * shared PAT — acceptable for now given the intended usage (a handful of
  * repos/orgs an install actually writes to), but a real limit if this

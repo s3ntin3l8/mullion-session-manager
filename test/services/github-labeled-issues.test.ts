@@ -41,7 +41,7 @@ describe("listLabeledIssues", () => {
     fetchMock.mockResolvedValue(jsonResponse(200, []));
     await listLabeledIssues("tok", "owner", "repo", "mullion-task");
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.github.com/repos/owner/repo/issues?state=open&labels=mullion-task&per_page=100",
+      "https://api.github.com/repos/owner/repo/issues?state=open&labels=mullion-task&per_page=100&page=1",
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: "Bearer tok",
