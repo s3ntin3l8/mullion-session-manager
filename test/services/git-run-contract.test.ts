@@ -38,7 +38,7 @@ import {
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
-  stdin = { end: vi.fn() };
+  stdin = { end: vi.fn(), on: vi.fn().mockReturnThis() };
   exitCode: number | null = null;
   signalCode: string | null = null;
   pid: number | undefined = undefined;

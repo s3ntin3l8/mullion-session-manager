@@ -335,6 +335,56 @@ describe("projects route", () => {
       await app.close();
     });
 
+    // A `git add` that fails before reading a large staged list used to end the
+    // server process with an unhandled EPIPE (#4457).
+    it.skipIf(process.platform === "win32")(
+      "reports a failing git add and keeps answering",
+      async () => {
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "projects-git-repair-epipe-"));
+        const bin = fs.mkdtempSync(path.join(os.tmpdir(), "projects-git-repair-bin-"));
+        execFileSync("git", ["init", "-q", "-b", "main"], { cwd, env: gitEnv() });
+        const app = await buildApp();
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/projects",
+          payload: { createDir: true, allowDuplicate: true, name: "repair-epipe-repo", cwd },
+        });
+        const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+        fs.writeFileSync(
+          path.join(bin, "git"),
+          `#!/bin/sh
+case "$*" in
+  *"diff --cached --name-only"*) yes staged | head -n 600000 | tr '\\n' '\\0' ;;
+  *" read-tree "*) exit 0 ;;
+  *" add -A "*) echo "fatal: boom" >&2; exit 128 ;;
+  *) exec "${realGit}" "$@" ;;
+esac
+`,
+          { mode: 0o755 },
+        );
+        vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+        try {
+          const res = await app.inject({
+            method: "POST",
+            url: `/api/projects/${created.json().id}/git-repair`,
+            payload: { confirm: true },
+          });
+          expect(res.statusCode).toBe(200);
+          expect(res.json().indexesRebuilt).toEqual([]);
+          expect(res.json().indexesSkipped).toEqual([
+            expect.stringContaining("index rebuild failed"),
+          ]);
+          const after = await app.inject({ method: "GET", url: "/api/projects" });
+          expect(after.statusCode).toBe(200);
+        } finally {
+          vi.unstubAllEnvs();
+          fs.rmSync(cwd, { recursive: true, force: true });
+          fs.rmSync(bin, { recursive: true, force: true });
+          await app.close();
+        }
+      },
+    );
+
     it("503s for a project on an unreachable remote host", async () => {
       const app = await buildApp();
       const host = await seedHostResponse(app, {

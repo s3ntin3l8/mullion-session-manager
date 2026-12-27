@@ -769,6 +769,7 @@ export async function acceptLicenses(
     // Pipe "yes" to stdin to auto-accept all licenses. Unlike a hardcoded
     // count, this keeps stdin open so every prompt (typically ~7 on a fresh
     // SDK) gets answered regardless of how many there are.
+    child.stdin.on("error", () => undefined); // it may exit without reading
     child.stdin.write("y\n");
 
     let stdout = "";
