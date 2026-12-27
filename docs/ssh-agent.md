@@ -221,8 +221,9 @@ So a Mac that runs Mullion as an agent needs **no helper of its own** for its
 own sessions. It is still, however, a _compute_ host and not a _key_ host: the
 agent's own agent is never exposed to the primary — the primary's fan-out
 carries bridge traffic only, and an agent's resolved socket reaches the
-primary as diagnostics alone. To let the primary use the Mac's keys, use the
-[manual tunnel](#manual-tunnel-ssh--r) below.
+primary as diagnostics alone. To let the primary use the Mac's keys, pair the
+Mullion desktop app on that Mac as an SSH agent bridge, which needs no tunnel,
+or use the [manual tunnel](#manual-tunnel-ssh--r) below.
 
 ### On a Windows agent host
 

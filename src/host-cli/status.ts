@@ -13,6 +13,7 @@ import {
   readStatusFile,
   STALE_STATUS_SECONDS,
 } from "../services/update-apply.js";
+import type { KeepAwakeState } from "../services/keep-awake.js";
 import type { FullDiskAccess } from "../services/macos-full-disk-access.js";
 import type { UpdateCheckResult, UpdateStatus } from "../shared/types.js";
 import {
@@ -61,6 +62,11 @@ export interface HostStatus {
    * reports it (issue #3959); null when it did not, or elsewhere.
    */
   macosFullDiskAccess: FullDiskAccess | null;
+  /**
+   * macOS: whether the running server holds the machine awake, as its /ready
+   * reports it (issue #1866); null when it did not, or elsewhere.
+   */
+  macosKeepAwake: KeepAwakeState | null;
 }
 
 export type ReadyProbe = (url: string) => Promise<{ status: number; body: unknown } | null>;
@@ -397,6 +403,7 @@ export function notInstalledStatus(home: string | null): HostStatus {
     macosAppWrapper: null,
     updateStatus: null,
     macosFullDiskAccess: null,
+    macosKeepAwake: null,
   };
 }
 
@@ -424,6 +431,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   const body = ready?.body as {
     sessions?: { alive?: unknown; tracked?: unknown };
     macosFullDiskAccess?: unknown;
+    macosKeepAwake?: unknown;
   } | null;
   const sessions =
     ready?.status === 200 &&
@@ -456,6 +464,7 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
   }
 
   const updateFile = readStatusFile(layout.home);
+  const darwin = (deps.platform ?? process.platform) === "darwin";
   return {
     schemaVersion: HOST_CLI_SCHEMA_VERSION,
     installed: true,
@@ -474,16 +483,27 @@ export async function collectStatus(home: string | null, deps: StatusDeps): Prom
     updatePhase: updateFile?.phase ?? "idle",
     macosAppWrapper,
     updateStatus: updateStatusOf(updateFile),
-    macosFullDiskAccess:
-      (deps.platform ?? process.platform) === "darwin"
-        ? fullDiskAccessOf(body?.macosFullDiskAccess)
-        : null,
+    macosFullDiskAccess: darwin ? fullDiskAccessOf(body?.macosFullDiskAccess) : null,
+    macosKeepAwake: darwin ? keepAwakeOf(body?.macosKeepAwake) : null,
   };
 }
 
 function fullDiskAccessOf(value: unknown): FullDiskAccess | null {
   return value === "granted" || value === "denied" || value === "unknown" ? value : null;
 }
+
+function keepAwakeOf(value: unknown): KeepAwakeState | null {
+  return typeof value === "string" && Object.hasOwn(KEEP_AWAKE_TEXT, value)
+    ? (value as KeepAwakeState)
+    : null;
+}
+
+const KEEP_AWAKE_TEXT: Record<KeepAwakeState, string> = {
+  armed: "armed (idle sleep is held off)",
+  idle: "idle (no live sessions)",
+  disabled: "disabled (MULLION_KEEP_AWAKE=false)",
+  unavailable: "unavailable (caffeinate could not be started)",
+};
 
 /**
  * `.update-status.json` as `status --json` reports it. `stale` uses the same
@@ -536,6 +556,7 @@ export function formatStatus(s: HostStatus): string {
     const access = s.macosFullDiskAccess === "denied" ? "not granted" : s.macosFullDiskAccess;
     lines.push(`Full Disk Access: ${access}`);
   }
+  if (s.macosKeepAwake) lines.push(`Keep awake: ${KEEP_AWAKE_TEXT[s.macosKeepAwake]}`);
   return `${lines.join("\n")}\n`;
 }
 

@@ -53,11 +53,20 @@ export interface KeepAwakeOptions {
   hasLiveSessions?: () => boolean;
 }
 
+/**
+ * What `state()` reports: `armed` (caffeinate is running), `idle` (no live
+ * session, as of the last poll), `disabled` (`MULLION_KEEP_AWAKE=false`),
+ * `unavailable` (caffeinate could not be started).
+ */
+export type KeepAwakeState = "armed" | "idle" | "disabled" | "unavailable";
+
 export interface KeepAwakeHandle {
   /** Re-evaluates the predicate now and arms/disarms accordingly. */
   sync(): void;
   /** Whether the keep-awake child is currently running. */
   isArmed(): boolean;
+  /** The keep-awake state; null off macOS, where there is none. */
+  state(): KeepAwakeState | null;
   /** Stops the timer and terminates the child. Idempotent. */
   stop(): void;
 }
@@ -82,6 +91,7 @@ export function startKeepAwake(
     return {
       sync: () => {},
       isArmed: () => false,
+      state: () => null,
       stop: () => {},
     };
   }
@@ -91,6 +101,7 @@ export function startKeepAwake(
     return {
       sync: () => {},
       isArmed: () => false,
+      state: () => "disabled",
       stop: () => {},
     };
   }
@@ -177,6 +188,10 @@ export function startKeepAwake(
   return {
     sync,
     isArmed: () => child !== null,
+    state: () => {
+      if (child) return "armed";
+      return binaryMissing ? "unavailable" : "idle";
+    },
     stop: () => {
       if (stopped) return;
       stopped = true;
