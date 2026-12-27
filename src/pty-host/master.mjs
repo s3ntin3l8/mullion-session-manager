@@ -238,7 +238,14 @@ export function serve(endpoint, program, args, opts) {
       if (type === FRAME_DATA) {
         term.write(payload.toString("utf8"));
       } else if (type === FRAME_RESIZE && payload.length >= 4) {
-        term.resize(payload.readUInt16BE(0), payload.readUInt16BE(2));
+        try {
+          term.resize(payload.readUInt16BE(0), payload.readUInt16BE(2));
+        } catch (err) {
+          // ConPTY refuses to resize a program that has exited, and node-pty
+          // reports the exit only a second later. Keep this client: dropping it
+          // here would show exit status 1 instead of the program's (#4653).
+          log(`pty-host: cannot resize: ${err.message}`);
+        }
       }
     });
     socket.on("data", (chunk) => {
