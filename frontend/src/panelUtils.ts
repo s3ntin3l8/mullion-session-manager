@@ -1643,7 +1643,7 @@ export function stripEmptyHiddenGroups(serialized: SerializedDockview): Serializ
     // dockview needs a root branch, so an emptied grid keeps one with no children.
     grid: {
       ...serialized.grid,
-      root: (pruned ?? { ...root, data: [] }) as SerializedDockview["grid"]["root"],
+      root: (pruned ?? { type: "branch", data: [] }) as SerializedDockview["grid"]["root"],
     },
     ...(activeGroup !== undefined && !removed.has(activeGroup) ? { activeGroup } : {}),
   };

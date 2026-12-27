@@ -457,6 +457,11 @@ describe("stripEmptyHiddenGroups (#2120)", () => {
     expect(children(stripEmptyHiddenGroups(layout([RESIDUE], "7")))).toEqual([]);
   });
 
+  it("turns a lone empty hidden root leaf into an empty root branch", () => {
+    const serialized = { grid: { root: RESIDUE }, panels: {} } as unknown as SerializedDockview;
+    expect(stripEmptyHiddenGroups(serialized).grid.root).toEqual({ type: "branch", data: [] });
+  });
+
   it("is applied by serializeForPersist", () => {
     const api = { toJSON: () => layout([NORMAL, RESIDUE]) } as unknown as DockviewApi;
     expect(children(serializeForPersist(api))).toEqual([NORMAL]);
