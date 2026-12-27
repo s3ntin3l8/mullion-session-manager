@@ -2538,6 +2538,19 @@ dispatches). Remote placements are not gated because a remote host's
 sweep clears `failureReason`, `dispatchHeld`, and `dispatchFailingSince` and
 dispatches.
 
+**A first start and a retry share their steps** (`#4694`).
+`dispatchClaimedTask` (`task-claim-dispatch.ts`) and `dispatchQueuedRetry`
+(`task-claim-retry.ts`) stay two flows: how the host is chosen, what a wait
+writes on the row, the worktree and the release differ. The rest is in
+`task-claim-steps.ts`: the holds on the task itself, the file-overlap check,
+`readyHost` (overload, host update, checkout, Codex trust, project path),
+`reserveStart` (the one transaction that takes a slot), `startPrompt`,
+`startWorkerSession` (spawn, adoption of a kept session, row update) and
+`releaseStart`. Only a first start checks blockers and the review limit; only a
+retry needs a recorded branch. When a start fails the row keeps the real cause:
+a first start goes back to `claimed`, a retry ends as `failed`. A retry's
+reservation also drops any wait text, hold and failure clock left on the row.
+
 **A dispatch the server stopped in is re-queued** (`#4408`). Both
 reservations (`dispatchClaimedTask`, `dispatchQueuedRetry`) commit
 `claimed → in_progress` before the worktree and spawn work, so the row has no
