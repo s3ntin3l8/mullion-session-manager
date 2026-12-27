@@ -666,9 +666,11 @@ finishes.
 
 ### Start
 
-A person starts it with `POST /api/epics/feature-mode`
-(`{ "repo": "owner/name", "number": N }`; no board button yet, and no
-control-socket op for sessions). It labels the epic and creates its task if
+A person starts it with **Build as one feature**, beside "Do next" (the epic's
+lane header, the epic link in a task's detail and the epic's view in the right
+sidebar), which calls `POST /api/epics/feature-mode`
+(`{ "repo": "owner/name", "number": N }`; there is no control-socket op for
+sessions). It labels the epic and creates its task if
 there is none (the epic's author must be trusted), sets `featureMode` on the
 task and queues it like a manual claim. It is refused (409, with the reason)
 when the epic is closed, has no open sub-issue, is already in feature mode, has
@@ -680,8 +682,8 @@ a task outside `backlog`/`ready`, or has a sub-issue whose task is `claimed`,
   Claim and Retry refuse them with "Part of the feature build of #N". A failed
   build still holds them, so that it can be retried. So does an approved one
   until its pull request has merged and its sub-issues are closed.
-- Cancelling the epic's task ends the build. So does
-  `DELETE /api/epics/feature-mode?repo=owner/name&number=N`, refused while the
+- Cancelling the epic's task ends the build. So does **Stop feature build**
+  (`DELETE /api/epics/feature-mode?repo=owner/name&number=N`), refused while the
   task is running; an unstarted epic task goes back to `backlog`.
 
 The orchestrator's first prompt holds the epic with its trusted comments and
@@ -690,6 +692,16 @@ only), with all issue text quoted so that it reads as data. A retry also gets
 the stored parts with their state. It names the bundled `task-orchestrator`
 skill, which describes the steps below. Its model is the **Feature build** entry
 under Settings → Models → Task Master rounds, else the implementer's model.
+
+### On the board
+
+The epic's card reads "Feature build" with its progress ("6 of 9 parts") and,
+while it waits, "Waiting for parts", "Plan ready", "Preview ready" or "Question
+for you"; the last three count as needing you. The task's detail lists the parts
+(state, sub-issue, pull request, child session). At a stop it also shows the
+orchestrator's note, a feedback field and **Continue** (with or without text),
+so no terminal is needed. A held sub-issue reads "Part of the feature build of
+#N" and offers neither Claim nor "Do next".
 
 ### Plan, parts and preview
 

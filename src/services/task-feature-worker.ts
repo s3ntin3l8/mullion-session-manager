@@ -137,6 +137,7 @@ export function recordFeatureDone(app: FastifyInstance, task: TaskRow): void {
     })
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
     .run();
+  broadcastTaskEvent({ taskId: task.id, projectId: task.projectId, kind: "nudge", ts: Date.now() });
 }
 
 /**

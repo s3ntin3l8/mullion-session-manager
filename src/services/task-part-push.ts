@@ -24,8 +24,8 @@ import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
-import { broadcastTaskEvent } from "./task-events.js";
 import {
+  announceParts,
   findFeatureBuild,
   findHeldPart,
   listTaskParts,
@@ -147,15 +147,6 @@ function partChildModel(app: FastifyInstance, command: string): string | undefin
 }
 
 // ---- Pushing a part ----
-
-function announceParts(task: Pick<TaskRow, "id" | "projectId">): void {
-  broadcastTaskEvent({
-    taskId: task.id,
-    projectId: task.projectId,
-    kind: "ingested",
-    ts: Date.now(),
-  });
-}
 
 function partHoldStore(app: FastifyInstance, part: TaskPart, task: TaskRow): WorkflowHoldStore {
   const write = (set: Partial<typeof taskParts.$inferInsert>) => {

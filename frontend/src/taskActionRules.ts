@@ -1,12 +1,13 @@
 // When each task action is offered. The single-task controls and the board's
 // batch actions both read these, so the two cannot differ.
 import type { AppSettings, Project, Task } from "./api/index.js";
+import { isFeatureHeld } from "./featureBuild.js";
 
 export const isFinished = (t: Task) =>
   t.status === "done" || t.status === "failed" || t.status === "cancelled";
 
 export const canClaim = (t: Task, taskMasterEnabled: boolean) =>
-  taskMasterEnabled && t.status === "ready";
+  taskMasterEnabled && t.status === "ready" && !isFeatureHeld(t);
 
 export const canUnclaim = (t: Task) => t.status === "claimed";
 
@@ -15,7 +16,7 @@ export const canMoveToBacklog = (t: Task) => t.status === "ready";
 export const canMoveToReady = (t: Task) => t.status === "backlog" && t.proposalState !== "proposed";
 
 export const canRetry = (t: Task, taskMasterEnabled: boolean) =>
-  taskMasterEnabled && (t.status === "failed" || t.status === "cancelled");
+  taskMasterEnabled && (t.status === "failed" || t.status === "cancelled") && !isFeatureHeld(t);
 
 export const canArchive = (t: Task) => isFinished(t) && t.archivedAt === null;
 
@@ -23,6 +24,7 @@ export const canArchive = (t: Task) => isFinished(t) && t.archivedAt === null;
 export const canDoNext = (t: Task) =>
   t.archivedAt === null &&
   t.proposalState !== "proposed" &&
+  !isFeatureHeld(t) &&
   (t.status === "ready" || t.status === "claimed" || canMoveToReady(t));
 
 /** The epic whose "Do next" mark a task carries, when it has none of its own. */

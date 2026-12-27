@@ -16,6 +16,7 @@ import {
 } from "../scripts/demo/seed.mjs";
 import { stubTaskSlots } from "./hooks-task-slots.mjs";
 import { seedTasksMergeCancelled } from "./hooks-tasks-merge-cancelled.mjs";
+import { seedTasksFeatureBuild } from "./hooks-tasks-feature-build.mjs";
 import { seedTasksApproveOpenThreads } from "./hooks-tasks-approve-open-threads.mjs";
 
 // Scenes that show a held transcript in a terminal, by the script they open.
@@ -958,6 +959,8 @@ export async function beforeScene({ context, page, scene, cfg }) {
   }
   const demoUrl = cfg.demo.url;
   if (scene.name === "tasks-detail") await seedTasksDetailCiTimeout(context, demoUrl);
+  if (scene.name.startsWith("tasks-feature-build"))
+    await seedTasksFeatureBuild(context, demoUrl, patchGet);
   if (scene.name === "tasks-merge-cancelled")
     await seedTasksMergeCancelled(context, demoUrl, patchGet);
   if (scene.name === "tasks-approve-open-threads")

@@ -1,4 +1,5 @@
 import type { Task } from "../api/types.js";
+import { featureStopText } from "../featureBuild.js";
 import { supersededText } from "../unified-board/awaitingMerge.js";
 import {
   approvalStateText,
@@ -51,6 +52,9 @@ export type TaskNeedsYouKind = "failed" | "review" | "stopped";
  * it does not: the one definition, so the reason and its kind cannot drift. */
 export function taskNeedsYou(t: Task): { reason: string; kind: TaskNeedsYouKind } | null {
   if (t.archivedAt) return null;
+  // #4623 — a feature build stopped for a plan, a preview or a question.
+  const featureStop = featureStopText(t);
+  if (featureStop) return { reason: featureStop, kind: "stopped" };
   if (t.status === "in_progress" && t.needsHumanReason === "worker-not-started") {
     return { reason: needsHumanText(t.needsHumanReason), kind: "stopped" };
   }

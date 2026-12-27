@@ -1,4 +1,4 @@
-import { linkPart } from "./task-parts.js";
+import { announcePartsOf, linkPart } from "./task-parts.js";
 import { partSlotRefusal, placeSession, refuseForSlot } from "./session-part-slot.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { setSessionPalette } from "./terminal-query-reply.js";
@@ -738,6 +738,7 @@ function insertRow(
     throw err;
   }
   if (!inserted) return fail("child-cap-exceeded");
+  if (params.partId !== undefined) announcePartsOf(app, params.partId);
   return { ok: true, row: inserted[0] };
 }
 

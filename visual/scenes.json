@@ -1430,6 +1430,38 @@
       "settle": 500
     },
     {
+      "name": "tasks-feature-build",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "serial": true,
+      "steps": [
+        { "click": "role=button[name=/^Tasks/] >> nth=0" },
+        { "waitFor": ".task-card" },
+        { "click": ".task-card-title:has-text(\"Scheduled exports\")" },
+        { "waitFor": "[data-testid=\"task-detail-view\"] [data-testid=\"feature-stop\"]" },
+        { "wait": 800 }
+      ],
+      "settle": 500,
+      "emphasis": { "css": ".discover-block { display: none !important; }" }
+    },
+    {
+      "name": "tasks-feature-build-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "serial": true,
+      "steps": [
+        { "click": ".phone-mode-bar button:has-text(\"Tasks\")" },
+        { "waitFor": ".task-card" },
+        { "click": ".tasks-phone-strip-chip:has-text(\"Active\")" },
+        { "click": ".task-card-title:has-text(\"Scheduled exports\")" },
+        { "waitFor": ".right-sidebar-panel.phone .tasks-detail [data-testid=\"feature-stop\"]" },
+        { "wait": 800 }
+      ],
+      "settle": 500
+    },
+    {
       "name": "tasks-phone-detail",
       "path": "/",
       "tags": ["check", "audit"],

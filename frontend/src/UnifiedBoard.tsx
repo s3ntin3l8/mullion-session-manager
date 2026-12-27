@@ -50,6 +50,7 @@ import {
 import { AdhocLane } from "./unified-board/AdhocLane.js";
 import { PhoneLaneStrip } from "./unified-board/PhoneLaneStrip.js";
 import { usePhoneLaneSwipe } from "./unified-board/usePhoneLaneSwipe.js";
+import { heldText, isFeatureHeld } from "./featureBuild.js";
 import { needsYouReason } from "./github/taskMasterSummary.js";
 import { openEpicInSidebar } from "./lib/sidebarLinks.js";
 import { newUndoToken, offerUndo } from "./undoAction.js";
@@ -450,6 +451,11 @@ export function UnifiedBoard({
     if (laneKey !== null && laneKeyOf(dragged, groupBy) !== laneKey) return;
     const action = dropAction(dragged.status, columnId, taskMasterEnabled);
     if (action === "refuse") return;
+    // #4623 — a held sub-issue offers no claim, by drag either.
+    if (action === "claim" && isFeatureHeld(dragged)) {
+      setDragError(`${heldText(dragged.featureBuildOf as number)}.`);
+      return;
+    }
     setDragError(null);
     const fail = (fallback: string) => (err: unknown) => {
       setDragError(err instanceof ApiError ? err.message : fallback);

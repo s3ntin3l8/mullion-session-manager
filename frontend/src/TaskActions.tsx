@@ -34,6 +34,7 @@ import {
   canUnclaim,
   isFinished,
 } from "./taskActionRules.js";
+import { isFeatureHeld } from "./featureBuild.js";
 
 // What each review action does, said once for the buttons' tooltips and the
 // confirm step's hint — the three of them are easy to confuse.
@@ -292,13 +293,15 @@ export function TaskActions({
   if (canMoveToBacklog(task)) {
     return (
       <div className="task-detail-actions">
-        <button
-          className="notif-gate-btn notif-gate-approve"
-          disabled={submitting || !canClaim(task, taskMasterEnabled)}
-          onClick={() => void actions.claim()}
-        >
-          Claim
-        </button>
+        {!isFeatureHeld(task) && (
+          <button
+            className="notif-gate-btn notif-gate-approve"
+            disabled={submitting || !canClaim(task, taskMasterEnabled)}
+            onClick={() => void actions.claim()}
+          >
+            Claim
+          </button>
+        )}
         {doNext}
         {/* One secondary() so the overflow menu is a single popover. */}
         {secondary((close) => (
@@ -326,13 +329,15 @@ export function TaskActions({
   if (task.status === "failed" || task.status === "cancelled") {
     return (
       <div className="task-detail-actions">
-        <button
-          className="notif-gate-btn notif-gate-approve"
-          disabled={submitting || !canRetry(task, taskMasterEnabled)}
-          onClick={() => void actions.retry()}
-        >
-          Retry
-        </button>
+        {!isFeatureHeld(task) && (
+          <button
+            className="notif-gate-btn notif-gate-approve"
+            disabled={submitting || !canRetry(task, taskMasterEnabled)}
+            onClick={() => void actions.retry()}
+          >
+            Retry
+          </button>
+        )}
         {archive}
         {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
         {error && <span className="task-detail-error">{error}</span>}

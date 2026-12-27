@@ -3,6 +3,7 @@
 // — split into its own module for the same react-refresh/
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
+import { isFeatureHeld } from "./featureBuild.js";
 import { isSlotWaitDetail } from "../../src/shared/constants.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
 import { resolveTaskPriority } from "../../src/shared/task-priority.js";
@@ -268,6 +269,7 @@ export function canStartNow(t: Task, now = Date.now()): boolean {
   return (
     t.status === "ready" &&
     awaitsWork(t) &&
+    !isFeatureHeld(t) &&
     t.blockedState === "clear" &&
     !isFileOverlapHeld(t) &&
     !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now)

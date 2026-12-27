@@ -693,6 +693,11 @@
   text-transform: none;
 }
 
+/* Nothing to offer: the wrapper stays mounted for an open confirmation. */
+.epic-donext:empty {
+  display: none;
+}
+
 .epic-donext-btn {
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -725,4 +730,103 @@
   background: var(--chrome);
   color: var(--fg);
   font: inherit;
+}
+
+/* #4623 — a feature build: its card lines, its stop and its parts. */
+.task-card-feature {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.task-card-feature-tag {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.task-card-feature-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.feature-confirm p {
+  margin: 0 0 8px;
+}
+
+.feature-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.feature-stop-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feature-stop-label {
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+
+.feature-stop-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  resize: vertical;
+}
+
+.feature-parts {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+
+.feature-part {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.feature-part-head,
+.feature-part-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.feature-part-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Thumb-sized on phones. */
+@media (max-width: 767.98px) {
+  .epic-donext {
+    flex-wrap: wrap;
+  }
+
+  .epic-donext-btn,
+  .feature-stop .notif-gate-btn,
+  .create-modal:has(.feature-confirm) .notif-gate-btn,
+  .feature-part-links .sb-link,
+  .task-card-feature-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .feature-stop-input {
+    font-size: 1rem;
+  }
 }

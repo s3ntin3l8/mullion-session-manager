@@ -1,3 +1,4 @@
+import { isFeatureHeld } from "../featureBuild.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api/index.js";
@@ -551,6 +552,10 @@ export function IssueDetailView({
   // is already queued (survives a remount).
   const isQueued = queued || !!link?.task || !!issue?.taskStatus;
 
+  // #4623 — a sub-issue of a running feature build is not claimed by itself.
+  const held = useDashboardStore((s) =>
+    s.tasks.some((t) => t.id === link?.task?.id && isFeatureHeld(t)),
+  );
   const claimTask = useDashboardStore((s) => s.claimTask);
   const claim = async () => {
     if (action.kind !== "task") return;
@@ -652,7 +657,15 @@ export function IssueDetailView({
             </SidebarSection>
           )}
           {/* #4490 — shown only when this issue is an epic with tasks here. */}
-          <EpicDoNext repo={repoOfIssueUrl(issue.htmlUrl)} number={issue.number} />
+          <EpicDoNext
+            repo={repoOfIssueUrl(issue.htmlUrl)}
+            number={issue.number}
+            openSubIssues={
+              issue.state === "closed" || !issue.subIssuesSummary
+                ? 0
+                : issue.subIssuesSummary.total - issue.subIssuesSummary.completed
+            }
+          />
           <div className="gh-detail-actions">
             {action.kind === "task" ? (
               <>
@@ -664,6 +677,7 @@ export function IssueDetailView({
                   Open task
                 </Button>
                 {taskMaster?.enabled &&
+                  !held &&
                   (action.status === "ready" || action.status === "backlog") && (
                     <Button disabled={busy !== null} onClick={claim}>
                       {busy === "claim" ? "Claiming…" : "Claim"}

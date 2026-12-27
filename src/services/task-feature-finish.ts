@@ -16,7 +16,7 @@ import { fetchEpicSubIssues } from "./task-feature-context.js";
 import { isIssueUrl } from "./task-feature-hold.js";
 import { clearGithubSyncError, recordGithubSyncError } from "./task-github-sync.js";
 import { settlePartsBeforeFinish } from "./task-part-push.js";
-import { listTaskParts, type TaskPart } from "./task-parts.js";
+import { announceParts, listTaskParts, type TaskPart } from "./task-parts.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import { recordTaskTransition, type TaskStatus } from "./task-state.js";
 
@@ -158,6 +158,8 @@ export async function processFeatureFinishes(app: FastifyInstance): Promise<void
       continue;
     }
     app.db.update(tasks).set({ featureFinishedAt: new Date() }).where(eq(tasks.id, task.id)).run();
+    // #4623 — the sub-issues left open are no longer held.
+    announceParts(task);
     retries.clear(task.id);
     clearGithubSyncError(app, task.id);
   }

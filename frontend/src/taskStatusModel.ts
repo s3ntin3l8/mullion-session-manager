@@ -1,3 +1,4 @@
+import { featureStopText, featureWaitingText, heldText, isFeatureHeld } from "./featureBuild.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { supersededText } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
@@ -219,6 +220,16 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
   if (parkPhase && task.rateLimitUntil) {
     if (projectOff) return { lead: `Hit the provider's usage limit. ${PROJECT_AUTO_CLAIM_OFF}` };
     return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase) };
+  }
+  // #4623 — a held sub-issue is not started by itself, whatever else is true.
+  const unstarted =
+    task.status === "backlog" || task.status === "ready" || task.status === "claimed";
+  if (unstarted && isFeatureHeld(task)) {
+    return { lead: `${heldText(task.featureBuildOf as number)}. It is not claimed by itself.` };
+  }
+  if (featureStopText(task)) return { lead: "The feature build waits for you. Reply below." };
+  if (featureWaitingText(task)) {
+    return { lead: "The feature build waits for its parts to be built." };
   }
   switch (task.status) {
     case "backlog":

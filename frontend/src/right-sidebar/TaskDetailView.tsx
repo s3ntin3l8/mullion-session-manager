@@ -14,6 +14,8 @@ import { HeadDivergenceAction } from "../HeadDivergenceAction.js";
 import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
+import { FeatureParts, FeatureStopReply } from "./FeatureBuildSections.js";
+import { heldText, isFeatureHeld } from "../featureBuild.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
@@ -336,6 +338,33 @@ export function TaskDetailView({
         }}
       />
 
+      {isFeatureHeld(task) && (
+        <div className="sc-callout" data-testid="feature-held">
+          {task.parentIssueRepo ? (
+            <a
+              className="sb-link"
+              href={`https://github.com/${task.parentIssueRepo}/issues/${task.featureBuildOf}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => {
+                if (!isPlainClick(e)) return;
+                if (relations.parent) openTaskInSidebar(relations.parent.id);
+                else if (epicProject !== null)
+                  openEpicIssue(epicProject, task.featureBuildOf as number);
+                else return;
+                e.preventDefault();
+              }}
+            >
+              {heldText(task.featureBuildOf as number)}
+            </a>
+          ) : (
+            heldText(task.featureBuildOf as number)
+          )}
+        </div>
+      )}
+
+      <FeatureStopReply key={task.id} task={task} />
+
       {task.status === "reviewing" && capAnnounced && isCiHoldReason(task.needsHumanReason) && (
         <HumanCallout testId="ci-hold-needs-human">
           {`Needs a human: ${needsHumanText(task.needsHumanReason, task.ciHoldNote, "full", task.ciFailureCause, null, task.ciRerunCount)}`}
@@ -409,6 +438,8 @@ export function TaskDetailView({
       )}
 
       {syncError && <HumanCallout>GitHub sync: {syncError}</HumanCallout>}
+
+      <FeatureParts task={task} />
 
       {showReview && (
         <SidebarSection title="Review" persistKey="task-detail-review" variant="card">

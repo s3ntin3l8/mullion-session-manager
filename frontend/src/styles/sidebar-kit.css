@@ -1497,6 +1497,7 @@ button.sb-chip--label[aria-pressed="true"] {
 .sb-detail > .gh-detail-actions,
 .sb-detail > .gh-detail-notice,
 .sb-detail > .gh-composer,
+.sb-detail > .epic-donext,
 .sb-detail > [role="alert"],
 .sb-detail > .ui-empty-state-note {
   padding-inline: var(--sb-inset);

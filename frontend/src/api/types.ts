@@ -1550,6 +1550,9 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   doNextAt: string | null;
   /** #4619 — this task builds its whole epic. Optional so older hosts and fixtures read as false. */
   featureMode?: boolean;
+  /** #4620 — what a feature build stopped for a person for, and its note. */
+  featureStopKind?: "plan" | "preview" | "question" | null;
+  featureStopNote?: string | null;
   // #4490 — its project's priority (null = normal), and when its epic was
   // marked "Do next" (epoch ms).
   projectPriority?: "high" | "low" | "normal" | null;
