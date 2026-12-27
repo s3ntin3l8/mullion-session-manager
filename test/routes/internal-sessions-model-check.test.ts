@@ -39,7 +39,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
 
 const { buildApp } = await import("../../src/app.js");
-const { listOpenCodeModels, resetOpenCodeModelsCache } =
+const { listOpenCodeModels, openCodeModelAvailability, resetOpenCodeModelsCache } =
   await import("../../src/services/opencode-models.js");
 
 const MODEL = "minimax-coding-plan/MiniMax-M2.5";
@@ -91,13 +91,21 @@ describe("internal routes: opencode model check before a launch (#2212)", () => 
     await app.close();
   });
 
+  // The route's format check refuses a `#`, so this is asked directly.
+  it("compares a model without its #variant suffix", async () => {
+    catalogRuns.push([MODEL]);
+    expect(await openCodeModelAvailability(`${MODEL}#fast`)).toBe("available");
+  });
+
   it("answers 422 naming the model, and launches nothing, when a fresh list lacks it", async () => {
     const app = await buildApp();
-    catalogRuns.push([OTHER], [OTHER]);
+    catalogRuns.push([OTHER]);
     const res = await spawn(app, "2213");
     expect(res.statusCode).toBe(422);
     expect(res.json().message).toContain(`does not have the model "${MODEL}"`);
     expect(app.pty.get("2213")).toBeUndefined();
+    // The list was fetched for this request, so it is not fetched again.
+    expect(listModels).toHaveBeenCalledTimes(1);
     await app.close();
   });
 

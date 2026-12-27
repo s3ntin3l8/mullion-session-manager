@@ -30,6 +30,8 @@ export type ExecFn = (
 interface ModelCatalog {
   /** `refresh` skips the cached list and asks the CLI again. */
   list: (opts?: { exec?: ExecFn; now?: () => number; refresh?: boolean }) => Promise<string[]>;
+  /** Whether `list` would answer from the cache. */
+  isCached: () => boolean;
   reset: () => void;
 }
 
@@ -122,6 +124,7 @@ function createModelCatalog(config: {
 
   return {
     list,
+    isCached: () => cache !== null && Date.now() - cache.fetchedAt < CACHE_TTL_MS,
     reset: () => {
       cache = null;
       pending = null;
@@ -202,14 +205,15 @@ export const listOpenCodeModels = opencodeCatalog.list;
 export const resetOpenCodeModelsCache = opencodeCatalog.reset;
 
 /** #2212 — whether this host's opencode has `model` (a `#variant` is ignored).
- * A miss is confirmed against a fresh list, so a provider added within the
- * cache's hour counts. "unknown": the CLI listed nothing (failed, timed out). */
+ * A miss in a cached list is confirmed against a fresh one, so a provider added
+ * within the cache's hour counts. "unknown": the CLI listed nothing (failed, timed out). */
 export async function openCodeModelAvailability(
   model: string,
 ): Promise<"available" | "missing" | "unknown"> {
   const wanted = model.split("#")[0];
+  const cached = opencodeCatalog.isCached();
   let models = await listOpenCodeModels();
-  if (models.length > 0 && !models.includes(wanted)) {
+  if (cached && !models.includes(wanted)) {
     models = await listOpenCodeModels({ refresh: true });
   }
   if (models.length === 0) return "unknown";
