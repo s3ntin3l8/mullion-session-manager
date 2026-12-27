@@ -2,7 +2,7 @@
 // A file read that returns late or fails must not take over the buffer.
 import { mockCodeEditorFactory, mockFetch } from "./test/fileEditorPanelHarness.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FileEditorPanel } from "./FileEditorPanel.js";
 import { jsonResponse } from "./test/jsonResponse.js";
 
@@ -41,6 +41,8 @@ async function openEnv() {
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
+    // Typing before the read is issued would raise a conflict instead.
+    await waitFor(() => expect(held).toBeUndefined());
     return answer;
   };
   return { hold, reload };
@@ -61,8 +63,10 @@ describe("a file read that returns after the user typed", () => {
     type("mine");
     await answer(response());
 
+    expect(
+      await screen.findByText("big.bin was not opened because of unsaved changes."),
+    ).toBeVisible();
     expect(editor()).toHaveValue("mine");
-    expect(screen.getByText("big.bin was not opened because of unsaved changes.")).toBeVisible();
   });
 
   it("keeps the text when a background reload fails", async () => {
@@ -71,8 +75,8 @@ describe("a file read that returns after the user typed", () => {
     type("mine");
     await answer(down());
 
+    expect(await screen.findByText("Host down")).toBeVisible();
     expect(editor()).toHaveValue("mine");
-    expect(screen.getByText("Host down")).toBeVisible();
   });
 
   it("keeps the old content when a reload of a clean buffer fails", async () => {
@@ -81,8 +85,8 @@ describe("a file read that returns after the user typed", () => {
       await reload()
     )(down());
 
+    expect(await screen.findByText("Host down")).toBeVisible();
     expect(editor()).toHaveValue("A=1\n");
-    expect(screen.getByText("Host down")).toBeVisible();
   });
 
   it("lets a file that turned binary replace a clean buffer", async () => {
@@ -91,7 +95,7 @@ describe("a file read that returns after the user typed", () => {
       await reload()
     )(jsonResponse(415, { message: "not text", code: "binary" }));
 
+    expect(await screen.findByText(/Not a UTF-8 text file/)).toBeVisible();
     expect(screen.queryByLabelText("editor:.env")).toBeNull();
-    expect(screen.getByText(/Not a UTF-8 text file/)).toBeVisible();
   });
 });
