@@ -588,7 +588,7 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
   // cookies only contain a stripped name, so they must survive.
   const gatewayRequestHeaders = {
     cookie: [
-      "authentik_proxy_1a2b3c4d=gateway-session",
+      "authentik_proxy_1a2b3c4d=gateway-session", // pragma: allowlist secret
       "mullion_session=dashboard-session",
       "my_gateway=custom-session",
       "app_session=keep-me",
