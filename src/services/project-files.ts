@@ -368,11 +368,17 @@ export function writeProjectFile(
     throw new ProjectFileError("too_large", "Content is over the 1 MiB edit limit");
   }
   const { realRoot, real, rel } = resolveInProject(root, relPath, false);
+  // Re-checked on the very local every filesystem call below takes, as in
+  // statProjectFile: CodeQL does not see resolveInProject's own barrier.
+  const abs = path.resolve(real);
+  if (!abs.startsWith(realRoot + path.sep)) {
+    throw new ProjectFileError("escape", `Path "${rel}" resolves outside the project`);
+  }
   if (opts.create) {
     try {
       // link(2) publishes it, so an existing file is a `conflict` even when a
       // concurrent creator wins.
-      const made = replaceFile(real, content, {
+      const made = replaceFile(abs, content, {
         mode: 0o644,
         verify: (tmpFd) => assertFdInside(tmpFd, realRoot, rel),
         publish: (tmp, dest) => publishNewFile(tmp, dest, rel, realRoot),
@@ -386,7 +392,7 @@ export function writeProjectFile(
   const flags = fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
   let fd: number;
   try {
-    fd = openSync(real, flags);
+    fd = openSync(abs, flags);
   } catch (err) {
     return mapFsError(err, rel);
   }
@@ -401,13 +407,13 @@ export function writeProjectFile(
     if (!before.isFile())
       throw new ProjectFileError("not_regular", `"${rel}" is not a regular file`);
     assertUnchanged(before.mtimeMs);
-    const after = replaceFile(real, content, {
+    const after = replaceFile(abs, content, {
       existingFd: fd,
       verify: (tmpFd) => {
         assertFdInside(tmpFd, realRoot, rel);
         // Again by path: an edit made while the temp file was written must
         // not be renamed over.
-        assertUnchanged(lstatSync(real).mtimeMs);
+        assertUnchanged(lstatSync(abs).mtimeMs);
       },
     });
     return { size: after.size, mtimeMs: after.mtimeMs };
