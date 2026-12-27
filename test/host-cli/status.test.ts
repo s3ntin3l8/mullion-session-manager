@@ -213,6 +213,43 @@ describe("mullion-host status", () => {
     },
   );
 
+  it.each([
+    ["darwin", "armed", "armed", /Keep awake: armed/],
+    ["darwin", "idle", "idle", /Keep awake: idle/],
+    ["darwin", "disabled", "disabled", /Keep awake: disabled/],
+    ["darwin", "unavailable", "unavailable", /Keep awake: unavailable/],
+    ["darwin", undefined, null, null],
+    ["darwin", "toString", null, null],
+    ["linux", "armed", null, null],
+  ] as const)(
+    "keep-awake on %s with %s from /ready",
+    async (platform, reported, expected, line) => {
+      const home = makeHome(dirs, { env: AGENT_ENV });
+      const s = await collectStatus(home, {
+        probe: async () => ({ status: 200, body: { macosKeepAwake: reported } }),
+        checkLatest: noCheck,
+        platform,
+        fetchPublicUrl: async () => null,
+      });
+      expect(s.schemaVersion).toBe(1);
+      expect(s.macosKeepAwake).toBe(expected);
+      if (line) expect(formatStatus(s)).toMatch(line);
+      else expect(formatStatus(s)).not.toContain("Keep awake");
+    },
+  );
+
+  it("has no keep-awake state for a stopped server", async () => {
+    const home = makeHome(dirs, { env: AGENT_ENV });
+    const s = await collectStatus(home, {
+      probe: down,
+      checkLatest: noCheck,
+      platform: "darwin",
+      fetchPublicUrl: async () => null,
+    });
+    expect(s.macosKeepAwake).toBeNull();
+    expect(notInstalledStatus(null).macosKeepAwake).toBeNull();
+  });
+
   describe("updateStatus (#3865)", () => {
     const writeUpdateStatus = (home: string, status: object) =>
       fs.writeFileSync(path.join(home, ".update-status.json"), JSON.stringify(status));

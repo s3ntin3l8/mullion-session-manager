@@ -285,4 +285,49 @@ describe("startKeepAwake", () => {
     expect(spawnFn).toHaveBeenCalledTimes(1);
     keepAwake.stop();
   });
+
+  it("reports no state off darwin", () => {
+    const keepAwake = startKeepAwake(mockApp(), { platform: "linux" });
+    expect(keepAwake.state()).toBeNull();
+    keepAwake.stop();
+  });
+
+  it("reports disabled with MULLION_KEEP_AWAKE=false", () => {
+    const app = mockApp({ keepAwake: false });
+    const keepAwake = startKeepAwake(app, { platform: "darwin", spawnFn: vi.fn() as never });
+    keepAwake.sync();
+    expect(keepAwake.state()).toBe("disabled");
+    keepAwake.stop();
+  });
+
+  it("reports armed while sessions are live, and idle without one", () => {
+    let live = false;
+    const keepAwake = startKeepAwake(mockApp(), {
+      platform: "darwin",
+      spawnFn: vi.fn(() => fakeChild()) as never,
+      hasLiveSessions: () => live,
+    });
+    keepAwake.sync();
+    expect(keepAwake.state()).toBe("idle");
+    live = true;
+    keepAwake.sync();
+    expect(keepAwake.state()).toBe("armed");
+    live = false;
+    keepAwake.sync();
+    expect(keepAwake.state()).toBe("idle");
+    keepAwake.stop();
+  });
+
+  it.each(["an error event", "a throwing spawn"])("reports unavailable after %s", (failure) => {
+    const child = fakeChild();
+    const spawnFn = vi.fn(() => {
+      if (failure === "a throwing spawn") throw new Error("ENOENT");
+      return child;
+    });
+    const keepAwake = startKeepAwake(mockApp(), { platform: "darwin", spawnFn: spawnFn as never });
+    keepAwake.sync();
+    child.emit("error", new Error("ENOENT"));
+    expect(keepAwake.state()).toBe("unavailable");
+    keepAwake.stop();
+  });
 });

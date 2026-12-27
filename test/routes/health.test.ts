@@ -11,6 +11,11 @@ import {
 // No value by default (as off macOS), so these cases pass on a Mac too.
 const probe = vi.hoisted(() => vi.fn<() => string | undefined>());
 vi.mock("../../src/services/macos-full-disk-access.js", () => ({ macosFullDiskAccess: probe }));
+// Likewise null by default, and no real `caffeinate` on a Mac.
+const keepAwakeState = vi.hoisted(() => vi.fn<() => string | null>(() => null));
+vi.mock("../../src/services/keep-awake.js", () => ({
+  startKeepAwake: () => ({ sync() {}, stop() {}, isArmed: () => false, state: keepAwakeState }),
+}));
 
 describe("GET /health", () => {
   it("returns healthy status", async () => {
@@ -89,15 +94,17 @@ describe("GET /ready macosFullDiskAccess", () => {
 
   it.each(cases)("%s", async (_name, remoteAddress, headers, included) => {
     probe.mockReturnValue("denied");
+    keepAwakeState.mockReturnValue("armed");
     const app = await buildApp();
     try {
       const response = await app.inject({ method: "GET", url: "/ready", remoteAddress, headers });
       expect(response.json()).toEqual({
         status: "ready",
         sessions: { tracked: 0, alive: 0 },
-        ...(included ? { macosFullDiskAccess: "denied" } : {}),
+        ...(included ? { macosFullDiskAccess: "denied", macosKeepAwake: "armed" } : {}),
       });
     } finally {
+      keepAwakeState.mockReturnValue(null);
       probe.mockReset();
       await app.close();
     }

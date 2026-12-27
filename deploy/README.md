@@ -994,6 +994,12 @@ session — down on each restart. With the key set, the session masters survive
 their parent, exactly as they do on Linux (where they live in their own
 transient systemd scopes).
 
+**Sleep.** While the server has live sessions it runs `caffeinate`, unless
+`MULLION_KEEP_AWAKE=false`. `caffeinate` stops **idle** sleep, not the sleep
+that comes from closing the lid: a closed laptop still suspends its sessions,
+and they make no progress until it wakes. `mullion-host status` reports the
+current state (`macosKeepAwake`, below).
+
 `scripts/macos-launchd-check.sh` validates the parts of this a Mac can check
 without an install: that the plists are valid property lists, that they carry
 the keys above, that the installer refuses cleanly without `launchctl`, and —
@@ -1814,7 +1820,8 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   "updatePhase": "done",
   "macosAppWrapper": null,
   "updateStatus": { "phase": "done", "updatedAt": 1767225600, "stale": false },
-  "macosFullDiskAccess": null
+  "macosFullDiskAccess": null,
+  "macosKeepAwake": null
 }
 ```
 
@@ -1879,6 +1886,17 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   show as `granted`. Additive, so `schemaVersion` stays 1. The human-readable
   output prints it as `Full Disk Access: granted | not granted | unknown`, and
   omits the line when it is null.
+- `macosKeepAwake` is `"armed"`, `"idle"`, `"disabled"`, `"unavailable"` or
+  null: whether the **running server** holds the machine awake with
+  `caffeinate`. `armed`: `caffeinate` is running. `idle`: no live session, as
+  of the server's last check (every 10 seconds). `disabled`:
+  `MULLION_KEEP_AWAKE=false`. `unavailable`: `caffeinate` could not be
+  started. It comes from `GET /ready` under the same direct-loopback rule as
+  `macosFullDiskAccess`, and is null off macOS, when the server is not running
+  or predates the field, and when `HOST` is a non-loopback address. Additive,
+  so `schemaVersion` stays 1. The human-readable output has a `Keep awake:`
+  line, omitted when the value is null. No value covers a closed lid:
+  `caffeinate` stops idle sleep only.
 
 **`pair --json` and `update --json`.** Every line carries `schemaVersion`.
 `pair` prints one object per step, in the installers' shape

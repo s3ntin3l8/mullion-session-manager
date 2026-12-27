@@ -13,7 +13,7 @@ import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
 import { readAgentBundleDisabled } from "../services/agent-bundle-state.js";
 import { isAuthEnabled } from "../services/auth.js";
 import { controlRelaySocketPath } from "../services/control-relay.js";
-import { startKeepAwake } from "../services/keep-awake.js";
+import { startKeepAwake, type KeepAwakeState } from "../services/keep-awake.js";
 import { setHostCpuQuota, setHostMemoryHigh } from "../services/host-resources.js";
 import { PtyManager } from "../services/pty-manager.js";
 import {
@@ -885,6 +885,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // assertion for those first seconds — long enough for an idle-sleep to
   // land in the middle of a build.
   keepAwake.sync();
+  // Read by /ready (routes/health.ts) for `mullion-host status`.
+  app.decorate("keepAwakeState", () => keepAwake.state());
   const unsubscribeResume = app.suspendWatcher.onResume(() => {
     // The caffeinate child is suspended with the app and resumes with it,
     // but the arm/disarm STATE can be stale across the gap — so recompute
@@ -1238,6 +1240,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
 declare module "fastify" {
   interface FastifyInstance {
     pty: PtyManager;
+    /** The macOS keep-awake state (services/keep-awake.ts); null off macOS. */
+    keepAwakeState: () => KeepAwakeState | null;
     reconfigureReconciler: (intervalSeconds: number) => void;
     /** Whether this boot's `resolveSshAuthSock` resolution (above) actually
      * committed every session on this host to the bridge tier — see the

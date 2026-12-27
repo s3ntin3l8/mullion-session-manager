@@ -38,9 +38,11 @@ export async function healthRoute(app: FastifyInstance) {
   app.get("/ready", async (request, reply) => {
     try {
       if (app.db) app.db.run(sql`SELECT 1`);
-      // macOS only (issue #3959). /ready is unauthenticated, so only a caller
-      // on this machine learns it.
-      const fullDiskAccess = isDirectLoopbackRequest(request) ? macosFullDiskAccess() : undefined;
+      // macOS only (issues #3959, #1866). /ready is unauthenticated, so only a
+      // caller on this machine learns these.
+      const local = isDirectLoopbackRequest(request);
+      const fullDiskAccess = local ? macosFullDiskAccess() : undefined;
+      const keepAwake = local ? app.keepAwakeState() : null;
       const sessions = app.pty.list();
       return {
         status: "ready",
@@ -49,6 +51,7 @@ export async function healthRoute(app: FastifyInstance) {
           alive: sessions.filter((s) => s.alive).length,
         },
         ...(fullDiskAccess ? { macosFullDiskAccess: fullDiskAccess } : {}),
+        ...(keepAwake ? { macosKeepAwake: keepAwake } : {}),
       };
     } catch (err) {
       app.log.error(err);
