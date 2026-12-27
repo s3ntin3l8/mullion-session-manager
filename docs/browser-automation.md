@@ -421,7 +421,7 @@ GET /ws/browser/:sessionId
     (`docs/device-panel.md`) to bound the payload.
   - `{type: "copy"}` / `{type: "cut"}` (client → server): sent only from the
     client's own keydown handler on an explicit Ctrl/Cmd+C or +X inside the
-    pane. The server reads the page's current selection via `page.evaluate()`
+    pane. The server reads the page's current selection via `frame.evaluate()`
     _before_ pressing the real key (a cut destroys the selection), replies
     with `{type: "clipboard", text}` if non-empty, then presses
     `Control+c`/`Control+x` so the page's own copy/cut handlers (and, for
@@ -438,9 +438,10 @@ GET /ws/browser/:sessionId
   - `{type: "clipboard", text}` (server → client): the reply to the above,
     written to the host clipboard by the client only while the tab has
     focus.
-  - **Main-frame only:** the selection read for copy/cut does not reach into
-    a cross-origin iframe — see
-    [issue #1477](https://github.com/s3ntin3l8/mullion-session-manager/issues/1477).
+  - **Iframes:** the selection is read in the frame that holds the focus,
+    same-origin or cross-origin, nested ones included. Finding the frame and
+    reading it are time-limited; when the limit is hit there is no clipboard
+    reply, but the key is still pressed.
   - **By design, not a gap:** a page's own clipboard writes (e.g. its own
     `navigator.clipboard.writeText()` call, or an in-page "Copy" button) are
     never synced to the host — only an explicit Ctrl/Cmd+C/+X gesture inside

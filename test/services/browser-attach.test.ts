@@ -104,6 +104,12 @@ class FakePage extends EventEmitter {
     return this;
   }
 
+  frames: FakeFrame[] = [];
+
+  childFrames() {
+    return this.frames;
+  }
+
   async screenshot() {
     this.screenshotCalls++;
     return Buffer.from(this.frameContent);
@@ -129,6 +135,24 @@ class FakePage extends EventEmitter {
 
   async title() {
     return this.titleValue;
+  }
+}
+
+class FakeFrame {
+  focused = false;
+  selectionText = "";
+  frames: FakeFrame[] = [];
+
+  constructor(init: Partial<FakeFrame> = {}) {
+    Object.assign(this, init);
+  }
+
+  childFrames() {
+    return this.frames;
+  }
+
+  async evaluate(script: string): Promise<unknown> {
+    return script === "document.hasFocus()" ? this.focused : this.selectionText;
   }
 }
 
@@ -734,6 +758,83 @@ describe("browser route (/ws/browser/:sessionId)", () => {
 
     ws.close();
     await app.close();
+  });
+
+  describe("copy/cut with iframes (#1477)", () => {
+    // Sends one copy/cut and returns what the client got back by the time the
+    // key was pressed, plus the key.
+    async function copyWith(frames: FakeFrame[], type = "copy") {
+      const { app, port } = await buildAndListen();
+      const { sessionId } = await createProjectAndSession(app);
+      const pageCountBefore = launchedPages.length;
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/browser/${sessionId}`);
+      const messages = collectMessages(ws);
+      await waitForOpenOrClose(ws);
+      const page = await waitForNewestPage(pageCountBefore);
+      page.selectionText = "main selection";
+      page.frames = frames;
+
+      ws.send(JSON.stringify({ type }));
+      await waitUntilReal(() => page.keyboardSpy.press.mock.calls.length > 0);
+      // Give the reply (or an incorrect one) a moment to arrive.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const copied = messages
+        .filter((m) => !m.binary)
+        .map((m) => JSON.parse(m.data as string))
+        .filter((m) => m.type === "clipboard")
+        .map((m) => m.text);
+      const pressed = page.keyboardSpy.press.mock.calls[0][0];
+
+      ws.close();
+      await app.close();
+      return { copied, pressed };
+    }
+
+    const focusedFrame = (init: Partial<FakeFrame> = {}) =>
+      new FakeFrame({ focused: true, selectionText: "frame selection", ...init });
+    const hangs = () => new Promise<never>(() => {});
+
+    it.each([
+      ["copy", "Control+c"],
+      ["cut", "Control+x"],
+    ])("%s returns the focused child frame's selection", async (type, key) => {
+      const result = await copyWith([new FakeFrame(), focusedFrame()], type);
+      expect(result).toEqual({ copied: ["frame selection"], pressed: key });
+    });
+
+    it.each([
+      ["copy", "Control+c"],
+      ["cut", "Control+x"],
+    ])("%s returns a focused nested frame's selection", async (type, key) => {
+      const inner = focusedFrame({ selectionText: "nested selection" });
+      const result = await copyWith([focusedFrame({ frames: [inner] })], type);
+      expect(result).toEqual({ copied: ["nested selection"], pressed: key });
+    });
+
+    it("reads the main frame when no child frame has the focus", async () => {
+      const result = await copyWith([new FakeFrame({ selectionText: "unfocused" })]);
+      expect(result).toEqual({ copied: ["main selection"], pressed: "Control+c" });
+    });
+
+    it.each([
+      ["rejects", () => Promise.reject(new Error("Frame was detached"))],
+      ["never settles", hangs],
+    ])("skips a frame whose evaluate %s", async (_name, evaluate) => {
+      const broken = new FakeFrame({ evaluate });
+      const result = await copyWith([broken, focusedFrame()]);
+      expect(result).toEqual({ copied: ["frame selection"], pressed: "Control+c" });
+    });
+
+    it.each([
+      ["rejects", () => Promise.reject(new Error("Execution context was destroyed"))],
+      ["never settles", hangs],
+    ])("still presses the key when the focused frame's read %s", async (_name, read) => {
+      const frame = focusedFrame({
+        evaluate: async (script: string) => (script === "document.hasFocus()" ? true : read()),
+      });
+      const result = await copyWith([frame]);
+      expect(result).toEqual({ copied: [], pressed: "Control+c" });
+    });
   });
 
   it("rejects navigation to a non-http(s) URL and sends an error", async () => {
