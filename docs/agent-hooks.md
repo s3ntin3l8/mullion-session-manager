@@ -278,6 +278,13 @@ invalid JSON) gets a `{"error": "..."}` reply on the same connection, which
 stays open — only a failed handshake or an oversized/unterminated line
 closes it. See `src/services/hook-protocol.ts` for the authoritative parser.
 
+**Size limits.** A line may be 64 KiB before the handshake and 1 MiB
+(1,048,576 characters) after it. The senders (`forwarder-core.mjs` and the
+opencode plugin) shorten each string in a message to 128 KiB, and each string
+of a background task to 2 KiB, counted in bytes of the serialized JSON. A
+shortened text keeps its start and end around
+`[… shortened by Mullion …]`; the agent's transcript still holds all of it.
+
 ### Settle window before notifying (making notifications relevant/scannable)
 
 Four attention signals no longer notify the instant their triggering hook
