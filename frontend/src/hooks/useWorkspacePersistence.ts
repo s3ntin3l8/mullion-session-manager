@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import type { DockviewApi } from "dockview-react";
+import type { DockviewApi, SerializedDockview } from "dockview-react";
 import { useDashboardStore } from "../store/index.js";
 import type { Workspace } from "../api/index.js";
 import {
   serializeForPersist,
+  stripEmptyHiddenGroups,
   applyLayoutPresentation,
   closeLegacyPanels,
   reseedSessionPanelTitles,
@@ -293,7 +294,7 @@ export function useWorkspacePersistence({
     try {
       dockviewApi.clear();
       if (layout) {
-        dockviewApi.fromJSON(layout as unknown as Parameters<DockviewApi["fromJSON"]>[0]);
+        dockviewApi.fromJSON(stripEmptyHiddenGroups(layout as unknown as SerializedDockview));
       }
       // Remove any panels that reference killed sessions — the restored
       // layout may have been saved before those sessions were killed.  This

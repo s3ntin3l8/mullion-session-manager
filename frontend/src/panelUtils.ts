@@ -1616,6 +1616,39 @@ export function stripHiddenHeaders(serialized: SerializedDockview): SerializedDo
   };
 }
 
+// #2120: an empty, hidden group in a saved layout is residue (dockview hides a
+// grid group only for a popout or a maximize), so every load would restore it
+// and every save write it back. Returns the same object when nothing matches.
+export function stripEmptyHiddenGroups(serialized: SerializedDockview): SerializedDockview {
+  const root = serialized.grid?.root as GridTreeNode | undefined;
+  if (!root) return serialized;
+  const removed = new Set<unknown>();
+  const prune = (node: GridTreeNode): GridTreeNode | null => {
+    if (node.type === "branch") {
+      const children = node.data.map(prune);
+      if (children.every((child, i) => child === node.data[i])) return node;
+      const data = children.filter((child) => child !== null);
+      return data.length > 0 ? { ...node, data } : null;
+    }
+    const group = node.data as { id?: string; views?: string[] };
+    if (node.visible !== false || group.views?.length !== 0) return node;
+    removed.add(group.id);
+    return null;
+  };
+  const pruned = prune(root);
+  if (pruned === root) return serialized;
+  const { activeGroup, ...rest } = serialized;
+  return {
+    ...rest,
+    // dockview needs a root branch, so an emptied grid keeps one with no children.
+    grid: {
+      ...serialized.grid,
+      root: (pruned ?? { ...root, data: [] }) as SerializedDockview["grid"]["root"],
+    },
+    ...(activeGroup !== undefined && !removed.has(activeGroup) ? { activeGroup } : {}),
+  };
+}
+
 // Workspace-autosave rate-limit-storm fix — a terminal panel's tab title
 // ticks roughly once a second while an agent CLI is "thinking" (issue #69's
 // live-title feature: Claude Code's `✳ Thinking… (23s · ...)` and similar
@@ -1688,9 +1721,11 @@ export function reseedSessionPanelTitles(
 // api.toJSON() with neither strip applied, leaking floating panels AND
 // maximization through every workspace switch.
 export function serializeForPersist(api: DockviewApi): SerializedDockview {
-  return stripHiddenHeaders(
-    stripSessionPanelTitles(
-      stripMaximizedNode(stripFloatingPanels(api.toJSON() as SerializedDockview)),
+  return stripEmptyHiddenGroups(
+    stripHiddenHeaders(
+      stripSessionPanelTitles(
+        stripMaximizedNode(stripFloatingPanels(api.toJSON() as SerializedDockview)),
+      ),
     ),
   );
 }

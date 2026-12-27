@@ -222,6 +222,20 @@ describe("useWorkspacePersistence", () => {
   // synchronous callback list, which can't reproduce that gating at all —
   // so this test never calls `fireLayoutChange`, on purpose, to prove the
   // restore doesn't depend on it.
+  it("loads a saved layout without its empty hidden group (#2120)", () => {
+    const { api } = makeMockApi();
+    const normal = { type: "leaf", data: { id: "1", views: ["session-1"] } };
+    const residue = { type: "leaf", data: { id: "7", views: [] }, size: 306, visible: false };
+    const layout = { grid: { root: { type: "branch", data: [normal, residue] } }, panels: {} };
+
+    renderPersistence(api, { workspaces: [makeWorkspace({ layout })] });
+
+    expect(api.fromJSON).toHaveBeenCalledWith({
+      grid: { root: { type: "branch", data: [normal] } },
+      panels: {},
+    });
+  });
+
   it("bumps panelsVersion from the restore itself, without onDidLayoutChange ever firing", () => {
     vi.useFakeTimers();
     const { api } = makeMockApi();
