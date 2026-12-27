@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Issue #1089 — the DB-backed producer for sessions.injectMullionBundle
 // (settings.ts), end to end through a real POST /api/sessions: does
@@ -31,14 +32,6 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 
 const tmpDb = path.join(os.tmpdir(), `session-lifecycle-inject-bundle-test-${process.pid}.db`);
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("session-lifecycle.ts — sessions.injectMullionBundle threading (issue #1089)", () => {
   let projectDir: string;

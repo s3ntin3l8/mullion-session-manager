@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import net from "node:net";
 import { statSync } from "node:fs";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Issue #407's checklist items that test/plugins/control-socket.test.ts
 // already covers logically (via app.inject()'s own request pipeline) but
@@ -41,14 +42,6 @@ function collectFrames(socket: net.Socket): Record<string, unknown>[] {
     }
   });
   return frames;
-}
-
-async function waitUntil(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
 }
 
 describe("control socket — raw wire-level checks (issue #407)", () => {

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // sessions.confirmDestructiveMcpTools, end to end through a real spawn: the
 // primary resolves it ONCE into the Session's `mcpConfirm` (what the hook
@@ -27,14 +28,6 @@ const { closeDb } = await import("../../src/db/client.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
 
 const tmpDb = path.join(os.tmpdir(), `session-lifecycle-mcp-confirm-test-${process.pid}.db`);
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("session-lifecycle.ts — sessions.confirmDestructiveMcpTools → Session.mcpConfirm", () => {
   beforeAll(() => {

@@ -28,6 +28,8 @@ import type { SessionBackend } from "../../src/services/session-backend.js";
 import type { buildApp } from "../../src/app.js";
 import { mockChildProcessSpawn } from "./mock-spawn.js";
 import { nullTaskFileReads } from "./null-task-file-reads.js";
+import { waitUntil } from "./wait-until.js";
+export { waitUntil };
 
 /**
  * The `node:child_process` module the sessions-route suites install: the
@@ -134,15 +136,6 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
     ...nullTaskFileReads(),
     ...overrides,
   };
-}
-
-/** Poll `check` on `setImmediate` ticks until it returns true or 50 ticks elapse. */
-export async function waitUntil(check: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
 }
 
 /** The browser-binding target a session on the local host reports. */

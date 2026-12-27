@@ -18,6 +18,7 @@ import { isChannelHostBound } from "../../src/services/agent-channel-tunnel.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { appVersion } from "../../src/services/app-version.js";
 import { AgentChannelCloseCode } from "../../src/shared/agent-channel.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 const tmpDb = path.join(os.tmpdir(), `agent-channel-test-${process.pid}.db`);
 
@@ -65,13 +66,6 @@ const authFrame = (id: { hostId: string; credential: string }, protocol = localP
   credential: id.credential,
   protocol,
 });
-async function waitUntil(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    if (check()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("GET /ws/agent-channel (#2450)", () => {
   beforeAll(async () => {

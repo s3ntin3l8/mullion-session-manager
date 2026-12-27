@@ -6,6 +6,7 @@ import { buildTestApp } from "../helpers/app.js";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Real integration test: a genuine WebSocket client against a real listening
 // server, not app.inject() (which can't drive a full-duplex upgrade) — same
@@ -39,14 +40,6 @@ describe("shouldDropForBackpressure", () => {
     expect(shouldDropForBackpressure(EVENTS_BACKPRESSURE_MAX_BUFFERED_BYTES + 1)).toBe(true);
   });
 });
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 function waitForOpenOrClose(ws: WebSocket): Promise<"open" | "close"> {
   return new Promise((resolve) => {

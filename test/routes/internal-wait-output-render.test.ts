@@ -9,6 +9,7 @@ import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import type * as ChildProcess from "node:child_process";
 import { agentAuth } from "../helpers/agent-identity.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -20,14 +21,6 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 
 const tmpDb = path.join(os.tmpdir(), `internal-wait-output-render-test-${process.pid}.db`);
-
-async function waitUntil(check: () => boolean) {
-  for (let i = 0; i < 50; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 // #2172 — the agent's wait-output route matches and returns a rendered view of
 // the session's output, at the live session size.

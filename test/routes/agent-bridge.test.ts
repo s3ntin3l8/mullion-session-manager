@@ -7,6 +7,7 @@ import { WebSocket as NodeWebSocket } from "ws";
 import { buildTestApp } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { decodePairingPayload, issuePairingCode } from "../../src/services/bridge-registry.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Real integration tests against a genuine listening server — same harness
 // shape as test/routes/ws-tasks.test.ts — app.inject() can't drive a full
@@ -48,19 +49,6 @@ function waitForClose(ws: WebSocket): Promise<number> {
   return new Promise((resolve) => {
     ws.addEventListener("close", (event) => resolve(event.code), { once: true });
   });
-}
-
-// The CLIENT's own "close" event and the SERVER's "close" handler (which
-// runs the app.connectedBridges cleanup) aren't guaranteed to land in the
-// same tick — they're two independent listeners on two ends of the same
-// TCP connection. Polling briefly after the client sees "close" avoids a
-// flaky race, same pattern as ws-tasks.test.ts's own waitUntil.
-async function waitUntil(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 50; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
 }
 
 async function buildAndListen() {

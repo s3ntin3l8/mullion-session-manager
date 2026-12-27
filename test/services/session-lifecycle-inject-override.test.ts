@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Issue #884 — the DB-backed producer for the per-project
 // injectAgentGuide/injectProjectBriefing override, end to end through a
@@ -28,14 +29,6 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 
 const tmpDb = path.join(os.tmpdir(), `session-lifecycle-inject-override-test-${process.pid}.db`);
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("session-lifecycle.ts — per-project injectAgentGuide/injectProjectBriefing override (issue #884)", () => {
   let projectDir: string;

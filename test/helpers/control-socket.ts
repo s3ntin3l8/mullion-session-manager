@@ -4,6 +4,8 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { FastifyInstance } from "fastify";
 import type { ConnectionState } from "../../src/plugins/control-socket.js";
+import { waitUntil } from "./wait-until.js";
+export { waitUntil };
 
 export const TEST_TOKEN = "test-auth-token-0123456789";
 export const TEST_SECRET = "test-session-secret-0123456789";
@@ -197,20 +199,6 @@ export function waitForReply(socket: net.Socket): Promise<Record<string, unknown
       if (newlineIndex !== -1) resolve(JSON.parse(buffer.slice(0, newlineIndex)));
     });
   });
-}
-
-/**
- * Waits until `check` is true, or the wall-clock deadline passes.
- */
-export async function waitUntil(check: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (check()) return;
-    if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  if (check()) return;
-  throw new Error(`condition never became true within ${timeoutMs}ms`);
 }
 
 /** Accumulates every complete newline-terminated line the server writes back onto this socket. */

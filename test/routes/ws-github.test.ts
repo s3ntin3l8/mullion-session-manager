@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Real integration test against a genuine listening server, same harness
 // shape as test/routes/ws-tasks.test.ts — app.inject() can't drive a full
@@ -23,14 +24,6 @@ function collectJsonMessages(ws: WebSocket): unknown[] {
 
 function waitForOpen(ws: WebSocket): Promise<void> {
   return new Promise((resolve) => ws.addEventListener("open", () => resolve(), { once: true }));
-}
-
-async function waitUntil(check: () => boolean) {
-  for (let i = 0; i < 50; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
 }
 
 // Sending over a real loopback socket is genuine async network IO, not a

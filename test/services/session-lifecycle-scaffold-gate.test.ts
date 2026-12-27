@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { eq } from "drizzle-orm";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Issue #1082(a) — once a project has been scaffolded (routes/
 // project-setup.ts's `/setup/apply` stamping `projects.slug` at the point
@@ -73,14 +74,6 @@ afterAll(() => {
   fs.rmSync(tmpDb, { force: true });
   delete process.env.DATABASE_URL;
 });
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 const SKILL_CONTENT = `---\nname: my-project-skill\ndescription: "A project skill."\n---\n\nBody.\n`;
 const REVIEWER_CONTENT = `---\nname: my-project-reviewer\ndescription: "A reviewer subagent."\ntools: Read\nmodel: inherit\n---\n\nBody.\n`;
