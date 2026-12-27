@@ -32,6 +32,7 @@ import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reope
 import { parkOffBranch } from "./task-off-branch.js";
 import { recordTaskTransition } from "./task-state.js";
 import { getTaskById, updateTask } from "./task-store.js";
+import { isMergeCallInFlight } from "./task-merged.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
@@ -49,6 +50,8 @@ import {
 } from "./task-reseed.js";
 import { withReviewReturnHeld } from "./task-review-return-record.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
+
+const MERGE_RUNNING = "A merge of the task's pull request is running — wait for it to finish";
 
 type RejectPromptOptions = Parameters<typeof buildRejectFollowUpPrompt>[0];
 
@@ -280,6 +283,7 @@ export async function reopenApprovedTaskForReject(
   // the guards below see an auto-rebase or merge that landed in between.
   const task = getTaskById(app, loaded.id) ?? loaded;
   if (task.mergedAt !== null) return { ok: false, reason: "Cannot send back a merged task" };
+  if (isMergeCallInFlight(task.id)) return { ok: false, reason: MERGE_RUNNING };
   if (!project) return { ok: false, reason: "The task's project no longer exists" };
   if (!task.agentCommand || !commandSupportsSeed(task.agentCommand)) {
     return {
@@ -303,6 +307,11 @@ export async function reopenApprovedTaskForReject(
     return { ok: false, reason: recreated.reason };
   }
   const { worktree } = recreated;
+  // Asked again: the sweep may have started its merge call during that await.
+  if (isMergeCallInFlight(task.id)) {
+    await discardRecreatedWorktree(app, task, project, worktree, "task send back");
+    return { ok: false, reason: MERGE_RUNNING };
+  }
   // CAS on `done` and unmerged: a merge landing at the same moment wins, and
   // the merge request is dropped here and re-armed by the next approve.
   const updated = app.db

@@ -3142,6 +3142,16 @@ issue is settled. The issue is closed when the rebase dropped every commit, it
 started from the reviewed head (or from what the sweep's own rebases made of it,
 `tasks.rebased_head_sha`), and the base is the default branch.
 
+**Sent back meanwhile.** The sweep selects its candidates once and visits them
+one after another, and a person can send a task back at any point of that. So a
+visit re-reads the row when it starts, after it reads the PR, before each other
+GitHub or worktree write, and again directly before either merge call
+(`readPendingMerge`, task-merged.ts). It goes on only while the task is `done`
+with a merge pending and not yet merged; a merge call also needs the "Merge
+anyway" override to be unchanged. While a merge call is in flight, until its
+outcome is recorded, sending the task back answers 409. That marker is in
+memory only.
+
 The sweep never gives up on a retryable state — `behind`/`unstable`/`blocked`/
 `unknown` all become resolvable on their own (a check goes green, GitHub
 finishes computing mergeability), and a give-up cap would just strand the

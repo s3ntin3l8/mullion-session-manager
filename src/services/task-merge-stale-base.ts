@@ -28,7 +28,8 @@ const MAX_NAMED_FILES = 5;
  * (`refreshed`), found one under way (`waiting`), could not run or push
  * (`failed`, waited out before merging anyway), or met a conflict the
  * auto-rebase will not take on (`held`: never merged by this sweep), or found
- * nothing left to merge and ended the task (`ended`).
+ * nothing left to merge and ended the task, or found its merge no longer
+ * pending (`ended`: nothing more is written).
  */
 export type RefreshOutcome = "refreshed" | "waiting" | "failed" | "held" | "ended";
 

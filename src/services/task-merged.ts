@@ -6,6 +6,41 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { cleanupMergedTaskBranch } from "./task-approve.js";
 import { closeIssueOnMerge } from "./task-github-sync.js";
 
+// Task ids whose merge call is on its way to GitHub: a send back refuses them.
+const mergeCalls = new Set<number>();
+export const isMergeCallInFlight = (taskId: number): boolean => mergeCalls.has(taskId);
+export const endMergeCall = (taskId: number): void => void mergeCalls.delete(taskId);
+
+/**
+ * The task's row as it is NOW, or null once its merge is no longer pending: a
+ * person may have sent it back since the merge sweep selected it.
+ */
+export function readPendingMerge(
+  app: FastifyInstance,
+  taskId: number,
+): typeof tasks.$inferSelect | null {
+  const row = app.db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+  if (row?.status === "done" && row.mergeRequestedAt !== null && row.mergedAt === null) return row;
+  app.log.info({ taskId }, "task reconcile: the task's merge is no longer pending, leaving it");
+  return null;
+}
+
+/**
+ * Asked directly before each merge call of the sweep, with no `await` between.
+ * False when the merge is no longer pending, or the override changed since
+ * `task` was read.
+ */
+export function startMergeCall(app: FastifyInstance, task: typeof tasks.$inferSelect): boolean {
+  const row = readPendingMerge(app, task.id);
+  if (!row) return false;
+  if (row.mergeOverrideHeadSha !== task.mergeOverrideHeadSha) {
+    app.log.info({ taskId: task.id }, "task reconcile: the merge override changed, leaving it");
+    return false;
+  }
+  mergeCalls.add(task.id);
+  return true;
+}
+
 // #1015 (archive) — called only where the caller has already confirmed
 // `pr.merged` is true (never on a PR closed WITHOUT merging — see this
 // function's two call sites' own comments on why that distinction matters).
