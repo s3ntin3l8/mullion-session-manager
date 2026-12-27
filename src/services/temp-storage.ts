@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -462,11 +463,11 @@ function defaultNpmCacheClean(): Promise<string> {
       reject(new Error("npm cache clean timed out"));
     }, NPM_TIMEOUT_MS);
     timer.unref();
-    const append = (chunk: Buffer) => {
-      if (output.length < 64 * 1024) output += chunk.toString("utf8");
+    const append = (text: StringDecoder) => (chunk: Buffer) => {
+      if (output.length < 64 * 1024) output += text.write(chunk);
     };
-    child.stdout.on("data", append);
-    child.stderr.on("data", append);
+    child.stdout.on("data", append(new StringDecoder("utf8")));
+    child.stderr.on("data", append(new StringDecoder("utf8")));
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(error);

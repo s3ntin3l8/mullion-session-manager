@@ -5,6 +5,7 @@
 // of two copies that could drift apart (same "one shared function" reasoning
 // as buildAgentConfig, src/routes/internal.ts).
 import type { FastifyInstance } from "fastify";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as spawnChild } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -621,11 +622,13 @@ function runLaunchctl(
     // The timer must not hold the event loop open on its own.
     timer.unref?.();
 
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     child.stdout?.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
+      output += outText.write(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      output += chunk.toString();
+      output += errText.write(chunk);
     });
     child.on("error", (err) => {
       finish({ ok: false, message: err.message });

@@ -571,3 +571,20 @@ describe("the contract's named options", () => {
     }
   });
 });
+
+describe("runGit split characters (#4448)", () => {
+  it("reassembles characters split between two chunks of either stream", async () => {
+    const { runGit } = await import("../../src/services/git-run.js");
+    const bytes = Buffer.from("─ 😀.txt");
+    const running = runGit({ args: ["status"], cwd: os.tmpdir(), timeoutMs: 1000 });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const { child } = calls[0]!;
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.emit("data", bytes.subarray(0, 1));
+      stream.emit("data", bytes.subarray(1, 6));
+      stream.emit("data", bytes.subarray(6));
+    }
+    child.emit("close", 0);
+    await expect(running).resolves.toMatchObject({ stdout: "─ 😀.txt", stderr: "─ 😀.txt" });
+  });
+});

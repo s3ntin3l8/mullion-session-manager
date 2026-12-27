@@ -190,6 +190,7 @@ export function removeWorktree({ worktree_path: worktreePath }) {
 async function main() {
   const mode = process.argv[2];
   let raw = "";
+  process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) raw += chunk;
   const input = JSON.parse(raw || "{}");
   if (mode === "create") {

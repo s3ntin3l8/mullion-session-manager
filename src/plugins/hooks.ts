@@ -330,10 +330,11 @@ function handleConnection(
   // session-level gate registry only learns about the gate there.
   let autoApproveGateId: string | null = null;
 
-  socket.on("data", async (chunk: Buffer) => {
+  socket.setEncoding("utf8");
+  socket.on("data", async (chunk: string) => {
     socket.pause();
     try {
-      buffer += chunk.toString("utf8");
+      buffer += chunk;
       if (buffer.length > MAX_LINE_BYTES) {
         app.log.warn(
           {

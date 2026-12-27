@@ -141,7 +141,7 @@ export function pingDevServer(urlStr: string, timeoutMs = 1000): Promise<boolean
       let responded = false;
       socket.on("data", (chunk: Buffer) => {
         if (responded) return;
-        const text = chunk.toString("utf8");
+        const text = chunk.toString("latin1");
         if (text.startsWith("HTTP/")) {
           responded = true;
           socket.end();

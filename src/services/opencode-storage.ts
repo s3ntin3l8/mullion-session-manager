@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { StringDecoder } from "node:string_decoder";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -293,13 +294,15 @@ function runVacuum(
       (go) => child.stdin.end(go ? "go\n" : undefined),
       () => child.stdin.end(),
     );
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     let stdout = "";
     child.stdout.on("data", (chunk: Buffer) => {
-      if (stdout.length < 256) stdout += chunk.toString("utf8");
+      if (stdout.length < 256) stdout += outText.write(chunk);
     });
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
-      if (stderr.length < 4096) stderr += chunk.toString("utf8");
+      if (stderr.length < 4096) stderr += errText.write(chunk);
     });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");

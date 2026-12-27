@@ -214,8 +214,9 @@ export class MullionClient {
       );
 
       let buffer = "";
+      socket.setEncoding("utf8");
       socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
+        buffer += chunk;
         const newlineIndex = buffer.indexOf("\n");
         if (newlineIndex === -1) return;
         const line = buffer.slice(0, newlineIndex);
@@ -284,8 +285,9 @@ export class MullionClient {
       };
 
       let buffer = "";
+      socket.setEncoding("utf8");
       socket.on("data", (chunk) => {
-        buffer += chunk.toString("utf8");
+        buffer += chunk;
         const newlineIndex = buffer.indexOf("\n");
         if (newlineIndex === -1) return;
         const line = buffer.slice(0, newlineIndex);

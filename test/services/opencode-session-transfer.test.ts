@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import type * as ChildProcess from "node:child_process";
 
 // Issue #271 follow-up. `opencode` is NOT installed in CI (unlike `git`,
@@ -286,5 +287,38 @@ describe("transferOpencodeSession (issue #271 follow-up)", () => {
     expect(importCall[1].slice(3)).toEqual(["--directory", "/abs/target", "--standalone"]);
     expect(importCall[1]).not.toContain("--pure");
     expect(importCall[2].cwd).toBe("/abs/target");
+  });
+});
+
+describe("transferOpencodeSession split characters (#4448)", () => {
+  it("imports the exported text intact when a chunk ends inside a character", async () => {
+    const title = "─ 😀 title";
+    const bytes = Buffer.from(
+      JSON.stringify({ ...EXPORT_FIXTURE, info: { ...EXPORT_FIXTURE.info, title } }),
+    );
+    const exporter = new FakeChild();
+    const importer = new FakeChild();
+    spawnQueue = [exporter, importer];
+    const spawnMock = vi.mocked((await import("node:child_process")).spawn);
+    spawnMock.mockClear();
+
+    const running = transferOpencodeSession({
+      sourceCwd: "/scratch/source-repo",
+      targetCwd: "/scratch/target-repo",
+      agentSessionId: EXPORT_FIXTURE.info.id,
+    });
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
+    const cuts = [bytes.indexOf("─") + 1, bytes.indexOf("😀") + 2];
+    exporter.stdout.emit("data", bytes.subarray(0, cuts[0]));
+    exporter.stdout.emit("data", bytes.subarray(cuts[0], cuts[1]));
+    exporter.stdout.emit("data", bytes.subarray(cuts[1]));
+    exporter.emit("close", 0);
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
+    const tempFile = (spawnMock.mock.calls[1]![1] as string[])[2]!;
+    const imported = JSON.parse(readFileSync(tempFile, "utf8"));
+    importer.emit("close", 0);
+
+    await expect(running).resolves.toMatchObject({ transferred: true });
+    expect(imported.info.title).toBe(title);
   });
 });
