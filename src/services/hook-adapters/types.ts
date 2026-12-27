@@ -397,7 +397,7 @@ export interface HookAgentAdapter {
   /** Issue #271 follow-up — builds the argv suffix that resumes an EXISTING
    * agent-native session by id, for routes/sessions.ts's promote handler
    * once opencode-session-transfer.ts has imported the source session's
-   * conversation history into the new worktree. Currently opencode-only
+   * conversation history into the new worktree. Used by opencode and mcode
    * (`--session <id>`, verified empirically to run subsequent tool calls
    * with cwd = the directory opencode was invoked in, not the transferred
    * session's original directory — see opencode-session-transfer.ts's own
@@ -412,11 +412,12 @@ export interface HookAgentAdapter {
   /** The argv suffix that reopens this CLI's own earlier conversation after the
    * host rebooted under it (POST /api/sessions/:id/restore). Kept apart from
    * `resumeSessionArgs` on purpose: that one is the promote handler's
-   * history-transfer gate (`adapterHasResumeSessionArgs`) and is opencode-only
-   * by design, while this one only needs the CLI to find its OWN conversation
-   * again in the same cwd. Absent for a CLI that cannot — the restore then
-   * relaunches it fresh. Same "pure, no I/O, appended last" posture. */
-  restoreSessionArgs?(agentSessionId: string): string;
+   * history-transfer gate (`adapterHasResumeSessionArgs`),
+   * while this one only needs the CLI to find its OWN conversation again in the
+   * same cwd. Absent for a CLI that cannot, and `null` for a `command` it
+   * cannot safely be appended to — the restore then relaunches it fresh. Same
+   * "pure, no I/O, appended last" posture. */
+  restoreSessionArgs?(agentSessionId: string, command: string): string | null;
   /** Issue #2268 — the transcript file format this CLI writes, when its hooks
    * report where (Claude Code's `transcript_path`, Codex's rollout). Absent for
    * a CLI whose conversation Mullion cannot read: `sessions.transcript` then

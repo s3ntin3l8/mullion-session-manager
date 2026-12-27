@@ -756,7 +756,12 @@ running process back, but it can bring the _work_ back:
 | Claude Code | `claude --resume <id>` (the hook payload's `session_id`) |
 | opencode    | `--session <id>`                                         |
 | mcode       | its own `resumeSessionArgs`                              |
-| Codex, agy  | relaunched fresh                                         |
+| Codex       | `codex resume <id>` (the hook payload's `session_id`)    |
+| agy         | relaunched fresh                                         |
+
+Codex reports its id only once its hooks are trusted (`/hooks`), and it is
+resumed only when the session's command is `codex` with options alone: one with a
+subcommand (`codex exec …`), a prompt or shell syntax is relaunched as written.
 
 Restore is never automatic, and it is deliberately narrow: only an interactive
 terminal session qualifies, on the local host or a remote one. A dock control has

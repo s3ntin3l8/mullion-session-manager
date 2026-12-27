@@ -93,9 +93,10 @@ export interface SessionHookContext {
   liveCwd: string | null;
   liveBranch: string | null;
   /** The agent CLI's own conversation id. opencode reports it through the
-   * "agent_session" hook (issue #271 follow-up; see hook-protocol.ts), Claude
-   * Code on every `cwd_changed` (its `session_id`). `null` for every other
-   * agent, and before the first report. */
+   * "agent_session" hook (issue #271 follow-up; see hook-protocol.ts), Codex
+   * through the same one on `SessionStart`, Claude Code on every `cwd_changed`
+   * (its `session_id`). `null` for every other agent, and before the first
+   * report. */
   agentSessionId: string | null;
   /** Issue #2268 — Claude Code's conversation file, kept live by the
    * `cwd_changed` hook (which carries `transcriptPath`). `null` for every
@@ -951,7 +952,13 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // decision, never surfaced to the frontend directly.
       const agentSession = message as AgentSessionHookMessage;
       // Not an id that starts with `-`: it would reach a CLI's argv as an option.
-      if (!agentSession.sessionId.startsWith("-")) ctx.agentSessionId = agentSession.sessionId;
+      const { sessionId } = agentSession;
+      if (!sessionId.startsWith("-") && sessionId !== ctx.agentSessionId) {
+        ctx.agentSessionId = sessionId;
+        // No event follows, and an idle session must not lose it (or keep the
+        // one from before a `/clear`) across a restart.
+        ctx.markStateDirty();
+      }
     },
   ],
   [

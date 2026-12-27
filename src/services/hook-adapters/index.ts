@@ -156,9 +156,9 @@ export function getAdapterTranscriptFormat(command: string): "claude-code" | "co
 /**
  * Issue #271 follow-up — returns the argv suffix that resumes the first
  * adapter matching `command` at an existing agent-native session id, or
- * `null` when no adapter matches, or the matched adapter has no
- * `resumeSessionArgs` (every agent except opencode). Same pure lookup shape
- * as getAdapterInitialPromptArgs above.
+ * `null` when no adapter matches, or the matched adapter has neither
+ * `resumeSessionArgs` nor `restoreSessionArgs` for this command. Same pure
+ * lookup shape as getAdapterInitialPromptArgs above.
  */
 export function getAdapterResumeSessionArgs(
   command: string,
@@ -167,7 +167,7 @@ export function getAdapterResumeSessionArgs(
   const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
   return (
     adapter?.resumeSessionArgs?.(agentSessionId) ??
-    adapter?.restoreSessionArgs?.(agentSessionId) ??
+    adapter?.restoreSessionArgs?.(agentSessionId, command) ??
     null
   );
 }
@@ -176,11 +176,14 @@ export function getAdapterResumeSessionArgs(
  * Whether a session on `command` can reopen its own agent conversation after a
  * host reboot — the capability the restore flow reports to the UI ("resumes" vs
  * "relaunches fresh"). Deliberately NOT `adapterHasResumeSessionArgs`, which is
- * the promote handler's opencode-only history-transfer gate.
+ * the promote handler's history-transfer gate. The answer depends on the whole
+ * command: an adapter may decline one it cannot safely append to (Codex).
  */
 export function adapterCanRestoreConversation(command: string): boolean {
   const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.resumeSessionArgs !== undefined || adapter?.restoreSessionArgs !== undefined;
+  if (adapter?.resumeSessionArgs !== undefined) return true;
+  // The id only fills in the suffix; whether there is one depends on `command`.
+  return (adapter?.restoreSessionArgs?.("id", command) ?? null) !== null;
 }
 
 /**

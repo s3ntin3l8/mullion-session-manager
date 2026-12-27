@@ -662,13 +662,12 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     : launchCommand;
 
   // Issue #271 follow-up — resumes an existing agent-native session by id
-  // (currently opencode's `--session <id>` only). Same "matched against the
+  // (opencode's `--session <id>`, Codex's `resume <id>`, and so on). Same "matched against the
   // ORIGINAL session.command, appended after commandTransform/skip-
   // permissions" reasoning as initialPromptArgs below. A no-op for an agent
-  // with no `resumeSessionArgs`, or when no transfer was attempted/
-  // succeeded (routes/sessions.ts's promote handler only ever sets this
-  // once opencode-session-transfer.ts has actually imported the history —
-  // never speculatively).
+  // whose adapter has nothing to append for this command, or when no id was
+  // passed: the restore route sends the stored one, and the promote handler
+  // only once opencode-session-transfer.ts has actually imported the history.
   //
   // NOT used as a "resume, then submit this as its next turn" pipeline,
   // despite the two being appended in sequence below. opencode 1.18 silently

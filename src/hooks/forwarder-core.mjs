@@ -1039,7 +1039,12 @@ export function mapCodexSessionStart(payload) {
   const result = { kind: "session_start" };
   if (source !== undefined) result.source = source;
   if (transcriptPath !== undefined) result.transcriptPath = transcriptPath;
-  return result;
+  // The conversation id `codex resume <id>` takes, so a session the host's
+  // reboot killed can be picked up where it left off. Fires again on `/clear`
+  // and a new conversation, so the newest id wins.
+  const sessionId = payload?.session_id;
+  if (typeof sessionId !== "string" || sessionId.length === 0) return result;
+  return [result, { kind: "agent_session", sessionId }];
 }
 
 export function mapCodexSessionEnd(payload) {

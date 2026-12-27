@@ -32,6 +32,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
+const { spawn: spawnProcess } = await import("node:child_process");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
@@ -247,6 +248,24 @@ describe("session restore after a host reboot", () => {
       expect(getOrCreate).toHaveBeenCalledWith(
         expect.objectContaining({ resumeAgentSessionId: "conv-abc" }),
       );
+    });
+
+    it.each([
+      ["codex", "conv-c", true],
+      ["codex", "", false],
+      ["codex exec 'run the tests'", "conv-c", false],
+    ])("launches %j with stored id %j: resumed %s", async (command, agentId, resumed) => {
+      // The hook adapter writes into CODEX_HOME at spawn; HOME is already a throwaway.
+      vi.stubEnv("CODEX_HOME", path.join(os.homedir(), ".codex"));
+      const app = await openTestApp();
+      const id = await interrupted(app, command, agentId);
+      vi.mocked(spawnProcess).mockClear();
+      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+      expect(res.json().resumed).toBe(resumed);
+      const argv = () => vi.mocked(spawnProcess).mock.calls.flatMap(([, args]) => args as string[]);
+      const launched = () => argv().find((arg) => arg.startsWith(`${command} --add-dir .git -c `));
+      await vi.waitFor(() => expect(launched()).toBeDefined());
+      expect(launched()!.endsWith(" resume 'conv-c'")).toBe(resumed);
     });
 
     it("refuses a second restore of the same row", async () => {
