@@ -80,6 +80,7 @@ import {
 import { syncTaskTransition } from "./task-github-sync.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
+import { buildFeatureWorkerPrompt } from "./task-feature-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 
@@ -860,7 +861,7 @@ async function dispatchToHost(
     // #939/#1016 — resolved once per spawn, fail-open (a GitHub hiccup here
     // degrades to today's plain title+body prompt, never blocks the claim).
     const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    const prompt = buildWorkerPrompt({
+    const promptOptions = {
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -870,7 +871,7 @@ async function dispatchToHost(
       branchName,
       worktreePath: predictedWorktreePath,
       budgetMinutes: taskMasterConfig.budgetMinutes,
-      mode: "claim",
+      mode: "claim" as const,
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       agentCommand: command,
       delegation: resolveWorkerDelegation(app, command, task),
@@ -888,7 +889,13 @@ async function dispatchToHost(
             task.id,
           )
         : undefined,
-    });
+    };
+    const prompt = task.featureMode
+      ? await buildFeatureWorkerPrompt(app, project, {
+          ...promptOptions,
+          budgetHours: taskMasterConfig.featureBudgetHours,
+        })
+      : buildWorkerPrompt(promptOptions);
     const { model, smallModel } = resolveWorkerSpawnModels(app, command, task);
     const result = await createSessionRecord(app, {
       projectId: project.id,

@@ -13,6 +13,7 @@ import {
   correctionFromStoredFindings,
   stopHermesRunQuietly,
 } from "../services/hermes-task-review.js";
+import { listTaskParts } from "../services/task-parts.js";
 import { buildReviewPrompt } from "../services/task-prompt.js";
 import { getIngestedCurrentRunId } from "../services/task-review-handle.js";
 import { ACTIVE_TASK_STATUSES } from "../services/task-state.js";
@@ -738,7 +739,13 @@ async function findParkedRelayTask(app: FastifyInstance, target: ReviewTarget) {
         staleRunId,
         input: buildTaskReviewMessage(
           remote,
-          buildReviewPrompt({ task, output: "reply", workspace: "clone", remote }),
+          buildReviewPrompt({
+            task,
+            featureParts: task.featureMode ? listTaskParts(app.db, task.id) : undefined,
+            output: "reply",
+            workspace: "clone",
+            remote,
+          }),
           correctionFromStoredFindings(task.reviewFindings) ?? undefined,
         ),
       };

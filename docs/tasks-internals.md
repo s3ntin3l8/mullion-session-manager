@@ -472,7 +472,7 @@ build of the whole epic (`task-feature-mode.ts` starts and ends it,
   the transaction that sets the flag: a sub-issue is either claimed first (the
   start is refused) or claimed after (it is held), never both.
 - The build is finished when the task is `cancelled`, or `done` with no pull
-  request left to merge. A trigger (`tasks_clear_feature_mode`) clears the
+  request left to merge and its sub-issues closed (`featureFinishedAt`). A trigger (`tasks_clear_feature_mode`) clears the
   flag on every path to `cancelled`.
 - `attemptAutoApprove` returns before approving such a task, and
   `deriveApprovalState` reports it `awaiting-human`. CI returns still run;
@@ -513,6 +513,21 @@ happens on GitHub, `routes/task-parts.ts` the session operations.
   (`task-feature-conflict.ts`), or the review dispatch before a first review,
   returns the task to the orchestrator with a prompt to merge the default branch
   in. An approved task goes back to `reviewing` first and needs a new approval.
+
+**The orchestrator's prompt and the end of a build (#4622).** A first round or
+retry of a feature build gets `buildFeatureWorkerPrompt`
+(`task-feature-context.ts`, rendered by `task-feature-prompt.ts`) in place of
+`buildWorkerPrompt`. Reading the sub-issues fails closed: the dispatch is
+released and retried. A follow-up round keeps its own prompt; the preamble
+(`task.featureMode`) then asks for `mullion task done`. The flow itself is in
+the `task-orchestrator` skill.
+
+After the merge `processFeatureFinishes` (`task-feature-finish.ts`) reads the
+epic's sub-issues from GitHub and applies `planFeatureFinish` to the parts. It
+is a sweep over `mergedAt` with no `featureFinishedAt`, so every way a merge is
+recorded reaches it. Only numbers in GitHub's sub-issue list are closed.
+`closeIssueOnMerge` skips a feature build, and its PR body says `Refs`, not
+`Closes`.
 
 **When a feature build's turn ends (#4620).** A plain worker's ended turn means
 "finished". A feature build's worker is an orchestrator: it also ends its turn

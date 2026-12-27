@@ -1218,6 +1218,9 @@ export const tasks = sqliteTable(
     featureStopAt: integer("feature_stop_at", { mode: "timestamp_ms" }),
     // `mullion task done`; counts only for the worker round it was called in.
     featureDoneAt: integer("feature_done_at", { mode: "timestamp_ms" }),
+    // #4622 — set once, after the feature's pull request merged and the merged
+    // parts' sub-issues were closed (task-feature-finish.ts).
+    featureFinishedAt: integer("feature_finished_at", { mode: "timestamp_ms" }),
     // When Mullion last typed into the orchestrator: a turn that ended before
     // this is not evaluated again.
     featurePromptedAt: integer("feature_prompted_at", { mode: "timestamp_ms" }),

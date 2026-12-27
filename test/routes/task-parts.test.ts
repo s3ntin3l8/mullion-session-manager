@@ -83,7 +83,8 @@ const { gitEnv } = await import("../../src/services/git-env.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sessions, taskParts, tasks } = await import("../../src/db/schema.js");
-const { notePartPrMerged, processTaskParts } = await import("../../src/services/task-part-push.js");
+const { resolveFeatureChild, notePartPrMerged, processTaskParts } =
+  await import("../../src/services/task-part-push.js");
 const { restartParts } = await import("../../src/services/task-parts.js");
 
 const FEATURE = "mullion/task-1-feature";
@@ -231,6 +232,35 @@ describe("parts of a feature build (#4621)", () => {
     expect(gh.deleted).toEqual([child.branch]);
     const late = await op(child.id, "tasks.part_push", { title: "feat: late" });
     expect(late.ok).toBe(false);
+  });
+
+  it("starts a part's child on the Delegate model, else the worker default", async () => {
+    const launch = (model?: string) =>
+      resolveFeatureChild(app, {
+        parentSessionId: orchestrator,
+        projectId,
+        part: "api",
+        command: "claude",
+        model,
+      });
+    const model = (result: ReturnType<typeof launch>) => result.ok && result.extra.model;
+    // The teardown deletes the feature branch on origin, which nothing here pushes.
+    git(worktree, "push", "-q", "origin", FEATURE);
+    await plan("api");
+    const claudeCode = async (claudeCode: object) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/settings",
+        payload: { claudeCode },
+        headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      });
+    expect(model(launch())).toBeUndefined();
+    await claudeCode({ defaultModel: "opus" });
+    expect(model(launch())).toBe("opus");
+    await claudeCode({ delegateModel: "sonnet" });
+    expect(model(launch())).toBe("sonnet");
+    expect(model(launch("haiku"))).toBe("haiku");
+    await claudeCode({ defaultModel: null, delegateModel: null });
   });
 
   it("opens no second pull request after a lost answer", async () => {

@@ -9,6 +9,7 @@ import {
 } from "../../../../src/shared/round-models.js";
 
 const REASON_LABELS: Record<RoundModelReason, string> = {
+  feature: "Feature build",
   suggestions: "Suggestions round",
   ci: "CI fix round",
   conflict: "Merge conflict round",

@@ -22,6 +22,7 @@ import {
   unsentRunId,
 } from "./hermes-task-review.js";
 import { resolveReviewer } from "./task-agent-resolve.js";
+import { listTaskParts } from "./task-parts.js";
 import { buildReviewPrompt } from "./task-prompt.js";
 import { priorRoundFor } from "./task-prior-round.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
@@ -297,6 +298,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
             ci,
             roundsRemaining,
             priorRound,
+            featureParts: task.featureMode ? listTaskParts(app.db, task.id) : undefined,
             output: "reply",
             workspace: "clone",
             remote: {

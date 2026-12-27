@@ -253,9 +253,11 @@ async function runSync(
         owner,
         repo,
         issueNumber,
-        awaitingMerge
-          ? `${approved} This issue closes when the pull request merges (if the PR is closed without merging it stays open, see #2865).`
-          : approved,
+        awaitingMerge && task.featureMode
+          ? `${approved} This issue closes after the pull request merges, unless a part of the feature was left out.`
+          : awaitingMerge
+            ? `${approved} This issue closes when the pull request merges (if the PR is closed without merging it stays open, see #2865).`
+            : approved,
       );
       if (!awaitingMerge) await closeIssue(token, owner, repo, issueNumber);
       // Terminal — this task will never post another progress comment, so
@@ -463,7 +465,9 @@ export async function closeIssueOnMerge(
   task: TaskRow,
   project: ProjectRef,
 ): Promise<void> {
-  if (task.issueNumber === null) return;
+  // A feature build's epic stays open while a part is missing from it
+  // (task-feature-finish.ts).
+  if (task.issueNumber === null || task.featureMode) return;
   try {
     const repoRef = await resolveRepoRef(app, project);
     const token = repoRef ? await resolveGitHubToken(app, repoRef) : null;

@@ -23,6 +23,7 @@ import { LOCAL_HOST_ID } from "./host-registry.js";
 import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveWorkerDelegation } from "./task-delegation.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import {
   findFeatureBuild,
@@ -100,11 +101,23 @@ function featureBaseFor(app: FastifyInstance, task: TaskRow, project: ProjectRow
  */
 export function resolveFeatureChild(
   app: FastifyInstance,
-  body: { parentSessionId?: number; projectId: number; isolate?: boolean; part?: string },
+  body: {
+    parentSessionId?: number;
+    projectId: number;
+    isolate?: boolean;
+    part?: string;
+    command: string;
+    model?: string;
+  },
 ):
   | {
       ok: true;
-      extra: { isolate?: true; isolateBase?: ReturnType<typeof featureBaseFor>; partId?: number };
+      extra: {
+        isolate?: true;
+        isolateBase?: ReturnType<typeof featureBaseFor>;
+        partId?: number;
+        model?: string;
+      };
     }
   | { ok: false; detail: string } {
   const { parentSessionId, part: key } = body;
@@ -123,7 +136,14 @@ export function resolveFeatureChild(
   if (!part) return { ok: false, detail: `There is no part "${key}" in the plan` };
   const refusal = partSpawnRefusal(app.db, part);
   if (refusal !== null) return { ok: false, detail: refusal };
-  return { ok: true, extra: { isolate: true, isolateBase, partId: part.id } };
+  const model = body.model ?? partChildModel(app, body.command);
+  return { ok: true, extra: { isolate: true, isolateBase, partId: part.id, model } };
+}
+
+/** The configured Delegate model of the child's CLI, else its worker default. */
+function partChildModel(app: FastifyInstance, command: string): string | undefined {
+  const models = resolveWorkerDelegation(app, command, { body: null });
+  return models?.delegateModel ?? models?.workerModel ?? undefined;
 }
 
 // ---- Pushing a part ----
@@ -313,6 +333,22 @@ async function pushAndOpen(
 }
 
 // ---- After the merge ----
+
+/** For a feature whose own pull request has merged, which the sweep below no
+ * longer covers: the parts GitHub merged but no pass has recorded. Throws when
+ * one cannot be read. */
+export async function settlePartsBeforeFinish(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+): Promise<void> {
+  for (const part of listTaskParts(app.db, task.id)) {
+    if (part.state !== "review" || part.prNumber === null) continue;
+    const pr = await readPartPr(app, project, part.prNumber);
+    if (!pr) throw new Error(`Could not read pull request #${part.prNumber}`);
+    if (pr.merged) markPartMerged(app, part, task);
+  }
+}
 
 async function readPartPr(app: FastifyInstance, project: ProjectRow, prNumber: number) {
   const ref = await resolveRepoRef(app, project);

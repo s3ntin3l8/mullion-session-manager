@@ -283,29 +283,8 @@ waiting for a free concurrency slot. It never holds a session; see the
   `Manual: true` and the board. Details:
   [`tasks-internals.md`](tasks-internals.md#github-issue-status).
 - **Feature mode** builds a whole epic as one task, for an epic that describes
-  one feature (not one that collects issues of an area). A person starts it
-  with `POST /api/epics/feature-mode` (`{ "repo": "owner/name", "number": N }`;
-  no board button yet, and no control-socket op for sessions). It labels the
-  epic and creates its task if there is none (the epic's author must be
-  trusted), sets `featureMode` on the task and queues it like a manual claim.
-  It is refused (409, with the reason) when the epic is closed, has no open
-  sub-issue, is already in feature mode, has a task outside `backlog`/`ready`,
-  or has a sub-issue whose task is `claimed`, `in_progress` or `reviewing`.
-  - While the build is unfinished, the epic's **direct** sub-issues (later
-    additions included) are not claimed or dispatched: auto-claim, "Do next",
-    Claim and Retry refuse them with "Part of the feature build of #N". A
-    failed build still holds them, so that it can be retried. So does an
-    approved one until its pull request merges.
-  - Cancelling the epic's task ends the build. So does
-    `DELETE /api/epics/feature-mode?repo=owner/name&number=N`, refused while
-    the task is running; an unstarted epic task goes back to `backlog`.
-  - The auto-approve sweep never approves or merges a feature build, also in a
-    project with auto-approve on. A person approves it.
-  - Its worker ends a turn to wait for its child sessions or for you
-    (`mullion task stop`), and finishes with `mullion task done`. Its time limit
-    is **Settings → Task Master → Feature build budget** (24 hours by default;
-    waiting is not counted). Details:
-    [`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701).
+  one feature (not one that collects issues of an area). See
+  [Feature builds](#feature-builds).
 - **Ready tasks are claimed, and queued ones dispatched, in this order**
   (`shared/task-queue-order.ts`, which the board uses too):
   1. tasks marked **Do next**, the earliest mark first, each with the tasks it
@@ -674,6 +653,87 @@ project can be named as the importer of a younger one's repository, so those
 nits wait unsealed. After a failed filing, that project is retried an hour later.
 Projects that share a repository batch their nits separately, and the task
 lands on the project that imports the repository's issues.
+
+## Feature builds
+
+A feature build turns one epic into one task. Its worker, the **orchestrator**,
+splits the epic into parts and gives each part to a child session. The task's
+branch is the **feature branch**: every part is a small pull request into it,
+and at the end one pull request brings the whole feature to the default branch,
+where it can be previewed before it goes live. It is only for an epic that
+describes one feature. It needs an agent that can receive a message when a child
+finishes.
+
+### Start
+
+A person starts it with `POST /api/epics/feature-mode`
+(`{ "repo": "owner/name", "number": N }`; no board button yet, and no
+control-socket op for sessions). It labels the epic and creates its task if
+there is none (the epic's author must be trusted), sets `featureMode` on the
+task and queues it like a manual claim. It is refused (409, with the reason)
+when the epic is closed, has no open sub-issue, is already in feature mode, has
+a task outside `backlog`/`ready`, or has a sub-issue whose task is `claimed`,
+`in_progress` or `reviewing`.
+
+- While the build is unfinished, the epic's **direct** sub-issues (later
+  additions included) are not claimed or dispatched: auto-claim, "Do next",
+  Claim and Retry refuse them with "Part of the feature build of #N". A failed
+  build still holds them, so that it can be retried. So does an approved one
+  until its pull request has merged and its sub-issues are closed.
+- Cancelling the epic's task ends the build. So does
+  `DELETE /api/epics/feature-mode?repo=owner/name&number=N`, refused while the
+  task is running; an unstarted epic task goes back to `backlog`.
+
+The orchestrator's first prompt holds the epic with its trusted comments and
+every open sub-issue in full (a sub-issue by an untrusted author by number
+only), with all issue text quoted so that it reads as data. A retry also gets
+the stored parts with their state. It names the bundled `task-orchestrator`
+skill, which describes the steps below. Its model is the **Feature build** entry
+under Settings → Models → Task Master rounds, else the implementer's model.
+
+### Plan, parts and preview
+
+1. **Plan.** The orchestrator reads the epic and the code, commits what several
+   parts share, stores the plan (`mullion task parts set`) and stops for a
+   person (`mullion task stop --kind plan`).
+2. **Parts.** Each part gets a child with its own worktree, cut from the feature
+   branch. The child builds it, runs the checks, pushes it with
+   `mullion task part-push` (which opens the part's pull request), asks for a
+   review, fixes the findings and ends its turn. Children run on the configured
+   **Delegate** model of their CLI, or the implementer's default without one.
+3. **Merge.** The orchestrator merges a reviewed part into the feature branch,
+   resolves conflicts, runs the checks, pushes (`mullion task push`) and tells
+   the open parts what changed. It merges the default branch in between parts
+   and never rebases the feature branch.
+4. **Preview.** For an epic with visible changes it stops with kind `preview`
+   after the first visible part and again when all are merged, else once at the
+   end, with the project's dev server switched to the feature branch.
+5. **End.** It checks the feature against the epic and every sub-issue and calls
+   `mullion task done`. The task then goes to review like any other. The review
+   is told the parts and their pull requests, and that each was reviewed
+   already: it checks how they fit together and whether the epic is complete.
+
+The orchestrator ends a turn to wait for its children (Mullion wakes it) or for
+a person, so an ended turn alone does not finish the task. Its time limit is
+**Settings → Task Master → Feature build budget** (24 hours by default; waiting
+is not counted). Details:
+[`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701).
+
+### Merge
+
+A person approves the pull request: auto-approve never does, also in a project
+that has it on. Its description only refers to the epic (`Refs #N`), so the
+merge closes nothing by itself. After the merge Mullion:
+
+- closes every sub-issue whose part merged, with a comment that links the pull
+  request, and sets its task to `done`;
+- closes the epic only if nothing is missing: no part was dropped or left
+  unmerged and no sub-issue is still open. A part that was dropped and planned
+  again under a new key, for the same sub-issue, does not count as missing;
+- leaves the other sub-issues open. They are no longer held and can be claimed.
+
+Each step can run again after an error or a restart, and is retried until it
+succeeds; the task's card shows the last error meanwhile.
 
 ## The task board
 
@@ -1871,7 +1931,10 @@ for example `{ "suggestions": { "claude": "sonnet" } }`. An empty value reads
 "Same as implementer", for opencode too. It sits below the task's
 model override and the issue's `Model:` line and above the install-wide
 default. It is empty by default. A claim, a Retry, a Reject and a
-review-feedback round use the usual model.
+review-feedback round use the usual model. The `feature` entry ("Feature build")
+is different: it is the model of a [feature build](#feature-builds)'s
+orchestrator, on its first round and on every later one, above that round's own
+entry.
 
 **Task-level choice (top tier).** The task detail panel's model controls
 (implementer, reviewer, and — for opencode and claude workers — small model)

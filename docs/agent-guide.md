@@ -39,11 +39,11 @@ pulled into context automatically at startup, one way or another (see
 [Auto-injection](#auto-injection) below).
 
 Claude Code sessions also get this content as a set of discoverable
-skills — `host`, `browser`, `troubleshooting`, `session-ops`, plus four
+skills — `host`, `browser`, `troubleshooting`, `session-ops`, plus five
 that aren't a copy of anything here: `taskmaster-issues` (the rule for
 any issue an agent files — title, epic link, `blocked_by` — and for Task Master
 tasks), `task-worker`
-(issue #964), `task-reviewer` (issue #955), and `manual-review-methodology`
+(issue #964), `task-orchestrator` (a feature build), `task-reviewer` (issue #955), and `manual-review-methodology`
 (issue #1113) — shipped as a session-scoped `--plugin-dir` bundle
 (`src/bundle/skills/`, see
 `hook-adapters/mullion-bundle.ts`), not a file in any particular project's
@@ -820,7 +820,7 @@ injection: check `~/.codex/hooks.json` / `~/.gemini/config/hooks.json`'s
 ## Where your skills actually come from
 
 The tier-0 push above (and the `host`/`browser`/`troubleshooting`/
-`session-ops`/`taskmaster-issues`/`task-worker`/`task-reviewer`/
+`session-ops`/`taskmaster-issues`/`task-worker`/`task-orchestrator`/`task-reviewer`/
 `manual-review-methodology` skills it points you at, plus a shipped
 `mullion-reviewer` subagent — general-purpose review methodology,
 `src/bundle/agents/reviewer.md`, reachable via a `Task`-tool-shaped

@@ -20,12 +20,14 @@ export function isIssueUrl(htmlUrl: string | null, repo: string, number: number)
   return htmlUrl?.toLowerCase().endsWith(`/${repo.toLowerCase()}/issues/${number}`) === true;
 }
 
-// An approved build is not finished until its pull request has merged: the
-// parts are only on the feature branch, so their sub-issues are still open.
+// An approved build is not finished until its pull request has merged and the
+// sub-issues of the merged parts are closed (task-feature-finish.ts): until
+// then a worker could be given one that is already built.
 function isFinished(task: typeof tasks.$inferSelect): boolean {
   if (task.status === "cancelled") return true;
   if (task.status !== "done") return false;
-  return task.prNumber === null || task.mergedAt !== null || task.endedSupersededAt !== null;
+  if (task.prNumber === null || task.endedSupersededAt !== null) return true;
+  return task.mergedAt !== null && task.featureFinishedAt !== null;
 }
 
 /** Why this task must not start, or null. */

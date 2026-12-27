@@ -102,7 +102,10 @@ export function registerTaskReviewRoutes(
     const subIssueTotal = existing.subIssueTotal ?? 0;
     const subIssueCompleted = existing.subIssueCompleted ?? 0;
     const openSubIssues = subIssueTotal - subIssueCompleted;
-    if (subIssueTotal > 0 && openSubIssues > 0 && !(forceParam === "true")) {
+    // A feature build's sub-issues are open until its pull request merges, and
+    // approving it closes nothing by itself.
+    const guarded = !existing.featureMode && forceParam !== "true";
+    if (guarded && subIssueTotal > 0 && openSubIssues > 0) {
       await postTrackingEpicWarning(app, existing, project);
       const subIssueStatus = `${subIssueTotal} sub-issues, ${subIssueCompleted} completed, ${openSubIssues} open`;
       return reply.code(409).send({
