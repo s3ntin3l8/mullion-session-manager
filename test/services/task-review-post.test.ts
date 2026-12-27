@@ -5,7 +5,7 @@
 // calls the sweep (task-reconciler.ts); moved out of
 // task-reconciler-review-post.test.ts (#3734), which keeps the ingest,
 // auto-approve and merge cases.
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import {
   closeOpenApps,
   mockChildProcessFactory,
@@ -141,6 +141,10 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
 
   it("keeps the marker when the thread read is rate limited on HTTP 200, then resolves (#4418)", async () => {
     const { app, read } = await setup("p-post-graphql-limit");
+    onTestFinished(() => {
+      resetGitHubRateLimitForTests();
+      vi.unstubAllGlobals();
+    });
     const reset = Math.floor(Date.now() / 1000) + 30;
     vi.stubGlobal(
       "fetch",
@@ -162,8 +166,6 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     await reconcileTasks(app);
     expect(rp.mockResolveReviewThread).toHaveBeenCalledWith("tok", "thread-own");
     expect(read().reviewPostPending).toBeNull();
-    resetGitHubRateLimitForTests();
-    vi.unstubAllGlobals();
   });
 
   it("retries when the repo ref cannot be resolved because the host is unreachable", async () => {
