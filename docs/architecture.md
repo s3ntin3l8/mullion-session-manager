@@ -629,7 +629,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
     prompt construction, re-seeding, and worker/review agent + model
     resolution — see [`tasks.md`](tasks.md) and
     [`tasks-internals.md`](tasks-internals.md)), `git-worktree` (per-task
-    worktree create/remove/prune, including the boot-time orphan sweep and
+    worktree create/remove/prune, including the orphan sweep and
     remote-host proxying), `release-merge`/`project-release-please`
     (autorelease-after-merge decision logic and the release-please
     detection/auto-enable sweep — see

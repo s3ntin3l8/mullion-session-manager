@@ -37,6 +37,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./git-worktree-timeouts.js";
 import { removeLeftoverFolder } from "./git-worktree-leftover.js";
+import { hasOnlyDeletedFiles } from "./git-worktree-cutoff.js";
 import { copyWorktreeIncludeFromMain } from "./worktree-include.js";
 import { isSafeAbsolutePath } from "./safe-path.js";
 import { forkPreviewBranch } from "../shared/constants.js";
@@ -1581,7 +1582,7 @@ async function fetchBranchFromOrigin(
  * the `/` to `-`). Pure filesystem read — never throws, returns `[]` for a
  * missing/unreadable `.mullion-worktrees` directory. Does not distinguish
  * orphan from in-use; that requires cross-referencing task rows, which this
- * module has no DB access to do (see the caller in plugins/task-watcher.ts).
+ * module has no DB access to do (see the caller in task-worktree-sweep.ts).
  * Reached on a remote host via `SessionBackend.listTaskWorktreeDirs` →
  * `/internal/git-worktree/task-dirs` (#484) — this function itself never
  * changes; only the local/remote dispatch sits above it.
@@ -1634,10 +1635,15 @@ export interface PruneWorktreesResult {
  *
  * Always runs `git worktree prune` first (safe, idempotent — cleans stale
  * administrative refs regardless of what's in `orphanPaths`).
+ *
+ * `finishRemovalPaths` names the entries of `orphanPaths` whose work is known to
+ * be merged. For those alone, a tree whose only changes are deleted tracked
+ * files (a removal that was cut off) is removed too (#2220).
  */
 export async function pruneWorktrees(
   cwd: string,
   orphanPaths: string[],
+  finishRemovalPaths: string[] = [],
 ): Promise<PruneWorktreesResult> {
   const removed: string[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
@@ -1648,6 +1654,7 @@ export async function pruneWorktrees(
   await runGit(projectRoot, ["worktree", "prune"]);
 
   const baseDir = path.join(projectRoot, ".mullion-worktrees");
+  const finishable = new Set(finishRemovalPaths.map((p) => path.resolve(p)));
   for (const p of orphanPaths) {
     const resolved = path.resolve(p);
     if (
@@ -1661,7 +1668,16 @@ export async function pruneWorktrees(
       skipped.push({ path: p, reason: "not-a-task-worktree" });
       continue;
     }
-    const result = await removeWorktreeIfClean(resolved, projectRoot);
+    let result = await removeWorktreeIfClean(resolved, projectRoot);
+    if (
+      result.reason === "dirty" &&
+      finishable.has(resolved) &&
+      (await hasOnlyDeletedFiles(resolved))
+    ) {
+      result = (await removeWorktree(resolved, projectRoot))
+        ? { removed: true }
+        : { removed: false, reason: "remove-failed" };
+    }
     if (result.removed) removed.push(resolved);
     else skipped.push({ path: p, reason: result.reason ?? "unknown" });
   }

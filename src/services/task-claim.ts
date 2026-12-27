@@ -70,14 +70,14 @@ export type EnqueueTaskOutcome =
  *
  * `worktreePath`/`branchName` are stamped here too, before anything is
  * created on disk (independent review, PR #476, predating the queue split)
- * — `plugins/task-watcher.ts`'s boot-time orphan sweep computes "orphan" as
+ * — `task-worktree-sweep.ts`'s orphan sweep computes "orphan" in part as
  * "on disk, but not referenced by any non-terminal task's `worktreePath`,"
  * so a task must be DB-visibly claimed with its future path already
  * recorded before that path exists, not after. The queue makes this
  * predicted-but-not-yet-real window last far longer than before (a task can
  * now sit "claimed" for the queue's entire depth, not just the time it
- * takes to spawn) — safe only because `ACTIVE_WORKTREE_STATUSES`
- * (plugins/task-watcher.ts) already includes "claimed".
+ * takes to spawn) — safe only because the sweep's still-needed rule already
+ * includes "claimed".
  */
 export async function enqueueTask(
   app: FastifyInstance,

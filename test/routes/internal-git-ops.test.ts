@@ -147,6 +147,14 @@ describe("internal routes: git worktree and branch operations", () => {
       });
       expect(outsideRes.statusCode).toBe(400);
 
+      const outsideFinishRes = await app.inject({
+        method: "POST",
+        url: "/internal/git-worktree/prune",
+        headers: agentAuth(app),
+        payload: { cwd, orphanPaths: [], finishRemovalPaths: ["/etc/not-a-project"] },
+      });
+      expect(outsideFinishRes.statusCode).toBe(400);
+
       process.env.PROJECTS_ROOTS = previousRoots;
       fs.rmSync(repoRoot, { recursive: true, force: true });
       await app.close();

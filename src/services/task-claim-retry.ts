@@ -1,6 +1,7 @@
 import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { freshBudget } from "./task-budget.js";
 import { claimHostStep, hostUpdatingReason, isHostHeld, withHostSteps } from "./host-holds.js";
+import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
@@ -173,6 +174,8 @@ export async function dispatchQueuedRetry(
   taskId: number,
   hooks: DispatchHooks = {},
 ): Promise<RetryTaskOutcome> {
+  // #2220 — the sweep is removing this task's old worktree.
+  if (isSweepRemovingTaskWorktree(taskId)) return { ok: false, reason: "not-queued" };
   return withHostSteps(() => retryOnHost(app, taskId, hooks));
 }
 

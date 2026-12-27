@@ -340,6 +340,11 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
             items: { type: "string", minLength: 1 },
             maxItems: 200,
           },
+          finishRemovalPaths: {
+            type: "array",
+            items: { type: "string", minLength: 1 },
+            maxItems: 200,
+          },
         },
       },
     });

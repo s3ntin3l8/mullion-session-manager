@@ -456,7 +456,7 @@ pushes a branch.
 
 Task Master's `mullion-task-<id>` worktrees already have their own
 automatic reconciliation — created at claim time, removed on `→ done`/
-`→ failed` when clean, with a boot-time orphan sweep and a fresh-claim-time
+`→ failed` when clean, with a periodic orphan sweep and a fresh-claim-time
 clear (see [`tasks.md`](tasks.md#worktree-lifecycle) and
 `.claude/skills/mullion-review-invariants/SKILL.md`'s "two worktree
 concepts" section). GitPanel's manual actions are the

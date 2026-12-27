@@ -295,7 +295,7 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
   );
 
   // #484 — lists this agent's own on-disk task-worktree directories, for
-  // the primary's boot-time orphan sweep (plugins/task-watcher.ts). Mirrors
+  // the primary's orphan sweep (task-worktree-sweep.ts). Mirrors
   // listTaskWorktreeDirs's own pure-filesystem-read contract exactly — see
   // that function's own doc comment for why it returns `[]` rather than
   // throwing for a missing/unreadable `.mullion-worktrees` directory.
@@ -650,12 +650,19 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
     "/internal/git-worktree/prune",
     { ...INTERNAL_RATE_LIMIT, schema: gitWorktreePruneSchema },
     async (request, reply) => {
-      const { cwd, orphanPaths } = request.body;
+      const { cwd, orphanPaths, finishRemovalPaths = [] } = request.body;
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       const resolvedOrphanPaths = requireAllWithinRoots(app, reply, orphanPaths, "orphanPaths");
       if (resolvedOrphanPaths === null) return;
-      return await pruneWorktrees(resolvedCwd, resolvedOrphanPaths);
+      const resolvedFinish = requireAllWithinRoots(
+        app,
+        reply,
+        finishRemovalPaths,
+        "finishRemovalPaths",
+      );
+      if (resolvedFinish === null) return;
+      return await pruneWorktrees(resolvedCwd, resolvedOrphanPaths, resolvedFinish);
     },
   );
 

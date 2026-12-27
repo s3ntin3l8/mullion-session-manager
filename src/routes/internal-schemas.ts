@@ -548,6 +548,11 @@ const GIT_FIELD_DEFS = {
   // listed as required.
   fromOrigin: { type: "boolean" },
   copyWorktreeInclude: { type: "boolean" },
+  finishRemovalPaths: {
+    type: "array",
+    items: { type: "string", minLength: 1 },
+    maxItems: 200,
+  },
   orphanPaths: {
     type: "array",
     items: { type: "string", minLength: 1 },
@@ -781,11 +786,14 @@ export const gitWorktreeClearOrphanSchema = schemaFor({
 export interface GitWorktreePruneBody {
   cwd: string;
   orphanPaths: string[];
+  /** #2220 — the entries of `orphanPaths` a cut-off removal may be finished for. */
+  finishRemovalPaths?: string[];
 }
 
 // Issue #283 — the agent-side counterpart of pruneWorktrees.
 export const gitWorktreePruneSchema = schemaFor({
   required: ["cwd", "orphanPaths"],
+  optional: ["finishRemovalPaths"],
 });
 
 export interface GitBranchDeleteBody {

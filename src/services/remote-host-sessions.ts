@@ -250,7 +250,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     /** Lists this agent's own on-disk task-worktree directories (#484) — for
-     * the primary's boot-time orphan sweep (plugins/task-watcher.ts). Mirrors
+     * the primary's orphan sweep (task-worktree-sweep.ts). Mirrors
      * /internal/git-worktree/task-dirs's `{ dirs }` shape; a pure filesystem
      * read, so the default timeout is fine. */
     async taskWorktreeDirs(cwd: string): Promise<string[]> {

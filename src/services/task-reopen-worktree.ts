@@ -13,6 +13,7 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
+import { holdReopenedTaskWorktree, isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { ensureTaskWorktree } from "./task-worktree-repair.js";
 
 export type RecreatedWorktree = {
@@ -47,6 +48,11 @@ export async function recreateDoneTaskWorktree(
   if (cwd === null) {
     return { ok: false, reason: "The worker's host has no path for this project" };
   }
+  // #2220 — a removal already sent to the host would take the worker's folder.
+  if (isSweepRemovingTaskWorktree(task.id)) {
+    return { ok: false, reason: "The task's old worktree is being removed, try again shortly" };
+  }
+  holdReopenedTaskWorktree(task.id);
   const branchName = task.branchName ?? deriveTaskBranchName(task);
   const stalePath = deriveWorktreePath(cwd, branchName);
   const ensured = await ensureTaskWorktree(app, task, project, logLabel, {

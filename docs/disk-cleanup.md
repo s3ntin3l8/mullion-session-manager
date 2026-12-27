@@ -521,6 +521,15 @@ invisible here; agents are nudged away from making those, see "Worktree
 placement" in `docs/agent-hooks.md`), and a repo whose default branch can't be
 determined (no `origin`) gets neither `merged` nor `detached-merged`.
 
+## Task worktrees
+
+`services/task-worktree-sweep.ts`. A finished task's worktree is removed when
+the task ends. What that misses is swept shortly after boot and every 30
+minutes, while Task Master is enabled, on **every host a project has a path
+on**: its own and each mapped one. Dirty trees are kept, except a removal that
+was cut off (a merged task whose tree has only deleted tracked files). The rules
+are in [`tasks-internals.md`](tasks-internals.md#leftover-task-worktrees-2220).
+
 ## Isolated session worktrees
 
 `services/session-worktree-reclaim.ts`. A session that runs in a worktree
