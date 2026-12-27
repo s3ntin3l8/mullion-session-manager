@@ -32,6 +32,8 @@ interface ModelCatalog {
   list: (opts?: { exec?: ExecFn; now?: () => number; refresh?: boolean }) => Promise<string[]>;
   /** Whether `list` would answer from the cache. */
   isCached: () => boolean;
+  /** Whether an exec is in flight. */
+  isPending: () => boolean;
   reset: () => void;
 }
 
@@ -128,6 +130,7 @@ function createModelCatalog(config: {
   return {
     list,
     isCached: () => cache !== null && Date.now() - cache.fetchedAt < CACHE_TTL_MS,
+    isPending: () => pending !== null,
     reset: () => {
       cache = null;
       pending = null;
@@ -226,7 +229,7 @@ export async function openCodeModelAvailability(
   if (!catalog) {
     // Drop expired directories, so removed worktrees don't pile up.
     for (const [dir, other] of opencodeDirCatalogs) {
-      if (!other.isCached()) opencodeDirCatalogs.delete(dir);
+      if (!other.isCached() && !other.isPending()) opencodeDirCatalogs.delete(dir);
     }
     catalog = createModelCatalog({ ...opencodeConfig, cwd });
     opencodeDirCatalogs.set(cwd, catalog);

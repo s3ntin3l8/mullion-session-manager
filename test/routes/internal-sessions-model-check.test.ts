@@ -134,6 +134,18 @@ describe("internal routes: opencode model check before a launch (#2212)", () => 
     await app.close();
   });
 
+  it("keeps an in-flight directory list when another directory is looked up (#4749)", async () => {
+    let finish!: (result: { stdout: string; stderr: string }) => void;
+    listModels.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    dirCatalogs.set(os.homedir(), [MODEL]);
+    const first = openCodeModelAvailability(MODEL, "/tmp");
+    await openCodeModelAvailability(MODEL, os.homedir());
+    const second = openCodeModelAvailability(MODEL, "/tmp");
+    finish({ stdout: MODEL, stderr: "" });
+    expect(await Promise.all([first, second])).toEqual(["available", "available"]);
+    expect(listModels).toHaveBeenCalledTimes(2);
+  });
+
   it("launches when the CLI lists nothing", async () => {
     const app = await buildApp();
     expect((await spawn(app, "2215")).statusCode).toBe(201);
