@@ -5,10 +5,13 @@
 //    - Access-Control-Allow-Credentials: true with dynamic/reflected origin or wildcard
 //    - @fastify/cors configured with credentials: true and dynamic/wildcard origin
 // 2. Dangerous origin reflections without validation
+// 3. An undici dispatcher that may speak HTTP/2 (#3879; the reason is in the
+//    header of src/services/outbound-http.ts)
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,8 +44,78 @@ function stripComments(content) {
   );
 }
 
-export function scanFileForAntipatterns(filePath, content) {
+// Which constructor argument holds each undici dispatcher's options.
+const UNDICI_OPTIONS_INDEX = new Map([
+  ["Agent", 0],
+  ["ProxyAgent", 0],
+  ["EnvHttpProxyAgent", 0],
+  ["Pool", 1],
+  ["Client", 1],
+  ["BalancedPool", 1],
+  ["RetryAgent", 1],
+]);
+
+// Only a literal `allowH2: false` counts, and no spread may follow to undo it.
+function turnsHttp2Off(node) {
+  while (node && (ts.isAsExpression(node) || ts.isSatisfiesExpression(node))) {
+    node = node.expression;
+  }
+  if (!node || !ts.isObjectLiteralExpression(node)) return false;
+  let off = false;
+  for (const property of node.properties) {
+    if (ts.isSpreadAssignment(property)) off = false;
+    else if (property.name?.text === "allowH2") {
+      off = property.initializer?.kind === ts.SyntaxKind.FalseKeyword;
+    }
+  }
+  return off;
+}
+
+function scanForHttp2Dispatchers(filePath, content) {
+  if (!content.includes("undici")) return [];
+  const source = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+  const classes = new Map(); // local name -> undici class
+  const namespaces = new Set();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "undici") continue;
+    const { name, namedBindings } = statement.importClause ?? {};
+    if (name) namespaces.add(name.text);
+    if (!namedBindings) continue;
+    if (ts.isNamespaceImport(namedBindings)) namespaces.add(namedBindings.name.text);
+    else {
+      for (const element of namedBindings.elements) {
+        classes.set(element.name.text, (element.propertyName ?? element.name).text);
+      }
+    }
+  }
+
   const findings = [];
+  const visit = (node) => {
+    if (ts.isNewExpression(node)) {
+      const callee = node.expression;
+      const undiciClass = ts.isIdentifier(callee)
+        ? classes.get(callee.text)
+        : ts.isPropertyAccessExpression(callee) && namespaces.has(callee.expression.getText())
+          ? callee.name.text
+          : undefined;
+      const index = UNDICI_OPTIONS_INDEX.get(undiciClass);
+      if (index !== undefined && !turnsHttp2Off(node.arguments?.[index])) {
+        findings.push({
+          file: filePath,
+          line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          rule: "undici-http2-enabled",
+          message: `undici ${undiciClass} needs \`allowH2: false\` in its options. HTTP/2 is off on purpose: see docs/architecture.md (src/server.ts) and src/services/outbound-http.ts`,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return findings;
+}
+
+export function scanFileForAntipatterns(filePath, content) {
+  const findings = scanForHttp2Dispatchers(filePath, content);
   const lines = content.split("\n");
   const stripped = stripComments(content);
   const strippedLines = stripped.split("\n");

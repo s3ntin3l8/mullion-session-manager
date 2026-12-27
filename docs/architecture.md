@@ -322,7 +322,21 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   (`src/services/outbound-http.ts`), so outbound `fetch()` uses **HTTP/1.1**,
   never HTTP/2: undici's default multiplexes every request to an origin over one
   session, so one stalled connection would block all of them (GitHub calls, for
-  one). A `dispatcher:` passed per call bypasses the global one, so a new
+  one). HTTP/2 also hits a Node bug
+  ([nodejs/node#67363](https://github.com/nodejs/node/issues/67363)): a stream
+  closed with `NO_ERROR` and then destroyed with its request body still queued
+  gets no `RST_STREAM`, and nghttp2 queues empty DATA frames inside one native
+  call until memory runs out, so the event loop never runs again. undici
+  triggered it when a `fetch()` was aborted during a network stall (the server
+  grew to about 40 GiB within 45 minutes). The fix
+  ([nodejs/node#67372](https://github.com/nodejs/node/pull/67372)) is in Node
+  **26.15.0** and **24.24.0**, and undici **8.14.0** and newer avoids the bug
+  by resetting aborted streams with `CANCEL`
+  ([undici#6299](https://github.com/nodejs/undici/issues/6299),
+  [#6187](https://github.com/nodejs/undici/issues/6187)). Weigh both reasons
+  before turning HTTP/2 on again. `npm run lint` fails on an undici dispatcher
+  in `src/` without `allowH2: false`. A `dispatcher:` passed per call bypasses
+  the global one, so a new
   undici client gets its dispatcher from `createOutboundDispatcher()` (the
   GitHub pool does). That sets HTTP/1.1 and, when Node's
   [environment proxy](configuration.md#outbound-http-proxy) is enabled, is an
