@@ -150,6 +150,46 @@ describe("TerminalPane input registry (mobile key bar, issue: mobile UI/UX overh
     expect(term.input).toHaveBeenNthCalledWith(2, "\x1bOB");
   });
 
+  it("lets Ctrl/Cmd+K reach the window listener unless Ctrl+K is reserved for the terminal", async () => {
+    await mountOpen();
+    const term = getLatestTermInstance();
+    const onWindowKey = vi.fn();
+    // Stands in for xterm: a `true` from the custom handler means it takes
+    // the Ctrl chord and stops the event; `false` leaves it to bubble.
+    const target = document.body.appendChild(document.createElement("div"));
+    target.addEventListener("keydown", (event) => {
+      const handler = term.attachCustomKeyEventHandler.mock.lastCall![0];
+      if (handler(event) && event.ctrlKey) event.stopPropagation();
+    });
+    window.addEventListener("keydown", onWindowKey);
+    const press = (mod: "ctrlKey" | "metaKey") => {
+      onWindowKey.mockClear();
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "k", [mod]: true, bubbles: true }));
+      return onWindowKey.mock.calls.length;
+    };
+    const reserveCtrlK = (ctrlK: boolean) =>
+      act(() => {
+        useDashboardStore.setState((s) => ({
+          settings: {
+            ...s.settings,
+            terminal: { ...s.settings.terminal, keyCapture: { ctrlR: true, ctrlL: true, ctrlK } },
+          },
+        }));
+      });
+
+    // Both toggles happen on the same open terminal.
+    reserveCtrlK(false);
+    expect(press("ctrlKey")).toBe(1);
+    expect(press("metaKey")).toBe(1);
+    reserveCtrlK(true);
+    expect(press("ctrlKey")).toBe(0);
+    expect(press("metaKey")).toBe(1);
+    expect(term.input).not.toHaveBeenCalled();
+
+    window.removeEventListener("keydown", onWindowKey);
+    target.remove();
+  });
+
   // Independent code review, PR #616 — sendCtrlC has to replicate
   // attachCustomKeyEventHandler's own three-way Ctrl+C decision (below),
   // not just forward a raw byte through term.input() (which would bypass

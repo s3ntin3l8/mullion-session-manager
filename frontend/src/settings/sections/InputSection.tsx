@@ -77,8 +77,8 @@ export function InputSection() {
       </Row>
       <Row
         label={<span className="settings-kbd-chip">Ctrl + K</span>}
-        desc="Reserved for command palette"
-        ariaLabel="Reserved for command palette (Ctrl + K)"
+        desc="Delete to end of line. Off: Ctrl+K in a terminal opens the command palette. On: it goes to the terminal."
+        ariaLabel="Delete to end of line (Ctrl + K)"
       >
         <Toggle
           on={t.keyCapture.ctrlK}

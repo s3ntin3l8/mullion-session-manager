@@ -59,9 +59,9 @@ describe("ShortcutList", () => {
 
     const row = screen.getByText("Command palette").closest(".settings-row");
     expect(row).toHaveTextContent("⌘ + K also opens it in a terminal");
-    expect(row).toHaveTextContent("Ctrl + K goes to the shell (kill-line)");
+    expect(row).toHaveTextContent("Ctrl + K while Key-conflict handling → Ctrl + K is off");
     expect(row).toHaveTextContent(
-      "when on, gives that chord to the terminal instead of the browser and does not open the palette",
+      "When on, a focused terminal gets Ctrl + K (kill-line) and the palette does not open",
     );
   });
 });
