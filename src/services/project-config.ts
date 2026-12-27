@@ -12,6 +12,7 @@ import path from "node:path";
 import type { Launcher, LauncherKind, DockControl, DiscoveredCandidate } from "../shared/types.js";
 import { isValidPort } from "./port-probe.js";
 import { isReservedSessionEnvKey } from "./session-env-keys.js";
+import { cloneTempPid } from "./git-clone-busy.js";
 import { readOriginUrl } from "./git-remote.js";
 export type { DiscoveredCandidate } from "../shared/types.js";
 
@@ -115,7 +116,8 @@ export function discoverCandidates(roots: string[]): DiscoveredCandidate[] {
     }
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      // A clone still in its temporary directory is not a checkout yet.
+      if (!entry.isDirectory() || cloneTempPid(entry.name) !== null) continue;
       const cwd = path.join(root, entry.name);
       const gitPath = path.join(cwd, ".git");
       const isGitRepo = existsSync(gitPath);

@@ -10,11 +10,18 @@
 // written to `.git/config`; git-run.ts's redact() strips it from all output.
 // Managed clones are https-only (an ssh remote only works where the user's
 // keys are registered with the forge).
-import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { effectiveProjectsRoots } from "./agent-projects-roots.js";
-import { isCloneBusy, markCloneBusy, releaseClone } from "./git-clone-busy.js";
+import {
+  cloneTempPid,
+  isCloneBusy,
+  markCloneBusy,
+  newCloneTempName,
+  releaseClone,
+} from "./git-clone-busy.js";
 import { normalizeGitRemote, readOriginUrl } from "./git-remote.js";
 import { GIT_CLONE_TIMEOUT_MS, runGitCommand } from "./git-run.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -41,17 +48,63 @@ function classifyFailure(detail: string): CloneFailureReason {
   return "failed";
 }
 
+/** One local git query's trimmed stdout, or "" when it fails. */
+async function queryGit(cwd: string, args: string[]): Promise<string> {
+  const r = await runGitCommand(cwd, args, null, "", "", GIT_QUERY_TIMEOUT_MS);
+  return r.ok ? r.stdout.trim() : "";
+}
+
 async function currentBranch(cwd: string): Promise<string | null> {
-  const r = await runGitCommand(
-    cwd,
-    ["symbolic-ref", "--short", "HEAD"],
-    null,
-    "",
-    "",
-    GIT_QUERY_TIMEOUT_MS,
-  );
-  const branch = r.ok ? r.stdout.trim() : "";
-  return branch === "" ? null : branch;
+  return (await queryGit(cwd, ["symbolic-ref", "--short", "HEAD"])) || null;
+}
+
+/**
+ * Whether the repository at `target` is a finished clone. `git clone` writes the
+ * origin before it transfers anything, so a killed one matches on origin alone.
+ * An empty upstream leaves no commit either, but a finished clone of one has its
+ * unborn branch set to track origin, which git writes last.
+ */
+async function isFinishedClone(target: string): Promise<boolean> {
+  // --git-dir: a `.git` too broken to be one must not resolve to a parent repo.
+  const gitDir = `--git-dir=${path.join(target, ".git")}`;
+  if (await queryGit(target, [gitDir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) {
+    return true;
+  }
+  const branch = await queryGit(target, [gitDir, "symbolic-ref", "--short", "HEAD"]);
+  if (!branch) return false;
+  return (await queryGit(target, [gitDir, "config", "--get", `branch.${branch}.remote`])) !== "";
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** Best effort: what survives is swept by a later clone. */
+async function removeTempDir(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+}
+
+/** Removes the temporary clone directories a crash left under `root`. */
+async function removeStaleCloneDirs(root: string): Promise<void> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const pid = cloneTempPid(entry.name);
+    if (pid === null || !entry.isDirectory()) continue;
+    const dir = path.join(root, entry.name);
+    // Ours is running while marked busy; another process's while it is alive.
+    if (pid === process.pid ? isCloneBusy(LOCAL_HOST_ID, dir) : isProcessAlive(pid)) continue;
+    await removeTempDir(dir);
+  }
+}
+
+/** Whether `target`, symlinks followed, lies inside the real projects root. Throws if unresolvable. */
+function isInside(realRoot: string, target: string): boolean {
+  return realpathExistingPrefix(target).startsWith(realRoot + path.sep);
 }
 
 type Occupant = "free" | "reuse" | "taken";
@@ -122,18 +175,25 @@ export async function cloneCheckout(
     return { ok: false, reason: "failed", detail: "the projects root could not be resolved" };
   }
 
+  await removeStaleCloneDirs(resolvedRoot);
+
   for (let attempt = 1; attempt <= MAX_NAME_ATTEMPTS; attempt++) {
     const dirName = attempt === 1 ? name : `${name}-${attempt}`;
-    const target = path.join(resolvedRoot, dirName);
+    const target = path.resolve(resolvedRoot, dirName);
+    // Inline, not only in isInside(): static analysis does not see through it.
+    if (!target.startsWith(resolvedRoot + path.sep)) {
+      return { ok: false, reason: "failed", detail: "the clone target is outside PROJECTS_ROOTS" };
+    }
     // The name is one validated segment, but a pre-planted symlink at the
     // target could still point out of the roots — check the real location.
-    let realTarget: string;
+    const temp = path.join(resolvedRoot, newCloneTempName());
+    let contained: boolean;
     try {
-      realTarget = realpathExistingPrefix(target);
+      contained = isInside(realRoot, target) && isInside(realRoot, temp);
     } catch {
       return { ok: false, reason: "failed", detail: "the clone target could not be resolved" };
     }
-    if (!realTarget.startsWith(realRoot + path.sep)) {
+    if (!contained) {
       return {
         ok: false,
         reason: "failed",
@@ -153,13 +213,21 @@ export async function cloneCheckout(
     const occupant = inspectTarget(resolvedRoot, dirName, wantedOrigin);
     if (occupant === "taken") continue;
     if (occupant === "reuse") {
+      if (!(await isFinishedClone(target))) {
+        return {
+          ok: false,
+          reason: "failed",
+          detail: `${target} holds an unfinished clone (HEAD has no commit); delete that directory and retry`,
+        };
+      }
       return { ok: true, cwd: target, defaultBranch: await currentBranch(target), reused: true };
     }
     markCloneBusy(LOCAL_HOST_ID, target);
+    markCloneBusy(LOCAL_HOST_ID, temp);
     try {
       const result = await runGitCommand(
         resolvedRoot,
-        ["clone", "--", url, target],
+        ["clone", "--", url, temp],
         headerValue,
         token ?? "",
         encodedCredential,
@@ -168,8 +236,24 @@ export async function cloneCheckout(
       if (!result.ok) {
         return { ok: false, reason: classifyFailure(result.detail), detail: result.detail };
       }
+      try {
+        // rmdir and rename both refuse a non-empty directory, so whatever
+        // appeared at the target meanwhile is never replaced. (Windows cannot
+        // rename onto even an empty one.)
+        if (existsSync(target)) rmdirSync(target);
+        renameSync(temp, target);
+      } catch (err) {
+        return {
+          ok: false,
+          reason: "failed",
+          detail: `cannot move the clone to ${target}: ${(err as Error).message}`,
+        };
+      }
       return { ok: true, cwd: target, defaultBranch: await currentBranch(target), reused: false };
     } finally {
+      // Gone already after a successful rename.
+      await removeTempDir(temp);
+      releaseClone(LOCAL_HOST_ID, temp);
       releaseClone(LOCAL_HOST_ID, target);
     }
   }
