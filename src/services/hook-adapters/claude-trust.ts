@@ -76,18 +76,31 @@ export function resolveClaudeGlobalConfigPath(): string {
   return path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), `.claude${suffix}.json`);
 }
 
-// Claude compares project keys as the filesystem returns them: it does NOT
-// Unicode-normalise them (verified against 2.1.310 with an NFD directory on
-// disk — an NFD key suppresses the dialog, the NFC spelling of the same name
-// does not). So the key is exactly what realpath gives, never `.normalize()`d.
-// Only Windows separators are rewritten, as Claude does.
-function normalizeKey(p: string): string {
-  return process.platform === "win32" ? p.replaceAll("\\", "/") : p;
+// Claude compares project keys byte for byte. On macOS its key is the on-disk
+// spelling of the directory (not the casing the path was reached by), composed
+// to Unicode NFC. Observed with Claude Code 2.1.337 and 2.1.358, for a repo, a
+// linked worktree and a plain directory reached by a differently-cased path:
+// each wrote that key, and an entry in the wrong casing, or in NFD matching a
+// decomposed name on disk, left the dialog up. So only the native realpath will
+// do (Node's plain one keeps the given casing). Elsewhere the path is left as
+// resolved, with only Windows separators rewritten, as Claude does.
+function normalizeKey(p: string, platform: NodeJS.Platform): string {
+  if (platform === "darwin") return p.normalize("NFC");
+  return platform === "win32" ? p.replaceAll("\\", "/") : p;
 }
 
-function realOrResolved(p: string): string {
+/** The `projects` key Claude uses for the directory `p`. */
+export function claudeTrustKey(
+  p: string,
+  platform: NodeJS.Platform = process.platform,
+  realpath: (p: string) => string = platform === "darwin" ? realpathSync.native : realpathSync,
+): string {
+  return normalizeKey(realOrResolved(p, realpath), platform);
+}
+
+function realOrResolved(p: string, realpath: (p: string) => string = realpathSync): string {
   try {
-    return realpathSync(p);
+    return realpath(p);
   } catch {
     return path.resolve(p);
   }
@@ -132,7 +145,7 @@ function isTrusted(config: ClaudeGlobalConfig, key: string, ancestors: boolean):
   for (;;) {
     if (config.projects?.[dir]?.hasTrustDialogAccepted === true) return true;
     if (!ancestors) return false;
-    const parent = normalizeKey(path.dirname(dir));
+    const parent = normalizeKey(path.dirname(dir), process.platform);
     if (parent === dir) return false;
     dir = parent;
   }
@@ -213,7 +226,7 @@ export function mergeClaudeTrustedPath(
 ): ClaudeTrustResult {
   const cwd = realOrResolved(rawCwd);
   const checkout = gitCheckoutRoot(cwd);
-  const key = normalizeKey(checkout ? realOrResolved(checkout) : cwd);
+  const key = claudeTrustKey(checkout ?? cwd);
   // In a repo only the checkout's own entry counts; outside one, any trusted
   // ancestor does (what Claude's own check does).
   const ancestors = checkout === null;
