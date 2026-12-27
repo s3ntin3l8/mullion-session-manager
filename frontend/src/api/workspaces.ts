@@ -23,10 +23,10 @@ export const workspacesApi = {
       body: JSON.stringify({ name }),
     }),
 
-  saveWorkspaceLayout: (id: number, layout: Record<string, unknown>) =>
+  saveWorkspaceLayout: (id: number, layout: Record<string, unknown>, layoutRevision?: string) =>
     request<Workspace>(`/api/workspaces/${id}`, {
       method: "PATCH",
-      body: JSON.stringify({ layout }),
+      body: JSON.stringify({ layout, layoutRevision }),
     }),
 
   setWorkspaceGroup: (id: number, groupId: number | null, position?: number) =>

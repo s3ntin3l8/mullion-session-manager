@@ -864,6 +864,8 @@ export interface Workspace {
   // Opaque dockview api.toJSON() blob — this client never inspects its
   // shape either, just round-trips it through App.tsx's fromJSON()/toJSON().
   layout: Record<string, unknown> | null;
+  // #4427 — names the stored layout; sent back with a change made from it.
+  layoutRevision?: string;
   groupId: number | null;
   position: number;
   createdAt: string;

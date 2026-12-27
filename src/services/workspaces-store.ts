@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { getDb } from "../db/client.js";
 import { workspaces } from "../db/schema.js";
@@ -11,6 +12,14 @@ export type WorkspaceRow = typeof workspaces.$inferSelect;
 // Issue #1618 — the name listWorkspaces seeds when the table is empty.
 // Mirrors the frontend's own DEFAULT_WORKSPACE_NAME (App.tsx).
 export const DEFAULT_WORKSPACE_NAME = "Default";
+
+// #4427 — identifies the stored layout text, so a client can say which one its
+// own change started from. A hash: the layout itself is never parsed.
+export function layoutRevision(layout: string | null): string {
+  return createHash("sha256")
+    .update(layout ?? "")
+    .digest("hex");
+}
 
 export interface WorkspacePatch {
   name?: string;

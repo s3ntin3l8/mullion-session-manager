@@ -4,6 +4,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   getWorkspace,
+  layoutRevision,
   listWorkspacesSeeded,
   updateWorkspace,
   type WorkspaceRow,
@@ -32,6 +33,9 @@ interface UpdateWorkspaceBody {
   // this route never inspects it, just stringifies/parses it. Same
   // philosophy as sessions.command being an opaque string.
   layout?: Record<string, unknown>;
+  // #4427 — the revision `layout` was changed from. If the stored layout has
+  // another one, the PATCH is refused with 409. Omit to overwrite regardless.
+  layoutRevision?: string;
   // null ungroups the workspace; omit to leave its group membership as-is.
   groupId?: number | null;
   position?: number;
@@ -59,6 +63,7 @@ const updateWorkspaceSchema = {
     properties: {
       name: { type: "string", minLength: 1 },
       layout: { type: "object", additionalProperties: true },
+      layoutRevision: { type: "string" },
       groupId: { type: ["integer", "null"] },
       position: { type: "integer" },
       pinnedProjectIds: { type: "array", items: { type: "integer" } },
@@ -90,6 +95,7 @@ function serialize(row: WorkspaceRow, pinned: number[]) {
   return {
     ...row,
     layout: row.layout ? (JSON.parse(row.layout) as Record<string, unknown>) : null,
+    layoutRevision: layoutRevision(row.layout),
     // #3537 — ordered by position.
     pinnedProjectIds: pinned,
   };
@@ -140,6 +146,7 @@ export async function workspacesRoute(app: FastifyInstance) {
       if (!Number.isInteger(workspaceId)) return reply.badRequest("Invalid workspace id");
 
       const { name, layout, groupId, position, pinnedProjectIds: pins } = request.body;
+      const baseRevision = layout !== undefined ? request.body.layoutRevision : undefined;
       const hasWorkspaceFields =
         name !== undefined ||
         layout !== undefined ||
@@ -153,6 +160,12 @@ export async function workspacesRoute(app: FastifyInstance) {
           if (!getWorkspace(tx, workspaceId)) return { kind: "not-found" as const };
           const unknown = unknownProjectIds(tx, pins);
           if (unknown.length > 0) return { kind: "unknown-projects" as const, unknown };
+        }
+        if (baseRevision !== undefined) {
+          const current = getWorkspace(tx, workspaceId);
+          if (current && layoutRevision(current.layout) !== baseRevision) {
+            return { kind: "stale-layout" as const };
+          }
         }
         // A pins-only PATCH never runs an empty UPDATE ... SET; it reads the
         // row instead, which doubles as the 404 check.
@@ -172,6 +185,9 @@ export async function workspacesRoute(app: FastifyInstance) {
         return reply.badRequest(`Unknown project id(s): ${result.unknown.join(", ")}`);
       }
       if (result.kind === "not-found") return reply.notFound();
+      if (result.kind === "stale-layout") {
+        return reply.conflict("The workspace layout was changed by another client");
+      }
       return serialize(result.row, result.pinned);
     },
   );

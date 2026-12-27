@@ -13,6 +13,8 @@ import { makeSession, makeWorkspace } from "../test/fixtures.js";
 // hoisted) but harmless for every other test in this file, none of which
 // touch the store.
 const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
+const adoptLayoutRevision = vi.fn();
+const layoutReload = null;
 let mockSessions: Array<{ id: number; status: string }> = [];
 // Issue #1426 — useWorkspacePersistence's isPhoneTierNow() reads this
 // straight off the store now; "desktop" keeps this composed test's own
@@ -30,6 +32,8 @@ function storeState() {
   return {
     sessions: mockSessions,
     saveWorkspaceLayout,
+    adoptLayoutRevision,
+    layoutReload,
     settings: { layoutMode },
     markSessionRead,
     ackAttention,

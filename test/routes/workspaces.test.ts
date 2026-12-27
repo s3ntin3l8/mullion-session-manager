@@ -51,6 +51,42 @@ describe("workspaces route", () => {
     await app.close();
   });
 
+  it("refuses an old revision with 409 and still takes a PATCH without one", async () => {
+    const app = await buildApp();
+    const created = (
+      await app.inject({ method: "POST", url: "/api/workspaces", payload: { name: "Rev" } })
+    ).json();
+    const url = `/api/workspaces/${created.id}`;
+    const patch = (payload: Record<string, unknown>) =>
+      app.inject({ method: "PATCH", url, payload });
+
+    const first = await patch({ layout: { n: 1 }, layoutRevision: created.layoutRevision });
+    expect(first.statusCode).toBe(200);
+    const second = await patch({
+      layout: { n: 2 },
+      layoutRevision: first.json().layoutRevision,
+    });
+    expect(second.statusCode).toBe(200);
+
+    const stale = await patch({
+      name: "Renamed",
+      layout: { n: 3 },
+      layoutRevision: created.layoutRevision,
+    });
+    expect(stale.statusCode).toBe(409);
+    const list = (await app.inject({ method: "GET", url: "/api/workspaces" })).json();
+    expect(list.find((w: { id: number }) => w.id === created.id)).toMatchObject({
+      name: "Rev",
+      layout: { n: 2 },
+      layoutRevision: second.json().layoutRevision,
+    });
+
+    const forced = await patch({ layout: { n: 4 } });
+    expect(forced.statusCode).toBe(200);
+    expect(forced.json().layout).toEqual({ n: 4 });
+    await app.close();
+  });
+
   it("round-trips an opaque layout object through PATCH and GET", async () => {
     const app = await buildApp();
     const created = await app.inject({
