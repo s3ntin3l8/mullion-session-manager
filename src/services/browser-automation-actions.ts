@@ -394,9 +394,24 @@ function isFileInput(
   return el.tagName === "INPUT" && String(el.type).toLowerCase() === "file";
 }
 
+/** Playwright names a crashed page "Target crashed" or "Page crashed", which
+ * tells an agent neither that the page is gone nor that it can carry on. */
+function explainPageCrash(err: unknown): never {
+  if (err instanceof Error && /(page|target) crashed/i.test(err.message)) {
+    throw new Error("The page crashed. The next browser action starts a new one.", { cause: err });
+  }
+  throw err;
+}
+
+export const executeBrowserAction = (...args: Parameters<typeof runBrowserAction>) =>
+  runBrowserAction(...args).catch(explainPageCrash);
+
+export const executeBrowserFind = (...args: Parameters<typeof runBrowserFind>) =>
+  runBrowserFind(...args).catch(explainPageCrash);
+
 /** `sessionId` is the session whose browser this is: `upload` and `download`
  * with `save` need it to find the session's own directories on this host. */
-export async function executeBrowserAction(
+async function runBrowserAction(
   app: FastifyInstance,
   page: Page,
   body: AgentAction,
@@ -713,7 +728,7 @@ export async function executeBrowserAction(
   };
 }
 
-export async function executeBrowserFind(
+async function runBrowserFind(
   app: FastifyInstance,
   root: SearchRoot,
   body: FindElementsBody,

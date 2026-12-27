@@ -887,6 +887,27 @@ describe("browser route (/ws/browser/:sessionId)", () => {
     await app.close();
   });
 
+  it("tells the panel the browser exited when its page crashes (#4413)", async () => {
+    const { app, port } = await buildAndListen();
+    const { sessionId } = await createProjectAndSession(app);
+
+    const pageCountBefore = launchedPages.length;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/browser/${sessionId}`);
+    const messages = collectMessages(ws);
+    await waitForOpenOrClose(ws);
+    const page = await waitForNewestPage(pageCountBefore);
+    // The url message is sent once the socket is attached to the page.
+    await waitUntilReal(() => messages.some((m) => !m.binary));
+
+    page.emit("crash");
+
+    await waitUntilReal(() =>
+      messages.some((m) => !m.binary && JSON.parse(m.data as string).type === "exited"),
+    );
+    ws.close();
+    await app.close();
+  });
+
   it("sends url + title updates on navigation", async () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
