@@ -694,7 +694,22 @@ export interface WorkspacesSlice {
   // and patches the local workspaces array with the server's response so
   // the restore effect (App.tsx:281) reads fresh data on workspace switch.
   // Does NOT trigger a full workspaces refresh (called frequently).
-  saveWorkspaceLayout: (id: number, layout: Record<string, unknown>) => Promise<void>;
+  // Sends the revision adopted or last saved (#4427), one save per workspace
+  // at a time. A 409 is kept in layoutConflicts until the user chooses.
+  saveWorkspaceLayout: (
+    id: number,
+    layout: Record<string, unknown>,
+  ) => Promise<"saved" | "conflict" | "failed">;
+  // #4427 — the server's copy, after this tab's own saves of it have landed;
+  // the copy in memory if that fails or takes too long.
+  fetchWorkspaceForRestore: (id: number) => Promise<Workspace | undefined>;
+  // The grid now shows this copy: later saves start from its revision.
+  adoptLayoutRevision: (workspace: Workspace) => void;
+  // Workspace id -> the rejected layout.
+  layoutConflicts: Record<number, Record<string, unknown>>;
+  // Set to make the restore effect load that workspace again.
+  layoutReload: { id: number } | null;
+  resolveLayoutConflict: (id: number, choice: "load" | "keep") => Promise<void>;
   // #3537 — replaces a workspace's pinned projects. Applied optimistically,
   // then the server's row; rolled back and rethrown on failure.
   setWorkspacePinnedProjects: (id: number, pinnedProjectIds: number[]) => Promise<void>;

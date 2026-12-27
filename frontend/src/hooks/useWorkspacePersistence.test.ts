@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useWorkspacePersistence } from "./useWorkspacePersistence.js";
+import { useFreshWorkspace } from "./useFreshWorkspace.js";
 import type { DockviewApi } from "dockview-react";
 import type { Workspace } from "../api/index.js";
 
@@ -9,6 +10,10 @@ import type { Workspace } from "../api/index.js";
 // serving both call forms this hook uses: `useDashboardStore.getState()`
 // directly, no selector).
 const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
+const adoptLayoutRevision = vi.fn();
+let layoutReload: { id: number } | null = null;
+const fetchWorkspaceForRestore = vi.fn();
+let layoutConflicts: Record<number, unknown> = {};
 const openRightSidebarView = vi.fn();
 const openRightSidebarTask = vi.fn();
 let sessions: Array<{
@@ -52,6 +57,10 @@ function storeState() {
     devices,
     devicesLoaded,
     saveWorkspaceLayout,
+    adoptLayoutRevision,
+    fetchWorkspaceForRestore,
+    layoutReload,
+    layoutConflicts,
     openRightSidebarView,
     openRightSidebarTask,
     settings: { layoutMode },
@@ -173,6 +182,8 @@ beforeEach(() => {
   devicesLoaded = false;
   layoutMode = "desktop";
   saveWorkspaceLayout.mockClear();
+  layoutReload = null;
+  layoutConflicts = {};
 });
 
 afterEach(() => {
@@ -333,6 +344,7 @@ describe("useWorkspacePersistence", () => {
     expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, { panels: {} });
 
     saveWorkspaceLayout.mockClear();
+    layoutReload = null;
     // The original 800ms debounce timer was cleared by the flush — letting
     // it "fire" on its original schedule must not produce a stale/duplicate
     // save for the workspace we've already navigated away from.
@@ -1073,6 +1085,76 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
 
     expect(api.toJSON).not.toHaveBeenCalled();
+    expect(saveWorkspaceLayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("useWorkspacePersistence — two open dashboards (#4427)", () => {
+  it("sends a layout refused with 409 again, though it has not changed", async () => {
+    vi.useFakeTimers();
+    // By workspace, not "once": an earlier test's hook stays mounted on the
+    // shared mock and its late save must not take the refusal.
+    let refusals = 1;
+    saveWorkspaceLayout.mockImplementation(async (id: number) =>
+      id === 7 && refusals-- > 0 ? "conflict" : undefined,
+    );
+    const { api, fireLayoutChange } = makeMockApi();
+    renderPersistence(api, { activeWorkspaceId: 7, workspaces: [makeWorkspace({ id: 7 })] });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    for (let i = 0; i < 3; i++) {
+      fireLayoutChange();
+      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS));
+    }
+
+    // Refused, sent again, then deduped once it was accepted.
+    expect(saveWorkspaceLayout.mock.calls.filter(([id]) => id === 7)).toHaveLength(2);
+  });
+
+  it("restores the refetched layout on a switch, not the copy it held", async () => {
+    let workspaces = [makeWorkspace(), makeWorkspace({ id: 2, layout: { stale: true } })];
+    fetchWorkspaceForRestore.mockImplementation(async () => {
+      workspaces = [workspaces[0], makeWorkspace({ id: 2, layout: { fresh: true } })];
+    });
+    const { api } = makeMockApi();
+    const setPanelsVersion = makeSetPanelsVersion();
+    const { rerender } = renderHook(
+      ({ id }) =>
+        useWorkspacePersistence({
+          dockviewApi: api,
+          activeWorkspaceId: useFreshWorkspace(id),
+          workspaces,
+          layoutTier: "desktop",
+          setPanelsVersion,
+        }),
+      { initialProps: { id: 1 } },
+    );
+
+    await act(async () => rerender({ id: 2 }));
+
+    expect(api.fromJSON).toHaveBeenLastCalledWith({ fresh: true });
+    expect(api.fromJSON).not.toHaveBeenCalledWith({ stale: true });
+  });
+
+  it("restores a refused arrangement, not the server's, while the notice is up", () => {
+    layoutConflicts = { 1: { mine: true } };
+    const { api } = makeMockApi();
+    renderPersistence(api);
+    expect(api.fromJSON).toHaveBeenLastCalledWith({ mine: true });
+  });
+
+  it("restores again on a reload, discarding the pending save of the replaced layout", () => {
+    vi.useFakeTimers();
+    const { api, fireLayoutChange } = makeMockApi();
+    const { rerender } = renderPersistence(api);
+    vi.advanceTimersByTime(0);
+    fireLayoutChange();
+
+    layoutReload = { id: 1 };
+    rerender();
+    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+
+    expect(api.fromJSON).toHaveBeenCalledTimes(2);
     expect(saveWorkspaceLayout).not.toHaveBeenCalled();
   });
 });

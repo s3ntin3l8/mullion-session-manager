@@ -42,7 +42,8 @@ export function usePostWorkspaceSwitchHighlight({
   // (store.ts's HIGHLIGHT_DURATION_MS); a fresh, different highlight still
   // has a different id and proceeds normally.
   useEffect(() => {
-    if (!dockviewApi) return;
+    // null: the grid still shows the workspace being left (#4427).
+    if (!dockviewApi || activeWorkspaceId === null) return;
     const id = useDashboardStore.getState().highlightedPanelId;
     if (!id) {
       lastHandledHighlightRef.current = null;

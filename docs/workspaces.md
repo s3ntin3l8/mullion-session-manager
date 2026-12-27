@@ -8,6 +8,25 @@ in at most one group, or in none ("No group").
 Order is yours: workspaces keep the order you give them within their group,
 and groups are listed by name.
 
+## Two open dashboards
+
+Two browsers or devices can have Mullion open on the same workspace. A desktop
+or tablet saves a workspace's layout shortly after you change it, and switching
+to a workspace loads the layout the server has at that moment. If the server
+does not answer quickly, the copy the page already holds is shown instead.
+
+An open dashboard is not updated live. If you change a workspace's layout in
+one window while another still shows an older one, the older window's next
+save is refused, and it says that the workspace was changed in another window.
+Nothing is overwritten until you choose:
+
+- **Load that version** replaces your arrangement with the saved one. If that
+  one cannot be fetched, the notice stays and your arrangement is left alone.
+- **Keep mine** saves your arrangement over it.
+
+The two layouts are not merged. Phones and the two-halves view never save a
+layout.
+
 ## Where you manage them
 
 - **The rail's workspace chip.** The chip at the top of the left rail shows

@@ -200,7 +200,11 @@ export function useWorkspacePersistence({
     lastPersistedRef.current.set(workspaceId, json);
     void useDashboardStore
       .getState()
-      .saveWorkspaceLayout(workspaceId, serialized as unknown as Record<string, unknown>);
+      .saveWorkspaceLayout(workspaceId, serialized as unknown as Record<string, unknown>)
+      .then((result) => {
+        // #4427 — refused, so not persisted: the dedupe must not hold it back.
+        if (result === "conflict") lastPersistedRef.current.delete(workspaceId);
+      });
   }, []);
 
   const flushPendingSave = useCallback(
@@ -228,6 +232,10 @@ export function useWorkspacePersistence({
     [persistIfChanged],
   );
 
+  // #4427 — "load that version" / "keep mine" restore the same workspace again.
+  const layoutReload = useDashboardStore((s) => s.layoutReload);
+  const seenReloadRef = useRef(layoutReload);
+
   // Restore the active workspace's saved layout whenever it changes
   // (including the first time dockview itself becomes ready). `workspaces`
   // is deliberately in the dependency array — dockviewApi frequently becomes
@@ -239,9 +247,23 @@ export function useWorkspacePersistence({
   // e.g. after renaming some other workspace.
   useEffect(() => {
     if (!dockviewApi || activeWorkspaceId === null) return;
+    if (seenReloadRef.current !== layoutReload) {
+      seenReloadRef.current = layoutReload;
+      if (layoutReload?.id === activeWorkspaceId) {
+        // The pending save is of the layout the user just chose to replace.
+        clearTimeout(pendingSaveRef.current?.timer);
+        pendingSaveRef.current = null;
+        restoredWorkspaceIdRef.current = null;
+      }
+    }
     if (restoredWorkspaceIdRef.current === activeWorkspaceId) return;
     const workspace = workspaces.find((w) => w.id === activeWorkspaceId);
     if (!workspace) return;
+
+    useDashboardStore.getState().adoptLayoutRevision(workspace);
+    // #4427 — a refused save stays on screen until the user picks a version.
+    const layout =
+      useDashboardStore.getState().layoutConflicts[activeWorkspaceId] ?? workspace.layout;
 
     // Issue #1426 — a restore is the only thing that can clear an earlier
     // phone taint (see phoneTouchedRef's own comment): mark this incoming
@@ -270,8 +292,8 @@ export function useWorkspacePersistence({
     let closedLegacyPanels = false;
     try {
       dockviewApi.clear();
-      if (workspace.layout) {
-        dockviewApi.fromJSON(workspace.layout as unknown as Parameters<DockviewApi["fromJSON"]>[0]);
+      if (layout) {
+        dockviewApi.fromJSON(layout as unknown as Parameters<DockviewApi["fromJSON"]>[0]);
       }
       // Remove any panels that reference killed sessions — the restored
       // layout may have been saved before those sessions were killed.  This
@@ -457,6 +479,7 @@ export function useWorkspacePersistence({
     activeWorkspaceId,
     workspaces,
     flushPendingSave,
+    layoutReload,
     layoutTier,
     setPanelsVersion,
     onLayoutRestored,

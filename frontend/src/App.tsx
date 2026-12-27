@@ -1,5 +1,6 @@
 import { ProjectPreviewPicker } from "./ProjectPreviewMenu.js";
 import { ActionBanner } from "./ActionBanner.js";
+import { LayoutConflictBanner } from "./LayoutConflictBanner.js";
 import { Suspense, useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { DockviewReact } from "dockview-react";
@@ -72,6 +73,7 @@ import { useReportTerminalPalette } from "./hooks/useReportTerminalPalette.js";
 import { RightSidebar } from "./right-sidebar/RightSidebar.js";
 import { openDevicePaneIds, useLeaveStaleDeviceScreen } from "./devicePanels.js";
 import { useWorkspacePersistence } from "./hooks/useWorkspacePersistence.js";
+import { useFreshWorkspace } from "./hooks/useFreshWorkspace.js";
 import {
   isCompactTier,
   presentationFor,
@@ -410,10 +412,14 @@ export function App() {
   // restore effect does not re-run for it.
   const [firstLayoutRestored, setFirstLayoutRestored] = useState(false);
   const markLayoutRestored = useCallback(() => setFirstLayoutRestored(true), []);
+  // #4427 — the grid follows a switch once the server's layout has arrived.
+  // `settledWorkspaceId` is null meanwhile, so nothing opens into the old grid.
+  const shownWorkspaceId = useFreshWorkspace(activeWorkspaceId);
+  const settledWorkspaceId = shownWorkspaceId === activeWorkspaceId ? activeWorkspaceId : null;
   const { restoringRef, restoredWorkspaceIdRef, liftPhoneTaint, isSaveSuspended } =
     useWorkspacePersistence({
       dockviewApi,
-      activeWorkspaceId,
+      activeWorkspaceId: shownWorkspaceId,
       workspaces,
       layoutTier,
       setPanelsVersion,
@@ -584,7 +590,7 @@ export function App() {
     settings,
     dockviewApi,
     layoutTier,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     projects,
     restoringRef,
     restoredWorkspaceIdRef,
@@ -596,7 +602,7 @@ export function App() {
   // phone, on a client that saves the layout. Same gates as above.
   useApplyPendingOpens({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     presentation: layoutPresentation,
     sessions,
     sessionsLoaded,
@@ -655,12 +661,12 @@ export function App() {
   useFoldHalves({
     dockviewApi,
     presentation: layoutPresentation,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     panelsVersion,
     isRestored: () =>
       !restoringRef.current &&
-      activeWorkspaceId !== null &&
-      restoredWorkspaceIdRef.current === activeWorkspaceId,
+      settledWorkspaceId !== null &&
+      restoredWorkspaceIdRef.current === settledWorkspaceId,
     sessionsLoaded,
     reopenSession: (sessionId) => {
       const session = useDashboardStore.getState().sessions.find((x) => x.id === sessionId);
@@ -716,7 +722,7 @@ export function App() {
   // own header comment for the full ordering/coupling contract.
   useSessionDeepLink({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     sessionsLoaded,
     sessions,
     workspaces,
@@ -748,7 +754,7 @@ export function App() {
   const pushRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   usePushSessionOpen({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     sessionsLoaded,
     sessionsRef,
     onOpenSessionRef,
@@ -766,7 +772,7 @@ export function App() {
   // one's, for the full argument.
   useOpenSessionRequest({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     sessionsLoaded,
     sessions,
     onOpenSession,
@@ -784,7 +790,7 @@ export function App() {
   // own). Same ordering contract as the hook above.
   useOpenTaskRequest({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     onOpenTask,
     restoringRef,
     restoredWorkspaceIdRef,
@@ -792,7 +798,7 @@ export function App() {
   // Issues #2016/#2018 — resolves requestOpenPreview, same contract again.
   useOpenPreviewRequest({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     onOpenPreview,
     restoringRef,
     restoredWorkspaceIdRef,
@@ -807,7 +813,7 @@ export function App() {
   // to usePostWorkspaceSwitchHighlight; called here, where the effect was.
   usePostWorkspaceSwitchHighlight({
     dockviewApi,
-    activeWorkspaceId,
+    activeWorkspaceId: settledWorkspaceId,
     sessions,
     layout,
     projects,
@@ -1377,6 +1383,7 @@ export function App() {
           </button>
         </div>
       )}
+      <LayoutConflictBanner />
       <ResourceAlertBanner
         onOpenStorage={() => openSettings("storage")}
         onOpenServerInfo={() => openSettings("server")}
