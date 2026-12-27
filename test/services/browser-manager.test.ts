@@ -570,6 +570,43 @@ describe("BrowserManager", () => {
       await expect(withHook.getOrLaunch(target(1))).resolves.toBeDefined();
     });
 
+    it("loads the other cookies when the browser rejects one, reporting only the count", async () => {
+      const cookie = (name: string) => ({
+        name,
+        value: `value-of-${name}`,
+        domain: "example.com",
+        path: "/",
+        httpOnly: true,
+        secure: true,
+      });
+      const cookies = [cookie("first"), cookie("bad"), cookie("last")];
+      const accepted: string[] = [];
+      const onCookieLoadError = vi.fn();
+      const withHook = new BrowserManager({
+        enabled: true,
+        maxContexts: 2,
+        dataDir,
+        loadCookies: vi.fn().mockResolvedValue(cookies),
+        onCookieLoadError,
+      });
+      const addCookies = vi
+        .spyOn(FakeContext.prototype, "addCookies")
+        .mockImplementation(async (batch) => {
+          const names = (batch as typeof cookies).map((c) => c.name);
+          if (names.includes("bad")) throw new Error("Invalid cookie fields: bad");
+          accepted.push(...names);
+        });
+
+      await withHook.getOrLaunch(target(1));
+      addCookies.mockRestore();
+
+      expect(accepted).toEqual(["first", "last"]);
+      expect(onCookieLoadError).toHaveBeenCalledExactlyOnceWith(
+        1,
+        new Error("Skipped 1 of 3 cookies the browser rejected"),
+      );
+    });
+
     it("never calls loadCookies when it isn't provided", async () => {
       // `manager` (the describe block's default instance) has no loadCookies
       // configured — this just confirms launching still works with none.

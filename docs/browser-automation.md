@@ -361,6 +361,8 @@ To bypass the need for agents to write fragile CSS/XPath selectors:
 To facilitate logging into corporate or personal staging environments, users can import cookies from their real browser profile (Chrome or Firefox) on the host, or upload a cookie export directly.
 
 - **Storage & Retrieval:** Profile paths and metadata are saved in the `browser_cookies` table; the cookie values themselves are encrypted at rest via `app.encryption` (AES-256-GCM, when `DB_ENCRYPTION_KEY` is set — same convention as other encrypted-at-rest tables). Actual cookies are decrypted and loaded directly into the Playwright browser context when the project's browser launches (`BrowserManager.getOrLaunch`).
+- **Re-import older profiles:** profiles imported before Mullion handled Chrome's cookie database version 24 (Chrome 130+) and Firefox's schema version 16 (Firefox 142+) hold wrong values. Delete and import them again.
+- **Rejected cookies:** a cookie the browser refuses is skipped, and the number skipped is logged; the others still load.
 - **Endpoints:**
   - **`GET /api/projects/:projectId/browser-cookies`**: List imported cookie profiles for a project. Returns metadata summaries only; decrypted cookie values are **never** returned.
   - **`POST /api/projects/:projectId/browser-cookies/import`**: Synchronously parse and import cookies from a browser profile _path_ on the host's filesystem. Local-host projects only — a remote-hosted project's profile path lives on the agent's disk, not this process's; use Upload instead.
