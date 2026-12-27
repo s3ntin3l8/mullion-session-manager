@@ -93,6 +93,9 @@ describe("project setup: previewing again keeps unsaved work (#4422)", () => {
 
   it("renames an applied, never-pushed branch and names it until the next apply", async () => {
     const applied = await previewAndApply();
+    // A new base, so the second round's commit cannot get the first one's sha when
+    // both are made within the same second.
+    git(repoDir, ["commit", "--allow-empty", "-m", "next"]);
 
     const again = await preview();
     expect(again.statusCode).toBe(200);
