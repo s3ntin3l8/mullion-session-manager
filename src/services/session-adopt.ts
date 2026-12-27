@@ -162,9 +162,10 @@ async function adopt(app: FastifyInstance, id: string): Promise<AdoptOutcome> {
     attachParamsFromRow(app, row, project, app.pty.storedPtySize(id) ?? FALLBACK_SIZE),
   );
 
-  // spawnOutcome() is the attach attempt's own result: a genuine failure
-  // (missing dtach, vanished cwd) rejects with its real cause instead of
-  // reading as a retryable "unverifiable" forever.
+  // spawnOutcome() is the attach attempt's own result: a failure that throws
+  // rejects with its real cause instead of reading as a retryable
+  // "unverifiable" forever. The session's cwd may be gone by now; the attach
+  // client does not start in it.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timeout">((resolve) => {
     timer = setTimeout(() => resolve("timeout"), ADOPT_SETTLE_TIMEOUT_MS);

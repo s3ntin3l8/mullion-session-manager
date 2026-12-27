@@ -3,6 +3,9 @@
 import { plainNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { createServer } from "node:net";
+import path from "node:path";
+import { existsSync } from "node:fs";
 import type * as ChildProcess from "node:child_process";
 import { buildTestApp } from "../helpers/app.js";
 import { hosts, projects, sessions, tasks } from "../../src/db/schema.js";
@@ -83,6 +86,32 @@ describe("adoptSurvivingSession (issue #2271)", () => {
     await adoptSurvivingSession(app, id);
 
     expect(getOrCreate).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/work/p" }));
+  });
+
+  it("attaches to a live master whose launch directory has been deleted (#4434)", async () => {
+    const app = await buildTestApp();
+    const { id } = seed(app, { cwd: "/work/p/deleted-worktree" });
+    vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
+    // A listening socket, so the real attach path finds the master alive.
+    const master = createServer();
+    await new Promise<void>((resolve) =>
+      master.listen(path.join(app.pty.sessionsDir, `${id}.sock`), resolve),
+    );
+    ptyMock.spawn.mockClear();
+    try {
+      await expect(adoptSurvivingSession(app, id)).resolves.toBe("adopted");
+
+      expect(ptyMock.spawn).toHaveBeenCalledExactlyOnceWith(
+        "dtach",
+        expect.arrayContaining(["-a"]),
+        expect.objectContaining({ cwd: app.pty.sessionsDir }),
+      );
+      expect(existsSync(app.pty.sessionsDir)).toBe(true);
+      expect(app.pty.get(id)?.isAlive).toBe(true);
+    } finally {
+      await app.close();
+      master.close();
+    }
   });
 
   it("never respawns a session whose scope is gone", async () => {

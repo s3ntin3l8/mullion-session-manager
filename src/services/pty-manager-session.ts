@@ -1648,7 +1648,9 @@ export class SessionRuntime {
         name: "xterm-256color",
         cols: this.cols,
         rows: this.rows,
-        cwd: this.cwd,
+        // Not this.cwd: the program may have deleted its launch directory
+        // (a merged worktree), and node-pty then exits before dtach runs.
+        cwd: this.sessionsDir,
         // This dtach client is I/O-proxy-only (it attaches to an
         // already-running shell rather than spawning a new one), so this
         // env has no functional effect on the session's own commands. Kept
