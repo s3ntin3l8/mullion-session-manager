@@ -914,14 +914,18 @@ function createSender() {
     },
     deliver(messages) {
       enqueue(() => {
-        delivery = deliverStop(
-          process.env.MULLION_HOOK_SOCKET,
-          process.env.MULLION_HOOK_TOKEN,
-          messages.map((message) => boundMessage(message)),
-          undefined,
-          stopRetryDelays(TURN_END_RETRY_DELAYS_MS),
-          { signal: turn.signal, retryUnanswered: true },
-        );
+        // Keeps any earlier turn end, so `newTurn` waits for all of them.
+        delivery = Promise.all([
+          delivery,
+          deliverStop(
+            process.env.MULLION_HOOK_SOCKET,
+            process.env.MULLION_HOOK_TOKEN,
+            messages.map((message) => boundMessage(message)),
+            undefined,
+            stopRetryDelays(TURN_END_RETRY_DELAYS_MS),
+            { signal: turn.signal, retryUnanswered: true },
+          ),
+        ]).then(() => {});
       });
     },
     newTurn() {

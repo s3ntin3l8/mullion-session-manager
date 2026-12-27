@@ -20,6 +20,9 @@ describe("opencode-plugin.js turn-end delivery", () => {
   let received: string[];
   let attempts: number;
   let refuse: number;
+  /** Turn ends to take and then close without any reply. */
+  let unanswered: number;
+  let deliveryIds: string[];
   let cleanup: (() => Promise<void>) | undefined;
 
   beforeEach(async () => {
@@ -28,6 +31,8 @@ describe("opencode-plugin.js turn-end delivery", () => {
     received = [];
     attempts = 0;
     refuse = 0;
+    unanswered = 0;
+    deliveryIds = [];
     finalText = undefined;
     server = net.createServer((socket) => {
       sockets.push(socket);
@@ -50,6 +55,12 @@ describe("opencode-plugin.js turn-end delivery", () => {
             delivery = message.deliveryId !== undefined;
             if (!delivery) continue;
             attempts += 1;
+            deliveryIds.push(message.deliveryId!);
+            if (unanswered > 0) {
+              unanswered -= 1;
+              socket.end();
+              return;
+            }
             if (refuse > 0) {
               refuse -= 1;
               socket.end(`${JSON.stringify({ ack: "refused" })}\n`);
@@ -95,6 +106,15 @@ describe("opencode-plugin.js turn-end delivery", () => {
     fake.push(ev("session.execution.succeeded", { sessionID: "1" }));
     await expect.poll(() => received).toEqual(["progress", "agent_session"]);
     expect(attempts).toBe(3);
+  });
+
+  it("retries an unanswered turn end with the same delivery id", async () => {
+    process.env.MULLION_FORWARDER_STOP_RETRY_DELAYS_MS = "10,10";
+    unanswered = 1;
+    const fake = await start();
+    fake.push(ev("session.execution.succeeded", { sessionID: "1" }));
+    await expect.poll(() => received).toEqual(["progress", "agent_session"]);
+    expect(deliveryIds).toEqual([deliveryIds[0], deliveryIds[0]]);
   });
 
   it("shortens an oversized final message in a delivered turn end", async () => {
