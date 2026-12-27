@@ -9,6 +9,7 @@ import { hosts, projects, sessions, tasks } from "../../src/db/schema.js";
 import {
   adoptActiveTaskSessions,
   adoptSurvivingSession,
+  attachParamsFromRow,
 } from "../../src/services/session-adopt.js";
 import { reconcileTasks } from "../../src/services/task-reconciler.js";
 import type { SessionLiveness } from "../../src/services/session-process.js";
@@ -50,6 +51,34 @@ function stubAdoptable(app: App, liveness: SessionLiveness) {
   }) as unknown as typeof app.pty.getOrCreate);
   return { isMasterAliveState, getOrCreate, tracked };
 }
+
+describe("attachParamsFromRow background limits (issue #4193)", () => {
+  const background = async (over: Partial<typeof sessions.$inferInsert>) => {
+    const app = await buildTestApp();
+    const { project, row } = seed(app, over);
+    return attachParamsFromRow(app, row, project, { cols: 80, rows: 24 }).background;
+  };
+
+  it("keeps them for a replacement, which has only the column", async () => {
+    await expect(background({ background: true })).resolves.toBe(true);
+  });
+
+  it("keeps them for a child from before the column", async () => {
+    const app = await buildTestApp();
+    const { project, row: parent } = seed(app);
+    const [child] = app.db
+      .insert(sessions)
+      .values({ projectId: project.id, command: "claude", parentSessionId: parent.id })
+      .returning()
+      .all();
+    const params = attachParamsFromRow(app, child, project, { cols: 80, rows: 24 });
+    expect(params.background).toBe(true);
+  });
+
+  it("sets none for a session a human started", async () => {
+    await expect(background({})).resolves.toBeUndefined();
+  });
+});
 
 describe("adoptSurvivingSession (issue #2271)", () => {
   afterEach(() => {

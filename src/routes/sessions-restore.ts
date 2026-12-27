@@ -19,6 +19,7 @@ import {
 } from "../services/session-store.js";
 import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
+import { runsInBackground } from "../services/session-adopt.js";
 import { adapterCanRestoreConversation } from "../services/hook-adapters/index.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveSessionHostId, withLiveStatus } from "../services/session-live-info.js";
@@ -51,7 +52,7 @@ export function replacementLaunchOptions(app: FastifyInstance, row: SessionRow) 
     smallModel: row.smallModel ?? undefined,
     env: parseEnv(row.env),
     // A replaced child relaunches with the constraints it had.
-    background: row.parentSessionId !== null ? true : undefined,
+    background: runsInBackground(row) ? true : undefined,
     // #4628 — and with the GitHub access it had.
     githubRole: decideSessionGithubRole(app, row),
   };

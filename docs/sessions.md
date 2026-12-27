@@ -386,11 +386,11 @@ quota either way. Sessions a human starts are unchanged.
   setting. Only a systemd host has these limits; an agent host on a build that
   predates them still starts the child, without them.
 - Relaunching a child from its row (promote, restore) keeps the limits, and so
-  does a handoff or side session
-  started from it. A child whose parent was killed with
-  "detach" no longer has a parent, so a later relaunch is unconstrained.
-- A restore, promote or handoff session has no parent of its own, so it is
-  unconstrained if it is relaunched again later.
+  does a handoff or side session started from it.
+- Such a replacement has no parent, so killing the old parent does not kill it.
+  Its row records the limits, so it keeps them when it is relaunched again, as
+  does a child whose parent was killed with "detach" (children created before
+  the row recorded this lose them then).
 - Scopes that are already running are not changed.
 
 ### The shared background limit

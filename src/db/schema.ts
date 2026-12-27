@@ -918,6 +918,10 @@ export const sessions = sqliteTable(
     // parentSessionId so it carries no child permissions, no kill cascade, and
     // is not inherited by this session's children or by a later handoff.
     transcriptSourceSessionId: integer("transcript_source_session_id"),
+    // Issue #4193 — launched with the background limits. A restore, promote or
+    // handoff replacement has no parent, so only this says so. Read it through
+    // `runsInBackground`, which also covers children from before the column.
+    background: integer("background", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     index("sessions_task_id_idx").on(table.taskId),

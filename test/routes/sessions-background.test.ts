@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import os from "node:os";
+import type * as SessionHandoff from "../../src/services/session-handoff.js";
 import {
   createInternalPtyHarness,
   createInternalChildProcessHarness,
@@ -14,8 +15,14 @@ vi.mock("node-pty", () => ptyHarness.mockModule());
 vi.mock("node:child_process", async (importOriginal) =>
   childProcessHarness.mockModule(await importOriginal()),
 );
+// A handoff needs a source transcript; the fake agent never writes one.
+vi.mock("../../src/services/session-handoff.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionHandoff>()),
+  readHandoffTranscript: async () => ({ ok: true, entries: [], truncatedFromRead: false }),
+}));
 
 const { buildApp } = await import("../../src/app.js");
+const { createGitRepo } = await import("../helpers/git-fixture-repo.js");
 const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { spawn } = await import("node:child_process");
@@ -58,32 +65,76 @@ async function createSession(payload: Record<string, unknown>): Promise<number> 
 }
 
 /** A top-level session and its child, each sending a `background` to be ignored. */
-async function createFamily() {
+async function createFamily(cwd = "/tmp", command = "bash") {
   app = await buildApp();
   const project = await app.inject({
     method: "POST",
     url: "/api/projects",
-    payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
+    payload: { allowDuplicate: true, createDir: true, name: "p", cwd },
   });
   const base = { projectId: project.json().id };
   const parent = await createSession({ ...base, background: true });
-  const child = await createSession({ ...base, parentSessionId: parent, background: false });
+  const childBody = { ...base, command, parentSessionId: parent, background: false };
+  const child = await createSession(childBody);
   return { parent, child };
 }
+
+async function post(url: string, payload?: object): Promise<number> {
+  const res = await app.inject({ method: "POST", url, payload });
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json().id;
+}
+
+/** Restore after a host reboot: a launch that reads only the row. */
+function restore(id: number): Promise<number> {
+  const interrupted = { status: "exited" as const, interruptedAt: new Date() };
+  app.db.update(sessions).set(interrupted).where(eq(sessions.id, id)).run();
+  return post(`/api/sessions/${id}/restore`);
+}
+
+const rowOf = (id: number) => app.db.select().from(sessions).where(eq(sessions.id, id)).get()!;
+
+const replacements = [
+  { name: "restored", replace: restore },
+  {
+    name: "promoted",
+    replace: (id: number) =>
+      post(`/api/sessions/${id}/promote`, { baseRef: "main", branchName: "feature/bg" }),
+  },
+  {
+    name: "handed-off",
+    replace: (id: number) =>
+      post(`/api/sessions/${id}/handoff`, { command: "bash", mode: "continue" }),
+  },
+];
 
 // Booting real apps is past the default timeout on a loaded host.
 describe("background priority for child sessions", { timeout: 60_000 }, () => {
   afterEach(() => app.close());
 
-  it("constrains only the child, and keeps that through a restore", async () => {
-    const { parent, child } = await createFamily();
-    expectLimits(parent, child);
-    const interrupted = { status: "exited" as const, interruptedAt: new Date() };
-    app.db.update(sessions).set(interrupted).where(eq(sessions.id, child)).run();
+  it.each(replacements)(
+    "keeps the limits on a $name child's replacement, and on its replacements",
+    async ({ name, replace }) => {
+      const cwd = name === "promoted" ? createGitRepo() : "/tmp";
+      const { parent, child } = await createFamily(cwd, name === "handed-off" ? "claude" : "bash");
+      expectLimits(parent, child);
 
-    const res = await app.inject({ method: "POST", url: `/api/sessions/${child}/restore` });
-    expect(res.statusCode).toBe(201);
-    expectLimits(parent, res.json().id);
+      const first = await replace(child);
+      expectLimits(parent, first);
+      expect(rowOf(first).parentSessionId).toBeNull();
+      await app.inject({ method: "DELETE", url: `/api/sessions/${parent}?cascade=kill` });
+      expect(rowOf(parent).status).toBe("killed");
+      expect(rowOf(first).status).toBe("active");
+
+      const second = await restore(first);
+      expectLimits(parent, second);
+      expectLimits(parent, await restore(second));
+    },
+  );
+
+  it("leaves a session a human started unlimited through a restore", async () => {
+    const { parent } = await createFamily();
+    expect(scopeArgs(await restore(parent))).not.toContain("--slice=");
   });
 });
 
