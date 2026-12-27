@@ -226,7 +226,7 @@ describe("reconcileTasks — an auto-rebase attempt an outage interrupted (#4285
     const now = row(app, task.id);
     expect(now.reviewRunId).toBeNull();
     expect(now.mergeError).toContain("the host did not answer");
-    expect(now.rebaseAttempts).toBe(1);
+    expect(now.rebaseAttempts).toBe(task.rebaseAttempts);
     expect(create).not.toHaveBeenCalled();
   });
 
