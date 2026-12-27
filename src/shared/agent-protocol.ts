@@ -80,6 +80,8 @@ export const AGENT_LAUNCH_OPTIONS = [
   "skipPermissions",
   "initialPrompt",
   "seedPrompt",
+  // An agent that strips it starts a new conversation instead of resuming.
+  "resumeAgentSessionId",
   "projectId",
   "env",
   "briefingOverride",

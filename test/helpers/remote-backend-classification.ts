@@ -10,6 +10,8 @@ export const MUTATING_AS_VALUE = ["prompt", "interrupt"];
 export const READ_ONLY = [
   "liveStatus",
   "liveness",
+  "restoreInfo",
+  "cwdExists",
   "compareWorktreePaths",
   "getScrollback",
   "getRenderedScrollback",

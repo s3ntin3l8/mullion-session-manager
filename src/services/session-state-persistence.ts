@@ -427,3 +427,25 @@ export function readStoredRestoreInfo(
         : null,
   };
 }
+
+/** What one host knows about a dead session and its own reboot. */
+export interface RestoreInfo {
+  /** The boot id stored for the session and the current one are both known and differ. */
+  rebooted: boolean;
+  agentSessionId: string | null;
+}
+
+/**
+ * Answered by the host that owns the session, from its own state file and boot
+ * id: the primary for a local session, the agent for a remote one
+ * (`POST /internal/sessions/restore-info`).
+ */
+export function readRestoreInfo(sessionsDir: string, id: string): RestoreInfo {
+  const currentBootId = readHostBootId();
+  const stored = readStoredRestoreInfo(sessionsDir, id);
+  return {
+    rebooted:
+      currentBootId !== null && stored.hostBootId !== null && stored.hostBootId !== currentBootId,
+    agentSessionId: stored.agentSessionId,
+  };
+}

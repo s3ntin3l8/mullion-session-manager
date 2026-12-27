@@ -1139,9 +1139,8 @@ export async function sessionsRoute(app: FastifyInstance) {
 
       // Issue #271 follow-up — attempt full-context transfer BEFORE deciding
       // the seed delivery channel below, since a successful transfer changes
-      // what that channel should even send. Local-only (SessionBackend.spawn
-      // never forwards resumeAgentSessionId to a remote host — see its own
-      // doc comment), and only for a session whose adapter can resume by id
+      // what that channel should even send. Local-only (the transfer has
+      // no remote side), and only for a session whose adapter can resume by id
       // (currently opencode) AND whose live agentSessionId is actually
       // known (populated by the "agent_session" hook — absent before the
       // session's first turn, or for any non-opencode agent). Never blocks

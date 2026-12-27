@@ -721,7 +721,11 @@ running process back, but it can bring the _work_ back:
   id. When the reconciler finds a session's scope gone and the stored boot id
   differs from the current one, it marks the row `exited` **and** sets
   `interruptedAt` (and keeps the conversation id as `restoreAgentSessionId`)
-  before the state file is cleaned up.
+  before the state file is cleaned up. For a session on a remote host the agent
+  answers both from its own state file and boot id
+  (`POST /internal/sessions/restore-info`). Until then a terminal pane that
+  reconnects to the rebooted agent is told the session ended, rather than
+  starting it again.
 - A session so marked reads **interrupted by reboot** in the sidebar and offers
   **Restore session** in its `⋯` menu (`POST /api/sessions/:id/restore`).
 - Restore starts a **replacement** session (a new id, like Promote: the old one's
@@ -732,6 +736,8 @@ running process back, but it can bring the _work_ back:
   An isolated session's worktree is handed to the replacement. If the working
   directory no longer exists, restore refuses with the path rather than starting
   something that fails.
+  The replacement runs on the session's own host, never another. An agent too
+  old to take the conversation id refuses the launch and asks to be updated.
 
 | CLI         | Restore                                                  |
 | ----------- | -------------------------------------------------------- |
@@ -741,10 +747,11 @@ running process back, but it can bring the _work_ back:
 | Codex, agy  | relaunched fresh                                         |
 
 Restore is never automatic, and it is deliberately narrow: only an interactive
-terminal session on the **local** host qualifies. A dock control has its own start
-control, a Task Master session belongs to the task reconciler, and a remote agent's
-reboot is not observed yet. Anything the reconciler cannot positively attribute to
-a reboot (no stored boot id, an unreadable one, a non-Linux host) is a plain exit.
+terminal session qualifies, on the local host or a remote one. A dock control has
+its own start control, and a Task Master session belongs to the task reconciler.
+Anything the reconciler cannot positively attribute to a reboot (no stored boot id,
+an unreadable one, a non-Linux host, an agent that is too old or does not answer)
+is a plain exit.
 
 ## Side sessions and handoff
 

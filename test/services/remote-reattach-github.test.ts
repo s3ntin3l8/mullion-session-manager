@@ -31,7 +31,7 @@ describe("remote terminal attach of a restricted session", () => {
     const getOrCreate = vi.fn((_opts: unknown) => {
       throw stop;
     });
-    const app = { pty: { get: () => undefined, getOrCreate } };
+    const app = { pty: { get: () => undefined, getOrCreate, sessionsDir: "/nonexistent" } };
     const base = { id: "1", cwd: "/w", command: "bash", cols: 80, rows: 24 };
 
     for (const githubAuthMode of ["task", undefined] as const) {

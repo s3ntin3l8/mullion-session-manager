@@ -38,6 +38,8 @@ const READ_ONLY_CALLS: Record<
 > = {
   liveStatus: (b) => b.liveStatus(["1"] as never, 1000 as never),
   liveness: (b) => b.liveness(["1"] as never),
+  restoreInfo: (b) => b.restoreInfo(["1"] as never),
+  cwdExists: (b) => b.cwdExists("/x" as never),
   compareWorktreePaths: (b) =>
     b.compareWorktreePaths("/w" as never, [{ id: "1", cwd: "/x" }] as never),
   getScrollback: (b) => b.getScrollback("1" as never),

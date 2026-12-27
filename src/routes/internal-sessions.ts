@@ -7,6 +7,7 @@ import {
   readSessionTranscript,
 } from "../services/session-transcript.js";
 import { readSubagentTranscript } from "../services/subagent-transcripts.js";
+import { readRestoreInfo } from "../services/session-state-persistence.js";
 import { readSessionUsage, type UsageState } from "../services/session-usage.js";
 import { expandHome } from "../services/project-config.js";
 import { setSessionPalette } from "../services/terminal-query-reply.js";
@@ -40,6 +41,7 @@ import {
   sessionGithubAuthSchema,
   liveStatusSchema,
   livenessSchema,
+  restoreInfoSchema,
   terminateSchema,
   promptSchema,
   waitOutputSchema,
@@ -127,6 +129,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         skipPermissions,
         initialPrompt,
         seedPrompt,
+        resumeAgentSessionId,
         projectId,
         env,
         briefingOverride,
@@ -234,6 +237,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         skipPermissions,
         initialPrompt,
         seedPrompt,
+        resumeAgentSessionId,
         projectId,
         env,
         briefingOverride,
@@ -475,6 +479,18 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       const { ids } = request.body;
       return app.pty.isMasterAliveBatch(ids);
     },
+  );
+
+  // For sessions the primary's reconciler found dead: whether THIS host has
+  // rebooted since each was last written, and the conversation id it had. Only
+  // this host has the state files and the boot id.
+  app.post<{ Body: LivenessBody }>(
+    "/internal/sessions/restore-info",
+    { ...INTERNAL_RATE_LIMIT, schema: restoreInfoSchema },
+    async (request) =>
+      Object.fromEntries(
+        request.body.ids.map((id) => [id, readRestoreInfo(app.pty.sessionsDir, id)]),
+      ),
   );
 
   // Mirrors DELETE /api/sessions/:id's app.pty.terminate call — fully ends
