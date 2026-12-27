@@ -26,7 +26,9 @@ interface TitleMessage {
 interface ErrorMessage {
   type: "error";
   message: string;
-  /** `binding_unavailable`: the session's recorded browser target is gone. */
+  /** Set when the attach was refused (`attach_refused`, or
+   * `binding_unavailable`: the session's recorded browser target is gone). An
+   * error without one leaves an attached socket open. */
   code?: string;
 }
 // Page -> host clipboard, sent by the server only in reply to this pane's
@@ -215,7 +217,7 @@ export function BrowserPane(props: {
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
-    let bindingBlocked = false;
+    let attachRefused = false;
 
     function paintFrame(data: ArrayBuffer) {
       if (!ctx) return;
@@ -259,12 +261,19 @@ export function BrowserPane(props: {
       );
       socket.binaryType = "arraybuffer";
       ws = socket;
+      // The server accepts the socket before it knows whether it can attach,
+      // so only the first url message or frame proves that it did.
+      let attached = false;
+      function markAttached(): void {
+        if (attached) return;
+        attached = true;
+        reconnectAttempt = 0;
+        setLastError(null);
+      }
 
       socket.addEventListener("open", () => {
-        reconnectAttempt = 0;
-        bindingBlocked = false;
+        attachRefused = false;
         setStatus("open");
-        setLastError(null);
         setBindingError(null);
         flushNavigateRef.current();
       });
@@ -274,15 +283,17 @@ export function BrowserPane(props: {
           const message = parseControlMessage(event.data);
           if (!message) return;
           if (message.type === "url") {
+            markAttached();
             setAddressInput(isBlankAddress(message.url) ? "" : message.url);
             onUrlChangeRef.current?.(message.url);
           } else if (message.type === "title") onTitleChangeRef.current?.(message.title);
           else if (message.type === "exited") setStatus("failed");
           else if (message.type === "error") {
             if (message.code === "binding_unavailable") {
-              bindingBlocked = true;
+              attachRefused = true;
               setBindingError(message.message);
             } else {
+              if (message.code === "attach_refused") attachRefused = true;
               setLastError(message.message);
             }
           } else if (message.type === "clipboard") {
@@ -305,14 +316,15 @@ export function BrowserPane(props: {
           }
           return;
         }
+        markAttached();
         paintFrame(event.data as ArrayBuffer);
       });
 
       socket.addEventListener("close", () => {
         if (destroyed) return;
-        // The server refused the attach with a reason only an unbind clears;
-        // reconnecting would just hit it again.
-        if (bindingBlocked) {
+        // The server refused the attach and said why; reconnecting would just
+        // hit it again, so that is left to Retry (or Re-bind).
+        if (attachRefused) {
           setStatus("failed");
           return;
         }
@@ -332,7 +344,7 @@ export function BrowserPane(props: {
     retryRef.current = () => {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectAttempt = 0;
-      bindingBlocked = false;
+      setLastError(null);
       connect();
     };
 
@@ -802,7 +814,9 @@ export function BrowserPane(props: {
             onBlur={() => setKeyboardOpen(false)}
           />
         )}
-        {lastError && <div className="browser-pane-error-toast">{lastError}</div>}
+        {lastError && (status !== "failed" || bindingError) && (
+          <div className="browser-pane-error-toast">{lastError}</div>
+        )}
         {bindingError && (
           <div className="terminal-status-overlay failed" role="alert">
             <WifiOffIcon size={22} style={{ color: "var(--r)" }} />
@@ -845,6 +859,7 @@ export function BrowserPane(props: {
               <>
                 <WifiOffIcon size={22} style={{ color: "var(--r)" }} />
                 <span className="terminal-status-text">Disconnected</span>
+                {lastError && <span className="terminal-status-subtext">{lastError}</span>}
                 <button className="terminal-status-retry" onClick={() => retryRef.current()}>
                   <RefreshIcon size={13} />
                   Retry now

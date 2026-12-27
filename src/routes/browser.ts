@@ -69,10 +69,14 @@ export function proxyToRemoteBrowser(
     attachDone();
     if (browserSocket.readyState === browserSocket.OPEN) browserSocket.close();
   };
+  // A failure once the upstream is open is a dropped stream, not a refusal:
+  // without the code the pane reconnects.
+  let opened = false;
   const fail = (message: string): void => {
     attachDone();
     if (browserSocket.readyState === browserSocket.OPEN) {
-      browserSocket.send(JSON.stringify({ type: "error", message }));
+      const code = opened ? undefined : "attach_refused";
+      browserSocket.send(JSON.stringify({ type: "error", code, message }));
       browserSocket.close();
     }
   };
@@ -159,6 +163,7 @@ export function proxyToRemoteBrowser(
     closeUpstream();
   });
   upstream.on("open", () => {
+    opened = true;
     clearTimeout(openTimer);
     // A viewer that left while the upstream was connecting binds nothing.
     if (browserSocket.readyState !== browserSocket.OPEN) {
@@ -167,9 +172,8 @@ export function proxyToRemoteBrowser(
       return;
     }
     if (!recordBindingOrRelease(app, sessionId, target, attachDone)) {
-      browserSocket.send(
-        JSON.stringify({ type: "error", message: "Could not bind this session to its browser" }),
-      );
+      const message = "Could not bind this session to its browser";
+      browserSocket.send(JSON.stringify({ type: "error", code: "attach_refused", message }));
       closeUpstream();
       browserSocket.close();
     }
@@ -221,7 +225,7 @@ export async function browserRoute(app: FastifyInstance): Promise<void> {
                 JSON.stringify({
                   type: "error",
                   message: resolved.message,
-                  ...(resolved.code ? { code: resolved.code } : {}),
+                  code: resolved.code ?? "attach_refused",
                 }),
               );
               socket.close();

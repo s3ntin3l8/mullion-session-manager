@@ -422,7 +422,8 @@ export async function attachSocketToBrowser(
     attachDone();
     app.log.error({ err, sessionId, target }, "failed to launch target browser");
     if (socket.readyState === socket.OPEN) {
-      socket.send(JSON.stringify({ type: "error", message: (err as Error).message }));
+      const { message } = err as Error;
+      socket.send(JSON.stringify({ type: "error", code: "attach_refused", message }));
       socket.close();
     }
     return;
@@ -443,9 +444,8 @@ export async function attachSocketToBrowser(
   if (app.hasDecorator("db")) {
     if (!recordBindingOrRelease(app, sessionId, target, attachDone)) {
       if (socket.readyState === socket.OPEN) {
-        socket.send(
-          JSON.stringify({ type: "error", message: "Could not bind this session to its browser" }),
-        );
+        const message = "Could not bind this session to its browser";
+        socket.send(JSON.stringify({ type: "error", code: "attach_refused", message }));
         socket.close();
       }
       return;
