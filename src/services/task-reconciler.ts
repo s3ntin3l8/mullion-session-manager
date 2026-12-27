@@ -67,6 +67,7 @@ import { processHermesDispatch, processHermesRuns } from "./task-reconciler-herm
 import { finishMergedDoneTask, processMergeRequests } from "./task-reconciler-merge.js";
 import { resumeCiBlockedTasks } from "./task-ci-blocker.js";
 import { processReviewingPrState } from "./task-reconciler-pr-state.js";
+import { processBlockedPrs } from "./task-pr-blocked.js";
 import {
   processConventionalTitlesAutoEnable,
   processReleaseRequests,
@@ -213,7 +214,12 @@ export async function checkReviewingGate(
  * "every task on it should fail."
  */
 export function reconcileTasks(app: FastifyInstance): Promise<void> {
-  return runAsGitHubCaller("task-reconciler", () => reconcileTasksSweep(app));
+  return runAsGitHubCaller("task-reconciler", async () => {
+    await reconcileTasksSweep(app);
+    // #4636 — display only, so it reads GitHub after every sweep that acts,
+    // and after the ones that end a task.
+    await processBlockedPrs(app);
+  });
 }
 
 async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
