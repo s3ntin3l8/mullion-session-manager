@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `github_role` text;

@@ -11,7 +11,7 @@
 /** Who the session acts as (decides which credential wins, see below).
  * - `manual`: a session the user drives. The host's own credentials are tried
  *   first and Mullion's user-account token last, so activity shows as the user.
- * - `task`: a Task Master worker/reviewer. Mullion's token comes first (the
+ * - `task`: a Task Master worker/reviewer, or a child of one. Mullion's token comes first (the
  *   helper chain is reset), so a host's ambient login can never be used. */
 export type SessionGithubMode = "manual" | "task";
 

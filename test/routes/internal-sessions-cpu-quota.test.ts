@@ -175,6 +175,7 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
       cols: 80,
       rows: 24,
       background: true,
+      githubAuthMode: "task",
     });
     const ws = new WebSocket(
       `${address.replace("http", "ws")}/internal/ws/attach?${new URLSearchParams(query)}`,
@@ -185,6 +186,8 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
     );
 
     expect(lastSystemdRunArgs()).toContain("CPUWeight=25");
+    // #4628 — the relaunch stays on the task credential chain.
+    expect(app.pty.get("905")).toMatchObject({ githubAuthMode: "task" });
     if (ws.readyState === ws.CONNECTING) await new Promise((r) => ws.once("open", r));
     ws.close();
     await app.inject({

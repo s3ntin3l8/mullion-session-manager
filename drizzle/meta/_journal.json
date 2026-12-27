@@ -1422,6 +1422,13 @@
       "when": 1798323244113,
       "tag": "0202_aberrant_captain_cross",
       "breakpoints": true
+    },
+    {
+      "idx": 203,
+      "version": "6",
+      "when": 1798330567918,
+      "tag": "0203_cultured_triton",
+      "breakpoints": true
     }
   ]
 }

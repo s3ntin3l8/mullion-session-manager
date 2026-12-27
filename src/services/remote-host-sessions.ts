@@ -323,13 +323,19 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
      * restart, never launching a program: an agent that finds no master
      * answers 409 (HostRequestError), one that cannot tell answers 5xx.
      */
-    async reattach(opts: ReattachSessionOptions): Promise<void> {
+    async reattach({ githubAuthMode, ...opts }: ReattachSessionOptions): Promise<void> {
       await request(
         "/internal/sessions",
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...opts, reattachOnly: true }),
+          // #4628 — as a spawn-body `githubAuth` with no token, which agents
+          // already accept: a later respawn there stays on the task chain.
+          body: JSON.stringify({
+            ...opts,
+            ...(githubAuthMode ? { githubAuth: { mode: githubAuthMode } } : {}),
+            reattachOnly: true,
+          }),
         },
         SPAWN_REQUEST_TIMEOUT_MS,
       );
