@@ -270,6 +270,7 @@ describe("GitHub sidebar write routes (#1672)", () => {
       }
       answer = { errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] };
       expect((await post()).statusCode).toBe(429);
+      resetGitHubRateLimitForTests(); // that answer also started a pause
       answer = {};
       expect((await post()).statusCode).toBe(502);
     });

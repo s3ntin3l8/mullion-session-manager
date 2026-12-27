@@ -280,6 +280,30 @@ function primaryResetMsFrom(res: Response): number | null {
   return res.headers.get("x-ratelimit-remaining") === "0" ? rateLimitResetMsFrom(res) : null;
 }
 
+/** How long to wait: `retry-after`, else the reset of a spent budget, else the default. */
+function rateLimitWaitMs(res: Response): number {
+  const spentMs = res.headers.get("retry-after") === null ? primaryResetMsFrom(res) : null;
+  return spentMs ?? retryAfterMsFrom(res);
+}
+
+/**
+ * GraphQL reports a rate limit on HTTP 200, in `errors` (#4418). The message is
+ * matched from its start only: other errors can echo issue or review text.
+ * `x-ratelimit-remaining: 0` alone is no refusal (the last allowed request has it).
+ */
+export function classifyGraphQLRateLimit(
+  res: Response,
+  errors: Array<{ type?: string; message: string }>,
+): GitHubRateLimitError | null {
+  const limited = errors.some(
+    (e) =>
+      e.type === "RATE_LIMITED" || /^you have exceeded a secondary rate limit/i.test(e.message),
+  );
+  return limited
+    ? new GitHubRateLimitError("GitHub GraphQL rate limit hit", res.status, rateLimitWaitMs(res))
+    : null;
+}
+
 /**
  * Classifies a non-ok Response as a GitHub rate limit, or returns `null` if
  * it isn't one — callers decide what to do with `null` (their own existing
@@ -299,12 +323,7 @@ function primaryResetMsFrom(res: Response): number | null {
  */
 export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
   if (res.status === 429) {
-    const spentMs = res.headers.get("retry-after") === null ? primaryResetMsFrom(res) : null;
-    return new GitHubRateLimitError(
-      "GitHub rate limit hit (HTTP 429)",
-      429,
-      spentMs ?? retryAfterMsFrom(res),
-    );
+    return new GitHubRateLimitError("GitHub rate limit hit (HTTP 429)", 429, rateLimitWaitMs(res));
   }
   if (res.status === 403) {
     const retryAfterHeader = res.headers.get("retry-after");
@@ -331,15 +350,16 @@ export function classifyRateLimit(res: Response): GitHubRateLimitError | null {
  * classifyRateLimit, plus starting the pauses the response calls for and logging
  * the refusal. A spent budget with no Retry-After is a primary limit; everything
  * else (Retry-After, or a 429 without budget headers) is a secondary one, and a
- * response that says both starts both.
+ * response that says both starts both. A caller that found the limit in the body
+ * of an ok response passes its own classification.
  */
 export function recordGitHubRateLimitResponse(
   authorization: string | null,
   method: string,
   path: string,
   res: Response,
+  rateLimit: GitHubRateLimitError | null = classifyRateLimit(res),
 ): GitHubRateLimitError | null {
-  const rateLimit = classifyRateLimit(res);
   if (!rateLimit) return null;
   const now = Date.now();
   const spentMs = primaryResetMsFrom(res);
@@ -351,7 +371,7 @@ export function recordGitHubRateLimitResponse(
   const credential = githubCredentialKey(authorization);
   noteGitHubRefusal(
     now + rateLimit.retryAfterMs,
-    "rest",
+    !secondary && githubResourceOf(path) === "graphql" ? "graphql" : "rest",
     githubRefusalDetails(method, path, res),
     secondary && credential !== ANONYMOUS_CREDENTIAL ? "" : credential,
   );
