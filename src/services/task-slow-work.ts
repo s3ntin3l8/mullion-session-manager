@@ -44,7 +44,7 @@ async function run(
   app: FastifyInstance,
   taskId: number,
   work: () => Promise<void>,
-  opts: { claim: boolean; waitMs?: number },
+  opts: { claim: boolean; waitMs?: number; sweep?: string },
 ): Promise<void> {
   if (busy.has(taskId)) return heldByCaller(taskId) ? work() : undefined;
 
@@ -86,7 +86,9 @@ async function run(
   // A failure before the caller goes on reaches it through the race; after
   // that nothing is waiting for it, so it is logged here.
   running.catch((err: unknown) => {
-    if (detached) app.log.warn({ err, taskId }, "task sweep: work that outlasted the sweep failed");
+    if (!detached) return;
+    const { sweep } = opts;
+    app.log.warn({ err, taskId, sweep }, "task sweep: work that outlasted the sweep failed");
   });
   const timer = opts.waitMs === undefined ? undefined : setTimeout(current.release, opts.waitMs);
   try {
@@ -97,13 +99,19 @@ async function run(
 }
 
 /** Runs one task's part of a reconcile sweep, unless that task is busy. The task
- * is marked busy only once a kill inside the step turns out to be slow. */
-export function runTaskStep(
+ * is marked busy only once a kill inside the step turns out to be slow. A
+ * failure is logged and not thrown, so the sweep goes on to its next task. */
+export async function runTaskStep(
   app: FastifyInstance,
   taskId: number,
+  sweep: string,
   step: () => Promise<void>,
 ): Promise<void> {
-  return run(app, taskId, step, { claim: false });
+  try {
+    await run(app, taskId, step, { claim: false, sweep });
+  } catch (err) {
+    app.log.warn({ err, taskId, sweep }, "task sweep: a task's step failed");
+  }
 }
 
 /** Runs `work` for one task, marked busy from the start and waited for at most

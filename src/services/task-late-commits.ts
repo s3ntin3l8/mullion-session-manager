@@ -240,7 +240,7 @@ export async function pushLateCommits(app: FastifyInstance): Promise<void> {
     .all();
   await Promise.all(
     rows.map(({ task, project }) =>
-      runTaskStep(app, task.id, async () => {
+      runTaskStep(app, task.id, "lateCommits", async () => {
         try {
           await onTaskHost(app, task, () => pushOne(app, task, project));
         } catch (err) {

@@ -95,6 +95,7 @@ describe("reconcileTasks — an auto-rebase attempt an outage interrupted (#4285
     });
     const host = { down: false, info: null as ReturnType<typeof fakeInfo> | null };
     let hostId: string | undefined;
+    let remote: { resumeTaskWorktree: ReturnType<typeof vi.fn> } | undefined;
     if (opts.remote) {
       hostId = (
         await seedHostResponse(app, { name: "Remote", baseUrl: "http://127.0.0.1:1", token: "t" })
@@ -116,6 +117,7 @@ describe("reconcileTasks — an auto-rebase attempt an outage interrupted (#4285
         terminate: vi.fn(async () => reach()),
         resumeTaskWorktree: vi.fn(async () => ({ path: WORKTREE, branch: "mullion/task-x" })),
       };
+      remote = fake;
       const real = sessionBackendModule.resolveBackend;
       vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((a, id) =>
         id === hostId ? (fake as never) : real(a, id),
@@ -166,7 +168,7 @@ describe("reconcileTasks — an auto-rebase attempt an outage interrupted (#4285
       })
       .returning()
       .get();
-    return { app, task, host, create };
+    return { app, task, host, create, remote };
   }
 
   /** A second-precision stamp, as the column stores it. */
@@ -210,6 +212,22 @@ describe("reconcileTasks — an auto-rebase attempt an outage interrupted (#4285
     expect(create).toHaveBeenCalledOnce();
     expect(now.rebaseAttempts).toBe(1);
     expect(now.rebaseAbortedAttempts).toBe(1);
+  });
+
+  it("waits when the host does not answer the worktree resume (#4442)", async () => {
+    const { app, task, create, remote } = await rebaseTask(
+      { rebaseStartedAt: null, reviewSessionId: null, reviewRunId: "run-1" },
+      { remote: true },
+    );
+    remote!.resumeTaskWorktree.mockRejectedValue(
+      new HostUnreachableError("remote", new Error("channel timed out")),
+    );
+    await tick(app);
+    const now = row(app, task.id);
+    expect(now.reviewRunId).toBeNull();
+    expect(now.mergeError).toContain("the host did not answer");
+    expect(now.rebaseAttempts).toBe(task.rebaseAttempts);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("records an unreadable worktree on a host that is down", async () => {

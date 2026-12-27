@@ -90,7 +90,7 @@ export async function sweepTaskSessions(app: FastifyInstance, now = Date.now()):
         }
         noteHostReachable(app.log, hostId, MSG_UNREACHABLE, MSG_BUSY, MSG_REJECTED);
         for (const c of group) {
-          await runTaskStep(app, c.taskId, async () => {
+          await runTaskStep(app, c.taskId, "orphanSessions", async () => {
             // The candidate list predates the host round trip: an unarchive or a relink
             // may have landed since, so confirm this one is still due before killing.
             const [due] = findCandidates(app, Date.now(), c.sessionId);

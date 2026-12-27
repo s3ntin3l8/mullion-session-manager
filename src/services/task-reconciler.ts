@@ -222,8 +222,21 @@ export function reconcileTasks(app: FastifyInstance): Promise<void> {
     await reconcileTasksSweep(app);
     // #4636 — display only, so it reads GitHub after every sweep that acts,
     // and after the ones that end a task.
-    await processBlockedPrs(app);
+    await sweep(app, "blockedPrs", processBlockedPrs);
   });
+}
+
+/** One sweep's failure must not keep the later sweeps of the tick from running. */
+async function sweep(
+  app: FastifyInstance,
+  name: string,
+  run: (app: FastifyInstance) => unknown,
+): Promise<void> {
+  try {
+    await run(app);
+  } catch (err) {
+    app.log.warn({ err, sweep: name }, "task reconcile: a sweep failed");
+  }
 }
 
 async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
@@ -233,64 +246,69 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // work at all.
   // #2637 — alongside the Hermes sweep: a re-seed adopted after an unknown spawn
   // outcome gets its seed typed if it never arrived (never spawns anything).
-  await Promise.all([processHermesRuns(app), recheckAdoptedSeeds(app)]);
+  await Promise.all([
+    sweep(app, "hermesRuns", processHermesRuns),
+    sweep(app, "adoptedSeeds", recheckAdoptedSeeds),
+  ]);
   // #4629 — who of each feature build is working, then the parts that wait.
-  await settleFeatureSlots(app);
+  await sweep(app, "featureSlots", settleFeatureSlots);
   // #4408 — a stranded dispatch whose left-over worker was not yet stopped.
-  await retryStrandedDispatches(app);
+  await sweep(app, "strandedDispatches", retryStrandedDispatches);
   // #4353 — before every sweep that could rebase, park or return a task whose
   // conflict round just ended: it decides whether the budget is given back.
-  await processConflictReturns(app);
-  await processReviewingTasks(app);
+  await sweep(app, "conflictReturns", processConflictReturns);
+  await sweep(app, "reviewingTasks", processReviewingTasks);
   // #4327 — after ingest (a return that just failed is not due yet), before the
   // sweeps that could return the worker for something else.
-  await processPendingReviewReturns(app);
-  await retryPendingReviewPosts(app, resetAutoApproveBackoff);
+  await sweep(app, "reviewReturns", processPendingReviewReturns);
+  await sweep(app, "reviewPosts", () => retryPendingReviewPosts(app, resetAutoApproveBackoff));
   // #4570 — after ingest, so a review that just ended no longer holds the push,
   // and before auto-approve, so its verdict is not spent on the new head.
-  await pushLateCommits(app);
+  await sweep(app, "lateCommits", pushLateCommits);
   // Runs right after processReviewingTasks, same tick — both re-read from
   // the DB, so a verdict ingested earlier in this pass is already visible
   // and can be acted on immediately, not deferred to the next tick.
-  await processAutoApprovals(app);
+  await sweep(app, "autoApprovals", processAutoApprovals);
   // #2103 — the slow, all-projects safety net for a PR merged/closed under a
   // reviewing task (projects without autoApprove never reach the call above).
-  await processReviewingPrState(app);
+  await sweep(app, "reviewingPrState", processReviewingPrState);
   // #2252 — after the auto-approve and merged-PR sweeps, so a task either
   // just took, or whose PR already ended, is not announced.
-  await notifyApprovalsAwaitingHuman(app);
+  await sweep(app, "approvalNotices", notifyApprovalsAwaitingHuman);
   // Same independence reasoning — a stranded "reviewing" task with no PR
   // needs to keep being retried regardless of whether anything is currently
   // claimed/in_progress.
-  await retryStrandedDraftPRs(app);
+  await sweep(app, "strandedDraftPrs", retryStrandedDraftPRs);
   // #3385 — a reviewing task that already has a PR, once a session review is
   // attached or its Hermes run has ended, is invisible to the sweep above and
   // to the pre-dispatch hold. An approved workflow change still has to be pushed.
-  await retryUnpushedExistingPrs(app, {
-    backoff: draftPrRetryBackoff,
-    push: (task, project) => maybeOpenDraftPR(app, task, project),
-  });
+  await sweep(app, "unpushedPrs", () =>
+    retryUnpushedExistingPrs(app, {
+      backoff: draftPrRetryBackoff,
+      push: (task, project) => maybeOpenDraftPR(app, task, project),
+    }),
+  );
   // Same independence reasoning again — a "done" task with a merge
   // outstanding needs to keep being retried regardless of what's currently
   // claimed/in_progress.
-  await processMergeRequests(app);
+  await sweep(app, "mergeRequests", processMergeRequests);
   // Right after the merges, so a push held for one of them goes out this tick
   // and its review is dispatched below.
-  await processAheadHolds(app);
+  await sweep(app, "aheadHolds", processAheadHolds);
   // A hand-merge never sets mergeRequestedAt, so the sweep above never sees it
   // and only the (best-effort) webhook would close the issue: poll for it.
-  await repollUnmergedDoneTasks(app, finishMergedDoneTask);
+  await sweep(app, "mergeRepoll", () => repollUnmergedDoneTasks(app, finishMergedDoneTask));
   // #744 — runs right after processMergeRequests, same tick and same
   // independence reasoning: a project with tasks awaiting autorelease needs
   // to keep being retried regardless of what's currently claimed/in_progress.
-  await processReleaseRequests(app);
+  await sweep(app, "releaseRequests", processReleaseRequests);
   // #4621 — a feature build's merged parts, and a conflict of its own PR.
-  await processTaskParts(app);
-  await processFeatureFinishes(app);
-  await processFeatureConflicts(app);
-  await reannounceCappedTasksAfterHumanPush(app);
+  await sweep(app, "taskParts", processTaskParts);
+  await sweep(app, "featureFinishes", processFeatureFinishes);
+  await sweep(app, "featureConflicts", processFeatureConflicts);
+  await sweep(app, "cappedHumanPush", reannounceCappedTasksAfterHumanPush);
   // A `ci-unfixable` park waiting on a root-cause issue resumes once it closes.
-  await resumeCiBlockedTasks(app);
+  await sweep(app, "ciBlockedTasks", resumeCiBlockedTasks);
   // #2804 — safety net for a task session nothing links to (or whose task is
   // archived). Not awaited: a slow terminate must not hold the tick; the sweep
   // never throws and drops an overlapping call.
@@ -298,10 +316,31 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // Task 409707 — same independence reasoning as the sweeps above: a task
   // stuck on a silently-stalled, never-capped inconclusive review needs to
   // keep being retried regardless of what's currently claimed/in_progress.
-  await reannounceInconclusiveReviewsAfterGrace(app);
-  await processConventionalTitlesAutoEnable(app);
+  await sweep(app, "inconclusiveReviews", reannounceInconclusiveReviewsAfterGrace);
+  await sweep(app, "conventionalTitles", processConventionalTitlesAutoEnable);
 
-  clearStoppedWorkerWarnings(app);
+  await sweep(app, "stoppedWorkerWarnings", clearStoppedWorkerWarnings);
+  await sweep(app, "workerTasks", processWorkerTasks);
+
+  // Deliberately LAST, not alongside processReviewingTasks/
+  // retryStrandedDraftPRs above: this needs to see tasks that transitioned
+  // into "reviewing" during the claimed/in_progress loop just above, in
+  // THIS SAME tick — the exact "freshly re-spawned session, not yet visible
+  // to an earlier pass in the same call" ordering hazard
+  // processReviewingTasks's own mockFinishedSessionIds doc comment
+  // describes, just for the opposite pass. Running it first would only ever
+  // see reviewing tasks left over from a PRIOR tick, and a task's own
+  // "→ reviewing" transition — which is what actually nulls
+  // reviewSessionId — hasn't happened yet at that point in this function.
+  // One call covers both: a same-tick transition AND a leftover task a
+  // previous tick decided to "wait" on (still `reviewSessionId IS NULL`
+  // either way) — no separate leftover-specific pass needed.
+  await sweep(app, "reviewSpawns", processPendingReviewSpawns);
+  await sweep(app, "hermesDispatch", processHermesDispatch);
+}
+
+/** The claimed/in_progress pass of the sweep above. */
+async function processWorkerTasks(app: FastifyInstance): Promise<void> {
   const rows = app.db
     .select({ task: tasks, session: sessions, project: projects })
     .from(tasks)
@@ -309,12 +348,6 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(inArray(tasks.status, [...TASK_WORKER_STATUSES]))
     .all();
-  // `if (rows.length > 0) { ... }`, NOT an early `return` — processPendingReviewSpawns
-  // below must run every tick regardless of whether anything is
-  // claimed/in_progress (same reasoning as processReviewingTasks/
-  // retryStrandedDraftPRs at the top of this function), or a task sitting
-  // in "reviewing" waiting on CI with nothing else going on would never get
-  // re-checked once its wait window ends.
   if (rows.length > 0) {
     const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
     // Settings-backed override of MULLION_TASK_BUDGET_MINUTES (Task Master
@@ -356,7 +389,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
         }
 
         for (const row of hostRows) {
-          await runTaskStep(app, row.task.id, async () => {
+          await runTaskStep(app, row.task.id, "workerTasks", async () => {
             const { task, session, project } = row;
             const now = new Date();
             const budgetMinutes = taskBudgetMinutes(task, resolvedTaskMaster);
@@ -654,22 +687,6 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
       }),
     );
   }
-
-  // Deliberately LAST, not alongside processReviewingTasks/
-  // retryStrandedDraftPRs above: this needs to see tasks that transitioned
-  // into "reviewing" during the claimed/in_progress loop just above, in
-  // THIS SAME tick — the exact "freshly re-spawned session, not yet visible
-  // to an earlier pass in the same call" ordering hazard
-  // processReviewingTasks's own mockFinishedSessionIds doc comment
-  // describes, just for the opposite pass. Running it first would only ever
-  // see reviewing tasks left over from a PRIOR tick, and a task's own
-  // "→ reviewing" transition — which is what actually nulls
-  // reviewSessionId — hasn't happened yet at that point in this function.
-  // One call covers both: a same-tick transition AND a leftover task a
-  // previous tick decided to "wait" on (still `reviewSessionId IS NULL`
-  // either way) — no separate leftover-specific pass needed.
-  await processPendingReviewSpawns(app);
-  await processHermesDispatch(app);
 }
 
 export {

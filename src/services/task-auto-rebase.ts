@@ -477,23 +477,14 @@ export async function holdRateLimitedReviewingRebases(app: FastifyInstance): Pro
   // Concurrent, like the neighbouring reviewer passes: a hold stops the worker's
   // session, and a slow or unreachable host must not stall the other rows.
   await Promise.all(
-    rows.map(async ({ task, project, session }) => {
-      try {
-        // The hold may stop the worker: a slow kill lets the caller go on.
-        await runTaskStep(app, task.id, async () => {
-          // Issue #4351 — a held host is left alone, so the worker's stop is
-          // never refused halfway through; the next tick judges it again.
-          await onTaskHost(app, task, () =>
-            holdRateLimitedRebase(app, task, project, session, null),
-          );
-        });
-      } catch (err) {
-        app.log.warn(
-          { err, taskId: task.id },
-          "task auto-rebase: in-flight rate-limit read failed",
-        );
-      }
-    }),
+    rows.map(({ task, project, session }) =>
+      // The hold may stop the worker: a slow kill lets the caller go on.
+      runTaskStep(app, task.id, "rebaseRateLimitHolds", async () => {
+        // Issue #4351 — a held host is left alone, so the worker's stop is
+        // never refused halfway through; the next tick judges it again.
+        await onTaskHost(app, task, () => holdRateLimitedRebase(app, task, project, session, null));
+      }),
+    ),
   );
 }
 
@@ -849,7 +840,14 @@ async function rebaseOnHost(
     hostCouldNotSay = true;
     repairNote = ensured.detail;
   } else if (ensured?.repaired) worktree = { path: stalePath, branch: branchName };
-  else worktree = await backend.resumeTaskWorktree(workerCwd, branchName);
+  else {
+    worktree = await backend.resumeTaskWorktree(workerCwd, branchName).catch((err: unknown) => {
+      app.log.warn({ err, taskId: task.id }, "task auto-rebase: could not resume the worktree");
+      hostCouldNotSay = true;
+      repairNote = "the worktree could not be recreated because the host did not answer";
+      return null;
+    });
+  }
   if (!worktree) {
     if (hasReviewHandle(task)) {
       app.db

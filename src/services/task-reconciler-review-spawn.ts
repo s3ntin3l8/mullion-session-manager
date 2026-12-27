@@ -165,7 +165,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        await runTaskStep(app, task.id, async () => {
+        await runTaskStep(app, task.id, "reviewSpawns", async () => {
           // Cheap, before the uncached reviewer resolution below.
           if (!task.worktreePath || isTaskHostHeld(app, task)) return;
           if (task.needsHumanReason === "off-branch") return; // #4523

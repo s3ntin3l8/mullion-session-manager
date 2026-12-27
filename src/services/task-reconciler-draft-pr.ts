@@ -114,7 +114,7 @@ async function processAheadHolds(app: FastifyInstance): Promise<void> {
       app.db.update(tasks).set({ aheadHoldNote: null }).where(eq(tasks.id, task.id)).run();
       continue;
     }
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "aheadHolds", async () => {
       if (isTaskHostHeld(app, task)) return;
       // Its own slow work: the release may rebase on the worker's host.
       await runTaskWork(app, task.id, async () => {
@@ -264,7 +264,7 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
         if (attempted >= MAX_DRAFT_PR_RETRIES_PER_SWEEP) return;
-        await runTaskStep(app, task.id, async () => {
+        await runTaskStep(app, task.id, "strandedDraftPrs", async () => {
           // processAheadHolds asks for a held push; it is no failed attempt.
           if (isTaskHostHeld(app, task) || isAheadHeld(task)) return;
           if (!draftPrRetryBackoff.shouldAttempt(task.id, now)) return;

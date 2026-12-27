@@ -137,7 +137,7 @@ export async function resumeCiBlockedTasks(
       .all();
     const closures = new Map<string, IssueClosure | null>();
     for (const { task, project } of rows) {
-      await runTaskStep(app, task.id, async () => {
+      await runTaskStep(app, task.id, "ciBlockedTasks", async () => {
         const repoRef = await resolveRepoRef(app, project);
         if (isTaskHostHeld(app, task)) return;
         if (!repoRef || task.ciBlockerIssue === null) return;

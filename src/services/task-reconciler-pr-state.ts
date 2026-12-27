@@ -140,7 +140,7 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   let checked = 0;
   for (const { task, project } of rows) {
     if (checked >= MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "reviewingPrState", async () => {
       if (isTaskHostHeld(app, task)) return;
       const last = reviewingPrStateCheckedAt.get(task.id);
       if (last !== undefined && now - last < REVIEWING_PR_STATE_INTERVAL_MS) return;

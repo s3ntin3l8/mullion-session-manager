@@ -668,7 +668,7 @@ async function processMergeRequests(app: FastifyInstance): Promise<void> {
   // below keeps from holding up the loop.
   for (const { task, project } of rows) {
     if (attempted >= MAX_MERGE_RETRIES_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "mergeRequests", async () => {
       // Same hold as processAutoApprovals: not while the approving review is unposted.
       if (holdsForReviewPost(task) || isTaskHostHeld(app, task)) return;
       if (!mergeRetryBackoff.shouldAttempt(task.id, now)) return;

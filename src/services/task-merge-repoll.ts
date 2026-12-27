@@ -114,7 +114,7 @@ export async function repollUnmergedDoneTasks(
   let polled = 0;
   for (const { task, project } of rows) {
     if (polled >= MAX_REPOLLS_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "mergeRepoll", async () => {
       if (isTaskHostHeld(app, task)) return;
       if (await isProjectGitHubPaused(app, project)) return;
       polled++;

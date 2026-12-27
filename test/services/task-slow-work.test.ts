@@ -84,7 +84,7 @@ describe("runTaskStep", () => {
     const app = fakeApp();
     const kill = held();
     const after = vi.fn();
-    const first = runTaskStep(app, 1, async () => {
+    const first = runTaskStep(app, 1, "sweep", async () => {
       await yieldWhileKilling(kill.promise);
       after();
     });
@@ -93,16 +93,16 @@ describe("runTaskStep", () => {
     expect(after).not.toHaveBeenCalled();
 
     const again = vi.fn(async () => {});
-    await runTaskStep(app, 1, again);
+    await runTaskStep(app, 1, "sweep", again);
     expect(again).not.toHaveBeenCalled();
     const other = vi.fn(async () => {});
-    await runTaskStep(app, 2, other);
+    await runTaskStep(app, 2, "sweep", other);
     expect(other).toHaveBeenCalledTimes(1);
 
     kill.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(after).toHaveBeenCalledTimes(1);
-    await runTaskStep(app, 1, again);
+    await runTaskStep(app, 1, "sweep", again);
     expect(again).toHaveBeenCalledTimes(1);
   });
 
@@ -110,7 +110,7 @@ describe("runTaskStep", () => {
     vi.useFakeTimers();
     const app = fakeApp();
     const kill = held();
-    const first = runTaskStep(app, 1, () => yieldWhileKilling(kill.promise));
+    const first = runTaskStep(app, 1, "sweep", () => yieldWhileKilling(kill.promise));
     await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);
     await first;
 
@@ -118,17 +118,20 @@ describe("runTaskStep", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(app.log.warn).toHaveBeenCalledTimes(1);
     const again = vi.fn(async () => {});
-    await runTaskStep(app, 1, again);
+    await runTaskStep(app, 1, "sweep", again);
     expect(again).toHaveBeenCalledTimes(1);
   });
 
-  it("waits out a quick kill and passes its failure to the sweep", async () => {
+  it("waits out a quick kill and logs its failure instead of throwing", async () => {
     const app = fakeApp();
-    const failing = runTaskStep(app, 1, () =>
+    const failing = runTaskStep(app, 1, "sweep", () =>
       yieldWhileKilling(Promise.reject(new Error("refused"))),
     );
-    await expect(failing).rejects.toThrow("refused");
-    expect(app.log.warn).not.toHaveBeenCalled();
+    await failing;
+    expect(app.log.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ taskId: 1, sweep: "sweep" }),
+      "task sweep: a task's step failed",
+    );
   });
 
   // A sweep's step that hands part of its work to runTaskWork is one run: the
@@ -138,7 +141,7 @@ describe("runTaskStep", () => {
     const app = fakeApp();
     const kill = held();
     const after = vi.fn();
-    const sweep = runTaskStep(app, 1, () =>
+    const sweep = runTaskStep(app, 1, "sweep", () =>
       runTaskWork(app, 1, async () => {
         await yieldWhileKilling(kill.promise);
         after();
@@ -162,7 +165,7 @@ describe("runTaskStep", () => {
     const app = fakeApp();
     const kill = held();
     const after = vi.fn();
-    const sweep = runTaskStep(app, 1, () =>
+    const sweep = runTaskStep(app, 1, "sweep", () =>
       runTaskWork(app, 1, async () => {
         await yieldWhileKilling(kill.promise);
         after();
@@ -172,7 +175,7 @@ describe("runTaskStep", () => {
     await sweep;
     expect(isTaskBusy(1)).toBe(true);
     const again = vi.fn(async () => {});
-    await runTaskStep(app, 1, again);
+    await runTaskStep(app, 1, "sweep", again);
     expect(again).not.toHaveBeenCalled();
     expect(after).not.toHaveBeenCalled();
 
@@ -195,7 +198,7 @@ describe("runTaskStep", () => {
     const app = fakeApp();
     const kill = held();
     let nested!: Promise<void>;
-    await runTaskStep(app, 1, async () => {
+    await runTaskStep(app, 1, "sweep", async () => {
       nested = runTaskWork(app, 2, () => yieldWhileKilling(kill.promise));
     });
     await vi.advanceTimersByTimeAsync(SLOW_KILL_YIELD_MS);

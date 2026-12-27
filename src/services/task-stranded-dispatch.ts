@@ -49,12 +49,8 @@ export async function retryStrandedDispatches(app: FastifyInstance): Promise<voi
   const stranded = strandedByServer.get(app.server);
   if (!stranded) return;
   for (const taskId of [...stranded.keys()]) {
-    try {
-      // Skips a task whose earlier kill is still unanswered.
-      await runTaskStep(app, taskId, () => recoverOne(app, stranded, taskId));
-    } catch (err) {
-      app.log.warn({ err, taskId }, "stranded dispatch recovery failed, retrying next tick");
-    }
+    // Skips a task whose earlier kill is still unanswered.
+    await runTaskStep(app, taskId, "strandedDispatches", () => recoverOne(app, stranded, taskId));
   }
 }
 
