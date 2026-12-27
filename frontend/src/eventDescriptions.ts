@@ -1018,7 +1018,10 @@ export function unreadEventSummary(
   dismissedEventKeys: Record<string, true>,
 ): UnreadEventSummary {
   const kinds = (events ?? [])
-    .filter((e) => e.seq > lastSeenSeq && !dismissedEventKeys[eventKey(sessionId, e.seq, e.ts)])
+    .filter(
+      (e) =>
+        e.seq > lastSeenSeq && !dismissedEventKeys[eventKey(sessionId, e.wireSeq ?? e.seq, e.ts)],
+    )
     .map(notifyKind)
     .filter((k): k is "attention" | "exited" => k !== null);
   return {
@@ -1370,7 +1373,7 @@ export function sessionOpenDecisions(
           open = false;
       }
     }
-    if (open && !dismissedEventKeys[eventKey(session.id, e.seq, e.ts)]) {
+    if (open && !dismissedEventKeys[eventKey(session.id, e.wireSeq ?? e.seq, e.ts)]) {
       out.push({ event: e, cls: cls as OpenDecisionClass });
     }
 
@@ -1421,7 +1424,7 @@ export function sessionGroupedSummary(
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (bellClass(e) !== "grouped") continue;
-    if (dismissedEventKeys[eventKey(sessionId, e.seq, e.ts)]) continue;
+    if (dismissedEventKeys[eventKey(sessionId, e.wireSeq ?? e.seq, e.ts)]) continue;
     const isExit = e.kind === "status_change";
     if (isExit && failedExit) continue;
     summary ??= { finished: false, exited: false, seqs: [], newestTs: e.ts, unread: false };

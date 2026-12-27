@@ -135,48 +135,12 @@ export function eventKey(sessionId: number, seq: number, ts: number): string {
   return `${sessionId}:${seq}:${ts}`;
 }
 
-// Issue #1427's read-cursor merge rule, applied per session id whenever a
-// `cursors` frame arrives from the SAME backend process incarnation as last
-// time (or the very first frame this page load has ever seen) — see
-// adoptServerCursors below for the confirmed-restart branch, and
-// store/slices/events.ts's onCursors handler for which one a given frame
-// actually takes. The server's own read cursor is itself ephemeral — not
-// persisted, see pty-manager.ts's Session.seenSeq doc comment — so this
-// can't simply always trust the server's value (that would regress a
-// cursor this same client advanced moments before a brief reconnect) or
-// always trust the local value (that would leave events the server has
-// forgotten about — because it restarted — looking unread forever).
-//
-// `local > server.head` is a NECESSARY-but-not-sufficient restart signal:
-// `head` (the server's own eventSeq) is monotonic and never decreases
-// within one backend process's lifetime (Session.eventSeqHead's doc
-// comment), so a local cursor sitting ABOVE anything the server has ever
-// emitted can only mean the server's own counters reset out from under it.
-// But the converse doesn't hold — if the server has re-emitted enough new
-// events by the time the client reconnects, the new head can catch up past
-// (or exceed) the old local cursor, and this heuristic alone would then
-// wrongly treat those brand-new events as already read. That's exactly why
-// the `cursors` frame also carries a `bootId`: onCursors uses THAT as the
-// definitive signal and only falls back to this numeric heuristic when
-// bootId confirms it's talking to the same process incarnation as before
-// (where the heuristic can only ever agree with "ordinary reconnect,"
-// never accidentally fire) — see adoptServerCursors for the confirmed-
-// restart path this function is deliberately not responsible for.
-//
-// Hermes review, PR #1460 — the `local === server.head` boundary
-// deliberately falls through to `Math.max`, i.e. trusts `local`, the same
-// as `local < server.head`. That's intentional, not an oversight: within a
-// bootId-confirmed same-incarnation call (this function's only remaining
-// caller once a restart is confirmed elsewhere), `local` can only ever
-// have been set by markEventSeen against a REAL rendered event, a prior
-// mergeServerCursor result, or applyLiveSeen — every one of those is
-// itself bounded by `head` at the time it ran, and `head` only grows, so
-// `local === head` here means "caught up to the newest event that existed
-// the last time local was set," not "coincidentally matches a since-reset
-// counter." The one narrow way this could misfire — clicking dismiss/mark-
-// read on a STALE, pre-restart event still sitting in `events` after
-// addEvent's (seq, ts) dedupe fix kept it around — is an events-history
-// staleness question, not a cursor-merge one, and out of scope here.
+// Issue #1427's read-cursor merge rule, applied per session id to every
+// `cursors` frame. The server's cursor is ephemeral, so neither side can
+// simply win: a reconnect must not regress a cursor this tab just advanced,
+// and a local cursor above anything the server ever emitted (`head`) means
+// its counters reset. A confirmed restart (bootId) never gets that far:
+// store/slices/events.ts renumbers the frame above the local cursor first.
 export function mergeServerCursor(local: number, server: { seen: number; head: number }): number {
   if (local > server.head) return server.seen;
   return Math.max(local, server.seen);
@@ -197,29 +161,6 @@ export function mergeCursorsFrame(
     const sessionId = Number(key);
     if (!Number.isFinite(sessionId)) continue;
     next[sessionId] = mergeServerCursor(next[sessionId] ?? 0, server);
-  }
-  return next;
-}
-
-// Issue #1427 — the confirmed-restart branch: onCursors (store/slices/
-// events.ts) calls this instead of mergeCursorsFrame once a `cursors`
-// frame's `bootId` no longer matches the one this connection saw last,
-// proving the backend restarted between reconnects (mergeServerCursor's
-// own doc comment explains why the numeric heuristic alone can't always
-// catch this). Every session mentioned in the frame belongs to a fresh
-// process incarnation, so the server's own `seen` value is authoritative
-// regardless of the numbers involved — adopted directly, not merged via
-// Math.max. Same "absent session stays untouched" posture as
-// mergeCursorsFrame.
-export function adoptServerCursors(
-  lastSeenSeq: Record<number, number>,
-  cursors: Record<string, { seen: number; head: number }>,
-): Record<number, number> {
-  const next = { ...lastSeenSeq };
-  for (const [key, server] of Object.entries(cursors)) {
-    const sessionId = Number(key);
-    if (!Number.isFinite(sessionId)) continue;
-    next[sessionId] = server.seen;
   }
   return next;
 }

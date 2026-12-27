@@ -4,6 +4,7 @@ import { eventKey, useDashboardStore } from "./store/index.js";
 import { api } from "./api/index.js";
 import { setReportedPalette } from "./lib/reportedPalette.js";
 import type { NotificationEvent } from "./api/index.js";
+import { makeSession } from "./test/fixtures.js";
 
 // Phase 1's notification event model (issue #166) — store.ts's `events`
 // slice + startEventsStream()/markEventSeen(), driven against a mocked
@@ -309,28 +310,22 @@ describe("cursors/seen frames (issue #1427)", () => {
     stop();
   });
 
-  it("confirmed restart (changed bootId): adopts the server's cursor even once its new head has caught up past the old local value", () => {
-    // The scenario the numeric-only heuristic alone can't catch: a fully-
-    // read local cursor of 5, then the backend restarts and re-emits 10
-    // brand-new events before this tab reconnects. local(5) is NOT above
-    // the new head(10), so mergeServerCursor's own check would wrongly
-    // take max(5, 0) = 5, treating those 10 new events as already read.
-    // The changed bootId removes the ambiguity outright.
+  it("confirmed restart (changed bootId): read events stay read, the new process's events are unread", () => {
+    useDashboardStore.setState({ sessions: [makeSession({ id: 5 })], lastSeenSeq: { 5: 5 } });
     const stop = useDashboardStore.getState().startEventsStream();
     instances[0].__open();
-    instances[0].__message(
-      JSON.stringify({ type: "cursors", bootId: "boot-1", cursors: { "5": { seen: 5, head: 5 } } }),
-    );
+    const frame = (bootId: string, head: number) =>
+      instances[0].__message(
+        JSON.stringify({ type: "cursors", bootId, cursors: { "5": { seen: 0, head } } }),
+      );
+    frame("boot-1", 5);
+    // The new head has passed the old local cursor, so the numbers alone
+    // could not tell this from ordinary growth.
+    frame("boot-2", 10);
     expect(useDashboardStore.getState().lastSeenSeq[5]).toBe(5);
 
-    instances[0].__message(
-      JSON.stringify({
-        type: "cursors",
-        bootId: "boot-2",
-        cursors: { "5": { seen: 0, head: 10 } },
-      }),
-    );
-    expect(useDashboardStore.getState().lastSeenSeq[5]).toBe(0);
+    instances[0].__message(JSON.stringify(event({ seq: 1 })));
+    expect(useDashboardStore.getState().events[5]?.[0].seq).toBe(6);
 
     stop();
   });
@@ -383,13 +378,16 @@ describe("cursors/seen frames (issue #1427)", () => {
   // knownBootIds map, keyed by `hostId ?? "local"`) rather than colliding on
   // one shared bootId the way a pre-#1459 single `knownBootId` variable
   // would have.
-  it("a remote host's cursors frame with a DIFFERENT bootId than one previously seen for that SAME hostId triggers adopt for that host only", () => {
+  it("a remote host's cursors frame with a DIFFERENT bootId than one previously seen for that SAME hostId renumbers that host only", () => {
     const stop = useDashboardStore.getState().startEventsStream();
     instances[0].__open();
 
     // Local session 5 and remote-host-A's session 100 both start out fully
     // read locally.
-    useDashboardStore.setState({ lastSeenSeq: { 5: 5, 100: 20 } });
+    useDashboardStore.setState({
+      sessions: [makeSession({ id: 5 }), makeSession({ id: 100, resolvedHostId: "remote-a" })],
+      lastSeenSeq: { 5: 5, 100: 20 },
+    });
 
     instances[0].__message(
       JSON.stringify({
@@ -401,9 +399,8 @@ describe("cursors/seen frames (issue #1427)", () => {
     );
     expect(useDashboardStore.getState().lastSeenSeq[100]).toBe(20);
 
-    // remote-a restarts and re-emits new events before the next frame —
-    // a changed bootId for the SAME hostId ("remote-a") must adopt the
-    // server's cursor outright, exactly like a local restart would.
+    // remote-a restarts and re-emits new events before the next frame — a
+    // changed bootId for the SAME hostId ("remote-a") is a restart.
     instances[0].__message(
       JSON.stringify({
         type: "cursors",
@@ -412,7 +409,9 @@ describe("cursors/seen frames (issue #1427)", () => {
         cursors: { "100": { seen: 0, head: 30 } },
       }),
     );
-    expect(useDashboardStore.getState().lastSeenSeq[100]).toBe(0);
+    expect(useDashboardStore.getState().lastSeenSeq[100]).toBe(20);
+    instances[0].__message(JSON.stringify(event({ sessionId: 100 })));
+    expect(useDashboardStore.getState().events[100]?.[0].seq).toBe(21);
 
     // The LOCAL session (no hostId, tracked under "local") is completely
     // untouched by remote-a's own restart — a different hostKey entirely.
@@ -441,7 +440,7 @@ describe("cursors/seen frames (issue #1427)", () => {
 
     // local(999) is not above server.head(999), so the normal merge takes
     // Math.max(999, 5) = 999 — proving this went through mergeCursorsFrame,
-    // not adoptServerCursors (which would have unconditionally set it to 5).
+    // not a restart.
     expect(useDashboardStore.getState().lastSeenSeq[200]).toBe(999);
 
     stop();
@@ -468,7 +467,10 @@ describe("cursors/seen frames (issue #1427)", () => {
     );
 
     // Same bootId again for the LOCAL key — ordinary merge, not a restart.
-    useDashboardStore.setState({ lastSeenSeq: { 1: 1, 2: 2 } });
+    useDashboardStore.setState({
+      sessions: [makeSession({ id: 1 }), makeSession({ id: 2, resolvedHostId: "remote-c" })],
+      lastSeenSeq: { 1: 1, 2: 2 },
+    });
     instances[0].__message(
       JSON.stringify({
         type: "cursors",
@@ -478,8 +480,8 @@ describe("cursors/seen frames (issue #1427)", () => {
     );
     expect(useDashboardStore.getState().lastSeenSeq[1]).toBe(1); // unchanged: merge, not adopt.
 
-    // A genuinely changed bootId for remote-c alone forces an adopt for
-    // session 2 only — session 1 (local) stays exactly as it was.
+    // A genuinely changed bootId for remote-c alone renumbers
+    // session 2 only — session 1 (local) keeps the server's own numbers.
     instances[0].__message(
       JSON.stringify({
         type: "cursors",
@@ -488,7 +490,10 @@ describe("cursors/seen frames (issue #1427)", () => {
         cursors: { "2": { seen: 0, head: 9 } },
       }),
     );
-    expect(useDashboardStore.getState().lastSeenSeq[2]).toBe(0); // adopted.
+    instances[0].__message(JSON.stringify(event({ sessionId: 2 })));
+    instances[0].__message(JSON.stringify(event({ sessionId: 1 })));
+    expect(useDashboardStore.getState().events[2]?.[0].seq).toBe(3);
+    expect(useDashboardStore.getState().events[1]?.[0].seq).toBe(1);
     expect(useDashboardStore.getState().lastSeenSeq[1]).toBe(1); // still untouched.
 
     stop();
