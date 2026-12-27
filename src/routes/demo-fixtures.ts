@@ -74,6 +74,8 @@ const TEXT_COLUMNS = [
   "lastReviewedHeadSha",
   "ciManualRerunHeadSha",
   "headDivergence",
+  // What blocks the PR, as task-pr-blocked.ts writes it (tasks-pr-blocked scene).
+  "prBlockedNote",
   // The held workflow change: JSON `{ sha, files }`, as task-workflow-gate.ts
   // writes it. Lets a scene show the sidebar's approval panel (#3108).
   "workflowChange",
@@ -140,6 +142,7 @@ const taskFixtureProps = {
     ],
   },
   autoApproveHold: { enum: [...AUTO_APPROVE_HOLD_REASONS, null] },
+  prBlockedKind: { enum: ["checks", "code-scanning", "conflict", "threads", null] },
   ...Object.fromEntries(INTEGER_COLUMNS.map((c) => [c, { type: ["integer", "null"] }])),
   ...Object.fromEntries(BOOLEAN_COLUMNS.map((c) => [c, { type: ["boolean", "null"] }])),
   // ISO-8601 strings; the route turns them into Dates.
@@ -200,6 +203,7 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
           for (const column of [...TEXT_COLUMNS, ...BOOLEAN_COLUMNS, ...INTEGER_COLUMNS]) {
             if (fixture[column] !== undefined) values[column] = fixture[column];
           }
+          if (fixture.prBlockedKind !== undefined) values.prBlockedKind = fixture.prBlockedKind;
           for (const column of TIMESTAMP_COLUMNS) {
             const raw = fixture[column];
             if (raw !== undefined) values[column] = raw === null ? null : new Date(raw as string);

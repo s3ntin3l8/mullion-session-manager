@@ -977,6 +977,16 @@ The strip is on every layout, phone included.
   as before. "Select all" takes folded cards too, and the action bar says how
   many selected tasks are hidden; a Shift range covers visible cards only.
 
+- **PR blocked** (`#4637`): in a project with auto-approve and merge on approve
+  both off, Mullion reads the PR of a task in Reviewing or Done and records what
+  blocks it: red checks, a merge conflict or unresolved review conversations. Its
+  card then shows **PR blocked** (in Done, instead of "PR open — needs merge"),
+  with that line as the hover text. The task's detail writes it out, beside
+  "Approve task" in Reviewing and as the reason a merge is waiting after
+  approval, and links the PR's open alerts when only code scanning is red.
+  Approve stays enabled. A recorded merge error is shown instead of the line, and
+  a merged or superseded task never shows it.
+
 - **Sort by** (Display menu, `#4387`, `crs.taskSort`): **Queue order** (the
   default), **Issue number** or **Time in status** (the age on the card). The last
   two take a direction, **Newest first** (the default; for issues, the highest

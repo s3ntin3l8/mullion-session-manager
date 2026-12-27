@@ -12,10 +12,13 @@ import { OverflowIcon } from "./ui/icons.js";
 import {
   awaitingMergeReason,
   isAwaitingMerge,
+  isPrBlocked,
+  prBlockedReason,
   supersededLink,
   supersededText,
   isMergeUnconfirmed,
 } from "./unified-board/awaitingMerge.js";
+import { codeScanningAlertsUrl } from "./needsHuman.js";
 import { taskReReviewEligible } from "./github/prNextStep.js";
 import { parseWorkflowChange } from "./workflowChange.js";
 import { ConfirmButton } from "./ui/ConfirmButton.js";
@@ -516,6 +519,14 @@ export function TaskActions({
 
   return (
     <div className="task-detail-actions">
+      {isPrBlocked(task) && (
+        <div className="task-detail-actions-status">
+          <span className="task-detail-hint task-detail-awaiting-merge">
+            <strong>PR blocked.</strong> {prBlockedReason(task)}
+            <CodeScanningAlertsLink task={task} />
+          </span>
+        </div>
+      )}
       {!parseWorkflowChange(task.workflowChange) &&
         (confirmApprove ? (
           <ConfirmButton
@@ -587,6 +598,21 @@ export function TaskActions({
       )}
       {error && <span className="task-detail-error">{error}</span>}
     </div>
+  );
+}
+
+// #4637 — only beside the note itself: a `mergeError` shown instead of it may
+// be about something else than the alerts.
+function CodeScanningAlertsLink({ task }: { task: Task }) {
+  const url = codeScanningAlertsUrl(task.prUrl);
+  if (task.prBlockedKind !== "code-scanning" || task.mergeError || !url) return null;
+  return (
+    <>
+      {" "}
+      <a href={url} target="_blank" rel="noreferrer">
+        Open alerts
+      </a>
+    </>
   );
 }
 
@@ -718,11 +744,15 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
   // A recorded mergeError is shown once below, as the error it is; a hold that
   // only waits is not one, and stays on this line.
   const waitingHold = task.mergeWaiting ? task.mergeError : null;
+  const blocked = isPrBlocked(task);
+  // The line appends its own full stop.
   const awaitingReason = task.mergeError
     ? waitingHold
-    : pending
-      ? "Merge pending — landing once the branch is up to date and checks are green"
-      : awaitingMergeReason(task, mergeOnApprove);
+    : blocked
+      ? (task.prBlockedNote?.replace(/\.$/, "") ?? null)
+      : pending
+        ? "Merge pending — landing once the branch is up to date and checks are green"
+        : awaitingMergeReason(task, mergeOnApprove);
   const hasStatus =
     merged ||
     awaiting ||
@@ -758,13 +788,14 @@ function TaskMergeStatus({ task, trailing }: { task: Task; trailing?: ReactNode 
           )}
           {awaiting && !unconfirmed && (
             <span className="task-detail-hint task-detail-awaiting-merge">
-              <strong>PR open — needs merge.</strong>
+              <strong>{blocked ? "PR blocked." : "PR open — needs merge."}</strong>
               {awaitingReason !== null && <> {awaitingReason}.</>}{" "}
               {task.prUrl && (
                 <a href={task.prUrl} target="_blank" rel="noreferrer">
                   PR #{task.prNumber}
                 </a>
               )}
+              {blocked && <CodeScanningAlertsLink task={task} />}
             </span>
           )}
           {/* #744 — releaseRequestedAt is only ever set AFTER this task's own PR

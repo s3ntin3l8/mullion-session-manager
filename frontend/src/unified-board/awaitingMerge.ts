@@ -39,13 +39,26 @@ export function supersededLink(task: SupersededFields): { number: number; url: s
   return { number: by, url: task.prUrl.replace(/\/pull\/\d+$/, `/pull/${by}`) };
 }
 
+// #4637 — the server's `task-pr-blocked.ts` sweep sets the note; a merged or
+// superseded task never shows it, whatever is still on the row.
+export function isPrBlocked(task: Task): boolean {
+  if (!task.prBlockedNote || task.mergedAt !== null || task.endedSupersededAt) return false;
+  return task.status === "reviewing" || isAwaitingMerge(task);
+}
+
+/** Why a blocked PR is blocked: a recorded `mergeError` wins over the note. */
+export function prBlockedReason(task: Pick<Task, "mergeError" | "prBlockedNote">): string | null {
+  return task.mergeError ?? task.prBlockedNote ?? null;
+}
+
 // The reason, from existing fields only. `mergeOnApprove` is the project's
 // setting (null/undefined = off, the default).
 export function awaitingMergeReason(
-  task: Pick<Task, "mergeRequestedAt" | "mergeError">,
+  task: Pick<Task, "mergeRequestedAt" | "mergeError" | "prBlockedNote">,
   mergeOnApprove: boolean | null | undefined,
 ): string {
-  if (task.mergeError) return task.mergeError;
+  const blocked = prBlockedReason(task);
+  if (blocked) return blocked;
   if (task.mergeRequestedAt !== null) return "Merge requested, waiting";
   if (!mergeOnApprove) return "Merge on approve is off for this project";
   return "PR is still open";

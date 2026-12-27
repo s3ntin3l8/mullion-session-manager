@@ -36,6 +36,8 @@ import {
 import {
   awaitingMergeReason,
   isAwaitingMerge,
+  isPrBlocked,
+  prBlockedReason,
   supersededLink,
   supersededText,
 } from "./awaitingMerge.js";
@@ -531,12 +533,16 @@ export function TaskCard({
               Unblocks {unblocksCount}
             </span>
           )}
-          {isAwaitingMerge(task) && (
+          {(isAwaitingMerge(task) || isPrBlocked(task)) && (
             <span
               className="task-card-awaiting-merge"
-              title={awaitingMergeReason(task, project?.mergeOnApprove)}
+              title={
+                isPrBlocked(task)
+                  ? (prBlockedReason(task) ?? undefined)
+                  : awaitingMergeReason(task, project?.mergeOnApprove)
+              }
             >
-              PR open — needs merge
+              {isPrBlocked(task) ? "PR blocked" : "PR open — needs merge"}
             </span>
           )}
           {task.endedSupersededAt &&
