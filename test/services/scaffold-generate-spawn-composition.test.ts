@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import type * as ChildProcessModule from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 
@@ -41,15 +42,25 @@ const execFileMock = vi.fn(
       else callback(new Error("bwrap: command not found"), "", "");
       return {} as ChildProcess;
     }
+    if (fakeAgent) {
+      return actualExecFile(process.execPath, [fakeAgent], (err, out, errOut) =>
+        callback(err, String(out), String(errOut)),
+      );
+    }
     callback(null, "generated output", "");
     return {} as ChildProcess;
   },
 );
 
+/** A script run as a real child process in place of the sandboxed agent. */
+let fakeAgent: string | undefined;
+let actualExecFile: typeof ChildProcessModule.execFile;
+
 let smokeProbeSucceeds = true;
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcessModule>();
+  actualExecFile = actual.execFile;
   return { ...actual, execFile: execFileMock };
 });
 
@@ -107,6 +118,41 @@ describe("defaultSpawnGenerationTurn — sandbox composition (issue #1081 covera
     // bwrap's own flags and the `--` separator.
     expect(mainArgs).toContain("claude");
     expect(mainArgs).toContain("generate scaffold content");
+  });
+
+  // Issue #4419 — another session on the host may refresh the login mid-turn.
+  it.each([
+    { who: "host" as const, expected: "fixture-host" },
+    { who: "turn" as const, expected: "fixture-turn" },
+  ])("keeps the newer credentials when the $who rotates them mid-turn", async (rotation) => {
+    const realHome = fs.mkdtempSync(path.join(os.tmpdir(), "spawn-real-home-"));
+    const real = path.join(realHome, ".claude", ".credentials.json");
+    const sandboxed = path.join(scratchDir, ".agent-home", ".claude", ".credentials.json");
+    const login = (token: string) => JSON.stringify({ claudeAiOauth: { refreshToken: token } });
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, login("fixture-old"));
+    const target = rotation.who === "host" ? real : sandboxed;
+    const script = path.join(scratchDir, "fake-agent.cjs");
+    fs.writeFileSync(
+      script,
+      `require("node:fs").writeFileSync(${JSON.stringify(target)}, ${JSON.stringify(login(rotation.expected))});`,
+    );
+    vi.spyOn(os, "homedir").mockReturnValue(realHome);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    fakeAgent = script;
+    try {
+      await defaultSpawnGenerationTurn({
+        agentCommand: "claude",
+        cwd: scratchDir,
+        prompt: "p",
+        timeoutMs: 30_000,
+      });
+      expect(fs.readFileSync(real, "utf8")).toBe(login(rotation.expected));
+    } finally {
+      fakeAgent = undefined;
+      vi.restoreAllMocks();
+      fs.rmSync(realHome, { recursive: true, force: true });
+    }
   });
 
   // Issue #2430 — an open, silent stdin pipe makes `claude -p` wait 3 s and
