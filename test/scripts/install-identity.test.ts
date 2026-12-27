@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { placeNodeBinary } from "../helpers/node-binary.js";
+import { writeReleaseStubs } from "../helpers/install-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 const INSTALL_SCRIPT = fileURLToPath(new URL("../../deploy/install.sh", import.meta.url));
@@ -139,8 +140,7 @@ describeOnLinux("deploy/install.sh reruns keep the enrolled identity (issue #245
   // Pre-created releases skip the download-and-build branch (install.test.ts).
   function freshHome(): string {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "install-id-mullionhome-"));
-    for (const v of ["9.9.9", "9.9.10"])
-      fs.mkdirSync(path.join(home, "releases", v), { recursive: true });
+    for (const v of ["9.9.9", "9.9.10"]) writeReleaseStubs(path.join(home, "releases", v));
     return home;
   }
   const identityFile = (home: string) => path.join(home, "data", "sessions", "agent-identity.json");

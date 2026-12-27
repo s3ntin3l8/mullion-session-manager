@@ -436,13 +436,45 @@ else
   echo "    latest release: $VERSION"
 fi
 
-RELEASE_DIR="$MULLION_HOME/releases/$VERSION"
-if [ -d "$RELEASE_DIR" ]; then
+RELEASES_DIR="$MULLION_HOME/releases"
+RELEASE_DIR="$RELEASES_DIR/$VERSION"
+# Hidden names, so release listing and pruning ignore them. Remove the ones an
+# earlier run could not (killed, or files still locked).
+rm -rf "$RELEASES_DIR"/.staging-* "$RELEASES_DIR"/.replaced-* ||
+  echo "WARNING: could not remove leftovers of an earlier run in $RELEASES_DIR" >&2
+
+# Phase 3 (#179): `playwright` is a runtime dependency (see package.json),
+# but `npm ci` alone never downloads its Chromium binary — that only
+# happens via this explicit `playwright install` call. Deliberately NOT a
+# package.json postinstall hook: that would re-run (and re-download) on
+# every `npm ci` anywhere, including this repo's own CI. Installed
+# unconditionally at install/update time (matching issue #179's own
+# requirement) regardless of whether BROWSER_ENABLED is ever turned on —
+# the feature itself stays off by default (src/plugins/env.ts), so this is
+# purely a one-time disk/bandwidth cost, not a running-process cost.
+# PLAYWRIGHT_BROWSERS_PATH is set to an absolute path OUTSIDE $RELEASE_DIR
+# (see the data/ layout note above) so the downloaded browser survives the
+# next update's `current` symlink flip instead of being orphaned with this
+# release.
+install_chromium() {
+  ( cd "$1" \
+    && PATH="$(dirname "$NODE_PATH"):$PATH" \
+       PLAYWRIGHT_BROWSERS_PATH="$MULLION_HOME/browsers" \
+       run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npx playwright install chromium )
+}
+
+# A directory alone does not mean an installed release: an earlier run may have
+# failed halfway (issue #4447).
+if [ -d "$RELEASE_DIR" ] && PROBLEM="$(release_problem "$NODE_PATH" "$RELEASE_DIR")"; then
   echo "    $RELEASE_DIR already exists, reusing it"
 else
+  if [ -d "$RELEASE_DIR" ]; then
+    echo "    $RELEASE_DIR is not usable ($PROBLEM), installing it again"
+  fi
   echo "==> Downloading and installing $VERSION"
   TMP_DIR="$(mktemp -d)"
-  trap 'rm -rf "$TMP_DIR"' EXIT
+  STAGING_DIR="$RELEASES_DIR/.staging-$VERSION.$$"
+  trap 'rm -rf "$TMP_DIR" "$STAGING_DIR"' EXIT
   TARBALL_NAME="mullion-$VERSION.tgz"
   curl -fsSL -o "$TMP_DIR/$TARBALL_NAME" "$ASSET_URL"
   curl -fsSL -o "$TMP_DIR/$TARBALL_NAME.sha256" "$CHECKSUM_URL"
@@ -451,33 +483,39 @@ else
   # review, PR #54).
   verify_sha256 "$TMP_DIR" "$TARBALL_NAME.sha256" ||
     { echo "checksum verification failed for $TARBALL_NAME" >&2; exit 1; }
-  mkdir -p "$RELEASE_DIR"
-  tar -xzf "$TMP_DIR/$TARBALL_NAME" -C "$RELEASE_DIR"
+  mkdir "$STAGING_DIR"
+  tar -xzf "$TMP_DIR/$TARBALL_NAME" -C "$STAGING_DIR"
   # Same PATH fix self-update.sh applies — a bare `npm ci` needs `npm`
   # resolvable, which isn't guaranteed by every shell this script might run
   # under (though usually fine interactively, unlike the systemd unit).
-  ( cd "$RELEASE_DIR" \
+  ( cd "$STAGING_DIR" \
     && PATH="$(dirname "$NODE_PATH"):$PATH" \
        run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npm ci --omit=dev )
-
-  # Phase 3 (#179): `playwright` is a runtime dependency (see package.json),
-  # but `npm ci` alone never downloads its Chromium binary — that only
-  # happens via this explicit `playwright install` call. Deliberately NOT a
-  # package.json postinstall hook: that would re-run (and re-download) on
-  # every `npm ci` anywhere, including this repo's own CI. Installed
-  # unconditionally at install/update time (matching issue #179's own
-  # requirement) regardless of whether BROWSER_ENABLED is ever turned on —
-  # the feature itself stays off by default (src/plugins/env.ts), so this is
-  # purely a one-time disk/bandwidth cost, not a running-process cost.
-  # PLAYWRIGHT_BROWSERS_PATH is set to an absolute path OUTSIDE $RELEASE_DIR
-  # (see the data/ layout note above) so the downloaded browser survives the
-  # next update's `current` symlink flip instead of being orphaned with this
-  # release.
   echo "==> Installing Playwright's Chromium browser"
-  ( cd "$RELEASE_DIR" \
-    && PATH="$(dirname "$NODE_PATH"):$PATH" \
-       PLAYWRIGHT_BROWSERS_PATH="$MULLION_HOME/browsers" \
-       run_with_timeout "$NPM_CI_TIMEOUT_SECONDS" npx playwright install chromium )
+  install_chromium "$STAGING_DIR"
+  PROBLEM="$(release_problem "$NODE_PATH" "$STAGING_DIR")" ||
+    { echo "the new release failed verification: $PROBLEM" >&2; exit 1; }
+  # node-gyp's build files are the only ones that record the staging path; only
+  # a rebuild reads them, and it regenerates them.
+  rm -f "$STAGING_DIR"/node_modules/node-pty/build/Makefile \
+    "$STAGING_DIR"/node_modules/node-pty/build/config.gypi
+  # An unusable release is moved aside, never deleted first: `current` may point
+  # at it, with a service running from it.
+  REPLACED_DIR="$RELEASES_DIR/.replaced-$VERSION.$$"
+  if [ -d "$RELEASE_DIR" ]; then
+    mv "$RELEASE_DIR" "$REPLACED_DIR" ||
+      { echo "could not replace $RELEASE_DIR — stop the Mullion service and run this again" >&2; exit 1; }
+  fi
+  if ! mv "$STAGING_DIR" "$RELEASE_DIR"; then
+    [ ! -d "$REPLACED_DIR" ] || mv "$REPLACED_DIR" "$RELEASE_DIR"
+    exit 1
+  fi
+  rm -rf "$REPLACED_DIR" ||
+    echo "WARNING: could not remove $REPLACED_DIR — the next run tries again" >&2
+  # Playwright records which package installed a browser and later deletes the
+  # ones nothing records, so register the final path too (cached: no download).
+  install_chromium "$RELEASE_DIR" ||
+    echo "WARNING: could not register Chromium for $RELEASE_DIR" >&2
 fi
 
 echo "==> Pointing current -> $VERSION"

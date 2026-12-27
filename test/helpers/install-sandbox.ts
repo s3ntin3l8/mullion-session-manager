@@ -60,9 +60,9 @@ echo "unexpected curl invocation, refusing: $*" >&2
 exit 1
 `,
   );
-  // npm/npx must never actually run in this suite — every test pre-creates
-  // releases/<version> to skip the download-and-build branch entirely.
-  // Exiting 1 (not 0) means an accidental real invocation fails the test
+  // npm/npx must never actually run — a suite pre-creates a complete
+  // releases/<version> to skip the download-and-build branch, or writes its own
+  // fakes to drive it. Exiting 1 (not 0) means an accidental real invocation fails the test
   // loudly instead of silently "succeeding".
   for (const name of ["npm", "npx"]) {
     writeShim(binDir, name, `#!/usr/bin/env bash\necho "unexpected $0 invocation" >&2\nexit 1\n`);
@@ -354,13 +354,29 @@ export function freshMullionHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "install-test-mullionhome-"));
 }
 
-// Pre-creates releases/<version> so install.sh's own "already exists,
-// reusing it" branch (deploy/install.sh L197-198) is taken, which is what
-// lets every test below skip the real curl download / sha256sum / tar /
+// The files install.sh's release verification loads (release_problem in
+// scripts/portable.sh), as stubs.
+export const RELEASE_STUBS: Record<string, string> = {
+  "dist/server.js": "",
+  "dist/app.js": "",
+  "scripts/windows-launcher.mjs": "",
+  "node_modules/better-sqlite3/index.js": "module.exports = class { close() {} };\n",
+  "node_modules/node-pty/index.js": "",
+};
+
+export function writeReleaseStubs(releaseDir: string, stubs = RELEASE_STUBS) {
+  for (const [file, content] of Object.entries(stubs)) {
+    fs.mkdirSync(path.dirname(path.join(releaseDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(releaseDir, file), content);
+  }
+}
+
+// Pre-creates a complete releases/<version> so install.sh's own "already
+// exists, reusing it" branch is taken, which is what lets a test skip the real curl download / sha256sum / tar /
 // npm ci / playwright install branch entirely.
 export function skipDownload(mullionHome: string, opts: { withCli?: boolean } = {}) {
   const releaseDir = path.join(mullionHome, "releases", "9.9.9");
-  fs.mkdirSync(releaseDir, { recursive: true });
+  writeReleaseStubs(releaseDir);
   if (opts.withCli) {
     fs.mkdirSync(path.join(releaseDir, "dist", "cli"), { recursive: true });
     fs.writeFileSync(path.join(releaseDir, "dist", "cli", "mullion.mjs"), "// fake cli\n");

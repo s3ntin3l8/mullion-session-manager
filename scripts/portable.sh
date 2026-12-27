@@ -333,6 +333,43 @@ remove_dir_link() {
   fi
 }
 
+# --- release verification ---------------------------------------------------
+
+# release_problem NODE RELEASE_DIR
+#
+# Whether an installed release can run on this host: status 0 when it can,
+# otherwise prints what is wrong and returns 1. The updater asks before it
+# moves `current`; the installer also asks before it reuses a release.
+#
+# Native modules: node-pty is compiled by npm ci against this host's Node ABI;
+# better-sqlite3 loads the N-API prebuild it ships (package.json's allowScripts
+# denies its install script, #2066). better-sqlite3 resolves its binding
+# lazily, in the Database constructor, so a bare require() would not load it —
+# open an in-memory DB. Run with cwd=RELEASE_DIR so require() resolves that
+# release's own node_modules.
+#
+# Importing dist/app.js loads the actual app module graph under this host's
+# Node, which may differ from CI's (0.2.23's web-push regression, a bad named
+# import from a CJS dependency). It is the buildApp factory, not
+# dist/server.js, so it has no import-time side effects (no listen, no DB).
+release_problem() {
+  local node="$1" dir="$2"
+  if [ ! -f "$dir/dist/server.js" ]; then
+    echo "dist/server.js missing from installed release"
+  # On Windows the task runs <release>/scripts/windows-launcher.mjs: a release
+  # that predates the Windows install does not have it.
+  elif is_windows && [ ! -f "$dir/scripts/windows-launcher.mjs" ]; then
+    echo "scripts/windows-launcher.mjs missing from installed release — it predates the Windows install"
+  elif ! (cd "$dir" && "$node" -e "new (require('better-sqlite3'))(':memory:').close(); require('node-pty');") >&2; then
+    echo "native module smoke check failed (better-sqlite3/node-pty didn't load)"
+  elif ! (cd "$dir" && "$node" --input-type=module -e "await import('./dist/app.js');") >&2; then
+    echo "app module graph failed to load under Node ESM"
+  else
+    return 0
+  fi
+  return 1
+}
+
 # --- directory listing ------------------------------------------------------
 
 # The names of the subdirectories of DIR, one per line. GNU's
