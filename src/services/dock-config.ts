@@ -112,8 +112,8 @@ function resolveDockConfigPath(cwd: string): string {
     throw new DockConfigValidationError(`Refusing to resolve dock.json for an unsafe cwd`);
   }
   const target = path.join(dir, ".crs", "dock.json");
-  const withinDir = target === dir || target.startsWith(dir + path.sep);
-  if (!withinDir) {
+  // A bare startsWith guard: CodeQL does not see it as a barrier inside an `||`.
+  if (!target.startsWith(dir + path.sep)) {
     throw new DockConfigValidationError(
       "Refusing to build a dock.json path outside its project cwd",
     );

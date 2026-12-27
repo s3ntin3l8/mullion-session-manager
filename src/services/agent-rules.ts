@@ -224,8 +224,8 @@ function resolveTargetPath(def: TargetDef, projectCwd: string): string {
   }
   const dir = path.resolve(resolveTargetDir(def, projectCwd));
   const resolved = path.join(dir, def.fileName);
-  const withinDir = resolved === dir || resolved.startsWith(dir + path.sep);
-  if (!withinDir) {
+  // A bare startsWith guard: CodeQL does not see it as a barrier inside an `||`.
+  if (!resolved.startsWith(dir + path.sep)) {
     throw new Error(`Refusing to build a path outside its target directory: ${def.fileName}`);
   }
   return resolved;
