@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import type * as NodePty from "node-pty";
 import { ipcPath } from "../../src/cli/ipc-path.mjs";
 import type * as IpcPath from "../../src/cli/ipc-path.mjs";
 import { isServing, serve } from "../../src/pty-host/master.mjs";
@@ -133,23 +134,67 @@ describe("serve — startup output", () => {
 
   it("delivers output and exit status when the program exits before the first attach", async () => {
     const { endpoint } = fixture();
+    // Watch the real terminal: attach only once node-pty has reported the exit,
+    // which on Windows is over a second after the program is gone.
+    const pty: typeof NodePty = createRequire(import.meta.url)("node-pty");
+    const realSpawn = pty.spawn;
+    let exited = false;
+    const spawn = vi.spyOn(pty, "spawn").mockImplementation((file, args, options) => {
+      const term = realSpawn(file, args, options);
+      term.onExit(() => (exited = true));
+      return term;
+    });
+    cleanups.push(() => {
+      spawn.mockRestore();
+    });
     startMaster(endpoint, [
       "-e",
       "process.stdout.write('printed-before-exit\\n'); process.exitCode = 7;",
     ]);
-    await expect.poll(() => isServing(endpoint)).toBe(true);
-    // Let the one-shot process exit and node-pty flush on Windows before attaching.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await expect.poll(() => exited, { timeout: 20_000 }).toBe(true);
 
     const client = attachPtyHost(endpoint, { cols: 80, rows: 24 }, TOKEN);
     cleanups.push(() => client.kill());
     let output = "";
     client.onData((data) => (output += data));
-    await expect(new Promise((resolve) => client.onExit(resolve))).resolves.toEqual({
-      exitCode: 7,
-    });
+    const exit = await new Promise((resolve) => client.onExit(resolve));
+    expect(exit, `program output: ${JSON.stringify(output)}`).toEqual({ exitCode: 7 });
     expect(output.match(/printed-before-exit/g)).toEqual(["printed-before-exit"]);
     expect(await isServing(endpoint)).toBe(false);
+  }, 30_000);
+
+  it("keeps a client that resizes after the program died but before node-pty says so", async () => {
+    const { endpoint } = fixture();
+    const events = new EventEmitter();
+    // What node-pty's ConPTY terminal does in that window: resize() throws.
+    const resize = vi.fn(() => {
+      throw new Error("Cannot resize a pty that has already exited");
+    });
+    const term = {
+      onData: (listener: (data: string) => void) => events.on("data", listener),
+      onExit: (listener: (exit: { exitCode: number }) => void) => events.on("exit", listener),
+      resize,
+      kill: () => events.emit("exit", { exitCode: 0 }),
+    };
+    const pty: { spawn: () => typeof term } = createRequire(import.meta.url)("node-pty");
+    const spawn = vi.spyOn(pty, "spawn").mockReturnValue(term);
+    cleanups.push(() => {
+      spawn.mockRestore();
+    });
+    startMaster(endpoint, []);
+    await expect.poll(() => isServing(endpoint)).toBe(true);
+    events.emit("data", "last words");
+
+    const client = attachPtyHost(endpoint, { cols: 80, rows: 24 }, TOKEN);
+    cleanups.push(() => client.kill());
+    let output = "";
+    client.onData((data) => (output += data));
+    const exited = new Promise((resolve) => client.onExit(resolve));
+    await expect.poll(() => resize.mock.calls).toHaveLength(1);
+    events.emit("exit", { exitCode: 7 });
+
+    await expect(exited).resolves.toEqual({ exitCode: 7 });
+    expect(output).toBe("last words");
   }, 30_000);
 
   it("keeps a contiguous startup prefix when the next frame would exceed the cap", async () => {
