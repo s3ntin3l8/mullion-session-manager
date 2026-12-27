@@ -40,7 +40,8 @@ native_path() {
   fi
 }
 
-# Whether two paths name the same place: compared as native paths, and on
+# Whether two paths name the same place: compared as native paths without
+# trailing slashes, and on
 # Windows case-insensitively — NTFS is, and `D:/x` and `d:/x` (as `readlink`
 # and a script's arguments may each spell it) are one directory. Used where a
 # mismatch is dangerous: protecting what `current` points at from a prune.
@@ -48,6 +49,9 @@ same_native_path() {
   local a b
   a="$(native_path "$1")"
   b="$(native_path "$2")"
+  # A hand-made link may spell its target with a trailing slash.
+  a="${a%"${a##*[!/]}"}"
+  b="${b%"${b##*[!/]}"}"
   if is_windows; then
     a="$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')"
     b="$(printf '%s' "$b" | tr '[:upper:]' '[:lower:]')"

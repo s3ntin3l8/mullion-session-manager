@@ -115,6 +115,11 @@ Live terminal sessions survive the restart (their dtach masters run in
 their own scopes, outside the unit's cgroup); the database migrates forward
 automatically on the new process's startup. A failed download/install/verify
 leaves `current` untouched — the running app keeps serving the old release.
+A failed restart is different: `current` already points at the new release.
+Retrying that update reuses the installed release — no extract, `npm ci` or
+Chromium install — and only verifies it and restarts. If it no longer
+verifies, the retry fails and leaves it in place; the updater never removes the
+release `current` points at.
 Rollback is manual. Migrations are forward-only, so re-pointing `current` at
 an older `releases/<version>` and restarting is enough only if no migration ran
 in between. If one did, also restore the database copy made before it.

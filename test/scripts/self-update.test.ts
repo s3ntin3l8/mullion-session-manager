@@ -876,6 +876,73 @@ if [ "$1" = "-s" ]; then echo Darwin; else echo Linux; fi
     expect(fs.existsSync(plistPath)).toBe(false);
   });
 
+  // Issue #4430 — `current` moves before the restart, so after a failed restart
+  // a retry of the same version finds it already pointing at that release.
+  describe("a retry after a failed restart", () => {
+    let release: { assetUrl: string; checksumUrl: string };
+    let releaseDir: string;
+    let current: string;
+
+    beforeEach(async () => {
+      const { tarballPath, checksumPath } = await buildFakeRelease("9.9.9");
+      release = { assetUrl: `file://${tarballPath}`, checksumUrl: `file://${checksumPath}` };
+      releaseDir = path.join(mullionHome, "releases", "9.9.9");
+      current = path.join(mullionHome, "current");
+
+      writeShim(
+        binDir,
+        "systemctl",
+        '#!/usr/bin/env bash\ncase "$*" in *restart*) exit 1 ;; esac\nexit 0\n',
+      );
+      await expect(runScript({ version: "9.9.9", ...release })).rejects.toThrow();
+      expect(readStatus().error).toContain("restart");
+      expect(fs.realpathSync(current)).toBe(fs.realpathSync(releaseDir));
+
+      // From here on any install step would fail, and the restart works.
+      for (const name of ["npm", "npx"]) writeShim(binDir, name, "#!/usr/bin/env bash\nexit 1\n");
+      writeShim(binDir, "systemctl", "#!/usr/bin/env bash\nexit 0\n");
+    });
+
+    it.each([
+      ["as the updater wrote it", ""],
+      ["with a trailing slash", "/"],
+    ])("reuses the installed release, with `current` %s", async (_name, suffix) => {
+      fs.rmSync(current);
+      fs.symlinkSync(releaseDir + suffix, current);
+
+      await runScript({ version: "9.9.9", ...release });
+
+      expect(readStatus().phase).toBe("done");
+      expect(fs.existsSync(path.join(current, "dist", "server.js"))).toBe(true);
+    });
+
+    it("leaves a damaged installed release in place and says so", async () => {
+      fs.rmSync(path.join(releaseDir, "dist", "app.js"));
+      // A download that differs from what is installed must not be extracted.
+      fs.writeFileSync(path.join(releaseDir, "dist", "server.js"), "// installed\n");
+
+      await expect(runScript({ version: "9.9.9", ...release })).rejects.toThrow();
+
+      expect(readStatus().phase).toBe("failed");
+      expect(readStatus().error).toContain("is damaged and was left in place");
+      expect(fs.readFileSync(path.join(current, "dist", "server.js"), "utf8")).toBe(
+        "// installed\n",
+      );
+    });
+
+    it("installs afresh, and cleans up a failed attempt, when `current` is dangling", async () => {
+      fs.rmSync(releaseDir, { recursive: true });
+
+      await expect(runScript({ version: "9.9.9", ...release })).rejects.toThrow();
+      expect(readStatus().error).toContain("npm ci");
+      expect(fs.existsSync(releaseDir)).toBe(false);
+
+      for (const name of ["npm", "npx"]) writeShim(binDir, name, "#!/usr/bin/env bash\nexit 0\n");
+      await runScript({ version: "9.9.9", ...release });
+      expect(fs.existsSync(path.join(current, "dist", "server.js"))).toBe(true);
+    });
+  });
+
   it("leaves current untouched when checksum verification fails", async () => {
     const { tarballPath, checksumPath } = await buildFakeRelease("9.9.8");
     // Corrupt the checksum file's hash (same filename, wrong hex) — the
