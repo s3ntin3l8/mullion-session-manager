@@ -66,6 +66,9 @@ function createModelCatalog(config: {
       ((file, args, options) =>
         execFileP(file, args, {
           signal: options.signal,
+          // CodeQL js/path-injection, false positive: the session's own cwd,
+          // deliberately not limited to PROJECTS_ROOTS (routes/internal-roots.ts),
+          // and opencode launches there next. Dismissed in GHAS, not inline.
           cwd: config.cwd,
           // What a session gets: the user's PATH and recovered provider keys,
           // which an agent running as a service may not have itself.
