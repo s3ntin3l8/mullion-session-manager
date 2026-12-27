@@ -36,6 +36,11 @@ docs/audit/assets/
 # does not resolve (a test run with a blanked environment).
 /Microsoft/
 
+# The Windows `gh` launcher, built beside the wrapper script at session launch.
+src/hooks/bin/gh.exe
+src/hooks/bin/gh.cmd
+src/hooks/bin/gh.*.tmp.exe
+
 # visual-kit (make screenshots / visual-check)
 visual/.kit/
 visual/.out/

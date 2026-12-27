@@ -26,6 +26,7 @@ import path from "node:path";
 import { buildGitConfigEnv, buildSessionEnv, foldWindowsPathEnv } from "./session-env.js";
 import type { SessionGithubMode } from "./session-github-token.js";
 import { githubCredentialHelperCommand, githubWrapperBinDir } from "./session-github-helper.js";
+import { ensureWindowsGhLauncher } from "./windows-gh-launcher.js";
 import type { GitIdentity } from "./git-env.js";
 import { applyShellIntegrationEnv } from "./shell-integration.js";
 import { sessionWorkersPath, writeSessionWorkersFile } from "./session-workers-file.js";
@@ -405,7 +406,14 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
   // this host's Mullion for the token per invocation (hook socket) and runs
   // the real gh with GH_TOKEN set for that one process only.
   if (session.githubAuthMode) {
-    sessionEnv.PATH = [githubWrapperBinDir(), sessionEnv.PATH ?? ""]
+    const wrapperDir = githubWrapperBinDir();
+    // #4680 — only Git Bash can run the wrapper script; everything else on
+    // Windows needs the gh.exe built beside it, which runs it through `shell`.
+    if (process.platform === "win32") {
+      ensureWindowsGhLauncher(wrapperDir);
+      sessionEnv.MULLION_GH_BASH = shell;
+    }
+    sessionEnv.PATH = [wrapperDir, sessionEnv.PATH ?? ""]
       .filter((entry) => entry !== "")
       .join(path.delimiter);
   }
