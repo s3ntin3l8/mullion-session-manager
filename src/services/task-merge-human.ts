@@ -11,7 +11,6 @@ import { CODE_SCANNING_AUTHOR } from "./trusted-author.js";
 export type MergeNeedsHumanReason =
   | "rebase-exhausted"
   | "blocked-threads"
-  | "ci-status-stalled"
   | "review-comments-incomplete"
   | "workflow-merge"
   | "merge-check-cancelled";
@@ -24,13 +23,13 @@ export type MergeNeedsHumanReason =
  */
 export const clearMergeNeedsHumanReason = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') THEN NULL ELSE needs_human_reason END`;
 
 /** Like clearMergeNeedsHumanReason, for a recorded merge: the PR is merged, so
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch') THEN NULL ELSE needs_human_reason END`;
 
 /**
  * `tasks.reviewPostPending` value once an approving review's post failed for
@@ -174,7 +173,7 @@ export function recordMergeError(
           ? JSON.stringify(blockedThreads)
           : null,
       needsHumanReason: needsHumanReason
-        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'ci-status-stalled', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') OR ${replacesLeftover(needsHumanReason)} THEN ${needsHumanReason} ELSE needs_human_reason END`
+        ? sql`CASE WHEN needs_human_reason IS NULL OR needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') OR ${replacesLeftover(needsHumanReason)} THEN ${needsHumanReason} ELSE needs_human_reason END`
         : clearMergeNeedsHumanReason,
     })
     .where(and(eq(tasks.id, taskId), isNull(tasks.mergedAt)))

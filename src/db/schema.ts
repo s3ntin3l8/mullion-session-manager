@@ -1435,12 +1435,10 @@ export const tasks = sqliteTable(
     // — the reviewer marked the same earlier finding still open on two
     // consecutive rounds. Only meaningful while the announce stamp is set (a
     // stale value is harmless and the board ignores it), and cleared wherever
-    // that stamp is. Three more reasons are tied to `mergeError` instead and
+    // that stamp is. Two more reasons are tied to `mergeError` instead and
     // do NOT need the stamp: `rebase-exhausted` — the auto-rebase budget is
     // spent and the PR still conflicts; `blocked-threads` — the merge is
-    // blocked on unresolved review conversations Mullion did not open; and
-    // `ci-status-stalled` — a non-Actions status stayed pending on a green
-    // head (see below).
+    // blocked on unresolved review conversations Mullion did not open.
     // `review-post-failed` also needs no stamp: an approving review could not be
     // posted to GitHub; it holds auto-approve and auto-merge and is cleared by the
     // next review ingest.
@@ -1450,12 +1448,6 @@ export const tasks = sqliteTable(
     // (task-pr-closed.ts). Set with a mergeError; only a merge clears it (a
     // re-armed merge sweep that finds the PR still closed must not re-announce,
     // and restores a mergeError that "Merge now" blanked).
-    // `ci-status-stalled` — #2904: a non-Actions status (codecov's
-    // `codecov/patch`) stayed `pending` past the stall window on a head whose
-    // Actions checks are all green, and the coverage upload was re-run twice
-    // without the status ever resolving. Set with a mergeError; it is a
-    // merge-tied reason like the two above it (the merge is what the stall
-    // holds), so it lives and dies with that mergeError.
     needsHumanReason: text("needs_human_reason", {
       enum: [
         "cap",
@@ -1465,7 +1457,6 @@ export const tasks = sqliteTable(
         "blocked-threads",
         "review-post-failed",
         "pr-closed",
-        "ci-status-stalled",
         // The PR has more review comments than could all be read, so the task
         // is not approved or merged automatically. Merge-tied, like the above.
         "review-comments-incomplete",
@@ -1897,21 +1888,6 @@ export const tasks = sqliteTable(
     // different head reads as 0.
     ciCancelledRerunHeadSha: text("ci_cancelled_rerun_head_sha"),
     ciCancelledRerunCount: integer("ci_cancelled_rerun_count").notNull().default(0),
-    // #2904 — the head a coverage RE-UPLOAD was requested for, and how many
-    // were requested on it. A DELIBERATELY separate counter from
-    // `ciRerunCount` above: that one counts re-runs of a RED check on a head
-    // the worker was already returned for, and it is reset to 0 whenever the
-    // worker is returned again — which is not this case at all. Here the
-    // worker is NOT being sent back (nothing in the diff can fix a status
-    // Codecov never posted), so the count has to survive on its own: capped
-    // per head, and a NEW head resets it (the counter belongs to the head
-    // column below, not to the task).
-    coverageReuploadHeadSha: text("coverage_reupload_head_sha"),
-    coverageReuploadCount: integer("coverage_reupload_count").notNull().default(0),
-    // When the last coverage re-upload was REQUESTED on that head (#2904).
-    // Durable, so the "at least 20 minutes apart" spacing survives a restart
-    // instead of being spent again the moment Mullion comes back up.
-    coverageReuploadAt: integer("coverage_reupload_at", { mode: "timestamp" }),
     // A red NON-required check that first ran after approve (a check that skips
     // draft PRs runs for the first time on the un-draft at approve): the head a
     // fix worker was spawned for on the `done` task, and how many were spawned
@@ -2046,29 +2022,6 @@ export const tasks = sqliteTable(
     // transition) — same reasoning as `autoReturnCapAnnouncedAt`'s reset
     // there — so a later round's own stall gets its own automatic attempt.
     inconclusiveReviewRearmCount: integer("inconclusive_review_rearm_count").notNull().default(0),
-    // Retired dead weight — PR #989's sequential-review-phase design (issues
-    // #981/#982/#991, closed as superseded) used these two columns to
-    // sequence a task's PR undraft around an external, GitHub-Actions-
-    // triggered reviewer's convergence. Retired: such a workflow now
-    // excludes Task Master's own branches from its automatic trigger
-    // entirely (see docs/tasks-internals.md's "External review workflows"), so there
-    // is no external reviewer left to sequence with. No code reads or
-    // writes these anymore. Left in place rather than dropped — this repo's
-    // migrations are additive-only by convention (no prior DROP COLUMN
-    // exists), and `tasks` has an inbound FK from `sessions`; two unused
-    // nullable columns are inert. See the PR that retired the code that
-    // used them.
-    externalReviewRequestedAt: integer("external_review_requested_at", { mode: "timestamp" }),
-    externalReviewNote: text("external_review_note"),
-    // 6.4/6.9 — intended as part of the Tier-1 durable subset, but NOT
-    // actually synced today and always null in practice: nothing in src/
-    // ever writes this column. The assignee flow is write-only in the other
-    // direction — task-github-sync.ts calls github-write.ts's setAssignees
-    // once on claim with the integration's own login, and never reads it
-    // back. The column is selected into GET /api/tasks and rendered in
-    // TaskDetail.tsx, so it's plumbed end-to-end and just never populated.
-    // See docs/tasks.md's Known limitations.
-    assignee: text("assignee"),
     // 6.2 — why a task went to "failed" (session exited before completion,
     // budget exceeded, spawn failed) — surfaced on the task row and in the
     // panel rather than only in server logs. Deliberately NOT reused for a

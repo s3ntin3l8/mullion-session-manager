@@ -278,7 +278,6 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     lastReviewVerdict: null,
     reviewPostPending: false,
     reviewPostFailed: false,
-    assignee: null,
     failureReason: null,
     failureDiagnostics: null,
     dispatchFailingSince: null,

@@ -13,7 +13,7 @@
 // lookup says whether GitHub answered, and the CALLER decides what an
 // unanswered lookup means. Nine callers share it — the unstable-PR path
 // (which holds the PR either way and only changes what the operator is
-// told), the blocked-PR path (#2971, which names a stuck non-Actions status
+// told), the blocked-PR path (which names waiting checks
 // only from a list it actually read), the red-CI return (which stands down on
 // an unanswered lookup, exactly as it stood down on the old empty-list
 // answer), auto-approve's CI gate (which holds the approval on one), the

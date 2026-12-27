@@ -87,7 +87,6 @@ function baseTask(overrides: Partial<typeof tasks.$inferSelect> = {}) {
     agentCommand: null,
     prUrl: null,
     prNumber: null,
-    assignee: null,
     failureReason: null,
     githubSyncError: null,
     createdAt: new Date(),

@@ -1677,7 +1677,7 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // Why the automatic loop stopped. The review-loop reasons ("cap",
   // "no-progress", "finding-persisted") are only meaningful while the announce
   // stamp above is set; the merge-tied ones ("rebase-exhausted",
-  // "blocked-threads", "pr-closed", "ci-status-stalled", "review-comments-incomplete", "workflow-merge", "merge-check-cancelled") are set with mergeError and stand on their own; "review-post-failed" is set without the announce stamp.
+  // "blocked-threads", "pr-closed", "review-comments-incomplete", "workflow-merge", "merge-check-cancelled") are set with mergeError and stand on their own; "review-post-failed" is set without the announce stamp.
   // "ci-unfixable" and "ci-still-red" are review-loop reasons about a red CI
   // check, "ci-cancelled" about a cancelled one re-running did not clear (#3604),
   // "code-scanning-alerts" about alerts only a human can triage:
@@ -1814,7 +1814,6 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // ingested yet. Durable input to auto-approve's gate; not itself the
   // rendered findings text (see reviewFindings above).
   lastReviewVerdict: string | null;
-  assignee: string | null;
   // Why a task went "failed" — session death, budget exceeded, or spawn
   // failure. Also carries the human's reject feedback while the task is
   // in_progress (only rendered in the UI when status === "failed" — see

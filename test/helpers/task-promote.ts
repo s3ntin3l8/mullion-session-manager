@@ -55,7 +55,6 @@ export function baseTask(overrides: Partial<typeof tasks.$inferSelect> = {}) {
     prUrl: null,
     prNumber: null,
     prTitle: null,
-    assignee: null,
     failureReason: null,
     createdAt: new Date(),
     updatedAt: new Date(),

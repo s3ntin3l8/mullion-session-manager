@@ -17,15 +17,6 @@
 // The arm's job is to say WHICH one is holding the PR, because "Required
 // checks are red or still pending" sent a human hunting for a red check when
 // the real cause was a missing review.
-//
-// #2971 — the coverage re-upload. A non-Actions status (Codecov's
-// `codecov/patch`, posted by the Codecov app as its own check run, with no
-// workflow run of this repository behind it) that never settles holds the PR
-// forever — and in a repository whose branch protection REQUIRES the
-// provider's status, that PR reads as `blocked`, not `unstable`, so the
-// `unstable` arm's own recovery (#2904) never sees it. This arm therefore
-// runs the same mechanism, with the same budget, spacing, cap and
-// `ci-status-stalled` reason: see `task-coverage-reupload.ts`.
 
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
@@ -42,7 +33,6 @@ import {
 } from "./github-write.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { readPrCheckRuns, type PrCheckRuns } from "./pr-check-runs.js";
-import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { holdCancelledMergeChecks } from "./task-merge-cancelled.js";
 import {
   describeBlockingThreads,
@@ -102,8 +92,7 @@ function logUnexplainedHold(app: FastifyInstance, hold: UnexplainedHold): void {
 /**
  * Hold a PR GitHub reports as `blocked`, and say what is holding it.
  *
- * Records the merge error (and, once the coverage budget is spent, the
- * `ci-status-stalled` needs-human reason) and logs a hold nothing explains. It
+ * Records the merge error and logs a hold nothing explains. It
  * merges in one case only, an approved workflow change whose file the base
  * branch changed too (task-merge-workflow.ts), and answers `merged` so the
  * caller can finish the task.
@@ -153,10 +142,9 @@ export async function holdBlockedPullRequest(
       "task reconcile: failed to read the PR's review decision — falling back to the generic 'blocked' message",
     );
     // `undefined` — "couldn't ask" — and NOT `null` ("asked, and the repo has
-    // no review requirement"): the two are different answers, and the
-    // coverage hold below may only run on the second one. A read that failed
-    // leaves open the possibility that the PR is blocked on a required
-    // APPROVAL, and a message naming a stuck status would hide that.
+    // no review requirement"): the two are different answers. A read that
+    // failed leaves open the possibility that the PR is blocked on a required
+    // APPROVAL.
     return undefined;
   });
 
@@ -276,9 +264,7 @@ export async function holdBlockedPullRequest(
   // Whether the conversations were read, so "none open" is known.
   let threadsRead = false;
   let blockedDetail: MergeBlockedThreads | null = null;
-  // Whether something OTHER than a check already explains the hold. Only
-  // then can the generic message be replaced by the coverage stall (#2971)
-  // without overwriting a more specific — and more actionable — cause.
+  // Whether something OTHER than a check already explains the hold.
   let explainedByReview = false;
   if (reviewDecision === "CHANGES_REQUESTED") {
     message = "Changes were requested on the PR";
@@ -364,40 +350,12 @@ export async function holdBlockedPullRequest(
     }
   }
 
-  // #2971 — the coverage stall, the `unstable` arm's own recovery (#2904).
-  //
-  // A non-Actions status that never settles holds the PR forever, and in a
-  // repository whose branch protection REQUIRES the provider's status the PR
-  // reads as `blocked` — so the `unstable` arm's wiring never sees it. The
-  // same mechanism runs here: the Actions job that uploaded the coverage is
-  // re-run, the provider reprocesses the commit, the status settles.
-  //
-  // It replaces the generic message ONLY when a stuck status is what is
-  // actually holding the PR: a PR blocked on a missing approval, on
-  // unresolved conversations, or on a red check keeps the explanation it
-  // already had. A red check is skipped for the same reason the `unstable`
-  // arm skips it — it needs a fix, not a re-run.
-  //
-  // The review decision must also have been READ: a read that failed leaves
-  // open the possibility that the PR is blocked on a required approval, which
-  // a message naming a stuck status would hide. That is a transient answer —
-  // the next tick reads the decision again.
-  //
-  // The message text itself is #2904's, reused apart from how it names the
-  // check: it says how long the status has been pending and what a human can
-  // do about it. #2904's arm calls the status a "non-required check", which
-  // is what it is there — but HERE it may be a REQUIRED one (that is why the
-  // PR reads `blocked` at all), and Mullion cannot tell: branch protection is
-  // not readable with the scopes this App holds. So this arm asks for the
-  // neutral "the check" instead of asserting the opposite of what the state
-  // proves.
-  let needsHumanReason: MergeNeedsHumanReason | undefined = blockedDetail
+  const needsHumanReason: MergeNeedsHumanReason | undefined = blockedDetail
     ? "blocked-threads"
     : undefined;
   // The PR's check runs — the shared lookup, which also says whether
   // GitHub answered: "no checks" and "couldn't ask" are different
-  // answers, and only a list that was actually read can name a stuck
-  // status. An unreadable list leaves the generic message in place.
+  // answers. An unreadable list leaves the generic message in place.
   const read = await readPrCheckRuns(app, task, token, repoRef, headSha, "blocked-merge");
   // A cancelled check is re-run whatever else holds the PR; it is only named
   // when nothing else explains the hold.
@@ -412,26 +370,6 @@ export async function holdBlockedPullRequest(
   const runs = checkRuns?.ok ? checkRuns.runs : [];
   const waitingChecks = waitingChecksMessage(runs);
   if (checkRuns && waitingChecks) message = waitingChecks;
-  const fallback = message;
-  // A failed decision read still reads the checks (the log below needs them),
-  // but must not name a stuck status.
-  if (checkRuns && reviewDecision !== undefined) {
-    const coverage = await holdForStuckCoverageStatus(app, task, {
-      repoRef,
-      headSha,
-      checkRuns: runs,
-      // A red check needs a fix, not a coverage re-upload — the same skip
-      // the `unstable` arm makes.
-      skip: runs.some((c) => isRedCheckConclusion(c.conclusion)),
-      fallbackMessage: message,
-      // Neutral on purpose: this status may be the REQUIRED one holding the
-      // PR, and Mullion cannot read branch protection to tell.
-      statusNoun: "the check",
-    });
-    message = coverage.message;
-    needsHumanReason = coverage.reason ?? needsHumanReason;
-  }
-
   // Only once every other cause is ruled out, each by a read that answered.
   if (
     args.credentialSource === "app" &&
@@ -439,8 +377,7 @@ export async function holdBlockedPullRequest(
     threadsRead &&
     !explainedByReview &&
     checkRuns?.ok &&
-    !waitingChecks &&
-    message === fallback
+    !waitingChecks
   ) {
     const outcome = await settleWorkflowConflict(app, task, project, {
       repoRef,
@@ -454,7 +391,7 @@ export async function holdBlockedPullRequest(
     if (outcome !== "not-applicable") return outcome;
   }
 
-  if (checkRuns && !explainedByReview && message === fallback) {
+  if (checkRuns && !explainedByReview) {
     logUnexplainedHold(app, {
       taskId: task.id,
       prNumber,
@@ -486,14 +423,12 @@ export async function holdBlockedPullRequest(
     runs.every((run) => run.conclusion === null || isPassingCheckConclusion(run.conclusion))
       ? task.mergeError
       : null;
-  // Only when every other cause was ruled out by a read that answered, and no
-  // stalled status replaced the message.
+  // Only when every other cause was ruled out by a read that answered.
   const waiting =
     reviewDecision !== undefined &&
     threadsRead &&
     !explainedByReview &&
     needsHumanReason === undefined &&
-    message === fallback &&
     onlyRunningChecks(runs);
   recordMergeError(
     app,

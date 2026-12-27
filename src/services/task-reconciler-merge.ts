@@ -51,7 +51,6 @@ import { flagClosedUnmergedDoneTask } from "./task-pr-closed.js";
 import { classifyMergeReadiness } from "./merge-readiness.js";
 import { unstableHeldReason } from "./task-merge-override.js";
 import { onlyRunningChecks, waitingChecksMessage } from "./task-merge-checks.js";
-import { holdForStuckCoverageStatus } from "./task-coverage-reupload.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
@@ -522,28 +521,16 @@ async function attemptMerge(
           redUnstable.length > 0
             ? unstableHeldReason(redUnstable)
             : (waitingChecksMessage(unstableCheckRuns) ?? unstableHeldReason([]));
-        // #2904 — a non-Actions status (codecov's `codecov/patch`) that stays
-        // `pending` on a green head holds the PR forever, and the red-check
-        // path cannot see it (it is pending, not red, and has no workflow run
-        // behind it). This is where the coverage re-upload happens: the
-        // provider reprocesses the commit when the upload job runs again, and
-        // the status settles.
-        const coverage = await holdForStuckCoverageStatus(app, task, {
-          repoRef,
-          headSha: pr.headSha,
-          checkRuns: unstableCheckRuns,
-          // A red non-required check needs a fix, not a coverage re-upload.
-          skip: redUnstable.length > 0,
-          fallbackMessage: checkRuns.ok
+        recordMergeError(
+          app,
+          task.id,
+          checkRuns.ok
             ? heldReason
             : `${heldReason} The check list could not be read, so the title-lint self-heal did not run — use "Merge now" to override, or wait for the lookup to answer.`,
-          // This arm holds the PR because a NON-REQUIRED check is pending —
-          // that is what `unstable` means, so the status can be named.
-          statusNoun: "the non-required check",
-        });
-        // A stalled status replaces the message; an unread list is empty.
-        const waiting = coverage.message === heldReason && onlyRunningChecks(unstableCheckRuns);
-        recordMergeError(app, task.id, coverage.message, coverage.reason, null, waiting);
+          undefined,
+          null,
+          checkRuns.ok && onlyRunningChecks(unstableCheckRuns),
+        );
         return;
       }
       case "dirty": {
@@ -561,9 +548,8 @@ async function attemptMerge(
         // #737 — `mergeable_state: "blocked"` collapses several distinct
         // reasons GitHub won't merge into one state: a required CHECK red
         // or pending, or a required APPROVING REVIEW missing/dismissed.
-        // The arm's own logic — which cause is holding the PR, the
-        // re-assert of a dismissed approval, and (#2971) the coverage
-        // re-upload for a stuck non-Actions status — lives in
+        // The arm's own logic — which cause is holding the PR and the
+        // re-assert of a dismissed approval — lives in
         // `task-merge-blocked.ts`, split out of this file because it is
         // at its file-size ceiling.
         const outcome = await holdBlockedPullRequest(app, task, project, {
