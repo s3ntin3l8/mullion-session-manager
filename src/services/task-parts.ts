@@ -149,6 +149,11 @@ export function linkPart(
     .set({
       ...child,
       state: "working",
+      childWorking: true,
+      slotWaitSince: null,
+      slotNeeds: null,
+      slotOfferedAt: null,
+      slotOfferedHostId: null,
       prTitle: null,
       workflowChange: null,
       workflowApprovedSha: null,
@@ -163,7 +168,7 @@ export function linkPart(
 export function unlinkPart(app: FastifyInstance, sessionId: number): void {
   app.db
     .update(taskParts)
-    .set({ sessionId: null, branch: null, state: "planned" })
+    .set({ sessionId: null, branch: null, state: "planned", childWorking: false })
     .where(and(eq(taskParts.sessionId, sessionId), eq(taskParts.state, "working")))
     .run();
 }
@@ -181,6 +186,11 @@ export function restartParts(tx: Db, taskId: number): void {
       workflowChange: null,
       workflowApprovedSha: null,
       branchDeletedAt: null,
+      childWorking: false,
+      slotWaitSince: null,
+      slotNeeds: null,
+      slotOfferedAt: null,
+      slotOfferedHostId: null,
     })
     .where(and(eq(taskParts.taskId, taskId), ne(taskParts.state, "dropped")))
     .run();

@@ -1,4 +1,5 @@
 import { linkPart } from "./task-parts.js";
+import { partSlotRefusal, placeSession, refuseForSlot } from "./session-part-slot.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { setSessionPalette } from "./terminal-query-reply.js";
 import { resolveStartPalette } from "./session-start-palette.js";
@@ -70,7 +71,6 @@ import {
   isKnownHostUnapproved,
   prepareHandoffWorktree,
   prepareWorktree,
-  resolveSessionPlacement,
   resolveWorktreeCwd,
   type SessionPlacement,
 } from "./session-lifecycle-placement.js";
@@ -329,7 +329,7 @@ async function createSessionRecordInner(
   if (namedHost !== undefined && !claimHostStep(namedHost, "starting a session")) {
     return hostUpdating(app, namedHost);
   }
-  const placementResult = resolveSessionPlacement(app, project, params, needs);
+  const placementResult = await placeSession(app, project, params, needs);
   if (!placementResult.ok) {
     if (placementResult.reason === "preparing-checkout") return placementResult;
     return { ok: false, reason: placementResult.reason, detail: placementResult.detail };
@@ -639,6 +639,7 @@ function insertRow(
   } = params;
   let inserted;
   let partRefusal: string | null = null;
+  let slotRefusal: string | null = null;
   try {
     inserted = app.db.transaction((tx) => {
       if (parentId !== null) {
@@ -707,6 +708,8 @@ function insertRow(
           .run();
       }
       if (params.partId !== undefined && ownedWorktree) {
+        slotRefusal = partSlotRefusal(app, tx, params.partId, hostId);
+        if (slotRefusal !== null) throw new Error(slotRefusal);
         const child = { sessionId: rows[0]!.id, branch: ownedWorktree.branch };
         partRefusal = linkPart(tx, params.partId, child);
         // Rolls the insert back.
@@ -715,6 +718,9 @@ function insertRow(
       return rows;
     });
   } catch (err) {
+    if (slotRefusal !== null) {
+      return { ok: false, result: refuseForSlot(app, params, slotRefusal) };
+    }
     if (partRefusal !== null) {
       return { ok: false, result: { ok: false, reason: "invalid-options", detail: partRefusal } };
     }

@@ -18,10 +18,12 @@
 // an import cycle. registerTaskTransitionListener is task-state.ts's own
 // generic escape hatch for exactly this shape of problem — see its doc
 // comment there.
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
+import { countSlots } from "./task-slot-usage.js";
+import { settleFeatureSlots } from "./task-child-slots.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
 import { dependencyGate } from "./task-dependencies.js";
@@ -194,6 +196,7 @@ export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
 }
 
 async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Promise<void> {
+  await settleFeatureSlots(app);
   const pending = pendingDispatches(app);
   const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
   const now = Date.now();
@@ -250,11 +253,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
 
     // Re-checked every iteration, not hoisted above the loop — a prior
     // iteration in THIS sweep may have just filled the last slot.
-    const inFlight = app.db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(inArray(tasks.status, ["in_progress"]))
-      .all().length;
+    const inFlight = countSlots(app.db).total;
     if (inFlight >= maxConcurrent) {
       await refreshOverlapHolds(app, fileOverlap, ordered.slice(index));
       return;

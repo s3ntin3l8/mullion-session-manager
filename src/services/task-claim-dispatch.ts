@@ -1,7 +1,7 @@
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { CLEARED_BUDGET, freshBudget } from "./task-budget.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 // createSessionRecord/withLiveStatus are pure business logic, filed under
@@ -58,7 +58,8 @@ import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
-import { CONCURRENCY_CAPPED_STATUSES, recordTaskTransition } from "./task-state.js";
+import { recordTaskTransition } from "./task-state.js";
+import { countSlots } from "./task-slot-usage.js";
 import { projectSlotRefusal } from "./task-project-slots.js";
 import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import {
@@ -614,12 +615,7 @@ async function dispatchToHost(
       if (!current || current.status !== "claimed" || current.sessionId !== null) {
         return { reserved: false as const };
       }
-      const inFlight = tx
-        .select({ id: tasks.id })
-        .from(tasks)
-        .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
-        .all();
-      if (inFlight.length >= maxConcurrent) {
+      if (countSlots(tx).total >= maxConcurrent) {
         return { reserved: false as const, capped: true as const };
       }
       // #4354 — asked again with the slot: another task may have started while
@@ -648,6 +644,7 @@ async function dispatchToHost(
         .set({
           status: "in_progress",
           claimedAt: new Date(),
+          featureWorkerIdle: false,
           ...freshBudget(),
           ...NO_LOST_CONNECTION,
           startedAt: new Date(),

@@ -13,6 +13,22 @@ export interface TaskWorkerSlot {
   workerHostId: string | null;
 }
 
+/** #4629 — who of a feature build holds a worker slot, on every task row. */
+export interface TaskFeatureSlots {
+  /** A feature build whose orchestrator has ended its turn and holds no slot. */
+  featureWorkerIdle?: boolean;
+  /** #4629 — a feature build's part children that hold a slot now. */
+  workingParts?: TaskWorkingPart[];
+}
+
+/** A part's child session in a turn, on the host whose slot it holds. */
+export interface TaskWorkingPart {
+  sessionId: number;
+  key: string;
+  title: string;
+  hostId: string;
+}
+
 /** Issue #4177 — what the current worker session was started for, on every task row. */
 export interface TaskWorkerRound {
   /** Null without a worker session, or for one with no recorded round. */

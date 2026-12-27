@@ -521,6 +521,14 @@ button.task-slots-host-name:hover,
 .task-slots-reason {
   color: var(--dim);
 }
+
+/* #4629 — a feature build's working children, set in under it. */
+.task-slots-tasks .task-slots-parts {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  color: var(--dim);
+}
 /* The phone's host status button (#4386, PhoneHostStatus.tsx): first in the
    board's one row, with the free width. Short of room, the slots bar goes
    first, then the text gets an ellipsis; the dots and "4/10" stay. */

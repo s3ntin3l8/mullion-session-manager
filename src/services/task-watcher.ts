@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { GitHubRateLimitError, isGitHubRateLimited } from "./github-fetch.js";
 import { BACKGROUND_SLOWDOWN, githubReserve, runAtBackgroundPriority } from "./github-budget.js";
-import { occupiesSlot, projectClaimBudgets } from "./task-project-slots.js";
+import { settleFeatureSlots } from "./task-child-slots.js";
+import { countOccupiedSlots, projectClaimBudgets } from "./task-project-slots.js";
 import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { resolveGitHubToken, resolveOwnBotLogin } from "./github-integration.js";
@@ -729,18 +730,7 @@ export function upsertIssueTask(
 // shape as github-pr-poller.ts's own STARTUP_STAGGER_MS.
 const STARTUP_STAGGER_MS = 2_000;
 
-/**
- * How many slots auto-claim pacing treats as taken: running tasks plus queued
- * ones that are genuinely waiting for a worker slot.
- *
- * A task held for a required host (issue #2006, `tasks.dispatchHeld`) is not
- * waiting for a slot — it cannot run
- * until its host returns — so it must not use up the pacing budget, or one
- * sleeping Mac would stall every unrelated ready task.
- */
-export function countOccupiedSlots(app: FastifyInstance): number {
-  return app.db.select({ id: tasks.id }).from(tasks).where(occupiesSlot()).all().length;
-}
+export { countOccupiedSlots };
 
 /**
  * Background poller for the task watcher (Phase 2.5's thin slice, issue
@@ -1134,6 +1124,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     // would still read as "never checked" and get re-fetched a second time
     // in the very same sweep.
     const refreshedThisSweep = new Set<number>();
+    await settleFeatureSlots(app);
 
     const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
 

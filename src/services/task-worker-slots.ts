@@ -5,7 +5,7 @@
 // rate limits, the human's review bandwidth). CPU, RAM, disk and build
 // parallelism are per host, so this one is too: `hosts.max_concurrent_tasks`
 // (null = no limit) against the `in_progress` tasks whose `worker_host_id` is
-// that host. Only `in_progress` counts, exactly like the global cap.
+// that host. Who counts is task-slot-usage.ts's one rule.
 //
 // Two consumers share the count:
 //   - the dispatch reservation (`hostSlotRefusal`, inside the same transaction
@@ -13,13 +13,13 @@
 //     reads outside any transaction;
 //   - placement (`countWorkersByHost`) — advisory, so the policy steers a task
 //     to a host with room instead of colliding with the reservation.
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { hosts, tasks } from "../db/schema.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../shared/constants.js";
 import { overloadedHost } from "./host-overload.js";
 import { broadcastTaskEvent } from "./task-events.js";
-import { CONCURRENCY_CAPPED_STATUSES } from "./task-state.js";
+import { countSlots, type SlotCountOptions } from "./task-slot-usage.js";
 
 export { WORKER_SLOT_WAIT_PREFIX };
 
@@ -42,15 +42,12 @@ export function overloadWaitDetail(app: FastifyInstance, hostId: string): string
   return overload ? workerSlotWaitDetail([overload.name], [overload.detail]) : null;
 }
 
-/** The `in_progress` workers each host holds a slot for, by `worker_host_id`. */
-export function countWorkersByHost(app: Pick<FastifyInstance, "db">): Map<string, number> {
-  const rows = app.db
-    .select({ hostId: tasks.workerHostId, used: sql<number>`count(*)` })
-    .from(tasks)
-    .where(and(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES), isNotNull(tasks.workerHostId)))
-    .groupBy(tasks.workerHostId)
-    .all();
-  return new Map(rows.map((row) => [row.hostId!, Number(row.used)] as const));
+/** The slots held on each host (task-slot-usage.ts). */
+export function countWorkersByHost(
+  app: Pick<FastifyInstance, "db">,
+  options: SlotCountOptions = {},
+): Map<string, number> {
+  return countSlots(app.db, options).byHost;
 }
 
 /** The reservation transaction's handle (a drizzle better-sqlite3 transaction). */
@@ -69,12 +66,7 @@ export function hostSlotRefusal(tx: Tx, hostId: string): { hostId: string; limit
     .all();
   const limit = host?.limit ?? null;
   if (limit === null) return null;
-  const [row] = tx
-    .select({ used: sql<number>`count(*)` })
-    .from(tasks)
-    .where(and(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES), eq(tasks.workerHostId, hostId)))
-    .all();
-  return Number(row?.used ?? 0) >= limit ? { hostId, limit } : null;
+  return (countSlots(tx).byHost.get(hostId) ?? 0) >= limit ? { hostId, limit } : null;
 }
 
 /**

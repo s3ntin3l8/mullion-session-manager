@@ -1,7 +1,7 @@
 import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { freshBudget } from "./task-budget.js";
 import { claimHostStep, hostUpdatingReason, isHostHeld, withHostSteps } from "./host-holds.js";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 // createSessionRecord/withLiveStatus are pure business logic, filed under
@@ -46,7 +46,8 @@ import { removeCheckoutIfClean } from "./checkout-removal.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { CONCURRENCY_CAPPED_STATUSES, recordTaskTransition } from "./task-state.js";
+import { recordTaskTransition } from "./task-state.js";
+import { countSlots } from "./task-slot-usage.js";
 import { projectSlotRefusal } from "./task-project-slots.js";
 import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import {
@@ -413,12 +414,7 @@ async function retryOnHost(
       // Defensive: enqueueRetry resets a branchless task to ready instead of
       // queuing it, so a queued branchless row was written by something else.
       if (!current.branchName) return { reserved: false as const, noBranch: true as const };
-      const inFlight = tx
-        .select({ id: tasks.id })
-        .from(tasks)
-        .where(inArray(tasks.status, CONCURRENCY_CAPPED_STATUSES))
-        .all();
-      if (inFlight.length >= maxConcurrent) {
+      if (countSlots(tx).total >= maxConcurrent) {
         return { reserved: false as const, capped: true as const };
       }
       // Asked again with the slot: another task may have started meanwhile.
@@ -437,6 +433,7 @@ async function retryOnHost(
         .set({
           status: "in_progress",
           claimedAt: new Date(),
+          featureWorkerIdle: false,
           ...freshBudget(),
           ...NO_LOST_CONNECTION,
           startedAt: new Date(),

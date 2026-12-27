@@ -25,6 +25,7 @@ import {
   isChildWorking,
   type FeatureTurnDecision,
 } from "./task-feature-turn.js";
+import { hasPartAwaitingSlot } from "./task-child-slots.js";
 import { MAX_WORKER_NUDGES, nudgesThisSpell } from "./task-nudge.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
 import { turnFinishedSinceClaim } from "./task-turn-signals.js";
@@ -161,6 +162,8 @@ export async function hasBusyChildren(
       .limit(1)
       .get();
     if (queued) return true;
+    // #4629 — a part that waits for a slot is news still to come.
+    if (hasPartAwaitingSlot(app.db, parentSessionId)) return true;
   }
 
   const children = app.db

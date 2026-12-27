@@ -1,6 +1,9 @@
 import type { SessionStatus } from "../shared/types.js";
 import type { SessionInfo } from "./pty-manager.js";
-import { CLOCK_SKEW_TOLERANCE_MS } from "./task-auto-rebase.js";
+
+// Allowed between this process's clock and a remote host's. Its own copy, so
+// that this module stays free of the task services.
+const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 
 // Whether a worker's turn has ended since its claim, and whether a stuck
 // background shell job is all that keeps it from reading as finished.

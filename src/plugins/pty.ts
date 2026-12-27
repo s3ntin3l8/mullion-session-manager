@@ -37,6 +37,8 @@ import {
 } from "../services/hook-token-adopt.js";
 import { runHostSessionSweeps } from "../services/host-session-sweeps.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
+import { registerSlotOfferQueue } from "../services/task-child-slots.js";
+import { messageState } from "./control-socket-support.js";
 import { countTaskBudgetTime } from "../services/task-budget.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
 import { runAsGitHubCaller } from "../services/github-request-stats.js";
@@ -859,6 +861,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   });
 
   app.decorate("pty", manager);
+  // #4629 — through this queue a feature build hears that a slot is free.
+  registerSlotOfferQueue(app, () => messageState(app).queue);
 
   // One shared CPU and memory limit for this host's background sessions, on the
   // primary (with its stored share) and an agent (the default, until the

@@ -358,6 +358,8 @@ export type CreateSessionResult =
   // the job is done; every other caller treats it as a refusal.
   | { ok: false; reason: "preparing-checkout"; projectId: number; hostId: string; detail: string }
   | { ok: false; reason: "child-cap-exceeded" }
+  // #4629 — no worker slot for a feature build's part child; the part waits.
+  | { ok: false; reason: "no-free-slot"; detail: string }
   // Issue #2569 — the chosen host's agent does not negotiate an operation or a
   // launch option this launch needs, so starting it there would silently drop
   // the field. `detail` names the host and the missing option and points at
