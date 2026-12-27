@@ -64,7 +64,9 @@ function readFileOrFallback(filePath: string, fallback: string): string {
  *    the fixed forwarder-shim path, not a checkout-specific one, so this no
  *    longer depends on `MULLION_HOME`/`import.meta.url` resolution at all.
  *  - Codex records grants in `~/.codex/config.toml` under
- *    `[hooks.state."<hooksPath>:<event_snake>:<groupIdx>:<hookIdx>"]`
+ *    `[hooks.state."<hooksPath>:<event_snake>:<groupIdx>:<hookIdx>"]`, on
+ *    Windows with the key as a TOML literal string (single quotes, since the
+ *    path holds backslashes; observed with codex-cli 0.180.0)
  *    (verified against a live install — this format is undocumented and
  *    Codex-internal; `post_tool_use` matches an observed real trust grant,
  *    `stop` is inferred from Codex's own `hooks/src/events/stop.rs` module
@@ -123,7 +125,8 @@ export function getCodexHookTrust(): CodexHookTrust {
 
   const configText = readFileOrFallback(path.join(codexHome, "config.toml"), "");
   const anyTrusted = stateKeys.some((key) => {
-    const header = new RegExp(`^\\[hooks\\.state\\."${escapeRegExp(key)}"\\]`, "m");
+    const escaped = escapeRegExp(key);
+    const header = new RegExp(`^\\[hooks\\.state\\.(?:"${escaped}"|'${escaped}')\\]`, "m");
     return header.test(configText);
   });
   return anyTrusted ? "trusted" : "pending";

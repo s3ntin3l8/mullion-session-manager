@@ -130,9 +130,25 @@ forwarder degrades to a silent no-op rather than a failed tool call:
 2. The shim — `MULLION_FORWARDER_PATH` unset, pointing at a removed
    worktree, or `MULLION_FORWARDER_NODE` missing all print the same
    fail-open JSON and exit 0.
-3. The hook command string itself — a `|| printf '<fallback>'` guard covers
+3. The hook command string itself — a guard that prints the fallback covers
    the shim file being missing/not executable, the one case the shim can't
    cover for itself.
+
+The command string is written for the shell that reads it:
+
+| Host, CLI      | Shell                    | Command form                                                                                     |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| Linux, macOS   | a POSIX shell            | `'<shim>' <agent> <kind>`, guarded by `printf` of the fallback                                   |
+| Windows, agy   | `cmd /s /c "<command>"`  | `"<sh.exe>" "<shim>" agy <kind>`, guarded by `echo` of the fallback                              |
+| Windows, Codex | `pwsh` (or `powershell`) | `& '<sh.exe>' '<shim>' codex <kind>` in `try`/`catch`, with a `$LASTEXITCODE` check and `exit 0` |
+
+On Windows, `<sh.exe>` is Git for Windows' own (next to the `bash.exe` sessions
+run in) and `<shim>` is written with forward slashes. agy passes its string to
+`cmd` unchanged, so double quotes work; `cmd` has no single quotes, cannot run
+a `.sh` file and has no `printf`. Codex runs its string in PowerShell, and
+Windows PowerShell 5.1 has no `||`. Codex ties its `/hooks` trust to the command
+text, so a Windows host that had trusted the POSIX string has to review
+Mullion's hooks again after upgrading.
 
 ## Wire protocol
 
