@@ -177,6 +177,11 @@ wait on a human, pass `skipPermissions: true`. Its panel doesn't auto-open
 unless a human turned that on separately — either way it shows in the
 sidebar.
 
+An opencode child given no `model` inherits yours. On a remote host, a spawn
+whose model that host's opencode does not have is refused, naming the host and
+the model: pass a `model` it does have, or ask the human to log in to the
+provider there.
+
 **Don't bake prompt text into `command`.** Use `initialPrompt` (MCP) /
 `--initial-prompt` (CLI) instead — it's delivered via the target CLI's own
 first-turn flag (Claude Code/Codex: `-- <prompt>`; agy: `-i=<prompt>`;

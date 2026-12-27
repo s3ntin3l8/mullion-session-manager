@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { buildSessionEnv } from "./session-env.js";
 import { validateCliModel } from "./task-model-resolve.js";
 
 const execFileP = promisify(execFile);
@@ -27,7 +28,8 @@ export type ExecFn = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 interface ModelCatalog {
-  list: (opts?: { exec?: ExecFn; now?: () => number }) => Promise<string[]>;
+  /** `refresh` skips the cached list and asks the CLI again. */
+  list: (opts?: { exec?: ExecFn; now?: () => number; refresh?: boolean }) => Promise<string[]>;
   reset: () => void;
 }
 
@@ -50,7 +52,7 @@ function createModelCatalog(config: {
   // in-flight promise.
   let pending: Promise<string[]> | null = null;
 
-  async function list(opts: { exec?: ExecFn; now?: () => number } = {}): Promise<string[]> {
+  async function list(opts: Parameters<ModelCatalog["list"]>[0] = {}): Promise<string[]> {
     const exec =
       opts.exec ??
       // `codex debug models` prints ~0.5 MB of JSON, past execFile's 1 MB
@@ -58,12 +60,15 @@ function createModelCatalog(config: {
       ((file, args, options) =>
         execFileP(file, args, {
           signal: options.signal,
+          // What a session gets: the user's PATH and recovered provider keys,
+          // which an agent running as a service may not have itself.
+          env: buildSessionEnv(),
           maxBuffer: 8 * 1024 * 1024,
           windowsHide: true,
         }));
     const now = opts.now ?? Date.now;
 
-    if (cache !== null && now() - cache.fetchedAt < CACHE_TTL_MS) {
+    if (!opts.refresh && cache !== null && now() - cache.fetchedAt < CACHE_TTL_MS) {
       return cache.models;
     }
 
@@ -195,6 +200,21 @@ const codexCatalog = createModelCatalog({
 
 export const listOpenCodeModels = opencodeCatalog.list;
 export const resetOpenCodeModelsCache = opencodeCatalog.reset;
+
+/** #2212 — whether this host's opencode has `model` (a `#variant` is ignored).
+ * A miss is confirmed against a fresh list, so a provider added within the
+ * cache's hour counts. "unknown": the CLI listed nothing (failed, timed out). */
+export async function openCodeModelAvailability(
+  model: string,
+): Promise<"available" | "missing" | "unknown"> {
+  const wanted = model.split("#")[0];
+  let models = await listOpenCodeModels();
+  if (models.length > 0 && !models.includes(wanted)) {
+    models = await listOpenCodeModels({ refresh: true });
+  }
+  if (models.length === 0) return "unknown";
+  return models.includes(wanted) ? "available" : "missing";
+}
 export const listAgyModels = agyCatalog.list;
 export const resetAgyModelsCache = agyCatalog.reset;
 export const listCodexModels = codexCatalog.list;

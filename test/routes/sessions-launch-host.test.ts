@@ -194,6 +194,26 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
     expect(app.db.select().from(sessions).all()).toEqual([]);
   });
 
+  // #2212 — the model goes to the agent, which refuses one its host lacks.
+  it("sends an opencode model to the agent and passes its refusal to the caller (#2212)", async () => {
+    const { projectId, hostId, backend } = await setup();
+    const model = "minimax-coding-plan/MiniMax-M2.5";
+    const refusal = `this host's opencode does not have the model "${model}"`;
+    backend.spawn.mockRejectedValue(
+      new HostRequestError(hostId, 422, JSON.stringify({ message: refusal })),
+    );
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "opencode",
+      model,
+      targetHostId: hostId,
+    });
+    expect(backend.spawn).toHaveBeenCalledWith(expect.objectContaining({ model }));
+    expect(res.statusCode).toBe(502);
+    expect(res.json().message).toBe(`mac-agent: ${refusal}`);
+    expect(app.db.select().from(sessions).all()).toEqual([]);
+  });
+
   it("a launch that fails for another reason still names it (#3557)", async () => {
     const { projectId, hostId, backend } = await setup();
     backend.spawn.mockRejectedValue(new Error("dtach is not installed"));

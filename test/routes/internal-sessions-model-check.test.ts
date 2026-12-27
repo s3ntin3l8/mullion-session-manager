@@ -1,0 +1,137 @@
+import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from "vitest";
+import {
+  createInternalPtyHarness,
+  createInternalChildProcessHarness,
+  createBundleSyncHarness,
+  createInternalAgentEnv,
+  agentAuth,
+} from "../helpers/internal-routes.js";
+import { promisify } from "node:util";
+import type * as ChildProcess from "node:child_process";
+
+// #2212 — the agent refuses an opencode launch whose model this host does not
+// have. `opencode models` is answered by the fake execFile below.
+
+const ptyHarness = createInternalPtyHarness();
+const childProcessHarness = createInternalChildProcessHarness();
+const bundleSyncHarness = createBundleSyncHarness();
+/** What each successive `opencode models` run lists; "" once used up. */
+const catalogRuns: string[][] = [];
+const listModels = vi.fn(async () => ({
+  stdout: (catalogRuns.shift() ?? []).join("\n"),
+  stderr: "",
+}));
+
+vi.mock("node-pty", () => ptyHarness.mockModule());
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcess>();
+  const execFile = Object.assign(
+    (...args: unknown[]) => (actual.execFile as (...a: unknown[]) => unknown)(...args),
+    {
+      [promisify.custom]: (file: string, args: string[], options: unknown) =>
+        file === "opencode" && args[0] === "models"
+          ? listModels()
+          : promisify(actual.execFile)(file, args, options as object),
+    },
+  );
+  return { ...childProcessHarness.mockModule(actual), execFile };
+});
+vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
+
+const { buildApp } = await import("../../src/app.js");
+const { listOpenCodeModels, resetOpenCodeModelsCache } =
+  await import("../../src/services/opencode-models.js");
+
+const MODEL = "minimax-coding-plan/MiniMax-M2.5";
+const OTHER = "anthropic/claude-sonnet-5-6";
+
+describe("internal routes: opencode model check before a launch (#2212)", () => {
+  const env = createInternalAgentEnv();
+  beforeAll(() => {
+    env.setup();
+  });
+  afterAll(() => {
+    env.teardown();
+  });
+  beforeEach(() => {
+    ptyHarness.reset();
+    childProcessHarness.reset();
+    bundleSyncHarness.reset();
+    resetOpenCodeModelsCache();
+    catalogRuns.length = 0;
+    listModels.mockClear();
+  });
+
+  async function spawn(
+    app: Awaited<ReturnType<typeof buildApp>>,
+    id: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    return app.inject({
+      method: "POST",
+      url: "/internal/sessions",
+      headers: agentAuth(app),
+      payload: {
+        id,
+        cwd: "/tmp",
+        command: "opencode",
+        cols: 80,
+        rows: 24,
+        model: MODEL,
+        ...extra,
+      },
+    });
+  }
+
+  it("launches a model the host lists", async () => {
+    const app = await buildApp();
+    catalogRuns.push([OTHER, MODEL]);
+    expect((await spawn(app, "2212")).statusCode).toBe(201);
+    expect(listModels).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
+  it("answers 422 naming the model, and launches nothing, when a fresh list lacks it", async () => {
+    const app = await buildApp();
+    catalogRuns.push([OTHER], [OTHER]);
+    const res = await spawn(app, "2213");
+    expect(res.statusCode).toBe(422);
+    expect(res.json().message).toContain(`does not have the model "${MODEL}"`);
+    expect(app.pty.get("2213")).toBeUndefined();
+    await app.close();
+  });
+
+  it("finds a model added since the list was cached", async () => {
+    const app = await buildApp();
+    catalogRuns.push([OTHER], [OTHER, MODEL]);
+    await listOpenCodeModels();
+    expect((await spawn(app, "2214")).statusCode).toBe(201);
+    expect(listModels).toHaveBeenCalledTimes(2);
+    await app.close();
+  });
+
+  it("launches when the CLI lists nothing", async () => {
+    const app = await buildApp();
+    expect((await spawn(app, "2215")).statusCode).toBe(201);
+    await app.close();
+  });
+
+  it("does not check a reattach or a session that is already running", async () => {
+    const app = await buildApp();
+    catalogRuns.push([MODEL]);
+    expect((await spawn(app, "2216")).statusCode).toBe(201);
+    resetOpenCodeModelsCache();
+    listModels.mockClear();
+    expect((await spawn(app, "2216")).statusCode).toBe(201);
+    expect((await spawn(app, "2216", { reattachOnly: true })).statusCode).toBe(201);
+    expect(listModels).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it("does not check another agent CLI", async () => {
+    const app = await buildApp();
+    expect((await spawn(app, "2217", { command: "claude", model: "sonnet" })).statusCode).toBe(201);
+    expect(listModels).not.toHaveBeenCalled();
+    await app.close();
+  });
+});

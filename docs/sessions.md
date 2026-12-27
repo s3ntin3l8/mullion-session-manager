@@ -371,6 +371,22 @@ on the local host too). The role follows who is acting:
   host's own GitHub login, also when Mullion has no token for it, and its
   `git push origin` is blocked as a task session's is.
 
+## The opencode model on another host
+
+An opencode session's `model` may have been chosen by the caller, inherited from
+the parent session or taken from Settings → Models, and all of these name the
+primary's providers. A remote host therefore checks it before launching, against
+its own `opencode models` list (cached for an hour; a miss is confirmed against
+a fresh one). If the model is not there, nothing is launched and the spawn fails
+with the host's name, the model and what to do: choose another model, or log in
+to its provider on that host.
+
+A host whose `opencode models` fails, times out or lists nothing launches
+unchecked and logs a warning. A reattach or an already running session is not
+checked, nor are other agent CLIs, `smallModel`, or sessions on the primary.
+A provider defined only in the project's own opencode configuration is not in
+that list ([#4749](https://github.com/s3ntin3l8/mullion-session-manager/issues/4749)).
+
 ## Child sessions run at lower priority
 
 A child session (one with a `parentSessionId`) launches with the same limits as
