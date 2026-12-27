@@ -426,6 +426,17 @@ export function updateTask(
   return updated;
 }
 
+/** A response without the columns no client reads. */
+export function withoutOpenReviewPoints(payload: unknown): unknown {
+  if (typeof payload !== "object" || payload === null) return payload;
+  if ("openReviewPoints" in payload) {
+    const { openReviewPoints: _internal, ...rest } = payload;
+    return rest;
+  }
+  if ("task" in payload) return { ...payload, task: withoutOpenReviewPoints(payload.task) };
+  return payload;
+}
+
 /** Update a task with no row returned; the count of rows changed. */
 export function updateTaskCount(app: FastifyInstance, taskId: number, patch: TaskPatch): number {
   return app.db.update(tasks).set(patch).where(eq(tasks.id, taskId)).run().changes;

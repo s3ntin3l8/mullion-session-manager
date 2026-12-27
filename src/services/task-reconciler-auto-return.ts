@@ -321,6 +321,10 @@ export async function autoReturnTask(
       workerLastMessage: null,
       // #4353 — a new conflict return is judged afresh.
       ...(opts.reason === "conflict" ? { conflictReturnProgress: null } : {}),
+      // This round takes up the review's open points.
+      ...(opts.reason === "review" || opts.reason === "suggestions"
+        ? { openReviewPoints: null }
+        : {}),
       // Issue #1038 — every caller of autoReturnTask already gated on
       // !capReached, so this is null already in every designed path; clear
       // it explicitly anyway so this write is the one place that can never
@@ -438,6 +442,8 @@ export async function autoReturnTask(
         // recently drove an auto-return round" — this one didn't.
         lastAutoReturnReason: task.lastAutoReturnReason,
         conflictReturnProgress: task.conflictReturnProgress,
+        // From the row read before the write: the ingest's `task` predates it.
+        openReviewPoints: previous.openReviewPoints,
         // Issue #1038 — status and the round roll back together; this rides
         // along for the same reason (see the main write's own comment
         // above) — restores the pre-attempt value rather than assuming

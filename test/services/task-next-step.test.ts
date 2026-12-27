@@ -8,16 +8,20 @@ const ready: NextStepFacts = {
   conflict: false,
   ci: "passed",
   review: "approved",
+  ciRunning: false,
   prComments: 0,
   lastPrCommentAt: null,
   firstBlockingAt: null,
   roundsUsed: 0,
   roundsLimit: 10,
-  suggestionsRoundDone: false,
+  suggestionsOpen: false,
 };
 const blocked: Partial<NextStepFacts> = { ci: "failed", firstBlockingAt: 59 * MIN };
 const running: Partial<NextStepFacts> = { ...blocked, review: "running" };
-const suggested: Partial<NextStepFacts> = { review: "approved-with-suggestions" };
+const suggested: Partial<NextStepFacts> = {
+  review: "approved-with-suggestions",
+  suggestionsOpen: true,
+};
 
 describe("decideNextStep", () => {
   it.each<[string, Partial<NextStepFacts>, string, string]>([
@@ -36,7 +40,17 @@ describe("decideNextStep", () => {
     ["4b running", { review: "running" }, "wait", "review-running"],
     ["4c", { ci: "unknown" }, "wait", "ci-pending"],
     ["4d", suggested, "repair", "suggestions"],
-    ["4e", { ...suggested, suggestionsRoundDone: true }, "merge", "ready"],
+    ["4e", { ...suggested, suggestionsOpen: false }, "merge", "ready"],
+    ["a capped, approved task", { roundsUsed: 10 }, "merge", "ready"],
+    ["unread comments", { prComments: null }, "wait", "pr-comments-unknown"],
+    [
+      "a conflict, CI never run",
+      { ...running, conflict: true, review: "approved" },
+      "repair",
+      "open-points",
+    ],
+    ["a conflict, review running", { ...running, conflict: true }, "wait", "collecting"],
+    ["red beside running", { ...blocked, ciRunning: true }, "wait", "collecting"],
   ])("rule %s", (_rule, facts, step, reason) => {
     expect(decideNextStep({ ...ready, ...facts })).toMatchObject({ step, reason });
   });
