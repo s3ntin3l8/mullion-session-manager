@@ -48,7 +48,7 @@ const {
 const { projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const reviewGate = await import("../../src/services/task-review-gate.js");
-const taskPrompt = await import("../../src/services/task-prompt.js");
+const repairPrompt = await import("../../src/services/task-repair-prompt.js");
 const { resetCiApprovalGateLogsForTests } =
   await import("../../src/services/task-ci-approval-gate.js");
 const { resetCiRerunSettleForTests } = await import("../../src/services/task-ci-return-hold.js");
@@ -971,7 +971,7 @@ describe("red CI on a head the worker was already returned for", () => {
       const { app, taskId } = await redCandidate();
       mockCi().mockResolvedValueOnce({ ...startupFailure, checkRuns: undefined });
       mockFetchCheckRunsForHead.mockRejectedValueOnce(new Error("GitHub timed out"));
-      const prompt = vi.spyOn(taskPrompt, "buildCiFailurePrompt");
+      const prompt = vi.spyOn(repairPrompt, "buildRepairPrompt");
 
       expect(await tick(app, taskId)).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
 
@@ -1201,10 +1201,12 @@ describe("a red non-Actions check beside green Actions runs", () => {
   });
 
   it("returns the worker for the other failure only, leaving the alerts for a human", async () => {
-    const prompt = vi.spyOn(taskPrompt, "buildCiFailurePrompt");
+    const prompt = vi.spyOn(repairPrompt, "buildRepairPrompt");
     const { app, taskId } = await redHead([codeScanning("failure"), external]);
     expect((await tick(app, taskId)).status).toBe("in_progress");
-    expect(prompt.mock.calls[0]?.[0].failingChecks?.map((c) => c.name)).toEqual(["ci/external"]);
+    expect(prompt.mock.calls[0]?.[0].points.ci?.failingChecks?.map((c) => c.name)).toEqual([
+      "ci/external",
+    ]);
     prompt.mockRestore();
   });
 

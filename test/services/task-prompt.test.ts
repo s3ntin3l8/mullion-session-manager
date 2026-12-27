@@ -4,9 +4,6 @@ import {
   buildWorkerPrompt,
   buildRejectPrompt,
   buildReviewPrompt,
-  buildReviewFeedbackPrompt,
-  buildSuggestionsPrompt,
-  buildCiFailurePrompt,
   buildRebasePrompt,
   taskRereviewRequestPath,
   renderCiSummary,
@@ -14,6 +11,7 @@ import {
   type ReviewCiInfo,
   type TaskPromptTask,
 } from "../../src/services/task-prompt.js";
+import { buildRepairPrompt } from "../../src/services/task-repair-prompt.js";
 
 const TASK: TaskPromptTask = {
   id: 42,
@@ -770,26 +768,6 @@ describe("renderCiSummary", () => {
   });
 });
 
-describe("buildReviewFeedbackPrompt", () => {
-  it("delivers the findings as if a human had rejected with that feedback", () => {
-    const out = buildReviewFeedbackPrompt({ ...BASE, findings: "The retry loop never backs off." });
-    expect(out).toContain("An automated review of your work found the following");
-    expect(out).toContain("The retry loop never backs off.");
-  });
-
-  it("still carries the task spec, since a re-seeded agent may be completely fresh", () => {
-    const out = buildReviewFeedbackPrompt({ ...BASE, findings: "fix the thing" });
-    expect(out).toContain(TASK.title);
-    expect(out).toContain("- [ ] Stop it exploding");
-  });
-
-  it("keeps the worker preamble so a respawned agent knows the completion contract", () => {
-    const out = buildReviewFeedbackPrompt({ ...BASE, findings: "fix the thing" });
-    expect(out).toContain("End your turn and stay running");
-    expect(out).toContain("mullion/task-42");
-  });
-});
-
 // task-watcher.ts and task-agent-resolve.ts scan an issue BODY for these
 // whole-line directives. They never scan an assembled prompt, so there's no
 // live collision today — this guards a future reword from introducing one,
@@ -813,7 +791,10 @@ describe("directive-line collisions", () => {
       findingsPath: "/w-findings/task-42.review.0.md",
       roundsRemaining: 1,
     }),
-    "review-feedback prompt": buildReviewFeedbackPrompt({ ...BASE, findings: "fix the thing" }),
+    "repair prompt": buildRepairPrompt({
+      ...BASE,
+      points: { review: { findings: "fix the thing" } },
+    }),
   };
 
   for (const [name, text] of Object.entries(preambles)) {
@@ -823,135 +804,6 @@ describe("directive-line collisions", () => {
       expect(REVIEW_AGENT_LINE_RE.test(text)).toBe(false);
     });
   }
-});
-
-describe("buildSuggestionsPrompt", () => {
-  const out = buildSuggestionsPrompt({
-    task: TASK,
-    branchName: "mullion/task-1",
-    worktreePath: BASE.worktreePath,
-    budgetMinutes: 60,
-    hasSetupRecipe: false,
-    agentCommand: "claude",
-    suggestions: "- [suggestion] **a.ts:1** — rename x",
-    rereviewRequestPath: "/sessions/task-1.rereview.99",
-  });
-
-  it("frames the work as approved, carries the suggestions, and promises no re-review", () => {
-    expect(out).toContain("APPROVED your work and left only suggestions");
-    expect(out).toContain("rename x");
-    expect(out).toContain("Nobody will review this round");
-  });
-
-  it("tells the worker how to ask for a real review", () => {
-    expect(out).toContain("/sessions/task-1.rereview.99");
-  });
-});
-
-describe("buildCiFailurePrompt", () => {
-  const base = {
-    task: TASK,
-    branchName: "mullion/task-1",
-    worktreePath: BASE.worktreePath,
-    budgetMinutes: 60,
-    hasSetupRecipe: false,
-    agentCommand: "claude",
-    ci: { headSha: "abc1234", status: "failure" as const, runs: [] },
-  };
-
-  it("lists the failing checks and says an optional one still counts", () => {
-    const out = buildCiFailurePrompt({
-      ...base,
-      failingChecks: [
-        { name: "codecov/patch", detail: "66.66% of diff hit (target 75.00%)" },
-        { name: "test-e2e" },
-      ],
-    });
-    expect(out).toContain("- codecov/patch — 66.66% of diff hit (target 75.00%)");
-    expect(out).toContain("- test-e2e");
-    expect(out).toContain("not required for merging still counts");
-    expect(out).toContain("fix every one your diff can fix");
-    expect(buildCiFailurePrompt(base)).not.toContain("Failing checks:");
-  });
-
-  it("tells the worker how to declare a failure unfixable from this PR, and not to work around it", () => {
-    const out = buildCiFailurePrompt({
-      ...base,
-      failingChecks: [{ name: "dependency-audit" }],
-      ciUnfixablePath: "/sessions/task-1.ci-unfixable.abc1234",
-    });
-    expect(out).toContain("cannot be fixed from this PR");
-    expect(out).toContain("do not push a workaround and do not disable, skip or loosen the check");
-    expect(out).toContain("/sessions/task-1.ci-unfixable.abc1234");
-    // A runner flake is routed to Mullion's own re-run, not to the declaration.
-    expect(out).toContain("A flaky run is not unfixable");
-    expect(out).toContain("Mullion re-runs the failed jobs itself");
-    // A cause outside the PR is searched for, cited or filed, and named as `Tracked in #N`.
-    expect(out).toContain("gh issue list --search");
-    expect(out).toContain("gh issue create");
-    expect(out).toContain("`Tracked in #N`");
-    expect(out).toContain("do not attach it as a sub-issue of this task's issue");
-    expect(out).toContain("`mullion-taskmaster-issues` skill");
-    expect(out).not.toContain("Issue Blueprint");
-    expect(out).toContain("the repo's Task Master label");
-    const labelled = buildCiFailurePrompt({
-      ...base,
-      issueLabel: "mullion-task",
-      failingChecks: [{ name: "dependency-audit" }],
-      ciUnfixablePath: "/sessions/task-1.ci-unfixable.abc1234",
-    });
-    expect(labelled).toContain("`--label mullion-task`");
-    // Absent when the caller has no path to offer.
-    expect(buildCiFailurePrompt({ ...base, failingChecks: [{ name: "x" }] })).not.toContain(
-      "cannot be fixed from this PR",
-    );
-  });
-
-  it("prints a failing check's URL, and does not say CI is SUCCESS above a red non-Actions check", () => {
-    const out = buildCiFailurePrompt({
-      ...base,
-      ci: { headSha: "abc1234", status: "success" as const, runs: [] },
-      failingChecks: [{ name: "codecov/patch", url: "https://app.codecov.io/pr/1" }],
-    });
-    expect(out).toContain("- codecov/patch — https://app.codecov.io/pr/1");
-    expect(out).toContain("All GitHub Actions runs on this PR's head commit abc1234 are green");
-    expect(out).not.toContain("is SUCCESS");
-  });
-
-  it("says Actions gave no signal, instead of 'review without it', above a failing check", () => {
-    const out = buildCiFailurePrompt({
-      ...base,
-      ci: { headSha: "abc1234", status: null, runs: [] },
-      failingChecks: [{ name: "codecov/patch" }],
-    });
-    expect(out).toContain("GitHub Actions gave no signal for this PR's head commit abc1234");
-    expect(out).not.toContain("review the diff without it");
-  });
-
-  it("keeps the Actions summary when the Actions runs are the failure", () => {
-    const out = buildCiFailurePrompt({
-      ...base,
-      failingChecks: [{ name: "test-e2e" }],
-    });
-    expect(out).toContain("is FAILURE");
-  });
-
-  it("offers the re-review request file only when the approval is carried through the fix", () => {
-    expect(buildCiFailurePrompt(base)).not.toContain("second pair of eyes");
-    const out = buildCiFailurePrompt({
-      ...base,
-      rereviewRequestPath: "/sessions/task-1.rereview.9",
-    });
-    expect(out).toContain("already reviewed and approved");
-    expect(out).toContain("/sessions/task-1.rereview.9");
-  });
-
-  it("tells the worker to commit and finish, never to git push (#2102)", () => {
-    const out = buildCiFailurePrompt(base);
-    expect(out).toContain("commit and finish again");
-    expect(out).toContain("do not `git push`");
-    expect(out).not.toMatch(/then push and finish/);
-  });
 });
 
 describe("buildRebasePrompt (#2102)", () => {

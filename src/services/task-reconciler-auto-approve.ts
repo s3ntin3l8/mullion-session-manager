@@ -34,15 +34,12 @@ import { holdsForReviewPost } from "./task-review-post.js";
 import { endIfRebaseEmptied } from "./task-review-end.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import {
-  buildSuggestionsPrompt,
-  buildCiFailurePrompt,
-  buildPrReviewCommentsPrompt,
   taskCommitTitlePath,
   taskCiUnfixablePath,
   taskRereviewRequestPath,
   isApprovingVerdict,
-  type PrReviewCommentInfo,
 } from "./task-prompt.js";
+import { buildRepairPrompt, type PrReviewCommentInfo } from "./task-repair-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { hasCurrentApproval, rereviewRequestKey } from "./task-review-signals.js";
 import { collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
@@ -395,7 +392,7 @@ async function attemptReturnRedCiToWorker(
     // #939/#1016 — resolved once per spawn, fail-open — see
     // task-issue-context.ts's own doc comment.
     const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    return buildCiFailurePrompt({
+    return buildRepairPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -405,11 +402,15 @@ async function attemptReturnRedCiToWorker(
       branchName: task.branchName ?? deriveTaskBranchName(task),
       worktreePath: task.worktreePath!,
       budgetMinutes: resolvedTaskMaster.budgetMinutes,
-      ci: { headSha: current.headSha, status: current.status, runs: current.runs },
-      failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
-      failingWorkflows: split.others,
+      points: {
+        ci: {
+          ci: { headSha: current.headSha, status: current.status, runs: current.runs },
+          failingChecks: redChecks.map((c) => ({ name: c.name, detail: c.detail, url: c.url })),
+          failingWorkflows: split.others,
+          ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
+        },
+      },
       commitTitlePath,
-      ciUnfixablePath: taskCiUnfixablePath(sessionsDir, task.id, current.headSha),
       agentCommand: task.agentCommand,
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
       issueLabel: app.config.MULLION_TASK_LABEL,
@@ -563,7 +564,7 @@ async function attemptReturnPrCommentsToWorker(
       reason: "suggestions",
       seedPrompt: async () => {
         const { commitTitlePath, issueContext, sessionsDir } = await promptContext();
-        return buildSuggestionsPrompt({
+        return buildRepairPrompt({
           task: {
             ...task,
             comments: issueContext?.comments,
@@ -578,12 +579,16 @@ async function attemptReturnPrCommentsToWorker(
           delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
           issueLabel: app.config.MULLION_TASK_LABEL,
           hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-          suggestions: newComments
-            .map(
-              (c) =>
-                `- **${c.path ?? "(general)"}${c.line ? `:${c.line}` : ""}** (${c.author}) — ${c.body}`,
-            )
-            .join("\n"),
+          points: {
+            suggestions: {
+              suggestions: newComments
+                .map(
+                  (c) =>
+                    `- **${c.path ?? "(general)"}${c.line ? `:${c.line}` : ""}** (${c.author}) — ${c.body}`,
+                )
+                .join("\n"),
+            },
+          },
           rereviewRequestPath: taskRereviewRequestPath(
             sessionsDir,
             task.id,
@@ -603,7 +608,7 @@ async function attemptReturnPrCommentsToWorker(
   }
   const prompt = async () => {
     const { commitTitlePath, issueContext } = await promptContext();
-    return buildPrReviewCommentsPrompt({
+    return buildRepairPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -618,13 +623,17 @@ async function attemptReturnPrCommentsToWorker(
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "pr-comment"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      comments: newComments.map((c): PrReviewCommentInfo => ({
-        author: c.author,
-        path: c.path,
-        line: c.line,
-        body: c.body,
-      })),
-      withheld,
+      points: {
+        prComments: {
+          comments: newComments.map((c): PrReviewCommentInfo => ({
+            author: c.author,
+            path: c.path,
+            line: c.line,
+            body: c.body,
+          })),
+          withheld,
+        },
+      },
     });
   };
   const returned = await autoReturnTask(app, task, project, {

@@ -1,9 +1,6 @@
 import { describe, it, expect } from "vitest";
-import {
-  buildMergeConflictPrompt,
-  buildRebasePrompt,
-  buildReviewFeedbackPrompt,
-} from "../../src/services/task-prompt.js";
+import { buildRebasePrompt } from "../../src/services/task-prompt.js";
+import { buildRepairPrompt } from "../../src/services/task-repair-prompt.js";
 
 // These tests live in their own file because task-prompt.test.ts is at its
 // max-file-lines ceiling (1365).
@@ -61,6 +58,12 @@ describe("rebase conflict prompts", () => {
     },
   };
 
+  const conflictPrompt = (reason: string) =>
+    buildRepairPrompt({
+      ...base,
+      points: { conflict: { baseRef: base.baseRef, reason, conflicts: base.conflicts } },
+    });
+
   it("names a conflicted generated file and the regenerate instruction", () => {
     const out = buildRebasePrompt(base);
     expect(out).toContain("`internal/db/sqlcgen/q.sql.go`");
@@ -70,10 +73,7 @@ describe("rebase conflict prompts", () => {
   });
 
   it("hints at duplicate migration prefixes and forbids merging the base in", () => {
-    for (const out of [
-      buildRebasePrompt(base),
-      buildMergeConflictPrompt({ ...base, reason: "it conflicts" }),
-    ]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
       expect(out).toContain("duplicate numeric prefixes in migration directories");
       expect(out).toContain("git ls-tree");
       expect(out).toContain("Never merge the base branch");
@@ -81,38 +81,30 @@ describe("rebase conflict prompts", () => {
   });
 
   it("tells a rebase round what to do when `--continue` cannot sign (#4378)", () => {
-    for (const out of [
-      buildRebasePrompt(base),
-      buildMergeConflictPrompt({ ...base, reason: "it conflicts" }),
-    ]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
       expect(out).toContain("If signing fails on `git rebase --continue`");
       expect(out).toContain("git rebase --abort");
     }
   });
 
   it("asks the merge-conflict worker to rebase, not merge", () => {
-    const out = buildMergeConflictPrompt({ ...base, reason: "it conflicts" });
+    const out = conflictPrompt("it conflicts");
     expect(out).toContain("rebase mullion/task-42 onto `origin/main`");
     expect(out).not.toMatch(/merge `origin\/main` into/);
   });
 
   it("says picking up the remote branch is not barred by the branch rule (#4409)", () => {
-    expect(buildReviewFeedbackPrompt({ ...base, findings: "x" })).toContain(
+    expect(buildRepairPrompt({ ...base, points: { review: { findings: "x" } } })).toContain(
       "rule is about branch identity, not this update of your own branch",
     );
   });
 
   it("replays onto the remote task branch first and names the real base in the ls-tree hint", () => {
-    for (const out of [
-      buildRebasePrompt(base),
-      buildMergeConflictPrompt({ ...base, reason: "it conflicts" }),
-    ]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
       expect(out).toContain("git fetch origin");
       expect(out).toContain("origin/mullion/task-42");
       expect(out).toContain("git ls-tree --name-only origin/main <migrations dir>/");
     }
-    expect(buildMergeConflictPrompt({ ...base, reason: "x" })).toContain(
-      "that rule is about branch identity",
-    );
+    expect(conflictPrompt("x")).toContain("that rule is about branch identity");
   });
 });

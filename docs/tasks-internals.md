@@ -1236,7 +1236,7 @@ reviewing` transition itself — `task-reconciler.ts`'s
   (it cannot run: no worktree, no seed-capable agent, a failed spawn) or the
   project does not auto-rebase, `returnConflictingPrToWorker` sends the task back to its
   worker through `autoReturnTask` with `reason: "conflict"` and a prompt
-  (`buildMergeConflictPrompt`) to rebase onto `origin/<base>`, resolve the conflicts
+  (`buildRepairPrompt`, conflict point) to rebase onto `origin/<base>`, resolve the conflicts
   and finish its turn (Mullion pushes as for any auto-return). That return spends
   no `autoReturnRounds` round, carries no approval and does not touch
   `inconclusiveReviewRearmCount`. It has no cap of its own, so it happens at most
@@ -1735,7 +1735,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `approved-with-suggestions` (unless every suggestion is `docs`/`nit`, which are
   collected and start no round: tasks.md, "Collected nits"),
   `processReviewingTasks` calls `autoReturnTask`
-  with `reason: "suggestions"` and `buildSuggestionsPrompt`: the worker is told
+  with `reason: "suggestions"` and `buildRepairPrompt`'s suggestions point: the worker is told
   the work was approved, to apply what it agrees with, skip (and explain) the
   rest, and that nobody reviews the result. This round **spends no budget**
   (`autoReturnRounds` is not incremented, and it's allowed on a task that
@@ -4102,7 +4102,7 @@ is the override when only non-required checks are red. A red check whose shape m
 self-healed instead of returned to the worker — see "Exception — PR-title
 lint self-heals" above. The failing checks, with each check's own one-line
 summary (e.g. codecov's "66.66% of diff hit (target 75.00%)"), are listed in
-the worker's prompt (`buildCiFailurePrompt`) and in the sidebar's hand-off
+the worker's prompt (`buildRepairPrompt`'s CI point) and in the sidebar's hand-off
 prompt (`buildHandoffPrompt`), which also reads the non-Actions checks from
 the PR detail's `otherChecks`, and lists a merge conflict with the base branch
 (`hasMergeConflict`, the same `mergeable === "CONFLICTING"` predicate the PR phase
@@ -4157,8 +4157,8 @@ review-feedback loop's own cap comment, which is naturally single-shot
 every tick a candidate row still matches, with no equivalent state
 transition to hang a "have I already said this" check on. The worker is
 re-seeded with a rendering of the same `ReviewCiInfo` the review agent
-itself would see (`renderCiSummary`/`buildCiFailurePrompt`,
-`task-prompt.ts`) — Mullion does not fetch or summarize Actions logs
+itself would see (`renderCiSummary`/`buildRepairPrompt`,
+`task-repair-prompt.ts`) — Mullion does not fetch or summarize Actions logs
 itself; the worker has a shell and the real worktree, and can run
 `gh run view --log-failed` far more precisely.
 
@@ -4261,7 +4261,7 @@ that is still red is a real round and returns the worker as before.
 **A worker can declare a red check unfixable from this PR.** Some failures no
 commit can fix: an upstream advisory with no patched release, an outside service
 that is down, a check that is red on the base branch too. The CI-return prompt
-(`buildCiFailurePrompt`) names a file, `taskCiUnfixablePath(sessionsDir, taskId,
+(`buildRepairPrompt`'s CI point) names a file, `taskCiUnfixablePath(sessionsDir, taskId,
 headSha)` (`task-<id>.ci-unfixable.<head>`, outside the worktree, keyed by the
 head the worker was returned for so a stale declaration never matches a later
 push), where the worker writes one short paragraph naming the check and why, and
@@ -4347,7 +4347,7 @@ changes.** A comment's `pullRequestReview.state` is the state of the review it
 was posted as part of. When _every_ new comment in a round belongs to an
 `APPROVED` review **and the task's own verdict is currently approving**
 (`hasCurrentApproval`), the round is a suggestions round instead of a
-`pr-comment` one: `reason: "suggestions"` with `buildSuggestionsPrompt`
+`pr-comment` one: `reason: "suggestions"` with `buildRepairPrompt`'s suggestions point
 (comments rendered as the suggestions), no round spent, allowed on a task at
 its cap, and the approval carried (see
 [Review agent mechanics](#review-agent-mechanics)) so the worker's return does
