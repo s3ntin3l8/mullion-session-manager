@@ -138,7 +138,7 @@ vi.mock("@yume-chan/adb-scrcpy", () => ({
   },
 }));
 
-const { DeviceManager, listAdbSerialStates, DETACH_TIMEOUT_MS } =
+const { DeviceManager, listAdbSerialStates, DETACH_TIMEOUT_MS, REATTACH_LIST_TIMEOUT_MS } =
   await import("../../src/services/device-manager.js");
 type DeviceManagerOptions = DeviceManagerOptionsType;
 const { deriveInstanceId, deviceMarkerPath } = await import("../../src/services/device-process.js");
@@ -181,6 +181,20 @@ function buildManager(
     onPortAssigned: overrides.onPortAssigned,
     initialPorts: overrides.initialPorts,
   });
+}
+
+/** Runs `start` with the clock carried past the reattach path's listing wait. */
+async function pastListingWait<T>(start: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const pending = start();
+    pending.catch(() => {});
+    await vi.waitFor(() => expect(mockAdbListing).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(REATTACH_LIST_TIMEOUT_MS);
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 beforeEach(() => {
@@ -226,7 +240,21 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
     expect(systemdRunCalls).toHaveLength(0);
   });
 
-  it("rejects getOrCreate() itself, synchronously and without hanging, when the persisted port has no live adb devices entry (the emulator process itself died)", async () => {
+  it("attaches, without stopping the scope, an emulator adb lists late", async () => {
+    scopeAliveFor("7");
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5556" }];
+    mockAdbListing.mockImplementationOnce(async () => []);
+    const manager = buildManager();
+
+    const device = await manager.getOrCreate(emulator("7", 5556));
+
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"));
+    expect(stopCalls).toEqual([]);
+    expect(systemdRunCalls).toHaveLength(0);
+  });
+
+  it("rejects getOrCreate() itself, after a bounded wait, when the persisted port never appears on adb (the emulator process itself died)", async () => {
     scopeAliveFor("7");
     mockAdbListingShouldFail = false;
     mockAdbDevices = []; // nothing live on adb — process is gone, not just Mullion
@@ -237,16 +265,10 @@ describe("DeviceManager.getOrCreate() — reattach path", () => {
     // routes/device.ts's attachSocketToDevice only has an error channel
     // back to the WS client for a getOrCreate() REJECTION, not for a
     // fire-and-forget attach() failure it never observes.
-    await expect(
-      manager.getOrCreate({
-        id: "7",
-        kind: "emulator",
-        serial: null,
-        avdName: "dev35",
-        label: null,
-        port: 5556,
-      }),
-    ).rejects.toThrow(/no longer reachable over adb/);
+    await expect(pastListingWait(() => manager.getOrCreate(emulator("7", 5556)))).rejects.toThrow(
+      /no longer reachable over adb/,
+    );
+    expect(mockAdbListing.mock.calls.length).toBeGreaterThan(1);
     // Must never have gotten as far as creating an adb connection or
     // starting scrcpy for a serial that was never confirmed live.
     expect(mockCreateAdb).not.toHaveBeenCalled();
@@ -783,16 +805,9 @@ describe("DeviceManager — releasing an initialPorts-seeded port once it's conf
     const onPortAssigned = vi.fn();
     const manager = buildManager({ initialPorts: [5554], onPortAssigned });
 
-    await expect(
-      manager.getOrCreate({
-        id: "7",
-        kind: "emulator",
-        serial: null,
-        avdName: "dev35",
-        label: null,
-        port: 5554,
-      }),
-    ).rejects.toThrow(/no longer reachable over adb/);
+    await expect(pastListingWait(() => manager.getOrCreate(emulator("7", 5554)))).rejects.toThrow(
+      /no longer reachable over adb/,
+    );
 
     // A brand-new, unrelated device with no surviving scope of its own.
     // mockAdbListingShouldFail resets to true here so its own spawn() fails

@@ -462,8 +462,9 @@ deliberately a **separate** implementation from `PtyManager`/
   When `getOrCreate()` finds a scope still running (`isScopeAlive()`) with no
   in-memory `Device` to represent it, it reconstructs the `emulator-<port>`
   serial from that persisted port and confirms the serial is still live on
-  `adb devices` — awaited, so a confirmed-gone process (the emulator itself
-  died, not just Mullion) rejects `getOrCreate()` immediately with a clear
+  `adb devices` — awaited, and listed again for a few seconds while the serial
+  is missing (`REATTACH_LIST_TIMEOUT_MS`), so a confirmed-gone process (the
+  emulator itself died, not just Mullion) rejects `getOrCreate()` with a clear
   error, the same way the WS route already surfaces a getOrCreate() failure
   to the client, rather than hanging in a boot-wait poll loop that was never
   going to succeed or failing silently inside a fire-and-forget call the
