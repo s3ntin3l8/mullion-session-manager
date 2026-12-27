@@ -890,6 +890,10 @@ function handleConnection(
           });
         }
       }
+    } catch (err) {
+      // An escaped throw is an unhandled rejection, which ends the process (#4453).
+      app.log.error({ err, sessionId }, "hook message handling failed, closing connection");
+      socket.destroy();
     } finally {
       socket.resume();
     }
