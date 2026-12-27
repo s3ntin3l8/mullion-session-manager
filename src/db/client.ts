@@ -9,6 +9,30 @@ import fs from "node:fs";
 let dbInstance: ReturnType<typeof drizzle> | null = null;
 let sqliteInstance: Database.Database | null = null;
 
+/**
+ * The database holds credentials, in plaintext without DB_ENCRYPTION_KEY, so it
+ * is owner-only. A missing file is created before SQLite sees it: SQLite would
+ * use the umask, and gives -wal and -shm the database file's mode.
+ */
+function restrictDatabaseFiles(dbPath: string): void {
+  if (dbPath === ":memory:" || process.platform === "win32") return;
+  let target = dbPath;
+  try {
+    fs.closeSync(fs.openSync(dbPath, "a", 0o600));
+    target = fs.realpathSync(dbPath); // SQLite puts the sidecars next to it
+  } catch {
+    // Not writable: chmod below or SQLite reports why.
+  }
+  for (const file of [target, `${target}-wal`, `${target}-shm`]) {
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch (err) {
+      const { code, message } = err as NodeJS.ErrnoException;
+      if (code !== "ENOENT") console.warn(`Could not make ${file} owner-only: ${message}`);
+    }
+  }
+}
+
 export function getDb(databaseUrl?: string) {
   if (dbInstance) return dbInstance;
 
@@ -17,8 +41,10 @@ export function getDb(databaseUrl?: string) {
 
   const dir = path.dirname(dbPath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    // Only what is created here: an existing directory may be a shared one.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
+  restrictDatabaseFiles(dbPath);
 
   sqliteInstance = new Database(dbPath);
   // Off by default per-connection in SQLite — required for sessions'

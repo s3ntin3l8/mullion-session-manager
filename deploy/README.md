@@ -97,6 +97,14 @@ re-pointed at the next update. `install.sh` writes `.env` with both set to
 absolute paths under `$MULLION_HOME/data/` for exactly this reason — if you
 ever hand-edit `.env`, keep them absolute.
 
+**The database holds credentials.** The GitHub token and App key, webhook and
+pairing secrets and browser cookies are in `app.db`. Mullion keeps the database
+and its `-wal`/`-shm` files at mode 0600, and `install.sh` keeps `data/` and
+`data/sessions/` at 0700. When it writes a new primary `.env`, it also generates
+a `DB_ENCRYPTION_KEY` that encrypts those values. **Back up the key: if it is
+lost, the stored credentials cannot be read and have to be entered again.** An
+existing `.env` is never given a key.
+
 **Applying an update:** once installed, updates go through
 Settings → Server's "Update now" button (`POST /api/updates/apply`,
 `src/routes/updates.ts`), not by re-running `install.sh`. That launches

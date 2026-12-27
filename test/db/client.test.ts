@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -264,5 +264,64 @@ describe("superseded_at backfill + archived-queued normalization migration (#229
     marked(12);
 
     db.close();
+  });
+});
+
+// The database holds credentials, so it must not be readable by other users.
+describe.skipIf(process.platform === "win32")("database file modes", () => {
+  let root: string;
+  let previousUmask: number;
+  const mode = (file: string) => fs.statSync(file).mode & 0o777;
+
+  beforeEach(() => {
+    closeDb();
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "db-client-mode-"));
+    previousUmask = process.umask(0o022);
+  });
+
+  afterEach(() => {
+    process.umask(previousUmask);
+    closeDb();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("creates a new directory 0700 and a new database and its sidecars 0600", () => {
+    const file = path.join(root, "data", "app.db");
+    const db = getDb(`file:${file}`);
+    db.$client.exec("CREATE TABLE t (id INTEGER)");
+
+    expect(mode(path.dirname(file))).toBe(0o700);
+    for (const suffix of ["", "-wal", "-shm"]) expect(mode(`${file}${suffix}`)).toBe(0o600);
+  });
+
+  it("tightens an existing database and its sidecars, not the existing directory", () => {
+    const file = path.join(root, "app.db");
+    fs.chmodSync(root, 0o755);
+    // Left open, so the sidecars exist as after an unclean stop.
+    const other = new Database(file);
+    other.pragma("journal_mode = WAL");
+    other.exec("CREATE TABLE t (id INTEGER)");
+    const files = ["", "-wal", "-shm"].map((suffix) => `${file}${suffix}`);
+    for (const f of files) expect(mode(f)).toBe(0o644);
+
+    getDb(`file:${file}`);
+
+    for (const f of files) expect(mode(f)).toBe(0o600);
+    expect(mode(root)).toBe(0o755);
+    other.close();
+  });
+
+  it("warns and still opens when a mode cannot be changed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const chmod = vi.spyOn(fs, "chmodSync").mockImplementation(() => {
+      throw Object.assign(new Error("not permitted"), { code: "EPERM" });
+    });
+    try {
+      expect(getDb(`file:${path.join(root, "app.db")}`)).toBeDefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("not permitted"));
+    } finally {
+      chmod.mockRestore();
+      warn.mockRestore();
+    }
   });
 });
