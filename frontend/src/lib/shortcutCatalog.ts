@@ -190,7 +190,7 @@ export const COMMAND_PALETTE_SHORTCUT: ShortcutDefinition = {
   id: "command-palette",
   action: "Command palette",
   detail:
-    "Open the launcher. ⌘ + K also opens it in a terminal; Ctrl + K goes to the shell (kill-line) and does not open the palette. Key-conflict handling → Ctrl + K (“Reserved for command palette”), when on, gives that chord to the terminal instead of the browser and does not open the palette.",
+    "Open the launcher. ⌘ + K also opens it in a terminal, and so does Ctrl + K while Key-conflict handling → Ctrl + K is off (the default). When on, a focused terminal gets Ctrl + K (kill-line) and the palette does not open.",
   scope: "app",
   binding: { kind: "either-mod", key: "k", ignoreCase: true, alt: "ignore", shift: "ignore" },
 };

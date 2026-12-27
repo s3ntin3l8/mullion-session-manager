@@ -2,6 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { AppSettings } from "../api/index.js";
 import type { KeyChord } from "./keyChord.js";
 import {
+  COMMAND_PALETTE_SHORTCUT,
   COPY_SHORTCUT,
   FIND_SHORTCUT,
   matchShortcut,
@@ -32,10 +33,11 @@ import {
 export const SEARCH_HIGHLIGHT_LIMIT = 1000;
 
 // Ctrl+R (readline reverse-search, extremely common) collides with page
-// refresh, Ctrl+L (clear screen) and Ctrl+K (kill-line) collide with
-// address-bar-focus in some browsers — Settings -> Terminal behavior's
-// "Key-conflict handling" list (settings.terminal.keyCapture) makes each of
-// the three independently toggleable. Browsers reserve some other combos
+// refresh, Ctrl+L (clear screen) with address-bar-focus in some browsers, and
+// Ctrl+K (kill-line) with that and the command palette — Settings ->
+// "Key-conflict handling" (settings.terminal.keyCapture) makes each of the
+// three independently toggleable. A key in this set goes to the terminal;
+// Ctrl+K outside it goes to the palette (see attachKeyConflictHandler). Browsers reserve some other combos
 // (Ctrl+W/T/N — close/open tab, new window) at a level JS categorically
 // cannot override; deliberately not attempted here since preventDefault()
 // on those is a silent no-op anyway.
@@ -281,6 +283,16 @@ export function attachKeyConflictHandler(opts: {
           }
           return false;
         }
+      }
+      // Command palette: unless Ctrl+K is reserved for the terminal, keep
+      // xterm from sending ^K and stopping propagation, so the window
+      // listener sees it. Cmd+K needs nothing: xterm lets it bubble.
+      if (
+        event.ctrlKey &&
+        !reservedKeys.has("k") &&
+        matchShortcut(COMMAND_PALETTE_SHORTCUT, event)
+      ) {
+        return false;
       }
       // Browser-reserved combos the user opted into this app
       if (event.ctrlKey && !event.altKey && !event.metaKey && reservedKeys.has(key)) {
