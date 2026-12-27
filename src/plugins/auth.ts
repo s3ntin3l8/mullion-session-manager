@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import fp from "fastify-plugin";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import fastifyCookie from "@fastify/cookie";
@@ -5,6 +6,7 @@ import { buildPreviewHostPattern, isPreviewHost } from "../services/preview-host
 import { hasValidBearerToken, hasValidSessionCookie, isAuthEnabled } from "../services/auth.js";
 import { extractAutomationBearer } from "../services/automation-tokens.js";
 import { requestOrigin } from "../services/request-scheme.js";
+import { resolvePublicUrl } from "../services/public-addresses.js";
 
 // Only the fallback in gatePath below: the path of a request no /api/ or /ws/
 // route matched. The "http://placeholder" base is discarded immediately, the
@@ -24,6 +26,13 @@ function isGatedPrefix(path: string): boolean {
 function gatePath(request: FastifyRequest): string {
   const route = request.routeOptions.url;
   return route !== undefined && isGatedPrefix(route) ? route : requestPathname(request.url);
+}
+
+/** The name in a Host header or MULLION_ALLOWED_HOSTS entry: no port, no IPv6
+ * brackets, lower case. "" when there is none. */
+function hostName(host: string): string {
+  const url = `http://${host.trim()}`;
+  return URL.canParse(url) ? new URL(url).hostname.replace(/^\[|\]$/g, "") : "";
 }
 
 // True for exactly the surface issue #19 asks to gate: every /api/* route
@@ -221,12 +230,27 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
   // signing mechanism in play).
   await app.register(fastifyCookie);
 
+  const allowedHosts = new Set(
+    app.config.MULLION_ALLOWED_HOSTS.split(",").map(hostName).filter(Boolean),
+  );
+
   if (!isAuthEnabled(app.config)) {
     app.log.warn(
       "no in-app auth configured (MULLION_AUTH_TOKEN unset) — relying entirely on " +
         "the network/reverse-proxy gateway for access control; see issue #19 and " +
-        "deploy/README.md",
+        "deploy/README.md" +
+        (allowedHosts.size === 0
+          ? ". MULLION_ALLOWED_HOSTS is unset, so any Host name is accepted (DNS rebinding)"
+          : ""),
     );
+  }
+
+  // None of the always-allowed names can be an attacker's rebound one.
+  function isAllowedHost(host: string | undefined): boolean {
+    const name = hostName(host ?? "");
+    if (isIP(name) !== 0 || name === "localhost" || allowedHosts.has(name)) return true;
+    const publicUrl = resolvePublicUrl(app).value;
+    return publicUrl !== null && name === hostName(new URL(publicUrl).host);
   }
 
   const previewBaseHost = app.config.PREVIEW_BASE_HOST.trim();
@@ -253,7 +277,12 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
     // "Default" row — see this plugin's doc comment).
     app.addHook("onRequest", async (request, reply) => {
       if (isPreviewBypass(request)) return;
-      const isWebSocketUpgrade = gatePath(request).startsWith("/ws/");
+      const path = gatePath(request);
+      // A rebound name makes Origin and Host agree, and can read: GETs too.
+      if (allowedHosts.size > 0 && isGatedPrefix(path) && !isAllowedHost(request.headers.host)) {
+        return reply.forbidden("host not allowed; see MULLION_ALLOWED_HOSTS");
+      }
+      const isWebSocketUpgrade = path.startsWith("/ws/");
       if (!isWebSocketUpgrade && (request.method === "GET" || request.method === "HEAD")) return;
       const origin = request.headers.origin;
       if (origin !== undefined && origin !== requestOrigin(request)) {

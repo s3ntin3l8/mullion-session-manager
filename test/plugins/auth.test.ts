@@ -118,6 +118,60 @@ describe("auth disabled: Origin check without in-app auth (finding H3)", () => {
   });
 });
 
+describe("auth disabled: MULLION_ALLOWED_HOSTS (DNS rebinding)", () => {
+  const allow = { MULLION_ALLOWED_HOSTS: "Mullion.lan, other.lan:8080" };
+  /** What a rebound page sends: its own name in both Host and Origin. */
+  const rebound = { host: "attacker.example:3000", origin: "http://attacker.example:3000" };
+  const refused: InjectOptions[] = [
+    { method: "GET", url: "/api/projects", headers: rebound },
+    { method: "POST", url: "/api/projects", headers: rebound, payload: {} },
+    { method: "GET", url: "/ws/terminal?sessionId=1", headers: rebound },
+    { method: "GET", url: "/%61pi/projects", headers: rebound },
+    {
+      method: "GET",
+      url: "/api/projects",
+      headers: { ...rebound, "x-forwarded-host": "localhost" },
+    },
+  ];
+
+  it.each(refused)("403s $method $url for an unlisted Host", async (request) => {
+    await boot(allow);
+    expect((await inject(request)).statusCode).toBe(403);
+  });
+
+  it.each([
+    "mullion.lan:3000",
+    "other.lan",
+    "192.168.1.5:3000",
+    "[::1]:3000",
+    "localhost:3000",
+    "dash.example.com",
+  ])("accepts Host %s", async (host) => {
+    await boot({ ...allow, MULLION_PUBLIC_URL: "https://dash.example.com" });
+    expect((await get("/api/projects", { host })).statusCode).toBe(200);
+  });
+
+  it("leaves /health, /ready, preview hosts and injected requests alone", async () => {
+    await boot({ ...allow, PREVIEW_BASE_HOST: "preview.example.com" });
+    expect((await get("/health", rebound)).statusCode).toBe(200);
+    expect((await get("/ready", rebound)).statusCode).toBe(200);
+    const preview = await get("/api/projects", { host: "preview-abc.preview.example.com" });
+    expect(preview.statusCode).not.toBe(403);
+    // No Host given, as from the control socket.
+    expect((await get("/api/projects")).statusCode).toBe(200);
+  });
+
+  it("accepts any Host without the setting", async () => {
+    await boot();
+    expect((await get("/api/projects", rebound)).statusCode).toBe(200);
+  });
+
+  it("does not apply when in-process auth is enabled", async () => {
+    await boot({ ...allow, ...TOKEN_AUTH });
+    expect((await get("/api/projects", { ...rebound, ...BEARER })).statusCode).toBe(200);
+  });
+});
+
 describe("auth enabled (MULLION_AUTH_TOKEN set)", () => {
   it.each([
     ["401s a protected API route with no credential", "/api/projects", {}, 401],
