@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.98](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.97...v0.3.98) (2026-12-27)
+
+
+### Features
+
+* **tasks:** build the parts of a feature as pull requests into its feature branch ([f9d0c50](https://github.com/s3ntin3l8/mullion-session-manager/commit/f9d0c504fa1a701f3d728b6f71a99a4e57e29f0a)), refs [#4621](https://github.com/s3ntin3l8/mullion-session-manager/issues/4621)
+* **tasks:** count the working sessions of a feature build against the worker slots ([20158f4](https://github.com/s3ntin3l8/mullion-session-manager/commit/20158f49fdbe71157506b9ed7db3ccd021dd1c57)), refs [#4629](https://github.com/s3ntin3l8/mullion-session-manager/issues/4629)
+* **tasks:** orchestrator prompt, model and finish for a feature build ([2bd162e](https://github.com/s3ntin3l8/mullion-session-manager/commit/2bd162e8224d202df008bdcf3c05fc68b1bc69d6))
+* **uiux:** start, follow and answer a feature build on the task board ([ececf1d](https://github.com/s3ntin3l8/mullion-session-manager/commit/ececf1dcd05d6974330fb646afb359271675ef2e))
+
+
+### Bug Fixes
+
+* **tasks:** show a refreshed branch as waiting and end a task whose rebase leaves nothing ([f120ca9](https://github.com/s3ntin3l8/mullion-session-manager/commit/f120ca9b56e319ca60e134ac6a0e3f06e686dee0))
+* **windows:** a resize node-pty queues can throw uncaught in the PTY host master ([82b1d99](https://github.com/s3ntin3l8/mullion-session-manager/commit/82b1d9951cf63aee4afd4f0c0d3bb31a939f9615))
+
 ## [0.3.97](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.96...v0.3.97) (2026-12-27)
 
 
