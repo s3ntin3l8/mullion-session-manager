@@ -15,7 +15,7 @@
 // the target to the caller's OWN session (control-socket.ts). Approving a
 // workflow change is deliberately not reachable from here.
 import type { FastifyInstance } from "fastify";
-import { findPushableTaskBySession, getProjectById } from "../services/task-store.js";
+import { findPushableTaskBySession, getProjectById, updateTask } from "../services/task-store.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { openDraftPRForTask } from "../services/task-promote.js";
@@ -55,6 +55,14 @@ const GUIDANCE: Record<string, string> = {
     "This task's host cannot push through Mullion yet. End your turn and say so in your summary.",
 };
 
+/** A feature branch holds merged parts, so it is never rebased (#4621). */
+const FEATURE_GUIDANCE: Record<string, string> = {
+  "push-failed":
+    "Read the detail. If the remote moved (stale lease / non-fast-forward), fetch, merge the feature branch from origin, then call this again. If it says permission denied or 403, only the operator can fix it: end your turn.",
+  "rebase-needed":
+    "The default branch changed .github/workflows/. Fetch and merge the default branch into this branch (never rebase it), then call this again.",
+};
+
 export async function taskPushRoute(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     "/api/sessions/:id/task-push",
@@ -73,7 +81,7 @@ export async function taskPushRoute(app: FastifyInstance) {
       const task = findPushableTaskBySession(app, sessionId, PUSHABLE_STATUSES);
       if (!task)
         return reply.notFound("This session is not the worker session of a Task Master task");
-      if (task.prNumber === null) {
+      if (task.prNumber === null && !task.featureMode) {
         return reply.conflict(
           "This task has no pull request yet. Finish your turn: Mullion pushes the branch and opens the draft PR itself.",
         );
@@ -110,13 +118,21 @@ export async function taskPushRoute(app: FastifyInstance) {
         if (!rebaseAttempt) clearSupersededVerdict(app, task);
       });
       if (outcome.ok) {
+        // #4621 — the merged parts of a feature build are pushed before its first
+        // review, and that opens the draft.
+        if (task.prNumber === null) {
+          const { prUrl, prNumber } = outcome;
+          updateTask(app, task.id, { prUrl, prNumber }, { whenStatus: task.status });
+        }
         // A rebase attempt records whether this head contained the base tip
         // now, before main can move again. Review-fix pushes no-op inside.
         await recordRebasePushAncestry(app, task, hostId);
         return { ok: true, prUrl: outcome.prUrl, prNumber: outcome.prNumber };
       }
       const guidance =
-        GUIDANCE[outcome.reason] ?? "End your turn and report the detail in your summary.";
+        (task.featureMode ? FEATURE_GUIDANCE[outcome.reason] : undefined) ??
+        GUIDANCE[outcome.reason] ??
+        "End your turn and report the detail in your summary.";
       // `message` is what the control socket (and so the CLI and MCP tool)
       // hands the agent as the error text, so it carries the detail AND what
       // to do next; the structured fields stay for a REST caller.

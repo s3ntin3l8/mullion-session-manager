@@ -32,4 +32,64 @@ const finishFeatureTask = {
   },
 };
 
-export { stopFeatureTask, finishFeatureTask };
+const listFeatureParts = {
+  name: "list_feature_parts",
+  description:
+    "For the worker session of a Task Master feature build only: the parts of its plan, with " +
+    "state (planned, working, review, merged, dropped), child session, branch and pull request.",
+  inputSchema: { type: "object", properties: {} },
+  async handler(_args, client) {
+    return JSON.stringify(await client.featureParts());
+  },
+};
+
+const setFeatureParts = {
+  name: "set_feature_parts",
+  description:
+    "For the worker session of a Task Master feature build only: store the plan. Pass every " +
+    "part; parts are matched by key, and one that has started keeps its state. A part you " +
+    "leave out is dropped if it has not started. Then spawn a child per part with " +
+    "spawn_child_session's 'part'.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      parts: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            key: { type: "string", description: "Short unique name, e.g. 'api'." },
+            title: { type: "string" },
+            issueNumber: { type: "integer", description: "The sub-issue it builds, if any." },
+            dropped: { type: "boolean", description: "Give this part up." },
+          },
+          required: ["key", "title"],
+        },
+      },
+    },
+    required: ["parts"],
+  },
+  async handler(args, client) {
+    return JSON.stringify(await client.featureParts(args?.parts ?? null));
+  },
+};
+
+const pushTaskPart = {
+  name: "push_task_part",
+  description:
+    "For a child session that builds a part of a Task Master feature build: push its committed " +
+    "branch through Mullion and open the part's pull request into the feature branch, or update " +
+    "the open one. Commit first; call it again after more commits. A plain `git push` is refused.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "The pull request's title (Conventional Commits)." },
+    },
+    required: ["title"],
+  },
+  async handler(args, client) {
+    return JSON.stringify(await client.pushTaskPart(args?.title));
+  },
+};
+
+export { stopFeatureTask, finishFeatureTask, listFeatureParts, setFeatureParts, pushTaskPart };

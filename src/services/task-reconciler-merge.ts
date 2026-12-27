@@ -30,7 +30,12 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost, isTaskHostHeld, onTaskHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken, type GitHubCredentialSource } from "./github-integration.js";
-import { getPullRequestByNumber, mergePullRequest, deleteRemoteBranch } from "./github-write.js";
+import {
+  getPullRequestByNumber,
+  mergePullRequest,
+  deleteRemoteBranch,
+  updatePullRequestBranch,
+} from "./github-write.js";
 import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 import { isRedCheckConclusion, GitHubApiError } from "./github.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
@@ -211,7 +216,7 @@ async function rebaseBehindPullRequest(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
   token: string,
-  pr: { headRef: string; baseRef: string },
+  pr: { headRef: string; baseRef: string; headSha: string },
   // The note a successful push leaves, in place of the "behind" one.
   pushedNote?: string,
 ): Promise<RefreshOutcome> {
@@ -228,6 +233,16 @@ async function rebaseBehindPullRequest(
       true,
     );
     return "waiting";
+  }
+  if (task.featureMode) {
+    // #4621 — a rebase would flatten the merged parts, so the base is merged in.
+    const repoRef = await resolveRepoRef(app, project);
+    if (!repoRef) return "failed";
+    const { owner, repo } = repoRef;
+    await updatePullRequestBranch(token, owner, repo, task.prNumber!, pr.headSha);
+    const note = pushedNote ?? `Branch was behind ${pr.baseRef} — merged it in, waiting for checks`;
+    recordMergeError(app, task.id, note, undefined, null, true);
+    return "refreshed";
   }
   const workerHostId = resolveTaskWorkerHost(app, task);
   const workerCwd = projectCwdOnHost(project, workerHostId, parseHostCwds(project.hostCwds));

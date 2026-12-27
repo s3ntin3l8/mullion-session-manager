@@ -53,6 +53,7 @@ import {
   deleteTaskBranchOnOrigin,
   type TaskBranchDelete,
 } from "../services/task-branch-delete.js";
+import { deletePartBranches, listPartBranches } from "../services/task-part-push.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
 import { resolveCleanupTarget } from "../services/task-cleanup.js";
 import {
@@ -996,6 +997,7 @@ export async function tasksRoute(app: FastifyInstance) {
         }
       }
 
+      const partBranches = listPartBranches(app, taskId);
       const deleted = deleteTaskWhenStatus(app, taskId, existing.status);
       if (deleted === 0) {
         // Review fix (#1014) — a concurrent status change (a Retry, the
@@ -1020,6 +1022,7 @@ export async function tasksRoute(app: FastifyInstance) {
         project ??= getProjectOr404(existing.projectId);
         const torndown = force && project ? await teardownAbandonedTask(existing, project) : null;
         if (project) await deleteTaskBranchOnOrigin(app, project, existing.branchName);
+        if (project) await deletePartBranches(app, project, partBranches);
         if (torndown && torndown.unknown.length > 0) {
           // The task is gone either way; a 204 here would hide that part of the
           // cleanup may have run (or not) and is not safe to repeat blindly.
@@ -1155,6 +1158,7 @@ export async function tasksRoute(app: FastifyInstance) {
           continue;
         }
 
+        const partBranches = listPartBranches(app, task.id);
         if (deleteTaskWhenStatus(app, task.id, "done") === 0) {
           failed.push({
             id: task.id,
@@ -1168,6 +1172,7 @@ export async function tasksRoute(app: FastifyInstance) {
           const project = getProjectOr404(task.projectId);
           if (!project) continue;
           if (!rateLimited) await deleteTaskBranchOnOrigin(app, project, task.branchName);
+          if (!rateLimited) await deletePartBranches(app, project, partBranches);
           if (deleteBranches) {
             // Serial, not Promise.all — concurrent git operations across
             // this repo's own worktrees have twice corrupted shared

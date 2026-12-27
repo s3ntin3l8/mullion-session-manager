@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { describe, it, expect, vi } from "vitest";
 import { runCommand } from "../../src/cli/core.mjs";
 import { fakeIo, fakeClient } from "../helpers/cli-core-fakes.js";
@@ -40,6 +41,35 @@ describe("runCommand", () => {
       expect(client.request).toHaveBeenCalledWith("tasks.stop", { sessionId: "7" });
       await runCommand(["--session", "7", "task", "done"], { client, io });
       expect(client.request).toHaveBeenCalledWith("tasks.done", { sessionId: "7" });
+    });
+  });
+
+  describe("task parts / part-push (issue #4621)", () => {
+    it("lists the parts, stores a plan from stdin, and pushes a part", async () => {
+      const part = { key: "api", state: "working", sessionId: 3, prUrl: null, title: "The API" };
+      const client = fakeClient({ request: vi.fn(async () => ({ prUrl: "u", parts: [part] })) });
+      const io = fakeIo();
+      await runCommand(["task", "parts"], { client, io });
+      expect(client.request).toHaveBeenCalledWith("tasks.parts", {});
+      expect(String(Buffer.concat(io.written))).toBe("api\tworking\t3\tThe API\n");
+
+      const set = (text: string) => {
+        const stdin = Readable.from([text]);
+        return runCommand(["--session", "7", "task", "parts", "set"], {
+          client,
+          io: { ...io, stdin },
+        });
+      };
+      await set('[{"key":"api"}]');
+      const body = { sessionId: "7", parts: [{ key: "api" }] };
+      expect(client.request).toHaveBeenLastCalledWith("tasks.parts_set", body);
+      expect(await set("not json")).not.toBe(0);
+      expect(await runCommand(["task", "parts", "get"], { client, io })).not.toBe(0);
+
+      const push = ["--session", "7", "task", "part-push", "--title", "feat: api"];
+      await runCommand(push, { client, io });
+      const pushed = { sessionId: "7", title: "feat: api" };
+      expect(client.request).toHaveBeenLastCalledWith("tasks.part_push", pushed);
     });
   });
 });

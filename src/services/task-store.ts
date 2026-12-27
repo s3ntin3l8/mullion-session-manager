@@ -267,7 +267,12 @@ const TASK_ROW_COLUMNS = {
   // held for the operator (parsed client-side; the approved sha is
   // deliberately NOT exposed). Listed here because this projection silently
   // drops any column it doesn't name.
-  workflowChange: tasks.workflowChange,
+  // #4621 — or a feature build's held part (findHeldPart, task-parts.ts).
+  workflowChange: sql<string | null>`coalesce(${tasks.workflowChange}, (
+    select workflow_change from task_parts
+    where task_parts.task_id = ${tasks.id} and task_parts.workflow_change is not null
+      and task_parts.state in ('working', 'review')
+    order by task_parts.id limit 1))`,
   dependencyCount: tasks.dependencyCount,
   blockedBy: tasks.blockedBy,
   // #701 — already in their final display shape (unlike blockedBy), no

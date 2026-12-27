@@ -2,12 +2,15 @@
  * CLI handlers for `mullion task ...` (#3165, #3173, #2102).
  */
 
+import { CliUsageError } from "./core-common.mjs";
+
 const TASK_LIST_SPEC = { status: "string", project: "string", archived: "boolean" };
 const TASK_LAUNCH_SPEC = { agent: "string", "review-agent": "string" };
 const TASK_CLOSE_SPEC = { reason: "string" };
+const TASK_PART_PUSH_SPEC = { title: "string" };
 const TASK_STOP_SPEC = { kind: "string", note: "string" };
 
-export function createTaskCommands({ extractFlags, requireOne, taskPushTimeoutMs }) {
+export function createTaskCommands({ extractFlags, requireOne, readAll, taskPushTimeoutMs }) {
   async function runTaskLaunch(client, args, op) {
     const { flags, rest } = extractFlags(args, TASK_LAUNCH_SPEC);
     const id = requireOne(rest, "task id");
@@ -86,6 +89,39 @@ export function createTaskCommands({ extractFlags, requireOne, taskPushTimeoutMs
       if (opts.session !== undefined) body.sessionId = opts.session;
       const result = await client.request("tasks.stop", body);
       return { json: result, text: "waiting for a person; end your turn" };
+    },
+    // #4621 — `task parts` lists the parts of a feature build, `task parts set`
+    // stores the plan, a JSON array on stdin.
+    async parts(client, args, opts, io) {
+      const body = {};
+      if (opts.session !== undefined) body.sessionId = opts.session;
+      let op = "tasks.parts";
+      if (args[0] === "set") {
+        op = "tasks.parts_set";
+        try {
+          body.parts = JSON.parse(await readAll(io.stdin));
+        } catch {
+          throw new CliUsageError("task parts set reads a JSON array of parts from stdin");
+        }
+      } else if (args.length > 0) {
+        throw new CliUsageError(`unknown task parts command: ${args[0]}`);
+      }
+      const result = await client.request(op, body);
+      return {
+        json: result,
+        text: result.parts
+          .map((p) => `${p.key}\t${p.state}\t${p.prUrl ?? p.sessionId ?? "-"}\t${p.title}`)
+          .join("\n"),
+      };
+    },
+    async "part-push"(client, args, opts) {
+      const { flags } = extractFlags(args, TASK_PART_PUSH_SPEC);
+      const body = {};
+      if (flags.title !== undefined) body.title = flags.title;
+      if (opts.session !== undefined) body.sessionId = opts.session;
+      client.requestTimeoutMs = taskPushTimeoutMs;
+      const result = await client.request("tasks.part_push", body);
+      return { json: result, text: `pushed; pull request: ${result.prUrl}` };
     },
     async done(client, _args, opts) {
       const body = {};

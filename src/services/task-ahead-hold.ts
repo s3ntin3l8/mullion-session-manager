@@ -229,7 +229,8 @@ async function rebaseOntoBase(
   task: TaskRow,
   project: ProjectRow,
 ): Promise<boolean> {
-  if (!task.worktreePath) return false;
+  // A feature branch is never rebased (#4621).
+  if (!task.worktreePath || task.featureMode) return false;
   try {
     const hostId = resolveTaskWorkerHost(app, task);
     // Read where the rebase runs: a placed task's project host may be offline.

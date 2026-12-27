@@ -3,14 +3,13 @@
 import type { FastifyInstance } from "fastify";
 import {
   approveWorkflowChange,
-  clearWorkflowHold,
   parseWorkflowChange,
   readWorkflowDiff,
 } from "../services/task-workflow-gate.js";
 import { getProjectById, getTaskById } from "../services/task-store.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resetAutoApproveBackoff, resetDraftPrRetryBackoff } from "../services/task-reconciler.js";
-import { resolveTaskWorkerHost } from "../services/session-live-info.js";
+import { pushPart, resolveWorkflowHold } from "../services/task-part-push.js";
 
 export async function taskWorkflowRoute(app: FastifyInstance) {
   // The patch behind a held workflow change, so the operator can read what they
@@ -27,15 +26,15 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       const project = getProjectById(app, existing.projectId);
       if (!project) return reply.notFound("Project not found");
 
-      const held = parseWorkflowChange(existing.workflowChange);
-      if (!held || !existing.worktreePath) {
+      const { task, hostId } = resolveWorkflowHold(app, existing, project);
+      const held = parseWorkflowChange(task.workflowChange);
+      if (!held || !task.worktreePath) {
         return reply.conflict("No workflow change is waiting for approval on this task");
       }
       if (held.sha === "" || request.query.sha !== held.sha) {
         return reply.conflict("The branch changed since this view was loaded");
       }
-      const hostId = resolveTaskWorkerHost(app, existing, project);
-      const diff = await readWorkflowDiff(app, existing.worktreePath, hostId, held.sha);
+      const diff = await readWorkflowDiff(app, task.worktreePath, hostId, held.sha);
       if (diff === null) {
         return reply.badGateway(
           "Could not read the diff from the task's worktree (for a remote host, check it is reachable and its agent is up to date)",
@@ -70,8 +69,8 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       const project = getProjectById(app, existing.projectId);
       if (!project) return reply.notFound("Project not found");
 
-      const hostId = resolveTaskWorkerHost(app, existing, project);
-      const result = await approveWorkflowChange(app, existing, hostId, sha);
+      const { task, hostId, store, part } = resolveWorkflowHold(app, existing, project);
+      const result = await approveWorkflowChange(app, task, hostId, sha, store);
       if (!result.ok) {
         if (result.reason === "nothing-held") {
           return reply.conflict("No workflow change is waiting for approval on this task");
@@ -91,6 +90,16 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       // backoff — the operator is watching for this to go through.
       resetAutoApproveBackoff(taskId);
       resetDraftPrRetryBackoff(taskId);
+      // #4621 — a part has no reconciler retry: push it for its child now. Not
+      // awaited, and a failure is found by the child's own next push.
+      if (part?.prTitle) {
+        void pushPart(app, part.id, part.prTitle)
+          .catch((err: unknown) => ({ ok: false, detail: String(err) }))
+          .then((pushed) => {
+            if (!pushed.ok)
+              app.log.warn({ taskId, pushed }, "task parts: push after approval failed");
+          });
+      }
       return { ok: true, sha: result.sha };
     },
   );
@@ -110,11 +119,13 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       if (!Number.isInteger(taskId)) return reply.badRequest("Invalid task id");
       const existing = getTaskById(app, taskId);
       if (!existing) return reply.notFound();
-      const held = parseWorkflowChange(existing.workflowChange);
-      if (!held) {
+      const project = getProjectById(app, existing.projectId);
+      if (!project) return reply.notFound("Project not found");
+      const { task, store } = resolveWorkflowHold(app, existing, project);
+      if (!parseWorkflowChange(task.workflowChange)) {
         return reply.conflict("No workflow change is waiting for approval on this task");
       }
-      clearWorkflowHold(app, existing);
+      store.clear();
       return { ok: true };
     },
   );

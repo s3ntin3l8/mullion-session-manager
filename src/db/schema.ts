@@ -3003,3 +3003,39 @@ export const epicMarks = sqliteTable(
   },
   (table) => [uniqueIndex("epic_marks_epic_idx").on(table.repo, table.issueNumber)],
 );
+
+export const TASK_PART_STATES = ["planned", "working", "review", "merged", "dropped"] as const;
+
+// #4621 — the parts a feature build's orchestrator splits its epic into. Each is
+// built by one child session and arrives as a pull request into the task's own
+// branch. Written by task-parts.ts and task-part-push.ts.
+export const taskParts = sqliteTable(
+  "task_parts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    taskId: integer("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    // The orchestrator's own name for the part; unique within its task.
+    key: text("key").notNull(),
+    title: text("title").notNull(),
+    issueNumber: integer("issue_number"),
+    state: text("state", { enum: TASK_PART_STATES }).notNull().default("planned"),
+    sessionId: integer("session_id").references(() => sessions.id, { onDelete: "set null" }),
+    // The branch Mullion cut for the child, never one the child named.
+    branch: text("branch"),
+    prNumber: integer("pr_number"),
+    prUrl: text("pr_url"),
+    // The title the child last asked for, reused when an approval pushes for it.
+    prTitle: text("pr_title"),
+    // As `tasks.workflowChange` / `tasks.workflowApprovedSha`, for this branch.
+    workflowChange: text("workflow_change"),
+    workflowApprovedSha: text("workflow_approved_sha"),
+    // When `branch` was deleted on origin (after the merge, or with the task).
+    branchDeletedAt: integer("branch_deleted_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    uniqueIndex("task_parts_task_key_idx").on(table.taskId, table.key),
+    index("task_parts_session_idx").on(table.sessionId),
+  ],
+);

@@ -8,12 +8,13 @@
 
 import { TASK_PUSH_REQUEST_TIMEOUT_MS } from "./review-protocol.mjs";
 import { createTaskCommands } from "./task-commands.mjs";
-import { requireOne } from "./core-common.mjs";
+import { readAll, requireOne } from "./core-common.mjs";
 import { extractFlags } from "./core-flags.mjs";
 
 const taskCommands = createTaskCommands({
   extractFlags,
   requireOne,
+  readAll,
   taskPushTimeoutMs: TASK_PUSH_REQUEST_TIMEOUT_MS,
 });
 

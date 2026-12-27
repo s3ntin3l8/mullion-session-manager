@@ -7,6 +7,7 @@ import { sessions } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { resolveBackend } from "./session-backend.js";
 import { abortHandoff } from "./session-handoff-recovery.js";
+import { unlinkPart } from "./task-parts.js";
 
 // What createSessionRecordInner has created so far and so must unwind.
 export interface CreateRollback {
@@ -85,6 +86,7 @@ export async function rollbackCreate(app: FastifyInstance, rb: CreateRollback): 
     }
   }
   if (rb.sessionId !== undefined) {
+    unlinkPart(app, rb.sessionId);
     app.db.delete(sessions).where(eq(sessions.id, rb.sessionId)).run();
   }
 }

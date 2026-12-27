@@ -343,6 +343,28 @@ export function clearWorkflowHold(app: FastifyInstance, task: TaskRow): void {
     .run();
 }
 
+/** Where a hold and its approval are kept: the task's row, or a part's (#4621). */
+export interface WorkflowHoldStore {
+  /** True for a head not seen held before. */
+  record(change: WorkflowChange): boolean;
+  clear(): void;
+  approve(sha: string): void;
+}
+
+export function taskHoldStore(app: FastifyInstance, task: TaskRow): WorkflowHoldStore {
+  return {
+    record: (change) => recordWorkflowHold(app, task.id, change),
+    clear: () => clearWorkflowHold(app, task),
+    approve: (sha) => {
+      app.db
+        .update(tasks)
+        .set({ workflowApprovedSha: sha, workflowChange: null, updatedAt: new Date() })
+        .where(eq(tasks.id, task.id))
+        .run();
+    },
+  };
+}
+
 export type ApproveWorkflowResult =
   | { ok: true; sha: string }
   | { ok: false; reason: "nothing-held" | "stale" | "unreadable"; change?: WorkflowChange };
@@ -358,6 +380,7 @@ export async function approveWorkflowChange(
   task: TaskRow,
   hostId: string,
   expectedSha: string,
+  store: WorkflowHoldStore = taskHoldStore(app, task),
 ): Promise<ApproveWorkflowResult> {
   const held = parseWorkflowChange(task.workflowChange);
   if (!held) return { ok: false, reason: "nothing-held" };
@@ -365,11 +388,11 @@ export async function approveWorkflowChange(
   if (gate.kind === "unverified") return { ok: false, reason: "unreadable" };
   if (gate.kind === "clear" || gate.kind === "behind-workflows") {
     // Nothing of the branch's own is held; a behind branch is rebased before its first push.
-    clearWorkflowHold(app, task);
+    store.clear();
     return { ok: false, reason: "nothing-held" };
   }
   if (gate.kind === "approved") {
-    clearWorkflowHold(app, task);
+    store.clear();
     if (gate.sha !== expectedSha) {
       return { ok: false, reason: "stale", change: { sha: gate.sha, files: [] } };
     }
@@ -381,14 +404,10 @@ export async function approveWorkflowChange(
     // Deliberately not announced: this is the operator's own approval click
     // finding the branch moved, so they are already looking at it (the push
     // path, task-promote.ts's holdWorkflowChange, announces a new hold).
-    recordWorkflowHold(app, task.id, change);
+    store.record(change);
     return { ok: false, reason: "stale", change };
   }
-  app.db
-    .update(tasks)
-    .set({ workflowApprovedSha: change.sha, workflowChange: null, updatedAt: new Date() })
-    .where(eq(tasks.id, task.id))
-    .run();
+  store.approve(change.sha);
   return { ok: true, sha: change.sha };
 }
 

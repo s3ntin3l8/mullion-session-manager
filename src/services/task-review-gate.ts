@@ -406,9 +406,11 @@ async function returnConflictingPrToWorker(
       { taskId: task.id, hostId: workerHostId },
     );
     const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    const reason = project.autoApprove
-      ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
-      : "Automatic rebase is off for this project.";
+    const reason = task.featureMode
+      ? "Mullion never rebases a feature branch."
+      : project.autoApprove
+        ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
+        : "Automatic rebase is off for this project.";
     return buildMergeConflictPrompt({
       task: {
         ...task,
@@ -428,6 +430,7 @@ async function returnConflictingPrToWorker(
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
       baseRef,
       reason,
+      featureMode: task.featureMode,
     });
   };
   const returned = await autoReturn(app, task, project, { reason: "conflict", seedPrompt });

@@ -1019,8 +1019,8 @@ async function attemptAutoApprove(
     return;
   }
 
-  // #4619 — a person approves a feature build. Below the conflict handling
-  // above, so its branch is still rebased.
+  // #4619 — a person approves a feature build. A conflict of its
+  // own goes back to the orchestrator (task-feature-conflict.ts).
   if (task.featureMode) return;
 
   // #1334 — `mergeable === null` ("unknown", GitHub still computing after a

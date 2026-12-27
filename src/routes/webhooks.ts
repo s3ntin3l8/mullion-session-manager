@@ -14,6 +14,7 @@ import {
   recordMergeIfUnmerged,
 } from "../services/task-store.js";
 import { mergeRecordedSet } from "../services/task-merge-human.js";
+import { notePartPrMerged } from "../services/task-part-push.js";
 import { cleanupMergedTaskBranch } from "../services/task-approve.js";
 import { closeIssueOnMerge } from "../services/task-github-sync.js";
 import { endReviewingOnPrState } from "../services/task-review-end.js";
@@ -283,6 +284,7 @@ export async function webhookRoutes(app: FastifyInstance) {
               "number" in pr &&
               typeof pr.number === "number"
             ) {
+              notePartPrMerged(app, projectId, pr.number);
               const now = new Date();
               const matchedTask = findUnmergedTaskByPr(app, projectId, pr.number);
               if (matchedTask) {

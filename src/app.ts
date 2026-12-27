@@ -101,6 +101,7 @@ import { projectToolingRoute } from "./routes/project-tooling.js";
 import { reviewRequestRoute } from "./routes/review-relay.js";
 import { taskPushRoute } from "./routes/task-push.js";
 import { taskFeatureRoutes } from "./routes/task-feature.js";
+import { taskPartsRoutes } from "./routes/task-parts.js";
 import { taskProposalsRoute } from "./routes/task-proposals.js";
 import { taskWorkflowRoute } from "./routes/task-workflow.js";
 import { taskPlacementPreviewRoute } from "./routes/task-placement-preview.js";
@@ -699,6 +700,7 @@ export async function buildApp() {
   await app.register(reviewRequestRoute);
   await app.register(taskPushRoute);
   await app.register(taskFeatureRoutes);
+  await app.register(taskPartsRoutes);
   await app.register(taskProposalsRoute);
   await app.register(taskWorkflowRoute);
   await app.register(taskPlacementPreviewRoute);

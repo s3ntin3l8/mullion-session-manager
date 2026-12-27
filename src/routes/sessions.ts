@@ -1,4 +1,11 @@
 import { paletteSchema } from "./terminal-palette.js";
+import {
+  devServerActionSchema,
+  reviewGateSchema,
+  type DevServerActionBody,
+  type ReviewGateBody,
+} from "./session-decision-schemas.js";
+import { resolveFeatureChild } from "../services/task-part-push.js";
 import { cancelPrWatch } from "../services/pr-watch-notifier.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
 import path from "node:path";
@@ -99,15 +106,6 @@ interface RenameSessionBody {
   watchPr?: boolean;
 }
 
-interface ReviewGateBody {
-  decision: "approved" | "denied";
-  reason?: string;
-  /** Issue: correlate concurrent permission gates — which gate to resolve;
-   * omitted resolves the oldest still-pending one (see reviewGateSchema's
-   * own comment). */
-  gateId?: string;
-}
-
 const worktreeIntentSchema = {
   type: "object",
   required: [],
@@ -171,6 +169,7 @@ const createSessionSchema = {
       placement: { type: "string", enum: ["auto"] },
       // Issue #1951 — a server-chosen fresh worktree on the placement host.
       isolate: { type: "boolean" },
+      part: { type: "string", maxLength: 64 },
       skipPermissions: { type: "boolean" },
       parentSessionId: { type: "integer" },
       // Issue #1624 — where the frontend should open this session's panel
@@ -233,52 +232,6 @@ const renameSessionSchema = {
     properties: {
       name: { type: "string", minLength: 1 },
       watchPr: { type: "boolean" },
-    },
-  },
-};
-
-// Issue #178 — the minimal review gate's one write endpoint: delivers a
-// human's Approve/Deny decision (NotificationBell.tsx) to whichever open
-// hook connection is currently blocked waiting for one.
-const reviewGateSchema = {
-  body: {
-    type: "object",
-    required: ["decision"],
-    additionalProperties: false,
-    properties: {
-      decision: { type: "string", enum: ["approved", "denied"] },
-      reason: { type: "string" },
-      // Issue: correlate concurrent permission gates — optional, not
-      // required: a session can now have more than one gate waiting at
-      // once (NotificationBell.tsx's GateActions passes its own gate's
-      // id), but omitting it stays a valid request that resolves the
-      // OLDEST still-pending gate — the same behavior the pre-correlation,
-      // one-gate-per-session contract always had.
-      gateId: { type: "string" },
-    },
-  },
-};
-
-// Issue #404 — accept/dismiss a plain session's detected dev-server offer.
-// `port` is required and validated against the session's own live
-// pendingDevServerPort (never trusted as-is) — see PtyManager.
-// acceptDevServerPort/dismissDevServerPort's doc comments.
-interface DevServerActionBody {
-  port: string;
-}
-
-const devServerActionSchema = {
-  body: {
-    type: "object",
-    required: ["port"],
-    additionalProperties: false,
-    properties: {
-      // Mirrors dev-server-detect.ts's DEV_SERVER_BANNER_LINE capture group
-      // (1-5 digits) — parseDevServerPort never returns anything else, so a
-      // value outside this shape could never actually be
-      // session.pendingDevServerPort and would just 409 either way; this
-      // just rejects it before that round trip.
-      port: { type: "string", pattern: "^\\d{1,5}$" },
     },
   },
 };
@@ -905,8 +858,11 @@ export async function sessionsRoute(app: FastifyInstance) {
       const callerSeedPrompt = rawSeedPrompt?.trim();
       const wantsSeed = callerSeedPrompt !== undefined && callerSeedPrompt.length > 0;
       const deliverAsInitialPrompt = wantsSeed && commandSupportsSeed(restBody.command);
+      const feature = resolveFeatureChild(app, restBody);
+      if (!feature.ok) return reply.conflict(feature.detail);
       const result = await createSessionRecord(app, {
         ...restBody,
+        ...feature.extra,
         // A child runs at background priority. Set after the spread, so a
         // client's own `background` is never honoured.
         background: restBody.parentSessionId !== undefined ? true : undefined,

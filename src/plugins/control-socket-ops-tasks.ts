@@ -46,6 +46,29 @@ export const relayOps: Record<string, OpSpec> = {
     ["full", "session"],
     onSession((id) => ({ method: "POST", url: `/api/sessions/${enc(id)}/task-done` })),
   ),
+  // #4621 — the parts of a feature build. The plan is the orchestrator's; the
+  // push is a child's, for the part it was spawned with. Neither names a
+  // branch: routes/task-parts.ts takes both ends from the rows.
+  "tasks.parts": routeOp(
+    ["full", "session"],
+    onSession((id) => ({ method: "GET", url: `/api/sessions/${enc(id)}/task-parts` })),
+  ),
+  "tasks.parts_set": routeOp(
+    ["full", "session"],
+    onSession((id, { body }) => ({
+      method: "PUT",
+      url: `/api/sessions/${enc(id)}/task-parts`,
+      payload: json({ parts: body?.parts }),
+    })),
+  ),
+  "tasks.part_push": routeOp(
+    ["full", "session"],
+    onSession((id, { body }) => ({
+      method: "POST",
+      url: `/api/sessions/${enc(id)}/task-part-push`,
+      payload: json({ title: body?.title }),
+    })),
+  ),
   // Status of the latest review run for the caller's PR, and stopping a run the
   // caller's own session dispatched (routes/review-relay.ts enforces that).
   "reviews.status": routeOp(
