@@ -63,7 +63,7 @@ export function replyWriteError(reply: FastifyReply, err: unknown, what: string)
   // A GraphQL error on an HTTP 200 (`githubGraphQL` throws those with the
   // response's own status) — as opposed to a malformed answer with no data.
   const graphqlError = err.statusCode === 200 && err.message.startsWith("GitHub GraphQL error: ");
-  if (err instanceof GitHubRateLimitError || (graphqlError && /rate limit/i.test(err.message))) {
+  if (err instanceof GitHubRateLimitError) {
     return reply.code(429).send({ message: "GitHub rate limit is in effect", statusCode: 429 });
   }
   // A REST 404 on a write is a number this repo does not have (a token

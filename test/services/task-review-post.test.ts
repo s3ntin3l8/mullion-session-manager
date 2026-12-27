@@ -5,7 +5,7 @@
 // calls the sweep (task-reconciler.ts); moved out of
 // task-reconciler-review-post.test.ts (#3734), which keeps the ingest,
 // auto-approve and merge cases.
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, onTestFinished } from "vitest";
 import {
   closeOpenApps,
   mockChildProcessFactory,
@@ -25,6 +25,8 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { GitHubApiError } = await import("../../src/services/github.js");
+const { githubGraphQL } = await import("../../src/services/github-graphql.js");
+const { resetGitHubRateLimitForTests } = await import("../../src/services/github-fetch.js");
 const { holdsForReviewPost } = await import("../../src/services/task-review-post.js");
 const { setup, rateLimit, pendingMarker } = rp;
 const { mockCreatePullRequestReview, mockListPullRequestReviews } = rp;
@@ -133,6 +135,35 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
     await reconcileTasks(app);
 
     expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
+    expect(rp.mockResolveReviewThread).toHaveBeenCalledWith("tok", "thread-own");
+    expect(read().reviewPostPending).toBeNull();
+  });
+
+  it("keeps the marker when the thread read is rate limited on HTTP 200, then resolves (#4418)", async () => {
+    const { app, read } = await setup("p-post-graphql-limit");
+    onTestFinished(() => {
+      resetGitHubRateLimitForTests();
+      vi.unstubAllGlobals();
+    });
+    const reset = Math.floor(Date.now() / 1000) + 30;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "limit" }] }), {
+          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
+        }),
+      ),
+    );
+    rp.mockFetchPullRequestReviewThreads
+      .mockImplementationOnce(() => githubGraphQL("tok", "query { viewer { login } }", {}))
+      .mockResolvedValue(OWN_THREAD);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await reconcileTasks(app);
+    expect(JSON.parse(read().reviewPostPending!).posted).toBe(true);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    await reconcileTasks(app);
     expect(rp.mockResolveReviewThread).toHaveBeenCalledWith("tok", "thread-own");
     expect(read().reviewPostPending).toBeNull();
   });

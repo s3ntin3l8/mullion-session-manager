@@ -2,7 +2,12 @@
 // thread and review history readers can use it without importing that file.
 
 import { GitHubApiError } from "./github.js";
-import { githubApiFetch, classifyRateLimit } from "./github-fetch.js";
+import {
+  githubApiFetch,
+  classifyRateLimit,
+  classifyGraphQLRateLimit,
+  recordGitHubRateLimitResponse,
+} from "./github-fetch.js";
 import { GitHubWriteScopeError } from "./github-request.js";
 
 /**
@@ -54,8 +59,16 @@ export async function githubGraphQL<T>(
   // GraphQL's own error-signaling convention: a 200 response can still
   // carry an `errors` array (e.g. a permission error scoped to one field) —
   // unlike REST, a non-2xx status isn't the only failure signal.
-  const json = (await res.json()) as { data?: T; errors?: Array<{ message: string }> };
+  const json = (await res.json()) as {
+    data?: T;
+    errors?: Array<{ type?: string; message: string }>;
+  };
   if (json.errors && json.errors.length > 0) {
+    const rateLimit = classifyGraphQLRateLimit(res, json.errors);
+    if (rateLimit) {
+      recordGitHubRateLimitResponse(`Bearer ${token}`, "POST", "/graphql", res, rateLimit);
+      throw rateLimit;
+    }
     throw new GitHubApiError(
       `GitHub GraphQL error: ${json.errors.map((e) => e.message).join("; ")}`,
       res.status,
