@@ -28,8 +28,10 @@ vi.mock("node:fs", () => ({
   readFileSync: mockReadFileSync,
   writeFileSync: mockWriteFileSync,
   mkdirSync: mockMkdirSync,
-  chmodSync: vi.fn(),
   existsSync: vi.fn(() => false),
+}));
+vi.mock("../../../src/services/hook-adapters/write-user-config.js", () => ({
+  writeUserConfig: mockWriteFileSync,
 }));
 
 const { agyAdapter } = await import("../../../src/services/hook-adapters/agy.js");

@@ -43,10 +43,11 @@
 // user-scope write here can be silently ineffective when a project-scope
 // entry already exists for the same basename; see
 // ClaudeCodeSkillProjectOverrideError.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { assertSafeSkillName, isDangerousSkillName, InvalidSkillNameError } from "./skill-name.js";
 import { resolveClaudeConfigDir } from "./claude-code.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 const SKILL_OVERRIDE_VALUES = ["on", "name-only", "user-invocable-only", "off"] as const;
 type ClaudeCodeSkillOverrideValue = (typeof SKILL_OVERRIDE_VALUES)[number];
@@ -254,8 +255,8 @@ export function readClaudeCodeSkillEnabledMap(cwd: string): Map<string, boolean 
 
 /** Read-modify-write `~/.claude/settings.json`'s `skillOverrides[dirBasename]`
  * — see this file's header for why the key is the directory basename, not
- * the skill's frontmatter name. No atomic write / temp file / rename,
- * matching codex-skills.ts / opencode-skills.ts exactly.
+ * the skill's frontmatter name. Written through writeUserConfig, which
+ * replaces the file atomically.
  *
  * `enabled: true` DELETES the key (absent = "on", matching
  * writeOpenCodeSkillEnabled's reasoning — an explicit "on" would look
@@ -312,5 +313,5 @@ export function writeClaudeCodeSkillEnabled(
 
   const merged = { ...config, skillOverrides: overrides };
   mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeUserConfig(filePath, `${JSON.stringify(merged, null, 2)}\n`);
 }

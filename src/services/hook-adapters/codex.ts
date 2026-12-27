@@ -1,6 +1,6 @@
 import { toolNodePath } from "../agent-exe.js";
 import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
-import { readFileSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
+import { readFileSync, mkdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
@@ -22,6 +22,7 @@ import {
   isForwarderHookCommand,
 } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 // Every string in a `-c` value goes through this. On Windows the launch is
 // `bash.exe -lc "<command>"`, and Git Bash's reading of that command line turns
@@ -409,7 +410,7 @@ function mergeCodexHooks(): void {
   ];
 
   mkdirSync(codexHome, { recursive: true });
-  writeFileSync(hooksPath, `${JSON.stringify({ ...existing, hooks }, null, 2)}\n`);
+  writeUserConfig(hooksPath, `${JSON.stringify({ ...existing, hooks }, null, 2)}\n`);
 }
 
 // Codex's own global skill-scope directory, per skills.ts's globalSkillDirs

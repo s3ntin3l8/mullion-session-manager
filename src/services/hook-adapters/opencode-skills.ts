@@ -17,11 +17,12 @@
 // constraint, not a global-uniqueness one), so the identical ambiguous-name
 // collision this module's caller (skills.ts's attachEnabledByAgent) guards
 // against for Codex applies here too.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { assertSafeSkillName, isDangerousSkillName, InvalidSkillNameError } from "./skill-name.js";
 import { isPlainObject } from "../../shared/is-plain-object.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 export class OpenCodeConfigParseError extends Error {
   constructor(filePath: string, cause: unknown) {
@@ -233,5 +234,5 @@ export function writeOpenCodeSkillEnabled(name: string, enabled: boolean): void 
   const merged: OpenCodeConfigFile = { ...config, permission };
 
   mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeUserConfig(filePath, `${JSON.stringify(merged, null, 2)}\n`);
 }
