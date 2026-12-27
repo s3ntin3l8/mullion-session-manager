@@ -43,8 +43,9 @@
 //    call's own `session.tool.input.*` events.
 //
 // Remote approval (issues #264 / #1594): the plugin never blocks opencode.
-// `ctx.permission.hook("evaluate")` is NOT wired — a blocking hook would hang
-// every gated action with no timeout. Instead, when opencode itself asks
+// Nothing waits inside `ctx.permission.hook("evaluate")` — it has no timeout,
+// so every gated action would hang. It is wired only for a prompting child
+// (#2211), to turn `allow` into `ask` and return. When opencode itself asks
 // (`permission.asked`, i.e. a rule resolved to "ask"), the native permission
 // dock stays up AND a Mullion review gate opens in parallel; Approve/Deny in
 // Mullion answers the pending request through `ctx.permission.reply`, and an
@@ -1317,6 +1318,19 @@ const MullionHookEmitter = {
             if (!event.system.some((part) => part?.text === text)) {
               event.system.push({ type: "text", text });
             }
+          }
+        }),
+      );
+    }
+
+    // #2211 — a prompting child. This hook runs after opencode applied its
+    // rules (a denied request never reaches it), so it can only narrow. It
+    // sets a value and returns: opencode puts no timeout on it.
+    if (process.env.MULLION_OPENCODE_PROMPTS_ON === "1") {
+      registrations.push(
+        await ctx.permission.hook("evaluate", (event) => {
+          if (event.effect === "allow" && (event.action === "shell" || event.action === "edit")) {
+            event.effect = "ask";
           }
         }),
       );

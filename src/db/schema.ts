@@ -835,6 +835,9 @@ export const sessions = sqliteTable(
     // session-stop-owed.ts retries until it does. NULL = nothing owed.
     stopPendingSince: integer("stop_pending_since", { mode: "timestamp" }),
     skipPermissions: integer("skip_permissions", { mode: "boolean" }).notNull().default(false),
+    // #2211 — the spawner asked for a prompting child; kept so restore and
+    // promote launch it the same way (HookAdapterContext.promptsOn).
+    promptsOn: integer("prompts_on", { mode: "boolean" }).notNull().default(false),
     // Phase 5 (Track B, issue #193 5.3b) — set only for a session an agent
     // spawned via sessions.spawn_child, never by a launcher/dock/promote. One
     // level of nesting only (createSessionRecord rejects a parent that is

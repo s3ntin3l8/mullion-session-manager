@@ -447,6 +447,7 @@ export class SessionRuntime {
   // spawn, never re-derived — a mid-session change to the setting cannot
   // retroactively flip an already-running agent's permission posture.
   readonly skipPermissions: boolean;
+  readonly promptsOn: boolean;
   // Task Master's initial-turn prompt (see CreateSessionOptions.initialPrompt
   // above) — consumed once, in bootstrapMaster() below, to build finalCommand;
   // never persisted into `command`/`this.command`, so a later reattach or
@@ -935,6 +936,7 @@ export class SessionRuntime {
     signCommits?: boolean;
     mcpServers?: Record<string, McpServerEntry>;
     skipPermissions?: boolean;
+    promptsOn?: boolean;
     initialPrompt?: string;
     seedPrompt?: string;
     resumeAgentSessionId?: string;
@@ -986,6 +988,7 @@ export class SessionRuntime {
     this.signCommits = opts.signCommits ?? false;
     this.mcpServers = opts.mcpServers;
     this.skipPermissions = opts.skipPermissions ?? false;
+    this.promptsOn = opts.promptsOn ?? false;
     this.initialPrompt = opts.initialPrompt;
     this.seedPrompt = opts.seedPrompt;
     this.resumeAgentSessionId = opts.resumeAgentSessionId;
@@ -1540,6 +1543,7 @@ export class SessionRuntime {
       signCommits: this.signCommits,
       mcpServers: this.mcpServers,
       skipPermissions: this.skipPermissions,
+      promptsOn: this.promptsOn,
       initialPrompt: this.initialPrompt,
       seedPrompt: this.seedPrompt,
       resumeAgentSessionId: this.resumeAgentSessionId,

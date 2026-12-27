@@ -151,6 +151,12 @@ export interface HookAdapterContext {
    * through mcpConfirmOn (shared.ts): a skip-permissions launch never gets
    * `MULLION_MCP_CONFIRM` (see `mcpConfirm` above). */
   skipPermissions?: boolean;
+  /** #2211 — the spawner asked for a prompting session
+   * (CreateSessionOptions.promptsOn). Read by opencode's adapter only. */
+  promptsOn?: boolean;
+  /** The session env's own `OPENCODE_CLI_CONFIG_CONTENT`, which opencode's
+   * adapter merges into rather than replaces. */
+  openCodeCliConfig?: string;
   /** Issue #949 — mirrors `isAuthEnabled(app.config)`, a boot-time constant
    * (same category as pty-manager.ts's own `sshAuthSock` field — read once
    * at process start, never re-derived per session) needed by opencode's

@@ -247,6 +247,8 @@ export interface LaunchPlanSession {
   /** See HookAdapterContext.mcpServers — passed through unchanged. */
   readonly mcpServers?: Record<string, McpServerEntry>;
   readonly skipPermissions: boolean;
+  /** See HookAdapterContext.promptsOn. Optional like mcpConfirm above. */
+  readonly promptsOn?: boolean;
   readonly initialPrompt: string | undefined;
   /** Issue #678 — see HookAdapterContext.seedPrompt's own doc comment for
    * why this needs a spawn-time channel distinct from initialPrompt above
@@ -641,6 +643,8 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
     tmpDir: effectiveTmpDir,
     cwd: session.cwd,
     skipPermissions: session.skipPermissions,
+    promptsOn: session.promptsOn,
+    openCodeCliConfig: sessionEnv.OPENCODE_CLI_CONFIG_CONTENT,
     seedPrompt: session.seedPrompt,
     projectSkill: session.projectSkill,
     projectReviewerAgent: session.projectReviewerAgent,

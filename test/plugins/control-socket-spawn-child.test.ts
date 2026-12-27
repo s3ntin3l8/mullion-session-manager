@@ -445,6 +445,26 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       socket.destroy();
     });
 
+    it.each([
+      [{}, false],
+      [{ skipPermissions: true }, false],
+      [{ skipPermissions: false }, true],
+      // Not a field a session can send: only skipPermissions drives it.
+      [{ promptsOn: true }, false],
+      [{ skipPermissions: false, promptsOn: false }, true],
+    ])("session scope: %j stores promptsOn %s (#2211)", async (extra, expected) => {
+      app = await buildApp();
+      await app.ready();
+      const { hookToken } = await createRealSession(app!, ptyMock);
+      const socket = await sessionScopeSocket(app!, hookToken);
+      socket.write(
+        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash", ...extra } })}\n`,
+      );
+      const reply = await waitForReply(socket);
+      expect(reply.result).toMatchObject({ promptsOn: expected });
+      socket.destroy();
+    });
+
     it("session scope: a child may NARROW its parent's skipPermissions", async () => {
       // The other direction is always allowed: a child can be less
       // permissive than its parent.

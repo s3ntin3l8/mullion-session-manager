@@ -24,6 +24,7 @@ export interface SessionTarget {
   cols: number;
   rows: number;
   skipPermissions?: boolean;
+  promptsOn?: boolean;
   // Task Master's initial-turn prompt (see pty-manager.ts's
   // CreateSessionOptions.initialPrompt) — only meaningful for spawn(), not
   // streams.attach() (attaching never re-spawns), but kept on the shared

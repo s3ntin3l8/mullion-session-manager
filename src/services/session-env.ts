@@ -119,6 +119,8 @@ const RUNTIME_ONLY_SERVER_ENV_KEYS = [
   // server inheriting it would open a second writer on the same file.
   "MULLION_LOG_FILE",
   "OPENCODE_CONFIG_CONTENT",
+  // #2211 — set only for a prompting opencode child (hook-adapters/opencode.ts).
+  "MULLION_OPENCODE_PROMPTS_ON",
   // opencode v2: absolute paths of the per-session instruction files the
   // plugin injects (hook-adapters/opencode.ts) — a stale value inherited from
   // a parent Mullion-hosted session would inject ITS guide/briefing files.

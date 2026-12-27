@@ -141,6 +141,30 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     );
   });
 
+  it("a child spawned with skipPermissions: false keeps its gate open until answered (#2211)", async () => {
+    const f = await family();
+    const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+    const spawned = await ask(socket, "sessions.spawn_child", {
+      command: "opencode",
+      skipPermissions: false,
+    });
+    const childId = (spawned.result as { id: number }).id;
+    const [row] = app!.db.select().from(sessions).where(eq(sessions.id, childId)).all();
+    expect(row!.promptsOn).toBe(true);
+    const child = app!.pty.get(String(childId))!;
+    expect(child.promptsOn).toBe(true);
+    gate({ childId, session: child });
+    const reply = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 5000 });
+    expect(reply).toMatchObject({ ok: true, result: { status: "awaiting_review_gate" } });
+    const refused = await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
+    expect(refused).toMatchObject({ ok: false, status: 409 });
+    expect(refused.error).toMatch(/^agent_blocked: /);
+    expect(child.toInfo().gateState).toBe("waiting");
+    child.resolveGate("g1", "approved");
+    expect(child.toInfo().gateState).not.toBe("waiting");
+    socket.destroy();
+  });
+
   it("sends one message per gate, however often it is reported", async () => {
     const f = await family();
     f.busy();

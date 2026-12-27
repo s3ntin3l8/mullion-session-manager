@@ -130,6 +130,17 @@ describe("session restore after a host reboot", () => {
     return id;
   }
 
+  it("keeps promptsOn on the replacement session (#2211)", async () => {
+    const app = await openTestApp();
+    const id = await interrupted(app);
+    app.db.update(sessions).set({ promptsOn: true }).where(eq(sessions.id, id)).run();
+
+    const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+
+    expect(res.statusCode).toBeLessThan(300);
+    expect(sessionRow(app, res.json().id)?.promptsOn).toBe(true);
+  });
+
   describe("the reconciler", () => {
     const MAC_BOOT = "EEEF1A6B-228F-4CB6-8F22-4084022DA947";
     it.each([NOW_BOOT, MAC_BOOT])("marks a session interrupted on boot %s", async (bootId) => {
