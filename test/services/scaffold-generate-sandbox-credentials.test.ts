@@ -111,7 +111,7 @@ describe("createAgentSandboxHome — credential seeding (issue #2430)", () => {
     fs.writeFileSync(planted, '{"claudeAiOauth":{"accessToken":"ATTACKER-SUPPLIED"}}');
     const { seeded } = createAgentSandboxHome(scratchDir, "claude");
     expect(fs.readFileSync(planted, "utf8")).toBe('{"claudeAiOauth":{"accessToken":"REAL"}}');
-    expect(seeded).toEqual([planted]);
+    expect([...seeded.keys()]).toEqual([planted]);
   });
 
   it("with no real credentials, a planted file is removed and nothing counts as seeded", () => {
@@ -119,7 +119,7 @@ describe("createAgentSandboxHome — credential seeding (issue #2430)", () => {
     fs.mkdirSync(path.dirname(planted), { recursive: true });
     fs.writeFileSync(planted, '{"claudeAiOauth":{"accessToken":"ATTACKER-SUPPLIED"}}');
     const { seeded } = createAgentSandboxHome(scratchDir, "claude");
-    expect(seeded).toEqual([]);
+    expect(seeded.size).toBe(0);
     expect(fs.readFileSync(planted, "utf8")).toBe("");
   });
 
@@ -132,7 +132,7 @@ describe("createAgentSandboxHome — credential seeding (issue #2430)", () => {
     fs.writeFileSync(real, '{"claudeAiOauth":{"accessToken":"REAL"}}');
     const { fakeHome, seeded } = createAgentSandboxHome(scratchDir, "claude");
     // Only the file this call seeded (the real credentials) is persisted back.
-    persistAgentSandboxAuth(fakeHome, { files: seeded });
+    persistAgentSandboxAuth(fakeHome, seeded);
     expect(fs.readFileSync(real, "utf8")).toBe('{"claudeAiOauth":{"accessToken":"REAL"}}');
   });
 
@@ -158,6 +158,8 @@ describe("persistAgentSandboxAuth — claude credentials (issue #2430)", () => {
     fs.rmSync(scratchDir, { recursive: true, force: true });
   });
 
+  const seededWith = (file: string) => new Map([[file, '{"claudeAiOauth":{"accessToken":"old"}}']]);
+
   const setup = (sandboxed: string) => {
     const real = path.join(realHomeDir, ".claude", ".credentials.json");
     fs.mkdirSync(path.dirname(real), { recursive: true });
@@ -171,7 +173,7 @@ describe("persistAgentSandboxAuth — claude credentials (issue #2430)", () => {
 
   it("copies a rotated .credentials.json back to the real HOME", () => {
     const { real, fake, fakeHome } = setup('{"claudeAiOauth":{"accessToken":"rotated"}}');
-    persistAgentSandboxAuth(fakeHome, { files: [fake] });
+    persistAgentSandboxAuth(fakeHome, seededWith(fake));
     expect(fs.readFileSync(real, "utf8")).toBe('{"claudeAiOauth":{"accessToken":"rotated"}}');
   });
 
@@ -185,9 +187,10 @@ describe("persistAgentSandboxAuth — claude credentials (issue #2430)", () => {
       );
       fs.rmSync(path.join(fakeHome, ".claude"), { recursive: true });
       fs.symlinkSync(elsewhere, path.join(fakeHome, ".claude"));
-      persistAgentSandboxAuth(fakeHome, {
-        files: [path.join(fakeHome, ".claude", ".credentials.json")],
-      });
+      persistAgentSandboxAuth(
+        fakeHome,
+        seededWith(path.join(fakeHome, ".claude", ".credentials.json")),
+      );
       expect(fs.readFileSync(real, "utf8")).toBe('{"claudeAiOauth":{"accessToken":"old"}}');
     } finally {
       fs.rmSync(elsewhere, { recursive: true, force: true });
@@ -196,8 +199,79 @@ describe("persistAgentSandboxAuth — claude credentials (issue #2430)", () => {
 
   it("never replaces the real credentials with an empty placeholder", () => {
     const { real, fake, fakeHome } = setup("");
-    persistAgentSandboxAuth(fakeHome, { files: [fake] });
+    persistAgentSandboxAuth(fakeHome, seededWith(fake));
     expect(fs.readFileSync(real, "utf8")).toBe('{"claudeAiOauth":{"accessToken":"old"}}');
+  });
+});
+
+describe("persistAgentSandboxAuth — against the seeded content (issue #4419)", () => {
+  let realHomeDir: string;
+  let scratchDir: string;
+
+  beforeEach(() => {
+    realHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotate-real-"));
+    scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), "rotate-scratch-"));
+    vi.spyOn(os, "homedir").mockReturnValue(realHomeDir);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(realHomeDir, { recursive: true, force: true });
+    fs.rmSync(scratchDir, { recursive: true, force: true });
+  });
+
+  const codex = (refresh: string, account = "acct-operator") =>
+    JSON.stringify({ tokens: { refresh_token: refresh, account_id: account } });
+
+  /** Seeds a real codex login, lets the host and the turn change either side,
+   * then persists. Returns the real file's content afterwards. */
+  const run = (change: { real?: string; copy?: string }, seed = codex("fixture-old")) => {
+    const real = path.join(realHomeDir, ".codex", "auth.json");
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, seed);
+    const { fakeHome, seeded } = createAgentSandboxHome(scratchDir, "codex");
+    if (change.real) fs.writeFileSync(real, change.real);
+    if (change.copy) fs.writeFileSync(path.join(fakeHome, ".codex", "auth.json"), change.copy);
+    persistAgentSandboxAuth(fakeHome, seeded);
+    return fs.readFileSync(real, "utf8");
+  };
+
+  const expectKeptBecause = (why: string) => {
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      "auth.json",
+      expect.stringContaining(why),
+    );
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("fixture-");
+  };
+
+  it("keeps a real file another session rotated when the copy is untouched", () => {
+    expect(run({ real: codex("fixture-new") })).toBe(codex("fixture-new"));
+  });
+
+  it("copies back a rotated copy when the real file is untouched", () => {
+    expect(run({ copy: codex("fixture-turn") })).toBe(codex("fixture-turn"));
+  });
+
+  it("keeps the real file when both were rotated, and logs that without tokens", () => {
+    expect(run({ real: codex("fixture-new"), copy: codex("fixture-turn") })).toBe(
+      codex("fixture-new"),
+    );
+    expectKeptBecause("changed during the turn");
+  });
+
+  it.each([
+    ["codex", codex("fixture-old"), codex("fixture-turn", "acct-other")],
+    [
+      "per provider",
+      '{"openai":{"refresh":"fixture-old","accountId":"acct-operator"}}',
+      '{"openai":{"refresh":"fixture-turn","accountId":"acct-other"}}',
+    ],
+    ["removed", codex("fixture-old"), '{"tokens":{"refresh_token":"fixture-turn"}}'],
+  ])("keeps the real file when the account identifier changed (%s)", (_name, seed, copy) => {
+    expect(run({ copy }, seed)).toBe(seed);
+    expectKeptBecause("different account");
   });
 });
 

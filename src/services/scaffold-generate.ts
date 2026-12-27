@@ -451,15 +451,14 @@ export const defaultSpawnGenerationTurn: SpawnGenerationTurn = async ({
     );
   }
   let invocation = { bin, args };
-  let sandboxHome:
-    { fakeHome: string; writablePaths: { files: string[] }; seeded: string[] } | undefined;
+  let sandboxHome: { fakeHome: string; seeded: Map<string, string> } | undefined;
   if (sandboxUsable) {
     // Create a disposable HOME inside the scratch worktree so the CLI's
     // writes (state dirs, sqlite, tmp files) land here instead of the
     // operator's real HOME. The fake HOME is seeded with auth.json from
     // the real HOME (if it exists) so the CLI can reach its model API.
     const { fakeHome, writablePaths, seeded } = createAgentSandboxHome(spawnCwd, agentCommand);
-    sandboxHome = { fakeHome, writablePaths, seeded };
+    sandboxHome = { fakeHome, seeded };
     // Spread dirs + files into a flat string[] — wrapWithSandbox and
     // bwrap's --bind-try don't distinguish between them.
     const homeMask = homeMaskArgs({ home: os.homedir(), agentCommand, worktreePath: spawnCwd });
@@ -497,7 +496,7 @@ export const defaultSpawnGenerationTurn: SpawnGenerationTurn = async ({
       if (sandboxHome) {
         // Only files this turn seeded are copied back; anything else in the
         // sandbox HOME is not ours.
-        persistAgentSandboxAuth(sandboxHome.fakeHome, { files: sandboxHome.seeded });
+        persistAgentSandboxAuth(sandboxHome.fakeHome, sandboxHome.seeded);
       }
       if (err) {
         console.warn(

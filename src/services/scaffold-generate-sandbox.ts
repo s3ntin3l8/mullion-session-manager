@@ -448,6 +448,18 @@ function isSeededCredentialFile(file: string): boolean {
   return base === "auth.json" || base === ".credentials.json";
 }
 
+/** Every account identifier in a parsed credential file, with where it sits:
+ * codex's `tokens.account_id`, opencode's per-provider `accountId`, claude's
+ * `organizationUuid`. */
+function accountIds(doc: unknown, at = ""): string[] {
+  if (typeof doc !== "object" || doc === null) return [];
+  return Object.entries(doc).flatMap(([key, value]) =>
+    ["account_id", "accountId", "organizationUuid"].includes(key)
+      ? [JSON.stringify([at, key, value])]
+      : accountIds(value, `${at}/${key}`),
+  );
+}
+
 /** Creates a disposable HOME directory inside the scratch worktree for a
  * sandboxed generation turn, seeding it with only the files the CLI needs
  * to write to. The operator's real ~/.codex or ~/.local/share/opencode
@@ -482,8 +494,9 @@ export function createAgentSandboxHome(
 ): {
   fakeHome: string;
   writablePaths: { dirs: string[]; files: string[] };
-  /** The credential files this call actually copied in. */
-  seeded: string[];
+  /** The credential files this call actually copied in, each with the exact
+   * content it wrote. Held in memory, out of the sandboxed agent's reach. */
+  seeded: Map<string, string>;
 } {
   const fakeHome = path.join(worktreePath, ".agent-home");
   // MUST materialize .agent-home unconditionally — bwrap's `--bind`
@@ -518,11 +531,11 @@ export function createAgentSandboxHome(
   const writablePaths = agentSandboxWritablePaths(agentCommand, fakeHome);
   // Credential files THIS call copied in. Only these are ever copied back by
   // persistAgentSandboxAuth: a file the sandbox merely contains is not ours.
-  const seeded: string[] = [];
+  const seeded = new Map<string, string>();
   // Seed the real credentials BEFORE ensureSandboxWritablePathsExist: that call
   // creates an empty placeholder for every file in `writablePaths.files` (bwrap
-  // needs a bind source), which would otherwise make the COPYFILE_EXCL copy
-  // below fail with EEXIST and leave a 0-byte credential file.
+  // needs a bind source), which would otherwise make the exclusive write below
+  // fail with EEXIST and leave a 0-byte credential file.
   //
   // Seed from the operator's real HOME if the file exists — the CLI needs valid
   // credentials to reach its model API. If it doesn't (fresh host, or an API key
@@ -536,11 +549,12 @@ export function createAgentSandboxHome(
       try {
         fs.mkdirSync(path.dirname(f), { recursive: true });
         if (!resolvesInside(fakeHome, path.dirname(f))) continue;
-        // COPYFILE_EXCL instead of an existsSync pre-check (CodeQL
+        const content = fs.readFileSync(realAuth, "utf8");
+        // `wx` instead of an existsSync pre-check (CodeQL
         // js/file-system-race, alert #301): no check-then-use window. The home
         // was just emptied, so nothing can be in the way.
-        fs.copyFileSync(realAuth, f, fs.constants.COPYFILE_EXCL);
-        seeded.push(f);
+        fs.writeFileSync(f, content, { flag: "wx", mode: 0o600 });
+        seeded.set(f, content);
       } catch (err) {
         // ENOENT: the operator has no such file (fresh host, or an API key in
         // the environment). Anything else is unexpected. Either way the agent
@@ -573,7 +587,12 @@ export function createAgentSandboxHome(
  * scratch worktree and the operator's real auth.json keeps re-seeding the
  * same (now potentially invalidated) original token.
  *
- * Security: the rotated auth.json is ONLY copied back if it passes ALL
+ * `seeded` is what `createAgentSandboxHome` wrote for each file. It tells a
+ * rotation by this turn apart from one by another session on the host (#4419):
+ * the copy goes back only when it differs from the seed AND the real file still
+ * equals the seed. If both changed, the real file is kept.
+ *
+ * Security: the rotated auth.json is ONLY copied back if it also passes ALL
  * of these checks:
  *   1. Parses as valid JSON
  *   2. Is a non-empty object (not array, primitive, or null)
@@ -581,6 +600,10 @@ export function createAgentSandboxHome(
  *      changes values, never schema; this defense-in-depth check rejects
  *      a compromised turn that writes a credential-shaped but structurally
  *      different document
+ *   4. Keeps every account identifier the real file carries (see
+ *      `accountIds`). This catches a swapped-in login that names its own
+ *      account, not a forgery that keeps the operator's identifier beside
+ *      other tokens
  *
  * A compromised turn that fails any check leaves the real auth.json
  * untouched — the exact "trust nothing the sandbox produced" posture
@@ -605,10 +628,10 @@ export function createAgentSandboxHome(
  * model manual containment checks as sanitizers. */
 export function persistAgentSandboxAuth(
   fakeHome: string,
-  writablePaths: { files: string[] },
+  seeded: ReadonlyMap<string, string>,
 ): void {
   const realHome = os.homedir();
-  for (const f of writablePaths.files) {
+  for (const [f, seed] of seeded) {
     if (!isSeededCredentialFile(f)) continue;
     // A link in the sandbox HOME must not make this read an arbitrary file.
     if (!resolvesInside(fakeHome, path.dirname(f))) continue;
@@ -620,7 +643,13 @@ export function persistAgentSandboxAuth(
       // and the catch skips this file.
       const sandboxed = fs.readFileSync(f, "utf8");
       const real = fs.readFileSync(realAuth, "utf8");
-      if (sandboxed === real) continue; // No rotation happened
+      if (sandboxed === seed || sandboxed === real) continue; // Nothing new
+      const keep = (why: string) =>
+        console.warn("[scaffold-generate] keeping the real %s: %s", path.basename(realAuth), why);
+      if (real !== seed) {
+        keep("it changed during the turn, and so did the sandbox copy");
+        continue;
+      }
       // Parse both — we need the real file's key set for shape matching.
       const parsedSandboxed: unknown = JSON.parse(sandboxed);
       const parsedReal: unknown = JSON.parse(real);
@@ -650,6 +679,11 @@ export function persistAgentSandboxAuth(
         !realKeys.every((k, i) => k === sandboxedKeys[i])
       ) {
         // Key set differs — skip copy-back.
+        continue;
+      }
+      const ids = new Set(accountIds(parsedSandboxed));
+      if (!accountIds(parsedReal).every((id) => ids.has(id))) {
+        keep("the sandbox copy names a different account");
         continue;
       }
       // Atomic write: tmp file + rename. A crash mid-write leaves the

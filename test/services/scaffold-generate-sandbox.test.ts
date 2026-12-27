@@ -402,6 +402,12 @@ describe("persistAgentSandboxAuth", () => {
     fs.rmSync(scratchDir, { recursive: true, force: true });
   });
 
+  /** The seed map for a turn that started from the real file as it is now. */
+  const seededFromReal = (fakeCodex: string, name: string) =>
+    new Map([
+      [path.join(fakeCodex, name), fs.readFileSync(path.join(realHomeDir, ".codex", name), "utf8")],
+    ]);
+
   it("copies a rotated, valid auth.json from fake HOME to real HOME", () => {
     // Set up real HOME with original auth.json
     const realCodex = path.join(realHomeDir, ".codex");
@@ -422,7 +428,7 @@ describe("persistAgentSandboxAuth", () => {
     });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), rotatedAuth);
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     // Real HOME now has the rotated auth.json
     const realContent = fs.readFileSync(path.join(realCodex, "auth.json"), "utf8");
@@ -450,7 +456,7 @@ describe("persistAgentSandboxAuth", () => {
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const mtimeBefore = fs.statSync(path.join(realCodex, "auth.json")).mtimeMs;
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     const mtimeAfter = fs.statSync(path.join(realCodex, "auth.json")).mtimeMs;
     expect(mtimeAfter).toBe(mtimeBefore);
@@ -480,7 +486,7 @@ describe("persistAgentSandboxAuth", () => {
     });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), sandboxedAuth);
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     // Real auth.json is unchanged — the key set differed
     const realContent = fs.readFileSync(path.join(realCodex, "auth.json"), "utf8");
@@ -506,7 +512,7 @@ describe("persistAgentSandboxAuth", () => {
     const sandboxedAuth = JSON.stringify({ refresh_token: "test-fixture-rotated-refresh" });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), sandboxedAuth);
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     const realContent = fs.readFileSync(path.join(realCodex, "auth.json"), "utf8");
     expect(JSON.parse(realContent)).toEqual({
@@ -527,7 +533,7 @@ describe("persistAgentSandboxAuth", () => {
     const sandboxedAuth = JSON.stringify({ refresh_token: "test-fixture-rotated" });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), sandboxedAuth);
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     // Real auth.json unchanged — schema check is inapplicable for non-object
     // real files, so we skip rather than risk corrupting a non-standard layout.
@@ -553,7 +559,7 @@ describe("persistAgentSandboxAuth", () => {
     });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), rotatedAuth);
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     // No .tmp files should be left in the real HOME's codex dir
     const files = fs.readdirSync(realCodex);
@@ -574,7 +580,7 @@ describe("persistAgentSandboxAuth", () => {
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), "not valid json {{{");
 
     expect(() =>
-      persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] }),
+      persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json")),
     ).not.toThrow();
 
     // Real auth.json is unchanged
@@ -596,7 +602,7 @@ describe("persistAgentSandboxAuth", () => {
     // Compromised turn writes an array
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), JSON.stringify(["malicious"]));
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     const realContent = fs.readFileSync(path.join(realCodex, "auth.json"), "utf8");
     expect(JSON.parse(realContent)).toEqual({ refresh_token: "test-fixture-real" });
@@ -615,7 +621,7 @@ describe("persistAgentSandboxAuth", () => {
     fs.mkdirSync(fakeCodex, { recursive: true });
     fs.writeFileSync(path.join(fakeCodex, "auth.json"), JSON.stringify({}));
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json"));
 
     const realContent = fs.readFileSync(path.join(realCodex, "auth.json"), "utf8");
     expect(JSON.parse(realContent)).toEqual({ refresh_token: "test-fixture-real" });
@@ -631,7 +637,7 @@ describe("persistAgentSandboxAuth", () => {
     fs.mkdirSync(fakeCodex, { recursive: true });
     fs.writeFileSync(path.join(fakeCodex, "opencode.db"), "sandboxed content");
 
-    persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "opencode.db")] });
+    persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "opencode.db"));
 
     // Non-auth.json files are never copied back
     expect(fs.readFileSync(path.join(realHome, "opencode.db"), "utf8")).toBe("original");
@@ -651,7 +657,7 @@ describe("persistAgentSandboxAuth", () => {
     // No auth.json in fake HOME
 
     expect(() =>
-      persistAgentSandboxAuth(fakeHome, { files: [path.join(fakeCodex, "auth.json")] }),
+      persistAgentSandboxAuth(fakeHome, seededFromReal(fakeCodex, "auth.json")),
     ).not.toThrow();
 
     // Real auth.json is unchanged
