@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.97](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.96...v0.3.97) (2026-12-27)
+
+
+### Features
+
+* **tasks:** show on the card and in the drawer why a task's pull request is blocked ([#4656](https://github.com/s3ntin3l8/mullion-session-manager/issues/4656)) ([2ecc571](https://github.com/s3ntin3l8/mullion-session-manager/commit/2ecc57199172a0dc24ec99c3f950247bab7b322a))
+
+
+### Bug Fixes
+
+* **sessions:** a child session never gets more GitHub access than its parent ([45dfde9](https://github.com/s3ntin3l8/mullion-session-manager/commit/45dfde9ac0c6371e878e1476891a841c7f27c652))
+* **tasks:** use a written review verdict when the reviewer never reports that it finished ([e245e77](https://github.com/s3ntin3l8/mullion-session-manager/commit/e245e772fa64192f522efecf50fd9b1d9bf819f7))
+* **windows:** agy hooks never reach Mullion because the hook command needs a POSIX shell ([bd2fd5a](https://github.com/s3ntin3l8/mullion-session-manager/commit/bd2fd5acd5b5ec9f6be7cc08d89bb854eabaeb47))
+* **windows:** investigate exit code 1 instead of 7 in the pty-host first-attach test ([4b9b341](https://github.com/s3ntin3l8/mullion-session-manager/commit/4b9b3416b0173ada046d26f2aaf693520695bbcb))
+
 ## [0.3.96](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.95...v0.3.96) (2026-12-27)
 
 
