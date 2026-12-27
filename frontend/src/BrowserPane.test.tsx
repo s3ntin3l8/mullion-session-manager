@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, fireEvent, act } from "@testing-library/react";
+import { render, fireEvent, act, cleanup } from "@testing-library/react";
 import { BrowserPane } from "./BrowserPane.js";
 import { browserApi } from "./api/browser.js";
+import { useVisualViewportInset } from "./hooks/useVisualViewportInset.js";
+import {
+  FakeVisualViewport,
+  flushRaf,
+  uninstallFakeVisualViewport,
+} from "./test/fakeVisualViewport.js";
 
 // Same fake-WebSocket shape as the TerminalPane test harness, extended to
 // also track message/close handlers (that harness only ever needed "open").
@@ -916,6 +922,84 @@ describe("BrowserPane", () => {
       expect(getByRole("button", { name: "Type into the page" }).getAttribute("aria-pressed")).toBe(
         "false",
       );
+    });
+
+    describe("when the phone hides its own keyboard", () => {
+      // The app shell mounts the keyboard detector once; the pane only reads it.
+      function Harness() {
+        useVisualViewportInset();
+        return <BrowserPane params={{ sessionId: 1 }} />;
+      }
+      async function renderWithViewport() {
+        stubCoarsePointer(true);
+        Object.defineProperty(document.documentElement, "clientHeight", {
+          value: 800,
+          configurable: true,
+        });
+        const vv = new FakeVisualViewport(800, 0);
+        Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+        const view = render(<Harness />);
+        openSocket();
+        await act(flushRaf);
+        const toggle = view.container.querySelector<HTMLButtonElement>(
+          ".browser-pane-keyboard-toggle",
+        )!;
+        const input = view.container.querySelector<HTMLTextAreaElement>(
+          ".browser-pane-typing-input",
+        )!;
+        const resize = async (height: number) => {
+          act(() => vv.resizeTo(height, 0));
+          await act(flushRaf);
+        };
+        return { toggle, input, resize };
+      }
+
+      afterEach(() => {
+        cleanup();
+        uninstallFakeVisualViewport();
+        // @ts-expect-error — removes the per-test shadow of the prototype getter.
+        delete document.documentElement.clientHeight;
+        document.documentElement.style.removeProperty("--kb-inset");
+        document.documentElement.style.removeProperty("--kb-offset-top");
+      });
+
+      it("ends typing, and one tap brings the keyboard back", async () => {
+        const { toggle, input, resize } = await renderWithViewport();
+        openKeyboard(toggle);
+        await resize(500);
+        expect(document.activeElement).toBe(input);
+
+        await resize(800);
+        expect(document.activeElement).not.toBe(input);
+        expect(toggle.getAttribute("aria-label")).toBe("Type into the page");
+        expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+        openKeyboard(toggle);
+        expect(document.activeElement).toBe(input);
+      });
+
+      it("sends a half-composed word exactly once", async () => {
+        const { toggle, input, resize } = await renderWithViewport();
+        openKeyboard(toggle);
+        await resize(500);
+        composition(input, "compositionstart", "");
+        input.value = "query";
+        await resize(800);
+        composition(input, "compositionend", "query");
+
+        expect(sent()).toEqual([{ type: "clipboard", text: "query" }]);
+      });
+
+      it("keeps the focus when the keyboard was never measured as up", async () => {
+        const { toggle, input, resize } = await renderWithViewport();
+        openKeyboard(toggle);
+        // A small change (browser chrome) is not a keyboard.
+        await resize(744);
+        await resize(800);
+
+        expect(document.activeElement).toBe(input);
+        expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      });
     });
 
     function getToggle(container: HTMLElement) {

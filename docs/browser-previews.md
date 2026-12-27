@@ -214,7 +214,9 @@ foldable) the browser's toolbar has a **keyboard** button, in the view and in
 the grid pane (#3030). Tap the page's field first (the tap clicks it, as
 always), then tap the button: it focuses a hidden text box, which raises the
 keyboard, and what you type goes to the page. Tap the button again, or
-anywhere outside the browser, to put the keyboard away. With the keyboard
+anywhere outside the browser, to put the keyboard away. Putting it away with
+the phone's own control (Android's back gesture, the hide key on an iOS
+keyboard) also ends typing. With the keyboard
 open, tapping the page still clicks it but keeps the keyboard up, so you can
 move from one field to the next. (That rests on cancelling the tap's
 `mousedown`, which keeps focus on the hidden box in Chromium; it has not yet
