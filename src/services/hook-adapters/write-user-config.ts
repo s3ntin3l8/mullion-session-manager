@@ -8,13 +8,15 @@ import { randomBytes } from "node:crypto";
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -58,6 +60,23 @@ function renameWithRetry(from: string, to: string): void {
   }
 }
 
+/** Mode and content of one open file, so both describe the same file. Undefined
+ * when there is none. */
+function readExisting(target: string): { mode: number; contents: string } | undefined {
+  let fd: number;
+  try {
+    fd = openSync(target, "r");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+  try {
+    return { mode: fstatSync(fd).mode & 0o7777, contents: readFileSync(fd, "utf8") };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Replaces `filePath` with `contents` through a temporary file and a rename, or
  * does nothing when the contents already match. Throws on failure, leaving the
@@ -69,18 +88,18 @@ export function writeUserConfig(
   { mode, forceMode = false }: WriteUserConfigOptions = {},
 ): void {
   const target = resolveTarget(filePath);
-  const stat = statSync(target, { throwIfNoEntry: false });
-  const currentMode = stat ? stat.mode & 0o7777 : undefined;
+  const existing = readExisting(target);
+  const currentMode = existing?.mode;
   const wantedMode = forceMode ? (mode ?? currentMode) : (currentMode ?? mode);
 
-  if (stat && readFileSync(target, "utf8") === contents) {
+  if (existing?.contents === contents) {
     if (wantedMode !== undefined && wantedMode !== currentMode) chmodSync(target, wantedMode);
     return;
   }
 
   // A rename only needs a writable directory, so check the file itself: one the
   // user made read-only stays as it is.
-  if (stat) accessSync(target, constants.W_OK);
+  if (existing) accessSync(target, constants.W_OK);
 
   const tmpPath = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
