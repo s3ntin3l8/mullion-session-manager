@@ -149,7 +149,7 @@ export async function processBlockedPrs(app: FastifyInstance): Promise<void> {
   let reads = 0;
   for (const { task, project } of rows) {
     if (reads >= MAX_READS_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "blockedPrs", async () => {
       if (isTaskHostHeld(app, task)) return;
       const last = readAt.get(task.id);
       if (last !== undefined && now - last < READ_INTERVAL_MS) return;

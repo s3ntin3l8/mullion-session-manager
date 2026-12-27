@@ -42,9 +42,7 @@ export async function processPendingReviewReturns(app: FastifyInstance): Promise
     busy.add(id);
     try {
       // #4335 — a restart terminates the old session, which a slow host may sit on.
-      await runTaskStep(app, id, () => processOne(app, id));
-    } catch (err) {
-      app.log.warn({ err, taskId: id }, "task reconcile: retrying a review return failed");
+      await runTaskStep(app, id, "reviewReturns", () => processOne(app, id));
     } finally {
       busy.delete(id);
     }

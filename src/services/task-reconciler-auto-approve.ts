@@ -1113,7 +1113,7 @@ export async function notifyApprovalsAwaitingHuman(app: FastifyInstance): Promis
   let sent = 0;
   for (const { task, projectAutoApprove } of rows) {
     if (sent >= MAX_APPROVAL_NOTIFICATIONS_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "approvalNotices", async () => {
       if (deriveApprovalState({ ...task, projectAutoApprove }, true) !== "awaiting-human") return;
 
       const claimed = app.db
@@ -1163,7 +1163,9 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
   if (rows.length === 0) return;
 
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, () => clearHoldOnNewHead(app, task, project));
+    await runTaskStep(app, task.id, "clearReviewHolds", () =>
+      clearHoldOnNewHead(app, task, project),
+    );
   }
 
   const now = Date.now();
@@ -1171,7 +1173,7 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
 
   for (const { task, project } of rows) {
     if (attempted >= MAX_AUTO_APPROVALS_PER_SWEEP) return;
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "autoApprovals", async () => {
       if (task.needsHumanReason === "off-branch") return; // #4523
       // A person sent the approved work back and nothing changed: theirs to decide.
       if (isParkedWithoutCommit(task) && isApprovingVerdict(task.lastReviewVerdict)) return;

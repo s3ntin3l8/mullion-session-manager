@@ -122,7 +122,7 @@ async function retryProviderLimitedReviews(app: FastifyInstance, now: number): P
     )
     .all();
   for (const { task } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "hermesRetries", async () => {
       const runId = task.reviewRunId;
       if (runId === null || !providerRetryDue(task, now)) return;
       const cleared = app.db
@@ -184,7 +184,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
 
   await Promise.all(
     rows.map(async ({ task, project }) => {
-      await runTaskStep(app, task.id, async () => {
+      await runTaskStep(app, task.id, "hermesDispatch", async () => {
         if (task.needsHumanReason === "off-branch") return; // #4523
         if (isParkedWithoutCommit(task)) return;
         if (!task.worktreePath || task.prNumber === null || isAheadHeld(task)) return;
@@ -463,7 +463,7 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
 
   await Promise.all(
     rows.map(async (row) => {
-      await runTaskStep(app, row.task.id, async () => {
+      await runTaskStep(app, row.task.id, "hermesRuns", async () => {
         // Issue #4351 — one step on the host: the verdict is not latched unless the
         // return to the worker that follows can also be sent.
         await onTaskHost(app, row.task, async () => {

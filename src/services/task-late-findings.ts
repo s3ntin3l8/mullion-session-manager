@@ -272,7 +272,7 @@ export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstan
   if (rows.length === 0) return;
 
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "inconclusiveReviews", async () => {
       if (!hasReviewHandle(task)) return; // guaranteed by the query above
       const dueAt = inconclusiveRetryDueAt(task, project, resolvedTaskMaster);
       if (dueAt === null || now < dueAt.getTime()) return;
@@ -358,7 +358,7 @@ async function flagExhaustedInconclusiveReviews(app: FastifyInstance): Promise<v
     .all();
 
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "cappedReviews", async () => {
       // Baseline the head this round reviewed (best effort, from the poller's
       // cache) so `reannounceCappedTasksAfterHumanPush` re-arms only on a
       // genuine later push; a null baseline is treated there as "unknown" and

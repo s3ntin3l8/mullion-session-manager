@@ -309,7 +309,7 @@ describe("sweepTaskSessions (#2804)", () => {
     answer();
     await vi.waitFor(async () => {
       const step = vi.fn(async () => {});
-      await runTaskStep(app, heldTask.id, step);
+      await runTaskStep(app, heldTask.id, "sweep", step);
       expect(step).toHaveBeenCalled();
     });
   });

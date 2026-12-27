@@ -411,7 +411,7 @@ export async function pushFinishedRebases(app: FastifyInstance): Promise<void> {
   await Promise.all(
     rows.map(({ task, project }) =>
       // Skips a task whose slow work is still running.
-      runTaskStep(app, task.id, async () => {
+      runTaskStep(app, task.id, "rebasePush", async () => {
         if (!isAheadHeld(task)) await pushFinishedRebase(app, task, project);
       }),
     ),

@@ -102,7 +102,7 @@ export async function processFeatureConflicts(app: FastifyInstance): Promise<voi
     )
     .all();
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "featureConflicts", async () => {
       if (!isDue(task) || isTaskHostHeld(app, task)) return;
       if (!checks.shouldAttempt(task.id, Date.now())) return;
       if (await isProjectGitHubPaused(app, project)) return;

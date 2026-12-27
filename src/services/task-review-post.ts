@@ -224,7 +224,7 @@ export async function retryPendingReviewPosts(
   const now = Date.now();
   let attempted = 0;
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "reviewPosts", async () => {
       const raw = task.reviewPostPending!;
       if (raw === REVIEW_POST_FAILED_MARKER) {
         // A terminal hold, never retried: kept while a human can still act on it

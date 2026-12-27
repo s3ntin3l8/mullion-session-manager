@@ -113,7 +113,7 @@ export async function retryUnpushedExistingPrs(
   await Promise.all(
     [...byHost.values()].map(async (hostRows) => {
       for (const { task, project } of hostRows) {
-        await runTaskStep(app, task.id, async () => {
+        await runTaskStep(app, task.id, "unpushedPrs", async () => {
           if (task.prNumber === null || isTaskHostHeld(app, task) || isAheadHeld(task)) return;
           if (!deps.backoff.shouldAttempt(task.id, now)) return;
           if (!headReadBackoff.shouldAttempt(task.id, now)) return;

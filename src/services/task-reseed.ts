@@ -680,7 +680,7 @@ export async function recheckAdoptedSeeds(app: FastifyInstance, now = Date.now()
 
 async function recheckEach(app: FastifyInstance, now: number): Promise<void> {
   for (const [taskId, pending] of [...pendingAdoptedSeeds]) {
-    await runTaskStep(app, taskId, async () => {
+    await runTaskStep(app, taskId, "adoptedSeeds", async () => {
       const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
       if (
         !task ||

@@ -223,7 +223,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
       }
 
       for (const row of hostRows) {
-        await runTaskStep(app, row.task.id, async () => {
+        await runTaskStep(app, row.task.id, "reviewingTasks", async () => {
           // Issue #4351 — one step on the host: the verdict is not latched unless the
           // return to the worker that follows can also be sent.
           await onTaskHost(app, row.task, async () => {
@@ -1114,7 +1114,7 @@ async function reannounceCappedTasksAfterHumanPush(app: FastifyInstance): Promis
   if (rows.length === 0) return;
 
   for (const { task, project } of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "cappedHumanPush", async () => {
       const repoRef = await resolveRepoRef(app, project);
       if (!repoRef) return;
       const cached = getPRsStatus(repoRef.owner, repoRef.repo);

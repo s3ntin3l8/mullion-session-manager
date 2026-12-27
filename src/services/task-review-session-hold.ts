@@ -295,7 +295,7 @@ export async function retryHeldReviewSessions(app: FastifyInstance, now: number)
     )
     .all();
   for (const task of rows) {
-    await runTaskStep(app, task.id, async () => {
+    await runTaskStep(app, task.id, "reviewSessionHolds", async () => {
       const sessionId = task.reviewSessionId!;
       // A reset beyond the park cap was handed to a human.
       if (task.needsHumanReason === "rate-limited") return;

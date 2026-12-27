@@ -2018,6 +2018,15 @@ claimed/in_progress reconcile loop: it never touches session liveness or the
 time budget, and it must run even on a tick with zero claimed/in_progress
 tasks.
 
+**The reconcile loop contains errors** (`#4442`). The tick runs its sweeps in
+sequence, so an error that escapes one would skip every later one for all
+projects and hosts. `runTaskStep` logs a task's failure with the sweep's name
+and the task id, and the sweep goes on to its next task; it does not throw, so
+a caller that must act on an error catches it inside the step.
+`reconcileTasksSweep` runs each sweep through `sweep()`, which does the same for
+a failure outside a per-task step. A new sweep needs both. `runTaskWork` still
+throws to its caller.
+
 ### Hermes as the review agent
 
 `ReviewAgent: hermes` (or the task, project or install-wide default set to
