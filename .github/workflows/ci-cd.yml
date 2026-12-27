@@ -390,24 +390,23 @@ jobs:
       - name: Run e2e suite
         run: npm run test:e2e
 
-  # Advisory, NOT a required check (#2066) until it has a track record (#2129). A
-  # Windows agent host (#1728) must install with a plain `npm ci` and no C++
-  # build tools: package.json's `allowScripts` denies better-sqlite3's
-  # install script, so npm never runs its implicit `node-gyp rebuild` and the
-  # package loads the N-API prebuild it ships. The runner image HAS Visual
-  # Studio, so a green `npm ci` alone would not prove that — the second step
-  # fails if better-sqlite3 was compiled at all. Then both native modules
-  # must actually load (scripts/smoke-native.mjs), and the tests that drive
-  # the Windows host code paths for real (named pipes, the pty-host over
-  # ConPTY, the Windows scope backend) run here; the rest of the suite is
-  # Linux-host behaviour and runs in test-node.
+  # A failure fails the run (#2129). A Windows agent host (#1728) must install
+  # with a plain `npm ci` and no C++ build tools: package.json's
+  # `allowScripts` denies better-sqlite3's install script, so npm never runs
+  # its implicit `node-gyp rebuild` and the package loads the N-API prebuild
+  # it ships. The runner image HAS Visual Studio, so a green `npm ci` alone
+  # would not prove that — the second step fails if better-sqlite3 was
+  # compiled at all. Then both native modules must actually load
+  # (scripts/smoke-native.mjs), and the tests that drive the Windows host code
+  # paths for real (named pipes, the pty-host over ConPTY, the Windows scope
+  # backend) run here; the rest of the suite is Linux-host behaviour and runs
+  # in test-node.
   test-windows:
     # Skipped on a release pull request (#4254): it changes only versions, the
     # changelog and lockfiles, and the push to main already tested the code.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 15
     permissions:
       contents: read
