@@ -3,6 +3,15 @@
 // single multiplexed session and one stalled connection blocks all of them.
 // HTTP/1.1 gives concurrent requests their own connections.
 //
+// HTTP/2 also hits a Node bug (nodejs/node#67363): a stream closed with
+// NO_ERROR and destroyed with its request body still queued sends no
+// RST_STREAM, and nghttp2 then queues empty DATA frames inside one native call
+// until memory runs out; the event loop never runs again. A fetch() aborted
+// during a network stall did that here (about 40 GiB in 45 minutes). Fixed in
+// Node 26.15.0 and 24.24.0, and avoided by undici 8.14.0 and newer, which
+// resets an aborted stream with CANCEL. `npm run lint` fails on an undici
+// dispatcher in src/ without `allowH2: false`.
+//
 // This covers only a fetch() without its own `dispatcher:`. A caller that
 // builds its own undici client uses createOutboundDispatcher(), which also
 // keeps Node's environment proxy, or, if it must connect directly, passes

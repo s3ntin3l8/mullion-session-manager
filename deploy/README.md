@@ -179,6 +179,10 @@ host's exact Node build — a C build toolchain (`python3 make g++`).
 `systemd-run`, `systemctl`, `curl`, and `tar` up front and fails fast with a
 clear message if any are missing.
 
+Use **Node 26.15.0 or newer**: older 26 releases have an HTTP/2 bug that can
+fill memory and hang the process
+([nodejs/node#67363](https://github.com/nodejs/node/issues/67363)).
+
 **On macOS** (issue #1718, roadmap 8.4) the systemd requirements do not
 apply: the job is a **launchd agent**, so `install.sh` checks for `launchctl`
 instead of `systemd-run`/`systemctl`, and `dtach` stays required (the macOS

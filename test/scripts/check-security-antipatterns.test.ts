@@ -204,3 +204,45 @@ describe("check-security-antipatterns", () => {
     expect(cli([path.join(root, "src")])).toBe(0);
   });
 });
+
+describe("check-security-antipatterns: undici HTTP/2", () => {
+  const scan = (code: string) => scanFileForAntipatterns("client.ts", code);
+
+  it.each([
+    ["a missing option", `import { Agent } from "undici";\nnew Agent({ connect: {} });`],
+    ["allowH2: true", `import { Agent } from "undici";\nnew Agent({ allowH2: true });`],
+    ["a renamed import", `import { Agent as A } from "undici";\nnew A({});`],
+    ["a namespace import", `import * as u from "undici";\nnew u.Agent();`],
+    ["no arguments", `import { EnvHttpProxyAgent } from "undici";\nnew EnvHttpProxyAgent();`],
+    ["no options after the URL", `import { Pool } from "undici";\nnew Pool("http://a");`],
+    [
+      "a spread that can undo it",
+      `import { Agent } from "undici";\nnew Agent({ allowH2: false, ...o });`,
+    ],
+    [
+      "only a nested option",
+      `import { ProxyAgent } from "undici";\nnew ProxyAgent({ proxyTls: { allowH2: false } });`,
+    ],
+  ])("flags %s", (_name, code) => {
+    expect(scan(code)).toEqual([
+      expect.objectContaining({ file: "client.ts", line: 2, rule: "undici-http2-enabled" }),
+    ]);
+  });
+
+  it("accepts options over several lines", () => {
+    const code = `import { Agent, Client } from "undici";
+      new Agent({
+        connect: {},
+        allowH2: false,
+      });
+      new Client("http://a", { allowH2: false } as object);`;
+    expect(scan(code)).toEqual([]);
+  });
+
+  it("ignores a node:http agent", () => {
+    const code = `import { Agent } from "node:http";
+      import { fetch } from "undici";
+      new Agent();`;
+    expect(scan(code)).toEqual([]);
+  });
+});
