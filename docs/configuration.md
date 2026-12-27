@@ -341,6 +341,13 @@ direct.
 | `MULLION_UPLOAD_RETENTION_DAYS`  | `7`                                                        | days after which files under a project's `.mullion-uploads/` (terminal drag & drop / paste uploads) are pruned; checked, at most hourly per directory, when a new upload lands there. `0` disables pruning. An env var rather than a Setting so remote agents honour it too                                                                                                                                                                                                                                                                                                            |
 | `FILE_TRANSFER_MAX_BYTES`        | `2147483648`                                               | per-file size cap (bytes) for the file browser's streamed upload and download. Bytes are streamed, never buffered, so this bounds disk use and transfer time rather than memory. Also read on remote agents                                                                                                                                                                                                                                                                                                                                                                            |
 
+The database holds credentials, so Mullion creates it (and tightens an existing
+one, with its `-wal` and `-shm` files) with mode 0600, and creates a missing
+database directory with mode 0700. Without `DB_ENCRYPTION_KEY` the credentials
+are stored in plaintext. `deploy/install.sh` generates a key when it writes a new
+primary `.env`. Keep a copy: if the key is lost, the stored credentials cannot be
+read.
+
 Generate an encryption key:
 
 ```bash

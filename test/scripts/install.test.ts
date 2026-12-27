@@ -145,6 +145,26 @@ describeOnLinux("deploy/install.sh", () => {
   });
 
   describe("primary .env generation", () => {
+    it("writes a 32-byte DB_ENCRYPTION_KEY without printing it, and keeps data owner-only", async () => {
+      const mullionHome = freshMullionHome();
+      skipDownload(mullionHome);
+      const { stdout, stderr } = await runScript(["--role", "primary", mullionHome]);
+
+      const key = /^DB_ENCRYPTION_KEY=([A-Za-z0-9_-]+)$/m.exec(readEnvFile(mullionHome))![1];
+      expect(Buffer.from(key, "base64url")).toHaveLength(32);
+      expect(stdout + stderr).not.toContain(key);
+
+      const dirs = ["data", "data/sessions"].map((dir) => path.join(mullionHome, dir));
+      for (const dir of dirs) {
+        expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+        fs.chmodSync(dir, 0o755);
+      }
+      const written = readEnvFile(mullionHome);
+      await runScript(["--role", "primary", mullionHome]);
+      for (const dir of dirs) expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+      expect(readEnvFile(mullionHome)).toBe(written);
+    });
+
     it("warns when neither trust-gateway nor the auth token pair is set", async () => {
       const mullionHome = freshMullionHome();
       skipDownload(mullionHome);
