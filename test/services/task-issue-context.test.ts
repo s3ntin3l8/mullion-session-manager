@@ -1,5 +1,5 @@
 // #939/#1016 — resolveTaskIssueContext/resolveTaskIssueContextSafe, tested
-// against a real app+DB (siblings come off a real `tasks` table query — the
+// against a real app+DB (rows come off a real `tasks` table — the
 // same "real-DB semantics a hand mock can't faithfully replicate" reasoning
 // task-watcher-ingest.test.ts/task-watcher-hierarchy.test.ts already use for
 // this exact table), with only the GitHub network layer mocked.
@@ -92,7 +92,7 @@ describe("resolveTaskIssueContext (#939/#1016)", () => {
   it("returns null without any GitHub call for a local task (no issueNumber)", async () => {
     const result = await resolveTaskIssueContext(
       app,
-      { id: 1, projectId, issueNumber: null, parentIssueNumber: null, parentIssueRepo: null },
+      { id: 1, issueNumber: null, parentIssueNumber: null, parentIssueRepo: null },
       project,
     );
     expect(result).toBeNull();
@@ -338,31 +338,15 @@ describe("resolveTaskIssueContext (#939/#1016)", () => {
     ]);
     expect(mockListIssueComments).toHaveBeenCalledWith("tok", "acme", "widgets", 702, 10, 1);
     expect(result?.parent).toBeNull();
-    expect(result?.siblings).toEqual([]);
   });
 
-  it("resolves parent title/body and the parent's own comments, splitting owner/repo from parentIssueRepo", async () => {
+  it("resolves parent title/body without requesting its comments, splitting owner/repo from parentIssueRepo", async () => {
     mockGetIssue.mockResolvedValue({
       number: 939,
       title: "Epic",
       body: "the spec",
       authorAssociation: "OWNER",
     });
-    mockListIssueComments.mockImplementation(
-      async (_token: string, owner: string, repo: string, issueNumber: number) => {
-        if (issueNumber === 939) {
-          return [
-            {
-              author: "carol",
-              authorAssociation: "MEMBER",
-              body: "spike result",
-              createdAt: "2026-01-01T00:00:00Z",
-            },
-          ];
-        }
-        return [];
-      },
-    );
     upsertIssueTask(app, projectId, {
       number: 703,
       title: "Child",
@@ -377,75 +361,10 @@ describe("resolveTaskIssueContext (#939/#1016)", () => {
       repo: "other-owner/other-repo",
       title: "Epic",
       body: "the spec",
-      comments: [
-        {
-          author: "carol",
-          authorAssociation: "MEMBER",
-          body: "spike result",
-          createdAt: "2026-01-01T00:00:00Z",
-        },
-      ],
     });
     expect(mockGetIssue).toHaveBeenCalledWith("tok", "other-owner", "other-repo", 939);
-  });
-
-  it("resolves sibling sub-issues from the local DB, excluding the task itself", async () => {
-    upsertIssueTask(app, projectId, {
-      number: 704,
-      title: "Sibling A",
-      body: null,
-      htmlUrl: "https://x/704",
-      authorAssociation: "OWNER",
-      parent: { repo: "acme/widgets", number: 950 },
-    });
-    upsertIssueTask(app, projectId, {
-      number: 705,
-      title: "Sibling B",
-      body: null,
-      htmlUrl: "https://x/705",
-      authorAssociation: "OWNER",
-      parent: { repo: "acme/widgets", number: 950 },
-    });
-    upsertIssueTask(app, projectId, {
-      number: 706,
-      title: "This one",
-      body: null,
-      htmlUrl: "https://x/706",
-      authorAssociation: "OWNER",
-      parent: { repo: "acme/widgets", number: 950 },
-    });
-    const result = await resolveTaskIssueContext(app, rowFor(706), project);
-    expect(result?.siblings).toHaveLength(2);
-    expect(result?.siblings.map((s) => s.issueNumber).sort()).toEqual([704, 705]);
-  });
-
-  it("does not treat a same-number-different-repo issue as a sibling (#701's cross-repo case)", async () => {
-    upsertIssueTask(app, projectId, {
-      number: 710,
-      title: "Real sibling",
-      body: null,
-      htmlUrl: "https://x/710",
-      authorAssociation: "OWNER",
-      parent: { repo: "acme/widgets", number: 960 },
-    });
-    upsertIssueTask(app, projectId, {
-      number: 711,
-      title: "Coincidental same number, different parent repo",
-      body: null,
-      htmlUrl: "https://x/711",
-      authorAssociation: "OWNER",
-      parent: { repo: "other-owner/other-repo", number: 960 },
-    });
-    upsertIssueTask(app, projectId, {
-      number: 712,
-      title: "This one",
-      body: null,
-      htmlUrl: "https://x/712",
-      authorAssociation: "OWNER",
-      parent: { repo: "acme/widgets", number: 960 },
-    });
-    const result = await resolveTaskIssueContext(app, rowFor(712), project);
-    expect(result?.siblings.map((s) => s.issueNumber)).toEqual([710]);
+    // Only the child's own thread is read, never the parent's.
+    expect(mockListIssueComments.mock.calls.map((c) => c[3])).toEqual([703]);
   });
 });
 
@@ -470,7 +389,7 @@ describe("resolveTaskIssueContextSafe (#939/#1016)", () => {
     mockResolveRepoRef.mockRejectedValue(new Error("network is down"));
     const result = await resolveTaskIssueContextSafe(
       app,
-      { id: 1, projectId: 1, issueNumber: 5, parentIssueNumber: null, parentIssueRepo: null },
+      { id: 1, issueNumber: 5, parentIssueNumber: null, parentIssueRepo: null },
       project,
     );
     expect(result).toBeNull();

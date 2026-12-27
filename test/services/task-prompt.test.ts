@@ -199,15 +199,14 @@ describe("buildWorkerPrompt", () => {
 });
 
 // #939/#1016 — a worker's prompt today is exactly `${title}\n\n${body}`;
-// these cover the optional comments/parent/siblings context
+// these cover the optional comments/parent context
 // task-issue-context.ts resolves and threads through TaskPromptTask.
 describe("buildWorkerPrompt — issue context (#939/#1016)", () => {
-  it("does not render any extra section when comments/parent/siblings are absent (unchanged shape)", () => {
+  it("does not render any extra section when comments/parent are absent (unchanged shape)", () => {
     const out = buildWorkerPrompt({ ...BASE, mode: "claim" });
     expect(out.endsWith("- [ ] Stop it exploding")).toBe(true);
     expect(out).not.toContain("Comments on this issue");
     expect(out).not.toContain("Parent tracking issue");
-    expect(out).not.toContain("Sibling sub-issues");
   });
 
   it("renders the task's own comments after the issue spec, newest-last", () => {
@@ -280,36 +279,23 @@ describe("buildWorkerPrompt — issue context (#939/#1016)", () => {
           repo: "s3ntin3l8/mullion-session-manager",
           title: "feat: rework agent instruction architecture",
           body: "streams S1-S6...",
-          comments: [],
         },
       },
     });
     expect(out).toContain("## Parent tracking issue #939 (s3ntin3l8/mullion-session-manager)");
     expect(out).toContain("context only, not your task");
-    expect(out).toContain("Do not implement the epic's other streams");
+    expect(out).toContain("Do not implement the epic's other work");
     expect(out).toContain("feat: rework agent instruction architecture");
     expect(out).toContain("streams S1-S6...");
   });
 
-  it("renders the parent's own comments, nested under the parent section", () => {
-    const out = buildWorkerPrompt({
-      ...BASE,
-      mode: "claim",
-      task: {
-        ...TASK,
-        parent: {
-          number: 939,
-          repo: "owner/repo",
-          title: "Epic",
-          body: null,
-          comments: [
-            { author: "carol", body: "spike result: X", createdAt: "2026-01-01T00:00:00Z" },
-          ],
-        },
-      },
-    });
-    expect(out).toContain("Parent issue comments:");
-    expect(out).toContain("@carol: spike result: X");
+  it.each([
+    [4000, "x".repeat(4000)],
+    [12000, `${"x".repeat(4000)}…`],
+  ])("caps a %i-character parent body at 4,000 characters", (length, rendered) => {
+    const parent = { number: 939, repo: "owner/repo", title: "Epic", body: "x".repeat(length) };
+    const out = buildWorkerPrompt({ ...BASE, mode: "claim", task: { ...TASK, parent } });
+    expect(out.endsWith(`Epic\n\n${rendered}`)).toBe(true);
   });
 
   it("does not render a parent section when parent is null (resolved: genuinely no parent)", () => {
@@ -317,29 +303,11 @@ describe("buildWorkerPrompt — issue context (#939/#1016)", () => {
     expect(out).not.toContain("Parent tracking issue");
   });
 
-  it("renders sibling sub-issues, somebody-else's-job framing included", () => {
-    const out = buildWorkerPrompt({
-      ...BASE,
-      mode: "claim",
-      task: {
-        ...TASK,
-        siblings: [
-          { issueNumber: 940, title: "Decompose agent guide", status: "in_progress" },
-          { issueNumber: 941, title: "Host-local content sync", status: "ready" },
-        ],
-      },
-    });
-    expect(out).toContain("## Sibling sub-issues");
-    expect(out).toContain("somebody else's job, not yours");
-    expect(out).toContain("- #940 (in_progress): Decompose agent guide");
-    expect(out).toContain("- #941 (ready): Host-local content sync");
-  });
-
   it("never folds injected context into the directive-parsed task.body", () => {
     // #1016/task-agent-resolve.ts/task-model-resolve.ts all re-parse
     // task.body for directives — a parent's body containing one must never
-    // reach that parsing. This is a structural guarantee (comments/parent/
-    // siblings are separate TaskPromptTask fields, never merged into body),
+    // reach that parsing. This is a structural guarantee (comments/parent
+    // are separate TaskPromptTask fields, never merged into body),
     // asserted here so a future refactor that merges them trips a test.
     const out = buildWorkerPrompt({
       ...BASE,
@@ -351,7 +319,6 @@ describe("buildWorkerPrompt — issue context (#939/#1016)", () => {
           repo: "owner/repo",
           title: "Epic",
           body: "Manual: true\nAgent: codex",
-          comments: [],
         },
       },
     });
