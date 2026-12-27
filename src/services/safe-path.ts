@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 // Issue #895 — extracted from routes/project-setup.ts so the SAME
@@ -194,4 +194,68 @@ export function realpathExistingPrefix(absPath: string): string {
     }
   }
   return real;
+}
+
+/** More links than any real layout chains; past it the path is a cycle. */
+const MAX_LINK_HOPS = 40;
+
+/** The target of the link at `candidate`, or `undefined` when there is no link
+ * to follow there: a real entry, nothing at all, or a component this user
+ * can't traverse (and so can't write through either). */
+function linkTargetAt(candidate: string): string | undefined {
+  try {
+    return lstatSync(candidate).isSymbolicLink() ? readlinkSync(candidate) : undefined;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Where reading or writing `relPath` under `root` would really land, as a path
+ * relative to `root`'s own real path — throwing PathEscapeError when that is
+ * outside it (issue #4420). `resolveWithin` is lexical only; a repository can
+ * commit a symlink at the leaf or any ancestor that leads anywhere.
+ *
+ * Not `realpathExistingPrefix` for the whole path: realpath reports ENOENT for
+ * a DANGLING link, which would pass as a plain missing file, yet writing
+ * through it creates the file it points at. So each link is read and followed
+ * here, whether or not its target exists. Windows collapses ".." in a link
+ * target textually before following anything; other systems apply it to the
+ * directory actually reached.
+ */
+export function resolveLinksWithin(root: string, relPath: string): string {
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathExistingPrefix(resolvedRoot);
+  const pending = path.relative(resolvedRoot, resolveWithin(root, relPath)).split(path.sep);
+  let real = realRoot;
+  let hops = 0;
+  while (pending.length > 0) {
+    const segment = pending.shift()!;
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      real = path.dirname(real);
+      continue;
+    }
+    const candidate = path.join(real, segment);
+    const link = linkTargetAt(candidate);
+    if (link === undefined) {
+      real = candidate;
+      continue;
+    }
+    if (++hops > MAX_LINK_HOPS) throw new PathEscapeError(resolvedRoot, relPath);
+    const next = process.platform === "win32" ? path.resolve(real, link) : link;
+    if (path.isAbsolute(next)) {
+      real = path.parse(next).root;
+      pending.unshift(...next.slice(real.length).split(path.sep));
+    } else {
+      pending.unshift(...next.split(path.sep));
+    }
+  }
+  const inside = path.relative(realRoot, real);
+  if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+    throw new PathEscapeError(resolvedRoot, relPath);
+  }
+  return inside;
 }
