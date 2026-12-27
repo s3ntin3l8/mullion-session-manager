@@ -178,8 +178,39 @@ describe("restoring a conversation after a host reboot", () => {
     expect(getAdapterResumeSessionArgs("bash", "x")).toBeNull();
   });
 
-  it("does NOT widen the promote handler's opencode-only history-transfer gate", () => {
+  it.each([
+    "codex",
+    "/usr/local/bin/codex",
+    "codex --search -m gpt-5",
+    "codex -c 'model_reasoning_effort=\"high\"' --add-dir .git",
+    "codex --cd '/srv/my app' -s workspace-write",
+    "codex --config=model=gpt-5",
+  ])("resumes %s with the resume subcommand, quoted", (command) => {
+    expect(adapterCanRestoreConversation(command)).toBe(true);
+    expect(getAdapterResumeSessionArgs(command, "a'b")).toBe(`resume 'a'\\''b'`);
+  });
+
+  it.each([
+    "codex exec 'run the tests'",
+    "codex resume conv-0",
+    "codex --search review",
+    "codex 'fix the bug'",
+    "codex -- -x",
+    "codex --unknown value",
+    "codex && npm test",
+    "codex | tee log",
+    "codex # a note",
+    "codex -m $MODEL",
+    "codex\nls",
+    "codex -c 'unterminated",
+  ])("leaves %j alone", (command) => {
+    expect(adapterCanRestoreConversation(command)).toBe(false);
+    expect(getAdapterResumeSessionArgs(command, "conv-1")).toBeNull();
+  });
+
+  it("does NOT widen the promote handler's history-transfer gate", () => {
     expect(adapterHasResumeSessionArgs("claude")).toBe(false);
+    expect(adapterHasResumeSessionArgs("codex")).toBe(false);
     expect(adapterHasResumeSessionArgs("opencode")).toBe(true);
   });
 });

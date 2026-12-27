@@ -74,6 +74,7 @@ const CODEX_EMITS = [
   "file_change",
   "git_branch",
   "cwd_changed",
+  "agent_session",
 ] as const satisfies readonly string[];
 
 describe("STATUS_PRESENTATION", () => {

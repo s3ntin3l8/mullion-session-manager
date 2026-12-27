@@ -391,12 +391,15 @@ describe("the cwd_changed handler — flushing a changed conversation id", () =>
 
 describe("the agent_session handler — an id that would reach a CLI's argv as an option", () => {
   it("records a normal id and ignores one starting with a dash", () => {
-    const ctx = { agentSessionId: null as string | null };
+    const ctx = { agentSessionId: null as string | null, markStateDirty: vi.fn() };
     const handler = HOOK_HANDLERS.get("agent_session")!;
     handler(ctx as unknown as SessionHookContext, { kind: "agent_session", sessionId: "ses_1" });
     expect(ctx.agentSessionId).toBe("ses_1");
     handler(ctx as unknown as SessionHookContext, { kind: "agent_session", sessionId: "--x" });
+    handler(ctx as unknown as SessionHookContext, { kind: "agent_session", sessionId: "ses_1" });
     expect(ctx.agentSessionId).toBe("ses_1");
+    // Only the change is flushed: Codex reports its id with no event behind it.
+    expect(ctx.markStateDirty).toHaveBeenCalledOnce();
   });
 });
 

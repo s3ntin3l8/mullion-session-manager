@@ -802,6 +802,42 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   };
 }
 
+// Codex's options that take the next word as their value (`codex --help`).
+// Any other `-` word is read as a plain switch, so a value after an option
+// missing here counts as a prompt: no resume, never a wrong one.
+const CODEX_VALUE_OPTIONS = new Set(
+  (
+    "-c --config -m --model -p --profile -s --sandbox -a --ask-for-approval -C --cd --add-dir " +
+    "-i --image --enable --disable --local-provider --remote --remote-auth-token-env --env"
+  ).split(" "),
+);
+
+// One shell word: bare characters and quoted spans. Anything the shell would
+// expand, comment out or run (`$`, a backtick, `#`, parentheses, a newline)
+// matches nothing here.
+const CODEX_WORD_RE = /[ \t]*((?:[^ \t\r\n'"\\`$()#]|'[^']*'|"[^"`$]*")+)/y;
+
+/** `resume <id>`, appended after every option Mullion adds (Codex accepts them
+ * ahead of the subcommand). `null` unless `command` is `codex` with options
+ * only: a subcommand or a prompt would turn `resume` into something else. */
+function codexRestoreSessionArgs(agentSessionId: string, command: string): string | null {
+  const trimmed = command.trim();
+  if (SHELL_METACHARACTERS_RE.test(trimmed)) return null;
+  const words: string[] = [];
+  CODEX_WORD_RE.lastIndex = 0;
+  while (CODEX_WORD_RE.lastIndex < trimmed.length) {
+    const match = CODEX_WORD_RE.exec(trimmed);
+    if (!match) return null;
+    words.push(match[1]!);
+  }
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i]!;
+    if (!word.startsWith("-") || word === "--") return null;
+    if (CODEX_VALUE_OPTIONS.has(word)) i++;
+  }
+  return `resume ${shellQuote(agentSessionId)}`;
+}
+
 // Issue: extend surfaced session statuses — the hook-protocol `kind`s the
 // ten events mergeCodexHooks registers above can ever produce (see
 // forwarder-core.mjs's mapCodexEvent for the mapping). PreCompact/
@@ -826,6 +862,7 @@ const CODEX_EMITS = [
   "cwd_changed",
   "compact",
   "subagent",
+  "agent_session",
 ] as const;
 
 export const codexAdapter: HookAgentAdapter = {
@@ -874,4 +911,5 @@ export const codexAdapter: HookAgentAdapter = {
   // sessions.interrupt: Esc cancels the running turn in this TUI.
   interruptSequence: "\u001b",
   transcriptFormat: "codex",
+  restoreSessionArgs: codexRestoreSessionArgs,
 };

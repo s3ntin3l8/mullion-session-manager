@@ -56,11 +56,12 @@ export interface CreateSessionOptions {
    * opencode-session-transfer.ts successfully imported the source session's
    * full conversation history into this session's own worktree directory
    * under a fresh id. Delivered as argv via the matched adapter's
-   * `resumeSessionArgs` (hook-adapters/index.ts's getAdapterResumeSessionArgs)
-   * — currently opencode-only. When both this and `initialPrompt` are set,
+   * `resumeSessionArgs` or, for a restore after a host reboot,
+   * `restoreSessionArgs` (hook-adapters/index.ts's
+   * getAdapterResumeSessionArgs). When both this and `initialPrompt` are set,
    * the resume flag is appended first (see launch-plan.ts) so the prompt
    * reads as "the resumed session's next turn," not a fresh one. A no-op
-   * for any agent whose adapter has no `resumeSessionArgs` — the session
+   * for any agent whose adapter has neither for this command — the session
    * still spawns as an ordinary fresh one, same as if this were never set. */
   resumeAgentSessionId?: string;
   projectId?: number;

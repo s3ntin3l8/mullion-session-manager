@@ -513,11 +513,23 @@ describe("the codex SessionStart hook carries the rollout path", () => {
       permission_mode: "bypassPermissions",
       source: "startup",
     });
-    expect(message).toEqual({
-      kind: "session_start",
-      source: "startup",
-      transcriptPath: "/home/u/.codex/sessions/2026/10/24/rollout-x.jsonl",
+    expect(message).toEqual([
+      {
+        kind: "session_start",
+        source: "startup",
+        transcriptPath: "/home/u/.codex/sessions/2026/10/24/rollout-x.jsonl",
+      },
+      { kind: "agent_session", sessionId: "01a16ca8-2666-79f1-9f91-c026a979190e" },
+    ]);
+  });
+
+  it.each([undefined, "", 7])("sends no agent_session for a session_id of %j", (sessionId) => {
+    const message = buildForwarderMessage("codex", "SessionStart", {
+      hook_event_name: "SessionStart",
+      session_id: sessionId,
+      source: "clear",
     });
+    expect(message).toEqual({ kind: "session_start", source: "clear" });
   });
 
   it("omits transcriptPath when codex did not send one", () => {
