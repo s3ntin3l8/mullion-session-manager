@@ -88,6 +88,16 @@ export function createFilesClient({ request, hostId, requestTransport }: FilesCl
       return result.files;
     },
 
+    /** Where `paths` really land on this agent, links followed (the same
+     * /internal/read-files call). Empty from a build that does not report it. */
+    async readRealPaths(cwd: string, paths: string[]): Promise<Record<string, string>> {
+      const result = await request<{ realPaths?: Record<string, string> }>(
+        "/internal/read-files",
+        postJson({ cwd, paths }),
+      );
+      return result.realPaths ?? {};
+    },
+
     /** The visual check's scene names of the checkout at `cwd` on this agent
      * (issue #4323); undefined where there is none. */
     async sceneNames(cwd: string): Promise<string[] | undefined> {

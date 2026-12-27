@@ -3,7 +3,7 @@ import type { FastifyReply } from "fastify";
 import type { Readable } from "node:stream";
 import { FsDirsError, listLocalDirectories } from "../services/fs-dirs.js";
 import { readSceneNames } from "../cli/scene-names.mjs";
-import { readFilesLocally, writeEntriesLocally } from "../services/host-files.js";
+import { readFilesLocally, realPathsLocally, writeEntriesLocally } from "../services/host-files.js";
 import { discoverCommittedScaffold } from "../services/session-lifecycle.js";
 import { PathEscapeError } from "../services/safe-path.js";
 import {
@@ -71,7 +71,10 @@ export function registerProjectFilesRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       try {
-        return { files: readFilesLocally(resolvedCwd, paths) };
+        return {
+          files: readFilesLocally(resolvedCwd, paths),
+          realPaths: realPathsLocally(resolvedCwd, paths),
+        };
       } catch (err) {
         if (err instanceof PathEscapeError) return reply.badRequest(err.message);
         throw err;

@@ -91,6 +91,14 @@ export function readFilesLocally(cwd: string, relPaths: string[]): HostFileMap {
   return files;
 }
 
+/** Where each of `relPaths` really lands under `cwd`, links followed, whether
+ * or not it exists yet. Two paths with one value are one file. */
+export function realPathsLocally(cwd: string, relPaths: string[]): Record<string, string> {
+  const realPaths: Record<string, string> = Object.create(null);
+  for (const relPath of relPaths) realPaths[relPath] = resolveLinksWithin(cwd, relPath);
+  return realPaths;
+}
+
 /**
  * `symlinkSync`, with Windows' refusal turned into something actionable.
  *
@@ -383,6 +391,25 @@ export async function readHostFiles(
       opts.timeoutMs === undefined
         ? client.files.readFiles(cwd, relPaths)
         : client.files.readFiles(cwd, relPaths, opts.timeoutMs),
+    "project-files",
+  );
+}
+
+/** `realPathsLocally` on whichever host owns `cwd`. An older agent build
+ * reports none, which leaves every path its own file. */
+export async function readHostRealPaths(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  relPaths: string[],
+): Promise<HostGitResult<Record<string, string>>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: realPathsLocally(cwd, relPaths) };
+  }
+  return viaRemote(
+    app,
+    hostId,
+    (client) => client.files.readRealPaths(cwd, relPaths),
     "project-files",
   );
 }

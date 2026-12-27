@@ -846,10 +846,14 @@ function stripHandWrittenAgentsImport(text: string): string {
  * mirror specifically — see deriveCodexReviewerSkillContent's own doc
  * comment for the one input shape (a preserved reviewer using a
  * block-scalar YAML description) where it resolves to no entry at all.
+ *
+ * `realPaths` (host-files.ts's readHostRealPaths) says where a path really
+ * lands, so two paths a committed link joins are written once.
  */
 export function computeScaffold(
   existingFiles: Record<string, string | undefined>,
   options: ScaffoldOptions,
+  realPaths: Record<string, string> = {},
 ): ScaffoldEntry[] {
   if (!isValidScaffoldSlug(options.slug)) {
     throw new InvalidScaffoldSlugError(options.slug);
@@ -901,17 +905,26 @@ export function computeScaffold(
   const conventionsSection = workflowConventionsSection(options.workflowConventionsText);
   const region = pointerBody ? `${pointerBody}\n\n${conventionsSection}` : conventionsSection;
   const existingAgentsMd = existingFiles["AGENTS.md"] ?? "";
+  const agentsMd = options.generated?.agentsMdBody
+    ? spliceRegionIntoRewrite(options.generated.agentsMdBody, region, existingAgentsMd)
+    : upsertMarkedRegionAfterIntro(
+        existingAgentsMd,
+        SCAFFOLD_REGION_START,
+        SCAFFOLD_REGION_END,
+        region,
+      );
+  // A link makes AGENTS.md and CLAUDE.md one file: write it once, under its
+  // real path (git shows no diff for the link), with no import of itself.
+  const sharedFile =
+    realPaths["AGENTS.md"] === realPaths["CLAUDE.md"] ? realPaths["AGENTS.md"] : undefined;
   entries.push({
-    path: "AGENTS.md",
+    path: sharedFile ?? "AGENTS.md",
     kind: "file",
-    contents: options.generated?.agentsMdBody
-      ? spliceRegionIntoRewrite(options.generated.agentsMdBody, region, existingAgentsMd)
-      : upsertMarkedRegionAfterIntro(
-          existingAgentsMd,
-          SCAFFOLD_REGION_START,
-          SCAFFOLD_REGION_END,
-          region,
-        ),
+    contents: sharedFile
+      ? stripHandWrittenAgentsImport(
+          stripMarkedRegion(agentsMd, POINTER_MARKER_START, POINTER_MARKER_END),
+        )
+      : agentsMd,
   });
 
   // Issue #942 (this restructure) — CLAUDE.md gets an `@AGENTS.md` IMPORT,
@@ -930,18 +943,20 @@ export function computeScaffold(
   const existingClaudeMd = existingFiles["CLAUDE.md"] ?? "";
   const reduceClaudeMd =
     !!options.generated?.agentsMdBody && !claudeMdHasUncoveredPassages(options.generated);
-  entries.push({
-    path: "CLAUDE.md",
-    kind: "file",
-    contents: upsertMarkedRegion(
-      reduceClaudeMd
-        ? reduceClaudeMdToTitle(existingClaudeMd)
-        : stripHandWrittenAgentsImport(stripLegacyScaffoldRegionMirror(existingClaudeMd)),
-      POINTER_MARKER_START,
-      POINTER_MARKER_END,
-      claudeMdImportBody(),
-    ),
-  });
+  if (!sharedFile) {
+    entries.push({
+      path: "CLAUDE.md",
+      kind: "file",
+      contents: upsertMarkedRegion(
+        reduceClaudeMd
+          ? reduceClaudeMdToTitle(existingClaudeMd)
+          : stripHandWrittenAgentsImport(stripLegacyScaffoldRegionMirror(existingClaudeMd)),
+        POINTER_MARKER_START,
+        POINTER_MARKER_END,
+        claudeMdImportBody(),
+      ),
+    });
+  }
 
   // The `.wt/` worktree directory (see WORKTREES_IGNORE_MARKER_START): only
   // when the conventions being committed name it, and upserted into its own
@@ -1076,24 +1091,29 @@ export function computeScaffold(
     }
 
     if (options.symlinkAgentsSkills) {
-      entries.push({
-        path: path.join(".agents", "skills", slug),
-        kind: "symlink",
-        // Issue #895 (fixed pre-existing bug) — a relative symlink target is
-        // resolved by the OS relative to the LINK'S OWN DIRECTORY
-        // (`.agents/skills`, two segments deep), not the link's own full path
-        // including its own name. The previous three-".." target instead
-        // landed one level ABOVE the repo root (verified: a real symlink
-        // created with the old target failed to resolve at all in a repro —
-        // `symlinkAgentsSkills` mode was silently producing a dangling link
-        // for every project that used it, never caught by any existing test,
-        // none of which checked whether the link actually resolved to real
-        // content). This repo's own hand-made
-        // `.agents/skills/mullion-review-invariants` symlink is the ground
-        // truth this now matches: `../../.claude/skills/<slug>`, two levels
-        // up from `.agents/skills`, then down into `.claude/skills/<slug>`.
-        target: path.join("..", "..", ".claude", "skills", slug),
-      });
+      // A linked directory can make the mirror the source directory itself:
+      // creating the link would delete the skill and point at itself.
+      const mirror = realPaths[path.join(".agents", "skills", slug)];
+      if (!mirror || mirror !== realPaths[path.dirname(skillPath)]) {
+        entries.push({
+          path: path.join(".agents", "skills", slug),
+          kind: "symlink",
+          // Issue #895 (fixed pre-existing bug) — a relative symlink target is
+          // resolved by the OS relative to the LINK'S OWN DIRECTORY
+          // (`.agents/skills`, two segments deep), not the link's own full path
+          // including its own name. The previous three-".." target instead
+          // landed one level ABOVE the repo root (verified: a real symlink
+          // created with the old target failed to resolve at all in a repro —
+          // `symlinkAgentsSkills` mode was silently producing a dangling link
+          // for every project that used it, never caught by any existing test,
+          // none of which checked whether the link actually resolved to real
+          // content). This repo's own hand-made
+          // `.agents/skills/mullion-review-invariants` symlink is the ground
+          // truth this now matches: `../../.claude/skills/<slug>`, two levels
+          // up from `.agents/skills`, then down into `.claude/skills/<slug>`.
+          target: path.join("..", "..", ".claude", "skills", slug),
+        });
+      }
     } else {
       // Always (re-)written, regardless of skillAlreadyExists — this mirror
       // has no independent identity of its own to preserve; it exists only

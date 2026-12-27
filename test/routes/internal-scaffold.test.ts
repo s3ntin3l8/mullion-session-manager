@@ -81,6 +81,7 @@ describe("internal routes: scaffold proxy and generation turn", () => {
       const body = res.json();
       expect(body.files["README.md"]).toBe("# real repo\n");
       expect("MISSING.md" in body.files).toBe(false);
+      expect(body.realPaths).toEqual({ "README.md": "README.md", "MISSING.md": "MISSING.md" });
 
       process.env.PROJECTS_ROOTS = previousRoots;
       fs.rmSync(repoRoot, { recursive: true, force: true });

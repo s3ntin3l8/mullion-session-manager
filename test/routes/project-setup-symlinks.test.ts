@@ -125,6 +125,48 @@ describe("setup preview and committed symlinks", () => {
     expect(fs.existsSync(path.join(worktree, ".agents", "skills", "demo", "SKILL.md"))).toBe(true);
   });
 
+  it.each([
+    ["AGENTS.md", "CLAUDE.md"],
+    ["CLAUDE.md", "AGENTS.md"],
+  ])("writes one instruction file when %s links to %s", async (linked, real) => {
+    fs.writeFileSync(path.join(repo, real), "# mine\n\n@AGENTS.md\n");
+    link(repo, linked, real);
+    commitAll(repo);
+
+    const res = await preview();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().files).toContain(real);
+    expect(res.json().files).not.toContain(linked);
+    expect(res.json().diff).toContain("mullion:briefing:start");
+    const worktree = path.join(repo, ".mullion-worktrees", "setup-demo");
+    expect(fs.lstatSync(path.join(worktree, linked)).isSymbolicLink()).toBe(true);
+    const written = fs.readFileSync(path.join(worktree, real), "utf8");
+    expect(written).toContain("# mine");
+    expect(written).toContain("mullion:briefing:start");
+    expect(written).not.toMatch(/^@AGENTS\.md/m);
+    expect(written).not.toContain("mullion:pointer");
+  });
+
+  it.each([
+    [".claude/skills", ".agents/skills"],
+    [".agents/skills", ".claude/skills"],
+  ])("keeps the skill when %s links to %s in symlink mode", async (linked, real) => {
+    fs.mkdirSync(path.join(repo, real), { recursive: true });
+    fs.writeFileSync(path.join(repo, real, ".keep"), "");
+    link(repo, linked, path.join("..", real), "dir");
+    commitAll(repo);
+
+    const res = await preview({ symlinkAgentsSkills: true });
+
+    expect(res.statusCode).toBe(200);
+    const files = res.json().files.map((f: string) => f.replaceAll("\\", "/"));
+    expect(files).not.toContain(".agents/skills/demo");
+    const skill = path.join(repo, ".mullion-worktrees", "setup-demo", real, "demo");
+    expect(fs.lstatSync(skill).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8")).toContain("name: demo");
+  });
+
   // A remote host's agent answers 400 through `viaRemote`; a refusal raised
   // only at write time is the other way in.
   it.each([
