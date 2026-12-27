@@ -8,6 +8,7 @@ import { currentSidebarLocation, pruneSidebarHistory } from "../sidebarHistory.j
 import type { GitHubWSEvent } from "../../../../src/shared/ws-protocol.js";
 import type { DashboardState, GithubCacheEntry, GithubSlice } from "../types.js";
 import { registerGithubCacheReset } from "../githubCacheReset.js";
+import { connectReconnectingSocket, type ReconnectingSocket } from "../../reconnectingSocket.js";
 import {
   DEFAULT_ISSUE_UI,
   fetchIssuesPage,
@@ -27,7 +28,7 @@ import {
 export const GITHUB_CACHE_FRESH_MS = 30_000;
 
 export const createGithubSlice: StateCreator<DashboardState, [], [], GithubSlice> = (set, get) => {
-  let gitHubWS: WebSocket | null = null;
+  let gitHubWS: ReconnectingSocket | null = null;
   // Ref-counted: GitHubPanel, the sidebar's project rows and the right
   // sidebar's GitHub view can all watch the same project at once, and a plain
   // Set let whichever unmounted first cancel everyone else's live updates.
@@ -209,57 +210,50 @@ export const createGithubSlice: StateCreator<DashboardState, [], [], GithubSlice
     githubWSConnected: false,
 
     connectGitHubWS: () => {
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${protocol}//${window.location.host}/ws/github`;
-      const ws = new WebSocket(wsUrl);
-      gitHubWS = ws;
       set({ githubWSConnected: false });
-
-      ws.onopen = () => {
-        set({ githubWSConnected: true });
-        for (const projectId of gitHubWSSubscriptions.keys()) {
-          ws.send(JSON.stringify({ type: "subscribe", projectId }));
-        }
-      };
-
-      ws.onclose = () => {
-        set({ githubWSConnected: false });
-        if (gitHubWS === ws) gitHubWS = null;
-      };
-
-      ws.onerror = () => {
-        if (gitHubWS === ws) gitHubWS = null;
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          // An unchecked type assertion, not a runtime-validated narrowing
-          // — JSON.parse still returns `unknown` underneath; this just
-          // documents the shape this handler expects from the backend
-          // (every arm of GitHubWSEvent carries `projectId: string`). The
-          // `!= null` guard below is kept precisely because the assertion
-          // proves nothing at runtime: a malformed/unexpected frame from a
-          // version-skewed backend still parses fine, just without a real
-          // `projectId`, and that guard is what actually protects against
-          // it.
-          const data = JSON.parse(event.data as string) as GitHubWSEvent;
-          if (data.projectId != null) {
-            const projectId = Number(data.projectId);
-            get().refreshGithubProject(projectId);
+      const connection = connectReconnectingSocket("/ws/github", {
+        onOpen: (socket, reopened) => {
+          set({ githubWSConnected: true });
+          for (const projectId of gitHubWSSubscriptions.keys()) {
+            socket.send(JSON.stringify({ type: "subscribe", projectId }));
+            // Events pushed during the gap are gone: refetch instead.
+            if (reopened) get().refreshGithubProject(projectId);
           }
-        } catch (err) {
-          console.warn("[GitHubWS] failed to parse message:", err);
-        }
-      };
+        },
+        onDrop: () => {
+          if (gitHubWS === connection) set({ githubWSConnected: false });
+        },
+        onMessage: (message) => {
+          try {
+            // An unchecked type assertion, not a runtime-validated narrowing
+            // — JSON.parse still returns `unknown` underneath; this just
+            // documents the shape this handler expects from the backend
+            // (every arm of GitHubWSEvent carries `projectId: string`). The
+            // `!= null` guard below is kept precisely because the assertion
+            // proves nothing at runtime: a malformed/unexpected frame from a
+            // version-skewed backend still parses fine, just without a real
+            // `projectId`, and that guard is what actually protects against
+            // it.
+            const data = JSON.parse(message) as GitHubWSEvent;
+            if (data.projectId != null) {
+              const projectId = Number(data.projectId);
+              get().refreshGithubProject(projectId);
+            }
+          } catch (err) {
+            console.warn("[GitHubWS] failed to parse message:", err);
+          }
+        },
+      });
+      gitHubWS = connection;
 
       return () => {
-        ws.close();
+        connection.close();
         if (gitRefsEventRefreshTimer) {
           clearTimeout(gitRefsEventRefreshTimer);
           gitRefsEventRefreshTimer = null;
         }
         gitRefsEventProjectIds = new Set();
-        if (gitHubWS === ws) {
+        if (gitHubWS === connection) {
           gitHubWS = null;
           set({ githubWSConnected: false });
         }
@@ -268,8 +262,8 @@ export const createGithubSlice: StateCreator<DashboardState, [], [], GithubSlice
 
     subscribeToGitHubProject: (projectId: number) => {
       gitHubWSSubscriptions.set(projectId, (gitHubWSSubscriptions.get(projectId) ?? 0) + 1);
-      if (gitHubWS?.readyState === WebSocket.OPEN) {
-        gitHubWS.send(JSON.stringify({ type: "subscribe", projectId }));
+      if (gitHubWS?.isOpen()) {
+        gitHubWS.socket().send(JSON.stringify({ type: "subscribe", projectId }));
       }
     },
 
@@ -287,8 +281,8 @@ export const createGithubSlice: StateCreator<DashboardState, [], [], GithubSlice
       // above (same guard, same frame shape, same send mechanism);
       // `src/routes/ws-github.ts` drops this socket from the project's
       // subscriber set and leaves its other projects live (issue #1672).
-      if (gitHubWS?.readyState === WebSocket.OPEN) {
-        gitHubWS.send(JSON.stringify({ type: "unsubscribe", projectId }));
+      if (gitHubWS?.isOpen()) {
+        gitHubWS.socket().send(JSON.stringify({ type: "unsubscribe", projectId }));
       }
     },
   };
