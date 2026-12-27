@@ -1,4 +1,5 @@
 import { announcePartsOf, linkPart } from "./task-parts.js";
+import { launchingSessionIds } from "./session-attach.js";
 import { partSlotRefusal, placeSession, refuseForSlot } from "./session-part-slot.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { setSessionPalette } from "./terminal-query-reply.js";
@@ -211,6 +212,7 @@ async function createOrRollBack(
     if (!rb.spawned) await rollbackCreate(app, rb);
     throw err;
   } finally {
+    if (rb.sessionId !== undefined) launchingSessionIds(app).delete(rb.sessionId);
     // From here an unsettled handoff is the recovery pass's (issue #4152).
     if (rb.handoffId !== undefined) releaseHandoff(rb.handoffId);
   }
@@ -458,6 +460,8 @@ async function createSessionRecordInner(
   // created on — the same value the spawn uses (issue #1722).
   rb.hostId = placementHost;
   rb.sessionId = created.id;
+  // Until the spawn returns, an attach must not read this row as exited.
+  launchingSessionIds(app).add(created.id);
   // Before the spawn below: the program's startup color query is answered
   // within a second of it (terminal-query-reply.ts).
   if (palette.answer) setSessionPalette(String(created.id), palette.answer);

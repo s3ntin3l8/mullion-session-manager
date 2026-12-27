@@ -103,7 +103,10 @@ describe("restore after a reboot, on the agent", () => {
       path.join(app.config.SESSIONS_DIR, `${id}.state.json`),
       JSON.stringify({ v: 1, launchedAtVersion: "x", state: { hostBootId } }),
     );
-    const getOrCreate = vi.spyOn(app.pty, "getOrCreate");
+    vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
+    const getOrCreate = vi
+      .spyOn(app.pty, "getOrCreate")
+      .mockReturnValue({ spawnOutcome: async () => {}, isAlive: false } as never);
     const socket = { OPEN: 1, readyState: 1, send: vi.fn(), close: vi.fn(), on: vi.fn() };
     acceptAttachStream(app, socket as never, { id, cwd: projectsRoot, command: "bash" });
     return { getOrCreate, socket };
@@ -120,8 +123,10 @@ describe("restore after a reboot, on the agent", () => {
   it("attaches as before to a session from this boot", async () => {
     const { getOrCreate, socket } = await attach("8109", "boot-now");
 
-    expect(getOrCreate).toHaveBeenCalled();
-    expect(socket.close).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(getOrCreate).toHaveBeenCalledWith(expect.objectContaining({ reattachOnly: true })),
+    );
+    expect(socket.send).not.toHaveBeenCalled();
   });
 
   const launch = (id: string, resumeAgentSessionId: string) =>

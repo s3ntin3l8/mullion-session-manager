@@ -91,10 +91,9 @@ export function acceptAttachStream(
   query: Record<string, string | undefined>,
 ): void {
   const id = query.id as string;
-  // An open pane reconnects as soon as this host is back, usually before the
-  // primary has reconciled. Attaching would start a new program under this id
-  // and overwrite the state file that says the host rebooted and which
-  // conversation to resume, so report the session as ended instead.
+  // A reboot ended every program it found running, so say so without probing:
+  // an open pane reconnects as soon as this host is back, usually before the
+  // primary has reconciled.
   if (!app.pty.get(id) && readRestoreInfo(app.pty.sessionsDir, id).rebooted) {
     const exitedMessage: ExitedMessage = { type: "exited" };
     socket.send(JSON.stringify(exitedMessage));

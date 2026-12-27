@@ -87,7 +87,6 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
     wsRef.current = socket;
 
     socket.addEventListener("open", () => {
-      bag.reconnectAttempt = 0;
       setStatus("open");
       // The URL's cols/rows were captured when this connect() call was
       // made, which can be stale if a deferred refit (below) corrected
@@ -106,6 +105,9 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
     });
 
     socket.addEventListener("message", (event) => {
+      // Not on "open": an attach the server cannot complete yet opens and then
+      // closes without a frame, and must keep backing off.
+      bag.reconnectAttempt = 0;
       if (typeof event.data !== "string") {
         term.write(new Uint8Array(event.data as ArrayBuffer));
         return;

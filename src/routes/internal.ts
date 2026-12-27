@@ -167,10 +167,7 @@ export async function internalRoutes(app: FastifyInstance) {
   // resolves `cwd`/`command` from its own DB (a session's row, falling back
   // to its project's), then passes them straight through as query params —
   // this agent has nowhere else to get them from. Everything past that is
-  // identical: attachSocketToSession's getOrCreate is the same idempotent
-  // spawn-or-reattach /ws/terminal itself relies on for the post-restart
-  // reattach case, so this endpoint needs no separate "attach only, don't
-  // spawn" variant.
+  // identical: attachSocketToSession only ever connects to a running program.
   app.get(
     "/internal/ws/attach",
     {

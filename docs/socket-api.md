@@ -592,8 +592,8 @@ the prompt _was_ delivered either way).
   verifiably alive is adopted; a dead one is still `409 … not running` and is never respawned, and a
   scope whose liveness cannot be checked answers a retryable `503`. (The
   reattach re-probes the dtach socket itself, so a master that exits in the instant between the
-  scope check and that probe can still be respawned by it — the same narrow window the terminal
-  attach has.) The child is reattached at the pty size it last had, which is recorded in its state
+  scope check and that probe can still be respawned by it. The terminal attach has no such
+  window: it never launches a program.) The child is reattached at the pty size it last had, which is recorded in its state
   file; a session that predates that falls back to 80×24 until a client attaches. `sessions.kill` and
   `sessions.scrollback` need no adoption and do not trigger one. A child on another host is that
   host's business.
@@ -905,6 +905,13 @@ every `sessions.input`/`sessions.resize`/`sessions.detach` addressing it:
   empty, even for a session with no real output yet). That first data frame
   on the stream's `id` **is** the success signal. Only a failed attach gets
   a `reply()` on this `id`.
+
+  Attaching never launches a program. A session this server has not tracked
+  since a restart is checked first, so its first frame arrives a moment later.
+  If its program has ended, the stream gets `{id,type:"exited"}` and then
+  `{id,type:"closed"}` with no data frame; if that cannot be verified yet,
+  only `closed` (attach again). A session that is still launching gets a `409`
+  reply.
 
 - **`sessions.input`** — `body.b64` (required) is base64-decoded and written
   to the PTY as raw keystrokes, exactly like a WS binary frame. Silent on

@@ -288,6 +288,10 @@ export class Session extends SessionRuntime {
     return this.ptyProcess !== null;
   }
 
+  get isSpawning(): boolean {
+    return this.spawning !== null;
+  }
+
   // The post-clamp geometry actually applied to the pty (constructor and
   // resize() above both funnel through clampTerminalSize before assigning
   // this.cols/this.rows) — services/session-attach.ts echoes this back to the
