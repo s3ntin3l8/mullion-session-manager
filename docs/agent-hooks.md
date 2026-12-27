@@ -932,9 +932,13 @@ review **before** running any unattended Codex session on the upgraded
 host, or it silently sits with no Mullion hooks (same as any other
 not-yet-trusted host) until someone notices and completes it — see
 "Removing managed hooks" below for how to confirm what's currently
-installed. After this one-time migration, the command string is a
-permanent constant across every future release, so this specific cost
-never recurs.
+installed. After this one-time migration, the command string stays the same
+across releases on Linux and macOS, so this specific cost does not recur there.
+On Windows the string changed once more, from the POSIX form to the PowerShell
+one, so a host that had trusted the old one has to review the hooks again. It
+also carries the path of Git's `sh.exe`, so moving the Git install changes it.
+`SHELL` and `CLAUDE_CODE_GIT_BASH_PATH` change it only on a host where neither
+the standard install locations nor `git` on `PATH` lead to Git Bash.
 
 **Live-verified (issue #846):** the `apply_patch` patch-header format the
 file-change extractor parses was confirmed against two real hook firings

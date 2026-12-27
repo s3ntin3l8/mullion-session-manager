@@ -163,12 +163,30 @@ export function forwarderFallbackJson(agent: string, kind: string): string {
 
 /** The `sh` the Windows hook commands run the shim with: Git for Windows'
  * `sh.exe`, next to the `bash.exe` that sessions already run in. With no Git
- * Bash found, a bare `sh`, so the command still fails open if there is none. */
-function resolveWindowsSh(): string {
-  const bash = findGitBash(process.env);
+ * Bash found, a bare `sh`, so the command still fails open if there is none.
+ *
+ * The result goes into the host-global config, and Codex ties hook trust to the
+ * command text, so every instance on the host has to resolve the same one.
+ * `SHELL` and `CLAUDE_CODE_GIT_BASH_PATH` differ between instances (a dev
+ * server started from Git Bash against a service), so they count only when the
+ * install locations and `git` on `PATH` turn up nothing. The keys are picked
+ * one by one because a spread of `process.env` loses Windows' case-insensitive
+ * lookup. */
+export function resolveWindowsSh(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = existsSync,
+): string {
+  const hostStable: NodeJS.ProcessEnv = {
+    ProgramFiles: env.ProgramFiles,
+    ProgramW6432: env.ProgramW6432,
+    "ProgramFiles(x86)": env["ProgramFiles(x86)"],
+    LOCALAPPDATA: env.LOCALAPPDATA,
+    PATH: env.Path ?? env.PATH,
+  };
+  const bash = findGitBash(hostStable, exists) ?? findGitBash(env, exists);
   if (!bash) return "sh";
   const sh = path.win32.join(path.win32.dirname(bash), "sh.exe");
-  return existsSync(sh) ? sh : bash;
+  return exists(sh) ? sh : bash;
 }
 
 // PowerShell also reads the typographic single quotes as quote characters.

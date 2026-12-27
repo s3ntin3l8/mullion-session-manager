@@ -8,9 +8,10 @@ import {
   ensureForwarderShim,
   forwarderHookCommand,
   isForwarderHookCommand,
+  resolveWindowsSh,
 } from "../../../src/services/hook-adapters/forwarder-shim.js";
 import { __testing as agy } from "../../../src/services/hook-adapters/agy.js";
-import { isCurrentMullionGroup } from "../../../src/services/hook-adapters/codex.js";
+import { codexAdapter, isCurrentMullionGroup } from "../../../src/services/hook-adapters/codex.js";
 import type { HookAdapterContext } from "../../../src/services/hook-adapters/types.js";
 
 const REAL_SHIM_SOURCE = fileURLToPath(
@@ -59,6 +60,80 @@ describe("forwarderHookCommand — the string per platform", () => {
     expect(isCurrentMullionGroup(group(windows), "SessionEnd", "win32")).toBe(false);
     expect(isCurrentMullionGroup(group(`echo mine; ${windows}`), "Stop", "win32")).toBe(false);
     expect(isCurrentMullionGroup(group(`${windows}; echo mine`), "Stop", "win32")).toBe(false);
+  });
+});
+
+describe("resolveWindowsSh — the same answer for every instance on the host", () => {
+  const installed = "C:\\Program Files\\Git\\bin\\bash.exe";
+  const usrBin = "C:\\Program Files\\Git\\usr\\bin\\bash.exe";
+  const custom = "D:\\msys64\\usr\\bin\\bash.exe";
+  const exists = (files: string[]) => (p: string) =>
+    files.flatMap((f) => [f, f.replace(/bash\.exe$/, "sh.exe")]).includes(p);
+  const env = { ProgramFiles: "C:\\Program Files" };
+
+  it("ignores SHELL and CLAUDE_CODE_GIT_BASH_PATH while Git is installed", () => {
+    const found = exists([installed, usrBin, custom]);
+    expect(resolveWindowsSh(env, found)).toBe(WIN_SH);
+    expect(resolveWindowsSh({ ...env, SHELL: usrBin }, found)).toBe(WIN_SH);
+    expect(resolveWindowsSh({ ...env, CLAUDE_CODE_GIT_BASH_PATH: custom }, found)).toBe(WIN_SH);
+  });
+
+  it("uses an override when nothing else finds Git Bash", () => {
+    expect(resolveWindowsSh({ ...env, SHELL: custom }, exists([custom]))).toBe(
+      "D:\\msys64\\usr\\bin\\sh.exe",
+    );
+    expect(resolveWindowsSh(env, exists([]))).toBe("sh");
+  });
+});
+
+describe.runIf(process.platform === "win32")("forwarderHookCommand — SHELL on this host", () => {
+  const originalShell = process.env.SHELL;
+  afterEach(() => {
+    if (originalShell === undefined) delete process.env.SHELL;
+    else process.env.SHELL = originalShell;
+  });
+
+  it("writes the same command with SHELL naming usr\\bin\\bash.exe and unset", () => {
+    delete process.env.SHELL;
+    const unset = forwarderHookCommand("codex", "Stop", WIN_SHIM);
+    const bin = path.win32.dirname(resolveWindowsSh());
+    process.env.SHELL = path.win32.join(bin, "..", "usr", "bin", "bash.exe");
+    expect(forwarderHookCommand("codex", "Stop", WIN_SHIM)).toBe(unset);
+  });
+});
+
+describe("mergeCodexHooks — a broken entry from an earlier release", () => {
+  let dir: string;
+  const saved = ["HOME", "USERPROFILE", "CODEX_HOME"].map((k) => [k, process.env[k]] as const);
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "mullion-codex-replace-"));
+    for (const [key] of saved) process.env[key] = dir;
+  });
+
+  afterEach(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("leaves one Mullion group in place of the old one, and keeps the user's own", async () => {
+    const hooksPath = path.join(dir, "hooks.json");
+    const mine = { hooks: [{ type: "command", command: "echo mine" }] };
+    const old = `'${WIN_SHIM}' codex Stop || printf '%s\\n' '{}'`;
+    writeFileSync(
+      hooksPath,
+      JSON.stringify({ hooks: { Stop: [mine, { hooks: [{ type: "command", command: old }] }] } }),
+    );
+
+    await codexAdapter.prepareLaunch({} as HookAdapterContext).managedInstall?.();
+
+    const stop = JSON.parse(readFileSync(hooksPath, "utf8")).hooks.Stop;
+    expect(stop).toHaveLength(2);
+    expect(stop[0]).toEqual(mine);
+    expect(stop[1].hooks[0].command).toBe(forwarderHookCommand("codex", "Stop"));
   });
 });
 
