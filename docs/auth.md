@@ -190,6 +190,20 @@ configured" and "reachable by anyone who can route to this host":
   Authentik logout ends all application sessions handled by that outpost.
   Mullion accepts only a root-relative path or absolute HTTP(S) URL.
 
+**DNS rebinding.** The origin check compares `Origin` with the request's own
+`Host`. A web page whose domain name is re-pointed at this process's address
+sends the same foreign name in both, so it can read the API and open terminals.
+This applies when the operator's browser can reach the process without a
+gateway that routes by host name (a loopback install used from the same
+machine, or `HOST=0.0.0.0` on a LAN): any web page the operator visits may then
+reach it. Set `MULLION_ALLOWED_HOSTS` (comma-separated host names) to refuse
+`/api/` and `/ws/` requests for any other name with a 403. IP literals,
+`localhost` and the public URL's host (Settings → Hosts, else
+`MULLION_PUBLIC_URL`) are always allowed. List every other name in use,
+including those that agents, bridge helpers and webhooks connect to.
+`X-Forwarded-Host` is not consulted. The setting is off by default and ignored
+when in-process auth is enabled.
+
 Neither setting is a substitute for the other: `HOST=127.0.0.1` with
 `MULLION_TRUST_GATEWAY=true` and no gateway at all still means anything on
 this host (any local user, any other process) can reach the dashboard

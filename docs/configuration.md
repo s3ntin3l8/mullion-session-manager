@@ -406,16 +406,17 @@ mechanism.
 
 See [`auth.md`](auth.md) for the full setup/security writeup.
 
-| Variable                     | Default   | Description                                                                                                                                                                                |
-| ---------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MULLION_AUTH_TOKEN`         | _(empty)_ | shared token gating every `/api/*` route and every `/ws/*` upgrade (prefix-matched, so any future `/ws/*` route inherits it too); empty disables in-process auth entirely                  |
-| `MULLION_TRUST_GATEWAY`      | `false`   | required to boot with neither `MULLION_AUTH_TOKEN` nor `MULLION_OIDC_*` set — acknowledges a reverse-proxy gateway already gates access; adds no check of its own (boot refuses otherwise) |
-| `MULLION_GATEWAY_LOGOUT_URL` | _(empty)_ | optional gateway sign-out target; root-relative or absolute HTTP(S), and requires `MULLION_TRUST_GATEWAY=true`                                                                             |
-| `MULLION_SESSION_SECRET`     | _(empty)_ | signs the session cookie; required whenever `MULLION_AUTH_TOKEN` or `MULLION_OIDC_*` is set (boot refuses otherwise)                                                                       |
-| `MULLION_OIDC_ISSUER`        | _(empty)_ | OIDC discovery/issuer URL; all four `MULLION_OIDC_*` keys must be set together                                                                                                             |
-| `MULLION_OIDC_CLIENT_ID`     | _(empty)_ | OIDC client id                                                                                                                                                                             |
-| `MULLION_OIDC_CLIENT_SECRET` | _(empty)_ | OIDC client secret (confidential client — this process does the code exchange server-side)                                                                                                 |
-| `MULLION_OIDC_REDIRECT_URI`  | _(empty)_ | must exactly match a redirect URI registered at the provider, e.g. `https://mullion.example.com/api/auth/oidc/callback`                                                                    |
+| Variable                     | Default   | Description                                                                                                                                                                                                                  |
+| ---------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MULLION_AUTH_TOKEN`         | _(empty)_ | shared token gating every `/api/*` route and every `/ws/*` upgrade (prefix-matched, so any future `/ws/*` route inherits it too); empty disables in-process auth entirely                                                    |
+| `MULLION_TRUST_GATEWAY`      | `false`   | required to boot with neither `MULLION_AUTH_TOKEN` nor `MULLION_OIDC_*` set — acknowledges a reverse-proxy gateway already gates access; adds no check of its own (boot refuses otherwise)                                   |
+| `MULLION_ALLOWED_HOSTS`      | _(empty)_ | comma-separated host names accepted on `/api/` and `/ws/` when no in-process auth is configured; other names get 403 (DNS rebinding). IP literals, `localhost` and the public URL's host always pass. See [auth.md](auth.md) |
+| `MULLION_GATEWAY_LOGOUT_URL` | _(empty)_ | optional gateway sign-out target; root-relative or absolute HTTP(S), and requires `MULLION_TRUST_GATEWAY=true`                                                                                                               |
+| `MULLION_SESSION_SECRET`     | _(empty)_ | signs the session cookie; required whenever `MULLION_AUTH_TOKEN` or `MULLION_OIDC_*` is set (boot refuses otherwise)                                                                                                         |
+| `MULLION_OIDC_ISSUER`        | _(empty)_ | OIDC discovery/issuer URL; all four `MULLION_OIDC_*` keys must be set together                                                                                                                                               |
+| `MULLION_OIDC_CLIENT_ID`     | _(empty)_ | OIDC client id                                                                                                                                                                                                               |
+| `MULLION_OIDC_CLIENT_SECRET` | _(empty)_ | OIDC client secret (confidential client — this process does the code exchange server-side)                                                                                                                                   |
+| `MULLION_OIDC_REDIRECT_URI`  | _(empty)_ | must exactly match a redirect URI registered at the provider, e.g. `https://mullion.example.com/api/auth/oidc/callback`                                                                                                      |
 
 ## Multi-host
 

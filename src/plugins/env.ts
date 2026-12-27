@@ -276,6 +276,12 @@ export const schema = {
       type: "boolean",
       default: false,
     },
+    // Comma-separated Host names accepted on /api/ and /ws/ when no in-process
+    // auth is configured (DNS rebinding). Empty accepts any Host.
+    MULLION_ALLOWED_HOSTS: {
+      type: "string",
+      default: "",
+    },
     // Optional sign-out target for a trusted forward-auth gateway. A
     // root-relative path keeps single-app Authentik deployments on the
     // dashboard origin; an absolute http(s) URL supports domain-level
@@ -1153,6 +1159,7 @@ declare module "fastify" {
       MULLION_AGENT_NAME: string;
       MULLION_AUTH_TOKEN: string;
       MULLION_TRUST_GATEWAY: boolean;
+      MULLION_ALLOWED_HOSTS: string;
       MULLION_GATEWAY_LOGOUT_URL: string;
       MULLION_SESSION_SECRET: string;
       MULLION_SESSION_CPU_QUOTA: string;

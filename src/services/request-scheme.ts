@@ -38,10 +38,10 @@ function stripDefaultPort(scheme: string, host: string): string {
 
 // The dashboard's own origin, derived from the request that reached it —
 // never a hardcoded domain, since this app is deployed under whatever
-// hostname the operator points at it (see deploy/README.md). This is safe
-// to use as the comparison target because a browser (the CSRF / cross-site
-// WebSocket threat) cannot forge its own Host header, so a foreign page's
-// Origin can never equal the Host the browser sends to the dashboard. Shared
+// hostname the operator points at it (see deploy/README.md). A browser cannot
+// forge Host, but the comparison alone does not stop DNS rebinding: a foreign
+// name re-pointed at this address matches in both headers. A session cookie is
+// not sent to that name; gateway-only mode needs MULLION_ALLOWED_HOSTS. Shared
 // by plugins/auth.ts's cookie-authenticated check and its gateway-mode
 // (auth-disabled) check.
 export function requestOrigin(request: FastifyRequest): string {
