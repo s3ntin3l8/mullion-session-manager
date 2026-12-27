@@ -25,7 +25,7 @@
 // that uses this harness therefore imports it before any other src/ import
 // (only "vitest" itself may precede it).
 
-import { vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -232,6 +232,20 @@ const listScopeProcessesMock = vi.fn(async () => []);
 
 export function cgroupInventoryMock() {
   return { listScopeProcesses: listScopeProcessesMock };
+}
+
+/**
+ * Run each test of the calling file as on Linux. These suites fake
+ * `systemctl`/`systemd-run`, so they need the systemd scope backend, which
+ * PtyManager picks from `process.platform` on first use; on macOS it would
+ * pick the detached one and never reach the fakes (#2155).
+ */
+export function pinLinuxPlatform(): void {
+  const original = process.platform;
+  const set = (value: NodeJS.Platform) =>
+    Object.defineProperty(process, "platform", { value, configurable: true });
+  beforeEach(() => set("linux"));
+  afterEach(() => set(original));
 }
 
 /**
