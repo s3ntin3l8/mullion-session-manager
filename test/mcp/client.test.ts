@@ -802,3 +802,12 @@ describe("MullionClient (issue #271)", () => {
     });
   });
 });
+
+describe("MullionClient in a shared config with no session token", () => {
+  it("refuses a control request instead of using the default socket", async () => {
+    const client = new MullionClient({ MULLION_MCP_HOST: "agy" });
+    await expect(client.controlRequest("sessions.list", {})).rejects.toThrow(
+      "not running inside a Mullion session",
+    );
+  });
+});

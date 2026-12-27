@@ -8,6 +8,7 @@ import {
   WAIT_SOCKET_SLACK_MS,
   isMissingIdError,
   resolveOwnSessionId,
+  resolveToken,
   sendHookMessage,
   statusHookMessages,
 } from "../cli/client.mjs";
@@ -130,6 +131,11 @@ export class MullionClient {
    * unhelpful. */
   async controlRequest(op, body, requestTimeoutMs, { signal } = {}) {
     if (signal?.aborted) throw abortError(op);
+    // A Mullion-written config with no token: the CLI was started outside a
+    // session (agy's file is shared). Never go on to the default socket.
+    if (this._env.MULLION_MCP_HOST && !resolveToken(this._env).token) {
+      throw new Error("MULLION_HOOK_TOKEN is not set — not running inside a Mullion session");
+    }
     const client = new MullionSocketClient({
       env: this._env,
       ...(requestTimeoutMs !== undefined ? { requestTimeoutMs } : {}),

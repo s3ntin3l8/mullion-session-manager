@@ -374,16 +374,12 @@ function mergeAgyMcpConfig(
         type: "stdio",
         command: execPath,
         args: [mcpServerPath],
+        // This file is shared by every agy on the host, so no session value
+        // may go in it. agy hands its whole environment to the MCP servers it
+        // starts (checked with agy 1.6.4 on Linux, not macOS or Windows), so
+        // the server gets MULLION_HOOK_SOCKET, MULLION_HOOK_TOKEN and
+        // MULLION_SOCKET_PATH from its own session (launch-plan.ts).
         env: {
-          MULLION_HOOK_SOCKET: ctx.hookSocketPath,
-          MULLION_HOOK_TOKEN: ctx.hookToken,
-          // #134 part 2 — see buildClaudeMcpConfig's (claude-code.ts) matching
-          // comment: session-scoped hook token doubles as the control-socket
-          // credential too, so this deliberately never carries MULLION_AUTH_TOKEN.
-          MULLION_SOCKET_PATH: ctx.controlSocketPath,
-          // Gates the MCP server's `instructions` — see
-          // HookAdapterContext.browserEnabled.
-          ...(ctx.browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : {}),
           // Names the launching CLI for the MCP server's per-call context —
           // see buildClaudeMcpConfig's identical field. A constant, so the
           // host-wide config file this lands in stays right for every session.
@@ -461,6 +457,9 @@ export function removeAgyMcpMullionEntry(mcpConfigPath = resolveAgyMcpConfigPath
 
 function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   return {
+    // Gates the MCP server's `instructions`. Per session, so it goes in the
+    // session's env and not in the shared mcp_config.json.
+    envAdditions: ctx.browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : undefined,
     // Only edits argv when a model resolved; skipped for a chained/piped
     // command, where the flag could attach to the wrong part of the chain
     // (this adapter's matches() has no metacharacter guard).

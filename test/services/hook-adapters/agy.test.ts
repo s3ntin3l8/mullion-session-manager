@@ -2,8 +2,11 @@ import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import net from "node:net";
+import { openServer } from "../../helpers/mcp-server-process.js";
 import {
   agyAdapter,
+  removeAgyMcpMullionEntry,
   resolveAgyGlobalSkillsDir,
   __testing,
 } from "../../../src/services/hook-adapters/agy.js";
@@ -55,6 +58,11 @@ describe("agyAdapter.prepareLaunch (issue #253)", () => {
     expect(plan.commandTransform).toBeUndefined();
     expect(plan.settingsFiles).toBeUndefined();
     expect(plan.envAdditions).toBeUndefined();
+  });
+
+  it("puts MULLION_BROWSER_ENABLED in the session's env only when the browser is on", () => {
+    const plan = agyAdapter.prepareLaunch({ ...ctx, browserEnabled: true });
+    expect(plan.envAdditions).toEqual({ MULLION_BROWSER_ENABLED: "1" });
   });
 });
 
@@ -389,20 +397,82 @@ describe("mergeAgyMcpConfig (issue #253, issue #271)", () => {
       command: expect.any(String),
       args: [expect.stringContaining("server.mjs")],
       env: {
-        MULLION_HOOK_SOCKET: "/tmp/mullion-sessions/hooks.sock",
-        MULLION_HOOK_TOKEN: "tok",
-        MULLION_SOCKET_PATH: "/tmp/mullion-sessions/mullion.sock",
         MULLION_MCP_HOST: "agy",
       },
     });
   });
 
-  it("sets MULLION_BROWSER_ENABLED on the mullion entry's env only when ctx.browserEnabled is on", () => {
-    mergeAgyMcpConfig({ ...ctx(), browserEnabled: true }, mcpConfigPath);
-    expect(readMcpConfig().mcpServers.mullion.env.MULLION_BROWSER_ENABLED).toBe("1");
+  const sessionB = () => ({ ...ctx(), sessionId: "2", hookToken: "tok-b" });
 
+  it("writes the same token-free file whichever session launched last", () => {
+    mergeAgyMcpConfig({ ...ctx(), hookToken: "tok-a", browserEnabled: true }, mcpConfigPath);
+    const afterA = readFileSync(mcpConfigPath, "utf8");
+    mergeAgyMcpConfig(sessionB(), mcpConfigPath);
+
+    const afterB = readFileSync(mcpConfigPath, "utf8");
+    expect(afterB).toBe(afterA);
+    expect(afterB).not.toContain("tok-");
+  });
+
+  it("drops a token an earlier version left, on launch and on removal", () => {
+    const stale = { mcpServers: { mullion: { env: { MULLION_HOOK_TOKEN: "old-token" } } } };
+    mkdirSync(path.dirname(mcpConfigPath), { recursive: true });
+
+    writeFileSync(mcpConfigPath, JSON.stringify(stale));
     mergeAgyMcpConfig(ctx(), mcpConfigPath);
-    expect(readMcpConfig().mcpServers.mullion.env).not.toHaveProperty("MULLION_BROWSER_ENABLED");
+    expect(readFileSync(mcpConfigPath, "utf8")).not.toContain("old-token");
+
+    writeFileSync(mcpConfigPath, JSON.stringify(stale));
+    removeAgyMcpMullionEntry(mcpConfigPath);
+    expect(readFileSync(mcpConfigPath, "utf8")).not.toContain("old-token");
+  });
+
+  it("authenticates as the calling session after another session has launched", async () => {
+    const dirSock = mkdtempSync(path.join(os.tmpdir(), "mullion-agy-hook-"));
+    const hookSocket = path.join(dirSock, "h.sock");
+    // The reply can beat this socket's own read, so the token is awaited.
+    let received: (token: string) => void;
+    const token = new Promise<string>((r) => (received = r));
+    const hooks = net.createServer((c) => {
+      let buffer = "";
+      c.on("data", (d) => {
+        buffer += d.toString();
+        if (buffer.includes("\n")) received(JSON.parse(buffer.split("\n")[0]).token);
+      });
+    });
+    await new Promise<void>((r) => hooks.listen(hookSocket, r));
+    mergeAgyMcpConfig(ctx(), mcpConfigPath);
+    mergeAgyMcpConfig(sessionB(), mcpConfigPath);
+    const sessionAEnv = { MULLION_HOOK_SOCKET: hookSocket, MULLION_HOOK_TOKEN: "tok-a" };
+
+    const server = openServer({ ...sessionAEnv, ...readMcpConfig().mcpServers.mullion.env });
+    try {
+      await server.call("tools/call", { name: "report_status", arguments: { state: "working" } });
+      expect(await token).toBe("tok-a");
+    } finally {
+      server.child.kill();
+      hooks.close();
+      rmSync(dirSock, { recursive: true, force: true });
+    }
+  });
+
+  it("has no identity outside a session, and says so", async () => {
+    mergeAgyMcpConfig(ctx(), mcpConfigPath);
+
+    const server = openServer(readMcpConfig().mcpServers.mullion.env);
+    try {
+      expect((await server.call("initialize", {})).result).toBeDefined();
+      for (const name of ["report_status", "list_sessions"]) {
+        const args = name === "report_status" ? { state: "working" } : {};
+        const reply = await server.call("tools/call", { name, arguments: args });
+        expect(reply.result!.isError).toBe(true);
+        expect(reply.result!.content[0].text).toMatch(
+          /not running inside a Mullion session|not set/,
+        );
+      }
+    } finally {
+      server.child.kill();
+    }
   });
 
   it("never sets MULLION_MCP_CONFIRM: agy's MCP config is one host-wide file (last writer wins)", () => {
