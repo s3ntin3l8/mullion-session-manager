@@ -61,10 +61,7 @@ export function featureMergeInstructions(branch: string, baseRef: string, reason
     `parts, and a rebase would flatten them. If \`origin/${branch}\` has commits you lack, merge ` +
     "them first. Resolve every conflict; regenerate a generated file from its source, and " +
     "renumber a migration whose number the base has since taken.\n\n" +
-    "Confirm no conflict markers remain (`git grep -nE '^(<<<<<<<|>>>>>>>)'`), re-run the repo's " +
-    "own verification gate and commit everything. Then run `mullion task done` " +
-    "(`finish_feature_task`) and end your turn: Mullion pushes the branch and the review runs on " +
-    "the result."
+    "Confirm no conflict markers remain (`git grep -nE '^(<<<<<<<|>>>>>>>)'`)."
   );
 }
 

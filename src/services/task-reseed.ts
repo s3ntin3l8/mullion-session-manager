@@ -172,7 +172,7 @@ export async function promptLiveTaskWorker(
 }
 
 /**
- * `prompt` is built by the caller (buildRejectPrompt/buildReviewFeedbackPrompt
+ * `prompt` is built by the caller (buildRejectPrompt/buildRepairPrompt
  * in task-prompt.ts) — this function only decides WHETHER to spawn and
  * applies the result, never what to say. `logContext` prefixes every log
  * line (e.g. `"task reject"` / `"task review-feedback"`) so the two callers'

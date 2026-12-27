@@ -39,14 +39,13 @@ import { pruneLateFindingsCaches } from "./task-late-findings-cache.js";
 import { ingestLateFindings, staleReviewFlagPatch } from "./task-late-findings.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import {
-  buildReviewFeedbackPrompt,
-  buildSuggestionsPrompt,
   taskCommitTitlePath,
   taskRereviewRequestPath,
   parseReviewFindings,
   renderReviewFindingsMarkdown,
   isApprovingVerdict,
 } from "./task-prompt.js";
+import { buildRepairPrompt } from "./task-repair-prompt.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { holdLimitedReviewSession } from "./task-review-session-hold.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -968,7 +967,7 @@ async function ingestReviewOutcome(
       taskId: task.id,
       hostId: resolveTaskWorkerHost(app, task),
     });
-    const suggestionsPrompt = buildSuggestionsPrompt({
+    const suggestionsPrompt = buildRepairPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -982,7 +981,9 @@ async function ingestReviewOutcome(
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      suggestions: renderReviewFindingsMarkdown(parsed!, "worker-prompt"),
+      points: {
+        suggestions: { suggestions: renderReviewFindingsMarkdown(parsed!, "worker-prompt") },
+      },
       rereviewRequestPath: taskRereviewRequestPath(
         sessionsDir,
         task.id,
@@ -1009,7 +1010,7 @@ async function ingestReviewOutcome(
   // #939/#1016 — resolved once per spawn, fail-open — see
   // task-issue-context.ts's own doc comment.
   const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const prompt = buildReviewFeedbackPrompt({
+  const prompt = buildRepairPrompt({
     task: {
       ...task,
       comments: issueContext?.comments,
@@ -1026,7 +1027,7 @@ async function ingestReviewOutcome(
     // Rendered, not the raw findings-file content — `shouldAutoReturn`
     // guarantees `parsed !== null` here, but `parsed` may be JSON; the
     // worker should read prose, not the wire format Mullion parses.
-    findings: renderReviewFindingsMarkdown(parsed!, "worker-prompt"),
+    points: { review: { findings: renderReviewFindingsMarkdown(parsed!, "worker-prompt") } },
     // #778 — resolved against the OWNING host's own sessionsDir; see
     // spawnReviewAgentNow's own comment for the full rationale.
     commitTitlePath: project.conventionalCommitTitles

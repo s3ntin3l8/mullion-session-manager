@@ -29,7 +29,8 @@ import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import type { resolveTaskMasterConfig } from "./task-config.js";
-import { buildMergeConflictPrompt, taskCommitTitlePath } from "./task-prompt.js";
+import { taskCommitTitlePath } from "./task-prompt.js";
+import { buildRepairPrompt } from "./task-repair-prompt.js";
 import type { ReviewCiInfo } from "./task-prompt.js";
 import { runTaskWork } from "./task-slow-work.js";
 
@@ -411,7 +412,7 @@ async function returnConflictingPrToWorker(
       : project.autoApprove
         ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
         : "Automatic rebase is off for this project.";
-    return buildMergeConflictPrompt({
+    return buildRepairPrompt({
       task: {
         ...task,
         comments: issueContext?.comments,
@@ -428,9 +429,7 @@ async function returnConflictingPrToWorker(
       delegation: resolveWorkerDelegation(app, agentCommand, task, "conflict"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      baseRef,
-      reason,
-      featureMode: task.featureMode,
+      points: { conflict: { baseRef, reason, featureMode: task.featureMode } },
     });
   };
   const returned = await autoReturn(app, task, project, { reason: "conflict", seedPrompt });

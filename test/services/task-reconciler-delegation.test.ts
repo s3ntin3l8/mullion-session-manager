@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import type * as TaskPrompt from "../../src/services/task-prompt.js";
+import type * as RepairPrompt from "../../src/services/task-repair-prompt.js";
 import { repoRefMocks } from "../helpers/pr-review-defaults.js";
 import { closeOpenApps, fakeInfo, openApp } from "../helpers/task-reconciler-harness.js";
 
@@ -63,15 +63,9 @@ vi.mock("../../src/services/task-reseed.js", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   reseedTaskIfSessionExited: vi.fn().mockResolvedValue({ ok: true }),
 }));
-vi.mock("../../src/services/task-prompt.js", async (original) => {
-  const actual = await original<typeof TaskPrompt>();
-  return {
-    ...actual,
-    buildCiFailurePrompt: vi.fn(actual.buildCiFailurePrompt),
-    buildSuggestionsPrompt: vi.fn(actual.buildSuggestionsPrompt),
-    buildPrReviewCommentsPrompt: vi.fn(actual.buildPrReviewCommentsPrompt),
-    buildReviewFeedbackPrompt: vi.fn(actual.buildReviewFeedbackPrompt),
-  };
+vi.mock("../../src/services/task-repair-prompt.js", async (original) => {
+  const actual = await original<typeof RepairPrompt>();
+  return { ...actual, buildRepairPrompt: vi.fn(actual.buildRepairPrompt) };
 });
 
 await import("../../src/app.js");
@@ -79,7 +73,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
-const prompt = await import("../../src/services/task-prompt.js");
+const { buildRepairPrompt } = await import("../../src/services/task-repair-prompt.js");
 const { eq } = await import("drizzle-orm");
 
 describe("follow-up worker delegation", () => {
@@ -216,23 +210,23 @@ describe("follow-up worker delegation", () => {
             }),
           );
         }
-        const builder =
-          site === "ci"
-            ? prompt.buildCiFailurePrompt
-            : site === "pr-comment"
-              ? prompt.buildPrReviewCommentsPrompt
-              : site === "review"
-                ? prompt.buildReviewFeedbackPrompt
-                : prompt.buildSuggestionsPrompt;
-        vi.mocked(builder).mockClear();
+        const builder = vi.mocked(buildRepairPrompt);
+        builder.mockClear();
         await reconcileTasks(app);
         expect(builder).toHaveBeenCalledTimes(1);
         expect(builder).toHaveBeenCalledWith(
           expect.objectContaining({
             delegation: { workerModel: "opus", delegateModel },
+            points: {
+              [site === "approved-comment"
+                ? "suggestions"
+                : site === "pr-comment"
+                  ? "prComments"
+                  : site]: expect.anything(),
+            },
           }),
         );
-        const rendered = vi.mocked(builder).mock.results[0].value as string;
+        const rendered = builder.mock.results[0].value as string;
         if (delegateModel) {
           expect(rendered).toContain('model: "sonnet"');
           expect(rendered).toContain("whatever you delegate has to land on this branch");
