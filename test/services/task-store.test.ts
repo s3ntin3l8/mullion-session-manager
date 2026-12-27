@@ -94,6 +94,7 @@ describe("task-store", () => {
     const merged = mk({ status: "done", prNumber: 5, mergedAt: new Date() });
     const open = mk({ status: "done", prNumber: 6 });
     const noPr = mk({ status: "done" });
+    const superseded = mk({ status: "done", prNumber: 8, endedSupersededAt: new Date() });
     const other = mk({ projectId: otherProjectId, status: "done", prNumber: 7 });
     const done = store.listDoneTasks(app).map((t) => t.id);
     expect(done).toEqual(expect.arrayContaining([merged.id, open.id, noPr.id, other.id]));
@@ -103,6 +104,7 @@ describe("task-store", () => {
     expect(unmerged).toEqual(expect.arrayContaining([open.id, other.id]));
     expect(unmerged).not.toContain(merged.id);
     expect(unmerged).not.toContain(noPr.id);
+    expect(unmerged).not.toContain(superseded.id);
     expect(store.listDoneUnmergedWithPr(app, [projectId]).map((t) => t.id)).not.toContain(other.id);
   });
 

@@ -693,7 +693,9 @@ button.task-host-status {
 .task-view-row .task-view-act:hover:not(:disabled) {
   background: var(--surface-hover);
 }
-.task-view-row .task-view-act:disabled {
+.task-view-pick:disabled,
+.task-view-row .task-view-act:disabled,
+.task-view-actions .task-pop-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }

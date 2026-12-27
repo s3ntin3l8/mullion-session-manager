@@ -91,19 +91,20 @@ async function findLandingProof(
 
 function supersededComment(task: TaskRow, proof: string | null, openSubIssues: number): string {
   const ownPr = task.prNumber === null ? "" : ` This task's pull request #${task.prNumber}`;
+  const epic =
+    openSubIssues > 0
+      ? `This issue is a tracking epic with ${openSubIssues} open ` +
+        `sub-issue${openSubIssues === 1 ? "" : "s"}, so it stays open.`
+      : "";
   if (proof === null) {
     return (
       "This task ended with nothing left to merge, but Mullion could not confirm the work is " +
-      `on the default branch, so this issue stays open.${ownPr && `${ownPr} was not merged.`}`
+      `on the default branch, so this issue stays open.${ownPr && `${ownPr} was not merged.`}` +
+      (epic && ` ${epic}`)
     );
   }
   const head = `Nothing is left to merge: ${proof}.${ownPr && `${ownPr} was not merged.`}`;
-  if (openSubIssues > 0) {
-    return (
-      `${head} This issue is a tracking epic with ${openSubIssues} open ` +
-      `sub-issue${openSubIssues === 1 ? "" : "s"}, so it stays open.`
-    );
-  }
+  if (epic) return `${head} ${epic}`;
   return `${head} Closing this issue as completed; please reopen it if that is wrong.`;
 }
 

@@ -84,6 +84,10 @@ describe("taskStatusBadge", () => {
       "WAITING",
     );
     expect(taskStatusBadge(task({ status: "done", mergedAt: "x" })).label).toBe("MERGED");
+    expect(taskStatusBadge(task({ status: "done", endedSupersededAt: "x" }))).toEqual({
+      label: "SUPERSEDED",
+      tone: "neutral",
+    });
     expect(taskStatusBadge(task({ status: "failed" })).tone).toBe("danger");
   });
 });

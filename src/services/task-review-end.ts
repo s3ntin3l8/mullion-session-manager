@@ -20,7 +20,7 @@ import {
   cleanupTaskSessions,
   cleanupTaskWorktree,
 } from "./task-approve.js";
-import { syncTaskTransition } from "./task-github-sync.js";
+import { forgetProgressThrottle, syncTaskTransition } from "./task-github-sync.js";
 import { syncSupersededIssue } from "./task-superseded-close.js";
 import { recordTaskTransition } from "./task-state.js";
 
@@ -267,8 +267,11 @@ export async function endReviewingTask(
     context: { prNumber: task.prNumber },
   });
   // Superseded has no merge coming to close the issue, so it settles it here.
-  if (end === "superseded") await syncSupersededIssue(app, updated, project);
-  else {
+  if (end === "superseded") {
+    // This route skips syncTaskTransition, which drops the entry otherwise.
+    forgetProgressThrottle(task.id);
+    await syncSupersededIssue(app, updated, project);
+  } else {
     await syncTaskTransition(app, updated, project, terminal, {
       prUrl: updated.prUrl ?? undefined,
     });

@@ -430,12 +430,14 @@ export function listDoneTasks(app: FastifyInstance, projectIds?: number[]): Task
     : app.db.select().from(tasks).where(eq(tasks.status, "done")).all();
 }
 
-/** Done tasks with a PR that no merge has been recorded for, optionally narrowed to some projects. */
+/** Done tasks with a PR that no merge has been recorded for, optionally narrowed to some
+ * projects. Superseded tasks are left out: their PR has nothing to merge. */
 export function listDoneUnmergedWithPr(app: FastifyInstance, projectIds?: number[]): TaskRow[] {
   const doneUnmergedWithPr = and(
     eq(tasks.status, "done"),
     isNotNull(tasks.prNumber),
     isNull(tasks.mergedAt),
+    isNull(tasks.endedSupersededAt),
   );
   return projectIds && projectIds.length > 0
     ? app.db

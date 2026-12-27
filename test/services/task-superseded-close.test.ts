@@ -284,6 +284,14 @@ describe("a superseded task's issue (#4338)", () => {
     expect(comments()[0]).toContain("2 open sub-issues, so it stays open");
   });
 
+  it("says a tracking epic stays open when nothing proves the work landed", async () => {
+    emptiedBranch(true);
+    insertTask({ lastReviewedHeadSha: null, subIssueTotal: 3, subIssueCompleted: 2 });
+    await processReviewingPrState(app);
+    expectLeftOpen();
+    expect(comments()[0]).toContain("1 open sub-issue, so it stays open");
+  });
+
   it("leaves an already-closed issue alone", async () => {
     mockGetIssueState.mockResolvedValue({ state: "closed", labels: [], isPullRequest: false });
     insertTask({ lastReviewedHeadSha: emptiedBranch(true) });

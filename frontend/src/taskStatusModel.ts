@@ -127,6 +127,7 @@ export function taskStatusBadge(
     | "mergedAt"
     | "prNumber"
     | "rateLimitUntil"
+    | "endedSupersededAt"
   >,
 ): { label: string; tone: StatusBadgeTone } {
   if (isRateLimitParked(task)) return { label: "RATE LIMITED", tone: "warn" };
@@ -152,8 +153,9 @@ export function taskStatusBadge(
     case "reviewing":
       return { label: "REVIEWING", tone: "info" };
     case "done":
-      return task.mergedAt !== null
-        ? { label: "MERGED", tone: "success" }
+      if (task.mergedAt !== null) return { label: "MERGED", tone: "success" };
+      return task.endedSupersededAt
+        ? { label: "SUPERSEDED", tone: "neutral" }
         : { label: "DONE", tone: "success" };
     default:
       return { label: String(task.status).toUpperCase(), tone: "neutral" };
