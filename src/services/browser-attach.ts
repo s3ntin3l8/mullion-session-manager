@@ -165,17 +165,16 @@ function parseInputMessage(value: unknown): BrowserInputMessage | null {
 // bare (non-self-invoking) function string passed to Playwright's evaluate
 // evaluates to the function value itself rather than being called.
 //
-// Main frame only (`page.evaluate` always targets the page's main frame) —
-// a selection inside a cross-origin iframe isn't reachable this way; that
-// gap is tracked as issue #1477, not solved here.
+// Evaluated in the frame that holds the focus (findFocusedFrame below): in any
+// other frame a focused iframe shows up only as an `IFRAME` activeElement.
 //
 // `typeof el.value === "string"` is checked before touching
 // selectionStart/selectionEnd — some elements that pass the
 // `"selectionStart" in el` probe don't carry a usable string `.value`, and
 // this must never throw and skip the `.slice()` below. Any rejection this
-// script itself can't anticipate (including one from `page.evaluate` never
-// returning at all, e.g. a mid-copy navigation destroying the execution
-// context) is handled by dispatchInput's own try/catch around the call
+// script itself can't anticipate (including a mid-copy navigation destroying
+// the execution context, or a frame that never answers) is handled by
+// dispatchInput's own try/catch and time limit around the call
 // site below, not here — that's the layer that must guarantee the
 // subsequent `page.keyboard.press(...)` still runs.
 const READ_SELECTION_SCRIPT = `
@@ -193,6 +192,37 @@ const READ_SELECTION_SCRIPT = `
   return window.getSelection()?.toString() ?? "";
 })()
 `;
+
+// An iframe that never answers must not hold back the copy/cut key press.
+const FOCUS_PROBE_TIMEOUT_MS = 500;
+const SELECTION_READ_TIMEOUT_MS = 1000;
+
+function settleWithin<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer within ${ms}ms`)), ms);
+    void work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+// Descends from the main frame for as long as a child frame has the focus.
+// Siblings are probed in parallel, each with its own limit, so that one stuck
+// iframe (an ad, say) doesn't cost the read of the frame that does have it.
+async function findFocusedFrame(page: Page): Promise<Frame> {
+  let frame = page.mainFrame();
+  for (;;) {
+    const children = frame.childFrames();
+    const focused = await Promise.all(
+      children.map((child) =>
+        settleWithin(child.evaluate("document.hasFocus()"), FOCUS_PROBE_TIMEOUT_MS).catch(
+          () => false, // detached, navigating or not answering
+        ),
+      ),
+    );
+    const next = children[focused.indexOf(true)];
+    if (!next) return frame;
+    frame = next;
+  }
+}
 
 // Which modifier keys the client has forwarded as held, per Page (not per
 // socket: BrowserManager pools one page per project, so several sockets can
@@ -315,7 +345,7 @@ async function dispatchInput(
       // clipboard write and the page's own copy/cut handlers don't race in
       // a surprising order from the caller's perspective.
       //
-      // page.evaluate() itself can reject independently of anything
+      // The read itself can reject or time out independently of anything
       // READ_SELECTION_SCRIPT guards against — e.g. "Execution context was
       // destroyed" if a navigation lands mid-copy. That must never skip the
       // key press below: BrowserPane forwards the Ctrl modifier keydown
@@ -326,7 +356,8 @@ async function dispatchInput(
       // degradation; losing the key press entirely is not.
       let text = "";
       try {
-        text = (await page.evaluate(READ_SELECTION_SCRIPT)) as string;
+        const read = findFocusedFrame(page).then((f) => f.evaluate(READ_SELECTION_SCRIPT));
+        text = (await settleWithin(read, SELECTION_READ_TIMEOUT_MS)) as string;
       } catch (err) {
         app.log.warn({ err }, "failed to read browser page selection for copy/cut");
       }
