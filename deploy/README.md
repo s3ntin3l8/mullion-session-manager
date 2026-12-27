@@ -1269,7 +1269,9 @@ system-wide:
   `<install root>\runtime` — Node from nodejs.org, a portable Git for Windows
   from GitHub, about 90 MB together — and a download whose SHA-256 differs from
   the pin is deleted and the install stops (there is no switch to skip that).
-  The pins are refreshed by `scripts/update-windows-prereqs.mjs`. A private Git
+  The pins are refreshed by `scripts/update-windows-prereqs.mjs`, which a weekly
+  workflow runs and proposes as a pull request
+  ([`docs/ci-cd.md`](../docs/ci-cd.md), "Windows installer pins"). A private Git
   Bash is recorded as `CLAUDE_CODE_GIT_BASH_PATH` in the `.env`, and the private
   Node's folder is put on the server's `PATH`, so sessions find both;
 - one more small download, [rcedit](https://github.com/electron/rcedit) (1.3 MB,

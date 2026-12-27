@@ -99,12 +99,12 @@ param(
 )
 
 # BEGIN PINS (refreshed by scripts/update-windows-prereqs.mjs)
-$PinNodeVersion = '26.12.1'
-$PinNodeUrl = 'https://nodejs.org/dist/v26.12.1/node-v26.12.1-win-x64.zip'
-$PinNodeSha256 = 'b3efd5c70cba3308ed46e7e699a9b8aac075bbc6b027fcb39c84c31acc25e2b4' # pragma: allowlist secret
-$PinGitVersion = '2.56.0.4'
-$PinGitUrl = 'https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/PortableGit-2.56.0.4-64-bit.7z.exe'
-$PinGitSha256 = 'b1f3e52216e2ed6882d1bebfd4d3fdf319bec40d2edbbf9fd26ec4fd3fce7ed1' # pragma: allowlist secret
+$PinNodeVersion = '26.15.1'
+$PinNodeUrl = 'https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip'
+$PinNodeSha256 = 'd2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e' # pragma: allowlist secret
+$PinGitVersion = '2.56.1.2'
+$PinGitUrl = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/PortableGit-2.56.1.2-64-bit.7z.exe'
+$PinGitSha256 = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391' # pragma: allowlist secret
 $PinRceditVersion = '2.0.0'
 $PinRceditUrl = 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe'
 $PinRceditSha256 = '3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a' # pragma: allowlist secret
