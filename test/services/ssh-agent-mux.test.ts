@@ -380,6 +380,132 @@ describe("ssh-agent-mux", () => {
     });
   });
 
+  describe("receive window enforcement", () => {
+    // A raw peer: no mux on its end, so nothing stops it from overrunning.
+    const frame = (type: number, id: number, payload = Buffer.alloc(0)): Buffer => {
+      const header = Buffer.alloc(5);
+      header.writeUInt8(type, 0);
+      header.writeUInt32BE(id, 1);
+      return Buffer.concat([header, payload]);
+    };
+    const OPEN = 1;
+    const DATA = 4;
+    const CLOSE = 7;
+
+    function rawPeer() {
+      const a = new FakeSocket();
+      const raw = new FakeSocket();
+      link(a, raw);
+      const conn = createMuxConnection(a as never, { channelIdParity: "odd" });
+      const channels = new Map<number, MuxChannel>();
+      conn.onChannel((ch) => channels.set(ch.id, ch));
+      const open = (id: number): MuxChannel => {
+        raw.send(frame(OPEN, id));
+        return channels.get(id)!;
+      };
+      const closeFrames = () => a.sent.filter((f) => frameType(f) === CLOSE);
+      return { raw, open, closeFrames };
+    }
+
+    it("closes a channel whose peer overruns the window after a listener is attached, delivering no more than the window plus what was granted", () => {
+      const { raw, open, closeFrames } = rawPeer();
+      const channel = open(2);
+      let delivered = 0;
+      channel.onData((chunk) => (delivered += chunk.length));
+      const chunk = Buffer.alloc(64 * 1024);
+
+      for (let i = 0; i < 4; i++) raw.send(frame(DATA, 2, chunk));
+      expect(channel.closed).toBe(false);
+      // Grants half a window back, so exactly two more chunks fit.
+      channel.acknowledgeConsumed(CHANNEL_WINDOW_BYTES / 2);
+      for (let i = 0; i < 100; i++) raw.send(frame(DATA, 2, chunk));
+
+      expect(channel.closed).toBe(true);
+      expect(closeFrames()).toHaveLength(1);
+      expect(delivered).toBe(CHANNEL_WINDOW_BYTES * 1.5);
+    });
+
+    it("counts only the bytes of a WINDOW_ADJUST actually sent, and never more than one window", () => {
+      const { raw, open } = rawPeer();
+      const held = open(2);
+      held.onData(() => {});
+      raw.send(frame(DATA, 2, Buffer.alloc(CHANNEL_WINDOW_BYTES)));
+      // Below the threshold: accumulated, not yet granted.
+      held.acknowledgeConsumed(CHANNEL_WINDOW_BYTES / 2 - 1);
+      raw.send(frame(DATA, 2, Buffer.alloc(1)));
+      expect(held.closed).toBe(true);
+
+      const overAcked = open(4);
+      overAcked.onData(() => {});
+      overAcked.acknowledgeConsumed(CHANNEL_WINDOW_BYTES);
+      raw.send(frame(DATA, 4, Buffer.alloc(CHANNEL_WINDOW_BYTES + 1)));
+      expect(overAcked.closed).toBe(true);
+    });
+
+    it("leaves other channels on the connection working, and drops frames for the closed one", () => {
+      const { raw, open } = rawPeer();
+      const bad = open(2);
+      const good = open(4);
+      const received: string[] = [];
+      bad.onData(() => received.push("bad"));
+      good.onData((chunk) => received.push(chunk.toString()));
+
+      raw.send(frame(DATA, 2, Buffer.alloc(CHANNEL_WINDOW_BYTES + 1)));
+      raw.send(frame(DATA, 2, Buffer.from("late")));
+      raw.send(frame(DATA, 4, Buffer.from("still here")));
+
+      expect(bad.closed).toBe(true);
+      expect(good.closed).toBe(false);
+      expect(received).toEqual(["still here"]);
+    });
+
+    it("drops empty DATA frames, which cost no credit and would otherwise queue without bound", () => {
+      const { raw, open } = rawPeer();
+      const channel = open(2);
+      raw.send(frame(DATA, 2));
+      const onData = vi.fn();
+      channel.onData(onData);
+      raw.send(frame(DATA, 2));
+      expect(onData).not.toHaveBeenCalled();
+    });
+
+    it("carries several MiB between two real ends through a slow reader without closing", async () => {
+      const a = new FakeSocket();
+      const b = new FakeSocket();
+      link(a, b);
+      const connA = createMuxConnection(a as never, { channelIdParity: "odd" });
+      const connB = createMuxConnection(b as never, { channelIdParity: "even" });
+      let reader: MuxChannel | null = null;
+      connB.onChannel((ch) => (reader = ch));
+      const writer = await connA.openChannel();
+      const total = 4 * 1024 * 1024;
+      let delivered = 0;
+      reader!.onData((chunk) => {
+        setImmediate(() => {
+          delivered += chunk.length;
+          reader!.acknowledgeConsumed(chunk.length);
+        });
+      });
+
+      // Uneven sizes, so the grants do not line up with the window.
+      let sent = 0;
+      const pump = () => {
+        while (sent < total) {
+          const size = Math.min(50_000 + (sent % 7), total - sent, writer.sendWindow);
+          if (size === 0) return;
+          sent += size;
+          writer.send(Buffer.alloc(size));
+        }
+      };
+      writer.onDrain(pump);
+      pump();
+
+      await vi.waitFor(() => expect(delivered).toBe(total));
+      expect(writer.closed).toBe(false);
+      expect(reader!.closed).toBe(false);
+    });
+  });
+
   describe("window-based flow control", () => {
     it("exhausts the send window, then replenishes it via WINDOW_ADJUST once the peer acknowledges consumption", async () => {
       const a = new FakeSocket();

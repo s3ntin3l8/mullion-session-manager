@@ -21,7 +21,11 @@ import {
   type ControlRelayHolder,
 } from "../../src/plugins/control-relay.js";
 import { serveRelayChannel } from "../../src/plugins/control-relay-fanout.js";
-import { createMuxConnection, type MuxConnection } from "../../src/services/ssh-agent-mux.js";
+import {
+  createMuxConnection,
+  type MuxChannel,
+  type MuxConnection,
+} from "../../src/services/ssh-agent-mux.js";
 
 // Minimal ws double: two linked instances deliver send() as the peer's
 // "message" synchronously, which is all the mux's frame protocol needs.
@@ -495,6 +499,50 @@ describe("serveRelayChannel header handling", () => {
       expect(frame).toMatchObject({ ok: false, status: 400 });
     }
   });
+
+  it("closes the channel of a peer that floods while the handler is paused", async () => {
+    const app = await buildTestApp();
+    await app.ready();
+    const projectId = Number(
+      app.db.insert(projects).values({ name: "r", cwd: "/tmp/r" }).run().lastInsertRowid,
+    );
+    const sessionId = String(
+      app.db
+        .insert(sessions)
+        .values({ projectId, command: "bash", cwd: "/tmp/r", hostId: "h" })
+        .run().lastInsertRowid,
+    );
+    // A raw agent end: it sends no WINDOW_ADJUST, so the replies back up and
+    // the handler stops reading, and it ignores the primary's window.
+    const raw = new FakeSocket();
+    const socket = new FakeSocket();
+    raw.peer = socket;
+    socket.peer = raw;
+    const primary = createMuxConnection(socket as never, { channelIdParity: "odd" });
+    const counter = { open: 0 };
+    let channel: MuxChannel | undefined;
+    primary.onChannel((ch) => {
+      channel = ch;
+      serveRelayChannel(app, "h", ch, new Set(), counter);
+    });
+    const frame = (type: number, payload: Buffer | string = "") => {
+      const header = Buffer.from([type, 0, 0, 0, 2]);
+      raw.send(Buffer.concat([header, Buffer.from(payload)]));
+    };
+    frame(1); // Open
+    frame(4, encodeRelayHeader(sessionId));
+    const batch = '{"id":1,"op":"projects.actions"}\n'.repeat(500);
+
+    let sent = 0;
+    while (!channel!.closed && sent < 8 * 1024 * 1024) {
+      frame(4, batch);
+      sent += batch.length;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    expect(channel!.closed).toBe(true);
+    await vi.waitFor(() => expect(counter.open).toBe(0));
+  }, 60_000);
 
   it("caps relayed connections per host", async () => {
     const app = await buildTestApp();
