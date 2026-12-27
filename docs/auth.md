@@ -298,6 +298,12 @@ transaction cookies already use:
    automatically. The WS upgrade path checks the cookie only, since there's
    no query string available on an upgrade request.
 
+The bootstrap token and the cookie are not interchangeable: each signed
+payload records its purpose, and each check accepts only its own. A token
+taken from a URL is therefore useless as a cookie. A payload with no purpose
+is refused, so a preview opened before an upgrade that introduced the field
+needs one reload from the dashboard.
+
 A request with neither a valid token nor a valid cookie gets a static 401
 HTML response (no Host-derived content interpolated into it, since the Host
 header is attacker-controllable) explaining that the preview needs to be

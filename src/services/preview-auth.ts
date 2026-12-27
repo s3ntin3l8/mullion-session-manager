@@ -27,6 +27,9 @@ import { parseCookieHeader, signPayload, verifySignedPayload } from "./signed-pa
 // the caller against the slug the request's Host header resolved to) as
 // defense in depth on top of the cookie already being host-only per preview
 // subdomain — a token/cookie minted for one preview can't unlock another.
+// Each also carries its `purpose`, so the two can't stand in for each other:
+// without it a bootstrap token lifted from a URL would pass as a cookie for
+// the cookie's far longer lifetime.
 //
 // Pure functions over (secret, rawString), not Fastify decorators/request
 // objects — same reasoning as services/auth.ts's own top-of-file comment:
@@ -84,20 +87,29 @@ export const PREVIEW_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60; // 24h
 // ever actually expire, without refreshing on literally every request.
 export const PREVIEW_COOKIE_REFRESH_AGE_MS = (PREVIEW_COOKIE_MAX_AGE_SECONDS * 1000) / 2;
 
+type PreviewPurpose = "token" | "cookie";
+
 interface PreviewSlugPayload {
+  purpose: PreviewPurpose;
   slug: string;
   issuedAt: number;
 }
 
-function isValidPreviewSlugPayload(value: unknown): value is PreviewSlugPayload {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Partial<PreviewSlugPayload>;
-  return typeof candidate.slug === "string" && typeof candidate.issuedAt === "number";
+function isPayloadFor(purpose: PreviewPurpose) {
+  return (value: unknown): value is PreviewSlugPayload => {
+    if (typeof value !== "object" || value === null) return false;
+    const candidate = value as Partial<PreviewSlugPayload>;
+    return (
+      candidate.purpose === purpose &&
+      typeof candidate.slug === "string" &&
+      typeof candidate.issuedAt === "number"
+    );
+  };
 }
 
 /** Mint a 60-second bootstrap token for `slug` — appended to the iframe URL's query string (see PREVIEW_TOKEN_QUERY_PARAM). */
 export function mintPreviewToken(secret: string, slug: string): string {
-  return signPayload(secret, { slug, issuedAt: Date.now() });
+  return signPayload(secret, { purpose: "token", slug, issuedAt: Date.now() });
 }
 
 /**
@@ -110,18 +122,13 @@ export function mintPreviewToken(secret: string, slug: string): string {
  */
 export function verifyPreviewToken(secret: string, raw: string | undefined, slug: string): boolean {
   if (!raw) return false;
-  const payload = verifySignedPayload(
-    secret,
-    raw,
-    PREVIEW_TOKEN_MAX_AGE_MS,
-    isValidPreviewSlugPayload,
-  );
+  const payload = verifySignedPayload(secret, raw, PREVIEW_TOKEN_MAX_AGE_MS, isPayloadFor("token"));
   return payload !== null && payload.slug === slug;
 }
 
 /** Mint the long-lived preview-access cookie value for `slug`, exchanged for a valid bootstrap token. */
 export function mintPreviewCookie(secret: string, slug: string): string {
-  return signPayload(secret, { slug, issuedAt: Date.now() });
+  return signPayload(secret, { purpose: "cookie", slug, issuedAt: Date.now() });
 }
 
 export interface PreviewCookieCheck {
@@ -154,7 +161,7 @@ export function checkPreviewCookie(
     secret,
     raw,
     PREVIEW_COOKIE_MAX_AGE_SECONDS * 1000,
-    isValidPreviewSlugPayload,
+    isPayloadFor("cookie"),
   );
   if (payload === null || payload.slug !== slug) return { valid: false, shouldRefresh: false };
   const age = Date.now() - payload.issuedAt;

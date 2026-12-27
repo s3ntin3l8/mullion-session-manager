@@ -9,6 +9,7 @@ import {
   verifyPreviewCookie,
   verifyPreviewToken,
 } from "../../src/services/preview-auth.js";
+import { signPayload } from "../../src/services/signed-payload.js";
 
 const SECRET = "test-preview-auth-secret-0123456789";
 const SLUG = "abc-123";
@@ -97,17 +98,21 @@ describe("mintPreviewCookie / verifyPreviewCookie", () => {
     );
   });
 
-  it("rejects a token verified as a cookie and vice versa (distinct max ages notwithstanding, wrong slug still rejects)", () => {
-    // Tokens and cookies share the same wire format (both are
-    // { slug, issuedAt } payloads signed the same way) but different max
-    // ages — a bootstrap token is still only ever read via
-    // verifyPreviewToken and a cookie via verifyPreviewCookie in
-    // preview-proxy.ts, so cross-checking isn't a real code path, but this
-    // pins down that both independently enforce the slug match regardless.
+  it("refuses a bootstrap token sent as the cookie", () => {
     const token = mintPreviewToken(SECRET, SLUG);
-    expect(verifyPreviewToken(SECRET, token, SLUG)).toBe(true);
+    expect(verifyPreviewCookie(SECRET, cookieHeader(token), SLUG)).toBe(false);
+    expect(checkPreviewCookie(SECRET, cookieHeader(token), SLUG).valid).toBe(false);
+  });
+
+  it("refuses a cookie sent as the bootstrap token", () => {
     const cookie = mintPreviewCookie(SECRET, SLUG);
-    expect(verifyPreviewCookie(SECRET, cookieHeader(cookie), SLUG)).toBe(true);
+    expect(verifyPreviewToken(SECRET, cookie, SLUG)).toBe(false);
+  });
+
+  it("refuses a payload without a purpose as both token and cookie", () => {
+    const value = signPayload(SECRET, { slug: SLUG, issuedAt: Date.now() });
+    expect(verifyPreviewToken(SECRET, value, SLUG)).toBe(false);
+    expect(verifyPreviewCookie(SECRET, cookieHeader(value), SLUG)).toBe(false);
   });
 });
 

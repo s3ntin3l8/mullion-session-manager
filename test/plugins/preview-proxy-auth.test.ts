@@ -308,6 +308,26 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
         await app.close();
       });
 
+      it("401s a bootstrap token sent as the preview cookie", async () => {
+        const app = await buildApp();
+        const projectId = await createProjectWithDevServer(
+          app,
+          String(stubPort),
+          DASHBOARD_AUTH_HEADERS,
+        );
+        const slug = await createProjectPreview(app, projectId, DASHBOARD_AUTH_HEADERS);
+
+        const res = await app.inject({
+          method: "GET",
+          url: "/",
+          headers: { host: `preview-${slug}.${PREVIEW_BASE_HOST}` },
+          cookies: { [PREVIEW_COOKIE_NAME]: mintPreviewToken(TEST_SECRET, slug) },
+        });
+        expect(res.statusCode).toBe(401);
+        expect(res.headers["content-type"]).toMatch(/text\/html/);
+        await app.close();
+      });
+
       it("a valid preview cookie proxies normally (200)", async () => {
         const app = await buildApp();
         const projectId = await createProjectWithDevServer(
@@ -352,7 +372,11 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
         // Past PREVIEW_COOKIE_REFRESH_AGE_MS (half of the 24h TTL) but still
         // well within the full TTL itself.
         const agingIssuedAt = Date.now() - 13 * 60 * 60 * 1000; // 13h ago
-        const cookieValue = signPayload(TEST_SECRET, { slug, issuedAt: agingIssuedAt });
+        const cookieValue = signPayload(TEST_SECRET, {
+          purpose: "cookie",
+          slug,
+          issuedAt: agingIssuedAt,
+        });
 
         const res = await app.inject({
           method: "GET",
@@ -389,7 +413,11 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
         const slug = await createProjectPreview(app, projectId, DASHBOARD_AUTH_HEADERS);
 
         const agingIssuedAt = Date.now() - 13 * 60 * 60 * 1000; // 13h ago
-        const cookieValue = signPayload(TEST_SECRET, { slug, issuedAt: agingIssuedAt });
+        const cookieValue = signPayload(TEST_SECRET, {
+          purpose: "cookie",
+          slug,
+          issuedAt: agingIssuedAt,
+        });
 
         const res = await app.inject({
           method: "GET",
@@ -442,7 +470,11 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
         const slug = await createProjectPreview(app, projectId, DASHBOARD_AUTH_HEADERS);
 
         const expiredIssuedAt = Date.now() - 25 * 60 * 60 * 1000; // 25h ago
-        const cookieValue = signPayload(TEST_SECRET, { slug, issuedAt: expiredIssuedAt });
+        const cookieValue = signPayload(TEST_SECRET, {
+          purpose: "cookie",
+          slug,
+          issuedAt: expiredIssuedAt,
+        });
 
         const res = await app.inject({
           method: "GET",
