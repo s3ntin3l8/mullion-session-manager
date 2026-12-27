@@ -455,6 +455,8 @@ export async function startWorkerSession(
     /** The flow's own row fields, written with the session. */
     fields: Partial<typeof tasks.$inferInsert>;
     release: (reason: string) => void | Promise<void>;
+    /** Ends a killed launch (#4436) where `release` would queue it again. */
+    onKilled?: (reason: string) => void;
     /** The row names the session now: the caller must not release after this. */
     onCommitted: () => void;
     log: "task dispatch" | "task retry";
@@ -519,7 +521,8 @@ export async function startWorkerSession(
           ? because(opts.unknownPrefix, "session spawn outcome unknown")
           : result.reason === "host-unsupported" ||
               result.reason === "host-awaiting-approval" ||
-              result.reason === "host-updating"
+              result.reason === "host-updating" ||
+              result.reason === "killed-during-launch"
             ? result.detail
             : because("session spawn failed: ", "session spawn failed");
     // #2621 — the spawn may have landed, so releasing would let the next
@@ -531,7 +534,9 @@ export async function startWorkerSession(
       result.reason === "outcome-unknown" && result.sessionId !== undefined
         ? app.db.select().from(sessions).where(eq(sessions.id, result.sessionId)).get()
         : undefined;
-    if (kept === undefined) {
+    if (result.reason === "killed-during-launch" && opts.onKilled) {
+      opts.onKilled(reason);
+    } else if (kept === undefined) {
       await opts.release(reason);
     } else {
       const adopted = app.db

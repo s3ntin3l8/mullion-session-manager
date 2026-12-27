@@ -140,6 +140,30 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     await app.close();
   });
 
+  it("dispatch fails a task whose worker was killed while launching (#4436)", async () => {
+    const { app, cwd, row, rowNow } = await setup();
+    vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValue({
+      ok: false,
+      reason: "killed-during-launch",
+      detail: "killed while launching",
+      sessionId: 1,
+    });
+
+    await enqueueTask(app, row.id, { auto: false });
+    await dispatchClaimedTask(app, row.id);
+
+    // Not "claimed": that would dispatch it again.
+    expect(rowNow()).toMatchObject({
+      status: "failed",
+      branchName: null,
+      failureReason: "killed while launching",
+    });
+
+    vi.restoreAllMocks();
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("dispatch names the unknown outcome even without a detail", async () => {
     const { app, cwd, row, rowNow } = await setup();
     vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValue({

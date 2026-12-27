@@ -378,6 +378,16 @@ async function reseedTask(
     // back to its own default (agy: Argon).
     ...resolveWorkerSpawnModels(app, task.agentCommand, task, opts.roundReason),
   });
+  if (!result.ok && result.reason === "killed-during-launch") {
+    // #4436 — bind the task to the killed row, as if it was killed just after
+    // the spawn: a reported failure would re-seed it again.
+    app.db
+      .update(tasks)
+      .set({ sessionId: result.sessionId, seedDelivered: false })
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
+      .run();
+    return true;
+  }
   if (!result.ok && result.reason === "outcome-unknown" && result.sessionId !== undefined) {
     // #2637 — the spawn may have landed: createSessionRecord kept the row. Bind
     // the task to it (seedDelivered unknown, so false) rather than report a

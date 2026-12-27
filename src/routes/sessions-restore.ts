@@ -118,11 +118,12 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
           resumeAgentSessionId,
         });
         if (!created.ok) {
-          // The host refused before anything started, and says what to do.
+          // Nothing is left running, and the reason says why.
           if (
             created.reason === "host-unsupported" ||
             created.reason === "host-updating" ||
-            created.reason === "host-awaiting-approval"
+            created.reason === "host-awaiting-approval" ||
+            created.reason === "killed-during-launch"
           ) {
             return reply.conflict(created.detail);
           }

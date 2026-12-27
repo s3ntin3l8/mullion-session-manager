@@ -187,7 +187,9 @@ async function spawnReview(
         { taskId: task.id, reviewCommand, reason: result.reason },
         "task reconcile: review agent spawn failed",
       );
-      if (result.reason !== "outcome-unknown") {
+      // #4436 — a killed reviewer is adopted too: clearing the claim would
+      // respawn what a human just killed.
+      if (result.reason !== "outcome-unknown" && result.reason !== "killed-during-launch") {
         clearReviewSpawnClaim(app, task.id);
         return;
       }

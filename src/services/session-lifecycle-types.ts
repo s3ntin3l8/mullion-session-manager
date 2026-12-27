@@ -360,6 +360,9 @@ export type CreateSessionResult =
   | { ok: false; reason: "child-cap-exceeded" }
   // #4629 — no worker slot for a feature build's part child; the part waits.
   | { ok: false; reason: "no-free-slot"; detail: string }
+  // #4436 — killed before the launch finished: nothing is left running, and the
+  // row stays `killed`.
+  | { ok: false; reason: "killed-during-launch"; detail: string; sessionId: number }
   // Issue #2569 — the chosen host's agent does not negotiate an operation or a
   // launch option this launch needs, so starting it there would silently drop
   // the field. `detail` names the host and the missing option and points at

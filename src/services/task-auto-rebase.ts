@@ -936,7 +936,11 @@ async function rebaseOnHost(
   });
   // #2637 — an unknown outcome keeps the session row: adopt it below like a
   // successful spawn, so the next tick does not spawn a second rebase worker.
-  const kept = !result.ok && result.reason === "outcome-unknown" ? result.sessionId : undefined;
+  // #4436 — a killed one is adopted the same way, so it is not spawned again.
+  const kept =
+    !result.ok && (result.reason === "outcome-unknown" || result.reason === "killed-during-launch")
+      ? result.sessionId
+      : undefined;
   if (!result.ok && kept === undefined) {
     if (hasReviewHandle(task)) {
       app.db
