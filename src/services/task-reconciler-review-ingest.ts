@@ -279,8 +279,8 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                       cleanupFindingsFile: () =>
                         unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
                     });
-                    // A throw keeps the late file unconsumed, so it is retried.
-                    if (result === "deferred") throw new Error("the reviewed head is unknown");
+                    // "deferred" keeps the late file unconsumed, so it is retried.
+                    if (result === "deferred") return result;
                   },
                 });
               }

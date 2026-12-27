@@ -564,7 +564,7 @@ The deadline does not apply to local filesystem checks or to removal itself.
 
 A worktree that fails a check is left in place, and the reason is recorded on
 the session row as `worktreeKeptReason` (`in-use`, `still-running`, `unpushed`,
-`dirty`, `conflicts`, `branch-missing` or `remove-failed`), next to
+`dirty`, `conflicts`, `branch-missing`, `status-failed` or `remove-failed`), next to
 `worktreeBranch`, `worktreeRepoCwd`, `worktreeLastAttemptAt` and, once removed,
 `worktreeReclaimedAt`.
 
@@ -575,6 +575,8 @@ tried. Each row says what to do about it:
 - `unpushed`: push with an upstream — the row has the
   `git push -u origin <branch>` to copy.
 - `dirty`, `conflicts`: commit the work (and push it with `-u`) or discard it.
+- `status-failed`: git status could not be read, so the tree may hold
+  uncommitted work — check the worktree by hand; the sweep tries again.
 - `in-use`, `still-running`: nothing; it goes once nothing runs in it.
 - Any row: **Remove worktree**, for one you have decided to drop. It goes
   through the Git panel's removal route

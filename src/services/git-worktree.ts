@@ -810,11 +810,13 @@ export function deriveTaskBranchName(
 
 export interface RemoveIfCleanResult {
   removed: boolean;
-  /** Set only when `removed` is false. "not-a-repo" covers both "nothing
-   * exists at this path" and "a directory with no `.git` entry" — neither
-   * holds a worktree for a caller to be blocked by. "status-failed" means a
-   * `.git` entry is there but `git status` could not be read (timeout, spawn
-   * error, non-zero exit): the tree may hold uncommitted work. */
+  /** Set only when `removed` is false. "not-a-repo" covers "nothing exists at
+   * this path", "a directory with no `.git` entry" and a `.git` entry that
+   * cannot be resolved or read (a dangling link, an unreadable directory), so
+   * `clearOrphanedTaskWorktree` re-checks with `mayHaveGitEntry` before
+   * deleting. "status-failed" means the `.git` entry resolves but `git status`
+   * could not be read (timeout, spawn error, non-zero exit): the tree may hold
+   * uncommitted work. */
   reason?: "dirty" | "conflicts" | "not-a-repo" | "status-failed" | "remove-failed";
 }
 

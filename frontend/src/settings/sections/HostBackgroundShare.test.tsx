@@ -110,6 +110,7 @@ describe("Settings → Hosts: background share (#4205)", () => {
     expect(screen.queryByLabelText("May borrow up to for box")).toBeNull();
     expect(screen.queryByLabelText("Background memory for box")).toBeNull();
     expect(screen.getByText(/only sets the number of test workers/)).toBeTruthy();
+    expect(cpu().closest("label")?.title).toMatch(/only sets the number of test workers/);
   });
 
   it("offers borrowing but no memory on a Windows host that limits background sessions", async () => {

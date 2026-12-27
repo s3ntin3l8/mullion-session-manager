@@ -63,7 +63,8 @@ export async function ingestLateFindings(
     session: typeof sessions.$inferSelect;
     info: SessionInfo | null;
     backend: SessionBackend;
-    ingest: (parsed: ParsedReviewFindings, finished: boolean) => Promise<void>;
+    /** "deferred": nothing was written yet and nothing failed; ask again next tick. */
+    ingest: (parsed: ParsedReviewFindings, finished: boolean) => Promise<"deferred" | void>;
   },
 ): Promise<void> {
   const { task, session, info, backend } = input;
@@ -143,7 +144,8 @@ export async function ingestLateFindings(
   // (1 min up to 15 min) and is logged per attempt. The file is never dropped:
   // an ingest outage of any length still ends in an ingest once it recovers.
   try {
-    await input.ingest(parsed, derived.status === "finished");
+    // A deferral is no failure: no count, no error log, and the key stays unset.
+    if ((await input.ingest(parsed, derived.status === "finished")) === "deferred") return;
   } catch (err) {
     const prev = lateIngestFailures.get(task.id);
     const count = prev?.key === readKey ? prev.count + 1 : 1;
