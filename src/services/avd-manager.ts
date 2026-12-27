@@ -1,6 +1,7 @@
 // AVD (Android Virtual Device) listing/creation — the counterpart to
 // device-manager.ts's *running* half.
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import { execFile as execFileCb } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -774,8 +775,10 @@ export async function acceptLicenses(
 
     let stdout = "";
     let stderr = "";
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     child.stdout.on("data", (data: Buffer) => {
-      const text = data.toString();
+      const text = outText.write(data);
       stdout += text;
       // Answer each prompt line with "y\n" — detectable by the trailing
       // ": " that sdkmanager prints before waiting for input.
@@ -787,7 +790,7 @@ export async function acceptLicenses(
       }
     });
     child.stderr.on("data", (data: Buffer) => {
-      const text = data.toString();
+      const text = errText.write(data);
       stderr += text;
       for (const line of text.split("\n")) {
         if (line.trim()) opts.onLine?.(line.trim());

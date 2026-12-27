@@ -38,6 +38,7 @@
 // safety net, not a weaker one.
 
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { closeSync, openSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import {
@@ -159,8 +160,9 @@ export function listOwnedDeviceScopes(
     let settled = false;
     const child = spawnChild("systemctl", args, { stdio: ["ignore", "pipe", "ignore"] });
 
+    const outText = new StringDecoder("utf8");
     const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     };
     child.stdout?.on("data", onStdoutData);
 

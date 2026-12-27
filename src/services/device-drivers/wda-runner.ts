@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
@@ -163,16 +164,16 @@ export class WdaRunner {
     this.exitPromise = new Promise<void>((resolve) => {
       markExited = resolve;
     });
-    const onData = (chunk: Buffer | string) => {
-      output = (output + chunk.toString()).slice(-OUTPUT_TAIL_BYTES);
+    const onData = (text: StringDecoder) => (chunk: Buffer | string) => {
+      output = (output + text.write(chunk as Buffer)).slice(-OUTPUT_TAIL_BYTES);
       const step = detectHumanStep(output);
       if (step && !failure) {
         failure = new DeviceActionError(409, step);
         poke();
       }
     };
-    proc.stdout?.on("data", onData);
-    proc.stderr?.on("data", onData);
+    proc.stdout?.on("data", onData(new StringDecoder("utf8")));
+    proc.stderr?.on("data", onData(new StringDecoder("utf8")));
     proc.once("error", (err) => {
       markExited();
       if (generation !== this.generation) return;

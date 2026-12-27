@@ -7,6 +7,7 @@
 // Imports node and git-env.ts only: remote-host-client.ts and the DB-less
 // modules that run on a remote agent depend on that.
 import { spawn as spawnChild, type StdioOptions } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { fetchCwd, groupAlive, openFetchWindow } from "./git-fetch-orphans.js";
 
@@ -210,6 +211,8 @@ function spawnRaw(
       }
     };
 
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     const onStdout = (chunk: Buffer) => {
       if (inv.maxStdoutBytes !== undefined) {
         bytes += chunk.length;
@@ -219,10 +222,10 @@ function spawnRaw(
           return;
         }
       }
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     };
     const onStderr = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr += errText.write(chunk);
     };
     child.stdout?.on("data", onStdout);
     child.stderr?.on("data", onStderr);
@@ -266,8 +269,8 @@ function spawnRaw(
       child.stderr?.off("data", onStderr);
       resolve({
         code: outcome.code,
-        stdout,
-        stderr,
+        stdout: stdout + outText.end(),
+        stderr: stderr + errText.end(),
         timedOut,
         overflowed: outcome.overflowed ?? false,
         spawnError: outcome.spawnError ?? null,

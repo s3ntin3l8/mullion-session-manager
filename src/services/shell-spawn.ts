@@ -45,6 +45,7 @@
  */
 
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export interface ShellSpawnOptions {
   /** The shell to run. */
@@ -115,8 +116,9 @@ export function runShellCapture(options: ShellSpawnOptions): Promise<string | nu
       windowsHide: true,
     });
 
+    const outText = new StringDecoder("utf8");
     const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     };
     child.stdout?.on("data", onStdoutData);
 

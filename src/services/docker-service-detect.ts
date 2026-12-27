@@ -1,4 +1,5 @@
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -183,11 +184,13 @@ function runDocker(args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Promise<strin
       finish(null);
     }, timeoutMs);
 
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr += errText.write(chunk);
     });
     child.on("error", (err) => {
       warn("docker spawn error", err);

@@ -524,3 +524,34 @@ describe("MullionSocketClient", () => {
     });
   });
 });
+
+describe("MullionSocketClient split characters (#4448)", () => {
+  it("reassembles 3- and 4-byte characters split between two socket chunks", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "mullion-split-"));
+    const socketPath = path.join(dir, "s.sock");
+    const content = "ä ─ 😀 end";
+    const server = await listen(socketPath);
+    server.on("connection", (socket) => {
+      readLines(socket, (msg) => {
+        const { id } = msg as { id?: unknown };
+        if (id === undefined) return;
+        const reply = Buffer.from(
+          `${JSON.stringify({ id, ok: true, status: 200, result: { content } })}\n`,
+        );
+        const cuts = [reply.indexOf("─") + 1, reply.indexOf("😀") + 2];
+        socket.write(reply.subarray(0, cuts[0]));
+        setTimeout(() => socket.write(reply.subarray(cuts[0], cuts[1])), 20);
+        setTimeout(() => socket.write(reply.subarray(cuts[1])), 40);
+      });
+    });
+    const client = new MullionSocketClient({ socketPath });
+    try {
+      await client.connect();
+      await expect(client.request("files.read", {})).resolves.toMatchObject({ content });
+    } finally {
+      client.close();
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

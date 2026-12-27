@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 // A physical iPhone's device log, streamed by `pymobiledevice3 syslog live`
 // (an optional host tool). Nothing constructs this yet; the physical driver's
@@ -147,8 +148,9 @@ export class IosSyslog {
       this.proc = null;
       this.scheduleRestart();
     };
+    const text = new StringDecoder("utf8");
     proc.stdout?.on("data", (chunk) => {
-      if (this.proc === proc) this.push(chunk.toString());
+      if (this.proc === proc) this.push(text.write(chunk as Buffer));
     });
     proc.on("exit", onEnd);
     proc.on("error", onEnd);

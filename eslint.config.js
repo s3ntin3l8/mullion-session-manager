@@ -9,6 +9,25 @@ export default tseslint.config(
     rules: sharedTypescriptRules,
   },
   {
+    // A chunk can end inside a multi-byte character, so decoding chunks one by
+    // one corrupts text (#4448): use `stream.setEncoding("utf8")`, or one
+    // `StringDecoder` per stream.
+    files: ["src/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.object.name='chunk'][callee.property.name='toString'][arguments.length=0]",
+          "CallExpression[callee.object.name='chunk'][callee.property.name='toString'][arguments.0.value='utf8']",
+          "AssignmentExpression[operator='+='] > CallExpression.right[callee.name='String'][arguments.0.name='chunk']",
+        ].map((selector) => ({
+          selector,
+          message: "Decode a stream with setEncoding or one StringDecoder, not chunk by chunk.",
+        })),
+      ],
+    },
+  },
+  {
     // src/hooks/*.mjs and *.js (issues #174/#175), src/mcp/*.mjs (issue
     // #271), and src/cli/*.mjs (Phase 4, #134) are plain JavaScript, not
     // TypeScript — see their own header comments for why (loaded directly

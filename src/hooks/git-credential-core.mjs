@@ -63,8 +63,9 @@ export function requestGithubToken(socketPath, hookToken, timeoutMs = TOKEN_REQU
       return;
     }
     let buffer = "";
+    socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+      buffer += chunk;
       const newline = buffer.indexOf("\n");
       if (newline === -1) return;
       try {

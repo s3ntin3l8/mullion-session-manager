@@ -251,6 +251,7 @@ export class MullionSocketClient extends EventEmitter {
         }
         socket.on("error", (err) => this._onError(err));
         socket.on("close", () => this._onClose());
+        socket.setEncoding("utf8");
         socket.on("data", (chunk) => this._onData(chunk));
         socket.write(`${JSON.stringify(this.token ? { token: this.token } : {})}\n`);
         this.socket = socket;
@@ -260,7 +261,7 @@ export class MullionSocketClient extends EventEmitter {
   }
 
   _onData(chunk) {
-    this.buffer += chunk.toString("utf8");
+    this.buffer += chunk;
     let newlineIndex = this.buffer.indexOf("\n");
     while (newlineIndex !== -1) {
       const line = this.buffer.slice(0, newlineIndex);

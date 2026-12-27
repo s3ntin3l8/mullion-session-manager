@@ -1,4 +1,5 @@
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -220,16 +221,18 @@ function runOpencode(cwd: string, args: string[]): Promise<OpencodeResult> {
     // happens via the API/UI instead — see git-worktree.ts's own note).
     const child = spawnChild("opencode", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
 
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
     const onStdoutData = (chunk: Buffer) => {
       if (overCap) return;
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
       if (stdout.length > MAX_TRANSFER_STDOUT_BYTES) {
         overCap = true;
         child.kill();
       }
     };
     const onStderrData = (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr += errText.write(chunk);
     };
     child.stdout?.on("data", onStdoutData);
     child.stderr?.on("data", onStderrData);
@@ -267,6 +270,8 @@ function runOpencode(cwd: string, args: string[]): Promise<OpencodeResult> {
     });
     child.on("close", (code) => {
       clearKillTimer();
+      stdout += outText.end();
+      stderr += errText.end();
       if (overCap) {
         finish({ code: null, stdout, stderr: stderr || "output exceeded size cap" });
         return;

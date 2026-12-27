@@ -1,4 +1,5 @@
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { Adb } from "@yume-chan/adb";
 import { AdbServerClient } from "@yume-chan/adb";
 import { AdbServerNodeTcpConnector } from "@yume-chan/adb-server-node-tcp";
@@ -1439,8 +1440,9 @@ export class DeviceManager {
       return;
     }
     let stderr = "";
+    const errText = new StringDecoder("utf8");
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length <= ADB_STDERR_LIMIT) stderr += chunk.toString();
+      if (stderr.length <= ADB_STDERR_LIMIT) stderr += errText.write(chunk);
     });
     child.on("error", (error) => report({ ok: false, error, stderr: clipStderr(stderr) }));
     child.on("exit", (code, signal) =>

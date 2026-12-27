@@ -1,4 +1,5 @@
 import { spawn as spawnChild, spawnSync } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
 import {
@@ -363,6 +364,7 @@ function runDiffProcess(args: string[]): Promise<{ out: string | null; code: num
     };
 
     let stdoutBytes = 0;
+    const outText = new StringDecoder("utf8");
     const onStdoutData = (chunk: Buffer) => {
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > FILE_DIFF_MAX_BYTES) {
@@ -373,7 +375,7 @@ function runDiffProcess(args: string[]): Promise<{ out: string | null; code: num
         finish(stdout + FILE_DIFF_TRUNCATED_MARKER, 0);
         return;
       }
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     };
     child.stdout?.on("data", onStdoutData);
 
@@ -388,6 +390,7 @@ function runDiffProcess(args: string[]): Promise<{ out: string | null; code: num
     });
     child.on("close", (code) => {
       clearKillTimer();
+      stdout += outText.end();
       // git diff exit codes: 0 = no differences found, 1 = differences
       // found, >1 = error. Either 0 or 1 is valid — stdout content is the
       // patch in both cases (empty when exit 0, populated when exit 1).

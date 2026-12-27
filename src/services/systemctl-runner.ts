@@ -1,4 +1,5 @@
 import { spawn as spawnChild, type ChildProcess } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 // Shared `systemctl --user` spawn plumbing — kept in its own module (not
 // session-process.ts) so cgroup-inventory.ts can use it without an import
@@ -137,8 +138,9 @@ export function runSystemctl(
     const child = spawnChild("systemctl", args, {
       stdio: capture ? ["ignore", "pipe", "ignore"] : "ignore",
     });
+    const outText = new StringDecoder("utf8");
     const onStdoutData = (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout += outText.write(chunk);
     };
     child.stdout?.on("data", onStdoutData);
 

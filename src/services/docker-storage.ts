@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type {
   DockerStorageStatus,
@@ -264,20 +265,22 @@ async function runDocker(
       finish(new Error(DOCKER_TIMEOUT_ERROR));
     }, timeoutMs);
     timer.unref();
-    const append = (current: string, chunk: Buffer) => {
+    const outText = new StringDecoder("utf8");
+    const errText = new StringDecoder("utf8");
+    const append = (current: string, chunk: Buffer, text: StringDecoder) => {
       outputBytes += chunk.byteLength;
       if (outputBytes > outputLimitBytes) {
         child.kill("SIGKILL");
         finish(new Error("Docker output exceeded the 1 MiB limit"));
         return current;
       }
-      return current + chunk.toString("utf8");
+      return current + text.write(chunk);
     };
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout = append(stdout, chunk);
+      stdout = append(stdout, chunk, outText);
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      stderr = append(stderr, chunk);
+      stderr = append(stderr, chunk, errText);
     });
     child.on("error", (error) => finish(error));
     child.on("close", (code) => {
