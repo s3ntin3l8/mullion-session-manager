@@ -424,7 +424,7 @@ export interface SessionBackend {
     opts?: { fromOrigin?: boolean; unsigned?: boolean },
   ): Promise<WorktreeResult | null>;
   // #484 — lists this host's own on-disk task-worktree directories, for the
-  // primary's boot-time orphan sweep (plugins/task-watcher.ts). See
+  // primary's orphan sweep (task-worktree-sweep.ts). See
   // git-worktree.ts's listTaskWorktreeDirs doc comment for what "task
   // worktree" means here and why this can't distinguish orphan from in-use
   // on its own.
@@ -446,7 +446,11 @@ export interface SessionBackend {
   // worktrees in `orphanPaths` on whichever host owns `cwd`'s filesystem.
   // Deliberately takes a caller-computed delete list, not just `cwd` — see
   // git-worktree.ts's pruneWorktrees doc comment for why.
-  pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult>;
+  pruneWorktrees(
+    cwd: string,
+    orphanPaths: string[],
+    finishRemovalPaths?: string[],
+  ): Promise<PruneWorktreesResult>;
   // Phase 6's 6.8 (issue #283) — task-claim.ts's pre-claim orphan clearing;
   // see git-worktree.ts's clearOrphanedTaskWorktree doc comment for why
   // this (unlike removeWorktreeIfClean) also deletes the branch ref.
@@ -829,8 +833,12 @@ class LocalBackend implements SessionBackend {
     return removeWorktreeIfClean(worktreePath, parentCwd);
   }
 
-  pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
-    return pruneWorktrees(cwd, orphanPaths);
+  pruneWorktrees(
+    cwd: string,
+    orphanPaths: string[],
+    finishRemovalPaths?: string[],
+  ): Promise<PruneWorktreesResult> {
+    return pruneWorktrees(cwd, orphanPaths, finishRemovalPaths);
   }
 
   clearOrphanedTaskWorktree(
@@ -1399,10 +1407,14 @@ export class RemoteBackend implements SessionBackend {
     );
   }
 
-  pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
+  pruneWorktrees(
+    cwd: string,
+    orphanPaths: string[],
+    finishRemovalPaths?: string[],
+  ): Promise<PruneWorktreesResult> {
     return this.changedWorktrees(
       "worktree prune",
-      this.client.git.pruneWorktrees(cwd, orphanPaths),
+      this.client.git.pruneWorktrees(cwd, orphanPaths, finishRemovalPaths),
     );
   }
 

@@ -109,8 +109,12 @@ export async function pruneCheckouts(
   app: FastifyInstance,
   ref: { projectId?: number | null; hostId: string; cwd: string },
   orphanPaths: string[],
+  finishRemovalPaths?: string[],
 ): Promise<PruneWorktreesResult> {
-  const result = await resolveBackend(app, ref.hostId).pruneWorktrees(ref.cwd, orphanPaths);
+  const backend = resolveBackend(app, ref.hostId);
+  const result = await (finishRemovalPaths
+    ? backend.pruneWorktrees(ref.cwd, orphanPaths, finishRemovalPaths)
+    : backend.pruneWorktrees(ref.cwd, orphanPaths));
   for (const worktreePath of result.removed) {
     await releaseBrowsers(app, { ...ref, worktreePath });
   }

@@ -1,4 +1,5 @@
 import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
+import { isSweepRemovingTaskWorktree, whileTaskRebases } from "./task-worktree-busy.js";
 import { CLEARED_BASE_CONFLICT_REPEATS } from "./task-base-conflict.js";
 import { claimHostStep, withHostSteps } from "./host-holds.js";
 import { and, eq, gt, inArray, isNotNull } from "drizzle-orm";
@@ -528,7 +529,9 @@ export async function attemptAutoRebase(
     // Issue #4351 — one step, and none of it on a held host.
     const hostId = resolveTaskWorkerHost(app, task);
     if (!claimHostStep(hostId, `rebasing task #${task.issueNumber ?? task.id}`)) return "waiting";
-    return rebaseOnHost(...args);
+    // #2220 — the worktree sweep is removing this task's worktree right now.
+    if (isSweepRemovingTaskWorktree(task.id)) return "waiting";
+    return whileTaskRebases(task.id, () => rebaseOnHost(...args));
   });
 }
 

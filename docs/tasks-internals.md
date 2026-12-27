@@ -2846,6 +2846,42 @@ logged at `warn` with its reason: a recurring `unlinked` line means a spawn path
 is still leaking, and the fix belongs there, not in the sweep. Dismissing an
 `exited` one is logged at `info`.
 
+### Leftover task worktrees (#2220)
+
+The cleanup a task's end triggers (`task-cleanup.ts`) tries to remove its
+worktree once. It is refused for a dirty tree and fails on a host that is
+offline or slow. `task-worktree-sweep.ts` tries again: two minutes after boot,
+then every 30 minutes, one pass at a time, only while Task Master is enabled.
+
+It lists the `mullion-task-*` folders under `.mullion-worktrees/` of every
+checkout of every project: on the project's own host, and on each registered
+host in `hostCwds`, at that host's path. A folder is **kept** when:
+
+- the task id in its name, or a task recording exactly that path, still needs
+  it: `claimed`, `in_progress`, `reviewing`, a queued retry in `ready`, or a
+  `done` task inside its rebase window. The id matters because a task placed on
+  another host has the project's own path on its row until its dispatch ends.
+- its task is held as `off-branch`: the folder may hold the only reference to a
+  commit a person has to recover.
+- a session on that host still uses it, or may (`sessionsUsingWorktree`).
+- it is dirty or conflicted, with the one exception below.
+
+The exception is a removal that was cut off halfway, which leaves a tree that
+reads as dirty for good. For a `done` task whose pull request is merged, the
+owning host removes the folder when `git status` reports nothing but deleted
+tracked files: nothing modified, staged, untracked or conflicted. The primary
+asks for this with `finishRemovalPaths` on `/internal/git-worktree/prune`; an
+agent that predates the field ignores it and keeps the folder. The branch is
+never deleted.
+
+A folder being removed is marked (`task-worktree-busy.ts`), so a dispatch or an
+auto-rebase of that task waits for the next tick, and reopening it (Send back,
+a CI or conflict fix) is refused meanwhile. A folder whose rebase is running, or
+whose task was just reopened, is left alone. A host held for an update takes no step. An unreachable,
+busy or too old host ends the pass for that host alone; any other error skips
+one project. A pass logs at `info` when it removed something or the set of kept
+folders changed, else at `debug`.
+
 ### Reviewing tasks whose PR ends (#2103, #2140)
 
 A `reviewing` task whose PR ends on GitHub is ended by `endReviewingOnPrState`

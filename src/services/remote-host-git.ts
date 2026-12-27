@@ -125,8 +125,12 @@ const GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS =
 const GIT_REMOVE_LISTED_REQUEST_TIMEOUT_MS =
   GIT_REFS_TIMEOUT_MS + GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS;
 /** pruneWorktrees: one prune, then removeWorktreeIfClean per orphan, in turn. */
-const gitPruneRequestTimeoutMs = (orphans: number): number =>
-  WORKTREE_GIT_TIMEOUT_MS + orphans * REMOVE_IF_CLEAN_WORST_CASE_MS + 30_000;
+const gitPruneRequestTimeoutMs = (orphans: number, finishing: number): number =>
+  WORKTREE_GIT_TIMEOUT_MS +
+  orphans * REMOVE_IF_CLEAN_WORST_CASE_MS +
+  // A cut-off removal asks git twice more before it removes.
+  finishing * 2 * WORKTREE_GIT_TIMEOUT_MS +
+  30_000;
 /** pruneWorktreeMetadata: one `git worktree prune`. */
 const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
 /** clearOrphanedTaskWorktree (#4350), in git calls that run in sequence: one
@@ -478,11 +482,16 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * `PruneWorktreesResult` shape. See git-worktree.ts's pruneWorktrees doc
      * comment for why this takes an explicit delete list rather than
      * figuring out orphans on the agent side. */
-    pruneWorktrees(cwd: string, orphanPaths: string[]): Promise<PruneWorktreesResult> {
+    pruneWorktrees(
+      cwd: string,
+      orphanPaths: string[],
+      finishRemovalPaths?: string[],
+    ): Promise<PruneWorktreesResult> {
       return request(
         "/internal/git-worktree/prune",
-        jsonPost({ cwd, orphanPaths }),
-        gitPruneRequestTimeoutMs(orphanPaths.length),
+        // An agent that predates `finishRemovalPaths` drops it and keeps the folder.
+        jsonPost({ cwd, orphanPaths, finishRemovalPaths }),
+        gitPruneRequestTimeoutMs(orphanPaths.length, finishRemovalPaths?.length ?? 0),
       );
     },
 

@@ -673,6 +673,21 @@ describe("RemoteHostClient", () => {
     );
   });
 
+  it("sends the cut-off removals to finish along with the orphans to prune (#2220)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { removed: [], skipped: [] }));
+    await client().git.pruneWorktrees("/x/y", ["/x/y/o"], ["/x/y/o"]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://example.invalid:1234/internal/git-worktree/prune",
+      expect.objectContaining({
+        body: JSON.stringify({
+          cwd: "/x/y",
+          orphanPaths: ["/x/y/o"],
+          finishRemovalPaths: ["/x/y/o"],
+        }),
+      }),
+    );
+  });
+
   it("prunes remote worktree metadata via /internal/git-worktree/prune-metadata (issue #442)", async () => {
     const result = { pruned: true };
     fetchMock.mockResolvedValue(jsonResponse(200, result));

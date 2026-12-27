@@ -2405,20 +2405,16 @@ Restricted to the same closed `mullion/task-<id>-<slug>` namespace
 `SessionBackend.resumeTaskWorktree` → `/internal/git-worktree/resume`
 (`#484`), the same way create/remove/prune already did.
 
-The boot-time sweep prunes worktrees left behind by a crash or an
-out-of-band `rm -rf`, now for a remote-hosted project too (`#484`) — every
-project is grouped by host and swept via `SessionBackend`
-(`listTaskWorktreeDirs`/`pruneWorktrees`, both proxying to
-`/internal/git-worktree/*`) rather than reading the primary's own
-filesystem directly. A host that's unreachable at boot just has its orphan
-cleanup deferred (claim-time `clearOrphanedTaskWorktree`, already
-remote-capable since `#283`, remains the correctness backstop), not lost —
-see `src/plugins/task-watcher.ts`'s own doc comment. Everything else in
+A periodic sweep removes worktrees left behind by a failed cleanup, a crash or
+an out-of-band `rm -rf`, on every host a project has a path on. A host that is
+unreachable is tried again on the next pass. See
+[`tasks-internals.md`](tasks-internals.md#leftover-task-worktrees-2220).
+Everything else in
 this section — create, the clean-check removal above, and the reconciler's
 own steady-state cleanup — proxies to a remote host via the same
 `SessionBackend`/`/internal/*` pattern the rest of Mullion's remote-host
 support uses. See `src/services/git-worktree.ts` and
-`src/plugins/task-watcher.ts` for the implementation and their own
+`src/services/task-worktree-sweep.ts` for the implementation and their own
 extensive design comments.
 
 ## Known limitations
@@ -2441,7 +2437,7 @@ extensive design comments.
   `APPROVE`. If a repo's required-review rule is CODEOWNERS-driven instead,
   the reviewer App's approval satisfies nothing and the PR stays `blocked`
   regardless of how clean the review agent's verdict is.
-- **Promotion, issue ingest, the boot-time orphan sweep, Retry, and
+- **Promotion, issue ingest, the orphan sweep, Retry, and
   review-findings/commit-title ingestion and seeding all now work for
   remote-hosted projects (`#484`, `#760`, `#778`).** The one remaining gap
   is version skew: a remote host running an agent build older than the

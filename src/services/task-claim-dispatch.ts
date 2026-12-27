@@ -34,6 +34,7 @@ import {
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
 import { failQueuedTask } from "./task-queue-fail.js";
+import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
 
 // Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
@@ -284,6 +285,8 @@ export async function dispatchClaimedTask(
   taskId: number,
   hooks: DispatchHooks = {},
 ): Promise<DispatchTaskOutcome> {
+  // #2220 — the sweep is removing a leftover where the worktree goes.
+  if (isSweepRemovingTaskWorktree(taskId)) return { ok: false, reason: "not-queued" };
   // Issue #4351 — the launch is one step on the host it is placed on.
   return withHostSteps(() => dispatchToHost(app, taskId, hooks));
 }
