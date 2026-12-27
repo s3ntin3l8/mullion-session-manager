@@ -217,7 +217,9 @@ function FileEditorBody({
   );
 
   const openFile = useCallback(
-    async (filePath: string, opts: { onlyIfClean?: boolean } = {}) => {
+    // `onlyIfClean` is a background reload of the open file; `discard` replaces
+    // unsaved text on purpose. Anything else is a navigation.
+    async (filePath: string, opts: { onlyIfClean?: boolean; discard?: boolean } = {}) => {
       const seq = ++openSeq.current;
       setActionError(null);
       setConflict(false);
@@ -235,11 +237,11 @@ function FileEditorBody({
       try {
         const loaded = await api.readProjectFile(projectId, filePath, refTarget(checkout));
         if (seq !== openSeq.current) return;
-        // A background reload (the file changed on disk) was started when there was
-        // no draft; the user may have typed while the read was in flight. Never
-        // replace that: surface the change as a conflict instead.
-        if (opts.onlyIfClean && dirtyRef.current) {
-          setConflict(true);
+        // The user may have typed while the read was in flight. Never replace
+        // that: a reload surfaces the change as a conflict instead.
+        if (!opts.discard && dirtyRef.current) {
+          if (opts.onlyIfClean) setConflict(true);
+          else setActionError(`${filePath} was not opened because of unsaved changes.`);
           return;
         }
         setFile(loaded);
@@ -250,11 +252,22 @@ function FileEditorBody({
       } catch (err) {
         if (seq !== openSeq.current) return;
         const code = err instanceof ApiError ? err.code : undefined;
+        const nonTextCode = code === "too_large" || code === "binary" ? code : undefined;
+        // A failed reload says nothing about the copy on screen: keep it. A file
+        // that turned binary or too large may still replace a clean one.
+        if (opts.onlyIfClean && (!nonTextCode || dirtyRef.current)) {
+          setActionError(errorMessage(err, `Couldn't reload ${filePath}`));
+          return;
+        }
+        if (!opts.discard && dirtyRef.current) {
+          setActionError(`${filePath} was not opened because of unsaved changes.`);
+          return;
+        }
         setFile(null);
         setDraft("");
-        if (code === "too_large" || code === "binary") {
+        if (nonTextCode) {
           setFileNote(null);
-          setNonText({ path: filePath, reason: code });
+          setNonText({ path: filePath, reason: nonTextCode });
         } else {
           setNonText(null);
           setFileNote(errorMessage(err, `Couldn't open ${filePath}`));
@@ -401,13 +414,13 @@ function FileEditorBody({
     setActionError(null);
     setConflict(false);
     // The base was stale: show what is on disk now.
-    if (conflict) void openFile(file.path);
+    if (conflict) void openFile(file.path, { onlyIfClean: true });
   }, [file, conflict, projectId, checkout, openFile]);
 
   const handleReload = useCallback(() => {
     if (!file) return;
     deleteDraft(projectId, checkout, file.path);
-    void openFile(file.path);
+    void openFile(file.path, { discard: true });
   }, [file, projectId, checkout, openFile]);
 
   // The open file can change under us — an agent in a terminal edits it. While
