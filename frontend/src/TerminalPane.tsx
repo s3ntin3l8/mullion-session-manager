@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { IDisposable } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -42,7 +42,8 @@ import { useTerminalSearch } from "./hooks/useTerminalSearch.js";
 import { TerminalFindBar } from "./terminal-pane/TerminalFindBar.js";
 import { TerminalToasts } from "./terminal-pane/TerminalToasts.js";
 import { quotePastedPath } from "./terminal-pane/quote-paste-path.js";
-import { TerminalLinkTooltip } from "./terminal-pane/TerminalLinkTooltip.js";
+import { TerminalLinkTooltip, type LinkTooltipState } from "./terminal-pane/TerminalLinkTooltip.js";
+import { TerminalLinkMenu, type LinkChoice } from "./terminal-pane/TerminalLinkMenu.js";
 import { VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
 import { droppedFiles } from "./lib/dropped-files.js";
 import { hasFileDrag, readFileDrag } from "./lib/fileDrag.js";
@@ -298,12 +299,10 @@ export function TerminalPane(props: {
   // hard-wrapped link is reconstructed by heuristic (see that module's own
   // header), so the tooltip is the safety affordance, not a decoration —
   // see TerminalLinkTooltip.tsx's own doc comment.
-  const [linkTooltip, setLinkTooltip] = useState<{
-    text: string;
-    rowCount: number;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [linkTooltip, setLinkTooltip] = useState<LinkTooltipState | null>(null);
+  // Set by a click on a link that may be cut off (TerminalLinkMenu.tsx).
+  const [linkChoice, setLinkChoice] = useState<LinkChoice | null>(null);
+  const closeLinkChoice = useCallback(() => setLinkChoice(null), []);
   // Narrow-pane font auto-fit — the server's MIN_TERMINAL_COLS/ROWS floor
   // (issue: prompt runs off the edge of a pane narrower than that floor),
   // learned from the `minCols`/`minRows` carried on every GeometryMessage
@@ -674,13 +673,14 @@ export function TerminalPane(props: {
     const prefs = prefsRef.current;
     const fontFamily = `'${prefs.fontFamily}', 'Geist Mono', monospace`;
 
-    // hoverLink / leaveLink / activateLink / activateOscLink — bodies in
-    // mountLinks.ts, created here (before Terminal construction) under the
-    // same names the linkHandler option and the link providers close over.
+    // Link closures — bodies in mountLinks.ts, created here (before Terminal
+    // construction) under the same names the linkHandler option and the link
+    // providers close over.
     const { hoverLink, leaveLink, activateLink, activateOscLink } = attachMountLinks({
       container,
       isCoarsePointer,
       setLinkTooltip,
+      setLinkChoice,
     });
 
     const term = new Terminal({
@@ -778,15 +778,15 @@ export function TerminalPane(props: {
       provideLinks: (bufferLineNumber, callback) => {
         const links = computeLinksForRow(linkBuffer, bufferLineNumber - 1);
         callback(
-          links.map((link) => ({
+          links.map(({ startCol, endCol, text, rowCount, longerText }) => ({
             range: {
-              start: { x: link.startCol + 1, y: bufferLineNumber },
-              end: { x: link.endCol, y: bufferLineNumber },
+              start: { x: startCol + 1, y: bufferLineNumber },
+              end: { x: endCol, y: bufferLineNumber },
             },
-            text: link.text,
+            text,
             decorations: { pointerCursor: true, underline: true },
-            activate: activateLink,
-            hover: (event) => hoverLink(event, link.text, link.rowCount),
+            activate: (event: MouseEvent) => activateLink(event, text, longerText),
+            hover: (event) => hoverLink(event, text, rowCount, longerText !== undefined),
             leave: leaveLink,
           })),
         );
@@ -1647,6 +1647,7 @@ export function TerminalPane(props: {
       wsRef.current = null;
       pendingOscRef.current = null;
       setLinkTooltip(null);
+      setLinkChoice(null);
       refitRef.current = () => {};
       unregisterTerminalRepaint(props.params.sessionId);
       if (registersInput) unregisterTerminalInput(props.params.sessionId, inputHandle);
@@ -2262,6 +2263,7 @@ export function TerminalPane(props: {
         voiceError={voiceController.error}
       />
       <TerminalLinkTooltip tooltip={linkTooltip} />
+      {linkChoice && <TerminalLinkMenu choice={linkChoice} onClose={closeLinkChoice} />}
     </div>
   );
 }

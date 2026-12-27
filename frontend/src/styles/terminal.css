@@ -1006,6 +1006,29 @@
   font-size: 0.65625rem;
 }
 
+/* TerminalLinkMenu.tsx: the choice between a terminal link that may be cut
+   off and its longer form. Both addresses must be readable in full. */
+.pane-tab-overflow-menu.terminal-link-menu {
+  width: max-content;
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  z-index: 1000;
+}
+.terminal-link-menu .pane-tab-overflow-item {
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-family: "Geist Mono", monospace;
+}
+@media (pointer: coarse) {
+  .terminal-link-menu .pane-tab-overflow-item {
+    min-height: 44px;
+  }
+}
+
 /* Issue #2245 — SetupBadge (ui/SetupBadge.tsx): the project setup recipe's
    status on a session tab and its task card; the button opens the log. */
 .setup-badge {

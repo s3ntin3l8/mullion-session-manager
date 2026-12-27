@@ -14,10 +14,18 @@
 // clicking it silently opens a truncated, WRONG destination
 // (`https://github.com/s3ntin3l8/mullion-session` instead of the full PR
 // URL). This module replaces that addon with a link provider that also
-// reconstructs hard-wrapped URLs, under a heuristic designed so its only
-// failure mode is "no link" — never "link to the wrong place". Terminal
+// reconstructs hard-wrapped URLs, under a heuristic designed to fail toward
+// not joining rather than toward "link to the wrong place". Terminal
 // transcripts carry model-generated and remote content, so an over-eager
 // join is strictly worse than the bug being fixed.
+//
+// Not joining has its own failure: the first row's fragment stays a link and
+// is a shortened, wrong address (a number-only rest, the end of a commit
+// hash, a narrow panel with no corroborating row — #1183). Loosening the
+// join rules would create wrong links, and hiding doubtful ones would remove
+// correct ones, so a doubtful link keeps its text and also carries the
+// possible longer address (`longerText`, see `possibleLongerUrl`); the UI
+// asks which of the two to open. Nothing longer is ever opened unasked.
 //
 // --- Why the heuristic below is NOT "row ends near term.cols" ---
 //
@@ -594,6 +602,9 @@ export interface ComputedLink {
   text: string;
   /** How many buffer rows this link's full match was reconstructed from. */
   rowCount: number;
+  /** Set when `text` may be cut off: `text` plus the start of the next row.
+   * Not joined — the caller must ask before opening either. */
+  longerText?: string;
 }
 
 /**
@@ -614,6 +625,55 @@ export function isSafeLinkUrl(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Open a printed link, if its scheme is allowed. Shared by a direct click
+ * and by TerminalLinkMenu.tsx's choice. */
+export function openLink(url: string) {
+  if (!isSafeLinkUrl(url)) return;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** The border glyph a row starts with, or "" for plain (or no) indentation. */
+function borderOf(rawText: string): string {
+  return (rawText.match(GUTTER_RE)?.[0] ?? "").trim();
+}
+
+/**
+ * The longer address `link` (a one-row URL on row `y`) may really be, when it
+ * is doubtful: it ends where the row's text ends, the next row has the same
+ * border and opens with URL characters (not a new URL), and that opening
+ * chunk would not have fitted on this row, measured against the longest row
+ * nearby. A row with room to spare was not broken there.
+ */
+function possibleLongerUrl(
+  buf: LinkBufferSource,
+  y: number,
+  link: { text: string; endCol: number },
+): string | undefined {
+  const line = buf.getLine(y);
+  const nextRaw = buf.getLine(y + 1)?.translateToString(true);
+  if (!line || nextRaw === undefined) return undefined;
+  const raw = line.translateToString(true);
+  const { edge } = contentEdge(raw);
+  if (link.endCol !== stringOffsetToColumn(line, 0, edge)) return undefined;
+  if (borderOf(nextRaw) !== borderOf(raw)) return undefined;
+
+  const body = contentEdge(stripGutter(nextRaw).stripped).stripped;
+  if (NEW_SCHEME_RE.test(body)) return undefined;
+  const prefix = eligiblePrefix(body, URL_MIDDLE_CHAR_RE);
+  const breakIdx = prefix.search(WRAP_BREAK_CHAR_RE);
+  const chunkLength = breakIdx < 0 ? prefix.length : breakIdx + 1;
+
+  let longest = edge;
+  for (let dy = -CORROBORATION_WINDOW; dy <= CORROBORATION_WINDOW; dy++) {
+    const other = buf.getLine(y + dy)?.translateToString(true);
+    if (other !== undefined) longest = Math.max(longest, contentEdge(other).edge);
+  }
+  if (edge + chunkLength <= longest) return undefined;
+
+  const longer = (link.text + prefix).match(URL_REGEX)?.[0];
+  return longer && longer.length > link.text.length ? longer : undefined;
 }
 
 /**
@@ -646,13 +706,19 @@ export function computeLinksForRow(buf: LinkBufferSource, y: number): ComputedLi
     const rowRanges = mapOffsetsToRows(buf, segments, startOffset, endOffset);
     const forThisRow = rowRanges.find((r) => r.row === y);
     if (!forThisRow) continue;
-    links.push({
+    const link: ComputedLink = {
       row: y,
       startCol: forThisRow.startCol,
       endCol: forThisRow.endCol,
       text: matchText,
       rowCount: rowRanges.length,
-    });
+    };
+    // Joined links stay as they are; only a one-row link can be doubtful.
+    if (link.rowCount === 1) {
+      const longerText = possibleLongerUrl(buf, y, link);
+      if (longerText) link.longerText = longerText;
+    }
+    links.push(link);
   }
   return links;
 }

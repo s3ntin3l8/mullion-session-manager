@@ -181,4 +181,14 @@ describe("terminalLinks against a real xterm Terminal", () => {
     expect(links4).toHaveLength(1);
     expect(links4[0].text).toBe(links[0].text);
   });
+
+  it("offers the longer address when a number-only rest is left unjoined (#1183)", async () => {
+    const row0 = "see https://github.com/octo/some-repo/pull/";
+    const narrowTerm = new Terminal({ cols: 50, rows: 30, allowProposedApi: true });
+    await write(narrowTerm, `${row0}\r\n711\r\n`);
+
+    const [link] = computeLinksForRow(asBufferSource(narrowTerm), 0);
+    expect(link.text).toBe("https://github.com/octo/some-repo/pull/");
+    expect(link.longerText).toBe("https://github.com/octo/some-repo/pull/711");
+  });
 });

@@ -7,18 +7,19 @@
 // stayed in the effect.
 
 import type { Dispatch, SetStateAction } from "react";
-import { isSafeLinkUrl } from "../lib/terminalLinks.js";
+import { isSafeLinkUrl, openLink } from "../lib/terminalLinks.js";
+import type { LinkChoice } from "./TerminalLinkMenu.js";
+import type { LinkTooltipState } from "./TerminalLinkTooltip.js";
 
 export interface MountLinksDeps {
   container: HTMLElement;
   isCoarsePointer: boolean;
-  setLinkTooltip: Dispatch<
-    SetStateAction<{ text: string; rowCount: number; x: number; y: number } | null>
-  >;
+  setLinkTooltip: Dispatch<SetStateAction<LinkTooltipState | null>>;
+  setLinkChoice: Dispatch<SetStateAction<LinkChoice | null>>;
 }
 
 export function attachMountLinks(deps: MountLinksDeps) {
-  const { container, isCoarsePointer, setLinkTooltip } = deps;
+  const { container, isCoarsePointer, setLinkTooltip, setLinkChoice } = deps;
 
   // Shared by both link surfaces in TerminalPane.tsx — the wrap-aware `ILinkProvider`
   // (regex-matched http(s) URLs, including ones lib/terminalLinks.ts
@@ -39,7 +40,7 @@ export function attachMountLinks(deps: MountLinksDeps) {
   // was a real regression caught in review — restored below, scoped to
   // just the OSC 8 path; our own provider's links don't need it, since
   // there is nothing to spoof.
-  const hoverLink = (event: MouseEvent, text: string, rowCount: number) => {
+  const hoverLink = (event: MouseEvent, text: string, rowCount: number, mayContinue?: boolean) => {
     // No hover on touch — nothing to preview against, and the tooltip
     // would just get stuck showing after a tap. Clicking still opens.
     if (isCoarsePointer) return;
@@ -49,6 +50,7 @@ export function attachMountLinks(deps: MountLinksDeps) {
     setLinkTooltip({
       text,
       rowCount,
+      mayContinue,
       x: event.clientX - rect.left,
       y: event.clientY - rect.top,
     });
@@ -57,9 +59,12 @@ export function attachMountLinks(deps: MountLinksDeps) {
   // For our own provider (lib/terminalLinks.ts): the hover tooltip is
   // already the disclosure — what it shows IS what a click opens, so no
   // extra confirmation step.
-  const activateLink = (_event: MouseEvent, text: string) => {
-    if (!isSafeLinkUrl(text)) return;
-    window.open(text, "_blank", "noopener,noreferrer");
+  // A link that may be cut off (ComputedLink.longerText) is not opened:
+  // TerminalLinkMenu asks which of the two addresses is meant.
+  const activateLink = (event: MouseEvent, text: string, longerText?: string) => {
+    if (!longerText) return openLink(text);
+    setLinkTooltip(null);
+    setLinkChoice({ text, longerText, x: event.clientX, y: event.clientY });
   };
   const activateOscLink = (_event: MouseEvent, text: string) => {
     if (!isSafeLinkUrl(text)) return;
