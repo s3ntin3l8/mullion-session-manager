@@ -10,7 +10,8 @@ vi.mock("node-pty", () => h.mockNodePtyFactory());
 vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
 
 const { ingestLateFindings } = await import("../../src/services/task-late-findings.js");
-const { pruneLateFindingsCaches } = await import("../../src/services/task-late-findings-cache.js");
+const { pruneLateFindingsCaches, lateIngestFailures, MAX_LATE_INGEST_ATTEMPTS } =
+  await import("../../src/services/task-late-findings-cache.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
@@ -121,6 +122,33 @@ describe("late review findings after an inconclusive ingest", () => {
     expect(ingest).toHaveBeenCalledTimes(2);
     await run(); // recorded after the success: no third read
     expect(ingest).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a deferred ingest on every tick, without counting it as a failure", async () => {
+    const { app, task } = await setup();
+    const session = app.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, task.reviewSessionId!))
+      .get()!;
+    const readTaskReviewFindings = vi
+      .fn()
+      .mockResolvedValue(JSON.stringify({ verdict: "approved", summary: "ok" }));
+    const ingest = vi.fn().mockResolvedValue("deferred");
+    const error = vi.spyOn(app.log, "error");
+    for (let tick = 0; tick <= MAX_LATE_INGEST_ATTEMPTS; tick++) {
+      await ingestLateFindings(app, {
+        task,
+        session,
+        info: finishedInfo as never,
+        backend: { readTaskReviewFindings } as never,
+        ingest,
+      });
+    }
+    expect(ingest).toHaveBeenCalledTimes(MAX_LATE_INGEST_ATTEMPTS + 1);
+    expect(lateIngestFailures.has(task.id)).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   describe("a persistently failing ingest is retried on an interval, never dropped", () => {

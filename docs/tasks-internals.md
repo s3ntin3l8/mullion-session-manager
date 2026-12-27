@@ -3600,9 +3600,10 @@ superseded runs (`cancel-in-progress` in `.github/workflows/ci-cd.yml` and
 `visual.yml`), so a cancelled check on a head is an ordinary state, not an
 exotic one. Both arms therefore re-run nothing, spend no budget
 (`coverageReuploadCount` stays 0) and keep their OWN message — the `unstable`
-arm's "A non-required check is failing or still running" (or "Waiting for N
-checks: …" while checks only run), the `blocked` arm's "Required checks are red
-or still pending" — instead of naming a stuck status
+arm's "A non-required check is failing or still running", or the `blocked` arm's
+explanation, either one replaced by "Waiting for N checks: …" when the shared
+`waitingChecksMessage` finds pending, red or cancelled checks to name (the text
+does not imply `mergeWaiting`) — instead of naming a stuck status
 and telling the human to re-upload the coverage by hand, which is the wrong
 lever for a cancelled check. The two questions have two predicates:
 `isPassingCheckConclusion` (`github.ts`) asks whether a check satisfies the

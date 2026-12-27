@@ -1981,8 +1981,8 @@ Every one of these routes, `git-worktree-prune`, `git-worktree-remove`,
 `git-file-diff` and the project file routes (`files`, `file`, `file/stat`,
 `files/search`, `files/download`, `files/upload`, `files/mkdir`,
 `files/rename`) also accept `hostId`, for the project's checkout on a
-particular host without selecting a session. It goes where `sessionId` would: in
-the query, or in the JSON body for the file write, mkdir and rename.
+particular host without selecting a session. It is a query parameter, except in
+the JSON body for the file write, mkdir and rename.
 
 - The host must be the project's own or have a checkout recorded in
   `hostCwds`. An unknown host or one without a checkout is a 400, a host that

@@ -21,6 +21,10 @@ const TOOLTIP =
   "All Task Master workers and child sessions on this host share at most this much. " +
   `Your own sessions are not limited. Empty means ${DEFAULT_BACKGROUND_CPU_PERCENT}%.`;
 
+const UNENFORCED_TOOLTIP =
+  "Here this value only sets the number of test workers for Task Master workers and child " +
+  `sessions. Empty means ${DEFAULT_BACKGROUND_CPU_PERCENT}%.`;
+
 const BORROW_TOOLTIP =
   "While the rest of the host is idle, background sessions may use up to this much. " +
   `Empty means ${DEFAULT_BACKGROUND_BORROW_PERCENT}%.`;
@@ -147,6 +151,7 @@ export function HostBackgroundShare({
       draft={cpuDraft}
       fallback={DEFAULT_BACKGROUND_CPU_PERCENT}
       onSave={(percent) => onSave({ backgroundCpuPercent: percent })}
+      tooltip={enforced ? TOOLTIP : UNENFORCED_TOOLTIP}
     />
   );
   if (!enforced) {
