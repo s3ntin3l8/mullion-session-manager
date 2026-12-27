@@ -1,7 +1,15 @@
-import { readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  renameSync,
+  unlinkSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { shellQuote, resolveForwarderShimSourcePath } from "./shared.js";
+import { findGitBash } from "../session-shell.js";
 
 // Issue: dev/prod worktree collision on host-global agent hook configs.
 //
@@ -153,28 +161,114 @@ export function forwarderFallbackJson(agent: string, kind: string): string {
   return agent === "agy" && kind === "PreToolUse" ? `{"decision":"allow"}` : `{}`;
 }
 
-/** Builds the shell command a host-global hook config (agy's `hooks.json`,
- * Codex's `hooks.json`) should invoke for `agent`+`kind` — the shim's fixed
- * path plus argv, with a `|| printf '<fallback>'` guard covering the one
- * failure mode the shim itself can't cover: the shim file being missing,
- * not executable, or `sh` itself failing to exec it. Both agy and Codex run
- * this string via `${SHELL:-/bin/sh} -lc "<command>"` (agy: documented;
- * Codex: verified against `codex-rs/hooks/src/engine/command_runner.rs`'s
- * `default_shell_command`), so the same guarded shape works for both.
+/** The `sh` the Windows hook commands run the shim with: Git for Windows'
+ * `sh.exe`, next to the `bash.exe` that sessions already run in. With no Git
+ * Bash found, a bare `sh`, so the command still fails open if there is none.
  *
- * Single-quoted (via shellQuote, already used for Task Master prompt text
- * elsewhere in this adapter family) rather than JSON.stringify-double-
- * quoted like the pre-shim command strings: single quotes are the only
- * POSIX quoting form with no inner escapes and no `$`/backtick expansion,
- * and both the shim path (`os.homedir()`-derived) and the fallback JSON
- * (Mullion-authored, contains no `'`) are safe under it. */
+ * The result goes into the host-global config, and Codex ties hook trust to the
+ * command text, so every instance on the host has to resolve the same one.
+ * `SHELL` and `CLAUDE_CODE_GIT_BASH_PATH` differ between instances (a dev
+ * server started from Git Bash against a service), so they count only when the
+ * install locations and `git` on `PATH` turn up nothing. The keys are picked
+ * one by one because a spread of `process.env` loses Windows' case-insensitive
+ * lookup. */
+export function resolveWindowsSh(
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = existsSync,
+): string {
+  const hostStable: NodeJS.ProcessEnv = {
+    ProgramFiles: env.ProgramFiles,
+    ProgramW6432: env.ProgramW6432,
+    "ProgramFiles(x86)": env["ProgramFiles(x86)"],
+    LOCALAPPDATA: env.LOCALAPPDATA,
+    PATH: env.Path ?? env.PATH,
+  };
+  const bash = findGitBash(hostStable, exists) ?? findGitBash(env, exists);
+  if (!bash) return "sh";
+  const sh = path.win32.join(path.win32.dirname(bash), "sh.exe");
+  return exists(sh) ? sh : bash;
+}
+
+// PowerShell also reads the typographic single quotes as quote characters.
+function powershellQuote(value: string): string {
+  return `'${value.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+}
+
+// The fixed text around `<sh> <shim> <agent> <kind>` in Codex's Windows
+// command, shared with isForwarderHookCommand so the two cannot drift.
+const POWERSHELL_HEAD = "try { & ";
+function powershellTail(fallback: string): string {
+  return `; if ($LASTEXITCODE -ne 0) { '${fallback}' } } catch { '${fallback}' }; exit 0`;
+}
+
+/** Builds the command a host-global hook config (agy's `hooks.json`, Codex's
+ * `hooks.json`) should invoke for `agent`+`kind` — the shim's fixed path plus
+ * argv, with a guard that prints the fallback JSON and exits 0 for the failures
+ * the shim itself can't cover: the shim or `sh` being missing or not runnable.
+ * The shell that reads the string depends on the platform and, on Windows, on
+ * the CLI:
+ *
+ * - POSIX: agy and Codex both run it in a POSIX shell (agy: documented; Codex:
+ *   `codex-rs/hooks/src/engine/command_runner.rs`'s `default_shell_command`).
+ *   `shellQuote` plus `|| printf`.
+ * - Windows, agy: `cmd /s /c "<command>"`, the command passed through verbatim,
+ *   inner `"` included (observed with agy 1.6.4). Double quotes plus
+ *   `|| echo`, which prints the JSON as written.
+ * - Windows, Codex: `pwsh -NoProfile -Command <command>` (observed with
+ *   codex-cli 0.180.0). Windows PowerShell 5.1 has no `||`, so single quotes
+ *   plus `try`/`catch` and `$LASTEXITCODE`, which both versions read.
+ *
+ * On Windows the shim path goes to `sh` with forward slashes. */
 export function forwarderHookCommand(
   agent: string,
   kind: string,
   shimPath: string = resolveForwarderShimPath(),
+  platform: NodeJS.Platform = process.platform,
+  windowsSh?: string,
 ): string {
   const fallback = forwarderFallbackJson(agent, kind);
-  return `${shellQuote(shimPath)} ${agent} ${kind}` + ` || printf '%s\\n' ${shellQuote(fallback)}`;
+  if (platform !== "win32") {
+    return (
+      `${shellQuote(shimPath)} ${agent} ${kind}` + ` || printf '%s\\n' ${shellQuote(fallback)}`
+    );
+  }
+  const sh = windowsSh ?? resolveWindowsSh();
+  const script = shimPath.replace(/\\/g, "/");
+  if (agent === "codex") {
+    const call = `${powershellQuote(sh)} ${powershellQuote(script)} ${agent} ${kind}`;
+    return `${POWERSHELL_HEAD}${call}${powershellTail(fallback)}`;
+  }
+  return `"${sh}" "${script}" ${agent} ${kind} || echo ${fallback}`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** True if `command` has the whole shape forwarderHookCommand writes for Codex
+ * on `platform` — anchored start to end, so a user's own command that only
+ * mentions the shim does not match.
+ *
+ * The POSIX pattern's `[^']*` does not understand an escaped single quote, so a
+ * shim path containing `'` is not recognised there (PR #464). That fails safe. */
+export function isForwarderHookCommand(
+  command: string,
+  agent: "codex",
+  kind: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const argv = `${agent} ${escapeRegExp(kind)}`;
+  if (platform !== "win32") {
+    return new RegExp(
+      `^'[^']*mullion-forwarder-shim\\.sh'\\s+${argv}(?:\\s+\\|\\|\\s+printf\\b.*)?$`,
+    ).test(command);
+  }
+  const quoted = "'(?:[^']|'')*";
+  const head = escapeRegExp(POWERSHELL_HEAD);
+  const tail = escapeRegExp(powershellTail(forwarderFallbackJson(agent, kind)));
+  return new RegExp(
+    `^${head}${quoted}' ${quoted}mullion-forwarder-shim\\.sh' ${argv}${tail}$`,
+  ).test(command);
 }
 
 /** Exported for tests only. */

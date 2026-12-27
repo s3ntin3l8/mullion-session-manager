@@ -130,9 +130,25 @@ forwarder degrades to a silent no-op rather than a failed tool call:
 2. The shim — `MULLION_FORWARDER_PATH` unset, pointing at a removed
    worktree, or `MULLION_FORWARDER_NODE` missing all print the same
    fail-open JSON and exit 0.
-3. The hook command string itself — a `|| printf '<fallback>'` guard covers
+3. The hook command string itself — a guard that prints the fallback covers
    the shim file being missing/not executable, the one case the shim can't
    cover for itself.
+
+The command string is written for the shell that reads it:
+
+| Host, CLI      | Shell                    | Command form                                                                                     |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| Linux, macOS   | a POSIX shell            | `'<shim>' <agent> <kind>`, guarded by `printf` of the fallback                                   |
+| Windows, agy   | `cmd /s /c "<command>"`  | `"<sh.exe>" "<shim>" agy <kind>`, guarded by `echo` of the fallback                              |
+| Windows, Codex | `pwsh` (or `powershell`) | `& '<sh.exe>' '<shim>' codex <kind>` in `try`/`catch`, with a `$LASTEXITCODE` check and `exit 0` |
+
+On Windows, `<sh.exe>` is Git for Windows' own (next to the `bash.exe` sessions
+run in) and `<shim>` is written with forward slashes. agy passes its string to
+`cmd` unchanged, so double quotes work; `cmd` has no single quotes, cannot run
+a `.sh` file and has no `printf`. Codex runs its string in PowerShell, and
+Windows PowerShell 5.1 has no `||`. Codex ties its `/hooks` trust to the command
+text, so a Windows host that had trusted the POSIX string has to review
+Mullion's hooks again after upgrading.
 
 ## Wire protocol
 
@@ -916,9 +932,13 @@ review **before** running any unattended Codex session on the upgraded
 host, or it silently sits with no Mullion hooks (same as any other
 not-yet-trusted host) until someone notices and completes it — see
 "Removing managed hooks" below for how to confirm what's currently
-installed. After this one-time migration, the command string is a
-permanent constant across every future release, so this specific cost
-never recurs.
+installed. After this one-time migration, the command string stays the same
+across releases on Linux and macOS, so this specific cost does not recur there.
+On Windows the string changed once more, from the POSIX form to the PowerShell
+one, so a host that had trusted the old one has to review the hooks again. It
+also carries the path of Git's `sh.exe`, so moving the Git install changes it.
+`SHELL` and `CLAUDE_CODE_GIT_BASH_PATH` change it only on a host where neither
+the standard install locations nor `git` on `PATH` lead to Git Bash.
 
 **Live-verified (issue #846):** the `apply_patch` patch-header format the
 file-change extractor parses was confirmed against two real hook firings

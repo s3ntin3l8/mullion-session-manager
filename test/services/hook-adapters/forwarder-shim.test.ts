@@ -304,21 +304,21 @@ describe("forwarderHookCommand — layer-3 fail-open guard", () => {
 
   it("the shim missing entirely — command string's own guard fails open (agy PreToolUse)", () => {
     unlinkSync(shimPath);
-    const cmd = forwarderHookCommand("agy", "PreToolUse", shimPath);
+    const cmd = forwarderHookCommand("agy", "PreToolUse", shimPath, "linux");
     const out = execFileSync("sh", ["-c", cmd], { input: "", encoding: "utf8" });
     expect(out).toBe('{"decision":"allow"}\n');
   });
 
   it("the shim present but not executable — command string's own guard fails open (codex Stop)", () => {
     chmodSync(shimPath, 0o644);
-    const cmd = forwarderHookCommand("codex", "Stop", shimPath);
+    const cmd = forwarderHookCommand("codex", "Stop", shimPath, "linux");
     const out = execFileSync("sh", ["-c", cmd], { input: "", encoding: "utf8" });
     expect(out).toBe("{}\n");
   });
 
   it("exit status is always 0 through the full guarded command, even when the shim is missing", () => {
     unlinkSync(shimPath);
-    const cmd = forwarderHookCommand("agy", "Stop", shimPath);
+    const cmd = forwarderHookCommand("agy", "Stop", shimPath, "linux");
     const out = execFileSync("sh", ["-c", `${cmd}; printf 'exit=%s\\n' "$?"`], {
       input: "",
       encoding: "utf8",

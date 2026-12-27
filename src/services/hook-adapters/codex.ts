@@ -16,7 +16,11 @@ import {
   resolveExtraMcpServers,
   parseLastDottedVersion,
 } from "./shared.js";
-import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
+import {
+  ensureForwarderShim,
+  forwarderHookCommand,
+  isForwarderHookCommand,
+} from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
 
 // Every string in a `-c` value goes through this. On Windows the launch is
@@ -208,38 +212,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** True if `group`'s command matches the CURRENT shape `hookGroup()`
- * produces: a single-quoted path to the fixed forwarder shim
- * (`forwarder-shim.ts`), a literal ` codex <kind>` tail, and an optional
- * `|| printf ...` fail-open guard — anchored start to end, not a loose
- * `includes()` (Hermes review, PR #464, preserved here: a user's own
- * multi-part command that merely MENTIONS the shim filename and separately
- * happens to end the same way must not false-positive as Mullion's own).
+/** True if `group`'s command matches the CURRENT shape `hookGroup()` produces
+ * on `platform` (forwarder-shim.ts's isForwarderHookCommand, anchored start to
+ * end — Hermes review, PR #464: a user's own multi-part command that merely
+ * MENTIONS the shim filename must not false-positive as Mullion's own).
  *
- * Unlike the pre-shim `isMullionOwned(group, forwarderPath)` this replaces,
- * this no longer needs to be pinned to a live, checkout-specific path: the
- * shim path is now a true host-wide constant (`resolveForwarderShimPath()`),
- * so "the group Codex granted trust against" and "the group this release
- * would write" are the same thing for every post-fix group, keyed only by
- * `kind`. Exported for codex-trust.ts, which needs the same "is this
- * Mullion's CURRENT group" test to locate the group whose Codex `/hooks`
- * trust status it's checking.
- *
- * Known limitation, same posture as the pre-shim version's `[^"]*` caveat
- * (independent review, PR #464): the `[^']*` character class doesn't
- * understand an embedded escaped single quote, so a shim path containing a
- * literal `'` would break this match. Fails safe, not open — the effect is
- * "not recognized as current" (falls through to legacy/unrecognized, never
- * pruned as if user-authored), never a false-positive match of a real
- * user-authored group. Effectively unreachable: `resolveForwarderShimPath()`
- * is `os.homedir()`-derived, a location this codebase never writes a `'`
- * into. */
-export function isCurrentMullionGroup(group: CodexHookGroup, kind: string): boolean {
-  const pattern = new RegExp(
-    `^'[^']*mullion-forwarder-shim\\.sh'\\s+codex ${escapeRegExp(kind)}(?:\\s+\\|\\|\\s+printf\\b.*)?$`,
-  );
+ * The shim path is a host-wide constant (`resolveForwarderShimPath()`), so "the
+ * group Codex granted trust against" and "the group this release would write"
+ * are the same thing for every post-fix group, keyed only by `kind`. Exported
+ * for codex-trust.ts, which needs the same "is this Mullion's CURRENT group"
+ * test to locate the group whose Codex `/hooks` trust status it's checking. */
+export function isCurrentMullionGroup(
+  group: CodexHookGroup,
+  kind: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   return (group.hooks ?? []).some(
-    (entry) => typeof entry.command === "string" && pattern.test(entry.command),
+    (entry) =>
+      typeof entry.command === "string" &&
+      isForwarderHookCommand(entry.command, "codex", kind, platform),
   );
 }
 
@@ -259,8 +250,9 @@ function isLegacyMullionGroup(group: CodexHookGroup, kind: string): boolean {
   );
 }
 
-/** True if `group` is a Mullion-written group in EITHER the current
- * shim-based shape or a pre-shim release's `forwarder.mjs`-based shape.
+/** True if `group` is a Mullion-written group in EITHER the shim-based shape
+ * (POSIX, or Windows' PowerShell one) or a pre-shim release's
+ * `forwarder.mjs`-based shape.
  * `mergeCodexHooks`'s prune step uses this (not `isCurrentMullionGroup`
  * alone) so re-running the merge cleans up every past release's group —
  * including ones from before this shim migration — rather than leaving a
@@ -268,7 +260,13 @@ function isLegacyMullionGroup(group: CodexHookGroup, kind: string): boolean {
  * bug, which this same broadening once fixed for the pre-shim path
  * migration and must keep fixing across this one too). */
 function isMullionOwnedByAnyRelease(group: CodexHookGroup, kind: string): boolean {
-  return isCurrentMullionGroup(group, kind) || isLegacyMullionGroup(group, kind);
+  // "linux" also covers the POSIX string earlier releases wrote on Windows,
+  // which Codex there cannot run.
+  return (
+    isCurrentMullionGroup(group, kind, "linux") ||
+    isCurrentMullionGroup(group, kind, "win32") ||
+    isLegacyMullionGroup(group, kind)
+  );
 }
 
 /** Where Codex keeps its real, non-ephemeral home — see the file header for
@@ -286,7 +284,7 @@ function mergeCodexHooks(): void {
   // host-stable forwarder shim BEFORE writing any command that references
   // it, same independently-guarded, log-and-continue posture as agy.ts's
   // mergeAgyHooks (a failure here must not skip the hooks.json write below
-  // — the emitted commands' `|| printf` guard makes a missing shim degrade
+  // — the emitted commands' fail-open guard makes a missing shim degrade
   // to a safe no-op, never a reason to leave the OLD, checkout-specific
   // command in place). See forwarder-shim.ts's header.
   try {

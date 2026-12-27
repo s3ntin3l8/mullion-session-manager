@@ -52,10 +52,10 @@ import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js"
 // toolCall field happens to be present) are registered. `Stop` is enriched
 // to extract `terminationReason`/`error`/`fullyIdle` for error detection.
 //
-// Every hook command here runs via `sh -c` as a child of the `agy`
-// process (per its own docs) — env-var inheritance down to that
-// subprocess is assumed, not verified live (same accepted risk as Codex's
-// adapter); if agy's hook subprocess doesn't inherit
+// Every hook command here runs in a shell that is a child of the `agy`
+// process: `sh -c` (per its own docs), `cmd /s /c` on Windows — env-var
+// inheritance down to that subprocess is assumed, not verified live (same
+// accepted risk as Codex's adapter); if agy's hook subprocess doesn't inherit
 // $MULLION_HOOK_SOCKET/$MULLION_HOOK_TOKEN/$MULLION_FORWARDER_PATH/
 // $MULLION_FORWARDER_NODE, the forwarder-shim.ts shim just prints its
 // fail-open JSON and exits 0 (safe failure mode, not a security or
@@ -136,7 +136,7 @@ function mergeAgyHooks(ctx: HookAdapterContext, hooksPath = resolveAgyHooksPath(
   // so the config never points at a shim that isn't there yet. Guarded
   // independently: a failure here must not skip the hooks.json write below
   // (a shim install failure just means the emitted commands silently no-op
-  // via the `|| printf` guard, exactly the safe degradation this whole
+  // via the command's own fail-open guard, exactly the safe degradation this whole
   // design exists to provide — never a reason to leave the OLD,
   // checkout-specific command in place). See forwarder-shim.ts's header.
   try {

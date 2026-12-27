@@ -116,6 +116,16 @@ describe("getCodexHookTrust (issue #259)", () => {
     expect(getCodexHookTrust()).toBe("trusted");
   });
 
+  it("reads the TOML literal-string header Codex writes on Windows", () => {
+    writeHooksJson({ Stop: [mullionGroup("Stop")] });
+    const hooksPath = path.join(codexHome, "hooks.json");
+    writeFileSync(
+      path.join(codexHome, "config.toml"),
+      `[hooks.state.'${hooksPath}:stop:0:0']\ntrusted_hash = "sha256:deadbeef"\n`,
+    );
+    expect(getCodexHookTrust()).toBe("trusted");
+  });
+
   it("does not false-positive on a trust key appearing mid-line (e.g. inside a comment or another value)", () => {
     writeHooksJson({ PostToolUse: [mullionGroup("PostToolUse")] });
     const hooksPath = path.join(codexHome, "hooks.json");
