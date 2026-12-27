@@ -3,10 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useDashboardStore } from "./store/index.js";
 
 // /ws/github integration — mirrors store.tasksStream.test.ts's own
-// convention (mock the platform WebSocket, not a client wrapper), but
-// connectGitHubWS assigns onopen/onmessage/onclose/onerror as properties
-// rather than using addEventListener, so this mock matches that shape
-// instead of tasksStream's listener-array one.
+// convention (mock the platform WebSocket, not a client wrapper).
 class MockWebSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -19,10 +16,7 @@ class MockWebSocket {
 
   readyState = MockWebSocket.CONNECTING;
   url: string;
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: ((event: { data: unknown }) => void) | null = null;
+  private listeners: Record<string, ((event: { data?: unknown }) => void)[]> = {};
   // A spy (not a bare no-op) — P12's subscribe/unsubscribe tests below need
   // to assert on the exact frames sent.
   send = vi.fn();
@@ -32,18 +26,26 @@ class MockWebSocket {
     instances.push(this);
   }
 
+  addEventListener(type: string, cb: (event: { data?: unknown }) => void) {
+    (this.listeners[type] ??= []).push(cb);
+  }
+
+  private emit(type: string, data?: unknown) {
+    for (const cb of this.listeners[type] ?? []) cb({ data });
+  }
+
   close() {
     this.readyState = MockWebSocket.CLOSED;
-    this.onclose?.();
+    this.emit("close");
   }
 
   __open() {
     this.readyState = MockWebSocket.OPEN;
-    this.onopen?.();
+    this.emit("open");
   }
 
   __message(data: unknown) {
-    this.onmessage?.({ data });
+    this.emit("message", data);
   }
 }
 
@@ -336,6 +338,109 @@ describe("store /ws/github integration", () => {
       expect(subscribedProjectIds).not.toContain(7);
 
       stop2();
+    });
+  });
+
+  describe("reconnect", () => {
+    const subscribed = [41, 42];
+    let refresh: ReturnType<typeof vi.fn<(projectId: number) => void>>;
+    let realRefresh: (projectId: number) => void;
+    let stop: () => void;
+
+    const frames = (socket: MockWebSocket) =>
+      socket.send.mock.calls.map((c) => JSON.parse(c[0] as string) as unknown);
+    const expectedFrames = subscribed.map((projectId) => ({ type: "subscribe", projectId }));
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      refresh = vi.fn();
+      realRefresh = useDashboardStore.getState().refreshGithubProject;
+      useDashboardStore.setState({ refreshGithubProject: refresh });
+      for (const id of subscribed) useDashboardStore.getState().subscribeToGitHubProject(id);
+      stop = useDashboardStore.getState().connectGitHubWS();
+    });
+
+    afterEach(() => {
+      stop();
+      for (const id of subscribed) useDashboardStore.getState().unsubscribeFromGitHubProject(id);
+      useDashboardStore.setState({ refreshGithubProject: realRefresh });
+    });
+
+    it("opens a new socket after a close and subscribes each project again", async () => {
+      instances[0].__open();
+      instances[0].close();
+      expect(useDashboardStore.getState().githubWSConnected).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(500);
+      expect(instances).toHaveLength(2);
+      instances[1].__open();
+
+      expect(frames(instances[1])).toEqual(expectedFrames);
+      expect(useDashboardStore.getState().githubWSConnected).toBe(true);
+    });
+
+    it("refreshes each subscribed project once per reconnect, not on the first connect", async () => {
+      instances[0].__open();
+      expect(refresh).not.toHaveBeenCalled();
+
+      instances[0].close();
+      await vi.advanceTimersByTimeAsync(500);
+      instances[1].close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(refresh).not.toHaveBeenCalled();
+
+      instances[2].__open();
+      expect(refresh.mock.calls).toEqual(subscribed.map((id) => [id]));
+    });
+
+    it("grows the delay over repeated failures, caps it, and resets after an open", async () => {
+      for (const delay of [500, 1000, 2000, 4000, 8000, 8000]) {
+        const count = instances.length;
+        instances[count - 1].close();
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(instances).toHaveLength(count);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(instances).toHaveLength(count + 1);
+      }
+
+      const count = instances.length;
+      instances[count - 1].__open();
+      instances[count - 1].close();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(instances).toHaveLength(count + 1);
+    });
+
+    it("cancels a pending reconnect on cleanup", async () => {
+      instances[0].close();
+      stop();
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(instances).toHaveLength(1);
+    });
+
+    it("leaves one live socket after mount, cleanup, mount", async () => {
+      stop();
+      stop = useDashboardStore.getState().connectGitHubWS();
+      instances[1].__open();
+
+      // A browser delivers the replaced socket's close late.
+      instances[0].close();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(instances).toHaveLength(2);
+      expect(useDashboardStore.getState().githubWSConnected).toBe(true);
+    });
+
+    it("ignores a late close from a socket it has already replaced", async () => {
+      instances[0].close();
+      await vi.advanceTimersByTimeAsync(500);
+      instances[1].__open();
+
+      instances[0].close();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(instances).toHaveLength(2);
+      expect(useDashboardStore.getState().githubWSConnected).toBe(true);
     });
   });
 });

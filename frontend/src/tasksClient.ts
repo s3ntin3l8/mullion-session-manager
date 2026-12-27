@@ -17,17 +17,9 @@
 // this frontend workspace — see src/services/task-events.ts's own
 // re-export), the backend's /ws/tasks push-event shape.
 import type { TaskEvent } from "../../src/shared/ws-protocol.js";
+import { connectReconnectingSocket, type ReconnectingSocket } from "./reconnectingSocket.js";
 
-const RECONNECT_BASE_DELAY_MS = 500;
-const RECONNECT_MAX_DELAY_MS = 8000;
-
-export interface TasksClientHandle {
-  /** Stops reconnecting and closes the current connection, if any. */
-  close: () => void;
-  isOpen: () => boolean;
-  /** Skips the backoff wait, if a reconnect is waiting for one. */
-  reconnectNow: () => void;
-}
+export type TasksClientHandle = Omit<ReconnectingSocket, "socket">;
 
 export interface TasksConnectionListeners {
   onDrop?: () => void;
@@ -74,69 +66,19 @@ export function connectTasksStream(
   onTaskEvent: (kind: string) => void,
   listeners: TasksConnectionListeners = {},
 ): TasksClientHandle {
-  let ws: WebSocket | null = null;
-  let destroyed = false;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let reconnectAttempt = 0;
-  let dropped = false;
-
-  function connect(): void {
-    if (destroyed) return;
-
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${location.host}/ws/tasks`);
-    ws = socket;
-
-    socket.addEventListener("open", () => {
-      reconnectAttempt = 0;
-      if (dropped) {
-        dropped = false;
-        listeners.onReopen?.();
-      }
-    });
-
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data !== "string") return;
+  return connectReconnectingSocket("/ws/tasks", {
+    onDrop: listeners.onDrop,
+    onOpen: (_socket, reopened) => {
+      if (reopened) listeners.onReopen?.();
+    },
+    onMessage: (data) => {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(event.data);
+        parsed = JSON.parse(data);
       } catch {
         return;
       }
       if (isTaskWireMessage(parsed)) onTaskEvent((parsed as { kind: string }).kind);
-    });
-
-    socket.addEventListener("close", () => {
-      if (destroyed) return;
-      dropped = true;
-      listeners.onDrop?.();
-      const delay = Math.min(
-        RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempt,
-        RECONNECT_MAX_DELAY_MS,
-      );
-      reconnectAttempt += 1;
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null;
-        connect();
-      }, delay);
-    });
-  }
-
-  connect();
-
-  return {
-    close: () => {
-      destroyed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
     },
-    isOpen: () => ws?.readyState === WebSocket.OPEN,
-    reconnectNow: () => {
-      if (!reconnectTimer) return;
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-      reconnectAttempt = 0;
-      connect();
-    },
-  };
+  });
 }
