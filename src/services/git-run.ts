@@ -338,7 +338,8 @@ function spawnRaw(
       finish({ code });
     });
 
-    if (inv.input !== undefined) child.stdin?.end(inv.input);
+    // Git may exit before it has read its input; the exit code reports that.
+    if (inv.input !== undefined) child.stdin?.on("error", () => undefined).end(inv.input);
   });
 }
 
