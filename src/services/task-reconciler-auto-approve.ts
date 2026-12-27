@@ -978,11 +978,9 @@ async function attemptAutoApprove(
   // table above.
   switch (outcome.reason) {
     case "cas-lost":
-      // A human approved/rejected in the same window — silent no-op, not
-      // an error. The task's status already changed out from under this
-      // sweep's own WHERE clause, so — same reasoning as the success case
-      // above — this entry would never be read again regardless, but drop
-      // it now rather than waiting on the eviction cap.
+      // A human approved, rejected or re-requested the review in the same
+      // window — silent no-op, not an error. The backoff entry counts for the
+      // old state, so drop it.
       autoApproveRetryBackoff.clear(task.id);
       return;
     case "dirty-tree":

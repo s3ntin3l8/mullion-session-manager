@@ -4056,6 +4056,14 @@ for a human... with one exception below (`#755`). Auto-approving records
 the transition with `via: "auto-approve"`, distinct from a human's `via:
 "approve"` in the task timeline and on `/ws/tasks`.
 
+**A review changed mid-visit (#4443).** A re-review leaves the status
+`reviewing`, so auto-approve also requires `lastReviewVerdict`,
+`lastReviewVerdictAt`, `reviewSessionId`, `reviewRunId` and `reviewingAt` to
+still equal the evaluated row's: once directly before the promotion and again
+in the final write. A lost comparison is `cas-lost`, and the task is not
+completed. One made during the promotion itself leaves the PR marked ready. A
+person's Approve checks only the status.
+
 **Retry backoff.** `processAutoApprovals` retries a failed or held attempt
 with a process-local exponential backoff (1 min doubling to a 30 min cap). The
 backoff is per review round: it resets whenever a new verdict is ingested and
