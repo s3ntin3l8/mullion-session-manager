@@ -1,5 +1,5 @@
 import { toolNodePath } from "../agent-exe.js";
-import { readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync } from "node:fs";
+import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 // agy (Antigravity CLI) adapter (issue #253). Verified against the
 // installed `agy` CLI's own bundled documentation during this PR (the
@@ -216,7 +217,7 @@ function mergeAgyHooks(ctx: HookAdapterContext, hooksPath = resolveAgyHooksPath(
   };
 
   mkdirSync(path.dirname(hooksPath), { recursive: true });
-  writeFileSync(hooksPath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeUserConfig(hooksPath, `${JSON.stringify(merged, null, 2)}\n`);
 }
 
 // Folder-trust pre-approval — verified live against the installed `agy`
@@ -279,7 +280,7 @@ function mergeAgyTrustedWorkspace(
   };
 
   mkdirSync(path.dirname(settingsPath), { recursive: true });
-  writeFileSync(settingsPath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeUserConfig(settingsPath, `${JSON.stringify(merged, null, 2)}\n`);
 }
 
 // Exported (issue #945) — bundle-sync.ts's uninstallBundleContent needs
@@ -393,11 +394,12 @@ function mergeAgyMcpConfig(
   };
 
   mkdirSync(path.dirname(mcpConfigPath), { recursive: true });
-  writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
-  // `mode` only applies when the file is created; a pre-existing 0644 file
-  // would keep carrying the hook token (the mullion entry's env) and the
-  // resolved values of the extra servers, so always tighten it.
-  chmodSync(mcpConfigPath, 0o600);
+  // forceMode: a pre-existing 0644 file would otherwise keep carrying the hook
+  // token (the mullion entry's env) and the resolved values of the extra servers.
+  writeUserConfig(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, {
+    mode: 0o600,
+    forceMode: true,
+  });
 }
 
 /**
@@ -450,7 +452,10 @@ export function removeAgyMcpMullionEntry(mcpConfigPath = resolveAgyMcpConfigPath
   );
   delete remainingServers.mullion;
   const merged: AgyMcpConfigFile = { ...existing, mcpServers: remainingServers };
-  writeFileSync(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeUserConfig(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, {
+    mode: 0o600,
+    forceMode: true,
+  });
   return true;
 }
 

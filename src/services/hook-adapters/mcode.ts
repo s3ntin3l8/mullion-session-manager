@@ -71,15 +71,7 @@
  */
 
 import { toolNodePath } from "../agent-exe.js";
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  chmodSync,
-  rmSync,
-  renameSync,
-  unlinkSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
@@ -96,6 +88,7 @@ import {
   parseLastDottedVersion,
 } from "./shared.js";
 import { runLoginShell } from "../login-shell.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 /** The adapter's stable id — also the `<agent>` argv the shared forwarder
  * receives, so forwarder-core.mjs can dispatch to `mapMcodeEvent`. */
@@ -590,35 +583,9 @@ function isMullionMcodeShim(shimPath: string): boolean {
   return contents !== null && contents.includes(MCODE_SHIM_MARKER);
 }
 
-/** Monotonic counter for the scratch-file name, so two installs racing inside
- * ONE process cannot pick the same `<target>.<pid>.tmp` path. (Two separate
- * Mullion processes already differ by pid.) */
-let atomicWriteCounter = 0;
-
-/**
- * Writes `contents` to `targetPath` atomically: a sibling `<target>.<pid>.tmp`
- * file is written first and then renamed over the target, so a concurrent
- * reader can never observe a half-written file, and a reader can never see the
- * file missing between the two steps. Same directory, so the rename is
- * atomic. Mirrors forwarder-shim.ts's own `ensureForwarderShim` write.
- */
-function writeFileAtomic(targetPath: string, contents: string, mode: number): void {
-  atomicWriteCounter += 1;
-  const tmpPath = `${targetPath}.${process.pid}.${atomicWriteCounter}.tmp`;
-  try {
-    writeFileSync(tmpPath, contents, { mode });
-    chmodSync(tmpPath, mode);
-    renameSync(tmpPath, targetPath);
-  } catch {
-    // Best-effort scratch-file cleanup — a leftover `.<pid>.<n>.tmp` is
-    // harmless (nothing ever reads it) and not worth failing the install over.
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // ignore
-    }
-    throw new Error(`failed to write ${targetPath}`);
-  }
+/** For Mullion's own files: the mode is re-applied on every install. */
+function writeOwned(targetPath: string, contents: string, mode: number): void {
+  writeUserConfig(targetPath, contents, { mode, forceMode: true });
 }
 
 /**
@@ -845,13 +812,13 @@ function installMcodePluginDir(spec: McodePluginSpec): void {
   // starting mcode at the same moment (Task Master workers) could otherwise
   // expose a truncated hooks.json to the second mcode's scan, and mcode
   // would load a plugin with no hooks and no error.
-  writeFileAtomic(path.join(spec.dir, spec.manifestRelPath), spec.manifest, 0o644);
-  writeFileAtomic(path.join(spec.dir, "hooks", "hooks.json"), spec.hooks, 0o644);
+  writeOwned(path.join(spec.dir, spec.manifestRelPath), spec.manifest, 0o644);
+  writeOwned(path.join(spec.dir, "hooks", "hooks.json"), spec.hooks, 0o644);
   if (spec.mcpConfig !== null) {
     // The plugin's MCP server declaration (issue #1783). It carries NO
     // secret — the credentials ride the mcode process's own environment,
     // and mcode hands that down to the MCP server it starts.
-    writeFileAtomic(
+    writeOwned(
       path.join(spec.dir, ".mcp.json"),
       spec.mcpConfig,
       spec.mcpConfigPrivate ? 0o600 : 0o644,
@@ -868,11 +835,7 @@ function installMcodePluginDir(spec: McodePluginSpec): void {
       // itself (MCP_SERVER_DUPLICATE), not by us failing an install.
     }
   }
-  writeFileAtomic(
-    path.join(spec.dir, MCODE_PLUGIN_MARKER_NAME),
-    MCODE_PLUGIN_MARKER_CONTENT,
-    0o644,
-  );
+  writeOwned(path.join(spec.dir, MCODE_PLUGIN_MARKER_NAME), MCODE_PLUGIN_MARKER_CONTENT, 0o644);
 }
 
 /**
@@ -917,7 +880,7 @@ export function installMcodePlugin(extraServers: readonly ResolvedMcpServer[] = 
   mkdirSync(path.dirname(shimPath), { recursive: true, mode: 0o755 });
   const existingShim = readFileOrNull(shimPath);
   if (existingShim === null || existingShim.includes(MCODE_SHIM_MARKER)) {
-    writeFileAtomic(shimPath, readFileSync(shimSource, "utf8"), 0o755);
+    writeOwned(shimPath, readFileSync(shimSource, "utf8"), 0o755);
   }
 
   const extra = mcodeExtraServers(

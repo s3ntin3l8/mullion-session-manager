@@ -27,12 +27,13 @@
 //    only ever receives an already-disambiguated name (skills.ts's
 //    attachEnabledByAgent refuses — enabledByAgent: null — before a caller
 //    can even reach here); it does not re-check ambiguity itself.
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { resolveCodexHome } from "./codex.js";
 import { assertSafeSkillName, isDangerousSkillName, InvalidSkillNameError } from "./skill-name.js";
 import { escapeTomlBasicString } from "./shared.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 // Hermes review, PR #469 — flagged that a user-authored comment reading
 // exactly this string, immediately above the user's own `[[skills.config]]`
@@ -265,5 +266,5 @@ export function writeCodexSkillEnabled(name: string, enabled: boolean): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
   let output = lines.join("\n");
   if (!output.endsWith("\n")) output += "\n";
-  writeFileSync(filePath, output);
+  writeUserConfig(filePath, output);
 }

@@ -16,11 +16,12 @@
 // schema, which takes `type`/`command`/`args`/`env` and `type`/`url`/`headers`).
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import { resolveOpenCodeConfigHome } from "./opencode-skills.js";
 import { isPlainObject } from "../../shared/is-plain-object.js";
+import { writeUserConfig } from "./write-user-config.js";
 
 export type McpEntries = Record<string, unknown>;
 type Warn = (message: string) => void;
@@ -215,7 +216,7 @@ export function reconcileManagedServers(
 
   if (Object.keys(nextRecord).length > 0 || Object.keys(record).length > 0) {
     mkdirSync(path.dirname(recordPath), { recursive: true });
-    writeFileSync(recordPath, `${JSON.stringify(nextRecord, null, 2)}\n`, { mode: 0o600 });
+    writeUserConfig(recordPath, `${JSON.stringify(nextRecord, null, 2)}\n`, { mode: 0o600 });
   }
   return next;
 }

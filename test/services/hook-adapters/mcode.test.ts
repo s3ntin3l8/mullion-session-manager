@@ -781,9 +781,11 @@ describe("install/remove the host-global plugin", () => {
       const files = [
         path.join(pluginDir, ".claude-plugin", "plugin.json"),
         path.join(pluginDir, "hooks", "hooks.json"),
-        path.join(pluginDir, MCODE_PLUGIN_MARKER_NAME),
       ];
 
+      // An unchanged file is not rewritten at all, so make each one stale.
+      // (Not the ownership marker: altering it makes the directory the user's.)
+      for (const file of files) writeFileSync(file, `${readFileSync(file, "utf8")}\n`);
       const before = files.map((file) => statSync(file).ino);
       installMcodePlugin();
       const after = files.map((file) => statSync(file).ino);
