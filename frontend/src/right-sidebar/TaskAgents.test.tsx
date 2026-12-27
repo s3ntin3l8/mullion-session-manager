@@ -304,6 +304,17 @@ describe("TaskAgents", () => {
     expect(screen.getByText(/a review is running or starting/)).toBeInTheDocument();
   });
 
+  it("keeps the editor closed after a review that closed it ends", async () => {
+    const user = userEvent.setup();
+    const reviewing = { status: "reviewing" as const };
+    const { rerender } = render(<TaskAgents task={task(reviewing)} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    rerender(<TaskAgents task={task({ ...reviewing, reviewInFlight: true })} />);
+    rerender(<TaskAgents task={task(reviewing)} />);
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Review agent" })).toBeNull();
+  });
+
   it("says so when the agent list cannot be loaded", async () => {
     listProjectActions.mockRejectedValueOnce(new Error("offline"));
     const user = userEvent.setup();

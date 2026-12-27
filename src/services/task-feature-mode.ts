@@ -5,6 +5,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { parseParentIssueUrl } from "./github.js";
+import { fetchAllPages } from "./github-pagination.js";
 import { githubRequest } from "./github-request.js";
 import { addLabels } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -134,7 +135,10 @@ export async function startFeatureBuild(
   let subIssues: RawIssue[];
   try {
     issue = await get<RawIssue>(`/issues/${number}`);
-    subIssues = await get<RawIssue[]>(`/issues/${number}/sub_issues?per_page=100`);
+    subIssues = await fetchAllPages<RawIssue>(
+      (page) => get<RawIssue[]>(`/issues/${number}/sub_issues?per_page=100&page=${page}`),
+      { pageSize: 100, maxPages: 10 },
+    );
   } catch (err) {
     app.log.warn({ err, repo, number }, "feature mode: could not read the epic");
     return { ok: false, reason: "github", detail: `Could not read ${repo}#${number} from GitHub` };

@@ -72,6 +72,8 @@ export function TaskAgents({ task }: { task: Task }) {
   const editable = isAgentConfigEditable(task);
   const reviewerEditable = isReviewerEditable(task);
   const reviewerOnly = reviewerEditable && !editable;
+  // An editor that had to close stays closed until Edit is clicked again.
+  if (open && !reviewerEditable) setOpen(false);
   const unfolded = open && reviewerEditable;
   useEffect(() => {
     if (!toggled.current) return;

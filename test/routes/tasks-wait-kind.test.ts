@@ -16,6 +16,7 @@ import { reviewCapDetail } from "../../src/services/task-review-cap.js";
 import { workerSlotWaitDetail } from "../../src/services/task-worker-slots.js";
 import { CODEX_TRUST_HOLD_DETAIL } from "../../src/services/task-codex-trust-hold.js";
 import { describePreparing } from "../../src/services/checkout-materialize.js";
+import { FEATURE_HOLD_PREFIX } from "../../src/services/task-feature-hold.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -49,6 +50,7 @@ const CASES = [
   ["limit", "a rate-limit park", { status: "ready", rateLimitUntil: inAnHour }],
   ["limit", "the park reason", claimed(RATE_LIMIT_PARK_REASON)],
   ["other", "Codex trust", claimed(CODEX_TRUST_HOLD_DETAIL)],
+  ["other", "a part held for its feature build", claimed(`${FEATURE_HOLD_PREFIX}7`)],
   ["other", "a checkout being prepared", claimed(describePreparing("build-1"))],
   ["other", "a failed attempt", claimed("worktree creation failed")],
   [null, "a ready task that can start", { status: "ready" }],

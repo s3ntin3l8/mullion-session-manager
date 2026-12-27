@@ -8,6 +8,7 @@ import {
 } from "../shared/constants.js";
 import type { TaskWaitKind } from "../shared/types.js";
 import { isBlockedHoldDetail } from "./task-blocked-hold.js";
+import { FEATURE_HOLD_PREFIX } from "./task-feature-hold.js";
 import type { DependencyGate } from "./task-dependencies.js";
 import { isQuotaHoldDetail } from "./task-runway-hold.js";
 
@@ -40,6 +41,8 @@ export function taskWaitKind(row: WaitKindRow, now = Date.now()): TaskWaitKind |
   // A full host or project, and the review limit (#4239): the task starts when
   // a slot or a review frees up.
   if (reason === null || isSlotWaitDetail(reason)) return "slot";
+  // Held for its epic's feature build (#4621): no free slot would start it.
+  if (reason.startsWith(FEATURE_HOLD_PREFIX)) return "other";
   if (isBlockedHoldDetail(reason)) return "slot";
   if (isQuotaHoldDetail(reason) || reason === RATE_LIMIT_PARK_REASON) return "limit";
   // Codex trust, a host or checkout wait, a waiting retry, a failed attempt.
