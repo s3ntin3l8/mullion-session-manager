@@ -131,7 +131,9 @@ describe("session restore after a host reboot", () => {
   }
 
   describe("the reconciler", () => {
-    it("marks a session interrupted when the host's boot id changed, keeping its agent id", async () => {
+    const MAC_BOOT = "EEEF1A6B-228F-4CB6-8F22-4084022DA947";
+    it.each([NOW_BOOT, MAC_BOOT])("marks a session interrupted on boot %s", async (bootId) => {
+      resetHostBootIdForTest(bootId);
       const app = await openTestApp();
       const id = await createSession(app, {
         state: { hostBootId: OLD_BOOT, agentSessionId: "conv-1" },
@@ -149,6 +151,7 @@ describe("session restore after a host reboot", () => {
     it.each<[string, Record<string, unknown> | null]>([
       ["the boot id is unchanged", { hostBootId: NOW_BOOT, agentSessionId: "conv-1" }],
       ["no boot id was ever recorded", { agentSessionId: "conv-1" }],
+      ["the recorded boot id is null", { hostBootId: null }],
       ["there is no state file at all", null],
     ])("is a plain exit when %s", async (_title, state) => {
       const app = await openTestApp();

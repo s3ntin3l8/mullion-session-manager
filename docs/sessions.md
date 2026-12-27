@@ -745,9 +745,11 @@ A **host reboot** kills the scope and the program with it. Mullion cannot bring 
 running process back, but it can bring the _work_ back:
 
 - Each session's state file (`<sessions dir>/<id>.state.json`) records the host's
-  boot id (`/proc/sys/kernel/random/boot_id`) and the agent CLI's own conversation
-  id. When the reconciler finds a session's scope gone and the stored boot id
-  differs from the current one, it marks the row `exited` **and** sets
+  boot id and the agent CLI's own conversation id. Linux and macOS hosts recognise
+  a reboot: the boot id is `/proc/sys/kernel/random/boot_id` on Linux and
+  `sysctl kern.bootsessionuuid` on macOS. No other platform does. When the
+  reconciler finds a session's scope gone and the stored boot id differs from the
+  current one, it marks the row `exited` **and** sets
   `interruptedAt` (and keeps the conversation id as `restoreAgentSessionId`)
   before the state file is cleaned up. For a session on a remote host the agent
   answers both from its own state file and boot id
@@ -783,8 +785,8 @@ Restore is never automatic, and it is deliberately narrow: only an interactive
 terminal session qualifies, on the local host or a remote one. A dock control has
 its own start control, and a Task Master session belongs to the task reconciler.
 Anything the reconciler cannot positively attribute to a reboot (no stored boot id,
-an unreadable one, a non-Linux host, an agent that is too old or does not answer)
-is a plain exit.
+an unreadable one, a host that is neither Linux nor macOS, an agent that is too
+old or does not answer) is a plain exit.
 
 ## Side sessions and handoff
 
