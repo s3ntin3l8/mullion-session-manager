@@ -199,10 +199,22 @@ export function realpathExistingPrefix(absPath: string): string {
 /** More links than any real layout chains; past it the path is a cycle. */
 const MAX_LINK_HOPS = 40;
 
+/** `dir` with exactly one trailing separator, for a prefix comparison. */
+function asPrefix(dir: string): string {
+  return dir.endsWith(path.sep) ? dir : dir + path.sep;
+}
+
 /** The target of the link at `candidate`, or `undefined` when there is no link
  * to follow there: a real entry, nothing at all, or a component this user
- * can't traverse (and so can't write through either). */
-function linkTargetAt(candidate: string): string | undefined {
+ * can't traverse (and so can't write through either). `candidate` must be
+ * inside `realRoot`: nothing outside the repository is probed, and the check
+ * sits right at the filesystem call for CodeQL (js/path-injection). */
+function linkTargetAt(
+  realRoot: string,
+  candidate: string,
+  refusal: PathEscapeError,
+): string | undefined {
+  if (!candidate.startsWith(asPrefix(realRoot))) throw refusal;
   try {
     return lstatSync(candidate).isSymbolicLink() ? readlinkSync(candidate) : undefined;
   } catch (err) {
@@ -224,6 +236,9 @@ function linkTargetAt(candidate: string): string | undefined {
  * here, whether or not its target exists. Windows collapses ".." in a link
  * target textually before following anything; other systems apply it to the
  * directory actually reached.
+ *
+ * A path that steps outside the root (other than up through the root's own
+ * ancestors) is refused there, even if a further link would lead back in.
  */
 export function resolveLinksWithin(root: string, relPath: string): string {
   const resolvedRoot = path.resolve(root);
@@ -244,17 +259,27 @@ export function assertNewSymlinkWithin(root: string, linkRelPath: string, target
   const linkDir = resolveLinksWithin(root, path.dirname(linkRelPath));
   resolveSymlinkTargetWithin(root, path.join(linkDir, path.basename(linkRelPath)), target);
   const pending: string[] = [];
-  const start = followLink(path.join(realRoot, linkDir), target, pending);
+  const roots = { resolvedRoot, realRoot };
+  const start = followLink(roots, path.join(realRoot, linkDir), target, pending);
   walkWithin(resolvedRoot, realRoot, start, pending, target);
 }
 
 /** Queues the segments of `link`, found in the directory `dir`, ahead of
- * `pending`; returns the directory to walk them from. */
-function followLink(dir: string, link: string, pending: string[]): string {
-  const next = process.platform === "win32" ? path.resolve(dir, link) : link;
+ * `pending`; returns the directory to walk them from. An absolute link spelled
+ * through `cwd` as the caller wrote it is read as one through the real root. */
+function followLink(
+  { resolvedRoot, realRoot }: { resolvedRoot: string; realRoot: string },
+  dir: string,
+  link: string,
+  pending: string[],
+): string {
+  let next = process.platform === "win32" ? path.resolve(dir, link) : link;
   if (!path.isAbsolute(next)) {
     pending.unshift(...next.split(path.sep));
     return dir;
+  }
+  if (next === resolvedRoot || next.startsWith(asPrefix(resolvedRoot))) {
+    next = realRoot + next.slice(resolvedRoot.length);
   }
   const { root } = path.parse(next);
   pending.unshift(...next.slice(root.length).split(path.sep));
@@ -281,13 +306,19 @@ function walkWithin(
       continue;
     }
     const candidate = path.join(real, segment);
-    const link = linkTargetAt(candidate);
+    // The root and its ancestors are real directories already (realRoot is a
+    // realpath): there is no link there to read.
+    if (candidate === realRoot || realRoot.startsWith(asPrefix(candidate))) {
+      real = candidate;
+      continue;
+    }
+    const link = linkTargetAt(realRoot, candidate, new PathEscapeError(resolvedRoot, requested));
     if (link === undefined) {
       real = candidate;
       continue;
     }
     if (++hops > MAX_LINK_HOPS) throw new PathEscapeError(resolvedRoot, requested);
-    real = followLink(real, link, pending);
+    real = followLink({ resolvedRoot, realRoot }, real, link, pending);
   }
   const inside = path.relative(realRoot, real);
   if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {

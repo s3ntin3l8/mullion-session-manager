@@ -197,4 +197,24 @@ describe("internal scaffold file routes and symlinks", () => {
       ".agents/skills/x/SKILL.md": "new\n",
     });
   });
+
+  it("follows an absolute in-repository link spelled through a linked cwd", async () => {
+    fs.symlinkSync(repo, path.join(base, "alias"), "dir");
+    repo = path.join(base, "alias");
+    fs.writeFileSync(path.join(repo, "CLAUDE.md"), "claude\n");
+    link(repo, "AGENTS.md", path.join(repo, "CLAUDE.md"));
+
+    const read = await post("read-files", { paths: ["AGENTS.md"] });
+
+    expect(read.json().files).toEqual({ "AGENTS.md": "claude\n" });
+  });
+
+  it("refuses a link that leaves the repository even to come back in", async () => {
+    link(outside, "back", path.join(repo, "README.md"));
+    link(repo, "a.md", path.join(outside, "back"));
+
+    const res = await post("read-files", { paths: ["a.md"] });
+
+    expect(res.statusCode).toBe(400);
+  });
 });
