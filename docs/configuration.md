@@ -311,6 +311,20 @@ branch preview's exited page and the project's Edit project dialog and setup-rec
 field say: "This project has no setup recipe; new worktrees and other hosts get no
 dependencies." The hint goes away once a recipe is set.
 
+### Outbound HTTP proxy
+
+To send outbound requests through a proxy, start the server with Node's own
+`NODE_USE_ENV_PROXY=1` (or `--use-env-proxy`, on the command line or in
+`NODE_OPTIONS`) and set `HTTPS_PROXY` / `HTTP_PROXY`, with `NO_PROXY` for the
+hosts to reach directly. Set them in the service's process environment: Node
+reads them at startup, so a `.env` file does not enable the proxy. Without the
+option, the proxy variables are ignored. Give the proxy URL a scheme
+(`http://host:port`), or Node refuses to start.
+
+This covers GitHub calls and other plain outbound `fetch()` requests.
+Connections that check the address they connect to (`pinned-connect.ts`) stay
+direct.
+
 ## Database and sessions
 
 | Variable                         | Default                                                    | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |

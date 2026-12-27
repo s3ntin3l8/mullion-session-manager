@@ -322,8 +322,13 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   (`src/services/outbound-http.ts`), so outbound `fetch()` uses **HTTP/1.1**,
   never HTTP/2: undici's default multiplexes every request to an origin over one
   session, so one stalled connection would block all of them (GitHub calls, for
-  one). A `dispatcher:` passed per call bypasses the global one, so any new
-  undici client must set `allowH2: false` too, as `pinned-connect.ts` does.
+  one). A `dispatcher:` passed per call bypasses the global one, so a new
+  undici client gets its dispatcher from `createOutboundDispatcher()` (the
+  GitHub pool does). That sets HTTP/1.1 and, when Node's
+  [environment proxy](configuration.md#outbound-http-proxy) is enabled, is an
+  `EnvHttpProxyAgent`. The pinned dispatchers in `pinned-connect.ts` stay
+  direct, because a proxy would hide the address they check, and set
+  `allowH2: false` themselves.
 - `src/app.ts` — the app factory (`buildApp()`); registers plugins then
   routes. `src/server.ts` calls it and handles listen + graceful shutdown
   (`SIGINT`/`SIGTERM`).
