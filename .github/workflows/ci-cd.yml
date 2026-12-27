@@ -538,11 +538,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
       # No tool to install: these suites fake launchd, simctl, adb and dtach.
-      # 60s timeouts: the first app build of a file includes the cold import
+      # 90s timeouts: the first app build of a file includes the cold import
       # of the whole app, which passes 20s when every worker does it at once.
       - name: macOS host tests
         run: >-
-          npx vitest run --testTimeout=60000 --hookTimeout=60000
+          npx vitest run --testTimeout=90000 --hookTimeout=90000
           test/services/scope
           test/services/device-
           test/services/pty-manager
