@@ -4,7 +4,7 @@
 // Split out of task-claim.ts (which is at its size ceiling): the queue's
 // give-up (task-dispatch.ts) and the placement refusal both land here.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { recordTaskTransition } from "./task-state.js";
@@ -73,4 +73,27 @@ export function failQueuedTask(
   // unwind it.
   void syncTaskTransition(app, { ...task, ...patch } as typeof task, project, "failed");
   return true;
+}
+
+/** A queued proposal edited after approval goes back to the backlog for a fresh
+ * Approve instead of starting on text no human saw. */
+export function sendBackEditedProposal(
+  app: FastifyInstance,
+  task: { id: number; projectId: number },
+): { ok: false; reason: "not-queued" } {
+  const sent = app.db
+    .update(tasks)
+    .set({ status: "backlog", proposalState: "proposed", approvedBodySha: null, queuedAt: null })
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed"), isNull(tasks.sessionId)))
+    .run();
+  if (sent.changes > 0) {
+    recordTaskTransition(app, {
+      taskId: task.id,
+      projectId: task.projectId,
+      from: "claimed",
+      to: "backlog",
+      via: "dispatch-proposal-edited",
+    });
+  }
+  return { ok: false, reason: "not-queued" };
 }
