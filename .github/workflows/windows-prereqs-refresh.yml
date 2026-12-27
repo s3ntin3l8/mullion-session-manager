@@ -1,0 +1,126 @@
+name: Windows prerequisites refresh
+
+# Weekly: refresh the Node and PortableGit pins in deploy/windows/mullion-install.ps1 and, only when they changed,
+# force-push one rolling branch and open or update one pull request. Nothing merges it automatically. See "Windows
+# installer pins" in docs/ci-cd.md.
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: windows-prereqs-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the rolling branch
+      pull-requests: write # open or update the pull request
+      actions: write # approve the held pull_request runs of that push
+    env:
+      BRANCH: bot/refresh-windows-prereqs
+      TITLE: "chore(deps): refresh the Windows installer's Node and Git pins"
+      PINNED: deploy/windows/mullion-install.ps1
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Always the default branch, whatever ref a maintainer dispatched from: the pushed commit's runs are
+          # approved below, so it must not carry another branch's commits.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      # A failed fetch or a missing checksum fails here, before anything is pushed.
+      - name: Refresh the pins
+        run: node scripts/update-windows-prereqs.mjs
+
+      - name: Check what changed
+        id: diff
+        run: |
+          set -euo pipefail
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -z "$status" ]; then
+            echo "The pins are current: nothing to push."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = " M $PINNED" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::the script may only change $PINNED, but git reports:"
+            printf '%s\n' "$status"
+            exit 1
+          fi
+
+      - name: Push the rolling branch
+        id: push
+        if: ${{ steps.diff.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -B "$BRANCH"
+          git commit -q -m "$TITLE" -- "$PINNED"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/$BRANCH"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        if: ${{ steps.diff.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Refreshed by \`node scripts/update-windows-prereqs.mjs\` ([run]($RUN_URL))."
+            echo
+            echo "This branch is rewritten by the next refresh; merge it or close it."
+            echo
+            echo "<!-- visual-expect: none -->"
+          } > "$RUNNER_TEMP/body.md"
+          # --head matches by branch name alone, so a fork's branch of the same name is filtered out.
+          number=$(gh pr list --repo "$REPO" --head "$BRANCH" --base "$BASE_BRANCH" --state open \
+            --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$REPO" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --repo "$REPO" --head "$BRANCH" --base "$BASE_BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+      # GitHub holds the pull_request runs of a GITHUB_TOKEN push at action_required. Approving them bypasses that
+      # gate, so only runs of exactly the commit pushed above, on that branch of this repository, are matched.
+      - name: Approve the pull_request runs held for the pushed commit
+        if: ${{ steps.push.outputs.sha != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.push.outputs.sha }}
+        run: |
+          set -euo pipefail
+          approved=0
+          for _ in $(seq 1 24); do
+            ids=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_sha == \"$SHA\" and .head_branch == \"$BRANCH\" and .head_repository.full_name == \"$REPO\" and .conclusion == \"action_required\") | .id")
+            for id in $ids; do
+              gh api -X POST "repos/$REPO/actions/runs/$id/approve" --silent && approved=$((approved + 1))
+            done
+            # The runs appear a few seconds after the push, not all at once: keep looking until a pass finds none.
+            if [ -n "$ids" ]; then sleep 10; continue; fi
+            if [ "$approved" -gt 0 ]; then break; fi
+            sleep 10
+          done
+          echo "Approved $approved held run(s) for $SHA."
+          if [ "$approved" -eq 0 ]; then
+            echo "::warning::no held pull_request run appeared for $SHA; if checks never start, approve them by hand."
+          fi

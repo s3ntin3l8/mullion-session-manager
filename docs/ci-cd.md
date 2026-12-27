@@ -68,6 +68,27 @@ repo is live on the next run:
     `visual-refresh.yml` calls the shared `visual-refresh` once for the README and
     PWA images (`bot/refresh-visuals`).
 
+## Windows installer pins
+
+`deploy/windows/mullion-install.ps1` downloads pinned, checksummed copies of
+Node and PortableGit. `.github/workflows/windows-prereqs-refresh.yml` runs
+`node scripts/update-windows-prereqs.mjs` on the default branch every week (and
+on `workflow_dispatch`; never on a fork).
+
+- Unchanged pins: the job ends green and pushes nothing.
+- Changed pins: it force-pushes the rolling branch `bot/refresh-windows-prereqs`
+  and opens or updates one pull request, `chore(deps): refresh the Windows
+installer's Node and Git pins`. Merging it is manual.
+- A failed fetch, a missing checksum, or a change to any file but the installer
+  fails the job before anything is pushed.
+- The push is made with `GITHUB_TOKEN`, so GitHub holds the pull request's runs
+  at `action_required`. The job approves them itself (`actions: write`), only
+  those whose head SHA is the commit it just pushed, on that branch of this
+  repository; `test-windows` then exercises the bootstrap's checksum handling.
+  If the job warns that no held run appeared, approve them by hand.
+
+The rcedit pin is fixed on purpose and is moved by editing the script.
+
 ## Release tarball
 
 When release-please creates a release, two jobs in `release-please.yml` attach
