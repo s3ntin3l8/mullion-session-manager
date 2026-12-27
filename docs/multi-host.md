@@ -1224,10 +1224,20 @@ secrets, because redeeming one is what lets a machine into the fleet.
 An unreachable agent's sessions are reported as unknown, never treated as
 exited — a network blip must never look like every session on that host
 died. Deleting a host with existing projects requires either moving/deleting
-those projects first, or `?cascade=true`, which best-effort terminates that
-host's live sessions before removing the rows (best-effort because an
-already-unreachable agent can't be told to terminate anything, and that
-can't block removing an otherwise-useless host row).
+those projects first, or `?cascade=true`, which best-effort terminates
+sessions before removing the rows (best-effort because an already-unreachable
+agent can't be told to terminate anything, and that can't block removing an
+otherwise-useless host row).
+
+A session can run on a different host than its project, so each terminate goes
+to the session's own host. Deleting a project terminates its sessions wherever
+they run. A cascade host delete terminates the sessions of that host's projects
+wherever they run, and the sessions placed on the deleted host from projects
+that live elsewhere (those rows stay, as `killed`). In both cases only sessions
+that may still be running are sent one: `active` ones first, then `killed` ones
+whose host has not confirmed the stop. At most three run at once per host, and
+no further one is started on a host after 90 s. A terminate that fails or is not
+sent is logged with the host and session id and is not retried.
 
 ### Graceful deregistration on shutdown
 

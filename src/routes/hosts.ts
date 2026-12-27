@@ -24,12 +24,13 @@ import {
   updateHost,
   listHostProjects,
   listProjectSessions,
+  listSessionsPlacedOnHost,
   deleteProjectRows,
 } from "../services/host-registry.js";
 import { isBackgroundPercent, DEFAULT_BACKGROUND_CPU_PERCENT } from "../shared/background-pool.js";
 import { syncBackgroundPool } from "../services/background-pool.js";
 import { getRawRemoteAddress } from "../services/raw-remote-address.js";
-import { resolveBackend } from "../services/session-backend.js";
+import { terminateSessionRows } from "../services/session-terminate-rows.js";
 import { countStillRunningByHost } from "../services/session-stop-owed.js";
 import {
   abortHostUpdateRuns,
@@ -827,9 +828,9 @@ export async function hostsRoute(app: FastifyInstance) {
   });
 
   // A remote host with projects 409s by default (client must move/delete
-  // them first); `?cascade=true` instead best-effort terminates every live
-  // session under this host's projects before deleting rows, so a deleted
-  // host never orphans a running master on the agent. Cascade is
+  // them first); `?cascade=true` instead best-effort terminates, before
+  // deleting rows, every live session of this host's projects (on whichever
+  // host it runs) and every one placed on this host. Cascade is
   // best-effort by design: an already-unreachable agent can't be told to
   // terminate anything, and that must not block removing the (now useless)
   // host row.
@@ -842,20 +843,16 @@ export async function hostsRoute(app: FastifyInstance) {
 
       if (cascade) {
         const hostProjects = listHostProjects(app, id);
-        const backend = resolveBackend(app, id);
-        for (const project of hostProjects) {
-          const projectSessions = listProjectSessions(app, project.id);
-          await Promise.all(
-            projectSessions.map((session) =>
-              backend.terminate(String(session.id)).catch((err) => {
-                app.log.warn(
-                  { hostId: id, sessionId: session.id, err },
-                  "cascade host delete: best-effort session terminate failed",
-                );
-              }),
-            ),
-          );
-        }
+        // The host's projects' sessions wherever they run, plus those placed
+        // here from projects that live elsewhere. Before the rows are deleted
+        // and the host's channel is closed.
+        const doomed = new Map(
+          [
+            ...hostProjects.flatMap((project) => listProjectSessions(app, project.id)),
+            ...listSessionsPlacedOnHost(app, id),
+          ].map((session) => [session.id, session]),
+        );
+        await terminateSessionRows(app, [...doomed.values()]);
         // Rows, not just the live processes above: a project's ON DELETE
         // CASCADE (schema.ts) takes its sessions with it, so the host row
         // below is never left referenced by a dangling project.
