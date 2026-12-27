@@ -233,7 +233,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       // here, before anything launches, rather than let opencode start on
       // another model. A reattach or a running session launches nothing.
       if (model && commandIsOpencode(command) && !reattachOnly && !app.pty.get(id)?.isAlive) {
-        const availability = await openCodeModelAvailability(model);
+        const availability = await openCodeModelAvailability(model, expandHome(cwd));
         if (availability === "missing") {
           return reply.code(422).send({
             statusCode: 422,

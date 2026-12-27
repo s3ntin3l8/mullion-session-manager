@@ -6,6 +6,7 @@ import {
   createInternalAgentEnv,
   agentAuth,
 } from "../helpers/internal-routes.js";
+import os from "node:os";
 import { promisify } from "node:util";
 import type * as ChildProcess from "node:child_process";
 
@@ -17,8 +18,10 @@ const childProcessHarness = createInternalChildProcessHarness();
 const bundleSyncHarness = createBundleSyncHarness();
 /** What each successive `opencode models` run lists; "" once used up. */
 const catalogRuns: string[][] = [];
-const listModels = vi.fn(async () => ({
-  stdout: (catalogRuns.shift() ?? []).join("\n"),
+/** What `opencode models` lists in a directory with its own provider config. */
+const dirCatalogs = new Map<string, string[]>();
+const listModels = vi.fn(async (options?: { cwd?: string }) => ({
+  stdout: (dirCatalogs.get(options?.cwd ?? "") ?? catalogRuns.shift() ?? []).join("\n"),
   stderr: "",
 }));
 
@@ -30,7 +33,7 @@ vi.mock("node:child_process", async (importOriginal) => {
     {
       [promisify.custom]: (file: string, args: string[], options: unknown) =>
         file === "opencode" && args[0] === "models"
-          ? listModels()
+          ? listModels(options as { cwd?: string })
           : promisify(actual.execFile)(file, args, options as object),
     },
   );
@@ -39,7 +42,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncHarness.mockModule());
 
 const { buildApp } = await import("../../src/app.js");
-const { listOpenCodeModels, openCodeModelAvailability, resetOpenCodeModelsCache } =
+const { openCodeModelAvailability, resetOpenCodeModelsCache } =
   await import("../../src/services/opencode-models.js");
 
 const MODEL = "minimax-coding-plan/MiniMax-M2.5";
@@ -59,6 +62,7 @@ describe("internal routes: opencode model check before a launch (#2212)", () => 
     bundleSyncHarness.reset();
     resetOpenCodeModelsCache();
     catalogRuns.length = 0;
+    dirCatalogs.clear();
     listModels.mockClear();
   });
 
@@ -94,7 +98,7 @@ describe("internal routes: opencode model check before a launch (#2212)", () => 
   // The route's format check refuses a `#`, so this is asked directly.
   it("compares a model without its #variant suffix", async () => {
     catalogRuns.push([MODEL]);
-    expect(await openCodeModelAvailability(`${MODEL}#fast`)).toBe("available");
+    expect(await openCodeModelAvailability(`${MODEL}#fast`, "/tmp")).toBe("available");
   });
 
   it("answers 422 naming the model, and launches nothing, when a fresh list lacks it", async () => {
@@ -112,9 +116,21 @@ describe("internal routes: opencode model check before a launch (#2212)", () => 
   it("finds a model added since the list was cached", async () => {
     const app = await buildApp();
     catalogRuns.push([OTHER], [OTHER, MODEL]);
-    await listOpenCodeModels();
+    await openCodeModelAvailability(OTHER, "/tmp");
     expect((await spawn(app, "2214")).statusCode).toBe(201);
     expect(listModels).toHaveBeenCalledTimes(2);
+    await app.close();
+  });
+
+  it("asks the CLI in the session's directory and caches each directory apart (#4749)", async () => {
+    const app = await buildApp();
+    const project = os.homedir();
+    dirCatalogs.set(project, [OTHER, MODEL]);
+    dirCatalogs.set("/tmp", [OTHER]);
+    expect((await spawn(app, "4749", { cwd: "~" })).statusCode).toBe(201);
+    expect((await spawn(app, "4750")).statusCode).toBe(422);
+    expect((await spawn(app, "4751", { cwd: project })).statusCode).toBe(201);
+    expect(listModels.mock.calls.map(([options]) => options?.cwd)).toEqual([project, "/tmp"]);
     await app.close();
   });
 
