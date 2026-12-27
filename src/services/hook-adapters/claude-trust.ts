@@ -83,7 +83,10 @@ export function resolveClaudeGlobalConfigPath(): string {
 // each wrote that key, and an entry in the wrong casing, or in NFD matching a
 // decomposed name on disk, left the dialog up. So only the native realpath will
 // do (Node's plain one keeps the given casing). Elsewhere the path is left as
-// resolved, with only Windows separators rewritten, as Claude does.
+// resolved, with only Windows separators rewritten, as Claude does. On Linux,
+// observed with Claude Code 2.1.355 in a repo with a decomposed (NFD) name:
+// it wrote the NFD key, an NFD entry suppressed the dialog and an NFC one did
+// not. So do not compose there.
 function normalizeKey(p: string, platform: NodeJS.Platform): string {
   if (platform === "darwin") return p.normalize("NFC");
   return platform === "win32" ? p.replaceAll("\\", "/") : p;
