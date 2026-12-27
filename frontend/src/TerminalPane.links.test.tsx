@@ -161,16 +161,18 @@ describe("TerminalPane wrap-aware link provider", () => {
     };
 
     const rowText = "see https://example.com/foo";
-    const fakeLine = {
+    const fakeRow = (text: string) => ({
       isWrapped: false,
-      length: rowText.length,
-      translateToString: () => rowText,
-      getCell: (x: number) => (x < rowText.length ? { getChars: () => rowText[x] } : undefined),
-    };
+      length: text.length,
+      translateToString: () => text,
+      getCell: (x: number) => (x < text.length ? { getChars: () => text[x] } : undefined),
+    });
     // Buffer row 4 (0-indexed) == bufferLineNumber 5 (1-indexed, xterm's own
     // provideLinks convention) — this mismatch is exactly what the `- 1`
     // conversion in TerminalPane.tsx's provideLinks exists to bridge.
-    term.buffer.active.getLine.mockImplementation((y: number) => (y === 4 ? fakeLine : undefined));
+    term.buffer.active.getLine.mockImplementation((y: number) =>
+      y === 4 ? fakeRow(rowText) : undefined,
+    );
 
     let links: {
       range: { start: { x: number; y: number }; end: { x: number; y: number } };
@@ -196,6 +198,16 @@ describe("TerminalPane wrap-aware link provider", () => {
       "_blank",
       "noopener,noreferrer",
     );
+
+    // A link that may be cut off (#1183) asks instead of opening; the menu
+    // itself is covered by terminal-pane/TerminalLinkMenu.test.tsx.
+    openSpy.mockClear();
+    const cut = [fakeRow("https://example.com/pull/"), fakeRow("711")];
+    term.buffer.active.getLine.mockImplementation((y: number) => cut[y - 4]);
+    provider.provideLinks(5, (result) => (links = result ?? []));
+    act(() => links[0]!.activate({} as MouseEvent, links[0]!.text));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(openSpy).not.toHaveBeenCalled();
 
     openSpy.mockRestore();
     confirmSpy.mockRestore();

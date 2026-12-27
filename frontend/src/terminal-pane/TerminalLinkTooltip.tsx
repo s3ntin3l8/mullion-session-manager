@@ -14,6 +14,8 @@
 export interface LinkTooltipState {
   text: string;
   rowCount: number;
+  /** The address may be cut off; a click asks which one to open. */
+  mayContinue?: boolean;
   /** Pane-relative coordinates from the triggering MouseEvent — see
    * TerminalPane.tsx's `hoverLink` closure for how these are computed. */
   x: number;
@@ -51,6 +53,9 @@ export function TerminalLinkTooltip({ tooltip }: TerminalLinkTooltipProps) {
       <span className="terminal-link-tooltip-url">{tooltip.text}</span>
       {tooltip.rowCount > 1 && (
         <span className="terminal-link-tooltip-meta">joined across {tooltip.rowCount} rows</span>
+      )}
+      {tooltip.mayContinue && (
+        <span className="terminal-link-tooltip-meta">the address may continue on the next row</span>
       )}
     </div>
   );

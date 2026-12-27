@@ -434,6 +434,51 @@ describe("terminalLinks", () => {
     });
   });
 
+  describe("a link that may be cut off (#1183)", () => {
+    const pull = "https://github.com/octo/some-repo/pull/";
+
+    it("carries the longer address when only a number is on the next row", () => {
+      const row0 = `see ${pull}`;
+      const buf = makeBuffer([{ text: row0 }, { text: "711" }], row0.length);
+      const [link] = computeLinksForRow(buf, 0);
+      expect(link).toMatchObject({ text: pull, longerText: `${pull}711`, rowCount: 1 });
+      expect(computeLinksForRow(buf, 1)).toEqual([]);
+    });
+
+    it("carries the longer address when the end of a commit hash is on the next row", () => {
+      const row0 = "https://github.com/octo/some-repo/commit/e9774a04";
+      const buf = makeBuffer([{ text: row0 }, { text: "b19f3c2d and more" }], row0.length);
+      const [link] = computeLinksForRow(buf, 0);
+      expect(link.text).toBe(row0);
+      expect(link.longerText).toBe(`${row0}b19f3c2d`);
+    });
+
+    it("is doubtful in a narrow bordered panel with no row at a fitting column", () => {
+      const rows = [{ text: "│ Opened:  │" }, { text: `│ ${pull} │` }, { text: "│ 711 │" }];
+      const [link] = computeLinksForRow(makeBuffer(rows, 100), 1);
+      expect(link.longerText).toBe(`${pull}711`);
+    });
+
+    it.each([
+      [
+        "a complete address followed by text that would have fitted",
+        ["x".repeat(70), pull, "The end."],
+      ],
+      ["a next row with another border", ["", `┃ ${pull}`, "│ 711"]],
+      ["a next row with its own address", ["", pull, "https://example.com/other"]],
+      ["a link that does not end where its row does", ["", `${pull} now`, "711"]],
+      ["a blank next row", ["", pull, ""]],
+    ])("is not doubtful: %s", (_name, texts) => {
+      const buf = makeBuffer(
+        texts.map((text) => ({ text })),
+        100,
+      );
+      const [link] = computeLinksForRow(buf, 1);
+      expect(link.text).toBe(pull);
+      expect(link.longerText).toBeUndefined();
+    });
+  });
+
   describe("mapOffsetsToRows", () => {
     it("maps an offset range spanning two segments to two row ranges", () => {
       const buf = makeBuffer([{ text: "hello world" }, { text: "more text" }], 20);
