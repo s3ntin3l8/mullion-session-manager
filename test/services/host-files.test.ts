@@ -176,7 +176,7 @@ describe("host-files.ts", () => {
       // symlink; the file-mode variant needs to write
       // `.agents/skills/demo/SKILL.md`, whose PARENT is that stale symlink.
       mkdirSync(path.join(cwd, ".agents", "skills"), { recursive: true });
-      symlinkSync("/nonexistent", path.join(cwd, ".agents", "skills", "demo"));
+      symlinkSync("../../.claude/skills/demo", path.join(cwd, ".agents", "skills", "demo"));
 
       writeEntriesLocally(cwd, [
         {

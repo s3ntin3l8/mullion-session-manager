@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 // Issue #895 — extracted from routes/project-setup.ts so the SAME
@@ -194,4 +194,135 @@ export function realpathExistingPrefix(absPath: string): string {
     }
   }
   return real;
+}
+
+/** More links than any real layout chains; past it the path is a cycle. */
+const MAX_LINK_HOPS = 40;
+
+/** `dir` with exactly one trailing separator, for a prefix comparison. */
+function asPrefix(dir: string): string {
+  return dir.endsWith(path.sep) ? dir : dir + path.sep;
+}
+
+/** The target of the link at `candidate`, or `undefined` when there is no link
+ * to follow there: a real entry, nothing at all, or a component this user
+ * can't traverse (and so can't write through either). `candidate` must be
+ * inside `realRoot`: nothing outside the repository is probed, and the check
+ * sits right at the filesystem call for CodeQL (js/path-injection). */
+function linkTargetAt(
+  realRoot: string,
+  candidate: string,
+  refusal: PathEscapeError,
+): string | undefined {
+  if (!candidate.startsWith(asPrefix(realRoot))) throw refusal;
+  try {
+    return lstatSync(candidate).isSymbolicLink() ? readlinkSync(candidate) : undefined;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return undefined;
+    throw err;
+  }
+}
+
+/**
+ * Where reading or writing `relPath` under `root` would really land, as a path
+ * relative to `root`'s own real path — throwing PathEscapeError when that is
+ * outside it (issue #4420). `resolveWithin` is lexical only; a repository can
+ * commit a symlink at the leaf or any ancestor that leads anywhere.
+ *
+ * Not `realpathExistingPrefix` for the whole path: realpath reports ENOENT for
+ * a DANGLING link, which would pass as a plain missing file, yet writing
+ * through it creates the file it points at. So each link is read and followed
+ * here, whether or not its target exists. Windows collapses ".." in a link
+ * target textually before following anything; other systems apply it to the
+ * directory actually reached.
+ *
+ * A path that steps outside the root (other than up through the root's own
+ * ancestors) is refused there, even if a further link would lead back in.
+ */
+export function resolveLinksWithin(root: string, relPath: string): string {
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathExistingPrefix(resolvedRoot);
+  const pending = path.relative(resolvedRoot, resolveWithin(root, relPath)).split(path.sep);
+  return walkWithin(resolvedRoot, realRoot, realRoot, pending, relPath);
+}
+
+/**
+ * The check for a symlink about to be created: where it is created, and where
+ * it will lead, both with the links on disk followed. The OS reads a relative
+ * `target` from the directory the link really lands in, which is not the one
+ * `linkRelPath` spells when a parent is itself a link.
+ */
+export function assertNewSymlinkWithin(root: string, linkRelPath: string, target: string): void {
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathExistingPrefix(resolvedRoot);
+  const linkDir = resolveLinksWithin(root, path.dirname(linkRelPath));
+  resolveSymlinkTargetWithin(root, path.join(linkDir, path.basename(linkRelPath)), target);
+  const pending: string[] = [];
+  const roots = { resolvedRoot, realRoot };
+  const start = followLink(roots, path.join(realRoot, linkDir), target, pending);
+  walkWithin(resolvedRoot, realRoot, start, pending, target);
+}
+
+/** Queues the segments of `link`, found in the directory `dir`, ahead of
+ * `pending`; returns the directory to walk them from. An absolute link spelled
+ * through `cwd` as the caller wrote it is read as one through the real root. */
+function followLink(
+  { resolvedRoot, realRoot }: { resolvedRoot: string; realRoot: string },
+  dir: string,
+  link: string,
+  pending: string[],
+): string {
+  let next = process.platform === "win32" ? path.resolve(dir, link) : link;
+  if (!path.isAbsolute(next)) {
+    pending.unshift(...next.split(path.sep));
+    return dir;
+  }
+  if (next === resolvedRoot || next.startsWith(asPrefix(resolvedRoot))) {
+    next = realRoot + next.slice(resolvedRoot.length);
+  }
+  const { root } = path.parse(next);
+  pending.unshift(...next.slice(root.length).split(path.sep));
+  return root;
+}
+
+/** Walks `pending` from the real directory `start`, following every link, and
+ * returns where it ends relative to `realRoot`; `requested` names the path in
+ * the refusal. */
+function walkWithin(
+  resolvedRoot: string,
+  realRoot: string,
+  start: string,
+  pending: string[],
+  requested: string,
+): string {
+  let real = start;
+  let hops = 0;
+  while (pending.length > 0) {
+    const segment = pending.shift()!;
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      real = path.dirname(real);
+      continue;
+    }
+    const candidate = path.join(real, segment);
+    // The root and its ancestors are real directories already (realRoot is a
+    // realpath): there is no link there to read.
+    if (candidate === realRoot || realRoot.startsWith(asPrefix(candidate))) {
+      real = candidate;
+      continue;
+    }
+    const link = linkTargetAt(realRoot, candidate, new PathEscapeError(resolvedRoot, requested));
+    if (link === undefined) {
+      real = candidate;
+      continue;
+    }
+    if (++hops > MAX_LINK_HOPS) throw new PathEscapeError(resolvedRoot, requested);
+    real = followLink({ resolvedRoot, realRoot }, real, link, pending);
+  }
+  const inside = path.relative(realRoot, real);
+  if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+    throw new PathEscapeError(resolvedRoot, requested);
+  }
+  return inside;
 }

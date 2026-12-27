@@ -22,7 +22,7 @@ import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote, type HostGitResult } from "./host-git.js";
-import { resolveSymlinkTargetWithin, resolveWithin } from "./safe-path.js";
+import { assertNewSymlinkWithin, resolveLinksWithin, resolveWithin } from "./safe-path.js";
 import type { ScaffoldEntry } from "./mullion-scaffold.js";
 
 export type HostFileMap = Record<string, string | undefined>;
@@ -57,7 +57,9 @@ function ensureRealDir(dirPath: string): void {
  * A path absent from the returned record (or mapped to `undefined`) means
  * "doesn't exist yet" — mullion-scaffold.ts's computeScaffold already
  * treats a missing key that way, so neither host's caller needs to special-
- * case the difference between "never read" and "read but absent". */
+ * case the difference between "never read" and "read but absent".
+ *
+ * Throws PathEscapeError for a path that a symlink leads out of `cwd`. */
 export function readFilesLocally(cwd: string, relPaths: string[]): HostFileMap {
   // Object.create(null) — CodeQL (js/remote-property-injection), same
   // reasoning as project-setup.ts's own readExistingFiles: relPath is used
@@ -68,6 +70,7 @@ export function readFilesLocally(cwd: string, relPaths: string[]): HostFileMap {
   const files: HostFileMap = Object.create(null);
   for (const relPath of relPaths) {
     const resolved = resolveWithin(cwd, relPath);
+    resolveLinksWithin(cwd, relPath);
     try {
       files[relPath] = readFileSync(resolved, "utf8");
     } catch (err) {
@@ -145,6 +148,17 @@ export interface WriteEntriesResult {
   ignored: IgnoredPath[];
 }
 
+/** Refuses an entry whose write would land outside `cwd`. A "file" entry is
+ * written through every link on its path. A "symlink" entry replaces whatever
+ * is at its leaf, so its parent directories are followed, and then its target
+ * from the directory they really lead to. */
+function assertEntryStaysInside(cwd: string, entry: ScaffoldEntry): void {
+  resolveWithin(cwd, entry.path);
+  // `entry.target` itself is never rewritten, only checked.
+  if (entry.kind === "symlink") assertNewSymlinkWithin(cwd, entry.path, entry.target);
+  else resolveLinksWithin(cwd, entry.path);
+}
+
 /** Writes `entries` (files and/or symlinks) directly onto `cwd`'s own local
  * filesystem, then stages every change in `cwd` via `git add -A` when
  * `stage` is set — moved verbatim from routes/project-setup.ts's
@@ -178,21 +192,22 @@ export interface WriteEntriesResult {
  * a relative symlink target is interpreted when followed) is rejected the
  * same way an escaping `entry.path` already is — same PathEscapeError,
  * same "guard the sink, not just the caller" posture as skill-name.ts's own
- * header comment documents for this class of finding. */
+ * header comment documents for this class of finding.
+ *
+ * Both checks are lexical, so assertEntryStaysInside also resolves the links
+ * already on disk: every entry before the first write (a refused request
+ * changes nothing), then each again right before its own write, since an
+ * earlier entry may itself have created a link. */
 export function writeEntriesLocally(
   cwd: string,
   entries: ScaffoldEntry[],
   opts?: { stage?: boolean },
 ): WriteEntriesResult {
+  for (const entry of entries) assertEntryStaysInside(cwd, entry);
   for (const entry of entries) {
+    assertEntryStaysInside(cwd, entry);
     const targetPath = resolveWithin(cwd, entry.path);
     if (entry.kind === "symlink") {
-      // Validation only — `entry.target` itself is never rewritten, see
-      // this function's own doc comment above. resolveSymlinkTargetWithin
-      // (not a plain resolveWithin(cwd, path.join(...))) — see that
-      // function's own doc comment for why an absolute `target` needs
-      // `path.resolve`'s reset-on-absolute semantics, not `path.join`'s.
-      resolveSymlinkTargetWithin(cwd, entry.path, entry.target);
       mkdirSync(path.dirname(targetPath), { recursive: true });
       // Hermes review, PR #896 round 1 — only skip the create when what's
       // already there is a symlink pointing at the EXACT target we'd
@@ -212,7 +227,9 @@ export function writeEntriesLocally(
         createSymlink(entry.target, targetPath);
       }
     } else {
-      ensureRealDir(path.dirname(targetPath));
+      // Never `cwd` itself, which may rightly be reached through a link.
+      const parent = path.dirname(targetPath);
+      if (parent !== path.resolve(cwd)) ensureRealDir(parent);
       writeFileSync(targetPath, entry.contents);
     }
   }
@@ -236,8 +253,9 @@ export function writeEntriesLocally(
     // ignores it and force-add it: the index is what apply commits
     // (`commitWipChanges` keeps staged paths), so the default is "commit
     // them", and the caller's "leave them out" choice is to not write them.
-    ignored.push(...findIgnoredPaths(cwd, entries));
-    if (ignored.length > 0) {
+    const found = findIgnoredPaths(cwd, entries);
+    ignored.push(...found.map(({ path, rule }) => ({ path, rule })));
+    if (found.length > 0) {
       execFileSync(
         "git",
         [
@@ -247,7 +265,7 @@ export function writeEntriesLocally(
           "add",
           "-f",
           "--",
-          ...ignored.map((i) => `:(literal)${i.path}`),
+          ...found.map((i) => `:(literal)${i.gitPath}`),
         ],
         { stdio: "pipe", env: gitEnv() },
       );
@@ -258,9 +276,25 @@ export function writeEntriesLocally(
 
 /** Scaffold target paths `cwd`'s gitignore rules match, with the matching
  * rule as `source:line:pattern` (`git check-ignore -v`). A path git already
- * tracks is never reported — it is committed regardless of the rule. */
-function findIgnoredPaths(cwd: string, entries: ScaffoldEntry[]): IgnoredPath[] {
+ * tracks is never reported — it is committed regardless of the rule.
+ *
+ * git rejects a path "beyond a symbolic link" (an in-repository linked
+ * directory, `.claude/skills -> ../.agents/skills`), so it is asked about
+ * `gitPath`, the same file under its real parent directory. */
+function findIgnoredPaths(
+  cwd: string,
+  entries: ScaffoldEntry[],
+): Array<IgnoredPath & { gitPath: string }> {
   if (entries.length === 0) return [];
+  // gitPath -> the entries' own paths, which are what gets reported. Two
+  // entries share one gitPath when a linked directory joins them.
+  const entryPaths = new Map<string, string[]>();
+  for (const e of entries) {
+    const parent = resolveLinksWithin(cwd, path.dirname(e.path));
+    // Forward slashes on Windows too: git echoes the path back as it got it.
+    const gitPath = path.join(parent, path.basename(e.path)).split(path.sep).join("/");
+    entryPaths.set(gitPath, [...(entryPaths.get(gitPath) ?? []), e.path]);
+  }
   let out: string;
   try {
     // --stdin so -z (NUL-separated, unquoted) applies to the input paths too.
@@ -271,7 +305,7 @@ function findIgnoredPaths(cwd: string, entries: ScaffoldEntry[]): IgnoredPath[] 
         stdio: ["pipe", "pipe", "pipe"],
         env: gitEnv(),
         encoding: "utf8",
-        input: entries.map((e) => `${e.path}\0`).join(""),
+        input: [...entryPaths.keys()].map((p) => `${p}\0`).join(""),
       },
     );
   } catch (err) {
@@ -280,7 +314,7 @@ function findIgnoredPaths(cwd: string, entries: ScaffoldEntry[]): IgnoredPath[] 
     throw err;
   }
   const fields = out.split("\0");
-  const result: IgnoredPath[] = [];
+  const result: Array<IgnoredPath & { gitPath: string }> = [];
   // -z -v output: <source> NUL <linenum> NUL <pattern> NUL <pathname> NUL
   for (let i = 0; i + 3 < fields.length; i += 4) {
     const [source, line, pattern, pathname] = [
@@ -291,7 +325,9 @@ function findIgnoredPaths(cwd: string, entries: ScaffoldEntry[]): IgnoredPath[] 
     ];
     // A negated pattern ("!keep") reports a match that does NOT ignore.
     if (pattern.startsWith("!")) continue;
-    result.push({ path: pathname, rule: `${source}:${line}:${pattern}` });
+    for (const entryPath of entryPaths.get(pathname) ?? [pathname]) {
+      result.push({ path: entryPath, gitPath: pathname, rule: `${source}:${line}:${pattern}` });
+    }
   }
   return result;
 }

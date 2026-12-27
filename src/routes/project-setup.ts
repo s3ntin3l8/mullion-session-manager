@@ -302,6 +302,12 @@ function scaffoldableRelPaths(slug: string, options: ScaffoldOptions): string[] 
   return paths;
 }
 
+/** A remote agent answering 400 refused the request itself (a path a link
+ * leads out of the worktree), so it stays a client error here too. */
+function hostRefusalStatus(failure: { reason: string; status?: number }): 400 | 500 {
+  return failure.reason === "unreachable" && failure.status === 400 ? 400 : 500;
+}
+
 /** Reads `relPaths`' current content off whichever host owns `cwd` —
  * `readHostFiles` (host-files.ts, issue #895) directly for both local AND
  * remote-hosted projects now, replacing this route's own former
@@ -317,12 +323,21 @@ async function readScaffoldableFiles(
   cwd: string,
   relPaths: string[],
 ): Promise<
-  { ok: true; files: Record<string, string | undefined> } | { ok: false; message: string }
+  | { ok: true; files: Record<string, string | undefined> }
+  | { ok: false; status: 400 | 500; message: string }
 > {
-  const result = await readHostFiles(app, hostId, cwd, relPaths);
+  let result;
+  try {
+    result = await readHostFiles(app, hostId, cwd, relPaths);
+  } catch (err) {
+    // A link in the repository leads out of the worktree (issue #4420).
+    if (err instanceof PathEscapeError) return { ok: false, status: 400, message: err.message };
+    throw err;
+  }
   if (!result.ok) {
     return {
       ok: false,
+      status: hostRefusalStatus(result),
       message:
         result.reason === "unsupported"
           ? "This host's agent build doesn't support reading scaffold files yet — update the agent build (see issue #895)."
@@ -720,11 +735,17 @@ async function finishPreview(
   // silently return null for every single one and the preview would show
   // an empty diff. commitWipChanges (apply) does its own equivalent
   // staging pass regardless of what's already staged.
-  const writeResult = await writeHostFiles(app, hostId, worktree.path, entries, { stage: true });
+  let writeResult;
+  try {
+    writeResult = await writeHostFiles(app, hostId, worktree.path, entries, { stage: true });
+  } catch (err) {
+    if (err instanceof PathEscapeError) return { ok: false, status: 400, message: err.message };
+    throw err;
+  }
   if (!writeResult.ok) {
     return {
       ok: false,
-      status: 500,
+      status: hostRefusalStatus(writeResult),
       message:
         writeResult.reason === "unsupported"
           ? "This host's agent build doesn't support writing scaffold files yet — update the agent build (see issue #895)."
@@ -803,7 +824,7 @@ async function computeAndStorePreview(
   if (!ensured.ok) return { ok: false, status: 500, message: ensured.message };
   const relPaths = scaffoldableRelPaths(options.slug, options);
   const read = await readScaffoldableFiles(app, project.hostId, ensured.worktree.path, relPaths);
-  if (!read.ok) return { ok: false, status: 500, message: read.message };
+  if (!read.ok) return { ok: false, status: read.status, message: read.message };
   return finishPreview(app, project.hostId, projectId, options, ensured.worktree, read.files);
 }
 
@@ -864,7 +885,7 @@ async function prepareScaffoldGeneration(
     relPaths.push("CONTRIBUTING.md");
   }
   const read = await readScaffoldableFiles(app, project.hostId, ensured.worktree.path, relPaths);
-  if (!read.ok) return { ok: false, status: 500, message: read.message };
+  if (!read.ok) return { ok: false, status: read.status, message: read.message };
   const existingFiles = read.files;
   const hasSkill = existingFiles[scaffoldSkillPath(options.slug)] !== undefined;
   const hasReviewer = existingFiles[scaffoldReviewerPath(options.slug)] !== undefined;
