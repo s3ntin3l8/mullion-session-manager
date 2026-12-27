@@ -6,12 +6,15 @@ export function capDetail(limit: number): string {
   return `At capacity: ${limit} task(s) already running`;
 }
 
+/** How a first start (dispatchClaimedTask) or a queued retry (dispatchQueuedRetry) ended. */
 export type DispatchTaskOutcome =
   | { ok: true; session: Awaited<ReturnType<typeof withLiveStatus>>; seedDelivered: boolean }
   | {
       ok: false;
       reason:
         | "not-queued"
+        // Retry only: no such task or project.
+        | "not-found"
         | "cap"
         // Issue #4016 — the chosen host is at its per-host worker limit; the
         // task stays `claimed` with a capacity wait on it (`hostId`, `limit`).
@@ -42,7 +45,25 @@ export type DispatchTaskOutcome =
         | "codex-trust-held"
         // Issue #4020 — the agent's Runway quota ran out after the task was
         // queued; the task stays `claimed` until the quarantine lifts.
-        | "quota-held";
+        | "quota-held"
+        // Issue #4351 — retry only: its host is being updated, a capacity wait.
+        | "host-updating"
+        // Retry only, from here on.
+        | "no-worktree"
+        | "remote-not-supported"
+        // Issue #3194 — the retry is waiting for its original host (the
+        // preserved branch lives there and is not on origin). The task stays
+        // `claimed` and is looked at again on the next sweep; it is NOT failed
+        // after 6h (the give-up does not apply to this wait).
+        | "retry-waiting"
+        // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
+        // on the replacement host (the clone failed). This is the ONE such
+        // failure that does NOT fail the row: the retry stays `claimed` and the
+        // next sweep tries the clone again, so the 6-hour give-up ends it (the
+        // branch is on origin, so failing the task frees something). Its own
+        // reason, not "worktree-failed", which comes from the RESUME and always
+        // fails the row.
+        | "checkout-failed";
       detail?: string;
       /** Only set for "cap", "host-cap", "project-cap" and "review-cap" — the concurrency limit that was hit. */
       limit?: number;

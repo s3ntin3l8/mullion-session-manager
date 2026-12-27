@@ -286,7 +286,7 @@ export async function enqueueTask(
 
 export { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
 export { dispatchClaimedTask } from "./task-claim-dispatch.js";
-export { dispatchQueuedRetry, type RetryTaskOutcome } from "./task-claim-retry.js";
+export { dispatchQueuedRetry } from "./task-claim-retry.js";
 
 /**
  * #2292 — the refusal a Retry returns for a task copy that a project merge
