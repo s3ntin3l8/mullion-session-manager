@@ -33,6 +33,15 @@ function isFolderName(name: string): boolean {
   return name !== "" && name !== "." && !name.includes("..") && !/[/\\\0]|^[a-z]:/i.test(name);
 }
 
+/** `<cwd>/.mullion-worktrees`. Like the listing's own check on each entry, the
+ * prefix test on the value used is what CodeQL's js/path-injection query takes
+ * as a sanitizer (as in insideTaskWorktrees). */
+function taskWorktreesRoot(cwd: string): string | null {
+  const base = path.resolve(cwd);
+  const root = path.resolve(base, ".mullion-worktrees");
+  return root.startsWith(base) ? root : null;
+}
+
 async function inspect(folder: string, name: string): Promise<Inspected> {
   const broken = name.startsWith("broken-");
   const found = (
@@ -83,8 +92,8 @@ async function inspect(folder: string, name: string): Promise<Inspected> {
 /** The direct child folders (and links) of `<cwd>/.mullion-worktrees/`, or the
  * one named. No sizes. */
 export async function listLeftoverWorktrees(cwd: string, only?: string): Promise<LeftoverFolder[]> {
-  if (!isSafeAbsolutePath(cwd)) return [];
-  const root = path.join(path.resolve(cwd), ".mullion-worktrees");
+  const root = isSafeAbsolutePath(cwd) ? taskWorktreesRoot(cwd) : null;
+  if (root === null) return [];
   let entries: Dirent[];
   try {
     entries = await readdir(root, { withFileTypes: true });
@@ -97,12 +106,14 @@ export async function listLeftoverWorktrees(cwd: string, only?: string): Promise
   for (const entry of entries) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     if (only !== undefined && entry.name !== only) continue;
+    const child = path.resolve(root, entry.name);
+    if (!child.startsWith(root + path.sep)) continue;
     const {
       registered: _registered,
       conflicts: _conflicts,
       unreferenced: _unreferenced,
       ...folder
-    } = await inspect(path.join(root, entry.name), entry.name);
+    } = await inspect(child, entry.name);
     folders.push(folder);
   }
   return folders;
@@ -145,12 +156,13 @@ export async function removeLeftoverWorktree(
 ): Promise<LeftoverRemoveResult> {
   const refused = (reason: LeftoverRefusal): LeftoverRemoveResult => ({ removed: false, reason });
   if (!isSafeAbsolutePath(cwd) || !isFolderName(name)) return refused("bad-name");
-  const folder = insideTaskWorktrees(cwd, path.join(path.resolve(cwd), ".mullion-worktrees", name));
-  if (folder === null) return refused("bad-name");
+  const root = taskWorktreesRoot(cwd);
+  const folder = root === null ? null : insideTaskWorktrees(cwd, path.join(root, name));
+  if (root === null || folder === null) return refused("bad-name");
   let isLink: boolean;
   try {
     // Through a linked `.mullion-worktrees` these would be another folder's files.
-    if ((await lstat(path.join(path.resolve(cwd), ".mullion-worktrees"))).isSymbolicLink()) {
+    if ((await lstat(root)).isSymbolicLink()) {
       return refused("linked-root");
     }
     isLink = (await lstat(folder)).isSymbolicLink();
