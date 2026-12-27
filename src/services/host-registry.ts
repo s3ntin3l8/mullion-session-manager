@@ -1323,6 +1323,11 @@ export function listProjectSessions(app: FastifyInstance, projectId: number) {
   return app.db.select().from(sessions).where(eq(sessions.projectId, projectId)).all();
 }
 
+/** Every session row recorded as placed on this host, whatever its project. */
+export function listSessionsPlacedOnHost(app: FastifyInstance, hostId: string) {
+  return app.db.select().from(sessions).where(eq(sessions.hostId, hostId)).all();
+}
+
 /** Delete project rows (their sessions go with them via ON DELETE CASCADE). */
 export function deleteProjectRows(app: FastifyInstance, projectIds: number[]): void {
   for (const id of projectIds) {

@@ -65,7 +65,7 @@ import {
 } from "../shared/constants.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 
-import { resolveBackend } from "../services/session-backend.js";
+import { terminateSessionRows } from "../services/session-terminate-rows.js";
 
 import { readGitBranch } from "../services/git-branch.js";
 import { listExistingProjectRuleFileNames } from "../services/agent-rules.js";
@@ -1393,9 +1393,10 @@ export async function projectsRoute(app: FastifyInstance) {
     },
   );
 
-  // Fully terminates every session under this project (master + program,
-  // not just our tracked attach-client — see PtyManager.terminate()) before
-  // the row delete, whose ON DELETE CASCADE only removes the DB rows.
+  // Fully terminates every session under this project that may still be
+  // running, each on its own host (master + program, not just our tracked
+  // attach-client — see PtyManager.terminate()), before the row delete, whose
+  // ON DELETE CASCADE only removes the DB rows.
   app.delete<{ Params: { id: string } }>("/api/projects/:id", async (request, reply) => {
     const projectId = Number(request.params.id);
     if (!Number.isInteger(projectId)) return reply.badRequest("Invalid project id");
@@ -1403,21 +1404,7 @@ export async function projectsRoute(app: FastifyInstance) {
     const project = getProjectById(app, projectId);
     if (!project) return reply.notFound();
 
-    const projectSessions = listSessionsForProject(app, projectId);
-    const backend = resolveBackend(app, project.hostId);
-    await Promise.all(
-      projectSessions.map((session) =>
-        backend.terminate(String(session.id)).catch((err) => {
-          // Best-effort, same as hosts.ts's cascade delete: an unreachable
-          // host can't be told to terminate anything, and that must not
-          // block deleting the (now orphaned-on-that-host) project row.
-          app.log.warn(
-            { hostId: project.hostId, sessionId: session.id, err },
-            "project delete: best-effort session terminate failed",
-          );
-        }),
-      ),
-    );
+    await terminateSessionRows(app, listSessionsForProject(app, projectId));
 
     // #490b — best-effort: tear down this project's own webhook before
     // the row (and its cascade-deleted webhook_registrations record) is
