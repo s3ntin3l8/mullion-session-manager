@@ -474,5 +474,6 @@ describe("serve - protocol compatibility", () => {
       socket.write(encodeFrame(FRAME_DATA, Buffer.from("ping\r")));
       await sleep(100);
     }
+    expect(output()).toContain("got:ping");
   }, 30_000);
 });
