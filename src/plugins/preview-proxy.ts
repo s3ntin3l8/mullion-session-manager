@@ -31,7 +31,7 @@ import {
   relayFetchResponse,
   stripFramingHeaders,
 } from "../services/http-proxy.js";
-import { pipeWsFrames, toWsUrl } from "../services/ws-pipe.js";
+import { PREVIEW_WS_HANDSHAKE_TIMEOUT_MS, pipeWsFrames, toWsUrl } from "../services/ws-pipe.js";
 import {
   assertAllowedUrl,
   findSsrfBlock,
@@ -550,7 +550,10 @@ async function handlePreviewWsUpgrade(
     let upstream: NodeWebSocket;
     if (target.kind === "target" && target.hostId !== LOCAL_HOST_ID) {
       try {
-        upstream = getRemoteHostClient(app, target.hostId).previews.configuredWs(upstreamUrl.href);
+        upstream = getRemoteHostClient(app, target.hostId).previews.configuredWs(
+          upstreamUrl.href,
+          browserSocket.protocol,
+        );
       } catch {
         browserSocket.close(1011, "Preview target host is unavailable");
         return;
@@ -560,6 +563,7 @@ async function handlePreviewWsUpgrade(
         upstream = getRemoteHostClient(app, target.hostId).previews.ws(
           portFromUrl(upstreamUrl),
           upstreamUrl.pathname + upstreamUrl.search,
+          browserSocket.protocol,
         );
       } catch (err) {
         app.log.error({ err, slug }, "preview proxy: failed to open remote preview ws");
@@ -575,9 +579,10 @@ async function handlePreviewWsUpgrade(
       const wsUrl = toWsUrl(upstreamUrl);
       try {
         assertAllowedUrl(upstreamUrl, policy);
-        upstream = new NodeWebSocket(wsUrl, {
+        upstream = new NodeWebSocket(wsUrl, browserSocket.protocol || [], {
           headers: { host: upstreamUrl.host },
           agent: getPinnedWsAgent(policy, wsUrl),
+          handshakeTimeout: PREVIEW_WS_HANDSHAKE_TIMEOUT_MS,
         });
       } catch (err) {
         const blocked = findSsrfBlock(err);

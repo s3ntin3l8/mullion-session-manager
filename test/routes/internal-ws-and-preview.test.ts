@@ -435,7 +435,8 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       });
       stubWss = new WebSocketServer({ server: stubHttpServer });
       stubWss.on("connection", (socket) => {
-        socket.on("message", (data) => socket.send(`echo:${data.toString()}`));
+        const offered = socket.protocol ? `${socket.protocol}:` : "";
+        socket.on("message", (data) => socket.send(`echo:${offered}${data.toString()}`));
       });
       await new Promise<void>((resolve) => stubHttpServer.listen(0, "127.0.0.1", resolve));
       stubPort = (stubHttpServer.address() as AddressInfo).port;
@@ -666,6 +667,43 @@ describe("internal routes: ws events, ssh-agent bridge, and preview proxy", () =
       await app.close();
     });
   });
+
+  it.each(["preview", "configured-preview"])(
+    "/internal/ws/%s offers `protocol` to the dev server only when given a valid token",
+    async (route) => {
+      const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+      server.on("connection", (socket) => {
+        socket.on("message", () => socket.send(`protocol=${socket.protocol}`));
+      });
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+      const stubPort = (server.address() as AddressInfo).port;
+      const query =
+        route === "preview"
+          ? `port=${stubPort}&path=%2F`
+          : `url=${encodeURIComponent(`http://127.0.0.1:${stubPort}/`)}`;
+      const { app, port } = await listenApp();
+      const open = (extra: string) =>
+        new NodeWebSocket(`ws://127.0.0.1:${port}/internal/ws/${route}?${query}${extra}`, {
+          headers: agentAuth(app),
+        });
+
+      for (const [extra, seen] of [
+        ["&protocol=vite-hmr", "protocol=vite-hmr"],
+        ["", "protocol="],
+      ]) {
+        const ws = open(extra);
+        expect(await waitForNodeWsOutcome(ws)).toBe("open");
+        expect(await sendUntilEcho(ws, "ping")).toBe(seen);
+        ws.close();
+      }
+      for (const bad of ["", "a,b", "a%0d%0aX-Evil:%201", "a".repeat(129)]) {
+        expect(await waitForNodeWsOutcome(open(`&protocol=${bad}`))).toBe("close");
+      }
+
+      await app.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  );
 
   it("keeps IPv4 when both loopback connections are refused", async () => {
     const connect = vi.spyOn(net, "connect").mockImplementation(() => {

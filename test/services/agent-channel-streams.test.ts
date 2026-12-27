@@ -412,14 +412,21 @@ describe("preview WebSockets over the channel (#2620)", () => {
         return { kind: "channel", channel: r.entry };
       },
     });
-    const preview = client.previews.ws(5173, "/@vite/client?x=1") as never as ChannelSocket;
+    const preview = client.previews.ws(
+      5173,
+      "/@vite/client?x=1",
+      "vite-hmr",
+    ) as never as ChannelSocket;
     await opened(preview);
     const configured = client.previews.configuredWs(
       "http://127.0.0.1:3000/",
     ) as never as ChannelSocket;
     await opened(configured);
     expect(r.calls).toEqual([
-      { kind: "preview", query: { port: "5173", path: "/@vite/client?x=1" } },
+      {
+        kind: "preview",
+        query: { port: "5173", path: "/@vite/client?x=1", protocol: "vite-hmr" },
+      },
       { kind: "configured-preview", query: { url: "http://127.0.0.1:3000/" } },
     ]);
     expect(new Set(ops)).toEqual(new Set(["channel-streams"]));

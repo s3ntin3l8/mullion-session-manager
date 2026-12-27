@@ -13,6 +13,9 @@ import { WebSocket as NodeWebSocket } from "ws";
 
 export const WS_BACKPRESSURE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
+/** How long a preview's upstream dial may go unanswered before both sides are closed. */
+export const PREVIEW_WS_HANDSHAKE_TIMEOUT_MS = 30_000;
+
 /** http(s) -> ws(s), everything else about the URL untouched. */
 export function toWsUrl(url: URL): URL {
   const wsUrl = new URL(url.href);
