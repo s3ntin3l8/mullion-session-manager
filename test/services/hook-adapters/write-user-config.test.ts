@@ -249,6 +249,16 @@ describe("writeUserConfig", () => {
     },
   );
 
+  // root passes every access check.
+  it.skipIf(!posix || process.getuid?.() === 0)("leaves a read-only file alone", () => {
+    seed(at("f"), "old", 0o444);
+
+    expect(() => writeUserConfig(at("f"), "new")).toThrow("EACCES");
+
+    expect(read(at("f"))).toBe("old");
+    expect(leftovers()).toEqual([]);
+  });
+
   const busy = () => Object.assign(new Error("busy"), { code: "EBUSY" });
 
   it("retries a rename that is refused for a moment", () => {

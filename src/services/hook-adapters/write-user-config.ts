@@ -6,7 +6,9 @@
  */
 import { randomBytes } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   lstatSync,
   readFileSync,
   readlinkSync,
@@ -75,6 +77,10 @@ export function writeUserConfig(
     if (wantedMode !== undefined && wantedMode !== currentMode) chmodSync(target, wantedMode);
     return;
   }
+
+  // A rename only needs a writable directory, so check the file itself: one the
+  // user made read-only stays as it is.
+  if (stat) accessSync(target, constants.W_OK);
 
   const tmpPath = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
