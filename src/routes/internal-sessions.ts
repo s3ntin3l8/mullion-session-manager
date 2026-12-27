@@ -32,7 +32,8 @@ import type { SessionInfo } from "../services/pty-manager.js";
 import { ReattachOnlyDeadError } from "../services/unix-socket.js";
 import { replayClaudeStopSince } from "../services/claude-stop-replay.js";
 import { replayCodexStopSince } from "../services/codex-stop-replay.js";
-import { adapterHasInitialPromptArgs } from "../services/hook-adapters/index.js";
+import { adapterHasInitialPromptArgs, commandIsOpencode } from "../services/hook-adapters/index.js";
+import { openCodeModelAvailability } from "../services/opencode-models.js";
 import { explicitModelError } from "../services/task-model-resolve.js";
 import { setSessionGithubAuth, type SessionGithubAuth } from "../services/session-github-token.js";
 import {
@@ -226,6 +227,25 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         // dtach hands the attaching client's size to the master: keep the one
         // it has rather than reflowing the program with the request's.
         size = app.pty.storedPtySize(id) ?? size;
+      }
+      // #2212 — the model may name one of the primary's providers: refuse it
+      // here, before anything launches, rather than let opencode start on
+      // another model. A reattach or a running session launches nothing.
+      if (model && commandIsOpencode(command) && !reattachOnly && !app.pty.get(id)?.isAlive) {
+        const availability = await openCodeModelAvailability(model);
+        if (availability === "missing") {
+          return reply.code(422).send({
+            statusCode: 422,
+            error: "Unprocessable Entity",
+            message: `this host's opencode does not have the model "${model}"; choose another model, or log in to its provider on this host`,
+          });
+        }
+        if (availability === "unknown") {
+          request.log.warn(
+            { sessionId: id, model },
+            "opencode listed no models, launching without checking the model",
+          );
+        }
       }
       if (palette) setSessionPalette(id, palette);
       const session = app.pty.getOrCreate({

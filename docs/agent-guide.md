@@ -481,7 +481,8 @@ than silently ignored. Discover the values this primary host can actually
 spawn with `list_spawn_models` (MCP) or `mullion models` (`models.list`);
 a missing CLI is an `error` on that row, not a failed call. Omit `model` and set `parentSessionId` to inherit the
 parent session's own model instead, but that inheritance is opencode-only;
-it's ignored for any other command. `smallModel` is
+it's ignored for any other command. A remote host refuses an opencode model
+its own opencode does not have. `smallModel` is
 the child's lightweight model, and its shape differs per CLI. For opencode
 it is the title-generation model (v2's replacement for the 1.x `small_model`
 key) as `provider/model`, and — like `model` — it is inherited from
