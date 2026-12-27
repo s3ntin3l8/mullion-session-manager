@@ -69,11 +69,19 @@ export async function checkTaskBranchMergesIntoBase(
 }
 
 /** What the worker is told, up to the last step, which differs per caller. */
-export function baseConflictGuidance(check: Conflicts, then: string): string {
+export function baseConflictGuidance(check: Conflicts, then: string, feature = false): string {
   const shown = check.paths.slice(0, LISTED_PATHS).map((p) => `\`${p}\``);
   const extra = check.paths.length - shown.length;
   const paths =
     shown.length === 0 ? "" : `: ${shown.join(", ")}${extra > 0 ? ` and ${extra} more` : ""}`;
+  if (feature) {
+    return (
+      `The feature branch does not merge cleanly into the latest ${check.baseRef}, which was just ` +
+      `fetched${paths}. Run \`git fetch origin\`, merge \`${check.baseRef}\` into it (never ` +
+      "rebase it: that would flatten the merged parts) and resolve every conflict. Re-run the " +
+      "repo's verification gate, commit everything, run `mullion task done` and end your turn."
+    );
+  }
   return (
     `Your branch does not merge cleanly into the latest ${check.baseRef}, which was just ` +
     `fetched${paths}. Run \`git fetch origin\`, rebase onto \`${check.baseRef}\` again (never ` +
@@ -175,7 +183,11 @@ export async function holdForBaseConflict(
   const outcome = await promptLiveTaskWorker(
     app,
     task,
-    baseConflictGuidance(check, "and end your turn: Mullion pushes the branch itself."),
+    baseConflictGuidance(
+      check,
+      "and end your turn: Mullion pushes the branch itself.",
+      task.featureMode,
+    ),
     "task base-conflict follow-up",
   );
   return outcome === "typed";

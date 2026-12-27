@@ -521,6 +521,9 @@ export async function attemptAutoRebase(
   ...args: Parameters<typeof rebaseOnHost>
 ): Promise<RebaseOutcome> {
   const [app, task] = args;
+  // #4621 — a rebase flattens a feature branch's merged parts; the conflict goes
+  // back to the orchestrator (task-feature-conflict.ts).
+  if (task.featureMode) return "declined";
   return withHostSteps(async () => {
     // Issue #4351 — one step, and none of it on a held host.
     const hostId = resolveTaskWorkerHost(app, task);

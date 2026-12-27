@@ -580,6 +580,7 @@ export class MullionClient {
     host,
     platform,
     isolate,
+    part,
     kind,
     initialPrompt,
     skipPermissions,
@@ -601,6 +602,7 @@ export class MullionClient {
     if (host !== undefined) body.targetHostId = host;
     if (platform !== undefined) body.targetPlatform = platform;
     if (isolate !== undefined) body.isolate = isolate;
+    if (part !== undefined) body.part = part;
     if (kind !== undefined) body.kind = kind;
     // Sent as `seedPrompt`, not `initialPrompt` — POST /api/sessions (what
     // this control op ultimately forwards to) only accepts the former; the
@@ -873,6 +875,18 @@ export class MullionClient {
   /** Declares this session's feature build finished (#4620). */
   async finishFeatureTask() {
     return this.reviewOp("tasks.done", {});
+  }
+
+  /** The parts of this session's feature build (#4621), after storing `parts`. */
+  async featureParts(parts) {
+    return parts === undefined
+      ? this.reviewOp("tasks.parts", {})
+      : this.reviewOp("tasks.parts_set", { parts });
+  }
+
+  /** Pushes this child's part and opens or updates its pull request (#4621). */
+  async pushTaskPart(title) {
+    return this.reviewOp("tasks.part_push", { title }, TASK_PUSH_REQUEST_TIMEOUT_MS);
   }
 
   /** Lists Task Master tasks, optionally filtered by status or projectId (#3165). */

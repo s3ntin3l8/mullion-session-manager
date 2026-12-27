@@ -21,6 +21,7 @@ import {
   type AbandonedBranch,
 } from "../shared/abandoned-branches.js";
 import { enqueueTask } from "./task-claim.js";
+import { restartParts } from "./task-parts.js";
 import { recordTaskTransition } from "./task-state.js";
 
 export type StartFreshOutcome =
@@ -100,6 +101,7 @@ export async function startFreshTask(
       })
       .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
       .run();
+    restartParts(tx, taskId);
     return {
       reset: true as const,
       abandonedHost: current.retryHostId,

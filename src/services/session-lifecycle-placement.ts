@@ -17,6 +17,7 @@ import type {
   Step,
   WorktreeIntent,
 } from "./session-lifecycle-types.js";
+import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { describePreparing, startMaterialize } from "./checkout-materialize.js";
 import { checkoutDockBranch, logWorktreeCreateFailure } from "./dock-branch-checkout.js";
 import { relayWorktreeState, resolveBackend, warnHostError } from "./session-backend.js";
@@ -412,6 +413,22 @@ export async function prepareHandoffWorktree(
   }
 }
 
+async function defaultIsolateBase(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+): Promise<{ ok: true; baseRef: string } | { ok: false; detail: string }> {
+  const base = await resolveHostBaseRef(app, hostId, cwd);
+  if (base.ok) return { ok: true, baseRef: base.value.baseRef };
+  return {
+    ok: false,
+    detail:
+      base.reason === "unsupported"
+        ? `host ${hostId} is too old to resolve a base ref — upgrade it`
+        : base.detail,
+  };
+}
+
 // Creates the session's worktree when one was requested and records it on
 // `rb` (the rollback scope doubles as this step's disposer: createSessionRecord
 // removes the worktree and its branch on any later failure). Returns the cwd
@@ -438,23 +455,18 @@ export async function prepareWorktree(
     // because only now is the host known; resolving it on the project's host
     // (as Task Master's claim does) can name a SHA the clone that cuts the
     // worktree has never fetched.
-    const base = await resolveHostBaseRef(app, placement.hostId, projectRootOnHost);
+    const base = params.isolateBase
+      ? await params.isolateBase(placement.hostId, projectRootOnHost)
+      : await defaultIsolateBase(app, placement.hostId, projectRootOnHost);
     if (!base.ok) {
       return {
         ok: false,
-        result: {
-          ok: false,
-          reason: "worktree-failed",
-          detail:
-            base.reason === "unsupported"
-              ? `host ${placement.hostId} is too old to resolve a base ref — upgrade it`
-              : base.detail,
-        },
+        result: { ok: false, reason: "worktree-failed", detail: base.detail },
       };
     }
     worktree = {
-      baseRef: base.value.baseRef,
-      branchName: `mullion/child-${params.parentSessionId ?? "x"}-${Date.now().toString(36)}`,
+      baseRef: base.baseRef,
+      branchName: `${CHILD_BRANCH_PREFIX}${params.parentSessionId ?? "x"}-${Date.now().toString(36)}`,
     };
   }
   if (worktree?.branch) {

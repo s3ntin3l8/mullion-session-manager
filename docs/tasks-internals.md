@@ -474,8 +474,44 @@ build of the whole epic (`task-feature-mode.ts` starts and ends it,
   request left to merge. A trigger (`tasks_clear_feature_mode`) clears the
   flag on every path to `cancelled`.
 - `attemptAutoApprove` returns before approving such a task, and
-  `deriveApprovalState` reports it `awaiting-human`. CI returns and rebases
-  still run.
+  `deriveApprovalState` reports it `awaiting-human`. CI returns still run;
+  rebases do not (see the parts below).
+
+**The parts of a feature build (#4621).** The orchestrator splits the epic into
+parts, and each arrives as a pull request into the task's own branch, the
+feature branch. `task_parts` holds one row per part: key, title, sub-issue,
+child session, branch, pull request and state (`planned`, `working`, `review`,
+`merged`, `dropped`). `task-parts.ts` owns the rows, `task-part-push.ts` what
+happens on GitHub, `routes/task-parts.ts` the session operations.
+
+- Setting the plan matches parts by key. A started part keeps its state; one
+  that is left out is dropped only if it had not started.
+- An `isolate`d child of the orchestrator gets its worktree from the feature
+  branch on `origin`, not from the default branch. Mullion pushes the
+  orchestrator's commits first, through the same gate as every task push, and
+  fetches the branch on the host the child runs on. Any failure refuses the
+  spawn.
+- A child pushes the one part it was spawned with. Both ends come from the rows:
+  the source is the `mullion/child-*` branch Mullion cut (and the worktree has to
+  be on it), the base is the task's branch. A push first looks for an open pull
+  request of that head, and the pushes of a part run one at a time, so a lost
+  answer does not lead to a second one.
+- A workflow change in a part is held on the part's row. The task shows it like
+  its own (`workflowChange` in `task-store.ts`), and the operator's approval
+  pushes the part. An approval of the same change on the feature branch covers it.
+- The orchestrator merges a part with a merge commit and pushes; a part is
+  `merged` only once GitHub says so for its pull request (the `pull_request`
+  webhook, `processTaskParts`, or the list operation). Its branch on `origin` is
+  then deleted. The others go when the feature is merged or its task is deleted.
+- The pull request of a part is on no task, so nothing in Task Master merges or
+  rebases it.
+- **A feature branch is never rebased**, which would flatten the merged parts.
+  `attemptAutoRebase` declines a feature task, the hold behind another task
+  releases without its rebase, and a branch that is only behind is updated with
+  GitHub's merge. On a conflict, `processFeatureConflicts`
+  (`task-feature-conflict.ts`), or the review dispatch before a first review,
+  returns the task to the orchestrator with a prompt to merge the default branch
+  in. An approved task goes back to `reviewing` first and needs a new approval.
 
 **When a feature build's turn ends (#4620).** A plain worker's ended turn means
 "finished". A feature build's worker is an orchestrator: it also ends its turn

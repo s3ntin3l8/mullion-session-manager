@@ -1456,9 +1456,17 @@ export async function findPullRequestByHead(
   nodeId: string;
   draft: boolean;
   title: string;
+  baseRef?: string;
 } | null> {
   const results = await githubRequest<
-    Array<{ number: number; html_url: string; node_id: string; draft: boolean; title: string }>
+    Array<{
+      number: number;
+      html_url: string;
+      node_id: string;
+      draft: boolean;
+      title: string;
+      base?: { ref: string };
+    }>
   >(
     token,
     owner,
@@ -1474,6 +1482,7 @@ export async function findPullRequestByHead(
         nodeId: first.node_id,
         draft: first.draft,
         title: first.title,
+        ...(first.base ? { baseRef: first.base.ref } : {}),
       }
     : null;
 }

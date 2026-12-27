@@ -90,6 +90,7 @@ import {
 } from "./task-decisions.js";
 import { resolveBackend } from "./session-backend.js";
 import { attemptAutoRebase } from "./task-auto-rebase.js";
+import { hasStartedParts } from "./task-parts.js";
 import {
   evaluateWorkflowGate,
   recordWorkflowHold,
@@ -131,7 +132,7 @@ export type PromoteOutcome =
       detail?: string;
     };
 
-type PromoteFailure = PromoteOutcome & { ok: false };
+export type PromoteFailure = PromoteOutcome & { ok: false };
 
 // git's stderr when GitHub says the credential has no write access to the repo
 // (`remote: Permission to o/r.git denied to <identity>.`) — the one 403 shape
@@ -148,7 +149,7 @@ const FORBIDDEN_PUSH_PATTERN = /Permission to (\S+?)(?:\.git)? denied to (.+?)\.
  * call this path every tick, and `recordWorkflowHold` only reports a hold as
  * new the first time it sees that sha.
  */
-function announceWorkflowHold(app: FastifyInstance, task: TaskRow): void {
+export function announceWorkflowHold(app: FastifyInstance, task: TaskRow): void {
   broadcastTaskEvent({
     taskId: task.id,
     projectId: task.projectId,
@@ -164,12 +165,35 @@ function announceWorkflowHold(app: FastifyInstance, task: TaskRow): void {
   );
 }
 
-/** Records the hold on the task row and builds the outcome that stops a push. */
-function holdWorkflowChange(
-  app: FastifyInstance,
-  task: TaskRow,
-  change: WorkflowChange,
-): PromoteFailure {
+/** Where a gated push keeps what it learned: the task's row, or a part's (#4621). */
+export interface PushNotes {
+  syncError(detail: string): void;
+  /** Keeps the hold and tells the operator about a new one. */
+  hold(change: WorkflowChange): void;
+  clearHold(): void;
+  pushed(sha: string | null): void;
+}
+
+function taskPushNotes(app: FastifyInstance, task: TaskRow): PushNotes {
+  return {
+    syncError: (detail) => recordGithubSyncError(app, task.id, detail),
+    hold: (change) => recordTaskHold(app, task, change),
+    clearHold: () => clearWorkflowHold(app, task),
+    pushed: (sha) => {
+      recordTaskPush(app, task.id, sha);
+      clearDivergedPark(app, task);
+    },
+  };
+}
+
+/** Builds the outcome that stops a push over a workflow change. */
+function holdWorkflowChange(notes: PushNotes, change: WorkflowChange): PromoteFailure {
+  notes.hold(change);
+  const detail = `This branch changes ${change.files.join(", ")} — approve the workflow change to push it`;
+  return { ok: false, reason: "workflow-approval-required", detail };
+}
+
+function recordTaskHold(app: FastifyInstance, task: TaskRow, change: WorkflowChange): void {
   const isNewHold = recordWorkflowHold(app, task.id, change);
   if (isNewHold) announceWorkflowHold(app, task);
   // Not a sync error: this is an expected operator gate, shown by its own
@@ -178,8 +202,6 @@ function holdWorkflowChange(
   if (task.githubSyncError?.startsWith(WORKFLOW_UNVERIFIED_PREFIX)) {
     clearGithubSyncError(app, task.id);
   }
-  const detail = `This branch changes ${change.files.join(", ")} — approve the workflow change to push it`;
-  return { ok: false, reason: "workflow-approval-required", detail };
 }
 
 /** Prefix of the sync error a rebase-needed outcome records. */
@@ -255,14 +277,10 @@ async function rebaseBehindWorkflows(
 /** The failure a non-pushable gate result maps to, or null when the push may
  * go ahead (clear or approved). `unverified` is a retryable push failure, not
  * an approval request: nothing is known to need the operator. */
-function workflowGateBlock(
-  app: FastifyInstance,
-  task: TaskRow,
-  gate: WorkflowGate,
-): PromoteFailure | null {
-  if (gate.kind === "held") return holdWorkflowChange(app, task, gate.change);
+function workflowGateBlock(notes: PushNotes, gate: WorkflowGate): PromoteFailure | null {
+  if (gate.kind === "held") return holdWorkflowChange(notes, gate.change);
   if (gate.kind === "unverified") {
-    recordGithubSyncError(app, task.id, gate.detail);
+    notes.syncError(gate.detail);
     return { ok: false, reason: "push-failed", detail: gate.detail };
   }
   return null;
@@ -299,6 +317,7 @@ async function preparePromotion(
   // project's. Defaults to the project's own host, which is where the
   // worktree was before placement existed.
   worktreeHostId: string = project.hostId,
+  notes: PushNotes = taskPushNotes(app, task),
 ): Promise<
   | {
       ok: true;
@@ -467,7 +486,7 @@ async function preparePromotion(
 
   const repoRef = await resolveRepoRef(app, project);
   if (!repoRef) {
-    recordGithubSyncError(app, task.id, "Could not resolve the project's GitHub repo");
+    notes.syncError("Could not resolve the project's GitHub repo");
     return {
       ok: false,
       outcome: {
@@ -489,12 +508,21 @@ async function preparePromotion(
   // ComparedPush (the pre-rebase tip) out of step with what is pushed.
   if (gate.kind === "behind-workflows" && task.prNumber !== null) {
     gate = { kind: "clear" };
+  } else if (
+    gate.kind === "behind-workflows" &&
+    task.featureMode &&
+    hasStartedParts(app, task.id)
+  ) {
+    // #4621 — a rebase would flatten the parts merged into the feature branch.
+    const detail = `${REBASE_NEEDED_PREFIX} (${gate.files.join(", ")}) — the feature branch has to merge ${gate.base} first`;
+    notes.syncError(detail);
+    return { ok: false, outcome: { ok: false, reason: "rebase-needed", detail } };
   } else if (gate.kind === "behind-workflows") {
     const rebased = await rebaseBehindWorkflows(app, task, project, worktreeHostId, gate);
     if (!rebased.ok) return { ok: false, outcome: rebased.outcome };
     gate = rebased.gate;
   }
-  const blocked = workflowGateBlock(app, task, gate);
+  const blocked = workflowGateBlock(notes, gate);
   if (blocked) return { ok: false, outcome: blocked };
   let pushToken: string | undefined;
   if (gate.kind === "approved") {
@@ -504,7 +532,7 @@ async function preparePromotion(
       rateLimitRefusal(err),
     );
     if (!elevated.ok) {
-      recordGithubSyncError(app, task.id, elevated.detail);
+      notes.syncError(elevated.detail);
       return {
         ok: false,
         outcome: { ok: false, reason: "no-token", detail: elevated.detail },
@@ -515,16 +543,16 @@ async function preparePromotion(
     // as late as possible before the push (the push itself still follows by a
     // local git call, so this narrows the window rather than closing it).
     const recheck = await evaluateWorkflowGate(app, task, worktreeHostId);
-    const reblocked = workflowGateBlock(app, task, recheck);
+    const reblocked = workflowGateBlock(notes, recheck);
     if (reblocked) return { ok: false, outcome: reblocked };
     // `held` here means a new commit voided the approval; `clear`, that the
     // workflow edit was removed meanwhile — an ordinary push then.
     // Either way any recorded hold is stale: an approval carried forward to a
     // newer head (task-workflow-gate.ts) may follow a hold recorded for it.
     if (recheck.kind === "approved") pushToken = elevated.token;
-    clearWorkflowHold(app, task);
+    notes.clearHold();
   } else {
-    clearWorkflowHold(app, task);
+    notes.clearHold();
   }
 
   // #489 — repo-scoped (App installation token when configured, falling
@@ -535,11 +563,11 @@ async function preparePromotion(
     token = await resolveGitHubToken(app, repoRef);
   } catch (err) {
     const { detail } = rateLimitRefusal(err);
-    recordGithubSyncError(app, task.id, detail);
+    notes.syncError(detail);
     return { ok: false, outcome: { ok: false, reason: "no-token", detail } };
   }
   if (!token) {
-    recordGithubSyncError(app, task.id, "No GitHub token connected");
+    notes.syncError("No GitHub token connected");
     return {
       ok: false,
       outcome: { ok: false, reason: "no-token", detail: "No GitHub token connected" },
@@ -655,6 +683,7 @@ async function pushForPromotion(
   worktreeHostId: string = project.hostId,
   compared?: ComparedPush,
   onPushed?: () => void,
+  notes: PushNotes = taskPushNotes(app, task),
 ): Promise<PromoteFailure | null> {
   // Issue #1724 — the branch lives in the task's WORKTREE, so it is pushed
   // from the host that holds it.
@@ -673,7 +702,7 @@ async function pushForPromotion(
         : pushResult.reason === "outcome-unknown"
           ? unknownOutcomeText("the push", pushResult.detail)
           : `Could not reach the task's host: ${pushResult.detail}`;
-    recordGithubSyncError(app, task.id, detail);
+    notes.syncError(detail);
     return { ok: false, reason: "push-failed", detail };
   }
   const { value } = pushResult;
@@ -684,8 +713,7 @@ async function pushForPromotion(
         "task promote: the worktree is only behind the task's branch on origin — not pushed",
       );
     } else {
-      recordTaskPush(app, task.id, value.pushedSha ?? null);
-      clearDivergedPark(app, task);
+      notes.pushed(value.pushedSha ?? null);
       // Before any await: what depends on the new head lands with its record.
       onPushed?.();
     }
@@ -695,7 +723,7 @@ async function pushForPromotion(
   if (value.foreignRemoteCommits) {
     const detail = value.detail ?? "The pull request branch has commits the worktree never had";
     await parkDiverged(app, task, worktreeHostId, value.remoteHeadSha);
-    recordGithubSyncError(app, task.id, detail);
+    notes.syncError(detail);
     return { ok: false, reason: "push-failed", detail };
   }
   // Backstop for a host whose agent cannot report workflow paths: GitHub
@@ -706,15 +734,43 @@ async function pushForPromotion(
     // The push token is the App's, or the shared PAT when the App could not
     // mint one, so name who was refused instead of assuming it was the App.
     const forbidden = `GitHub refused the push (403): ${forbiddenMatch[2]} has no write access to ${forbiddenMatch[1]}. For the GitHub App, give the installation access to the repository with Contents: write; for a PAT, grant it write access (Settings → Integrations → GitHub shows what the App is missing). It retries on its own within the hour, or right away once the credential is re-saved`;
-    recordGithubSyncError(app, task.id, forbidden);
+    notes.syncError(forbidden);
     return { ok: false, reason: "push-forbidden", detail: forbidden };
   }
   const stderr = value.detail ?? "";
   const detail = WORKFLOW_PERMISSION_REFUSAL.test(stderr)
     ? workflowRefusalDetail(stderr, task.prNumber !== null)
     : stderr || "Failed to push the task's branch";
-  recordGithubSyncError(app, task.id, detail);
+  notes.syncError(detail);
   return { ok: false, reason: "push-failed", detail };
+}
+
+/**
+ * The gated push alone, with no pull request (#4621): a feature branch before a
+ * child is cut from it, or a part's branch (then `task` names that branch and
+ * its worktree, and `notes` keeps the outcome off the task's row).
+ */
+export async function pushBranchThroughGate(
+  app: FastifyInstance,
+  task: TaskRow,
+  project: ProjectRow,
+  worktreeHostId: string,
+  notes?: PushNotes,
+): Promise<{ ok: true; repoRef: GitHubRepoRef; token: string } | PromoteFailure> {
+  const prepared = await preparePromotion(app, task, project, worktreeHostId, notes);
+  if (!prepared.ok) return prepared.outcome;
+  const { repoRef, token, pushToken } = prepared;
+  const failure = await pushForPromotion(
+    app,
+    task,
+    project,
+    pushToken ?? token,
+    worktreeHostId,
+    undefined,
+    undefined,
+    notes,
+  );
+  return failure ?? { ok: true, repoRef, token };
 }
 
 /**

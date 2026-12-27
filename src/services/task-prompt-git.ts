@@ -49,6 +49,24 @@ export function rebaseConflictHints(baseRef: string, conflicts?: RebaseConflictI
   );
 }
 
+/** #4621 — what the orchestrator of a feature build does about a conflict with
+ * the default branch, in place of the rebase every other task is asked for. */
+export function featureMergeInstructions(branch: string, baseRef: string, reason: string): string {
+  return (
+    `The pull request for ${branch} conflicts with ${baseRef}, so GitHub cannot merge it and ` +
+    `runs no checks on it. ${reason}\n\n` +
+    `Run \`git fetch origin\`, then merge \`origin/${baseRef}\` into ${branch} in this worktree ` +
+    "with a merge commit (`git merge --no-ff`). Never rebase this branch: it holds the merged " +
+    `parts, and a rebase would flatten them. If \`origin/${branch}\` has commits you lack, merge ` +
+    "them first. Resolve every conflict; regenerate a generated file from its source, and " +
+    "renumber a migration whose number the base has since taken.\n\n" +
+    "Confirm no conflict markers remain (`git grep -nE '^(<<<<<<<|>>>>>>>)'`), re-run the repo's " +
+    "own verification gate and commit everything. Then run `mullion task done` " +
+    "(`finish_feature_task`) and end your turn: Mullion pushes the branch and the review runs on " +
+    "the result."
+  );
+}
+
 /** A rebase started while signing was on keeps that choice in its own
  * `gpg_sign_opt` file, which `commit.gpgsign=false` does not override (#4378). */
 export const REBASE_SIGNING_HINT =

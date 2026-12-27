@@ -54,6 +54,8 @@ const SESSION_SPAWN_CHILD_SPEC = {
   host: "string",
   platform: "string",
   isolate: "boolean",
+  // #4621 — the part of this session's feature build the child is given.
+  part: "string",
   kind: "string",
   "skip-permissions": "boolean",
   // Sent over the wire as `seedPrompt` (POST /api/sessions' own field name
@@ -386,6 +388,7 @@ const sessionCommands = {
     if (flags.host !== undefined) body.targetHostId = flags.host;
     if (flags.platform !== undefined) body.targetPlatform = flags.platform;
     if (flags.isolate === true) body.isolate = true;
+    if (flags.part !== undefined) body.part = flags.part;
     if (flags.kind !== undefined) body.kind = flags.kind;
     if (flags["skip-permissions"] === true) body.skipPermissions = true;
     if (flags["initial-prompt"] !== undefined) body.seedPrompt = flags["initial-prompt"];

@@ -132,6 +132,8 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `task retry/start/close/archive/unarchive` / `retry_task` / `start_task` / `close_task` / `archive_task` | **full only**                                                             |
 | `task push` / `push_task_branch`                                                                         | full or session; own task only                                            |
 | `task stop/done` / `stop_feature_task` / `finish_feature_task`                                           | full or session; own feature build only                                   |
+| `task parts [set]` / `list_feature_parts` / `set_feature_parts`                                          | full or session; own feature build only                                   |
+| `task part-push` / `push_task_part`                                                                      | full or session; a feature build's child, own part only                   |
 | `dock start/stop/list` (`docks.*`)                                                                       | full or session; own project only                                         |
 | `dock config get/set` / `get_dock_config` / `set_dock_config`                                            | full or session; own project only                                         |
 | `project setup` / `get_setup_recipe` / `set_setup_recipe` / `wait_for_setup`                             | full or session; own project only                                         |
@@ -555,7 +557,8 @@ the operator approves it, and tells you the outcome:
   operator can fix that, so end your turn and say so.
 
 It needs the task to have a pull request already; Mullion opens the first
-draft PR itself when you finish your turn.
+draft PR itself when you finish your turn. In a feature build the call works
+earlier and opens the draft; there, merge instead of rebasing.
 
 ## Ending a turn in a feature build
 
@@ -575,6 +578,30 @@ it means:
 
 If you end a turn with none of these and no child working, you are reminded
 twice, and then the task stops for a person.
+
+## Parts of a feature build
+
+The worker session of a feature build splits the epic into parts, each built by
+a child session and delivered as a pull request into the feature branch:
+
+1. Store the plan: `mullion task parts set` reads a JSON array from stdin, such
+   as `[{"key":"api","title":"The API","issueNumber":12}]` (MCP:
+   `set_feature_parts`). Send every part each time. A started part keeps its
+   state, one you leave out is dropped if it had not started, and
+   `"dropped": true` gives a part up.
+2. Commit, then start a child per part: `mullion session spawn-child --part api
+--command <cmd>` (MCP: `spawn_child_session` with `part`). It gets its own
+   worktree from your latest commit.
+3. The child commits and runs `mullion task part-push --title "feat: …"` (MCP:
+   `push_task_part`), again after each later commit. Mullion opens the pull
+   request, or updates the open one. The child does not choose the base.
+4. Merge a finished part in your own worktree with `git fetch origin` and
+   `git merge --no-ff origin/<part branch>`, never a squash, then run
+   `mullion task push`. GitHub marks the part's pull request merged.
+
+`mullion task parts` (MCP: `list_feature_parts`) lists the parts with state,
+child session, branch and pull request, also after your session was restarted.
+Never rebase the feature branch; to pick up the default branch, merge it in.
 
 ## Asking for a review
 

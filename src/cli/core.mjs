@@ -180,6 +180,8 @@ Commands:
   task push        push your Task Master branch through Mullion (gated; never git push)
   task stop        feature build: wait for a person (--kind plan|preview|question --note <text>)
   task done        feature build: declare the feature finished
+  task parts [set] feature build: list the parts, or store the plan (JSON array on stdin)
+  task part-push --title <t>   feature build: push your part and open its pull request
   issue lint --title <t> --body-file <path> [--label <l>]...
                                check an issue against the Task Master authoring rules (exit 1
                                on an error) before "gh issue create"

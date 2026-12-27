@@ -66,6 +66,8 @@ import {
 import { processHermesDispatch, processHermesRuns } from "./task-reconciler-hermes.js";
 import { finishMergedDoneTask, processMergeRequests } from "./task-reconciler-merge.js";
 import { resumeCiBlockedTasks } from "./task-ci-blocker.js";
+import { processFeatureConflicts } from "./task-feature-conflict.js";
+import { processTaskParts } from "./task-part-push.js";
 import { processReviewingPrState } from "./task-reconciler-pr-state.js";
 import { processBlockedPrs } from "./task-pr-blocked.js";
 import {
@@ -278,6 +280,9 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // independence reasoning: a project with tasks awaiting autorelease needs
   // to keep being retried regardless of what's currently claimed/in_progress.
   await processReleaseRequests(app);
+  // #4621 — a feature build's merged parts, and a conflict of its own PR.
+  await processTaskParts(app);
+  await processFeatureConflicts(app);
   await reannounceCappedTasksAfterHumanPush(app);
   // A `ci-unfixable` park waiting on a root-cause issue resumes once it closes.
   await resumeCiBlockedTasks(app);

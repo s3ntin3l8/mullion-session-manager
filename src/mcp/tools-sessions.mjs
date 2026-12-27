@@ -115,7 +115,15 @@ const spawnChildSession = {
           "Give the child its own fresh git worktree (a new 'mullion/child-…' branch off the " +
           "default base ref), cut on the host the child runs on. Use it with 'host'/'platform' " +
           "so the remote child works on its own branch and pushes it. Cannot be combined " +
-          "with 'cwd'.",
+          "with 'cwd'. From the worker of a feature build, the branch starts at the feature " +
+          "branch instead, which Mullion pushes first (commit before you spawn).",
+      },
+      part: {
+        type: "string",
+        description:
+          "Only for the worker of a Task Master feature build: the key of the part of its " +
+          "plan (set_feature_parts) this child builds. Implies 'isolate'; the child then " +
+          "delivers with push_task_part.",
       },
       initialPrompt: {
         type: "string",

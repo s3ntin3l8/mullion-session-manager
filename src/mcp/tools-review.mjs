@@ -19,10 +19,11 @@ const pushTaskBranch = {
     "your prompt tells you to push (an auto-rebase, a CI fix): Mullion pushes with its own bot " +
     "identity and holds a change to .github/workflows/ until the operator approves it, and a " +
     "plain `git push` from this session is refused. Only the task's worker session can call it, " +
-    "and only once the task has a pull request. Commit first (a dirty worktree is refused). " +
+    "and only once the task has a pull request; for a feature build the call opens the draft " +
+    "one. Commit first (a dirty worktree is refused). " +
     "Returns the PR url on success. A failure carries the reason and what to do: if the remote " +
-    "moved (stale lease / non-fast-forward), fetch, rebase again, re-run the gate and call it " +
-    "again; if it needs workflow approval or the credentials are refused, only the operator can " +
+    "moved (stale lease / non-fast-forward), fetch, rebase again (a feature build merges instead), re-run the gate and " +
+    "call it again; if it needs workflow approval or the credentials are refused, only the operator can " +
     "fix that, so end your turn instead of trying another way to push.",
   inputSchema: { type: "object", properties: {} },
   async handler(_args, client) {

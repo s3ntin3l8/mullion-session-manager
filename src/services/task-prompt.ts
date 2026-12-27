@@ -65,6 +65,7 @@ import {
   type FindingKind,
 } from "./task-review-kind.js";
 import {
+  featureMergeInstructions,
   REBASE_SIGNING_HINT,
   fetchBranchHint,
   rebaseConflictHints,
@@ -1941,9 +1942,14 @@ export function buildMergeConflictPrompt(
     baseRef: string;
     reason: string;
     conflicts?: RebaseConflictInfo;
+    featureMode?: boolean;
   },
 ): string {
   const preamble = buildTaskMasterPreamble(opts);
+  if (opts.featureMode) {
+    const merge = featureMergeInstructions(opts.branchName, opts.baseRef, opts.reason);
+    return `${preamble}${SECTION_BREAK}${merge}${SECTION_BREAK}${taskSpec(opts.task)}`;
+  }
   const instructions =
     `Your pull request for ${opts.branchName} conflicts with ${opts.baseRef}, so GitHub cannot ` +
     `merge it and runs no checks on it. ${opts.reason}\n\n` +

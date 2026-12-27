@@ -223,6 +223,9 @@ export async function pushBranch(
     }
   }
 
+  // The destination is always spelled out: with a bare branch name, git takes it
+  // from the clone's own config (`remote.origin.push`, `push.default`), which an
+  // agent can write.
   // Pin both ends of a compared push. Refreshing the lease could accept a
   // human push since the comparison, and sending the branch ref could pick
   // up a worker commit whose tree was never compared.
@@ -235,7 +238,7 @@ export async function pushBranch(
         "origin",
         `${compared.sourceSha}:${ref}`,
       ]
-    : ["push", "--no-verify", "-u", "origin", branch];
+    : ["push", "--no-verify", "-u", "origin", `${ref}:${ref}`];
   if (forceable && !compared) {
     const lease = examined ? `${branch}:${examined}` : branch;
     pushArgs.splice(1, 0, `--force-with-lease=${lease}`);

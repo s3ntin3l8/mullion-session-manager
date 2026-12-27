@@ -1,3 +1,4 @@
+import { linkPart } from "./task-parts.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { setSessionPalette } from "./terminal-query-reply.js";
 import { resolveStartPalette } from "./session-start-palette.js";
@@ -637,6 +638,7 @@ function insertRow(
     transcriptSourceSessionId,
   } = params;
   let inserted;
+  let partRefusal: string | null = null;
   try {
     inserted = app.db.transaction((tx) => {
       if (parentId !== null) {
@@ -704,9 +706,18 @@ function insertRow(
           .where(eq(sessionHandoffs.id, handoffId))
           .run();
       }
+      if (params.partId !== undefined && ownedWorktree) {
+        const child = { sessionId: rows[0]!.id, branch: ownedWorktree.branch };
+        partRefusal = linkPart(tx, params.partId, child);
+        // Rolls the insert back.
+        if (partRefusal !== null) throw new Error(partRefusal);
+      }
       return rows;
     });
   } catch (err) {
+    if (partRefusal !== null) {
+      return { ok: false, result: { ok: false, reason: "invalid-options", detail: partRefusal } };
+    }
     // Issue #1223 — the only unique index any `sessions` insert can hit is
     // `sessions_stack_identity_unique` (schema.ts), scoped to exactly
     // `kind = 'dock' AND status = 'active' AND name LIKE 'docker-stack:%'`.

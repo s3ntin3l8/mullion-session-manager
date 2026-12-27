@@ -459,7 +459,10 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   stop any tracked run), `task-push` (`POST /api/sessions/:id/task-push` —
   the push a Task Master worker makes THROUGH Mullion instead of with its own
   git credentials, so the push runs inside the agent's own turn and through
-  the same approval gate as the reconciler's), `task-retry-refusal` (not a
+  the same approval gate as the reconciler's), `task-parts` (`GET`/`PUT
+/api/sessions/:id/task-parts` and `POST /api/sessions/:id/task-part-push` — the
+  plan of a feature build and the push of one of its parts — see
+  [`tasks-internals.md`](tasks-internals.md)), `task-retry-refusal` (not a
   route file — the HTTP response for a REFUSED Retry, kept beside
   `routes/tasks.ts` so that file stays under its size ceiling), `tasks`
   (Task Master's CRUD plus its

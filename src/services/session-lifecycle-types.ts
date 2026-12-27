@@ -65,6 +65,8 @@ export interface CreateSessionBody {
   // worktree is cut from, and the child-cwd containment check does not
   // run for a worktree.
   isolate?: boolean;
+  // #4621 — the part of the parent's feature build this child is given.
+  part?: string;
   // Issue #1951 — the wire spelling of `CreateSessionParams.target`: run the
   // session on THIS host id, or on any host of THIS platform. At most one of
   // the two (the route rejects both); the route turns it into `target`.
@@ -130,7 +132,17 @@ export interface CreateSessionBody {
   seedPrompt?: string;
 }
 
+/** The branches Mullion cuts for `isolate`d children. */
+export const CHILD_BRANCH_PREFIX = "mullion/child-";
+
 export type CreateSessionParams = CreateSessionBody & {
+  // #4621 — resolves the base of an `isolate`d child's worktree on the host it
+  // is placed on, instead of the default branch, and the row of `part`.
+  isolateBase?: (
+    hostId: string,
+    cwd: string,
+  ) => Promise<{ ok: true; baseRef: string } | { ok: false; detail: string }>;
+  partId?: number;
   // Issue #3555 — branch-preview.ts only: the port allocated for a branch
   // preview's dev server, delivered as `PORT` in the session's environment.
   // `PORT` is a reserved env key (session-env-keys.ts: it is a server-identity
