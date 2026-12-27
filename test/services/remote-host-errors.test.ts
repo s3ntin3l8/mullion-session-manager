@@ -76,6 +76,7 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/git-branch-delete",
   "/internal/git-worktree/remove-listed",
   "/internal/git-worktree/prune-metadata",
+  "/internal/git-worktree/leftovers/remove",
   "/internal/git-worktree/import",
   // May move the task branch and re-point the worktree's HEAD (#4523).
   "/internal/git-reattach-task-branch",

@@ -32,6 +32,7 @@ const clientMock = vi.hoisted(() => ({
     rebase: reject,
     branchPull: reject,
     removeListedWorktree: reject,
+    removeLeftoverWorktree: reject,
     pruneWorktreeMetadata: reject,
     importWorktreeState: reject,
   },
@@ -96,6 +97,10 @@ const CALLS: Call[] = [
   ["rebaseBranch", (b) => b.rebaseBranch("/x" as never)],
   ["pullBranch", (b) => b.pullBranch("/x" as never, "main" as never, null as never)],
   ["removeListedWorktree", (b) => b.removeListedWorktree("/x" as never, "/w" as never)],
+  [
+    "removeLeftoverWorktree",
+    (b) => b.removeLeftoverWorktree("/x" as never, "w" as never, false as never),
+  ],
   ["pruneWorktreeMetadata", (b) => b.pruneWorktreeMetadata("/x" as never)],
   [
     "importWorktreeState",
