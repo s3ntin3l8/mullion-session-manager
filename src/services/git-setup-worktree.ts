@@ -28,8 +28,10 @@ function gitSync(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): stri
   }).trim();
 }
 
+/** A file in the worktree's own git dir, built from git's absolute answer so
+ * that no request-supplied path is part of it (CodeQL js/path-injection). */
 function gitPath(worktreePath: string, name: string): string {
-  return path.resolve(worktreePath, gitSync(worktreePath, ["rev-parse", "--git-path", name]));
+  return path.join(gitSync(worktreePath, ["rev-parse", "--absolute-git-dir"]), name);
 }
 
 /** Records the worktree as Mullion's own preview left it. Stages everything

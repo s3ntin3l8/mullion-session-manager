@@ -114,7 +114,7 @@ describe("project setup: previewing again keeps unsaved work (#4422)", () => {
   });
 
   it.each([
-    ["rejects the request", new HostRequestError("refused")],
+    ["rejects the request", new HostRequestError("h1", 400, "refused")],
     ["becomes unreachable", new Error("gone")],
   ])("still names the kept branch when the host %s after the rename", async (_label, err) => {
     await previewAndApply();
