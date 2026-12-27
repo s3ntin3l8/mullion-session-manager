@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { longPathArgs } from "./git-env.js";
+import { isLinearRange, readEmptyRebase, type EmptyRebase } from "./git-rebase-empty.js";
 import { isLockError, runGitResult, type GitResult } from "./git-run.js";
 import { isPlainBranchName, listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
 import { runGitPull } from "./git-pull.js";
@@ -252,6 +253,11 @@ export interface RebaseRemoteBranchResult extends GitBranchOpResult {
   headSha?: string;
   /** Fetched `origin/<branch>` SHA that was rebased, for a compared force-with-lease push. */
   remoteHeadSha?: string;
+  /** The rebased head changes nothing on its base. Absent otherwise, and from a
+   * host agent too old to report it. */
+  empty?: EmptyRebase;
+  /** The rebased range held no merge commit. */
+  linear?: boolean;
 }
 
 /**
@@ -318,15 +324,30 @@ export async function rebaseRemoteBranch(
     }
     if (added.code !== 0) return failed(added, "git worktree add --detach failed");
 
-    const rebased = await rebaseOnto(tmpDir, remoteOntoRef);
-    if (!rebased.ok) return rebased;
+    // Pinned, so the comparison below is against what was rebased onto.
+    const ontoRes = await runGit(cwd, ["rev-parse", "--verify", "--quiet", remoteOntoRef]);
+    const ontoSha = ontoRes.code === 0 ? ontoRes.stdout.trim() : "";
+
+    const rebased = await rebaseOnto(tmpDir, ontoSha || remoteOntoRef);
+    if (!rebased.ok) {
+      return rebased.reason === "conflicts" ? { ...rebased, detail: remoteOntoRef } : rebased;
+    }
 
     const newHeadRes = await runGit(tmpDir, ["rev-parse", "HEAD"]);
     const headSha = newHeadRes.stdout.trim();
     if (newHeadRes.code !== 0 || !headSha) {
       return failed(newHeadRes, "git rev-parse HEAD failed after rebase");
     }
-    return { ok: true, detail: onto, headSha, remoteHeadSha };
+    const shas = { ontoSha, fromSha: remoteHeadSha, headSha };
+    const empty = ontoSha ? await readEmptyRebase(tmpDir, shas) : null;
+    return {
+      ok: true,
+      detail: onto,
+      headSha,
+      remoteHeadSha,
+      linear: ontoSha !== "" && (await isLinearRange(tmpDir, ontoSha, remoteHeadSha)),
+      ...(empty ? { empty } : {}),
+    };
   } finally {
     await runGit(cwd, ["worktree", "remove", "--force", tmpDir]);
     // Not rmSync: a large checkout left here must not block the event loop.

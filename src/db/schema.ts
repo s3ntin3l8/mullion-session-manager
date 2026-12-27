@@ -1829,6 +1829,11 @@ export const tasks = sqliteTable(
     // this commit, so a head somebody else pushed is never overwritten.
     lastPushedHeadSha: text("last_pushed_head_sha"),
     lastPushedAt: integer("last_pushed_at", { mode: "timestamp_ms" }),
+    // #4660 — `rebasedHeadSha` is what the merge sweep's own rebases made of the
+    // reviewed head `rebasedFromReviewedSha`: the reviewed work, as long as the
+    // latter still equals lastReviewedHeadSha.
+    rebasedFromReviewedSha: text("rebased_from_reviewed_sha"),
+    rebasedHeadSha: text("rebased_head_sha"),
     // Rebase attempts that ended within RAPID_EXIT_MS without moving the PR
     // head. Refunded from `rebaseAttempts` until the cap, so a dead agent does
     // not spend the real attempts.

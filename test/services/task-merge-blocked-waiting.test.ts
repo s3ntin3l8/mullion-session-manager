@@ -154,6 +154,19 @@ describe("reconcileTasks — a 'blocked' hold that needs a person", () => {
     expect(row.mergeWaiting).toBe(false);
   });
 
+  it("keeps a refreshed branch's note waiting before any check has registered", async () => {
+    const { app, taskId } = await pendingMerge("blocked");
+    const note = "main changed 1 file of this pull request: updated the branch, waiting for checks";
+    await setTask(app, taskId, { mergeError: note });
+    mockFetchCheckRunsForHead.mockResolvedValue([]);
+
+    const row = await tick(app, taskId);
+
+    expect(row.mergeError).toBe(note);
+    expect(row.mergeWaiting).toBe(true);
+    expect(row.needsHumanReason).toBeNull();
+  });
+
   it("is not waiting once a stalled status replaces the message", async () => {
     const { app, taskId } = await pendingMerge("blocked");
     const startedAt = new Date(Date.now() - 45 * 60_000).toISOString();

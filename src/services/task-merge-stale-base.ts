@@ -27,9 +27,10 @@ const MAX_NAMED_FILES = 5;
  * What a refresh did: pushed a new head or started a worker that will
  * (`refreshed`), found one under way (`waiting`), could not run or push
  * (`failed`, waited out before merging anyway), or met a conflict the
- * auto-rebase will not take on (`held`: never merged by this sweep).
+ * auto-rebase will not take on (`held`: never merged by this sweep), or found
+ * nothing left to merge and ended the task (`ended`).
  */
-export type RefreshOutcome = "refreshed" | "waiting" | "failed" | "held";
+export type RefreshOutcome = "refreshed" | "waiting" | "failed" | "held" | "ended";
 
 function staleNote(baseRef: string, files: string[]): string {
   const names = files.slice(0, MAX_NAMED_FILES).map((f) => path.posix.basename(f));
@@ -112,6 +113,8 @@ export async function holdForStaleBase(
   }
   const outcome = await refresh(staleNote(baseRef, changes.files));
   if (outcome === "failed") return waitOutFailure(app, task.id);
+  // Its ledger entry is already gone; counting here would bring it back.
+  if (outcome === "ended") return true;
   setFailures(task.id, 0);
   if (outcome === "refreshed") {
     app.db

@@ -22,7 +22,7 @@ type ProjectRef = Pick<typeof projects.$inferSelect, "cwd" | "hostId">;
 const settling = new Set<number>();
 
 /** `supersededLeftoverFiles` while Mullion's own close still owes its comment. */
-const COMMENT_OWED = -1;
+export const COMMENT_OWED = -1;
 
 function recordLeftover(app: FastifyInstance, task: TaskRow, files: number): void {
   const { changes } = app.db
@@ -120,6 +120,33 @@ export async function settleLeftoverPr(
     recordLeftover(app, task, 0);
   } catch (err) {
     app.log.warn({ err, taskId }, "[task-leftover-pr] settling a superseded task's PR failed");
+  } finally {
+    settling.delete(taskId);
+  }
+}
+
+/**
+ * Closes the PR of a task that was just ended as superseded because rebasing its
+ * branch left nothing (#4660); the caller ended it with `COMMENT_OWED`. A close
+ * or comment that fails is picked up by the sweep. Never throws.
+ */
+export async function closeEmptiedPr(
+  app: FastifyInstance,
+  taskId: number,
+  repo: { token: string; owner: string; repo: string },
+): Promise<void> {
+  if (settling.has(taskId)) return;
+  settling.add(taskId);
+  try {
+    const task = app.db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    if (!task || task.prNumber === null) return;
+    const { token, owner, repo: name } = repo;
+    await closePullRequest(token, owner, name, task.prNumber);
+    const comment = closingComment(task.supersededByPrNumber);
+    await createComment(token, owner, name, task.prNumber, comment);
+    recordLeftover(app, task, 0);
+  } catch (err) {
+    app.log.warn({ err, taskId }, "[task-leftover-pr] closing an emptied PR failed");
   } finally {
     settling.delete(taskId);
   }

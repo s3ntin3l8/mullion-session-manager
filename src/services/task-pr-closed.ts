@@ -13,7 +13,7 @@ import { broadcastTaskEvent } from "./task-events.js";
 import { LABEL_DONE, recordGithubSyncError } from "./task-github-sync.js";
 import { clearMergeNeedsHumanReason } from "./task-merge-human.js";
 import { countFilesMergeWouldChange, type PrToCompare } from "./task-pr-compare.js";
-import { syncSupersededIssue } from "./task-superseded-close.js";
+import { syncSupersededIssue, type EmptiedBranch } from "./task-superseded-close.js";
 
 /** `tasks.needsHumanReason` for an approved task whose PR was closed without merging. */
 export const PR_CLOSED_REASON = "pr-closed";
@@ -62,12 +62,25 @@ async function endAsSupersededIfEmpty(
     );
     return false;
   }
+  return endTaskAsSuperseded(app, task, project, { supersededBy, leftoverFiles: 0 });
+}
+
+/**
+ * Writes the superseded end of a `done`, unmerged task and settles its issue.
+ * `false` when the task had already moved on.
+ */
+export async function endTaskAsSuperseded(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: Pick<typeof projects.$inferSelect, "cwd" | "hostId">,
+  end: { supersededBy: number | null; leftoverFiles: number; emptied?: EmptiedBranch },
+): Promise<boolean> {
   const [updated] = app.db
     .update(tasks)
     .set({
       endedSupersededAt: new Date(),
-      supersededByPrNumber: supersededBy,
-      supersededLeftoverFiles: 0,
+      supersededByPrNumber: end.supersededBy,
+      supersededLeftoverFiles: end.leftoverFiles,
       mergeRequestedAt: null,
       mergeError: null,
       mergeWaiting: false,
@@ -92,7 +105,7 @@ async function endAsSupersededIfEmpty(
     kind: "ingested",
     ts: Date.now(),
   });
-  await syncSupersededIssue(app, updated, project);
+  await syncSupersededIssue(app, updated, project, end.emptied);
   return true;
 }
 

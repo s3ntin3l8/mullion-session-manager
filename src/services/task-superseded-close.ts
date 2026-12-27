@@ -36,12 +36,28 @@ interface Evidence {
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** A conflict-free rebase that dropped every commit of `fromSha`. */
+export interface EmptiedBranch {
+  fromSha: string;
+  baseRef: string;
+}
+
+/** Whether `sha` is the reviewed head, or what Mullion's own rebases made of it. */
+export function carriesReviewedHead(task: TaskRow, sha: string): boolean {
+  const reviewed = task.lastReviewedHeadSha;
+  if (reviewed === null) return false;
+  return (
+    sha === reviewed || (sha === task.rebasedHeadSha && task.rebasedFromReviewedSha === reviewed)
+  );
+}
+
 async function findLandingProof(
   app: FastifyInstance,
   token: string,
   repoRef: GitHubRepoRef,
   task: TaskRow,
   project: ProjectRef,
+  emptied: EmptiedBranch | undefined,
 ): Promise<Evidence> {
   const sha = task.lastReviewedHeadSha;
   if (!sha) return { proof: null, error: null };
@@ -55,6 +71,14 @@ async function findLandingProof(
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "[task-superseded] default-branch lookup failed");
     return { proof: null, error: errorMessage(err) };
+  }
+
+  if (emptied && emptied.baseRef === defaultBranch && carriesReviewedHead(task, emptied.fromSha)) {
+    const via = task.supersededByPrNumber;
+    return {
+      proof: via === null ? `its changes are already on ${defaultBranch}` : `landed via #${via}`,
+      error: null,
+    };
   }
 
   try {
@@ -117,6 +141,7 @@ export async function syncSupersededIssue(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRef,
+  emptied?: EmptiedBranch,
 ): Promise<void> {
   const issueNumber = task.issueNumber;
   if (issueNumber === null) return;
@@ -142,7 +167,7 @@ export async function syncSupersededIssue(
       clearGithubSyncError(app, task.id);
       return;
     }
-    const { proof, error } = await findLandingProof(app, token, repoRef, task, project);
+    const { proof, error } = await findLandingProof(app, token, repoRef, task, project, emptied);
     const openSubIssues = (task.subIssueTotal ?? 0) - (task.subIssueCompleted ?? 0);
     // Close before commenting, so a failed close leaves no comment claiming it.
     if (proof !== null && openSubIssues <= 0) {
