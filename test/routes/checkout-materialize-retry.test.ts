@@ -45,7 +45,7 @@ if [ ! -e ${base}/failed-once ]; then
   echo "fatal: early EOF" >&2
   exit 128
 fi
-${realGit} -C "$dest" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+${realGit} -C "$dest" commit -q --allow-empty -m one
 `,
       { mode: 0o755 },
     );

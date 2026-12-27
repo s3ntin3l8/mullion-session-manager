@@ -34,7 +34,7 @@ function setMode(mode: "ok" | "fail" | "hang" | "empty") {
 }
 
 function git(dir: string, ...args: string[]) {
-  execFileSync(realGit, ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  execFileSync(realGit, ["-C", dir, ...args]);
 }
 
 /** A repository with a matching origin and no commit: what a killed clone leaves. */
@@ -71,7 +71,7 @@ case $mode in
   hang) sleep 30 ;;
   fail) echo "fatal: early EOF" >&2; exit 128 ;;
   empty) ${realGit} -C "$dest" config branch.main.remote origin ;;
-  ok) ${realGit} -C "$dest" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one ;;
+  ok) ${realGit} -C "$dest" commit -q --allow-empty -m one ;;
 esac
 while [ -e ${base}/hold ]; do sleep 0.05; done
 `,
