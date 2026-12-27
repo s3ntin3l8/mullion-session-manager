@@ -23,14 +23,13 @@ export async function unlinkFindingsFileIfPresent(
   backend: SessionBackend,
   taskId: number,
   round: number,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await backend.deleteTaskReviewFindings(taskId, round);
+    return true;
   } catch (err) {
-    app.log.warn(
-      { err, taskId, round },
-      "task reconcile: failed to remove an ingested review findings file",
-    );
+    app.log.warn({ err, taskId, round }, "task reconcile: failed to remove a review findings file");
+    return false;
   }
 }
 
@@ -133,7 +132,12 @@ async function spawnReview(
     // that the on-ingest unlink ran too early to remove) would be silently
     // re-ingested as THIS attempt's output. Unlinking before the agent can
     // write anything makes whatever it writes the only thing the path holds.
-    await unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds);
+    // #4652 — a quiet reviewer's verdict is read without a finished turn, so a
+    // leftover that could not be removed would pass for this one's. Retry later.
+    if (!(await unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds))) {
+      clearReviewSpawnClaim(app, task.id);
+      return;
+    }
     // Clamped to 0: a project's cap can be lowered after a task has already
     // spent more rounds than the new cap allows.
     const roundsRemaining = Math.max(

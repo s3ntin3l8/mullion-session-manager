@@ -33,6 +33,8 @@ import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { type PendingReviewPost } from "./task-github-sync.js";
 import { attemptPendingReviewPost } from "./task-review-post.js";
 import { unlinkFindingsFileIfPresent } from "./task-review-spawn.js";
+import { isQuietVerdict, pruneQuietVerdicts } from "./task-quiet-verdict.js";
+import { commandAgentBin } from "./hook-adapters/index.js";
 import { pruneLateFindingsCaches } from "./task-late-findings-cache.js";
 import { ingestLateFindings, staleReviewFlagPatch } from "./task-late-findings.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
@@ -109,7 +111,8 @@ const REVIEW_FINDINGS_GRACE_MS = 30 * 60_000;
  * output, never to session death or the time budget).
  *
  * For every "reviewing" task with a review session whose derived status is
- * "finished" AND whose output hasn't already been processed
+ * "finished" (or whose written verdict has sat still in a quiet session, see
+ * task-quiet-verdict.ts) AND whose output hasn't already been processed
  * (`reviewFindingsIngestedSessionId !== reviewSessionId` — see that
  * column's own doc comment in schema.ts for why this check exists: a task
  * can sit "reviewing" with zero findings for a long time, polled every
@@ -175,6 +178,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
       allRows.filter((r) => r.task.lastReviewVerdict === "inconclusive").map((r) => r.task.id),
     ),
   );
+  pruneQuietVerdicts(new Set(allRows.map((r) => r.task.id)));
   if (allRows.length === 0) return;
 
   const now = Date.now();
@@ -448,9 +452,24 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
               return;
             }
 
+            const turnEnded = derived.status === "finished" || derived.status === "exited";
+            // #4652 — a written verdict must not wait for a signal that broken
+            // hooks never send. It then counts as a finished review.
+            const quietVerdict =
+              !turnEnded &&
+              isQuietVerdict({
+                taskId: task.id,
+                sessionId: session.id,
+                round: task.autoReturnRounds,
+                dbStatus: session.status,
+                info,
+                findings,
+                parsed,
+                now,
+              });
             const isUsableSignal =
               parsed !== null
-                ? derived.status === "finished" || derived.status === "exited"
+                ? turnEnded || quietVerdict
                 : derived.status === "exited" ||
                   (derived.severity !== "busy" &&
                     now - session.createdAt.getTime() >= REVIEW_FINDINGS_GRACE_MS);
@@ -470,11 +489,11 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                 : derived.status === "finished"
                   ? "Review agent finished but wrote no findings file"
                   : "Review agent produced no findings file within the expected time";
-            await ingestReviewOutcome(app, {
+            const result = await ingestReviewOutcome(app, {
               task,
               project,
               parsed,
-              finished: derived.status === "finished",
+              finished: derived.status === "finished" || quietVerdict,
               noFindingsReason,
               now,
               backend,
@@ -485,6 +504,18 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
               cleanupFindingsFile: () =>
                 unlinkFindingsFileIfPresent(app, backend, task.id, task.autoReturnRounds),
             });
+            // "deferred" and "superseded" used nothing.
+            if (quietVerdict && result === undefined) {
+              app.log.warn(
+                {
+                  taskId: task.id,
+                  sessionId: session.id,
+                  hostId,
+                  agent: commandAgentBin(session.command) ?? "unknown",
+                },
+                "task reconcile: used a review verdict without a finished signal — check this agent's hooks",
+              );
+            }
           });
         });
       }
@@ -515,7 +546,8 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
  * it.
  *
  * Returns "deferred", having written nothing, when an approval on an
- * auto-approve project cannot yet be compared with the PR head (#4544).
+ * auto-approve project cannot yet be compared with the PR head (#4544), and
+ * "superseded" when a concurrent decision beat the write.
  */
 async function ingestReviewOutcome(
   app: FastifyInstance,
@@ -533,9 +565,9 @@ async function ingestReviewOutcome(
     /** The write only lands while the verdict is still `inconclusive` and the
      * review session is the one being ingested (a late findings file). */
     supersedeInconclusive?: boolean;
-    cleanupFindingsFile: () => Promise<void>;
+    cleanupFindingsFile: () => Promise<unknown>;
   },
-): Promise<"deferred" | void> {
+): Promise<"deferred" | "superseded" | void> {
   const {
     task,
     project,
@@ -883,7 +915,7 @@ async function ingestReviewOutcome(
   // this row.
   if (updated.changes === 0) {
     await cleanupFindingsFile();
-    return;
+    return "superseded";
   }
 
   // The DB write above is now durable — the file has nothing left to
