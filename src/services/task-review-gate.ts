@@ -417,7 +417,6 @@ async function returnConflictingPrToWorker(
         ...task,
         comments: issueContext?.comments,
         parent: issueContext?.parent,
-        siblings: issueContext?.siblings,
       },
       branchName: task.branchName ?? deriveTaskBranchName(task),
       worktreePath,

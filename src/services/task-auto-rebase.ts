@@ -893,7 +893,6 @@ async function rebaseOnHost(
       ...task,
       comments: issueContext?.comments,
       parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
     },
     branchName: worktree.branch,
     worktreePath: worktree.path,

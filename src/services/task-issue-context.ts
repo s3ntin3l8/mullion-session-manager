@@ -1,7 +1,6 @@
 // #939/#1016 — resolves everything a worker's prompt gets beyond a task's
-// own title+body: comments on its own issue, a parent tracking issue's own
-// spec+comments (if any), and sibling sub-issues Mullion already knows
-// about locally. Before this, a worker saw literally `${title}\n\n${body}`
+// own title+body: comments on its own issue and a parent tracking issue's own
+// spec (if any). Before this, a worker saw literally `${title}\n\n${body}`
 // and nothing else (task-prompt.ts's taskSpec) — invisible to it were any
 // clarification/correction left as a comment, and, for a child of a
 // tracking epic, the epic's own spec and the discussion that shaped it
@@ -22,13 +21,11 @@
 // (rate limit, network blip, a private/deleted parent) degrades a spawn to
 // today's plain title+body prompt rather than blocking it.
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNotNull, ne } from "drizzle-orm";
-import { tasks } from "../db/schema.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getIssue, listIssueComments, type GitHubIssueComment } from "./github.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
-import type { TaskPromptComment, TaskPromptParent, TaskPromptSibling } from "./task-prompt.js";
+import type { TaskPromptComment, TaskPromptParent } from "./task-prompt.js";
 
 // Fetch-side cap, independent of task-prompt.ts's own MAX_RENDERED_COMMENTS
 // render-side cap — this one bounds the GitHub request itself (a `per_page`
@@ -48,7 +45,6 @@ const MAX_COMMENT_PAGES = 5;
 export interface TaskIssueContext {
   comments: TaskPromptComment[];
   parent: TaskPromptParent | null;
-  siblings: TaskPromptSibling[];
 }
 
 /** The subset of a `tasks` row + its `projects` row that resolution needs —
@@ -56,7 +52,6 @@ export interface TaskIssueContext {
  * pass a real DB row without reshaping it. */
 export interface TaskIssueContextInput {
   id: number;
-  projectId: number;
   issueNumber: number | null;
   parentIssueNumber: number | null;
   parentIssueRepo: string | null;
@@ -175,7 +170,7 @@ export async function resolveTaskIssueContext(
   // Parent: resolved with a token scoped to the parent's OWN repo, not the
   // child's — the child's App installation may not cover the parent's repo
   // at all (cross-org, different owner). Fail-open: if the parent can't be
-  // fetched, we still return the child's comments + siblings.
+  // fetched, we still return the child's comments.
   let parent: TaskPromptParent | null = null;
   if (hasParent) {
     try {
@@ -184,23 +179,19 @@ export async function resolveTaskIssueContext(
         repo: parentRepo!,
       });
       if (parentToken) {
-        const [parentIssue, parentComments] = await Promise.all([
-          getIssue(parentToken, parentOwner!, parentRepo!, task.parentIssueNumber!),
-          listTrustedComments(
-            parentToken,
-            parentOwner!,
-            parentRepo!,
-            task.parentIssueNumber!,
-            trustedLogins,
-          ),
-        ]);
+        const parentIssue = await getIssue(
+          parentToken,
+          parentOwner!,
+          parentRepo!,
+          task.parentIssueNumber!,
+        );
         if (
           parentIssue &&
           !isTrustedAuthor(parentIssue.authorAssociation, parentIssue.authorLogin, trustedLogins)
         ) {
           // The parent's own title/body is prompt text too — an untrusted
           // author's tracking issue must not reach the worker any more than
-          // their comments may.
+          // their comments on this issue may.
           app.log.warn(
             { taskId: task.id, parentIssueNumber: task.parentIssueNumber },
             "[task-issue-context] parent issue is from an untrusted author — proceeding with child context only",
@@ -211,7 +202,6 @@ export async function resolveTaskIssueContext(
             repo: task.parentIssueRepo!,
             title: parentIssue.title,
             body: parentIssue.body,
-            comments: parentComments,
           };
         }
       }
@@ -223,30 +213,7 @@ export async function resolveTaskIssueContext(
     }
   }
 
-  // Siblings — the local DB only, zero GitHub calls, same relation
-  // TaskDetail.tsx's own Hierarchy section already uses (matched on BOTH
-  // parentIssueNumber and parentIssueRepo, scoped to this project — a
-  // same-number-different-repo parent is a real, distinct case #701
-  // explicitly designed for, not a coincidence to collapse).
-  const siblings =
-    task.parentIssueNumber !== null && task.parentIssueRepo !== null
-      ? app.db
-          .select({ issueNumber: tasks.issueNumber, title: tasks.title, status: tasks.status })
-          .from(tasks)
-          .where(
-            and(
-              eq(tasks.projectId, task.projectId),
-              eq(tasks.parentIssueNumber, task.parentIssueNumber),
-              eq(tasks.parentIssueRepo, task.parentIssueRepo),
-              ne(tasks.id, task.id),
-              isNotNull(tasks.issueNumber),
-            ),
-          )
-          .all()
-          .map((row) => ({ issueNumber: row.issueNumber!, title: row.title, status: row.status }))
-      : [];
-
-  return { comments, parent, siblings };
+  return { comments, parent };
 }
 
 /**

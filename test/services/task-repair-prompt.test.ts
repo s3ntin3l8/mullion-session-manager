@@ -47,6 +47,21 @@ const ciOnly = (ci: Partial<NonNullable<RepairPoints["ci"]>> = {}) =>
   build({ ci: { ci: { headSha: "abc1234", status: "failure", runs: [] }, ...ci } });
 
 describe("buildRepairPrompt", () => {
+  it("cuts a long parent body but not the task's own text or the CI section (#4727)", () => {
+    const body = "b".repeat(9000);
+    const parent = { number: 1, repo: "o/r", title: "Epic", body: "p".repeat(12000) };
+    const points = { ci: POINTS.ci };
+    const out = build(points, { task: { ...BASE.task, body, parent } });
+    expect(out).toContain(`${"p".repeat(4000)}…`);
+    expect(out).not.toContain("p".repeat(4001));
+    expect(out).toContain(`${BASE.task.title}\n\n${body}`);
+    // Everything from the CI heading up to the spec is what it is without a parent.
+    const ciSection = (text: string) =>
+      text.slice(text.indexOf("## Failing CI"), text.indexOf(BASE.task.title + "\n"));
+    expect(ciSection(out)).toBe(ciSection(build(points, { task: { ...BASE.task, body } })));
+    expect(ciSection(out)).not.toBe("");
+  });
+
   it.each<[keyof RepairPoints, string, string[]]>([
     [
       "conflict",

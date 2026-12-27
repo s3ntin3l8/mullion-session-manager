@@ -57,9 +57,9 @@ If no epic clearly fits, leave the issue unparented and say so in your reply
 or PR. Don't create a new epic unprompted.
 
 Linking is worth doing even where nothing is auto-claimed: when a sub-issue is
-picked up, the parent's spec and comments plus the list of sibling sub-issues
-are appended to the worker's prompt as context (see below). It is board
-display only — it gates nothing.
+picked up, the parent's spec is appended to the worker's prompt as context (see
+below). It is board display only — it gates
+nothing.
 
 ## What the worker actually gets
 
@@ -71,11 +71,11 @@ agent that implements it.
 
 - **The worker DOES get more than your raw title+body.** Comments already
   posted on the issue are always appended to the prompt. If this issue is a
-  registered GitHub sub-issue, the parent tracking issue's own spec and
-  comments, plus a list of sibling sub-issues Mullion already knows about,
-  are appended too (`task-prompt.ts`'s `renderComments`/`renderParent`/
-  `renderSiblings`) — each framed explicitly as context, not the worker's
-  own task. What still doesn't resolve: a bare `#123` reference typed into
+  registered GitHub sub-issue, the parent tracking issue's title and body are
+  appended too (`task-prompt.ts`'s `renderParent`), framed explicitly as
+  context, not the worker's own task. The parent body is cut at 4,000
+  characters, and its comments and the other sub-issues are not sent. What
+  still doesn't resolve: a bare `#123` reference typed into
   your own prose is just four characters to the worker — it never expands
   to that issue's content, so paste the conclusion instead of pointing at
   it.

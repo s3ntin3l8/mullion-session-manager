@@ -400,7 +400,6 @@ export async function startPrompt(
       ...task,
       comments: issueContext?.comments,
       parent: issueContext?.parent,
-      siblings: issueContext?.siblings,
     },
     branchName,
     worktreePath: opts.worktreePath,

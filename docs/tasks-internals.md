@@ -636,12 +636,13 @@ failing lookup still ends `cancelled`.
 ### The parent-context flow
 
 A worker's prompt **does** receive the
-parent epic's body, framed explicitly as "context only, not your task" via
+parent epic's title and body (cut at 4,000 characters, and without the epic's
+comments or a list of its other sub-issues), framed explicitly as "context only,
+not your task" via
 `renderParent` (`task-prompt.ts`) and routed through `TaskPromptTask.parent`
-/ `TaskPromptSibling[]` (`task-prompt.ts`, resolved by
-`task-issue-context.ts`). A worker handed a child issue therefore sees the
-epic's spec and a sibling list — but is told explicitly not to implement
-other streams. If you want a worker to know specific context, put it in the
+(resolved by `task-issue-context.ts`). A worker handed a child issue therefore
+sees the epic's spec — but is told explicitly not to implement its other
+work. If you want a worker to know specific context, put it in the
 child issue's body; the parent block arrives automatically when
 `parentIssueNumber`/`parentIssueRepo` resolve. Do **not** assume a labeled
 parent buys the parent block — the resolution path fails OPEN

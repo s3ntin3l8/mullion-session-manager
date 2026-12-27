@@ -117,7 +117,7 @@ export interface TaskPromptComment {
   createdAt: string;
 }
 
-/** A parent tracking issue's own spec+comments (#701's `parentIssueNumber`/
+/** A parent tracking issue's own spec (#701's `parentIssueNumber`/
  * `parentIssueRepo` resolved to content by task-issue-context.ts) — `null`
  * distinct from `undefined`/absent the same way `TaskIssue.parent` already
  * is (github.ts): `undefined` means "not resolved for this spawn" (a local
@@ -128,29 +128,18 @@ export interface TaskPromptParent {
   repo: string;
   title: string;
   body: string | null;
-  comments: TaskPromptComment[];
-}
-
-/** A sibling sub-issue under the same parent that Mullion already knows
- * about locally — zero GitHub calls (task-issue-context.ts reads this off
- * the `tasks` table directly), so it's cheap enough to always resolve
- * whenever a parent is known. */
-export interface TaskPromptSibling {
-  issueNumber: number;
-  title: string;
-  status: string;
 }
 
 /** The subset of a `tasks` row every prompt builder needs. Structural
  * rather than `typeof tasks.$inferSelect` so tests can pass a literal and
  * so it's obvious at a glance that nothing here touches runtime state.
  *
- * `comments`/`parent`/`siblings` (#939/#1016) are optional ADDITIONS to
+ * `comments`/`parent` (#939/#1016) are optional ADDITIONS to
  * what a worker sees beyond title+body — resolved once per spawn by
  * task-issue-context.ts and threaded straight through here, never fetched
  * by this module itself (see this file's own header doc comment on why:
  * "no Fastify/DB dependency… what makes the wording directly
- * unit-testable"). All three are absent (`undefined`) for a local
+ * unit-testable"). Both are absent (`undefined`) for a local
  * (non-GitHub) task, or when the resolution attempt itself failed —
  * task-issue-context.ts fails OPEN, never blocking a spawn on a GitHub
  * hiccup, the same "advisory, not a gate" posture #701's own display-only
@@ -163,7 +152,6 @@ export interface TaskPromptTask {
   body: string | null;
   comments?: TaskPromptComment[];
   parent?: TaskPromptParent | null;
-  siblings?: TaskPromptSibling[];
   /** A follow-up round of a feature build's orchestrator: an ended turn alone
    * does not finish it. Its first round is task-feature-prompt.ts. */
   featureMode?: boolean;
@@ -187,12 +175,12 @@ function taskLabel(task: TaskPromptTask): string {
 // thread is long, and an agent's context is not infinite.
 const MAX_RENDERED_COMMENTS = 10;
 const COMMENT_BODY_MAX_CHARS = 800;
+// #4727 — Windows caps a command line at 32,767 characters.
+const PARENT_BODY_MAX_CHARS = 4000;
 
-function truncateComment(body: string): string {
+function truncateComment(body: string, maxChars = COMMENT_BODY_MAX_CHARS): string {
   const trimmed = body.trim();
-  return trimmed.length <= COMMENT_BODY_MAX_CHARS
-    ? trimmed
-    : `${trimmed.slice(0, COMMENT_BODY_MAX_CHARS)}…`;
+  return trimmed.length <= maxChars ? trimmed : `${trimmed.slice(0, maxChars)}…`;
 }
 
 /** Renders up to `MAX_RENDERED_COMMENTS`, newest-last (matches the fetch
@@ -222,41 +210,27 @@ function renderParent(parent: TaskPromptParent | null | undefined): string {
   const lines = [
     `## Parent tracking issue #${parent.number} (${parent.repo}) — context only, not your task`,
     "",
-    "The section below is the parent epic's own spec and discussion. It is",
-    "context only, not your task — your task is the issue above this break.",
-    "Do not implement the epic's other streams; the sibling list (if any)",
-    "below shows which ones are somebody else's.",
+    "The section below is the parent epic's own spec. It is context only,",
+    "not your task — your task is the issue above this break.",
+    "Do not implement the epic's other work.",
     "",
-    parent.body ? `${parent.title}\n\n${parent.body}` : parent.title,
+    parent.body
+      ? `${parent.title}\n\n${truncateComment(parent.body, PARENT_BODY_MAX_CHARS)}`
+      : parent.title,
   ];
-  const commentsBlock = renderComments(parent.comments, "\nParent issue comments:");
-  if (commentsBlock) lines.push(commentsBlock);
   return lines.join("\n");
-}
-
-function renderSiblings(siblings: TaskPromptSibling[] | undefined): string {
-  if (!siblings || siblings.length === 0) return "";
-  return [
-    "## Sibling sub-issues",
-    "",
-    "Other issues under the same parent that Mullion already knows about —",
-    "somebody else's job, not yours:",
-    "",
-    ...siblings.map((s) => `- #${s.issueNumber} (${s.status}): ${s.title}`),
-  ].join("\n");
 }
 
 /** The issue text as the agent should see it — title, then body when there
  * is one (matches the pre-existing `${title}\n\n${body}` shape exactly when
  * no extra context is present, so the spec half of the prompt is unchanged
- * for the common case), then any of comments/parent/siblings that were
+ * for the common case), then any of comments/parent that were
  * resolved for this spawn, each its own `SECTION_BREAK`-separated block. */
 export function taskSpec(task: TaskPromptTask): string {
   const base = task.body ? `${task.title}\n\n${task.body}` : task.title;
   const extras = [
     renderComments(task.comments, "## Comments on this issue"),
     renderParent(task.parent),
-    renderSiblings(task.siblings),
   ].filter((block) => block.length > 0);
   return extras.length === 0 ? base : [base, ...extras].join(SECTION_BREAK);
 }
