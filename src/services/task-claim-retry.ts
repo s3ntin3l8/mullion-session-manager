@@ -63,6 +63,7 @@ import { runwayQuotaHold } from "./task-runway-hold.js";
 import { parkResumeSeed } from "./task-rate-limit-park.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
+import { buildFeatureWorkerPrompt } from "./task-feature-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
@@ -765,9 +766,9 @@ async function retryOnHost(
     // retry prompt (and its issue context) is built only without one.
     const issueContext =
       resumeSeed === null ? await resolveTaskIssueContextSafe(app, task, project) : undefined;
-    const prompt =
-      resumeSeed ??
-      buildWorkerPrompt({
+    const { path: promptPath, reused } = worktree;
+    const buildPrompt = async () => {
+      const promptOptions = {
         task: {
           ...task,
           comments: issueContext?.comments,
@@ -775,11 +776,11 @@ async function retryOnHost(
           siblings: issueContext?.siblings,
         },
         branchName,
-        worktreePath: worktree.path,
+        worktreePath: promptPath,
         budgetMinutes: taskMasterConfig.budgetMinutes,
-        mode: "retry",
+        mode: "retry" as const,
         hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-        reusedWorktree: worktree.reused === true,
+        reusedWorktree: reused === true,
         agentCommand: command,
         delegation: resolveWorkerDelegation(app, command, task),
         issueLabel: app.config.MULLION_TASK_LABEL,
@@ -797,14 +798,22 @@ async function retryOnHost(
               task.id,
             )
           : undefined,
-      });
+      };
+      return task.featureMode
+        ? buildFeatureWorkerPrompt(app, project, {
+            ...promptOptions,
+            budgetHours: taskMasterConfig.featureBudgetHours,
+          })
+        : buildWorkerPrompt(promptOptions);
+    };
+    const prompt = resumeSeed ?? (await buildPrompt());
     // Issue #2491 — the same resolution as the claim spawn, so a model picked
     // after the failure reaches the retried worker (and `tasks.model` records
     // what this attempt ran with).
     const { model, smallModel } = resolveWorkerSpawnModels(
       app,
       command,
-      { modelOverride, smallModelOverride, body: task.body },
+      { modelOverride, smallModelOverride, body: task.body, featureMode: task.featureMode },
       roundReason,
     );
     const result = await createSessionRecord(app, {

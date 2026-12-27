@@ -873,7 +873,10 @@ async function createOrRecoverPR(
   draft: boolean,
   decisions: string[],
 ): Promise<PromoteOutcome> {
-  const closesLine = task.issueNumber !== null ? `\n\nCloses #${task.issueNumber}` : "";
+  // A feature build's epic is closed by task-feature-finish.ts, which knows
+  // whether every part is in it: the merge itself must not close it.
+  const keyword = task.featureMode ? "Refs" : "Closes";
+  const closesLine = task.issueNumber !== null ? `\n\n${keyword} #${task.issueNumber}` : "";
   const decisionsSection = renderWorkerDecisionsSection(decisions);
   const body = `${task.body ?? ""}${closesLine}${decisionsSection ? `\n\n${decisionsSection}` : ""}\n\n---\nOpened by Mullion Task Master.`;
 

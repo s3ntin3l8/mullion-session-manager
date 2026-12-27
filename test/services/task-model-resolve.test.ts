@@ -608,4 +608,13 @@ describe("resolveWorkerSpawnModels round models (#4165)", () => {
     expect(model("claude", "ci")).toBe("opus");
     expect(model("opencode", "ci")).toBe("a/default");
   });
+
+  it("gives a feature build's orchestrator the `feature` entry on every round", () => {
+    mockGetStoredSettings().taskMaster.roundModels.feature = { claude: "fable" };
+    const feature = { featureMode: true } as { body?: string };
+    expect(model("claude", undefined, feature)).toBe("fable");
+    expect(model("claude", "suggestions", feature)).toBe("fable");
+    expect(model("claude", "suggestions")).toBe("sonnet");
+    expect(model("opencode", "suggestions", feature)).toBe("a/round");
+  });
 });

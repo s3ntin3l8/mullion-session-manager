@@ -54,6 +54,11 @@ import {
   type FocusCheck,
 } from "./task-review-focus.js";
 import { neutraliseDecisionLine } from "./task-decisions.js";
+import {
+  FEATURE_END_TURN_LINES,
+  featurePartLines,
+  type ReviewFeaturePart,
+} from "./task-feature-prompt.js";
 import { followUpIssueLines } from "./task-prompt-follow-up.js";
 import {
   effectiveSeverity,
@@ -160,6 +165,9 @@ export interface TaskPromptTask {
   comments?: TaskPromptComment[];
   parent?: TaskPromptParent | null;
   siblings?: TaskPromptSibling[];
+  /** A follow-up round of a feature build's orchestrator: an ended turn alone
+   * does not finish it. Its first round is task-feature-prompt.ts. */
+  featureMode?: boolean;
 }
 
 /** Separates the machinery from the issue text, so an agent can tell which
@@ -416,8 +424,12 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     '  request, and the review summary reports them as "nothing changed".',
     "- Leave the worktree clean. Untracked files count as dirty and block approval",
     "  just as hard as uncommitted edits — delete scratch files or gitignore them.",
-    "- End your turn and stay running. Ending your turn is what signals completion",
-    "  and moves this task to review; there is nothing to call and no file to write.",
+    ...(task.featureMode
+      ? FEATURE_END_TURN_LINES
+      : [
+          "- End your turn and stay running. Ending your turn is what signals completion",
+          "  and moves this task to review; there is nothing to call and no file to write.",
+        ]),
     "  Do NOT run `exit` or `/quit` — if the session dies before the task reaches",
     "  review, the task is marked failed no matter how good the work was.",
     "- Finish or cancel any background job before you end your turn. An outstanding",
@@ -477,7 +489,8 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     "instead of repeating the same turn.",
   );
 
-  if (budgetMinutes > 0) {
+  // A feature build has its own budget, in hours.
+  if (budgetMinutes > 0 && !task.featureMode) {
     lines.push(
       "",
       `Budget: ${budgetMinutes} minutes from when this task was claimed, after which`,
@@ -1448,6 +1461,8 @@ export function buildReviewPrompt(opts: {
   /** The worker's `Decision:` / `Skipped:` / `Deferred:` / `Not run locally:`
    * commit-body lines (`task-decisions.ts`), already redacted and capped. */
   declaredDecisions?: string[];
+  /** A feature build's parts (task-parts.ts), each reviewed on its own. */
+  featureParts?: ReviewFeaturePart[];
 }): string {
   const output = opts.output ?? "file";
   const workspace = opts.workspace ?? "worktree";
@@ -1518,6 +1533,7 @@ export function buildReviewPrompt(opts: {
           "",
         ]
       : []),
+    ...featurePartLines(opts.featureParts),
     ...reviewFocusPromptLines(parseReviewFocus(opts.task.body)),
     ...outputLines,
     "{",

@@ -325,19 +325,25 @@ export function explicitModelError(
  * or "rebase" for the auto-rebase worker. Absent for a claim, a human Retry
  * or a Reject.
  */
-export type WorkerRoundReason = RoundModelReason | "review";
+export type WorkerRoundReason = Exclude<RoundModelReason, "feature"> | "review";
 
-/** The configured `taskMaster.roundModels` entry for this round and command. */
+/** The configured `taskMaster.roundModels` entry for this round and command.
+ * For a feature build's orchestrator the `feature` entry wins over the round's
+ * own, on its first round too. */
 export function resolveRoundModel(
   app: FastifyInstance,
   command: string,
   reason: WorkerRoundReason | null | undefined,
+  featureMode?: boolean | null,
 ): string | null {
-  if (!reason || reason === "review") return null;
   const cli = commandModelCli(command);
   const agent = commandIsOpencode(command) ? "opencode" : cli === "claude-code" ? "claude" : cli;
-  if (agent === null) return null;
-  return getStoredSettings(app.db).taskMaster.roundModels[reason]?.[agent] ?? null;
+  if (agent === null || (!featureMode && (!reason || reason === "review"))) return null;
+  const { roundModels } = getStoredSettings(app.db).taskMaster;
+  const feature = featureMode ? roundModels.feature?.[agent] : undefined;
+  if (feature) return feature;
+  if (!reason || reason === "review") return null;
+  return roundModels[reason]?.[agent] ?? null;
 }
 
 /**
@@ -353,11 +359,13 @@ export function resolveRoundModel(
 export function resolveWorkerSpawnModels(
   app: FastifyInstance,
   command: string,
-  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "smallModelOverride" | "body">,
+  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "smallModelOverride" | "body"> & {
+    featureMode?: boolean | null;
+  },
   reason?: WorkerRoundReason | null,
 ): { model: string | undefined; smallModel: string | undefined } {
   const cli = commandModelCli(command);
-  const roundModel = resolveRoundModel(app, command, reason);
+  const roundModel = resolveRoundModel(app, command, reason, task.featureMode);
   const model = commandIsOpencode(command)
     ? resolveOpenCodeModel(app, {
         taskModel: task.modelOverride ?? null,

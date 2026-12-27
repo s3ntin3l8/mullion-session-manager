@@ -255,7 +255,11 @@ describe("feature mode (#4619)", () => {
     app.db.update(tasks).set({ status: "done", prNumber: 3 }).where(eq(tasks.id, id)).run();
     expect((await tryClaim()).ok).toBe(false);
 
+    // Merged, but the merged parts' sub-issues are not closed yet.
     app.db.update(tasks).set({ mergedAt: new Date() }).where(eq(tasks.id, id)).run();
+    expect((await tryClaim()).ok).toBe(false);
+
+    app.db.update(tasks).set({ featureFinishedAt: new Date() }).where(eq(tasks.id, id)).run();
     expect((await tryClaim()).ok).toBe(true);
   });
 

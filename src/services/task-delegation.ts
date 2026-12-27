@@ -38,7 +38,7 @@ const SETTINGS_KEY = {
 export function resolveWorkerDelegation(
   app: FastifyInstance,
   command: string | null | undefined,
-  task: { modelOverride?: string | null; body: string | null },
+  task: { modelOverride?: string | null; body: string | null; featureMode?: boolean | null },
   reason?: WorkerRoundReason | null,
 ): DelegationContext | null {
   if (!command) return null;
@@ -46,7 +46,7 @@ export function resolveWorkerDelegation(
   const resolveOpts = {
     taskModel: task.modelOverride ?? null,
     issueBody: task.body,
-    roundModel: resolveRoundModel(app, command, reason),
+    roundModel: resolveRoundModel(app, command, reason, task.featureMode),
   };
   if (commandIsOpencode(command)) {
     const delegate = settings.opencode.delegateModel;

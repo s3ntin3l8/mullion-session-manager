@@ -4,8 +4,10 @@
 
 import { isPlainObject } from "./is-plain-object.js";
 
-/** The rounds that can have their own model. A review-feedback round cannot. */
+/** The rounds that can have their own model. A review-feedback round cannot.
+ * `feature` is every round of a feature build's orchestrator. */
 export const ROUND_MODEL_REASONS = [
+  "feature",
   "suggestions",
   "ci",
   "conflict",

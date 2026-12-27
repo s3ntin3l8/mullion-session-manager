@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `feature_finished_at` integer;

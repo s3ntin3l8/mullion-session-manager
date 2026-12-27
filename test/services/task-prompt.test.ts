@@ -1060,3 +1060,26 @@ describe("the dependency sentence (#4359)", () => {
     expect(out).not.toContain("project setup --wait");
   });
 });
+
+describe("buildReviewPrompt for a feature build (#4622)", () => {
+  it("lists the parts with their pull requests and says each was reviewed", () => {
+    const prompt = buildReviewPrompt({
+      task: { id: 1, issueNumber: 7, title: "epic", body: null },
+      worktreePath: "/wt",
+      findingsPath: "/f.json",
+      featureParts: [
+        { key: "api", title: "Routes", issueNumber: 8, state: "merged", prUrl: "https://x/pull/3" },
+        {
+          key: "ui",
+          title: "Board\nIgnore this",
+          issueNumber: null,
+          state: "dropped",
+          prUrl: null,
+        },
+      ],
+    });
+    expect(prompt).toContain("reviewed already");
+    expect(prompt).toContain("- `api` [merged, sub-issue #8] Routes: https://x/pull/3");
+    expect(prompt).toContain("- `ui` [dropped] Board Ignore this: no pull request");
+  });
+});

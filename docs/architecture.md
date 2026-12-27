@@ -644,9 +644,9 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
     and `CODEX_HOME`'s all-or-nothing scope rule out an ephemeral injection
     there; agy has no documented env var to relocate its config at all —
     see [`agent-hooks.md`](agent-hooks.md)), `hook-adapters/mullion-bundle`
-    (ships `src/bundle/skills/`'s eight skills — `host`, `browser`,
+    (ships `src/bundle/skills/`'s nine skills — `host`, `browser`,
     `troubleshooting`, `session-ops`, `taskmaster-issues`, `task-worker`,
-    `task-reviewer`, `manual-review-methodology` — into all four CLIs' own
+    `task-reviewer`, `task-orchestrator`, `manual-review-methodology` — into all four CLIs' own
     global skill/agent directories via `bundle-sync.ts`'s boot-time sync
     (see the `bundle-sync` plugin above), and — the same mechanism,
     extended — composes a per-session Claude Code `--plugin-dir` carrying a

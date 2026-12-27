@@ -43,7 +43,9 @@ export function taskClaimTargets(
   app: FastifyInstance,
   command: string,
   task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
-    Partial<Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason">>,
+    Partial<
+      Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason" | "featureMode">
+    >,
 ): string[] {
   const roundReason = task.resumeSeedPrompt ? task.resumeRoundReason : null;
   return claimTargets(
@@ -54,7 +56,7 @@ export function taskClaimTargets(
           taskModel: task.modelOverride ?? null,
           issueBody: task.body,
           role: "implementer",
-          roundModel: resolveRoundModel(app, command, roundReason),
+          roundModel: resolveRoundModel(app, command, roundReason, task.featureMode),
         })
       : null,
   );
@@ -71,7 +73,9 @@ export function resolveQuarantinedTaskTarget(
   app: FastifyInstance,
   command: string,
   task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
-    Partial<Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason">>,
+    Partial<
+      Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason" | "featureMode">
+    >,
 ): QuarantinedTargetInfo | null {
   return quarantinedTarget(app, taskClaimTargets(app, command, task));
 }

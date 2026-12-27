@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { listTaskParts } from "./task-parts.js";
 import type { projects, tasks } from "../db/schema.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -92,5 +93,6 @@ export async function reviewPromptContext(
   return {
     priorRound: priorRoundFor(task, await resolveReviewHeadSha(app, task, project, ciHeadSha)),
     declaredDecisions: await collectDeclaredDecisions(app, task, project, hostId),
+    featureParts: task.featureMode ? listTaskParts(app.db, task.id) : undefined,
   };
 }
