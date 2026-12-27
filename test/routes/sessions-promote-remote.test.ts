@@ -93,42 +93,26 @@ describe("sessions route: promoting a session on a remote host", () => {
   // promote into a bare 500, and must not skip killing the source
   // session either.
   describe("option 2 — POST /:id/promote, when resolvePendingPromote fails on a remote host (issue #679)", () => {
-    it("201s with a warning (not a 500) when the host rejects the request (HostRequestError), and still kills the source", async () => {
-      const fakeBackend = makeFakeBackend(
-        vi.fn().mockRejectedValue(new HostRequestError("promote-remote", 409, "conflict")),
-      );
-      const { app, sourceId } = await setup("promote-remote", fakeBackend, "bash");
-
-      const res = await POST(app, `/api/sessions/${sourceId}/promote`, { baseRef: "main" });
-
-      expect(res.statusCode).toBe(201);
-      const body = res.json();
-      expect(body.id).not.toBe(sourceId);
-      expect(body.warnings).toBeDefined();
-      expect(body.warnings.length).toBeGreaterThan(0);
-      expect(fakeBackend.terminate).toHaveBeenCalledWith(String(sourceId));
-    });
-
-    it("201s with a warning (not a 500) when the host is unreachable (HostUnreachableError), and still kills the source", async () => {
-      const fakeBackend = makeFakeBackend(
-        vi.fn().mockRejectedValue(new HostUnreachableError("promote-remote", "connection refused")),
-      );
+    it.each([
+      ["the host rejects the request", new HostRequestError("promote-remote", 409, "conflict")],
+      ["the host is unreachable", new HostUnreachableError("promote-remote", "connection refused")],
+    ])("201s with a warning (not a 500) when %s, and still kills the source", async (_, error) => {
+      const fakeBackend = makeFakeBackend(vi.fn().mockRejectedValue(error));
       const { app, projectId, sourceId } = await setup("promote-remote", fakeBackend, "bash");
 
       const res = await POST(app, `/api/sessions/${sourceId}/promote`, { baseRef: "main" });
 
       expect(res.statusCode).toBe(201);
       const body = res.json();
-      expect(body.warnings).toBeDefined();
-      expect(body.warnings.length).toBeGreaterThan(0);
+      expect(body.id).not.toBe(sourceId);
+      expect(body.warnings?.length).toBeGreaterThan(0);
       expect(fakeBackend.terminate).toHaveBeenCalledWith(String(sourceId));
 
       // The replacement session is genuinely usable, not a half-built
       // stub — same bar the plan's own verification section set.
       const list = await GET(app, `/api/sessions?projectId=${projectId}`);
       const newRow = list.json().find((s: { id: number }) => s.id === body.id);
-      expect(newRow).toBeDefined();
-      expect(newRow.status).toBe("active");
+      expect(newRow?.status).toBe("active");
     });
 
     it("omits warnings entirely on the ordinary success path (no false-positive noise)", async () => {
