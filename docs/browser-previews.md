@@ -384,6 +384,25 @@ steps below are only for turning on the subdomain proxy.
    whole class of "two providers, two sessions" issue above) can't affect
    previews at all.
 
+### Gateway credentials are not forwarded
+
+A gateway session cookie on the parent domain (Authentik's `forward_domain`
+`cookie_domain`) is sent to every preview host, and the gateway adds identity
+headers. Before calling a previewed site, local or remote, the proxy removes:
+
+- every `x-authentik-*` header, and Authelia's `Remote-User`, `Remote-Groups`,
+  `Remote-Name` and `Remote-Email`;
+- the cookies named in `PREVIEW_STRIP_COOKIES` (default `authentik_proxy_*`,
+  the Authentik proxy outpost's session cookie);
+- Mullion's own `mullion_session` and `mullion_preview` cookies.
+
+**If your gateway is not Authentik, add its session cookie name** (for Authelia,
+`authelia_session` unless you renamed it), for example
+`PREVIEW_STRIP_COOKIES=authentik_proxy_*,authelia_session`. Without it the
+previewed site receives your gateway session. All other cookies pass through,
+so previewed apps keep their own logins. A previewed Mullion instance cannot
+keep a `mullion_session` login through the proxy.
+
 ### Verifying the preview router
 
 However this is set up, confirm it actually works rather than assuming

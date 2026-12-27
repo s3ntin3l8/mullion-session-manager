@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -24,6 +24,21 @@ import {
   stopPreviewStubServer,
   stubPort,
 } from "../helpers/preview-proxy-harness.js";
+import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
+import type { PreviewHttpInit } from "../../src/services/remote-host-previews.js";
+import * as pinned from "../../src/services/pinned-connect.js";
+
+// Passthrough by default. The external-preview credential test lifts the SSRF
+// guard for its one request: the stub upstream is on loopback, which the
+// external policy refuses.
+vi.mock("../../src/services/pinned-connect.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof pinned>();
+  return {
+    ...actual,
+    assertAllowedUrl: vi.fn(actual.assertAllowedUrl),
+    getPinnedDispatcher: vi.fn(actual.getPinnedDispatcher),
+  };
+});
 
 const tmpDb = path.join(os.tmpdir(), `preview-proxy-test-${process.pid}.db`);
 
@@ -567,6 +582,150 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
     expect(upstreamHeaders["cookie"]).toBeUndefined();
     await app.close();
   });
+
+  // What a gateway forward-auth deployment attaches to a preview request, plus
+  // Mullion's own session cookie and the previewed app's cookies. The last two
+  // cookies only contain a stripped name, so they must survive.
+  const gatewayRequestHeaders = {
+    cookie: [
+      "authentik_proxy_1a2b3c4d=gateway-session",
+      "mullion_session=dashboard-session",
+      "my_gateway=custom-session",
+      "app_session=keep-me",
+      "x_authentik_proxy_1=substring",
+      "my_gateway_theme=dark",
+    ].join("; "),
+    "x-authentik-username": "operator",
+    "x-authentik-groups": "admins",
+    "x-authentik-email": "operator@example.com",
+    "x-authentik-name": "Operator",
+    "x-authentik-uid": "uid-1",
+    "remote-user": "operator",
+    "remote-groups": "admins",
+    "remote-name": "Operator",
+    "remote-email": "operator@example.com",
+  };
+
+  function expectGatewayCredentialsStripped(upstreamHeaders: Record<string, string>) {
+    expect(upstreamHeaders["cookie"]).toBe(
+      "app_session=keep-me; x_authentik_proxy_1=substring; my_gateway_theme=dark",
+    );
+    expect(Object.keys(upstreamHeaders).filter((k) => /^(x-authentik|remote)-/.test(k))).toEqual(
+      [],
+    );
+  }
+
+  async function withStripCookies<T>(run: () => Promise<T>): Promise<T> {
+    process.env.PREVIEW_STRIP_COOKIES = "authentik_proxy_*, my_gateway";
+    try {
+      return await run();
+    } finally {
+      delete process.env.PREVIEW_STRIP_COOKIES;
+    }
+  }
+
+  it("never forwards gateway credentials to an external preview", async () => {
+    const app = await withStripCookies(() => buildApp());
+    const preview = createExternalPreview(app, `http://127.0.0.1:${stubPort}`);
+    vi.mocked(pinned.assertAllowedUrl).mockImplementationOnce(() => {});
+    vi.mocked(pinned.getPinnedDispatcher).mockReturnValueOnce(
+      pinned.getPinnedDispatcher({ allowLoopback: true, allowPrivate: true }),
+    );
+
+    const res = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: { host: `preview-${preview.slug}.${PREVIEW_BASE_HOST}`, ...gatewayRequestHeaders },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expectGatewayCredentialsStripped(res.json().headers);
+    await app.close();
+  });
+
+  it("strips the Authentik proxy cookie with PREVIEW_STRIP_COOKIES unset", async () => {
+    const app = await buildApp();
+    const projectId = await createProjectWithDevServer(app, String(stubPort));
+    const slug = await createProjectPreview(app, projectId);
+
+    const res = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: {
+        host: `preview-${slug}.${PREVIEW_BASE_HOST}`,
+        cookie: "authentik_proxy_1a2b3c4d=gateway; mullion_session=s; app_session=keep-me",
+      },
+    });
+
+    expect(res.json().headers.cookie).toBe("app_session=keep-me");
+    await app.close();
+  });
+
+  // The spy stands in for the owning agent: it sends what the primary handed
+  // to the channel on to the real stub. The agent forwards these headers as
+  // they are (see test/integration/multi-host-preview.test.ts).
+  it.each(["project", "target"] as const)(
+    "never forwards gateway credentials on a remote %s preview",
+    async (kind) => {
+      const app = await withStripCookies(() => buildApp());
+      const host = await seedHost(app, {
+        name: `remote-credentials-${kind}`,
+        baseUrl: "http://127.0.0.1:1",
+      });
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { allowDuplicate: true, name: "remote-credentials", cwd: "/x", hostId: host.id },
+      });
+      const projectId = created.json().id as number;
+      await app.inject({
+        method: "PUT",
+        url: `/api/projects/${projectId}/preview-targets`,
+        payload: {
+          devServerUrl: String(stubPort),
+          targets: [
+            {
+              id: `web-${kind}`,
+              name: "Web",
+              destination: `http://127.0.0.1:${stubPort}/`,
+              connectionOrigin: "project",
+            },
+          ],
+        },
+      });
+      const registered = await app.inject({
+        method: "POST",
+        url: "/api/previews",
+        payload:
+          kind === "project" ? { kind, projectId } : { kind, projectId, targetId: `web-${kind}` },
+      });
+      const previews = getRemoteHostClient(app, host.id).previews;
+      const forward = (url: string, init: PreviewHttpInit) => fetch(url, { headers: init.headers });
+      const spy =
+        kind === "project"
+          ? vi
+              .spyOn(previews, "http")
+              .mockImplementation((port, path, init) =>
+                forward(`http://127.0.0.1:${port}${path}`, init),
+              )
+          : vi.spyOn(previews, "configuredHttp").mockImplementation(forward);
+
+      const res = await app.inject({
+        method: "GET",
+        url: "/",
+        headers: {
+          host: `preview-${registered.json().slug}.${PREVIEW_BASE_HOST}`,
+          ...gatewayRequestHeaders,
+        },
+      });
+
+      expect(spy).toHaveBeenCalledOnce();
+      expect(res.statusCode).toBe(200);
+      expectGatewayCredentialsStripped(res.json().headers);
+      spy.mockRestore();
+      await app.close();
+    },
+  );
 
   // Finding AS5 — preview-host traffic is exempt from securityPlugin's
   // app-wide rate limiter (see that plugin's own comment on why), and the

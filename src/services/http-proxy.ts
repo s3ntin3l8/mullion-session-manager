@@ -69,9 +69,9 @@ function isForwardedRequestHeader(name: string): boolean {
  * internal.ts), and the primary's own preview-proxy hop (finding AS4) does
  * the same for a `kind: "external"`/local-project preview target, which can
  * be attacker-chosen — see preview-proxy.ts's own
- * PREVIEW_UPSTREAM_EXCLUDED_HEADERS and stripPreviewAuthCookie (the latter
- * handles the `mullion_preview` cookie, which isn't a whole header this
- * function's own exclusion mechanism can strip).
+ * PREVIEW_UPSTREAM_EXCLUDED_HEADERS and stripGatewayCredentials (the latter
+ * handles individual cookies and gateway identity headers, which this
+ * function's own exclusion mechanism can't strip).
  */
 export function buildUpstreamRequestHeaders(
   request: FastifyRequest,
