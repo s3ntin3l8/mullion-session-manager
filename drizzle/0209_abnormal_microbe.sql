@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `background` integer DEFAULT false NOT NULL;

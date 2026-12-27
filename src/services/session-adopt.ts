@@ -55,6 +55,11 @@ function parseSessionEnv(
   return undefined;
 }
 
+/** Whether a row's launches get the background CPU and IO limits. */
+export function runsInBackground(row: SessionRow): boolean {
+  return row.background || row.parentSessionId !== null;
+}
+
 /**
  * What `PtyManager.getOrCreate` needs to attach to (or re-bootstrap) a local
  * session, read straight off its DB row. Shared by the terminal attach path
@@ -81,8 +86,8 @@ export function attachParamsFromRow(
     command: row.command,
     cols,
     rows,
-    // A relaunch of a child keeps its constraints.
-    ...(row.parentSessionId !== null ? { background: true } : {}),
+    // A relaunch of a child, or of its replacement, keeps its constraints.
+    ...(runsInBackground(row) ? { background: true } : {}),
     // #4628 — a relaunch must not fall back to the host's own GitHub login.
     ...(decideSessionGithubRole(app, row) !== "manual" ? { githubAuthMode: "task" as const } : {}),
     // Issue #822 — row.env is the only source for it (no access to the

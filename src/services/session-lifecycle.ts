@@ -679,6 +679,7 @@ function insertRow(
           ...(skipPermissions !== undefined ? { skipPermissions } : {}),
           ...(parentId !== null ? { parentSessionId: parentId } : {}),
           ...(parentId !== null && open !== undefined ? { openHint: open } : {}),
+          ...(params.background ? { background: true } : {}),
           ...(env !== undefined ? { env: JSON.stringify(env) } : {}),
           ...(model !== undefined ? { model } : {}),
           ...(smallModel !== undefined ? { smallModel } : {}),

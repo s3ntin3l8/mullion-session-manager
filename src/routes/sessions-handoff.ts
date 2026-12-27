@@ -5,6 +5,7 @@
 import type { FastifyInstance } from "fastify";
 import { getSessionRow } from "../services/session-store.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
+import { runsInBackground } from "../services/session-adopt.js";
 import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { getAdapterTranscriptFormat } from "../services/hook-adapters/index.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "../services/task-agent-resolve.js";
@@ -105,7 +106,7 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
             : `handed off from session ${sessionId}`,
         transcriptSourceSessionId: sessionId,
         // Continuing a child keeps its priority, as restore and promote do.
-        background: row.parentSessionId !== null ? true : undefined,
+        background: runsInBackground(row) ? true : undefined,
         githubRole: decideSessionGithubRole(app, row),
       });
 
