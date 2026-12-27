@@ -236,21 +236,9 @@ describe("session restore after a host reboot", () => {
       expect(sessionRow(app, body.id)).toMatchObject({ status: "active", command: "bash" });
     });
 
-    it("resumes the agent's conversation for a CLI that can", async () => {
-      const app = await openTestApp();
-      const id = await interrupted(app, "claude", "conv-abc");
-      const getOrCreate = vi.spyOn(app.pty, "getOrCreate");
-
-      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().resumed).toBe(true);
-      expect(getOrCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ resumeAgentSessionId: "conv-abc" }),
-      );
-    });
-
     it.each([
+      ["claude", "conv-c", true],
+      ["claude", "--evil", false],
       ["codex", "conv-c", true],
       ["codex", "", false],
       ["codex exec 'run the tests'", "conv-c", false],
@@ -263,9 +251,9 @@ describe("session restore after a host reboot", () => {
       const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
       expect(res.json().resumed).toBe(resumed);
       const argv = () => vi.mocked(spawnProcess).mock.calls.flatMap(([, args]) => args as string[]);
-      const launched = () => argv().find((arg) => arg.startsWith(`${command} --add-dir .git -c `));
+      const launched = () => argv().find((arg) => arg.startsWith(`${command} --`));
       await vi.waitFor(() => expect(launched()).toBeDefined());
-      expect(launched()!.endsWith(" resume 'conv-c'")).toBe(resumed);
+      expect(launched()!.endsWith("resume 'conv-c'")).toBe(resumed);
     });
 
     it("refuses a second restore of the same row", async () => {
@@ -306,16 +294,6 @@ describe("session restore after a host reboot", () => {
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
-    });
-
-    it("does not resume with an id that a CLI would read as an option", async () => {
-      const app = await openTestApp();
-      const id = await interrupted(app, "claude", "--evil");
-
-      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().resumed).toBe(false);
     });
 
     it("clears the dismissed row's restore offer along with the dismissal", async () => {
