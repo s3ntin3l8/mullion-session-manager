@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.3.99](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.98...v0.3.99) (2026-12-27)
+
+
+### Features
+
+* **hosts:** restore a session after a remote agent host reboots ([109eac7](https://github.com/s3ntin3l8/mullion-session-manager/commit/109eac7825ff9cd87f5ed0c11c4abef889a1219b))
+* **macos:** report the keep-awake state in mullion-host status for the tray app ([8d00c97](https://github.com/s3ntin3l8/mullion-session-manager/commit/8d00c97d3e25ec28480ed95d6312ee0770a6353f))
+
+
+### Bug Fixes
+
+* **browser:** a crashed page leaves the session's agent browser unusable until the target is closed ([6e79a54](https://github.com/s3ntin3l8/mullion-session-manager/commit/6e79a54bb74081d25bd07b45f43eee8335c7d4fb)), refs [#4413](https://github.com/s3ntin3l8/mullion-session-manager/issues/4413)
+* **browser:** browser pane screenshots queue without limit when the page is slow ([ba71869](https://github.com/s3ntin3l8/mullion-session-manager/commit/ba718697e3cffec22ebfbb535e88246bfd9c6ed9))
+* **browser:** cookie import fails for current Chrome and Firefox profiles ([6d7d6c3](https://github.com/s3ntin3l8/mullion-session-manager/commit/6d7d6c3ef308c14f8c0e55b7879bc72c8ddbe6d2))
+* **browser:** copy and cut a selection inside an iframe of the browser pane ([1e532a2](https://github.com/s3ntin3l8/mullion-session-manager/commit/1e532a2652787cbdb3f1bf852ac04aaa784bd7e5)), refs [#1477](https://github.com/s3ntin3l8/mullion-session-manager/issues/1477)
+* **browser:** the browser pane retries a refused attach forever and hides the reason ([4587b8c](https://github.com/s3ntin3l8/mullion-session-manager/commit/4587b8c26566035d819471567bde02f2b07984d7))
+* **browser:** the keyboard button still says "Hide keyboard" after the phone has hidden the keyboard ([91d871d](https://github.com/s3ntin3l8/mullion-session-manager/commit/91d871d5d64962af834c48a3cf831419743b9de6))
+* **deploy:** a retried self-update can delete the release `current` points to ([affc210](https://github.com/s3ntin3l8/mullion-session-manager/commit/affc210d0fac5faebba2d08ef03f00661d2c4884))
+* **deploy:** rerunning the installer after a failed install activates the incomplete release ([7732aec](https://github.com/s3ntin3l8/mullion-session-manager/commit/7732aeccf33790b23e425f9e21c5779a39211ce8))
+* **devices:** a graceful restart stops running emulators instead of leaving them to reattach ([9bc21ae](https://github.com/s3ntin3l8/mullion-session-manager/commit/9bc21ae9cb52520d45ca0db2d6fe34c713bdc4b8))
+* **devices:** a JSON null on the system image or SDK licence socket crashes the server ([8cc9496](https://github.com/s3ntin3l8/mullion-session-manager/commit/8cc9496187666cfa91c7935b8c942ac42ddf8067)), refs [#4453](https://github.com/s3ntin3l8/mullion-session-manager/issues/4453)
+* **devices:** stopping a phone while it connects leaves a scrcpy session that nothing can stop ([9825374](https://github.com/s3ntin3l8/mullion-session-manager/commit/9825374d19819617572f7e92d06e0a8c4dceb738))
+* **dock:** drop empty hidden groups from saved workspace layouts ([aaf9595](https://github.com/s3ntin3l8/mullion-session-manager/commit/aaf9595d6f5fcbdc0213268bd93034556d95a59f))
+* **files:** a slow or failed file read replaces the open file while the user is typing in it ([4e67cff](https://github.com/s3ntin3l8/mullion-session-manager/commit/4e67cff9b7804408fd40efeab414be1989e99f66))
+* **files:** write edited project files and dock.json atomically ([e28890b](https://github.com/s3ntin3l8/mullion-session-manager/commit/e28890b0e8a0e28cc01539fdb52632eb6160ee7e))
+* **git:** handle a closed stdin in the git runner ([29beb00](https://github.com/s3ntin3l8/mullion-session-manager/commit/29beb004d223e9a90065291a59d01960b67ad0d2))
+* **github:** keep Node's environment proxy working with the HTTP/1.1 outbound dispatcher ([7474087](https://github.com/s3ntin3l8/mullion-session-manager/commit/7474087ffea9d88de8ead289b01e4bb4f1792bfe))
+* **github:** pause on GraphQL rate limits answered with HTTP 200 ([afad0fb](https://github.com/s3ntin3l8/mullion-session-manager/commit/afad0fb1eb4a26198f9a6458a9ffd9572a563cf5))
+* **github:** the dashboard's GitHub push channel never reconnects after it drops ([78e001f](https://github.com/s3ntin3l8/mullion-session-manager/commit/78e001fb157c78d2cd4f9cbacc65975963bfd5d1))
+* **git:** leave origin/HEAD out of the remote branch list ([87ff3f5](https://github.com/s3ntin3l8/mullion-session-manager/commit/87ff3f5038f3359b43ca5a6fb67d0f7fd5507fac))
+* **hooks:** a turn end whose message is longer than 64 KiB is never delivered ([b601d2b](https://github.com/s3ntin3l8/mullion-session-manager/commit/b601d2b5444c75e97747f8fd0ff45bae37e6c129))
+* **hooks:** agy sessions share one MCP configuration that carries the last session's token ([d1a1429](https://github.com/s3ntin3l8/mullion-session-manager/commit/d1a14297f1f7c4e6c2dab1e384346823935d422a))
+* **hooks:** write the user's agent configuration files atomically ([#4708](https://github.com/s3ntin3l8/mullion-session-manager/issues/4708)) ([f62eafe](https://github.com/s3ntin3l8/mullion-session-manager/commit/f62eafefd4774d19b72d9d1f895bcd26fa0a1878))
+* **hosts:** enforce the receive window in the channel mux ([b345e87](https://github.com/s3ntin3l8/mullion-session-manager/commit/b345e873e44825ab61042acc92c9c3da09ce9dca))
+* **hosts:** refuse a remote opencode session whose model the host does not have ([9004013](https://github.com/s3ntin3l8/mullion-session-manager/commit/900401313c4e817e47cd90d80e0e21595d5786d2))
+* **hosts:** terminate sessions on their own host when deleting a host or project ([6a5bd01](https://github.com/s3ntin3l8/mullion-session-manager/commit/6a5bd012c1c0f8e84d3bed743fae873521cd11f8))
+* **previews:** a 60-second preview bootstrap token is also accepted as a 24-hour cookie ([2672680](https://github.com/s3ntin3l8/mullion-session-manager/commit/267268010e759272d8377d020fc083a91267e01a)), refs [#4451](https://github.com/s3ntin3l8/mullion-session-manager/issues/4451)
+* **projects:** do not reuse a half-finished clone as a project's checkout ([7144182](https://github.com/s3ntin3l8/mullion-session-manager/commit/7144182b9c1b94e1928b543b302b53b5d123e27b))
+* **projects:** refuse an agent-rules or dock-config save over a change on disk ([aed1805](https://github.com/s3ntin3l8/mullion-session-manager/commit/aed18057b534c3d7f3b0fb77936e69f6f4983fb0))
+* **scaffold:** do not overwrite newer agent credentials with the copy a generation turn started from ([1aab6ec](https://github.com/s3ntin3l8/mullion-session-manager/commit/1aab6ec656dc617fa195b433b79f0a2789d42373))
+* **scaffold:** refuse to read or write scaffold files through a symlink that leaves the worktree ([738b566](https://github.com/s3ntin3l8/mullion-session-manager/commit/738b566ef48e4203961fb1e99a859e85e1211f3d))
+* **sessions:** keep background limits on a restored or promoted child's replacement ([024c0f5](https://github.com/s3ntin3l8/mullion-session-manager/commit/024c0f574bb693a000ccc0675204261e30e2b5ec))
+* **sessions:** keep notifying after a backend or agent restart ([91c60c2](https://github.com/s3ntin3l8/mullion-session-manager/commit/91c60c2badba752b5ce5d3957a9d621aacce98ac)), refs [#4425](https://github.com/s3ntin3l8/mullion-session-manager/issues/4425)
+* **sessions:** killing a session while it is still launching leaves its program running unseen ([c5b149f](https://github.com/s3ntin3l8/mullion-session-manager/commit/c5b149f7a8a554d55c0c8c3c1f7baee6ee267a48))
+* **sessions:** multi-byte text read through the CLI and MCP tools is corrupted at chunk boundaries ([22a2a03](https://github.com/s3ntin3l8/mullion-session-manager/commit/22a2a035be5b97ac919d3dcd4785ff4c6d58bf77))
+* **sessions:** opening a terminal silently relaunches a session whose program has already ended ([20c1b67](https://github.com/s3ntin3l8/mullion-session-manager/commit/20c1b6730ae393cf97c043916ae6e9c92e24b9a0))
+* **sessions:** promoting a session to a worktree drops its model and environment variables ([6192c21](https://github.com/s3ntin3l8/mullion-session-manager/commit/6192c21cacfbcffddeaf54c66b056cad7959bcb7))
+* **sessions:** reattach a session whose launch directory has been deleted ([#4735](https://github.com/s3ntin3l8/mullion-session-manager/issues/4735)) ([1fe11bb](https://github.com/s3ntin3l8/mullion-session-manager/commit/1fe11bbcc1d57b04fa2cc281f376ba678767635a)), refs [#4434](https://github.com/s3ntin3l8/mullion-session-manager/issues/4434)
+* **settings:** gateway-only mode accepts any Host, so DNS rebinding passes the origin check ([a648b34](https://github.com/s3ntin3l8/mullion-session-manager/commit/a648b3469fca3bf9faa8cc7214d3ca996a9a91c8)), refs [#4452](https://github.com/s3ntin3l8/mullion-session-manager/issues/4452)
+* **settings:** retry a failed settings load and report a failed save ([1e2ee4e](https://github.com/s3ntin3l8/mullion-session-manager/commit/1e2ee4eca6e46bbd4d553467e3b0d1abebdc8456))
+* **storage:** keep the database owner-only and give a new install an encryption key ([b9efe6c](https://github.com/s3ntin3l8/mullion-session-manager/commit/b9efe6c0d35c11e37d4980d6b443c2e8b3d53fd3)), refs [#4454](https://github.com/s3ntin3l8/mullion-session-manager/issues/4454)
+* **tasks:** cap the epic text in worker prompts ([#4738](https://github.com/s3ntin3l8/mullion-session-manager/issues/4738)) ([2cb1c62](https://github.com/s3ntin3l8/mullion-session-manager/commit/2cb1c62403c0776be72f853e72f05dcad5659ae5))
+* **tasks:** give the next-step decision the checks, comments and suggestions it does not see ([b811a76](https://github.com/s3ntin3l8/mullion-session-manager/commit/b811a76f3701b8b1cc4a9bd62a7f6be8aed62b57))
+* **tasks:** one task that throws in a reconcile sweep must not skip every later sweep of the tick ([1566045](https://github.com/s3ntin3l8/mullion-session-manager/commit/1566045e5bdaac50b02077057577cc8832bbe8cb))
+* **tasks:** read past the first 100 labelled issues and check runs ([6a17ee2](https://github.com/s3ntin3l8/mullion-session-manager/commit/6a17ee28168db0061f5a857a3e570d6ede21512f))
+* **tasks:** recheck a proposal's approval when its task is dispatched ([b3ff511](https://github.com/s3ntin3l8/mullion-session-manager/commit/b3ff511cb1cd853cb46f38e5d47e4e1a7b63f4df))
+* **terminal:** Ctrl+K command palette shortcut swallowed by a focused terminal on Linux ([1fe763c](https://github.com/s3ntin3l8/mullion-session-manager/commit/1fe763cef16f66102eb5eee2206e45619897553f))
+* **uiux:** stop a second dashboard overwriting a newer workspace layout ([1316d51](https://github.com/s3ntin3l8/mullion-session-manager/commit/1316d51436a7106e131d97774a835f9a83fc6639))
+* **windows:** running gh in PowerShell opens "Select an app to open 'gh'" instead of running it ([2a5ce34](https://github.com/s3ntin3l8/mullion-session-manager/commit/2a5ce345e6be3e74f5c7ef3873c5ebbd2adbf19c))
+* **worktrees:** finished tasks leave their worktrees behind on agent hosts ([5c35128](https://github.com/s3ntin3l8/mullion-session-manager/commit/5c351287621a61eb8b4282b1ca890f988ad7f0f2))
+
 ## [0.3.98](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.97...v0.3.98) (2026-12-27)
 
 
