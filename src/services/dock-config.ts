@@ -385,8 +385,8 @@ export function readDockConfig(cwd: string): DockConfigReadResult {
  * `controls` is assumed already validated by validateDockConfig (the route
  * layer does this before calling in, same as agent-rules.ts's route calling
  * writeAgentRule only after its own schema check) — this function's own job
- * is purely the filesystem side: size cap, symlink refusal, atomic-enough
- * write. Formatted with 2-space indentation and a trailing newline to match
+ * is purely the filesystem side: size cap, symlink refusal, atomic write
+ * (replace-file.ts). Formatted with 2-space indentation and a trailing newline to match
  * docs/dock.md's own Quick Start example — this file is meant to be
  * hand-read and git-diffed, not minified. */
 export function writeDockConfig(
@@ -435,7 +435,10 @@ export function writeDockConfig(
   }
   try {
     // Dismissed in GHAS as alert #185.
-    writeCheckedFile(filePath, content, expectedMtimeMs);
+    writeCheckedFile(filePath, content, expectedMtimeMs, () => {
+      // `.crs/` swapped for a link while the temp file was written.
+      if (isSymlinkPath(dockDir)) throw new DockConfigSymlinkError(dockDir);
+    });
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ELOOP") {
       throw new DockConfigSymlinkError(filePath);

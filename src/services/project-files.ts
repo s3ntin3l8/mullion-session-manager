@@ -12,18 +12,19 @@
 // resolved real path, still opened with O_NOFOLLOW so a link swapped in
 // after resolution fails with ELOOP instead of being silently followed.
 //
-// Writes are deliberately in place (open without O_TRUNC, mtime check,
-// ftruncate, write), like writeAgentRule: that preserves the existing
-// mode/owner/hardlinks of e.g. a 0600 `.env`, at the cost of not being
-// crash-atomic. File contents are secrets-adjacent — never log them, and
-// keep error messages to the project-relative path.
+// Writes are atomic (replace-file.ts: temp file beside the target, then
+// rename) and keep the mode and owner of e.g. a 0600 `.env`. They fall back to
+// writing in place, which is not crash-atomic, when a rename would lose
+// something: the file has more than one hard link, or its owner or group can't
+// be kept. A directory that takes no new file gets the same fallback. File
+// contents are secrets-adjacent — never log them, and keep error messages to
+// the project-relative path.
 import {
   closeSync,
   constants as fsConstants,
   createReadStream,
   createWriteStream,
   fstatSync,
-  ftruncateSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -35,7 +36,6 @@ import {
   rmdirSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -44,6 +44,7 @@ import path from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { expandHome } from "./project-config.js";
+import { replaceFile } from "./replace-file.js";
 import { PathEscapeError, realpathExistingPrefix, resolveWithin } from "./safe-path.js";
 import type {
   ProjectDirEntry,
@@ -367,35 +368,48 @@ export function writeProjectFile(
     throw new ProjectFileError("too_large", "Content is over the 1 MiB edit limit");
   }
   const { realRoot, real, rel } = resolveInProject(root, relPath, false);
-  // Flags are decided at the open, not via a prior existence check: create
-  // is O_EXCL (a concurrent creator makes EEXIST -> conflict), update has no
-  // O_CREAT (a missing file is not_found, never silently created).
-  const flags =
-    fsConstants.O_WRONLY |
-    fsConstants.O_NOFOLLOW |
-    fsConstants.O_NONBLOCK |
-    (opts.create ? fsConstants.O_CREAT | fsConstants.O_EXCL : 0);
+  if (opts.create) {
+    try {
+      // link(2) publishes it, so an existing file is a `conflict` even when a
+      // concurrent creator wins.
+      const made = replaceFile(real, content, {
+        mode: 0o644,
+        verify: (tmpFd) => assertFdInside(tmpFd, realRoot, rel),
+        publish: (tmp, dest) => publishNewFile(tmp, dest, rel, realRoot),
+      });
+      return { size: made.size, mtimeMs: made.mtimeMs };
+    } catch (err) {
+      return mapFsError(err, rel);
+    }
+  }
+  // No O_CREAT: a missing file is not_found, never silently created.
+  const flags = fsConstants.O_WRONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
   let fd: number;
   try {
-    fd = openSync(real, flags, 0o644);
+    fd = openSync(real, flags);
   } catch (err) {
     return mapFsError(err, rel);
   }
+  const assertUnchanged = (mtimeMs: number) => {
+    if (opts.expectedMtimeMs !== undefined && mtimeMs !== opts.expectedMtimeMs) {
+      throw new ProjectFileError("conflict", `"${rel}" changed on disk since it was loaded`);
+    }
+  };
   try {
     assertFdInside(fd, realRoot, rel);
     const before = fstatSync(fd);
     if (!before.isFile())
       throw new ProjectFileError("not_regular", `"${rel}" is not a regular file`);
-    if (
-      !opts.create &&
-      opts.expectedMtimeMs !== undefined &&
-      before.mtimeMs !== opts.expectedMtimeMs
-    ) {
-      throw new ProjectFileError("conflict", `"${rel}" changed on disk since it was loaded`);
-    }
-    ftruncateSync(fd, 0);
-    writeFileSync(fd, content, "utf8");
-    const after = fstatSync(fd);
+    assertUnchanged(before.mtimeMs);
+    const after = replaceFile(real, content, {
+      existingFd: fd,
+      verify: (tmpFd) => {
+        assertFdInside(tmpFd, realRoot, rel);
+        // Again by path: an edit made while the temp file was written must
+        // not be renamed over.
+        assertUnchanged(lstatSync(real).mtimeMs);
+      },
+    });
     return { size: after.size, mtimeMs: after.mtimeMs };
   } catch (err) {
     return mapFsError(err, rel);

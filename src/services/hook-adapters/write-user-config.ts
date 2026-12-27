@@ -46,7 +46,7 @@ function resolveTarget(filePath: string): string {
   throw new Error(`too many symbolic links: ${filePath}`);
 }
 
-function renameWithRetry(from: string, to: string): void {
+export function renameWithRetry(from: string, to: string): void {
   for (let attempt = 1; ; attempt++) {
     try {
       renameSync(from, to);
