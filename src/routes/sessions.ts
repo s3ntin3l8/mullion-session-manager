@@ -8,7 +8,6 @@ import {
 import { resolveFeatureChild } from "../services/task-part-push.js";
 import { cancelPrWatch } from "../services/pr-watch-notifier.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
-import path from "node:path";
 import {
   DEFAULT_LIMIT as DEFAULT_TRANSCRIPT_LIMIT,
   MAX_LIMIT as MAX_TRANSCRIPT_LIMIT,
@@ -88,6 +87,8 @@ import {
   withLiveStatus,
 } from "../services/session-live-info.js";
 import { sessionCwdOnHost } from "../services/session-host.js";
+import { pathRulesByShape } from "../services/host-path-rules.js";
+import { isPathWithin } from "../services/execution-context.js";
 import { noteHostReachable, warnHostThrottled } from "../services/host-warn-throttle.js";
 import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
 import { readRateLimitResetAt } from "../services/rate-limit-reset.js";
@@ -1101,11 +1102,12 @@ export async function sessionsRoute(app: FastifyInstance) {
       if (rootOnSrcHost === null && !row.cwd) {
         return reply.conflict(`The project has no path on host ${srcHostId}`);
       }
-      const projectRoot = rootOnSrcHost === null ? null : path.resolve(rootOnSrcHost);
-      const sourceCwd = row.cwd ? path.resolve(row.cwd) : (projectRoot as string);
+      // Both are paths on that host: resolved and compared by their own rules.
+      const onHost = (p: string) => pathRulesByShape(p).resolve(p);
+      const projectRoot = rootOnSrcHost === null ? null : onHost(rootOnSrcHost);
+      const sourceCwd = row.cwd ? onHost(row.cwd) : (projectRoot as string);
       const sourceWithinProject =
-        projectRoot !== null &&
-        (sourceCwd === projectRoot || sourceCwd.startsWith(projectRoot + path.sep));
+        projectRoot !== null && isPathWithin(pathRulesByShape(projectRoot), projectRoot, sourceCwd);
       const repoCwd = sourceWithinProject ? projectRoot : sourceCwd;
       const { baseRef, branchName, seedPrompt, palette } = request.body;
       const resolvedWorktree = await resolveWorktreeCwd(

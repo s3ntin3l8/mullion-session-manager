@@ -64,9 +64,10 @@ export function hostPathRules(app: FastifyInstance, hostId: string): typeof path
   return pathFlavour(platform) === "win32" ? path.win32 : path.posix;
 }
 
-function isWithin(p: typeof path.posix, root: string, candidate: string): boolean {
+/** `candidate` is `root` or below it, by whole segments under `p`'s rules. */
+export function isPathWithin(p: typeof path.posix, root: string, candidate: string): boolean {
   const rel = p.relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !p.isAbsolute(rel));
+  return rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel);
 }
 
 /** Symlink-aware containment on the primary's own filesystem. `null` = the
@@ -75,7 +76,7 @@ function localContained(root: string, cwd: string): boolean | null {
   try {
     const real = realpathSync(cwd);
     const realRoot = realpathSync(root);
-    return isWithin(path, realRoot, real);
+    return isPathWithin(path, realRoot, real);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
@@ -172,7 +173,7 @@ export async function resolveExecutionContext(
 
   if (hostId === LOCAL_HOST_ID) {
     try {
-      if (isWithin(p, projectRoot, sessionCwd)) {
+      if (isPathWithin(p, projectRoot, sessionCwd)) {
         return localContained(projectRoot, sessionCwd)
           ? inside
           : fail("invalid_context", outsideMsg);
@@ -190,7 +191,7 @@ export async function resolveExecutionContext(
   // Remote: the agent re-checks every path against its PROJECTS_ROOTS, so a
   // lexically-contained cwd is accepted as is; one outside the checkout must be
   // a registered worktree of it, which only the agent can list.
-  if (isWithin(p, projectRoot, sessionCwd)) return inside;
+  if (isPathWithin(p, projectRoot, sessionCwd)) return inside;
   try {
     // Issue #2583 — the agent's worktree list is cached briefly, so a file
     // tree asking about the same session on every request does not ask the

@@ -5,6 +5,7 @@
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   fakeSessionBackend,
+  insertSessionRow,
   mockSpawnModule,
   opencodeTransferMock,
   remoteHostProject,
@@ -191,5 +192,23 @@ describe("sessions route: promoting a session on a remote host", () => {
       expect(res.statusCode).toBe(201);
       expect(res.json().warnings).toBeUndefined();
     });
+  });
+
+  // Issue #4216 — the source session's paths are its host's, not the primary's.
+  it.each([
+    ["D:\\work\\app", "D:\\work\\app\\sub", "D:\\work\\app"],
+    ["D:\\work\\app", "d:/work/app/sub", "D:\\work\\app"],
+    ["D:\\work\\app", "D:\\work\\app2", "D:\\work\\app2"],
+    ["D:\\work\\app", "E:\\other", "E:\\other"],
+    ["/srv/app", "/srv/app/..cache", "/srv/app"],
+    ["/srv/app", "/srv/App/sub", "/srv/App/sub"],
+  ])("project %s, session in %s: cuts from %s", async (root, cwd, expected) => {
+    const app = await buildTestApp();
+    const { projectId, hostId } = await remoteHostProject(app, "promote-paths", "paths-p", root);
+    const backend = await useBackend(makeFakeBackend(vi.fn().mockResolvedValue(true), {}));
+    const { id } = await insertSessionRow(app, { projectId, hostId, cwd });
+    const res = await POST(app, `/api/sessions/${id}/promote`, { baseRef: "main" });
+    expect(res.statusCode).toBe(201);
+    expect(vi.mocked(backend.createWorktree).mock.calls[0][0]).toBe(expected);
   });
 });

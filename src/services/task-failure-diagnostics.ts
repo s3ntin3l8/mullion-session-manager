@@ -4,11 +4,12 @@ import type { FastifyInstance } from "fastify";
 import { sessionEvents, type tasks } from "../db/schema.js";
 import type { SessionBackend } from "./session-backend.js";
 import { redactSecrets } from "./scaffold-generate.js";
+import { isWindowsHostPath } from "../shared/host-path.js";
 
 /** A remote host's PATH entries, joined with that host's delimiter: `;` when
- * any entry is a Windows drive path (a `:` join would be ambiguous), else `:`. */
+ * any entry is a Windows path (a `:` join would be ambiguous), else `:`. */
 export function joinHostPath(entries: readonly string[]): string {
-  return entries.join(entries.some((e) => /^[A-Za-z]:[\\/]/.test(e)) ? ";" : ":");
+  return entries.join(entries.some(isWindowsHostPath) ? ";" : ":");
 }
 
 /**

@@ -459,6 +459,7 @@ export async function insertSessionRow(
     command?: string;
     status?: "active" | "killed" | "exited";
     hostId?: string;
+    cwd?: string;
   },
 ) {
   const { sessions } = await import("../../src/db/schema.js");
