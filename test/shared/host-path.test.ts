@@ -6,9 +6,24 @@ import {
   isAbsoluteHostPath,
   sameHostPath,
   isStorablePath,
+  isWindowsHostPath,
 } from "../../src/shared/host-path.js";
 
 describe("host-path", () => {
+  it.each([
+    ["D:\\work\\app", true],
+    ["d:/work/app", true],
+    ["\\\\srv\\share\\app", true],
+    ["\\\\?\\D:\\app", true],
+    ["/srv/app", false],
+    ["//srv/share", false],
+    ["D:app", false],
+    ["~/app", false],
+    ["", false],
+  ])("isWindowsHostPath(%j) is %s", (cwd, expected) => {
+    expect(isWindowsHostPath(cwd)).toBe(expected);
+  });
+
   it("isAbsoluteHostPath: POSIX and drive paths yes; relative, drive-relative and UNC no", () => {
     for (const ok of ["/srv/app", "D:\\Projects\\app", "d:/Projects/app"]) {
       expect(isAbsoluteHostPath(ok), ok).toBe(true);

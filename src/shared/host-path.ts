@@ -24,6 +24,12 @@ export function isStorablePath(cwd: string): boolean {
   return false;
 }
 
+/** Whether a path is a Windows one by its shape: a drive path or a `\\\\` one
+ * (UNC, and `\\\\?\\` device paths). For picking path rules, not for validation. */
+export function isWindowsHostPath(cwd: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(cwd);
+}
+
 /** The identity of a path on another host, for comparing two spellings of the
  * same location. Doubled and trailing separators fold on every path. A Windows
  * drive path is also case-insensitive and takes either separator, so

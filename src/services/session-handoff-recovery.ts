@@ -4,12 +4,12 @@
 // target and deleted once that holds, so a disconnect or a restart leaves a
 // record to retry from. Every step here is safe to repeat.
 import { randomUUID } from "node:crypto";
-import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects, sessionHandoffs, sessions } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
+import { pathRulesByShape } from "./host-path-rules.js";
 import { HostRequestError } from "./remote-host-errors.js";
 import {
   findImportedWorktree,
@@ -69,7 +69,7 @@ export function releaseHandoff(id: string): void {
  * the agent's project roots stop below the root. Null when none is reachable.
  */
 async function findRepository(app: FastifyInstance, hostId: string, cwd: string) {
-  const paths = /^([A-Za-z]:|\\\\)/.test(cwd) ? path.win32 : path.posix;
+  const paths = pathRulesByShape(cwd);
   // The agent refuses paths outside its project roots. A connection failure
   // still propagates, to retry.
   const list = async (dir: string) => {

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import path from "node:path";
+import { isWindowsHostPath } from "../shared/host-path.js";
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import type { DockControl } from "../shared/types.js";
@@ -193,14 +194,14 @@ function hostFailure(
 function isPreviewWorktreeOf(sessionCwd: string, projectCwd: string, name: string): boolean {
   // A Windows host's paths (drive-letter, UNC and device paths) by win32
   // rules, case-insensitively; everything else as POSIX.
-  const windows = WINDOWS_PATH.test(projectCwd) || WINDOWS_PATH.test(sessionCwd);
+  const windows = isWindowsHostPath(projectCwd) || isWindowsHostPath(sessionCwd);
   const p = windows ? path.win32 : path.posix;
   const fold = (s: string) => (windows ? s.toLowerCase() : s);
   if (fold(p.basename(sessionCwd)) !== fold(name)) return false;
   const root = p.dirname(sessionCwd);
   if (p.basename(root) !== ".mullion-worktrees") return false;
   const checkout = fold(p.dirname(root));
-  if (WINDOWS_PATH.test(projectCwd) || (!windows && p.isAbsolute(projectCwd))) {
+  if (isWindowsHostPath(projectCwd) || (!windows && p.isAbsolute(projectCwd))) {
     return fold(p.resolve(projectCwd)) === checkout;
   }
   // `~/rest` matches a checkout ending in `/rest`. Anything else — `~` alone
@@ -214,9 +215,6 @@ function isPreviewWorktreeOf(sessionCwd: string, projectCwd: string, name: strin
   }
   return true;
 }
-
-// A drive-letter path, or one starting with `\\` (UNC, and `\\?\` device paths).
-const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 /**
  * Makes way for the branch's `dock-preview-*` worktree. If a live session

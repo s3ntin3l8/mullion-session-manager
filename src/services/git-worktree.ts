@@ -12,6 +12,7 @@ import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { isWindowsHostPath } from "../shared/host-path.js";
 import {
   GIT_UNSIGNED_ARGS,
   gitIdentityArgs,
@@ -311,12 +312,12 @@ function classifyCreateFailure(stderr: string): CreateWorktreeReason {
  * add` needs to know the path in advance, not after a collision). Pure and
  * synchronous; never throws. */
 export function deriveWorktreePath(cwd: string, seed: string, baseDir?: string): string {
-  // A Windows drive path (`D:\Projects\x`, a remote host's `hostCwds` entry)
+  // A Windows path (`D:\Projects\x`, a remote host's `hostCwds` entry)
   // is joined with win32 rules whatever platform THIS process runs on: POSIX
   // `path.resolve` treats it as relative and prefixes the primary's own cwd,
   // and the Windows host then refuses the result as outside its
   // PROJECTS_ROOTS. The shape picks the flavour, as in shared/host-path.ts.
-  const flavour = /^[A-Za-z]:[\\/]/.test(cwd) ? path.win32 : path;
+  const flavour = isWindowsHostPath(cwd) ? path.win32 : path;
   const projectRoot = flavour.resolve(cwd);
   const dir =
     baseDir && baseDir.length > 0 ? baseDir : flavour.join(projectRoot, ".mullion-worktrees");
