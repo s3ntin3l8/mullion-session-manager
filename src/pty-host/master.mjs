@@ -195,6 +195,30 @@ export function serve(endpoint, program, args, opts) {
   let startupBytes = 0;
   let exitFrame = null;
   let exitTimer;
+  // node-pty's ConPTY terminal only QUEUES a resize() made before its first
+  // output, and runs it later inside its own socket handler, where a throw is
+  // uncaught and takes the master down (#4668). So on Windows the master holds
+  // the latest size itself until then.
+  let canResize = (opts.platform ?? process.platform) !== "win32";
+  let heldSize = null;
+
+  const resize = (cols, rows) => {
+    try {
+      term.resize(cols, rows);
+    } catch (err) {
+      // ConPTY refuses to resize a program that has exited, and node-pty
+      // reports the exit only a second later. Keep this client: dropping it
+      // here would show exit status 1 instead of the program's (#4653).
+      log(`pty-host: cannot resize: ${err.message}`);
+    }
+  };
+
+  const releaseHeldSize = () => {
+    if (canResize) return;
+    canResize = true;
+    if (heldSize && !exitFrame) resize(...heldSize);
+    heldSize = null;
+  };
 
   const finishExit = () => {
     clearTimeout(exitTimer);
@@ -238,14 +262,9 @@ export function serve(endpoint, program, args, opts) {
       if (type === FRAME_DATA) {
         term.write(payload.toString("utf8"));
       } else if (type === FRAME_RESIZE && payload.length >= 4) {
-        try {
-          term.resize(payload.readUInt16BE(0), payload.readUInt16BE(2));
-        } catch (err) {
-          // ConPTY refuses to resize a program that has exited, and node-pty
-          // reports the exit only a second later. Keep this client: dropping it
-          // here would show exit status 1 instead of the program's (#4653).
-          log(`pty-host: cannot resize: ${err.message}`);
-        }
+        const size = [payload.readUInt16BE(0), payload.readUInt16BE(2)];
+        if (canResize) resize(...size);
+        else heldSize = size;
       }
     });
     socket.on("data", (chunk) => {
@@ -293,6 +312,9 @@ export function serve(endpoint, program, args, opts) {
       return;
     }
     term.onData((data) => {
+      // node-pty marks itself ready in a data listener that runs AFTER this
+      // one, so the held size is applied once this event is over.
+      if (!canResize) process.nextTick(releaseHeldSize);
       const frame = encodeFrame(FRAME_DATA, Buffer.from(data, "utf8"));
       if (startupFrames && startupBytes < MAX_STARTUP_BYTES) {
         // Keep a contiguous prefix of whole frames. After the first overflow,

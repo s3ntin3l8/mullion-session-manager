@@ -43,11 +43,16 @@ function fixture() {
   return { dir, endpoint: ipcPath(path.join(dir, "startup.sock")) };
 }
 
-function startMaster(endpoint: string, args: string[]) {
+function startMaster(
+  endpoint: string,
+  args: string[],
+  opts: Partial<Parameters<typeof serve>[3]> = {},
+) {
   const exitCodes: number[] = [];
   const master = serve(endpoint, process.execPath, args, {
     token: TOKEN,
     onExit: (code) => exitCodes.push(code),
+    ...opts,
   });
   cleanups.push(async () => {
     master.stop();
@@ -195,6 +200,54 @@ describe("serve — startup output", () => {
 
     await expect(exited).resolves.toEqual({ exitCode: 7 });
     expect(output).toBe("last words");
+  }, 30_000);
+
+  it("holds a resize until the terminal is ready, and survives it throwing then", async () => {
+    const { endpoint } = fixture();
+    const events = new EventEmitter();
+    let ready = false;
+    const resize = vi.fn((_cols: number, _rows: number) => {
+      // node-pty would only queue this call, and a later throw would be uncaught.
+      expect(ready).toBe(true);
+      throw new Error("Cannot resize a pty that has already exited");
+    });
+    const write = vi.fn();
+    const term = {
+      onData: (listener: (data: string) => void) => events.on("data", listener),
+      onExit: (listener: (exit: { exitCode: number }) => void) => events.on("exit", listener),
+      resize,
+      write,
+      kill: () => events.emit("exit", { exitCode: 0 }),
+    };
+    const pty: { spawn: () => typeof term } = createRequire(import.meta.url)("node-pty");
+    const spawn = vi.spyOn(pty, "spawn").mockReturnValue(term);
+    cleanups.push(() => {
+      spawn.mockRestore();
+    });
+    const logs: string[] = [];
+    startMaster(endpoint, [], { platform: "win32", log: (line) => logs.push(line) });
+    await expect.poll(() => isServing(endpoint)).toBe(true);
+    // Like node-pty, become ready in a listener added after the master's own.
+    events.once("data", () => (ready = true));
+
+    const client = attachPtyHost(endpoint, { cols: 80, rows: 24 }, TOKEN);
+    cleanups.push(() => client.kill());
+    let output = "";
+    client.onData((data) => (output += data));
+    const exited = new Promise((resolve) => client.onExit(resolve));
+    client.resize(100, 30);
+    client.resize(120, 40);
+    client.write("after the resizes");
+    await expect.poll(() => write.mock.calls).toHaveLength(1);
+    expect(resize).not.toHaveBeenCalled();
+
+    events.emit("data", "first output");
+    await expect.poll(() => output).toBe("first output");
+    expect(resize.mock.calls).toEqual([[120, 40]]);
+    expect(logs).toEqual(["pty-host: cannot resize: Cannot resize a pty that has already exited"]);
+
+    events.emit("exit", { exitCode: 7 });
+    await expect(exited).resolves.toEqual({ exitCode: 7 });
   }, 30_000);
 
   it("keeps a contiguous startup prefix when the next frame would exceed the cap", async () => {
