@@ -1024,11 +1024,15 @@ silence limit" (each a live override of its env default, no restart needed).
 
 - One shared credential for the whole install — not scoped per project or
   per browser user.
-- Issue/PR listings cap at 100 open items in one page (no further
-  pagination) and Actions status looks at the latest 100 runs on the
-  default branch, keeping one latest run per workflow name. This is a
-  glance-level widget, not an exhaustive report — a very active repo will
-  undercount silently.
+- The repository widget's issue/PR listings cap at 100 open items in one
+  page (no further pagination) and Actions status looks at the latest 100
+  runs on the default branch, keeping one latest run per workflow name. It
+  is a glance-level widget, not an exhaustive report — a very active repo
+  will undercount silently.
+- Task Master's labelled-issue read and its check-run read page up to 1000
+  items (pull requests carrying the label count). A capped issue read is
+  logged, and tracked tasks missing from it are still confirmed one by one;
+  a capped check-run read is treated as unreadable, not as green.
 - Without webhooks, repo status is cached 60s per `owner/repo` (with ETag
   revalidation to save GitHub's rate-limit budget), so the widget can lag
   real GitHub state by up to a minute. With webhooks enabled the widget
@@ -1069,5 +1073,4 @@ silence limit" (each a live override of its env default, no restart needed).
   treating it as not passing.
 - GitHub Enterprise and non-github.com remotes aren't supported.
 - `.../dependencies/blocked_by` and `.../dependencies/blocking` (`#667`)
-  are each capped at one page (100 items), matching the issue/PR listing
-  cap above.
+  are each capped at one page (100 items).

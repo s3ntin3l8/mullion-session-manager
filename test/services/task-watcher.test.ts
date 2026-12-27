@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { SQL } from "drizzle-orm";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
@@ -98,6 +98,7 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 }));
 
 import { resetRepoKeyCache } from "../../src/services/repo-key.js";
+import type * as GitHubModule from "../../src/services/github.js";
 import { startTaskWatcher } from "../../src/services/task-watcher.js";
 
 interface InsertedTaskRow {
@@ -344,6 +345,7 @@ describe("startTaskWatcher", () => {
       "test-owner",
       "test-repo",
       "mullion-task",
+      expect.any(Function),
     );
     expect(inserted).toHaveLength(1);
 
@@ -614,6 +616,7 @@ describe("startTaskWatcher", () => {
       "test-owner",
       "test-repo",
       "mullion-task",
+      expect.any(Function),
     );
     expect(inserted).toEqual([
       {
@@ -975,6 +978,127 @@ describe("startTaskWatcher", () => {
       cleanup();
       vi.useRealTimers();
     });
+  });
+
+  describe("more than 100 labelled items", () => {
+    const rows = [{ id: 1, cwd: "/tmp/one", hostId: "local" }];
+    const item = (number: number, extra: object = {}) => ({
+      number,
+      title: `Issue ${number}`,
+      body: `body ${number}`,
+      html_url: `https://x/${number}`,
+      user: { login: "o" },
+      author_association: "OWNER",
+      ...extra,
+    });
+
+    // The real paged read, over a stubbed fetch.
+    async function useRealRead(pages: object[][]) {
+      const actual = await vi.importActual<typeof GitHubModule>("../../src/services/github.js");
+      mockListLabeledIssues.mockImplementation(actual.listLabeledIssues);
+      const fetchMock = vi.fn(async (url: string) => {
+        const page = Number(new URL(url).searchParams.get("page"));
+        return new Response(JSON.stringify(pages[page - 1] ?? []), { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    it("ingests and updates an issue on page 2, and reads none of them back", async () => {
+      mockResolveGitHubToken.mockReturnValue("ghp_token");
+      // A full first page of pull requests: fullness is measured before they are filtered out.
+      const fetchMock = await useRealRead([
+        Array.from({ length: 100 }, (_, i) => item(i + 1, { pull_request: {} })),
+        [item(101)],
+      ]);
+      const inserted: InsertedTaskRow[] = [];
+      const conflicts: { set: object; where: unknown }[] = [];
+      const tracked = [{ id: 5, issueNumber: 101, status: "ready" }];
+      const app = mockApp(rows, inserted, conflicts, [], tracked);
+      vi.useFakeTimers();
+      const cleanup = startTaskWatcher(app);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(inserted.map((r) => r.issueNumber)).toEqual([101]);
+      expect(conflicts[0].set).toMatchObject({ body: "body 101" });
+      expect(mockGetIssueState).not.toHaveBeenCalled();
+      cleanup();
+    });
+
+    it("logs a read that stops at its page cap and still confirms a missing issue", async () => {
+      mockResolveGitHubToken.mockReturnValue("ghp_token");
+      const full = Array.from({ length: 100 }, (_, i) => item(i + 1, { pull_request: {} }));
+      const fetchMock = await useRealRead(Array.from({ length: 11 }, () => full));
+      mockGetIssueState.mockResolvedValue({ state: "open", labels: ["mullion-task"] });
+      const app = mockApp(rows, [], [], [], [{ id: 5, issueNumber: 5000, status: "ready" }]);
+      vi.useFakeTimers();
+      const cleanup = startTaskWatcher(app);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(fetchMock).toHaveBeenCalledTimes(10);
+      expect(app.log.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 1 }),
+        expect.stringContaining("page cap"),
+      );
+      expect(mockGetIssueState).toHaveBeenCalledTimes(1);
+      cleanup();
+    });
+
+    it("fails the whole read when a later page fails", async () => {
+      mockResolveGitHubToken.mockReturnValue("ghp_token");
+      const fetchMock = await useRealRead([]);
+      fetchMock.mockImplementation(async (url: string) =>
+        url.endsWith("&page=1")
+          ? new Response(JSON.stringify(Array.from({ length: 100 }, (_, i) => item(i + 1))))
+          : new Response("no", { status: 404 }),
+      );
+      const inserted: InsertedTaskRow[] = [];
+      const app = mockApp(rows, inserted, [], [], [{ id: 5, issueNumber: 101, status: "ready" }]);
+      vi.useFakeTimers();
+      const cleanup = startTaskWatcher(app);
+
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(inserted).toHaveLength(0);
+      expect(mockGetIssueState).not.toHaveBeenCalled();
+      cleanup();
+    });
+
+    it.each(["ready", "reviewing"])(
+      "reaches a %s candidate past the read-back cap on the next sweep",
+      async (status) => {
+        mockResolveGitHubToken.mockReturnValue("ghp_token");
+        mockGetIssueState.mockImplementation(async (_t, _o, _r, n: number) => ({
+          state: n === 224 ? "closed" : "open",
+          labels: ["mullion-task"],
+        }));
+        const tracked = Array.from({ length: 25 }, (_, i) => ({
+          id: 100 + i,
+          issueNumber: 200 + i,
+          status,
+        }));
+        const app = mockApp(rows, [], [], [], tracked);
+        const settled =
+          status === "ready" ? mockSyncUnlabeledIssueToLocal : mockSyncClosedIssueToLocal;
+        const reached = () => settled.mock.calls.some((c) => c[1].issueNumber === 224);
+        vi.useFakeTimers();
+        const cleanup = startTaskWatcher(app);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(reached()).toBe(false);
+        await vi.advanceTimersByTimeAsync(130_000);
+        expect(reached()).toBe(true);
+        cleanup();
+      },
+    );
   });
 
   it("cleanup prevents staggered timers from firing", () => {

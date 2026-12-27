@@ -360,8 +360,7 @@ interface GitHubDependencyApiItem {
 }
 
 /** Shared by listBlockedByIssues/listBlockingIssues below — same request
- * shape, opposite direction. Single page (100 items), matching
- * listLabeledIssues' own documented one-page cap (see github.ts). Falls back
+ * shape, opposite direction. Single page (100 items). Falls back
  * to the requesting `owner`/`repo` when a returned item's own `repository`
  * is absent (same-repo blocker — the common case). */
 async function listDependencyIssues(

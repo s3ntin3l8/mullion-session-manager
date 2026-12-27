@@ -8,6 +8,7 @@
 
 import { githubApiBase, githubApiFetch, GitHubApiError } from "./github-fetch.js";
 import { conditionalGet } from "./github-conditional.js";
+import { fetchAllPages } from "./github-pagination.js";
 import { githubTokenIdentity } from "./github-token-identity.js";
 import { forkPreviewBranch } from "../shared/constants.js";
 import type {
@@ -663,6 +664,10 @@ export async function getRepoStatus(
 // only supports filtering by ONE label per request, so this always targets
 // exactly the configured task label rather than every open issue.
 
+// Page caps of the two exhaustive reads below, each page holding 100 raw items.
+const PAGE_SIZE = 100;
+const MAX_PAGES = 10;
+
 export interface TaskIssue {
   number: number;
   title: string;
@@ -727,15 +732,16 @@ export function parseParentIssueUrl(
  * GitHub's own `labels` query param cuts the response down to just that
  * label, but a PR can carry any label a normal issue can, so the same
  * `pull_request`-field filter getRepoStatus uses above still applies here.
- * Capped at the first 100 open items (one page), matching getRepoStatus's
- * own "glance list, not an exhaustive report" scope. Never cached: the task
- * watcher's own poll interval is the only throttle.
+ * Reads every page up to MAX_PAGES and calls `onCapped` when it stops there;
+ * a failed page fails the whole read. Never cached: the task watcher's own
+ * poll interval is the only throttle.
  */
 export async function listLabeledIssues(
   token: string,
   owner: string,
   repo: string,
   label: string,
+  onCapped?: () => void,
 ): Promise<TaskIssue[]> {
   // owner/repo originate from parseGitRemote's read of .git/config — same
   // "file data reaching an outbound request" shape fetchOpenPRs/
@@ -746,19 +752,23 @@ export async function listLabeledIssues(
     Authorization: `Bearer ${token}`,
   };
 
-  const res = await githubApiFetch(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=100`,
-    { headers },
+  const items = await fetchAllPages(
+    async (page) => {
+      const res = await githubApiFetch(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open&labels=${encodeURIComponent(label)}&per_page=${PAGE_SIZE}&page=${page}`,
+        { headers },
+      );
+      if (!res.ok) {
+        throw new GitHubApiError(
+          `GitHub API error for ${owner}/${repo} labeled issues (HTTP ${res.status})`,
+          res.status,
+        );
+      }
+      return (await res.json()) as (GitHubIssueApiItem & { body?: string | null })[];
+    },
+    { maxPages: MAX_PAGES, pageSize: PAGE_SIZE },
   );
-
-  if (!res.ok) {
-    throw new GitHubApiError(
-      `GitHub API error for ${owner}/${repo} labeled issues (HTTP ${res.status})`,
-      res.status,
-    );
-  }
-
-  const items = (await res.json()) as (GitHubIssueApiItem & { body?: string | null })[];
+  if (items.length >= MAX_PAGES * PAGE_SIZE) onCapped?.();
   return items
     .filter((item) => !item.pull_request)
     .map((item) => ({
@@ -1205,25 +1215,37 @@ export async function fetchCheckRunsForHead(
     Authorization: `Bearer ${token}`,
   };
 
-  const res = await githubApiFetch(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
-    { headers },
+  const checkRuns = await fetchAllPages(
+    async (page) => {
+      const res = await githubApiFetch(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=${PAGE_SIZE}&page=${page}`,
+        { headers },
+      );
+      if (!res.ok) {
+        throw new GitHubApiError(
+          `GitHub API error for check runs (HTTP ${res.status})`,
+          res.status,
+        );
+      }
+      return (await res.json()) as {
+        check_runs?: {
+          name: string;
+          conclusion: string | null;
+          status?: string | null;
+          started_at?: string | null;
+          app?: { slug?: string | null } | null;
+          output?: { title?: string | null } | null;
+          details_url?: string | null;
+        }[];
+      };
+    },
+    { maxPages: MAX_PAGES, pageSize: PAGE_SIZE, envelopeKey: "check_runs" },
   );
-  if (!res.ok) {
-    throw new GitHubApiError(`GitHub API error for check runs (HTTP ${res.status})`, res.status);
+  // An unread run could be the red one, so a capped list is no answer.
+  if (checkRuns.length >= MAX_PAGES * PAGE_SIZE) {
+    throw new Error(`more check runs than the ${MAX_PAGES}-page cap reads`);
   }
-  const data = (await res.json()) as {
-    check_runs?: {
-      name: string;
-      conclusion: string | null;
-      status?: string | null;
-      started_at?: string | null;
-      app?: { slug?: string | null } | null;
-      output?: { title?: string | null } | null;
-      details_url?: string | null;
-    }[];
-  };
-  return (data.check_runs ?? []).map((c) => ({
+  return checkRuns.map((c) => ({
     name: c.name,
     conclusion: c.conclusion,
     ...(c.output?.title ? { detail: c.output.title } : {}),

@@ -93,4 +93,46 @@ describe("readPrCheckRuns", () => {
     );
     warn.mockRestore();
   });
+
+  describe("more than 100 check runs", () => {
+    const full = Array.from({ length: 100 }, (_, i) => ({
+      name: `job ${i}`,
+      conclusion: "success",
+    }));
+    async function read(respond: (page: number) => Response) {
+      const app = await suiteApp();
+      fetchMock.mockImplementation(async (url: unknown) =>
+        respond(Number(new URL(String(url)).searchParams.get("page"))),
+      );
+      return readPrCheckRuns(
+        app,
+        { id: 3, projectId: 1, prNumber: 7 } as never,
+        "ghs_read",
+        { owner: "acme", repo: "widgets" },
+        "abc123",
+        "approval-gate",
+      );
+    }
+
+    it("returns a failed run on page 2", async () => {
+      const result = await read((page) =>
+        jsonResponse(200, {
+          check_runs: page === 1 ? full : [{ name: "late", conclusion: "failure" }],
+        }),
+      );
+      expect(result.ok && result.runs).toContainEqual({ name: "late", conclusion: "failure" });
+    });
+
+    it("reports an error on page 2 as unreadable", async () => {
+      const result = await read((page) =>
+        page === 1 ? jsonResponse(200, { check_runs: full }) : jsonResponse(404, {}),
+      );
+      expect(result).toMatchObject({ ok: false, detail: expect.stringContaining("HTTP 404") });
+    });
+
+    it("reports a read that stops at its page cap as unreadable", async () => {
+      const result = await read(() => jsonResponse(200, { check_runs: full }));
+      expect(result).toMatchObject({ ok: false, detail: expect.stringContaining("page cap") });
+    });
+  });
 });
