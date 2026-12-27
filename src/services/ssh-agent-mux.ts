@@ -410,6 +410,9 @@ class ChannelImpl implements MuxChannel {
   /** Bytes received but not yet acknowledged back to the peer via
    * WINDOW_ADJUST — see `WINDOW_ADJUST_THRESHOLD_BYTES`. */
   private unacknowledgedBytes = 0;
+  /** What the peer may still send us: spent by every DATA frame, restored
+   * only by the WINDOW_ADJUST frames we send. */
+  private receiveCredit = CHANNEL_WINDOW_BYTES;
   private dataListeners: Array<(chunk: Buffer) => void> = [];
   private eofListeners: Array<() => void> = [];
   private closeListeners: Array<() => void> = [];
@@ -429,7 +432,6 @@ class ChannelImpl implements MuxChannel {
   // call site, because every two-hop caller has this hazard and the mux
   // is the one place that can close it for all of them.
   private pendingData: Buffer[] = [];
-  private pendingDataBytes = 0;
   private pendingEof = false;
 
   constructor(
@@ -482,7 +484,6 @@ class ChannelImpl implements MuxChannel {
     if (this.closed) return;
     this.closed = true;
     this.pendingData = [];
-    this.pendingDataBytes = 0;
     this.sendFrame(encodeHeader(FrameType.Close, this.id));
     this.onLocalClose(this.id);
     for (const listener of this.closeListeners) invokeListener(listener);
@@ -496,7 +497,6 @@ class ChannelImpl implements MuxChannel {
     if (this.closed) return;
     this.closed = true;
     this.pendingData = [];
-    this.pendingDataBytes = 0;
     for (const listener of this.closeListeners) invokeListener(listener);
   }
 
@@ -511,7 +511,6 @@ class ChannelImpl implements MuxChannel {
     if (isFirst && this.pendingData.length > 0) {
       const buffered = this.pendingData;
       this.pendingData = [];
-      this.pendingDataBytes = 0;
       for (const chunk of buffered) invokeListener(listener, chunk);
     }
   }
@@ -538,19 +537,19 @@ class ChannelImpl implements MuxChannel {
    * Buffers rather than drops when no consumer has attached `onData` yet
    * (see this class's own header comment for why that's a real, reproduced
    * case, not a theoretical one) — replayed in order once one does.
-   * Bounded by `maxSendWindow` (== `CHANNEL_WINDOW_BYTES`, the same value
-   * this channel granted the peer as its own send-side ceiling): an honest
-   * peer's own window accounting can never leave more than that much
-   * outstanding unacknowledged, so this bound is never hit in normal
-   * operation. A peer that violates it anyway (buggy or malicious) gets
-   * this channel closed rather than an unbounded local buffer. */
+   * The receiver enforces the window: a peer that sends past its remaining
+   * credit (buggy or malicious) gets this channel closed and the chunk is
+   * not delivered, so neither `pendingData` nor a consumer's own queue can
+   * hold more than one window. Empty frames cost no credit, so they are
+   * dropped rather than queued without bound. */
   handleData(chunk: Buffer): void {
+    if (chunk.length === 0) return;
+    if (chunk.length > this.receiveCredit) {
+      this.close();
+      return;
+    }
+    this.receiveCredit -= chunk.length;
     if (this.dataListeners.length === 0) {
-      if (this.pendingDataBytes + chunk.length > this.maxSendWindow) {
-        this.close();
-        return;
-      }
-      this.pendingDataBytes += chunk.length;
       this.pendingData.push(chunk);
       return;
     }
@@ -607,6 +606,8 @@ class ChannelImpl implements MuxChannel {
     if (this.unacknowledgedBytes >= WINDOW_ADJUST_THRESHOLD_BYTES) {
       const toAcknowledge = this.unacknowledgedBytes;
       this.unacknowledgedBytes = 0;
+      // Before the send, so data the grant provokes finds it already counted.
+      this.receiveCredit = Math.min(this.receiveCredit + toAcknowledge, CHANNEL_WINDOW_BYTES);
       this.sendFrame(encodeWindowAdjust(this.id, toAcknowledge));
     }
   }
@@ -1251,10 +1252,9 @@ export function pipeNetSocketToChannel(socket: net.Socket, channel: MuxChannel):
 // (the peer's own remaining send window, decremented when IT sent, isn't
 // contingent on our acknowledgement), so this needs a real queue, not
 // pipeNetSocketToChannel's single-slot design. The queue can never exceed
-// one channel-window's worth of bytes (CHANNEL_WINDOW_BYTES): `source`'s
-// peer can only ever have that much outstanding-unacknowledged data by
-// construction, since further sends are gated on window we deliberately
-// aren't replenishing yet.
+// one channel-window's worth of bytes (CHANNEL_WINDOW_BYTES): the receiving
+// `source` enforces the window we deliberately aren't replenishing yet, and
+// closes on a peer that sends past it (`ChannelImpl.handleData`).
 export function pipeChannelDirection(source: MuxChannel, dest: MuxChannel): void {
   const pending: Buffer[] = [];
 
