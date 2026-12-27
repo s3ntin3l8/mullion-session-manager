@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as ChildProcess from "node:child_process";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Issue #937 — session-lifecycle.ts's createSessionRecord resolves the
 // GLOBAL settings.sessions.workflowConventionsText text against this
@@ -32,14 +33,6 @@ const tmpDb = path.join(
   os.tmpdir(),
   `session-lifecycle-workflow-conventions-test-${process.pid}.db`,
 );
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("session-lifecycle.ts — global workflow-conventions injection (issue #937)", () => {
   let projectDir: string;

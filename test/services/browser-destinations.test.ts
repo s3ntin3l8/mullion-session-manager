@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import type * as DockerDetect from "../../src/services/docker-service-detect.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // #3003 — the Browser pane's quick pick: what listBrowserDestinations lists
 // and what openRunningDestinationPreview opens (and prunePortPreviews
@@ -73,14 +74,6 @@ const { bindBranchPreview, upsertBranchPreview } =
   await import("../../src/services/preview-registry.js");
 const { resolvePreviewTarget } = await import("../../src/services/preview-upstream.js");
 const { prunePortPreviews } = await import("../../src/services/browser-destinations.js");
-
-async function waitUntil(check: () => boolean) {
-  for (let i = 0; i < 50; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 function composeService(cwd: string, over: Partial<DockerDetect.ComposeService> = {}) {
   return {

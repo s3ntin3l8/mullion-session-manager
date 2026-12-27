@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { WebSocket as NodeWebSocket } from "ws";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // Real integration test: a genuine WebSocket client against a real listening
 // server, not app.inject() (which can't drive a full-duplex upgrade). The
@@ -82,20 +83,9 @@ const { createSessionCookieValue, SESSION_COOKIE_NAME } =
 
 const tmpDb = path.join(os.tmpdir(), `terminal-test-${process.pid}.db`);
 
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
-
 // RedrawNudge.trigger() (redraw-nudge.ts, driven by Session) schedules its
-// dip/restore with real setTimeout(300ms then +400ms) — a
-// setImmediate-polling waitUntil() never gets far enough in wall-clock time
-// to observe it, so the one test that exercises the redraw nudge polls with
-// real delays instead, up to a timeout comfortably past the 700ms the two
-// timers need to both fire.
+// dip/restore with real setTimeout(300ms then +400ms), so this polls on real
+// delays up to a timeout comfortably past the 700ms the two timers need.
 async function waitUntilReal(check: () => boolean, timeoutMs = 2000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -268,11 +258,8 @@ describe("terminal route (/ws/terminal)", () => {
 
     const ws = new WebSocket(terminalUrl(port, sessionId));
     await waitForOpenOrClose(ws);
-    // waitUntilReal(), not waitUntil(): the latter polls with setImmediate
-    // and gives up after 50 fast tries, so it would flake the moment an
-    // await lands in the attach path. This one keeps the wall-clock bound
-    // the original 5s timeout meant (and its timeout argument is used, so
-    // CodeQL's superfluous-trailing-arguments stays quiet).
+    // The 5s argument keeps the wall-clock bound the original timeout meant
+    // (and, being used, keeps CodeQL's superfluous-trailing-arguments quiet).
     await waitUntilReal(() => clientSpy.mock.calls.length > 0, 5000);
 
     expect(clientSpy.mock.calls.map((call) => call[1])).toContain(remoteHostId);

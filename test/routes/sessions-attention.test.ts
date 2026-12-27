@@ -153,8 +153,7 @@ describe("sessions route: acknowledging attention", () => {
       // settle window elapses (ATTENTION_SETTLE_MS.permissionRequest =
       // 2000ms; ATTENTION_EVAL_INTERVAL_MS's real 500ms tick is what
       // actually drains it) — proving ack did NOT drop it. A real-time
-      // wait, not waitUntil's own near-instant setImmediate polling —
-      // nothing accelerates this window in a real listening-server test.
+      // wait: nothing accelerates this window in a real listening-server test.
       await new Promise((resolve) => setTimeout(resolve, 2_500));
       expect(session.toInfo().attentionKind).toBe("permissionRequest");
       const events = app.pty.listEvents();

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { buildTestApp } from "../helpers/app.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 // The positive path for GET /api/projects' detectedDevServerPort field
 // (issue #28 phase 7) — test/routes/projects.test.ts's own
@@ -65,14 +66,6 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const tmpDb = path.join(os.tmpdir(), `projects-dev-server-detect-test-${process.pid}.db`);
-
-async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 describe("GET /api/projects — detectedDevServerPort, positive path (issue #28 phase 7)", () => {
   beforeAll(() => {

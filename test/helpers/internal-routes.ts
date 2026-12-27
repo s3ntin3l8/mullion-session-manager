@@ -7,6 +7,7 @@ import type * as ChildProcess from "node:child_process";
 import type { WebSocket as NodeWebSocket } from "ws";
 import type * as ScaffoldGenerateModule from "../../src/services/scaffold-generate.js";
 import { UNREACHABLE_PRIMARY_URL, agentAuth, writeTestAgentIdentity } from "./agent-identity.js";
+export { waitUntil } from "./wait-until.js";
 
 export { agentAuth };
 
@@ -220,15 +221,6 @@ export function mockScaffoldGenerateModule(
     runGenerationTurnInScratchWorktree: vi.fn(),
     isSandboxCapable: vi.fn().mockResolvedValue(true),
   };
-}
-
-/** Poll `check` on `setImmediate` ticks until it returns true or 50 ticks elapse. */
-export async function waitUntil(check: () => boolean | Promise<boolean>) {
-  for (let i = 0; i < 50; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
 }
 
 /** Wait for a DOM-style WebSocket to emit either `open` or `close`. */

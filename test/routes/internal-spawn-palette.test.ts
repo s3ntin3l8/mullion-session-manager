@@ -13,6 +13,7 @@ import {
   setTerminalPalette,
 } from "../../src/services/terminal-query-reply.js";
 import { agentAuth } from "../helpers/agent-identity.js";
+import { waitUntil } from "../helpers/wait-until.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -26,14 +27,6 @@ const { closeDb } = await import("../../src/db/client.js");
 const tmpDb = path.join(os.tmpdir(), `internal-spawn-palette-test-${process.pid}.db`);
 const DARK = { foreground: "#abb2bf", background: "#282c34", cursor: "#528bff" };
 const LIGHT = { foreground: "#1d1d1d", background: "#f2f2f2", cursor: "#1d1d1d" };
-
-async function waitUntil(check: () => boolean) {
-  for (let i = 0; i < 50; i++) {
-    if (check()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  throw new Error("condition never became true");
-}
 
 // #2528 / #2857 — a session on a remote host is spawned by the primary through
 // this agent route, and the agent (which owns the PTY) answers its startup

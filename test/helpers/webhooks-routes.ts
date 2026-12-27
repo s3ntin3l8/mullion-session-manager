@@ -19,22 +19,7 @@ import { buildApp } from "../../src/app.js";
 import { integrations } from "../../src/db/schema.js";
 import { GITHUB_PROVIDER } from "../../src/services/github-integration.js";
 import { gitEnv } from "../../src/services/git-env.js";
-
-// #490a (Hermes review, PR #510) — the closed/unlabeled task sync is
-// deliberately fire-and-forget in the route handler (see webhooks.ts's own
-// comment on why: avoiding GitHub's ~10s webhook delivery timeout), so
-// `app.inject()` resolving no longer guarantees the sync has finished. This
-// polls the assertion instead of checking it immediately, the same
-// "wait, don't assume synchronous completion" shape ws-tasks.test.ts's own
-// waitUntil uses for its live-event assertions.
-export async function waitUntil(check: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  if (!check()) throw new Error("condition never became true within timeout");
-}
+export { waitUntil } from "./wait-until.js";
 
 // #490a — a minimal fake WS socket for asserting a live /ws/tasks frame was
 // broadcast during a webhook delivery, same shape as task-events.test.ts's
