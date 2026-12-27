@@ -50,7 +50,7 @@ function isEventsWireMessage(value: unknown): value is NotificationEvent {
 // store/helpers.ts's mergeCursorsFrame for the merge rule this enables).
 // `cursors`' values arrive with string keys (a JSON object can't have
 // numeric keys on the wire) — deliberately left as-is here; the numeric
-// conversion happens once, in mergeCursorsFrame/adoptServerCursors, rather
+// conversion happens once, in store/slices/events.ts's onCursors, rather
 // than twice. `bootId` is a fresh random id generated once per backend
 // process incarnation (PtyManager's own doc comment) — store/slices/
 // events.ts compares it against the last one this connection saw to tell a

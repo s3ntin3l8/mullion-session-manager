@@ -74,7 +74,8 @@ export function toTimelineEvent(row: StoredEventRow): TimelineEvent | null {
  * key is `eventKey(sessionId, seq)`, not a DB row id. */
 export function fromLiveEvent(event: NotificationEvent): TimelineEvent {
   return {
-    seq: event.seq,
+    // Matches the history row for the same event, which keeps the server's seq.
+    seq: event.wireSeq ?? event.seq,
     kind: event.kind,
     ts: event.ts,
     payload: event.payload,

@@ -4,7 +4,6 @@ import { getReportedPalette } from "../../lib/reportedPalette.js";
 import { connectEventsStream, type EventsClientHandle } from "../../eventsClient.js";
 import {
   addEvent,
-  adoptServerCursors,
   applyLiveSeen,
   capDismissedEventKeys,
   eventKey,
@@ -58,6 +57,14 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
   // empty, so mergeCursorsFrame's normal path already adopts the server's
   // cursor wholesale for every session in that case.
   const knownBootIds = new Map<string, string>();
+
+  // Issue #4425 — `seq` restarts at 0 with its host's process. Each session's
+  // base is added to every seq the server sends from then on (and taken off
+  // again on the way out), so the buffer, the read cursor and the notifier
+  // only ever see numbers that grow. 0 stays 0: "nothing seen yet".
+  const seqBase = new Map<number, number>();
+  const baseOf = (sessionId: number) => seqBase.get(sessionId) ?? 0;
+  const toClientSeq = (sessionId: number, seq: number) => (seq > 0 ? baseOf(sessionId) + seq : 0);
 
   // Issue #673 — fixed-window throttle (not the tasks.ts/github.ts precedent's
   // pure trailing debounce): refreshSessions() is called immediately on the
@@ -137,7 +144,9 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
     startEventsStream: () => {
       const handle = connectEventsStream({
         onEvent: (event) => {
-          set((state) => ({ events: addEvent(state.events, event) }));
+          const seq = toClientSeq(event.sessionId, event.seq);
+          const local = seq === event.seq ? event : { ...event, seq, wireSeq: event.seq };
+          set((state) => ({ events: addEvent(state.events, local) }));
           if (!NON_STATUS_EVENT_KINDS.has(event.kind)) onStatusBearingEvent();
         },
         // Issue #1427 — reconcile the local read cursor against the
@@ -148,12 +157,9 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
         //
         // A changed bootId (vs. the last cursors frame THIS tab saw for the
         // SAME hostKey — issue #1459) is a confirmed restart of that one
-        // host's backend process — mergeServerCursor's numeric heuristic
-        // alone can't always catch this (see its own doc comment for the
-        // scenario it misses), so that case bypasses it entirely via
-        // adoptServerCursors. Same bootId for that hostKey (including "no
-        // prior bootId at all for this hostKey," the very first frame this
-        // page load has seen from it) uses the normal merge. `hostKey`
+        // host's backend process: every session on that host, listed in the
+        // frame or not, gets a new seq base above all this tab holds for it,
+        // before any event from the new process arrives. `hostKey`
         // (`hostId ?? "local"`) is what keeps a remote host's own restart
         // from being conflated with the primary's own, or with a different
         // remote host's — each tracked entirely independently.
@@ -182,18 +188,29 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
           if (restarted && hostId === undefined && palette) {
             void api.putTerminalPalette(palette).catch(() => {});
           }
-          set((state) => ({
-            lastSeenSeq: restarted
-              ? adoptServerCursors(state.lastSeenSeq, cursors)
-              : mergeCursorsFrame(state.lastSeenSeq, cursors),
-          }));
+          if (restarted) {
+            const { sessions, events, lastSeenSeq } = get();
+            for (const { id, resolvedHostId } of sessions) {
+              if (resolvedHostId !== hostKey) continue;
+              seqBase.set(id, Math.max(events[id]?.at(-1)?.seq ?? 0, lastSeenSeq[id] ?? 0));
+            }
+          }
+          const shifted = Object.fromEntries(
+            Object.entries(cursors).map(([id, { seen, head }]) => [
+              id,
+              // `head` is shifted even at 0: nothing this tab read is above it.
+              { seen: toClientSeq(Number(id), seen), head: baseOf(Number(id)) + head },
+            ]),
+          );
+          set((state) => ({ lastSeenSeq: mergeCursorsFrame(state.lastSeenSeq, shifted) }));
         },
         // Issue #1427 — another connection (this tab, another tab, another
         // device) just advanced this session's cursor. Deliberately does
         // NOT go through markEventSeen/sendSeen below — the server already
         // knows; this only needs to update local state to match.
         onSeen: (sessionId, seq) => {
-          set((state) => ({ lastSeenSeq: applyLiveSeen(state.lastSeenSeq, sessionId, seq) }));
+          const local = toClientSeq(sessionId, seq);
+          set((state) => ({ lastSeenSeq: applyLiveSeen(state.lastSeenSeq, sessionId, local) }));
         },
       });
       eventsClientHandle = handle;
@@ -214,7 +231,9 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
         if (seq <= current) return state;
         return { lastSeenSeq: { ...state.lastSeenSeq, [sessionId]: seq } };
       });
-      eventsClientHandle?.sendSeen(sessionId, seq);
+      // At or below the base is from before a restart: the server has no such seq.
+      const wireSeq = seq - baseOf(sessionId);
+      if (wireSeq > 0) eventsClientHandle?.sendSeen(sessionId, wireSeq);
     },
 
     markSessionRead: (sessionId) => {
@@ -240,8 +259,8 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
       // anything. It exists purely so a seq this store doesn't (or no
       // longer) recognizes can't throw or corrupt state; it is not
       // expected to be exercised by any real caller.
-      const ts = get().events[sessionId]?.find((e) => e.seq === seq)?.ts ?? Date.now();
-      const key = eventKey(sessionId, seq, ts);
+      const event = get().events[sessionId]?.find((e) => e.seq === seq);
+      const key = eventKey(sessionId, event?.wireSeq ?? seq, event?.ts ?? Date.now());
       // Hermes review, PR #1460 — an already-dismissed key is a no-op
       // re-set (dismissEvent's own doc comment/contract), but without this
       // check every re-click (e.g. a double Dismiss click, or a folded row
@@ -262,9 +281,12 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
 
     dismissEvents: (sessionId, seqs) => {
       if (seqs.length === 0) return;
-      const bySeq = new Map(get().events[sessionId]?.map((e) => [e.seq, e.ts]));
+      const bySeq = new Map(get().events[sessionId]?.map((e) => [e.seq, e]));
       const current = get().dismissedEventKeys;
-      const keys = seqs.map((seq) => eventKey(sessionId, seq, bySeq.get(seq) ?? Date.now()));
+      const keys = seqs.map((seq) => {
+        const event = bySeq.get(seq);
+        return eventKey(sessionId, event?.wireSeq ?? seq, event?.ts ?? Date.now());
+      });
       // Same no-op short-circuit as dismissEvent above — every key already
       // dismissed (e.g. re-clicking a folded row's Dismiss after it's
       // already gone through, or an empty intersection after filtering

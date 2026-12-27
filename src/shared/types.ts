@@ -92,6 +92,9 @@ export interface AbandonedBranch {
 // anticipated, with no shape change needed.
 export interface NotificationEvent {
   seq: number;
+  // Set by the dashboard only, never on the wire: the server's `seq`, kept
+  // when the dashboard renumbered `seq` after a restart (issue #4425).
+  wireSeq?: number;
   sessionId: number;
   kind:
     | "attention"
