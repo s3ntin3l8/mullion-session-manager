@@ -463,6 +463,23 @@ describe("reseedTaskIfSessionExited", () => {
     expect(mockCreateSessionRecord).not.toHaveBeenCalled();
   });
 
+  it("binds the task to a re-seed killed while launching, not to be seeded again (#4436)", async () => {
+    const { task } = insertTaskWithSession("exited");
+    const killed = insertSessionRow("exited");
+    mockCreateSessionRecord.mockResolvedValue({
+      ok: false,
+      reason: "killed-during-launch",
+      detail: "killed",
+      sessionId: killed.id,
+    });
+
+    const result = await reseedTaskIfSessionExited(app, task, project, "prompt", "test reject");
+
+    expect(result).toBe(true);
+    const [updated] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
+    expect(updated.sessionId).toBe(killed.id);
+  });
+
   describe("re-checking an adopted re-seed session (#2637)", () => {
     const SEED = "Reviewer feedback: please fix the flaky test\nmore detail";
 

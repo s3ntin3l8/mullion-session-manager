@@ -38,7 +38,12 @@ import { decideSessionGithubRole, type SessionGithubRole } from "./session-githu
 import type { SessionGithubAuth } from "./session-github-token.js";
 import { startSetupRecipe } from "./setup-recipe.js";
 import { prepareDockLaunch, recordSetupHint } from "./dock-setup.js";
-import { rollbackCreate, type CreateRollback } from "./session-create-rollback.js";
+import {
+  rollbackCreate,
+  type CreateRollback,
+  abandonKilledLaunch,
+  isLaunchKilled,
+} from "./session-create-rollback.js";
 import {
   SPAWN_SETTLE_MS,
   completeHandoff,
@@ -1071,6 +1076,7 @@ async function spawnOrRollback(
   const settle = (ms: number) => {
     if (rb.handoffId !== undefined) setHandoffSettle(app, rb.handoffId, ms);
   };
+  const abandon = () => abandonKilledLaunch(app, rb, placementHost, sessionId, project.id);
   try {
     // Issue #2569 — fields only known now (the DB-held briefing/skill, the
     // minted GitHub credential): the same gate over the full spawn body. The
@@ -1086,10 +1092,17 @@ async function spawnOrRollback(
     // pool entry the panel resolves), and the binding recorded below is what
     // closes it when the session ends.
     const browserTarget = await resolveAgentBrowserTarget(app, project, sessionId, placementHost);
+    // #4436 — no `await` between this check and the spawn.
+    if (isLaunchKilled(app, sessionId)) return await abandon();
     settle(SPAWN_SETTLE_MS);
     spawnResult = await resolveBackend(app, placementHost).spawn(
       browserTarget ? { ...spawnOpts, browserTarget } : spawnOpts,
     );
+    // A kill that ran meanwhile may have reached the host before the spawn did.
+    if (isLaunchKilled(app, sessionId)) {
+      settle(0);
+      return await abandon();
+    }
     if (requireInitialPrompt && spawnResult.initialPromptApplied !== true) {
       throw new Error("The agent did not apply the handoff's initial prompt");
     }
@@ -1180,6 +1193,11 @@ async function spawnOrRollback(
       );
     }
   } catch (err) {
+    // An unknown outcome included: a killed launch still gets its stop.
+    if (isLaunchKilled(app, sessionId)) {
+      settle(isOutcomeUnknown(err) ? SPAWN_SETTLE_MS : 0);
+      return await abandon();
+    }
     // Spawn rollback (issue #26 for the remote case; B6 for the local one):
     // leaving the row behind would be DB litter for a session that was
     // never actually spawned anywhere. B6 made LocalBackend.spawn() await

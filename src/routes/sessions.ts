@@ -902,7 +902,9 @@ export async function sessionsRoute(app: FastifyInstance) {
           );
         }
         if (result.reason === "invalid-options") return reply.badRequest(result.detail);
-        if (result.reason === "no-free-slot") return reply.conflict(result.detail);
+        if (result.reason === "no-free-slot" || result.reason === "killed-during-launch") {
+          return reply.conflict(result.detail);
+        }
         if (result.reason === "preparing-checkout") {
           // Lazy checkout materialization: no session row exists yet. The
           // launcher shows "Preparing checkout on <host>…", waits for the job
@@ -1315,6 +1317,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         } catch {
           // Best-effort, same posture as removeWorktree above.
         }
+        if (created.reason === "killed-during-launch") return reply.conflict(created.detail);
         return reply.badGateway("Failed to spawn the promoted session");
       }
 

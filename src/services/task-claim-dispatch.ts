@@ -1,6 +1,6 @@
 import { hostUpdatingReason, withHostSteps } from "./host-holds.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { startMaterialize } from "./checkout-materialize.js";
@@ -60,6 +60,8 @@ import {
   startPrompt,
   startWorkerSession,
 } from "./task-claim-steps.js";
+import { recordTaskTransition } from "./task-state.js";
+import { syncTaskTransition } from "./task-github-sync.js";
 
 // A blocked hold re-reads GitHub at most this often; the webhook refresh and
 // the watcher's display pass keep the stored blockers current in between.
@@ -543,6 +545,33 @@ async function dispatchToHost(
       seedDelivered: null,
     });
   }
+  // #4436 — "claimed" would dispatch a killed launch again. No branch is left,
+  // so a human's Retry starts it fresh.
+  function failKilled(reason: string): void {
+    const failed = {
+      status: "failed" as const,
+      dispatchReservation: null,
+      worktreePath: null,
+      branchName: null,
+      failureReason: reason,
+      completedAt: new Date(),
+    };
+    const updated = app.db
+      .update(tasks)
+      .set(failed)
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "in_progress"), isNull(tasks.sessionId)))
+      .run();
+    if (updated.changes === 0) return;
+    recordTaskTransition(app, {
+      taskId,
+      projectId: project.id,
+      from: "in_progress",
+      to: "failed",
+      via: "dispatch-release",
+      context: { reason },
+    });
+    void syncTaskTransition(app, { ...task, ...failed }, project, "failed");
+  }
   /** Gives the slot back after a failure ahead of the spawn. */
   function worktreeFailed(reason: string, detail = reason): DispatchTaskOutcome {
     release(reason);
@@ -643,6 +672,7 @@ async function dispatchToHost(
       unknownPrefix: `session spawn outcome unknown on host ${placement.hostId}: `,
       fields: { branchName, placementRequirement: requirementJson, baseSha },
       release,
+      onKilled: failKilled,
       onCommitted: () => (committed = true),
       log: "task dispatch",
     });

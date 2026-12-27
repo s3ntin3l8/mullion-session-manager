@@ -121,7 +121,8 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
           result.reason === "no-target-host" ||
           result.reason === "host-unsupported" ||
           result.reason === "host-awaiting-approval" ||
-          result.reason === "host-updating"
+          result.reason === "host-updating" ||
+          result.reason === "killed-during-launch"
         ) {
           return reply.conflict(result.detail);
         }

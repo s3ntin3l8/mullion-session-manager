@@ -3,11 +3,16 @@
 // or throw. Split out of session-lifecycle.ts unchanged.
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
-import { sessions } from "../db/schema.js";
+import { sessionHandoffs, sessions } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { resolveBackend } from "./session-backend.js";
 import { abortHandoff } from "./session-handoff-recovery.js";
 import { unlinkPart } from "./task-parts.js";
+import { closeSessionBrowserBindings } from "./session-browsers.js";
+import { untrackSessionGithubAuth } from "./session-github-auth.js";
+import type { StepFailure } from "./session-lifecycle-types.js";
+import { clearStopOwed, whileStopping } from "./session-stop-owed.js";
+import { clearRunningSetup } from "./setup-recipe.js";
 
 // What createSessionRecordInner has created so far and so must unwind.
 export interface CreateRollback {
@@ -89,4 +94,67 @@ export async function rollbackCreate(app: FastifyInstance, rb: CreateRollback): 
     unlinkPart(app, rb.sessionId);
     app.db.delete(sessions).where(eq(sessions.id, rb.sessionId)).run();
   }
+}
+
+/** A launch is abandoned once its row is killed or gone. Not "exited": the
+ * reconciler can say that of a row whose scope does not exist yet, and a live
+ * program repairs it. */
+export function isLaunchKilled(app: FastifyInstance, sessionId: number): boolean {
+  const row = app.db.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+  return row === undefined || row.status === "killed";
+}
+
+/** The session was killed while it launched (issue #4436): stops whatever was
+ * started and unwinds the launch, but keeps the `killed` row. */
+export async function abandonKilledLaunch(
+  app: FastifyInstance,
+  rb: CreateRollback,
+  hostId: string,
+  sessionId: number,
+  projectId: number,
+): Promise<StepFailure> {
+  // Owed until the host confirms: session-stop-owed.ts retries a failed stop.
+  const owe = () =>
+    app.db
+      .update(sessions)
+      .set({ stopPendingSince: new Date() })
+      .where(eq(sessions.id, sessionId))
+      .run();
+  owe();
+  try {
+    await whileStopping(app, sessionId, async () =>
+      resolveBackend(app, hostId).terminate(String(sessionId)),
+    );
+    clearStopOwed(app, sessionId);
+  } catch (err) {
+    // Again: the kill's own stop, sent before the spawn, may have cleared it.
+    owe();
+    app.log.warn({ err, hostId, sessionId }, "killed launch: terminate failed, retrying later");
+  }
+  untrackSessionGithubAuth(String(sessionId));
+  app.pty.discardPendingSeed(String(sessionId));
+  closeSessionBrowserBindings(app, sessionId);
+  clearRunningSetup(app, sessionId, projectId);
+  // A handoff's unwind deletes the row its record names.
+  if (rb.handoffId !== undefined) {
+    app.db
+      .update(sessionHandoffs)
+      .set({ sessionId: null })
+      .where(eq(sessionHandoffs.id, rb.handoffId))
+      .run();
+  }
+  // Its branch goes below, so a feature build's part waits again.
+  unlinkPart(app, sessionId);
+  // Without a session id: no second terminate, and the row stays.
+  await rollbackCreate(app, { ...rb, sessionId: undefined });
+  rb.done = true;
+  return {
+    ok: false,
+    result: {
+      ok: false,
+      reason: "killed-during-launch",
+      detail: "The session was killed while it was launching",
+      sessionId,
+    },
+  };
 }
