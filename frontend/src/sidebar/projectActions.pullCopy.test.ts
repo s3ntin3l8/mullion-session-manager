@@ -29,6 +29,7 @@ describe("formatPullReasonMessage copy", () => {
 
   const cases: Array<{ reason: string; detail?: string; matches: RegExp }> = [
     ...Object.entries(unionCases).map(([reason, matches]) => ({ reason, matches })),
+    { reason: "dirty-tree", detail: "Uncommitted changes: a.ts", matches: /changes: a\.ts$/ },
     { reason: "pull-failed", detail: "conflict on README.md", matches: /conflict on README\.md/i },
     { reason: "totally-unknown-reason", detail: "boom", matches: /Pull failed: boom/i },
     { reason: "totally-unknown-reason", matches: /Pull failed/i },

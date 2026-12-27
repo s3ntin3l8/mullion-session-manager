@@ -214,12 +214,21 @@ describe("pullBranch — checked out in a worktree", () => {
   it("refuses a dirty worktree and leaves it alone", async () => {
     advanceOrigin("feature");
     const before = sha(wt, "HEAD");
-    fs.writeFileSync(path.join(wt, "scratch.txt"), "wip");
+    fs.writeFileSync(path.join(wt, "a.txt"), "wip");
     expect(await pullBranch(repo, "feature", wt)).toMatchObject({
       ok: false,
       reason: "dirty-tree",
+      detail: "Uncommitted changes: a.txt",
     });
     expect(sha(wt, "HEAD")).toBe(before);
+    expect(fs.readFileSync(path.join(wt, "a.txt"), "utf8")).toBe("wip");
+  });
+
+  it("pulls past an unrelated untracked file and keeps it", async () => {
+    const target = advanceOrigin("feature");
+    fs.writeFileSync(path.join(wt, "scratch.txt"), "wip");
+    expect(await pullBranch(repo, "feature", wt)).toEqual({ ok: true });
+    expect(sha(wt, "HEAD")).toBe(target);
     expect(fs.readFileSync(path.join(wt, "scratch.txt"), "utf8")).toBe("wip");
   });
 

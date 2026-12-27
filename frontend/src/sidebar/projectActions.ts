@@ -25,7 +25,7 @@ export function formatPullReasonMessage(reason: string | undefined, detail?: str
     case "no-upstream":
       return "No upstream tracking branch configured.";
     case "dirty-tree":
-      return "Working tree has uncommitted changes — commit or stash them first.";
+      return detail || "Working tree has uncommitted changes — commit or stash them first.";
     case "not-fast-forward":
       return "Local branch has diverged from origin — pull cannot fast-forward.";
     case "already-up-to-date":

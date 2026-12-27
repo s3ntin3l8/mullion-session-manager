@@ -57,19 +57,17 @@ describe("extra-host checkout pulls", () => {
     expect(screen.getByText("— Host information unavailable")).toBeInTheDocument();
   });
 
-  it("shows a refusal without repeating its detail", async () => {
+  it("shows the detail of a dirty-tree refusal", async () => {
     vi.spyOn(api, "postProjectGitPull").mockResolvedValue({
       pulled: false,
       reason: "dirty-tree",
-      detail: "Worktree has uncommitted changes",
+      detail: "Uncommitted changes: a.ts",
     });
     render(<HostPullControls project={project} />);
     fireEvent.click(screen.getByRole("button", { name: "Pull on Build box" }));
-    const result = await screen.findByRole("status");
-    expect(result).toHaveTextContent(
-      "Build box: Working tree has uncommitted changes or conflicts.",
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Build box: Uncommitted changes: a.ts",
     );
-    expect(result).not.toHaveTextContent("Worktree has uncommitted changes");
   });
 
   it("reports an already current checkout", async () => {

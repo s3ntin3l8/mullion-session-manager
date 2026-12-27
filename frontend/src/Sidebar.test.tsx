@@ -678,9 +678,12 @@ describe("Sidebar git pull kebab entry", () => {
 
   it("pulls every reachable checkout with one entry and shows a line per host", async () => {
     checkouts();
-    pullProjectGit
-      .mockResolvedValueOnce({ pulled: true, branch: "main" })
-      .mockResolvedValueOnce({ pulled: false, reason: "dirty-tree", branch: "feat/x" });
+    pullProjectGit.mockResolvedValueOnce({ pulled: true, branch: "main" }).mockResolvedValueOnce({
+      pulled: false,
+      reason: "dirty-tree",
+      branch: "feat/x",
+      detail: "Uncommitted changes: a.ts, b.ts and 4 more",
+    });
     renderSidebar();
     const user = userEvent.setup();
     await user.click(screen.getByTitle("More…"));
@@ -694,7 +697,7 @@ describe("Sidebar git pull kebab entry", () => {
     await waitFor(() =>
       expect(lines()).toEqual([
         "This machine: Pulled successfully.",
-        "Build box (feat/x): Working tree has uncommitted changes or conflicts.",
+        "Build box (feat/x): Uncommitted changes: a.ts, b.ts and 4 more",
         "macbook: Host is offline",
       ]),
     );

@@ -205,7 +205,7 @@ const cases: Case[] = [
   {
     name: "git-pull (runGitPull's read-only pre-flight)",
     run: () => runGitPull(dir),
-    argv: () => ["-C", dir, "status", "--porcelain=v2", "--branch"],
+    argv: () => ["-C", dir, "status", "--porcelain=v2", "--branch", "-z"],
     options: () => ({ stdio: STDOUT_STDERR, env: gitReadOnlyEnv() }),
     timeoutMs: 5_000,
     policy: "settle-then-escalate",

@@ -87,22 +87,69 @@ describe("runGitPull (issue #745)", () => {
       branch: "main",
       pulled: false,
       reason: "dirty-tree",
-      detail: "Worktree has uncommitted changes",
+      detail: "Uncommitted changes: file.txt",
     });
   });
 
-  it("returns dirty-tree when working tree has untracked files", async () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "file.txt"), "hello");
-    commitAll(tmpDir, "commit 1");
-    fs.writeFileSync(path.join(tmpDir, "untracked.txt"), "new file");
+  describe("untracked files", () => {
+    function cloneBehindUpstream(incoming: string[]) {
+      initRepo(remoteDir);
+      fs.writeFileSync(path.join(remoteDir, "file.txt"), "v1");
+      commitAll(remoteDir, "base commit");
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      git(os.tmpdir(), ["clone", remoteDir, path.basename(tmpDir)]);
+      for (const file of incoming) fs.writeFileSync(path.join(remoteDir, file), "theirs");
+      commitAll(remoteDir, "second commit");
+    }
+    const write = (file: string, content: string) =>
+      fs.writeFileSync(path.join(tmpDir, file), content);
+    const read = (file: string) => fs.readFileSync(path.join(tmpDir, file), "utf8");
+    const head = () =>
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpDir, env: gitEnv() }).toString();
 
-    const result = await runGitPull(tmpDir);
-    expect(result).toEqual({
-      branch: "main",
-      pulled: false,
-      reason: "dirty-tree",
-      detail: "Worktree has uncommitted changes",
+    it("pulls past an unrelated untracked file and leaves it as it was", async () => {
+      cloneBehindUpstream(["new.txt"]);
+      write(".DS_Store", "finder");
+      expect(await runGitPull(tmpDir)).toEqual({ pulled: true, branch: "main" });
+      expect(read("new.txt")).toBe("theirs");
+      expect(read(".DS_Store")).toBe("finder");
+    });
+
+    it("names the files the pull would overwrite, and never calls it cut off", async () => {
+      cloneBehindUpstream(["a.txt", "b.txt", "c.txt", "d.txt", "a-é.txt"]);
+      for (const file of ["a.txt", "b.txt", "c.txt", "d.txt", "a-é.txt"]) write(file, "mine");
+      const before = head();
+      const refused = {
+        branch: "main",
+        pulled: false,
+        reason: "dirty-tree",
+        detail: "Untracked files in the way: a-é.txt, a.txt, b.txt and 2 more",
+      };
+      expect(await runGitPull(tmpDir)).toEqual(refused);
+      expect(await runGitPull(tmpDir)).toEqual(refused);
+      expect(head()).toBe(before);
+      expect(read("a.txt")).toBe("mine");
+    });
+
+    it("is not cut off either when a lock stops the merge", async () => {
+      cloneBehindUpstream(["new.txt"]);
+      write("new.txt", "mine");
+      const lock = path.join(tmpDir, ".git", "index.lock");
+      fs.writeFileSync(lock, "");
+      expect(await runGitPull(tmpDir)).toMatchObject({ reason: "busy" });
+      fs.rmSync(lock);
+      expect(await runGitPull(tmpDir)).toMatchObject({ reason: "dirty-tree" });
+      expect(read("new.txt")).toBe("mine");
+    }, 20_000);
+
+    it("names only the modified file when an untracked one sits next to it", async () => {
+      cloneBehindUpstream(["new.txt"]);
+      write("file.txt", "modified");
+      write(".DS_Store", "finder");
+      expect(await runGitPull(tmpDir)).toMatchObject({
+        reason: "dirty-tree",
+        detail: "Uncommitted changes: file.txt",
+      });
     });
   });
 
