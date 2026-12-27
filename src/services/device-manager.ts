@@ -532,6 +532,9 @@ export class Device {
    * teardownProcess), stays until adb drops the device; so does one whose
    * request was still in flight when a teardown had already finished. */
   private reversedPorts = new Set<number>();
+  /** Set by kill() and never cleared: an in-flight connection attempt gives up
+   * at its next step, and handleExit() leaves the teardown to kill(). */
+  private stopped = false;
 
   constructor(
     opts: DeviceSpawnOptions,
@@ -640,6 +643,10 @@ export class Device {
     // mapping (removing one that never landed is a harmless failure).
     this.reversedPorts.add(port);
     await this.withAdb((live) => live.reverse.addExternal(`tcp:${port}`, `tcp:${port}`));
+  }
+
+  private assertNotStopped(): void {
+    if (this.stopped) throw new Error(`device ${this.id} was stopped`);
   }
 
   /** Starts the emulator's systemd scope, waits for adb to see it, then
@@ -752,6 +759,9 @@ export class Device {
         },
       });
 
+      // A kill() that ran during start() found no scope to stop yet.
+      if (this.stopped) await this.teardownProcess(false);
+      this.assertNotStopped();
       this.status = "booting";
       const serial = `emulator-${port}`;
       assertPortAvailable();
@@ -767,6 +777,7 @@ export class Device {
         this.waitForAdbSerial(serial, BOOT_TIMEOUT_MS, scopeExit),
         bootstrapFailed,
       ]);
+      this.assertNotStopped();
 
       // adb can report an existing emulator on this serial even when the
       // new emulator failed to bind. Verify ownership before connecting.
@@ -780,19 +791,29 @@ export class Device {
       // on a scope that has already gone through handleExit() (whose
       // "exited" + teardown this would otherwise silently overwrite).
       this.adb = await this.serverClient.createAdb({ serial: this.serial });
+      this.assertNotStopped();
       if (scopeExit.error) throw scopeExit.error;
       // The serial shows up on adb well before Android finishes booting, and a
       // scrcpy server started that early dies mid-handshake (issue #2127).
       // Clamped: waiting for the `device` state can spend the whole shared
       // budget, and a negative remainder would read as a negative duration.
       await this.waitForBootCompleted(Math.max(0, bootDeadline - Date.now()), scopeExit);
+      this.assertNotStopped();
       if (scopeExit.error) throw scopeExit.error;
       await this.withAdb((adb) => this.startScrcpySession(adb));
+      this.assertNotStopped();
       if (scopeExit.error) throw scopeExit.error;
 
       spawnFinished = true;
       this.status = "streaming";
     } catch (err) {
+      if (this.stopped) {
+        // kill() owns the scope, marker and port; a second stop by id could
+        // hit a newer emulator. Only a late adb connection is ours to close.
+        this.status = "exited";
+        await this.adb?.close().catch(() => {});
+        return;
+      }
       this.status = "error";
       this.lastError = err instanceof Error ? err.message : String(err);
       // Whatever partially started (the systemd scope, the marker file, the
@@ -853,21 +874,26 @@ export class Device {
       // `offline` on a transport adb is about to replace; binding that id
       // would leave this Adb on a dead transport (#3737).
       await this.waitForAdbSerial(this.serial, BOOT_TIMEOUT_MS);
+      this.assertNotStopped();
       this.adb = await this.serverClient.createAdb({ serial: this.serial });
+      this.assertNotStopped();
       // A no-op poll for an emulator that already booted; covers a backend
       // restarted while the emulator was still mid-boot.
       await this.waitForBootCompleted(BOOT_TIMEOUT_MS);
+      this.assertNotStopped();
       await this.withAdb((adb) => this.startScrcpySession(adb));
+      this.assertNotStopped();
       this.status = "streaming";
     } catch (err) {
-      this.status = "error";
+      this.status = this.stopped ? "exited" : "error";
       this.lastError = err instanceof Error ? err.message : String(err);
       // See this method's own comment — only what THIS attempt opened,
       // never the scope.
       await this.adb?.close().catch(() => {});
       this.adb = null;
       this.scrcpyClient = null;
-      throw err;
+      // A cancelled attempt is not a failure to report (onSpawnError).
+      if (!this.stopped) throw err;
     }
   }
 
@@ -902,19 +928,23 @@ export class Device {
       } catch (err) {
         if (!(err instanceof AdbServerClient.AlreadyConnectedError)) throw err;
       }
+      this.assertNotStopped();
       await this.waitForAdbSerial(address, PHYSICAL_CONNECT_TIMEOUT_MS);
+      this.assertNotStopped();
       this.adb = await this.serverClient.createAdb({ serial: address });
+      this.assertNotStopped();
       await this.withAdb((adb) => this.startScrcpySession(adb));
+      this.assertNotStopped();
       this.status = "streaming";
     } catch (err) {
-      this.status = "error";
+      this.status = this.stopped ? "exited" : "error";
       this.lastError = err instanceof Error ? err.message : String(err);
       // See attach()'s own comment — only what THIS attempt opened; there is
       // no scope to leave alone here in the first place.
       await this.adb?.close().catch(() => {});
       this.adb = null;
       this.scrcpyClient = null;
-      throw err;
+      if (!this.stopped) throw err;
     }
   }
 
@@ -932,6 +962,7 @@ export class Device {
     // its ENOENT as an uncaught exception outside this promise chain — unless
     // the manager can fetch one (resolveScrcpyServerPath).
     const serverPath = await scrcpyServerPathFor(this.manager);
+    this.assertNotStopped();
     // createReadStream opens lazily, on a later turn. Nothing in this
     // function used to listen for its 'error', and AdbScrcpyClient.pushServer
     // (or a test mock of it) may never consume the stream — so a path that
@@ -973,6 +1004,7 @@ export class Device {
       nodeStream,
     ) as unknown as YumeReadableStream<MaybeConsumable<Uint8Array>>;
     await AdbScrcpyClient.pushServer(adb, scrcpyServerStream);
+    this.assertNotStopped();
 
     const options = new AdbScrcpyOptionsLatest({
       video: true,
@@ -995,7 +1027,10 @@ export class Device {
     // teardownProcess() and stop the surviving emulator it must leave alone.
     let videoStream: ScrcpyVideoStream;
     try {
+      // A client that arrives after kill() is closed here, like a failed one.
+      this.assertNotStopped();
       videoStream = await this.scrcpyClient.videoStream;
+      this.assertNotStopped();
     } catch (err) {
       await this.scrcpyClient.close().catch(() => {});
       this.scrcpyClient = null;
@@ -1223,7 +1258,7 @@ export class Device {
 
   private handleExit(): void {
     // The exit our own detach() caused, not the emulator's.
-    if (this.detached) return;
+    if (this.detached && !this.stopped) return;
     this.status = "exited";
     for (const listener of this.exitListeners) {
       // One throwing listener must not starve the rest (same as pumpClipboard).
@@ -1233,6 +1268,9 @@ export class Device {
         this.lastError = err instanceof Error ? err.message : String(err);
       }
     }
+    // An exit is reported once, whichever path sees it first.
+    this.exitListeners.clear();
+    if (this.stopped) return;
     // Best-effort — an unexpected scrcpy exit (the emulator crashed, adb
     // dropped the connection) must still release the scope/marker/port the
     // same way a deliberate kill() does, or this device id is stuck the
@@ -1308,9 +1346,11 @@ export class Device {
    * device row — mirrors PtyManager.kill() vs terminate()'s split; the
    * DeviceManager caller decides which it wants. */
   async kill(): Promise<void> {
+    this.stopped = true;
     // An explicit Stop or Delete stops the scope even after a detach().
     await this.teardownProcess(false);
-    this.status = "exited";
+    // Also notifies listeners of a device that never got a scrcpy session.
+    this.handleExit();
   }
 
   /** Closes the scrcpy/adb connections and leaves the emulator's scope, marker

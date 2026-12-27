@@ -967,6 +967,8 @@ describe("DeviceManager.detachAll() — server shutdown (#4412)", () => {
     // An explicit Stop still stops the scope, even on the detached device.
     await manager.kill("7", "emulator");
     expect(stopCalls.length).toBeGreaterThan(0);
+    expect(device.toInfo().status).toBe("exited");
+    expect(onExit).toHaveBeenCalledTimes(1);
   });
 
   it("does not tear down an emulator that is still booting when its spawn then fails", async () => {
