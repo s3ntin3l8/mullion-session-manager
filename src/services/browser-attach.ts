@@ -457,16 +457,20 @@ export async function attachSocketToBrowser(
   const { page, browser } = managed;
   let closed = false;
   let lastFrameHash: string | null = null;
+  let capturing = false;
 
   socket.send(JSON.stringify({ type: "url", url: page.url() }));
 
   async function captureAndSend() {
-    if (closed || socket.readyState !== socket.OPEN) return;
+    // Playwright queues one page's screenshots, so a capture slower than the
+    // timer must make later ticks skip, not pile up behind it.
+    if (closed || capturing || socket.readyState !== socket.OPEN) return;
     // Same backpressure posture as terminal.ts: drop this tick for a slow
     // client rather than queuing frames and growing memory unbounded.
     if (socket.bufferedAmount > BACKPRESSURE_MAX_BUFFERED_BYTES) return;
 
     let frame: Buffer;
+    capturing = true;
     try {
       frame = await page.screenshot({ type: "jpeg", quality: 80 });
     } catch {
@@ -474,7 +478,10 @@ export async function attachSocketToBrowser(
       // us — skip this tick, the 'disconnected' listener below handles a
       // real teardown.
       return;
+    } finally {
+      capturing = false;
     }
+    if (closed) return;
 
     // Frame diffing (#180): skip sending a byte-identical frame.
     const hash = createHash("sha1").update(frame).digest("hex");

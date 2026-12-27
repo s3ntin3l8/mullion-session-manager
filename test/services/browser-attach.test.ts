@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 
@@ -209,6 +209,7 @@ vi.mock("playwright", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
+const { attachSocketToBrowser } = await import("../../src/services/browser-attach.js");
 
 async function waitUntilReal(check: () => boolean, timeoutMs = 3000) {
   const start = Date.now();
@@ -986,5 +987,74 @@ describe("browser route (/ws/browser/:sessionId)", () => {
 
     ws.close();
     await app.close();
+  });
+});
+
+// Driven directly with a fake socket: a capture that resolves on demand needs
+// the frame timer on a fake clock, which a real WebSocket server can't share.
+describe("attachSocketToBrowser frame capture", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function attach() {
+    vi.useFakeTimers();
+    const pending: PromiseWithResolvers<Buffer<ArrayBuffer>>[] = [];
+    const page = new FakePage("about:blank");
+    const screenshot = vi.spyOn(page, "screenshot").mockImplementation(() => {
+      const capture = Promise.withResolvers<Buffer<ArrayBuffer>>();
+      pending.push(capture);
+      return capture.promise;
+    });
+    const managed = { page, browser: new FakeBrowser(), onClosed: () => () => {} };
+    const app = {
+      browser: { getOrLaunch: async () => managed },
+      hasDecorator: () => false,
+      config: { BROWSER_FRAMERATE: 10 },
+      log: { warn: vi.fn(), error: vi.fn() },
+    };
+    const socket = Object.assign(new EventEmitter(), {
+      OPEN: 1,
+      readyState: 1,
+      bufferedAmount: 0,
+      send: vi.fn(),
+    });
+    await attachSocketToBrowser(app as never, socket as never, {
+      sessionId: 1,
+      target: { projectId: 1, hostId: "local", checkoutRoot: "/x", legacy: true },
+    });
+    socket.send.mockClear(); // the initial "url" announcement
+    return { socket, screenshot, pending };
+  }
+
+  it("skips ticks while a capture is pending, then captures again", async () => {
+    const { socket, screenshot, pending } = await attach();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(screenshot).toHaveBeenCalledTimes(1);
+
+    pending[0].resolve(Buffer.from("frame-1"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(socket.send).toHaveBeenCalledExactlyOnceWith(Buffer.from("frame-1"));
+    expect(screenshot).toHaveBeenCalledTimes(2);
+    socket.emit("close");
+  });
+
+  it("captures again after a rejected capture", async () => {
+    const { socket, screenshot, pending } = await attach();
+    await vi.advanceTimersByTimeAsync(100);
+    pending[0].reject(new Error("navigating"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(screenshot).toHaveBeenCalledTimes(2);
+    socket.emit("close");
+  });
+
+  it("sends nothing for a capture that resolves after close", async () => {
+    const { socket, pending } = await attach();
+    await vi.advanceTimersByTimeAsync(100);
+    // readyState stays open, so only the close handler can stop the send.
+    socket.emit("close");
+    pending[0].resolve(Buffer.from("late"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(socket.send).not.toHaveBeenCalled();
   });
 });
