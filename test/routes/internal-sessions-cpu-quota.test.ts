@@ -14,6 +14,7 @@
 // backend's `systemd-run` argv. A unit test at any one of those seams would
 // pass while the chain was broken somewhere else.
 
+import { once } from "node:events";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import {
   createInternalPtyHarness,
@@ -183,11 +184,15 @@ describe("MULLION_SESSION_CPU_QUOTA reaches a manual session's scope", () => {
       `${address.replace("http", "ws")}/internal/ws/attach?${new URLSearchParams(query)}`,
       { headers: agentAuth(app) },
     );
+    // The server can reach getOrCreate before the client has read the upgrade,
+    // and closing a still-connecting socket throws.
+    const opened = once(ws, "open");
     await vi.waitFor(() =>
       expect(getOrCreate).toHaveBeenCalledWith(
         expect.objectContaining({ background: true, githubAuthMode: "task", reattachOnly: true }),
       ),
     );
+    await opened;
     ws.close();
     await app.close();
   });
