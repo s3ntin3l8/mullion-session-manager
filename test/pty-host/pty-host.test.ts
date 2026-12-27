@@ -461,17 +461,19 @@ describe("serve - protocol compatibility", () => {
     expect(decodeVersion(received[0].payload)).toMatchObject({ version: PROTOCOL_VERSION });
   }, 30_000);
 
-  it("still serves a v1 client that ignores the VERSION frame", async () => {
+  it("still serves a v1 client that ignores the VERSION frame", async ({ signal }) => {
     const { received, socket } = await v1Client(startMaster());
     const output = () =>
       received
         .filter((f) => f.type === FRAME_DATA)
         .map((f) => f.payload.toString())
         .join("");
-    for (let attempt = 0; !output().includes("got:ping"); attempt++) {
-      if (attempt > 100) throw new Error("the program never answered a v1 client");
+    // No attempt cap: a loaded Windows runner can take longer than 10 s to
+    // answer (#2129). The test's own timeout aborts `signal` and ends this.
+    while (!output().includes("got:ping") && !signal.aborted) {
       socket.write(encodeFrame(FRAME_DATA, Buffer.from("ping\r")));
       await sleep(100);
     }
+    expect(output()).toContain("got:ping");
   }, 30_000);
 });

@@ -251,7 +251,7 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   uncovered lines become `::warning` annotations. It runs alongside
   `codecov/patch` so the two numbers can be compared before Codecov is opted
   out of (#1920).
-- **`test-windows` (advisory)**: a custom `ci-cd.yml` job on `windows-latest`
+- **`test-windows`**: a custom `ci-cd.yml` job on `windows-latest`
   for the Windows agent host (#1728). It runs a plain `npm ci`, fails if
   `better-sqlite3` was compiled from source (the runner image has Visual
   Studio, so a green install alone would prove nothing — `package.json`'s
@@ -271,10 +271,10 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   in this job's file list: restarting the task starts it, which needs an
   interactive logon session a runner does not reliably have (it also skips
   itself when `CI` is set). It is the check that the Linux suite's shims in
-  `self-update.test.ts` are right, and is run locally. `test-windows` is
-  `continue-on-error` and not a required check until it has a track record
-  (#2129). The install tests brand a scheduled-task executable with `rcedit`
-  when the binary is there. The job caches `rcedit-x64.exe` (the pin in
+  `self-update.test.ts` are right, and is run locally. A failure in
+  `test-windows` fails the CI run (#2129); it is not yet a required check (see
+  "Branch protection" below). The install tests brand a scheduled-task
+  executable with `rcedit` when the binary is there. The job caches `rcedit-x64.exe` (the pin in
   `deploy/windows/mullion-install.ps1`) and passes it as `MULLION_TEST_RCEDIT`.
   The job reads the pin first (a script change that stops matching fails that
   step), then uses the cached exe when its SHA-256 still matches. A cache
@@ -399,6 +399,16 @@ vulnerabilities; CodeQL here is source analysis only and does not.)
 Both workspaces shard their test run, so **both** `test-merge` contexts are
 required — see the "Test sharding" note above for why dropping one is not
 safe.
+
+`test-windows` is **not yet** a required context, so a failure fails the run
+but does not block a merge through branch protection. It is safe to require:
+the job is skipped on release pull requests and frontend-only changes, and
+GitHub counts a skipped job as passed. A maintainer adds only this context,
+leaving the rest of the protection object as it is, with:
+
+```bash
+gh api -X POST repos/s3ntin3l8/mullion-session-manager/branches/main/protection/required_status_checks/contexts -f 'contexts[]=test-windows'
+```
 
 Verify the current contexts via (an App installation token reads this endpoint only if the App has the optional
 Administration: Read-only grant, which Task Master itself does not need):
