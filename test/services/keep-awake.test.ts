@@ -326,7 +326,8 @@ describe("startKeepAwake", () => {
     });
     const keepAwake = startKeepAwake(mockApp(), { platform: "darwin", spawnFn: spawnFn as never });
     keepAwake.sync();
-    child.emit("error", new Error("ENOENT"));
+    // A throwing spawn never hands the child out, so only the other case can emit.
+    if (failure === "an error event") child.emit("error", new Error("ENOENT"));
     expect(keepAwake.state()).toBe("unavailable");
     keepAwake.stop();
   });

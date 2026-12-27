@@ -114,6 +114,7 @@ describe("GET /ready macosFullDiskAccess", () => {
   // loopback Host and no forwarding header: only the hop's own mark tells.
   it("omits it for a visitor coming through a preview of the server's own port", async () => {
     probe.mockReturnValue("granted");
+    keepAwakeState.mockReturnValue("armed");
     process.env.PREVIEW_BASE_HOST = PREVIEW_BASE_HOST;
     const app = await buildApp();
     try {
@@ -127,8 +128,10 @@ describe("GET /ready macosFullDiskAccess", () => {
       });
       expect(response.json()).toMatchObject({ status: "ready" });
       expect(response.json()).not.toHaveProperty("macosFullDiskAccess");
+      expect(response.json()).not.toHaveProperty("macosKeepAwake");
     } finally {
       delete process.env.PREVIEW_BASE_HOST;
+      keepAwakeState.mockReturnValue(null);
       probe.mockReset();
       await app.close();
     }
@@ -136,6 +139,7 @@ describe("GET /ready macosFullDiskAccess", () => {
 
   it("omits it for the agent-side preview hop to its own port", async () => {
     probe.mockReturnValue("granted");
+    keepAwakeState.mockReturnValue("armed");
     process.env.MULLION_ROLE = "agent";
     seedAgentIdentity();
     process.env.PROJECTS_ROOTS = "/tmp";
@@ -149,10 +153,12 @@ describe("GET /ready macosFullDiskAccess", () => {
       });
       expect(response.json()).toMatchObject({ status: "ready" });
       expect(response.json()).not.toHaveProperty("macosFullDiskAccess");
+      expect(response.json()).not.toHaveProperty("macosKeepAwake");
     } finally {
       delete process.env.MULLION_ROLE;
       clearAgentIdentity();
       delete process.env.PROJECTS_ROOTS;
+      keepAwakeState.mockReturnValue(null);
       probe.mockReset();
       await app.close();
     }
