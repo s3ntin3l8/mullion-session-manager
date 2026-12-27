@@ -2,7 +2,7 @@
 // A file read that returns late or fails must not take over the buffer.
 import { mockCodeEditorFactory, mockFetch } from "./test/fileEditorPanelHarness.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FileEditorPanel } from "./FileEditorPanel.js";
 import { jsonResponse } from "./test/jsonResponse.js";
 
@@ -41,6 +41,8 @@ async function openEnv() {
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
+    // Typing before the read is issued would raise a conflict instead.
+    await waitFor(() => expect(held).toBeUndefined());
     return answer;
   };
   return { hold, reload };
