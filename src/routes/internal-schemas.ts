@@ -171,6 +171,7 @@ export interface SpawnSessionBody {
   cols: number;
   rows: number;
   skipPermissions?: boolean;
+  promptsOn?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
   // The agent CLI's conversation id to reopen (restore after a reboot). An
@@ -290,6 +291,7 @@ export const spawnSessionSchema = {
       cols: { type: "integer", minimum: 1 },
       rows: { type: "integer", minimum: 1 },
       skipPermissions: { type: "boolean" },
+      promptsOn: { type: "boolean" },
       // #3175 — see SpawnSessionBody.reattachOnly. An older agent strips both.
       reattachOnly: { type: "boolean" },
       replayStopSince: { type: "integer", minimum: 0 },

@@ -48,6 +48,7 @@ export function replacementLaunchOptions(app: FastifyInstance, row: SessionRow) 
     name: row.name ?? undefined,
     nameLocked: row.nameLocked,
     skipPermissions: row.skipPermissions ?? undefined,
+    promptsOn: row.promptsOn ? true : undefined,
     model: row.model ?? undefined,
     smallModel: row.smallModel ?? undefined,
     env: parseEnv(row.env),

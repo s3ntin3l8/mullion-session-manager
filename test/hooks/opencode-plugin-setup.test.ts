@@ -80,6 +80,7 @@ describe("MullionHookEmitter.setup (opencode v2 plugin)", () => {
     delete process.env.MULLION_HOOK_SOCKET;
     delete process.env.MULLION_HOOK_TOKEN;
     delete process.env.MULLION_OPENCODE_INSTRUCTIONS;
+    delete process.env.MULLION_OPENCODE_PROMPTS_ON;
   });
 
   async function listen(token = "tok-456"): Promise<void> {
@@ -118,6 +119,31 @@ describe("MullionHookEmitter.setup (opencode v2 plugin)", () => {
     cleanup = (await MullionHookEmitter.setup(fake.ctx)) as typeof cleanup;
     return cleanup;
   };
+
+  it("registers no permission hook without MULLION_OPENCODE_PROMPTS_ON (#2211)", async () => {
+    await listen();
+    const fake = createFakeCtx();
+    await start(fake);
+    expect(fake.permissionHooks.size).toBe(0);
+  });
+
+  it("turns allow into ask for shell and edit only, synchronously (#2211)", async () => {
+    await listen();
+    process.env.MULLION_OPENCODE_PROMPTS_ON = "1";
+    const fake = createFakeCtx();
+    await start(fake);
+    const evaluate = fake.permissionHooks.get("evaluate")!;
+    const run = (action: string, effect: string) => {
+      const event = { action, effect };
+      expect(evaluate(event)).toBeUndefined();
+      return event.effect;
+    };
+    expect(run("shell", "allow")).toBe("ask");
+    expect(run("edit", "allow")).toBe("ask");
+    expect(run("shell", "deny")).toBe("deny");
+    expect(run("edit", "ask")).toBe("ask");
+    expect(run("read", "allow")).toBe("allow");
+  });
 
   it("does nothing — and never throws — outside a Mullion session (no hook socket/token env)", async () => {
     const fake = createFakeCtx();

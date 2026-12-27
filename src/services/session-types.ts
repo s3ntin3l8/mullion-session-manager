@@ -25,6 +25,9 @@ export interface CreateSessionOptions {
    * permission prompt — see getSkipPermissionFlag() for the per-agent
    * mapping. Default false. */
   skipPermissions?: boolean;
+  /** #2211 — make the agent ask even where its own config would not. Ignored
+   * with skipPermissions; only opencode needs it. */
+  promptsOn?: boolean;
   /** Task Master (task-claim.ts/task-reconciler.ts) and, as of the
    * promote-flow first-turn fix, routes/sessions.ts's promote handler too —
    * a prompt to start the agent's first turn with, delivered as argv via

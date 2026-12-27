@@ -1250,6 +1250,7 @@ export class PtyManager {
         signCommits: opts.signCommits ?? false,
         mcpServers: opts.mcpServers,
         skipPermissions: opts.skipPermissions,
+        promptsOn: opts.promptsOn,
         initialPrompt: opts.initialPrompt,
         seedPrompt: opts.seedPrompt,
         resumeAgentSessionId: opts.resumeAgentSessionId,

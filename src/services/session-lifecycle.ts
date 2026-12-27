@@ -640,6 +640,7 @@ function insertRow(
     dockControlId,
     skipPermissions,
     env,
+    promptsOn,
     model,
     smallModel,
     open,
@@ -682,6 +683,7 @@ function insertRow(
           ...(dockControlId !== undefined ? { dockControlId } : {}),
           ...(nameLocked !== undefined ? { nameLocked } : {}),
           ...(skipPermissions !== undefined ? { skipPermissions } : {}),
+          ...(promptsOn ? { promptsOn } : {}),
           ...(parentId !== null ? { parentSessionId: parentId } : {}),
           ...(parentId !== null && open !== undefined ? { openHint: open } : {}),
           ...(params.background ? { background: true } : {}),
@@ -821,6 +823,7 @@ function earlyLaunchFields(
       : undefined;
   return {
     skipPermissions: params.skipPermissions,
+    promptsOn: params.promptsOn,
     initialPrompt: params.initialPrompt,
     seedPrompt: params.seedPrompt,
     resumeAgentSessionId: params.resumeAgentSessionId,
@@ -968,6 +971,7 @@ async function resolveSpawnInputs(
     cols: DEFAULT_COLS,
     rows: DEFAULT_ROWS,
     skipPermissions: params.skipPermissions,
+    promptsOn: params.promptsOn,
     initialPrompt: params.initialPrompt,
     seedPrompt: params.seedPrompt,
     resumeAgentSessionId: params.resumeAgentSessionId,

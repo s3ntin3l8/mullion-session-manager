@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `prompts_on` integer DEFAULT false NOT NULL;

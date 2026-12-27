@@ -172,6 +172,7 @@ const createSessionSchema = {
       isolate: { type: "boolean" },
       part: { type: "string", maxLength: 64 },
       skipPermissions: { type: "boolean" },
+      promptsOn: { type: "boolean" },
       parentSessionId: { type: "integer" },
       // Issue #1624 — where the frontend should open this session's panel
       // relative to its parent (spawn_child's `open`). Advisory only.

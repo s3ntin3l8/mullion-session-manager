@@ -1254,3 +1254,56 @@ describe("opencode version gate (issue #1593)", () => {
     expect(parseOpencodeVersion("")).toBeNull();
   });
 });
+
+describe("openCodeAdapter promptsOn (#2211)", () => {
+  const ctx = (extra: Record<string, unknown>) => ({
+    sessionId: "42",
+    sessionsDir: os.tmpdir(),
+    hookSocketPath: "/tmp/hooks.sock",
+    hookToken: "tok",
+    controlSocketPath: "/tmp/control.sock",
+    forwarderPath: "/tmp/forwarder.mjs",
+    injectAgentGuide: false,
+    injectProjectBriefing: false,
+    injectMullionBundle: false,
+    ...extra,
+  });
+  const env = (extra: Record<string, unknown>) =>
+    openCodeAdapter.prepareLaunch(ctx(extra)).envAdditions!;
+
+  it("turns auto-accept off and flags the plugin", () => {
+    const got = env({ promptsOn: true });
+    expect(got.MULLION_OPENCODE_PROMPTS_ON).toBe("1");
+    expect(JSON.parse(got.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({
+      session: { permissions: "prompt" },
+    });
+  });
+
+  it("keeps the user's other inline cli.json keys", () => {
+    const openCodeCliConfig = JSON.stringify({
+      theme: "x",
+      session: { permissions: "autoaccept", sidebar: true },
+    });
+    const got = env({ promptsOn: true, openCodeCliConfig });
+    expect(JSON.parse(got.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({
+      theme: "x",
+      session: { permissions: "prompt", sidebar: true },
+    });
+  });
+
+  it.each(["not json", "[1]", "null"])("replaces an unusable inherited value %j", (value) => {
+    const got = env({ promptsOn: true, openCodeCliConfig: value });
+    expect(JSON.parse(got.OPENCODE_CLI_CONFIG_CONTENT!)).toEqual({
+      session: { permissions: "prompt" },
+    });
+  });
+
+  it("adds nothing without promptsOn, or with skipPermissions", () => {
+    const plain = env({});
+    for (const extra of [{ promptsOn: false }, { promptsOn: true, skipPermissions: true }]) {
+      expect(Object.keys(env(extra))).toEqual(Object.keys(plain));
+    }
+    expect(plain).not.toHaveProperty("MULLION_OPENCODE_PROMPTS_ON");
+    expect(plain).not.toHaveProperty("OPENCODE_CLI_CONFIG_CONTENT");
+  });
+});

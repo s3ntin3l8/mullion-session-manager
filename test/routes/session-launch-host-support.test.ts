@@ -191,6 +191,25 @@ describe("launch gating on negotiated agent support (issue #2569)", () => {
     expect(res.json().message).toMatch(/model.*update/i);
   });
 
+  it("refuses a prompting child on a peer without `promptsOn`, naming it (#2211)", async () => {
+    const remote = await addHost("no-prompts-on", 0.2);
+    negotiate(remote, modern(["promptsOn"]));
+    const projectId = await mappedProject("prompts-on", [remote]);
+    const { backendFor } = installFakeBackends();
+
+    const result = await createSessionRecord(app, {
+      projectId,
+      command: "opencode",
+      hostId: remote,
+      cwd: REMOTE_CWD,
+      promptsOn: true,
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: "host-unsupported" });
+    expect(result.ok === false && "detail" in result ? result.detail : "").toContain("promptsOn");
+    expect(backendFor(remote).spawn).not.toHaveBeenCalled();
+  });
+
   it("starts on a peer on a different release that lists the option", async () => {
     const remote = await addHost("newer-peer", 0.2);
     negotiate(remote, modern());

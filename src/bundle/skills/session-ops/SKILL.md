@@ -171,9 +171,12 @@ own session's posture allows: **a child can never be more permissive than
 the session that spawned it.** Leave it out and the child inherits your
 posture exactly; pass `true` and the child gets it only if you already run
 with permissions skipped; pass `false` and the child is narrowed to
-prompts-on. So a child of an unattended session is unattended too. If a
-child needs to act unattended (edit files, run tests, commit) rather than
-wait on a human, pass `skipPermissions: true`. Its panel doesn't auto-open
+prompts-on. For an opencode child an explicit `false` also turns auto-accept
+off for that launch and makes shell and edit calls ask, whatever the user's
+own config allows (their `deny` rules still deny); leaving it out keeps the
+user's own opencode settings. So a child of an unattended session is
+unattended too. If a child needs to act unattended (edit files, run tests,
+commit) rather than wait on a human, pass `skipPermissions: true`. Its panel doesn't auto-open
 unless a human turned that on separately — either way it shows in the
 sidebar.
 

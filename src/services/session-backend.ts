@@ -167,6 +167,7 @@ export interface SpawnOpts {
   cols: number;
   rows: number;
   skipPermissions?: boolean;
+  promptsOn?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
   // The agent CLI's own conversation id to reopen. Forwarded to a remote host

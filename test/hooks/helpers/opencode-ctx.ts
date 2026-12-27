@@ -25,6 +25,7 @@ export function createFakeCtx(directory = "/work/dir") {
   const tools: FakeTool[] = [];
   const toolHooks = new Map<string, (event: unknown) => unknown>();
   const sessionHooks = new Map<string, (event: unknown) => unknown>();
+  const permissionHooks = new Map<string, (event: unknown) => unknown>();
   const permissionReplies: Array<{
     sessionID: string;
     requestID: string;
@@ -79,6 +80,10 @@ export function createFakeCtx(directory = "/work/dir") {
       },
     },
     permission: {
+      hook: async (name: string, callback: (event: unknown) => unknown) => {
+        permissionHooks.set(name, callback);
+        return registration();
+      },
       reply: async (input: {
         sessionID: string;
         requestID: string;
@@ -108,6 +113,7 @@ export function createFakeCtx(directory = "/work/dir") {
     tools,
     toolHooks,
     sessionHooks,
+    permissionHooks,
     permissionReplies,
     diffCalls,
     setDiffResult(result: unknown) {

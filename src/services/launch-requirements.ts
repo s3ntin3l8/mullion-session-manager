@@ -15,6 +15,7 @@ import type { AgentLaunchOption } from "../shared/agent-protocol.js";
  */
 export interface LaunchFields {
   skipPermissions?: boolean;
+  promptsOn?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
   resumeAgentSessionId?: string;
@@ -39,6 +40,7 @@ export function requiredLaunchOptions(fields: LaunchFields): AgentLaunchOption[]
     if (set) out.push(option);
   };
   add(fields.skipPermissions === true, "skipPermissions");
+  add(fields.promptsOn === true, "promptsOn");
   add(fields.initialPrompt !== undefined, "initialPrompt");
   add(fields.seedPrompt !== undefined, "seedPrompt");
   add(fields.resumeAgentSessionId !== undefined, "resumeAgentSessionId");

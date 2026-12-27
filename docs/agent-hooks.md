@@ -814,9 +814,9 @@ when a seed was supplied, else a cold start — each with its own
 than forwarding it; remote-host carryover is an explicit follow-up, not
 silently half-implemented.
 
-**Gating (issues #264 / #1594).** The plugin never blocks opencode: it does
-not wire `ctx.permission.hook("evaluate", …)` (a blocking hook has no timeout
-and would hang every gated action). Instead, when opencode itself asks —
+**Gating (issues #264 / #1594).** The plugin never blocks opencode: nothing
+waits inside `ctx.permission.hook("evaluate", …)` (it has no timeout, so every
+gated action would hang). Instead, when opencode itself asks —
 `permission.asked`, i.e. a permission rule resolved to `ask` — the native
 permission dock stays up **and** the plugin opens a `review_gate` on its own
 one-shot hook-socket connection (`gateId` = opencode's request id, `prompt` =
@@ -826,12 +826,22 @@ requestID, decision: "once" | "reject", message? })` (a denial's reason rides
 along as the model-visible feedback); `no_response` (gate timeout) does
 nothing, leaving opencode's own dock in charge. An answer given in the TUI
 (`permission.replied`) closes the gate connection, which the backend lapses.
-Nothing is gated unless the user's own opencode config makes a rule `ask` —
-opencode's default `build` agent allows `shell` outright, so a first-encounter
-command is not intercepted. (The 1.x `permission.ask` hook — confirmed
+Except for a prompting child (below), nothing is gated unless the user's own
+opencode config makes a rule `ask` — opencode's default `build` agent allows
+`shell` outright, so a first-encounter command is not intercepted. (The 1.x `permission.ask` hook — confirmed
 upstream to never fire for a first-encounter command, opencode issues
 #7006/#19927 — no longer exists.) Codex's own dialect shipped (see below); agy
 has no `PermissionRequest`-equivalent hook to build one on at all.
+
+**Prompting children (issue #2211).** A child spawned with an explicit
+`skipPermissions: false` is stored as `sessions.prompts_on`. For it the adapter
+sets `OPENCODE_CLI_CONFIG_CONTENT` (`session.permissions: "prompt"`, so a
+user's `autoaccept` does not answer) and `MULLION_OPENCODE_PROMPTS_ON=1`, which
+makes the plugin's `evaluate` hook turn `allow` into `ask` for `shell` and
+`edit`. The hook only sets the value and returns, and runs after opencode's own
+rules, so a user's `deny` stays a deny. An omitted value inherits the parent's
+posture and leaves the user's opencode settings alone, as does a human-started
+session. A `--auto` in the command itself still wins.
 
 **Contract test:** `test/e2e/opencode-v2-contract.e2e.test.ts` (opt-in
 `make test-e2e`, CI installs the lockfile-pinned `@opencode/cli`) guards the

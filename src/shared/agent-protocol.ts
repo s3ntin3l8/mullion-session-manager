@@ -84,6 +84,7 @@ export const FILE_MTIME_CHECK_OPERATION: AgentOperation = "file-mtime-check";
  */
 export const AGENT_LAUNCH_OPTIONS = [
   "skipPermissions",
+  "promptsOn",
   "initialPrompt",
   "seedPrompt",
   // An agent that strips it starts a new conversation instead of resuming.

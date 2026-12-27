@@ -673,6 +673,11 @@ export const sessionOps: Record<string, OpSpec> = {
       const payload = {
         ...rest,
         ...(pinName ? { nameLocked: true } : {}),
+        // #2211 — an explicit non-true `skipPermissions` asks for prompts.
+        // Read from the request, so an omitted value still just inherits.
+        ...(fullRest.skipPermissions !== undefined && fullRest.skipPermissions !== true
+          ? { promptsOn: true }
+          : {}),
         projectId: childProjectId,
         parentSessionId: Number(parent.id),
       };

@@ -85,6 +85,8 @@ export interface CreateSessionBody {
   // --dangerously-skip-permissions, --auto) so the CLI skips permission
   // prompts. Default false.
   skipPermissions?: boolean;
+  // #2211 — see CreateSessionOptions.promptsOn.
+  promptsOn?: boolean;
   // Phase 5 (Track B, issue #193 5.3b) — set only by the sessions.spawn_child
   // control-socket op (control-socket.ts), which stamps it from the caller's
   // OWN pinned session id, never from a request body it forwards verbatim.

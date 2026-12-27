@@ -498,6 +498,13 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   }
   envAdditions.OPENCODE_CONFIG_CONTENT = JSON.stringify(configContent);
 
+  // #2211 — dropping `--auto` alone does not make opencode ask: its default
+  // agent allows nearly everything, and a user's cli.json may auto-accept.
+  if (ctx.promptsOn && !ctx.skipPermissions) {
+    envAdditions.MULLION_OPENCODE_PROMPTS_ON = "1";
+    envAdditions.OPENCODE_CLI_CONFIG_CONTENT = promptingCliConfig(ctx.openCodeCliConfig);
+  }
+
   return {
     settingsFiles,
     envAdditions,
@@ -517,6 +524,26 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
           await removeBundleContentForCli("opencode");
         },
   };
+}
+
+/** `OPENCODE_CLI_CONFIG_CONTENT` (inline JSON merged over the user's
+ * `cli.json`) with auto-accept off, keeping the other keys of an inherited
+ * value. An unreadable inherited value is replaced. */
+function promptingCliConfig(inherited: string | undefined): string {
+  const asObject = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  let base: Record<string, unknown> = {};
+  try {
+    base = asObject(JSON.parse(inherited ?? "{}"));
+  } catch {
+    // not JSON
+  }
+  return JSON.stringify({
+    ...base,
+    session: { ...asObject(base.session), permissions: "prompt" },
+  });
 }
 
 // Skills denied for unattended Task Master workers, and the primary agents they
