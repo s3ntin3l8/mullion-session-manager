@@ -2,3 +2,7 @@
 # so no line-ending or filter conversion may touch any of them.
 deploy/macos/Mullion[[:space:]]Server.app/** binary
 deploy/macos/launcher.cdhash -text
+
+# Git Bash runs these on Windows, where a CRLF checkout breaks them.
+src/hooks/bin/gh text eol=lf
+src/hooks/windows/gh-entry.sh text eol=lf

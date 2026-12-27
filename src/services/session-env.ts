@@ -106,6 +106,7 @@ const RUNTIME_ONLY_SERVER_ENV_KEYS = [
   "MULLION_CONTROL_UNAVAILABLE",
   "MULLION_FORWARDER_PATH",
   "MULLION_FORWARDER_NODE",
+  "MULLION_GH_BASH",
   "MULLION_WORKTREES_IN_DOT_WT",
   // A background session's test-worker file (shell-integration.ts). Its
   // BASH_ENV is handled in buildSessionEnv, which gives the user's own back.

@@ -2793,6 +2793,17 @@ How it works:
   leads the session's `PATH` and runs the real `gh` with `GH_TOKEN` set for that
   one invocation; a manual session uses the host's own `gh` login when
   `gh auth token` succeeds.
+- **The `gh` wrapper on Windows.** Only Git Bash can run a script without an
+  extension; PowerShell would ask which app opens it. So the first session with
+  GitHub credentials builds `gh.exe` beside the script, from
+  `src/hooks/windows/gh-launcher.cs` with the C# compiler that ships with
+  Windows. Windows PowerShell, `pwsh`, `cmd.exe` and direct process starts run
+  that; it starts the same script through Git Bash (`MULLION_GH_BASH`), so the
+  rules live in one place. Arguments travel in environment variables, so none is
+  re-parsed or rewritten on the way. A real `gh` that is a `.cmd` or `.bat`
+  cannot take line breaks, quotes or `cmd.exe` metacharacters: the wrapper
+  refuses those and names `--body-file`. If the build fails, a `gh.cmd` in the
+  same directory fails with a message (Git Bash keeps working).
 - **No token.** If no GitHub is connected (manual) or no App is installed on the
   repo (task), the helper and the wrapper print an actionable message — connect
   GitHub in Settings, or install the Mullion GitHub App — and fail instead of

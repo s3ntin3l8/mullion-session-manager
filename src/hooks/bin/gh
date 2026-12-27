@@ -8,28 +8,58 @@
 #                     succeeds), Mullion's user-account token otherwise
 #   task session:     always Mullion's token, never the host's login
 #
+# Windows: Git Bash runs this file as it is; PowerShell, cmd.exe and direct
+# process starts run the gh.exe beside it, which runs it too (../windows/).
+#
 # With no token it prints Mullion's actionable message and exits non-zero
 # instead of letting gh prompt.
 
 self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
-# The real gh: the first `gh` on PATH that is not this wrapper's directory.
+# The real gh: the first `gh` on PATH outside a Mullion wrapper directory, this
+# one or another release's. `-ef` compares the directories themselves, so no
+# other spelling of this one (case, 8.3 name, link) gets past it.
+names=gh
+case "${OSTYPE:-}" in msys* | cygwin*) names=gh.exe:gh.cmd:gh.bat:gh ;; esac
 real_gh=
 old_ifs=$IFS
 IFS=:
 for dir in $PATH; do
   [ -n "$dir" ] || continue
-  [ "$(CDPATH= cd -- "$dir" 2>/dev/null && pwd)" = "$self_dir" ] && continue
-  if [ -x "$dir/gh" ] && [ ! -d "$dir/gh" ]; then
-    real_gh="$dir/gh"
-    break
-  fi
+  [ "$dir" -ef "$self_dir" ] && continue
+  [ -f "$dir/../git-credential-mullion.mjs" ] && continue
+  for name in $names; do
+    case "$name" in
+      *.cmd | *.bat) [ -f "$dir/$name" ] || continue ;;
+      *) [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ] || continue ;;
+    esac
+    real_gh="$dir/$name"
+    break 2
+  done
 done
 IFS=$old_ifs
 if [ -z "$real_gh" ]; then
   echo "mullion: the real 'gh' CLI is not installed on this host" >&2
   exit 127
 fi
+
+# cmd.exe, which runs a batch file, re-reads its arguments: refuse what it
+# would change or cut off rather than run gh with something else.
+case "$real_gh" in
+  *.cmd | *.bat)
+    nl='
+'
+    cr=$(printf '\r')
+    for arg in "$@"; do
+      case "$arg" in
+        *[\"%^\&\|\<\>\(\)!]* | *"$nl"* | *"$cr"*)
+          echo "mullion: '$real_gh' is a batch file, which cannot take this argument unchanged; pass the text with --body-file (a file, or - for stdin)" >&2
+          exit 1
+          ;;
+      esac
+    done
+    ;;
+esac
 
 if [ -n "$MULLION_FORWARDER_PATH" ]; then
   helper="$(dirname -- "$MULLION_FORWARDER_PATH")/git-credential-mullion.mjs"
@@ -41,6 +71,13 @@ line=$("${MULLION_FORWARDER_NODE:-node}" "$helper" gh-token 2>/dev/null)
 IFS=' ' read -r kind host_first rest <<EOF2
 $line
 EOF2
+
+# Arguments from gh.exe are Windows ones: MSYS must not rewrite "/text" into a
+# path on the way to the real gh.
+if [ -n "${MULLION_GH_NATIVE_ARGS:-}" ]; then
+  unset MULLION_GH_NATIVE_ARGS
+  export MSYS2_ARG_CONV_EXCL='*'
+fi
 
 if [ "$kind" = "ok" ]; then
   # A manual session keeps the host's own login when it has one.
@@ -75,7 +112,11 @@ if [ "$kind" = "ok" ]; then
       status=$?
       [ -n "$out" ] && printf '%s\n' "$out"
       if [ "$status" -eq 0 ]; then
-        "${MULLION_FORWARDER_NODE:-node}" "$helper" issue-created "$out" >/dev/null 2>&1
+        # The helper's own path may need MSYS's conversion.
+        (
+          unset MSYS2_ARG_CONV_EXCL
+          "${MULLION_FORWARDER_NODE:-node}" "$helper" issue-created "$out" >/dev/null 2>&1
+        )
       fi
       exit "$status"
       ;;
