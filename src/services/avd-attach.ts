@@ -9,6 +9,28 @@ import {
   type AvailableSystemImage,
 } from "./avd-manager.js";
 import { getSdkHostState } from "./avd-host.js";
+import { isPlainObject } from "../shared/is-plain-object.js";
+
+/** `message` listener that lets no throw escape: an unhandled rejection ends the process (#4453). */
+function onMessageSafely(
+  app: FastifyInstance,
+  socket: WebSocket,
+  handle: (raw: unknown) => Promise<void>,
+): void {
+  socket.on("message", (raw) => {
+    handle(raw).catch((err: unknown) => {
+      app.log.error({ err }, "SDK socket message handler failed");
+      if (socket.readyState === socket.OPEN) {
+        socket.send(
+          JSON.stringify({
+            type: "error",
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    });
+  });
+}
 
 /**
  * Handles a `/ws/system-image-install` or `/internal/ws/system-image-install`
@@ -18,13 +40,13 @@ export function attachSystemImageInstallSocket(app: FastifyInstance, socket: Web
   const state = getSdkHostState(app);
   let active = false;
 
-  socket.on("message", async (raw) => {
+  onMessageSafely(app, socket, async (raw) => {
     if (active) {
       socket.send(JSON.stringify({ type: "error", message: "Operation already in progress" }));
       return;
     }
 
-    let msg: { type?: string; packagePath?: string };
+    let msg: unknown;
     try {
       msg = JSON.parse(String(raw));
     } catch {
@@ -32,14 +54,15 @@ export function attachSystemImageInstallSocket(app: FastifyInstance, socket: Web
       return;
     }
 
-    if (msg.type !== "install" && msg.type !== "uninstall") {
+    if (!isPlainObject(msg) || (msg.type !== "install" && msg.type !== "uninstall")) {
       socket.send(
         JSON.stringify({ type: "error", message: 'type must be "install" or "uninstall"' }),
       );
       return;
     }
 
-    if (!msg.packagePath || !msg.packagePath.startsWith("system-images;")) {
+    const { type, packagePath } = msg;
+    if (typeof packagePath !== "string" || !packagePath.startsWith("system-images;")) {
       socket.send(JSON.stringify({ type: "error", message: "Invalid packagePath" }));
       return;
     }
@@ -85,7 +108,7 @@ export function attachSystemImageInstallSocket(app: FastifyInstance, socket: Web
       ...installed.map((img) => img.packagePath),
       ...available.map((img) => img.packagePath),
     ]);
-    if (!allPaths.has(msg.packagePath)) {
+    if (!allPaths.has(packagePath)) {
       socket.send(
         JSON.stringify({
           type: "error",
@@ -115,18 +138,18 @@ export function attachSystemImageInstallSocket(app: FastifyInstance, socket: Web
     };
 
     try {
-      if (msg.type === "install") {
+      if (type === "install") {
         await installSystemImage(
           app.config.DEVICE_SDKMANAGER_PATH,
           app.config.DEVICE_ANDROID_SDK_ROOT,
-          msg.packagePath,
+          packagePath,
           { onLine },
         );
       } else {
         await uninstallSystemImage(
           app.config.DEVICE_SDKMANAGER_PATH,
           app.config.DEVICE_ANDROID_SDK_ROOT,
-          msg.packagePath,
+          packagePath,
           { onLine },
         );
       }
@@ -168,7 +191,7 @@ export function attachSdkLicensesSocket(app: FastifyInstance, socket: WebSocket)
   const state = getSdkHostState(app);
   let active = false;
 
-  socket.on("message", async (raw) => {
+  onMessageSafely(app, socket, async (raw) => {
     if (active) {
       socket.send(
         JSON.stringify({ type: "error", message: "License acceptance already in progress" }),
@@ -176,7 +199,7 @@ export function attachSdkLicensesSocket(app: FastifyInstance, socket: WebSocket)
       return;
     }
 
-    let msg: { type?: string };
+    let msg: unknown;
     try {
       msg = JSON.parse(String(raw));
     } catch {
@@ -184,7 +207,7 @@ export function attachSdkLicensesSocket(app: FastifyInstance, socket: WebSocket)
       return;
     }
 
-    if (msg.type !== "accept-licenses") {
+    if (!isPlainObject(msg) || msg.type !== "accept-licenses") {
       socket.send(JSON.stringify({ type: "error", message: 'type must be "accept-licenses"' }));
       return;
     }

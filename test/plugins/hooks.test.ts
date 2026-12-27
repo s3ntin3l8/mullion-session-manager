@@ -151,6 +151,18 @@ describe("hooksPlugin (issue #172)", () => {
     expect(fields.bytesReceived).toBeGreaterThan(64 * 1024);
   });
 
+  it("closes the connection, without crashing, when handling a message throws", async () => {
+    const session = openSession(await boot());
+    vi.spyOn(session, "emitHookEvent").mockImplementation(() => {
+      throw new Error("boom");
+    });
+    const socket = await handshake(app!, session.hookToken);
+
+    socket.write(`${JSON.stringify({ kind: "progress", phase: "done" })}\n`);
+
+    await waitForClose(socket);
+  });
+
   it("a token stops resolving (and a fresh connection using it is closed) once its session is killed", async () => {
     await boot();
     const token = openSession(app!).hookToken;

@@ -563,6 +563,52 @@ describe("WS /ws/system-image-install", () => {
     }
   });
 
+  it("answers a malformed message with an error and keeps serving", async () => {
+    setSdkEnv();
+    const { app, port } = await buildAndListen();
+    try {
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      for (const bad of ["null", "5", "[]", '{"type":"install","packagePath":5}']) {
+        ws.send(bad);
+      }
+      ws.send("not json");
+      await waitUntil(() => msgs.length === 5);
+      const typeError = { type: "error", message: 'type must be "install" or "uninstall"' };
+      expect(msgs).toEqual([
+        typeError,
+        typeError,
+        typeError,
+        { type: "error", message: "Invalid packagePath" },
+        { type: "error", message: "Invalid JSON" },
+      ]);
+      ws.close();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("answers with an error when the handler throws", async () => {
+    setSdkEnv();
+    vi.mocked(listInstalledSystemImages).mockImplementation(() => {
+      throw new Error("sdk unreadable");
+    });
+    const { app, port } = await buildAndListen();
+    try {
+      const { ws, msgs } = await openSocket(port, "/ws/system-image-install");
+      ws.send(
+        JSON.stringify({
+          type: "install",
+          packagePath: "system-images;android-35;google_apis;x86_64",
+        }),
+      );
+      await waitUntil(() => msgs.length > 0);
+      expect(msgs[0]).toEqual({ type: "error", message: "sdk unreadable" });
+      ws.close();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("rejects unknown message type", async () => {
     setSdkEnv();
     const { app, port } = await buildAndListen();
@@ -773,6 +819,27 @@ describe("WS /ws/sdk-licenses", () => {
       ws.send("not json");
       await waitUntil(() => msgs.length > 0);
       expect(msgs[0]).toEqual({ type: "error", message: "Invalid JSON" });
+      ws.close();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("answers a non-object message with an error and keeps serving", async () => {
+    setSdkEnv();
+    const { app, port } = await buildAndListen();
+    try {
+      const { ws, msgs } = await openSocket(port, "/ws/sdk-licenses");
+      for (const bad of ["null", "5", "[]"]) ws.send(bad);
+      ws.send("not json");
+      await waitUntil(() => msgs.length === 4);
+      const typeError = { type: "error", message: 'type must be "accept-licenses"' };
+      expect(msgs).toEqual([
+        typeError,
+        typeError,
+        typeError,
+        { type: "error", message: "Invalid JSON" },
+      ]);
       ws.close();
     } finally {
       await app.close();
