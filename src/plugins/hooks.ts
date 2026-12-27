@@ -74,13 +74,13 @@ export type { PromoteDecision };
 // No impact on an agent that never connects: the socket exists (like the
 // dtach sockets already do) but sits idle otherwise.
 
-// Max bytes buffered per-connection before a line terminator (\n) arrives —
-// guards against a single misbehaving or malicious connection growing this
-// process's memory unbounded while waiting for a newline that never comes.
-// Same "don't let a chatty/broken input source blow memory" posture as
-// routes/events.ts's own backpressure cap, just for the read direction
-// instead of the write direction.
-const MAX_LINE_BYTES = 64 * 1024;
+// The longest line a connection may buffer while waiting for its terminator, so
+// a chatty or malicious peer cannot grow this process's memory without bound.
+// A handshake is tiny, so a peer gets the larger limit only once its token has
+// resolved. That one fits any message the senders produce: they shorten each
+// text field to 128 KiB (see forwarder-core.mjs's boundMessage).
+const MAX_HANDSHAKE_LINE_CHARS = 64 * 1024;
+const MAX_LINE_CHARS = 1024 * 1024;
 
 // Permission approval (Phase 2, issue #178, rescoped by #264 from a
 // PreToolUse/Bash gate to a PermissionRequest-based one — see
@@ -332,21 +332,12 @@ function handleConnection(
 
   socket.setEncoding("utf8");
   socket.on("data", async (chunk: string) => {
+    // A refused peer may keep its side open and go on writing: drain it unread,
+    // so nothing accumulates.
+    if (socket.writableEnded) return;
     socket.pause();
     try {
       buffer += chunk;
-      if (buffer.length > MAX_LINE_BYTES) {
-        app.log.warn(
-          {
-            bytesReceived: Buffer.byteLength(buffer, "utf8"),
-            remoteAddress: socket.remoteAddress ?? "unix",
-          },
-          "hook connection sent an oversized line without a terminator, closing",
-        );
-        socket.destroy();
-        return;
-      }
-
       let newlineIndex = buffer.indexOf("\n");
       while (newlineIndex !== -1) {
         const line = buffer.slice(0, newlineIndex);
@@ -890,6 +881,20 @@ function handleConnection(
             reason: "Mullion session spawned with skip-permissions",
           });
         }
+      }
+
+      // Checked once the complete lines are gone, so only the unterminated one
+      // counts: several normal messages can arrive in one read.
+      if (buffer.length > (sessionId === null ? MAX_HANDSHAKE_LINE_CHARS : MAX_LINE_CHARS)) {
+        app.log.warn(
+          {
+            sessionId,
+            bytesReceived: Buffer.byteLength(buffer, "utf8"),
+            remoteAddress: socket.remoteAddress ?? "unix",
+          },
+          "hook connection sent an oversized line without a terminator, closing",
+        );
+        socket.destroy();
       }
     } catch (err) {
       // An escaped throw is an unhandled rejection, which ends the process (#4453).

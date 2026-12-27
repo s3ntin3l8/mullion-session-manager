@@ -94,6 +94,7 @@ export const MullionHookEmitter = MullionHookEmitterDefault as typeof MullionHoo
     current: () => string | null;
   };
   createMapState: () => OpenCodeMapState;
+  boundMessage: (message: unknown) => unknown;
   readInstructionTexts: () => string[];
   parseGitWorktreeAdd: (command: string) => { branch: string; worktree: string } | null;
   parseGitCheckout: (command: string) => { branch: string } | null;

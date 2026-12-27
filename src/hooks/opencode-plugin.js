@@ -785,6 +785,49 @@ function mapToolExecuteAfter(event, fallbackCwd) {
   return null;
 }
 
+// A copy of forwarder-core.mjs's limit: this file is installed on its own and
+// cannot import it. opencode-plugin.test.ts compares the two.
+// Agent-supplied text (a turn's final message, a plan, an error) has no size
+// limit of its own, and a line over the hook socket's limit is never delivered.
+// Limits are in bytes of the serialized string, since escaping and multi-byte
+// characters make that larger than the character count.
+const MAX_TEXT_BYTES = 128 * 1024;
+// Smaller, because one message can carry many background tasks.
+const MAX_TASK_TEXT_BYTES = 2 * 1024;
+const SHORTENED_MARKER = "\n\n[… shortened by Mullion …]\n\n";
+
+/** Keeps the start and the end of `text`: readers of a final message take its
+ * head, and the rate-limit reset time is parsed from its tail. */
+function shortenText(text, maxBytes) {
+  let bytes = Buffer.byteLength(JSON.stringify(text));
+  let result = text;
+  let keep = text.length;
+  while (bytes > maxBytes) {
+    keep = Math.floor(keep * Math.min(0.95, maxBytes / bytes));
+    const half = Math.floor(keep / 2);
+    // Never leave half of a surrogate pair on either side of the cut.
+    const head = text.slice(0, half).replace(/[\uD800-\uDBFF]$/, "");
+    const tail = text.slice(text.length - half).replace(/^[\uDC00-\uDFFF]/, "");
+    result = `${head}${SHORTENED_MARKER}${tail}`;
+    bytes = Buffer.byteLength(JSON.stringify(result));
+  }
+  return result;
+}
+
+/** Applies the limit to every string in a hook message, so no mapper can forget
+ * a field. */
+function boundMessage(value, maxBytes = MAX_TEXT_BYTES) {
+  if (typeof value === "string") return shortenText(value, maxBytes);
+  if (Array.isArray(value)) return value.map((item) => boundMessage(item, maxBytes));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      boundMessage(item, key === "backgroundTasks" ? MAX_TASK_TEXT_BYTES : maxBytes),
+    ]),
+  );
+}
+
 /** A lazy, reconnect-on-demand sender: no socket connection is opened at
  * all until the first mappable event actually needs to go out (unlike
  * forwarder.mjs's connect-per-invocation model, this plugin lives for the
@@ -806,7 +849,7 @@ function createSender() {
     const queued = [];
     const wrapper = {
       send(message) {
-        const line = `${JSON.stringify(message)}\n`;
+        const line = `${JSON.stringify(boundMessage(message))}\n`;
         if (ready && socket.writable) {
           socket.write(line);
         } else {
@@ -1239,6 +1282,7 @@ const MullionHookEmitter = {
 };
 
 MullionHookEmitter.mapOpenCodeEvent = mapOpenCodeEvent;
+MullionHookEmitter.boundMessage = boundMessage;
 MullionHookEmitter.createMapState = createMapState;
 MullionHookEmitter.createAssistantTextTracker = createAssistantTextTracker;
 MullionHookEmitter.promoteRequest = promoteRequest;
