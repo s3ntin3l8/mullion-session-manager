@@ -818,6 +818,10 @@ export interface UiSlice {
   // with the server's copy once GET /api/settings resolves.
   settings: AppSettings;
   settingsLoaded: boolean;
+  /** A whole round of initial loads failed; only meaningful while not loaded. */
+  settingsLoadFailed: boolean;
+  settingsLoadNonce: number;
+  retrySettingsLoad: () => void;
   // Derived read-only slices of `settings`, kept as real state fields (not
   // getters) so existing `useDashboardStore((s) => s.theme)`-style reactive
   // selectors across the app keep working unchanged.

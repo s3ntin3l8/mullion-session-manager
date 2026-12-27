@@ -157,7 +157,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
     unexpectedCalls = unexpected;
     vi.stubGlobal("fetch", fetchMock);
-    resetStore({ devices: [] });
+    resetStore({ devices: [], settingsLoaded: true });
   });
 
   afterEach(() => {

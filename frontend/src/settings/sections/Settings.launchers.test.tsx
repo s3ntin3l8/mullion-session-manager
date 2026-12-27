@@ -4,12 +4,16 @@ import { render, screen, within } from "@testing-library/react";
 import { Settings } from "../../Settings.js";
 import type { Agent } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
+import { useDashboardStore } from "../../store/index.js";
 
 // Guards against the misalignment fixed here: shell rows (no icon, no
 // toggles) and agent rows (icon, conditional skip-perms toggle) used to
 // render through variable-width flex, so "available" landed at a different
 // x position depending on which cells a given row happened to populate.
 // Every row now emits all seven grid cells unconditionally.
+
+// The sections are offered only once the settings are loaded (#4424).
+beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
 describe("Settings -> Launchers", () => {
   let agentsDb: Agent[];

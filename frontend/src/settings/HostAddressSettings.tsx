@@ -107,7 +107,7 @@ function AddressRow({
 }
 
 // Settings -> Hosts: the two operator-set addresses. Saved straight through the
-// API (not the store's debounced updateSettings, which drops a failure) so a
+// API (not the store's debounced updateSettings, which only shows a toast) so a
 // refused value is shown next to its field.
 export function HostAddressSettings() {
   const [addresses, setAddresses] = useState<HostAddresses | null>(null);

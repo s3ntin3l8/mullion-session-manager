@@ -95,7 +95,7 @@ describe("Settings -> Devices host picker", () => {
     });
     unexpectedCalls = unexpected;
     vi.stubGlobal("fetch", fetchMock);
-    resetStore({ devices: [] });
+    resetStore({ devices: [], settingsLoaded: true });
   });
 
   afterEach(() => {

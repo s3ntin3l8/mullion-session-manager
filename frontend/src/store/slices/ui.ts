@@ -143,7 +143,7 @@ let gitRequestSeq = 0;
 
 /**
  * Send any pending settings PATCH now and resolve once it has been answered
- * (or failed — a failure is already logged). For a read that must see the
+ * (or failed — a failure is reported there). For a read that must see the
  * server's copy of an edit the user just made: updateSettings only ARMS the
  * debounced PATCH, so a GET issued straight after it is answered from the
  * pre-edit state.
@@ -231,15 +231,19 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     const patch = pendingPatch;
     pendingPatch = null;
     patchTimer = null;
-    // Fire-and-forget: the optimistic local state is already correct: a
-    // failure here just means the next hydrateSettings()/reload sees the
-    // pre-patch server value, which is an acceptable degrade for a
-    // preferences PATCH (no user-facing error surface for this exists yet).
+    // Not awaited: the local state already shows the edit. A failure is
+    // reported, and the server's value read back over it (#4424). That read
+    // keeps a newer edit still waiting for its debounce, and waits for one
+    // already sent.
     patchInFlight = api
       .patchSettings(patch)
       .then(() => undefined)
       .catch((err) => {
-        console.error("Failed to persist settings", err);
+        get().reportError(
+          "Could not save settings.",
+          err instanceof Error ? err.message : String(err),
+        );
+        void get().refetchSettings();
       });
   }
 
@@ -337,6 +341,8 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
   return {
     settings: DEFAULT_SETTINGS,
     settingsLoaded: false,
+    settingsLoadFailed: false,
+    settingsLoadNonce: 0,
     theme: readThemeHint(),
     terminalPrefs: deriveTerminalPrefs(DEFAULT_SETTINGS),
     hideEndedSessions: DEFAULT_SETTINGS.sessions.hideEndedSessions,
@@ -496,8 +502,14 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
         console.error("Failed to refetch settings", err);
       }),
 
+    retrySettingsLoad: () =>
+      set((s) => ({ settingsLoadFailed: false, settingsLoadNonce: s.settingsLoadNonce + 1 })),
+
     updateSettings: (patch) => {
       applySettings(withPatch(get().settings, patch));
+      // Built on the defaults, so never sent: a list or map in it would replace
+      // the stored one (#4424). The first load overwrites the local change.
+      if (!get().settingsLoaded) return;
 
       pendingPatch = pendingPatch
         ? withWholeRoundModels(

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { Settings } from "../../Settings.js";
 import type { SkillInfo } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
+import { useDashboardStore } from "../../store/index.js";
 
 function mockFetch(list: () => Response | Promise<Response>) {
   return vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -15,6 +16,9 @@ function mockFetch(list: () => Response | Promise<Response>) {
     return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
   });
 }
+
+// The sections are offered only once the settings are loaded (#4424).
+beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
 describe("Settings -> Skills", () => {
   afterEach(() => {

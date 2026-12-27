@@ -36,6 +36,8 @@ describe("the settings PATCH debounce", () => {
   const calls: string[] = [];
 
   beforeAll(() => {
+    // Nothing is sent before the settings are loaded (#4424).
+    useDashboardStore.setState({ settingsLoaded: true });
     vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL) => {
       calls.push(String(input));
       return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
