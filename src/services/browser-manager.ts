@@ -708,6 +708,15 @@ export class BrowserManager {
       }
     });
 
+    // A renderer crash ends this page, not the shared process, and it cannot be
+    // reloaded: drop the entry so the next open gets a new one. closeTarget()
+    // takes the entry out before its own context close fires "close".
+    const onPageLost = () => {
+      if (this.instances.get(key) === managed) void this.closeTarget(target);
+    };
+    page.on("crash", onPageLost);
+    page.on("close", onPageLost);
+
     this.instances.set(key, managed);
     return managed;
   }

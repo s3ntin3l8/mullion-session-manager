@@ -893,4 +893,56 @@ describe("BrowserManager", () => {
       expect(contexts[1].closeSpy).toHaveBeenCalled();
     });
   });
+
+  describe("a page that dies while the process lives (#4413)", () => {
+    const fakePage = (m: { page: unknown }) => m.page as FakePage;
+    const fakeContext = (m: { context: unknown }) => m.context as FakeContext;
+
+    it.each(["crash", "close"])("evicts the target on '%s' and opens a new one", async (event) => {
+      const first = await manager.getOrLaunch(target(1));
+      const other = await manager.getOrLaunch(target(2));
+      const onClosed = vi.fn();
+      first.onClosed(onClosed);
+
+      fakePage(first).emit(event);
+      expect(onClosed).toHaveBeenCalledTimes(1);
+      expect(manager.get(target(1))).toBeUndefined();
+
+      // The open waits for the dead context to be saved and closed, so it fits
+      // under maxContexts (2) and loads those cookies.
+      const next = await manager.getOrLaunch(target(1));
+      expect(next.page).not.toBe(first.page);
+      expect(fakeContext(first).closeSpy).toHaveBeenCalledTimes(1);
+      expect(fakeContext(next).storageStateOptions?.storageState).toBe(
+        path.join(dataDir, "project-1.json"),
+      );
+      expect(manager.instanceCount).toBe(2);
+      expect(manager.get(target(2))).toBe(other);
+      expect(other.closed).toBe(false);
+
+      // A late event from the dead page must not evict the new entry.
+      fakePage(first).emit("close");
+      expect(manager.get(target(1))).toBe(next);
+    });
+
+    it("does not close twice when closeTarget() fires the page's own 'close'", async () => {
+      const first = await manager.getOrLaunch(target(1));
+      const ctx = fakeContext(first);
+      ctx.closeSpy.mockImplementation(async () => {
+        fakePage(first).emit("close");
+      });
+      await manager.closeTarget(target(1));
+      expect(ctx.closeSpy).toHaveBeenCalledTimes(1);
+      expect(ctx.storageStateSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("shares one close with a closeTarget() that overlaps a crash", async () => {
+      const first = await manager.getOrLaunch(target(1));
+      fakePage(first).emit("crash");
+      await manager.closeTarget(target(1));
+      expect(fakeContext(first).closeSpy).toHaveBeenCalledTimes(1);
+      expect(manager.instanceCount).toBe(0);
+      expect(manager.processCount).toBe(0);
+    });
+  });
 });

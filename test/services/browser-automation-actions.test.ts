@@ -69,6 +69,20 @@ describe("browser automation API (issue #183)", () => {
     await app.close();
   });
 
+  it("says the page crashed when an action dies with it (#4413)", async () => {
+    const { app, page, act } = await browserSession(buildApp);
+    page.gotoSpy.mockImplementation(() => {
+      throw new Error("page.goto: Page crashed");
+    });
+
+    const res = await act({ action: "navigate", url: "https://example.com" });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().message).toBe("The page crashed. The next browser action starts a new one.");
+
+    await app.close();
+  });
+
   it("rejects navigate to a non-http(s) url", async () => {
     const { app, page, act } = await browserSession(buildApp);
 
