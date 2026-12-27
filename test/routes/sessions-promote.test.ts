@@ -26,6 +26,8 @@ import { describe, expect, it, vi } from "vitest";
 import { execFileSync, spawn as spawnChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { eq } from "drizzle-orm";
+import { sessions } from "../../src/db/schema.js";
 import { gitEnv } from "../../src/services/git-env.js";
 import type * as SessionLifecycle from "../../src/services/session-lifecycle.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
@@ -110,6 +112,7 @@ describe("sessions route: promoting a session into a worktree", () => {
       const { app, cwd, projectId } = await appWithGitProject();
       const source = { projectId, command: "bash", name: "launch label" };
       const sourceId = await createSessionId(app, source);
+      app.db.update(sessions).set({ env: "{not json" }).where(eq(sessions.id, sourceId)).run();
 
       const res = await promote(app, sourceId, {
         baseRef: "main",
@@ -121,6 +124,7 @@ describe("sessions route: promoting a session into a worktree", () => {
       const newSession = res.json();
       expect(newSession.id).not.toBe(sourceId);
       expect(newSession).toMatchObject({ name: "launch label", nameLocked: false });
+      expect(newSession).toMatchObject({ model: null, smallModel: null, env: null });
       expect(newSession.command).toBe("bash");
       expect(newSession.cwd).toBe(path.join(cwd, ".mullion-worktrees", "feature-promoted"));
       expect(fs.existsSync(newSession.cwd)).toBe(true);
@@ -150,11 +154,14 @@ describe("sessions route: promoting a session into a worktree", () => {
       expect(later.json().message).toBe("Session is not active");
     });
 
-    it("inherits skipPermissions and a rename lock from the source session", async () => {
+    it("inherits the launch settings and a rename lock from the source session", async () => {
       const { app, projectId } = await appWithGitProject();
+      const env = { CLAUDE_CONFIG_DIR: "/srv/other-account" };
+      const launch = { model: "opus", smallModel: "claude-haiku-5-5", env };
       const sourceId = await createSessionId(app, {
         projectId,
-        command: "bash",
+        command: "claude",
+        ...launch,
         skipPermissions: true,
         name: "release fix",
         nameLocked: true,
@@ -166,8 +173,14 @@ describe("sessions route: promoting a session into a worktree", () => {
       });
 
       expect(res.statusCode).toBe(201);
+      expect(finalCommand()).toContain("--model 'opus'");
+      expect(lastSystemdRun(spawnChildProcess).env).toMatchObject({
+        ...env,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: launch.smallModel,
+      });
       expect(res.json()).toMatchObject({
-        command: "bash",
+        ...launch,
+        command: "claude",
         skipPermissions: true,
         name: "release fix",
         nameLocked: true,

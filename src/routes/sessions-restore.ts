@@ -12,13 +12,18 @@
 import type { FastifyInstance } from "fastify";
 import { resolveBackend } from "../services/session-backend.js";
 import { HostAwaitingApprovalError } from "../services/remote-host-errors.js";
-import { getSessionRow, handOverRestoredSession } from "../services/session-store.js";
-import { createSessionRecord } from "../services/session-lifecycle.js";
+import {
+  getSessionRow,
+  handOverRestoredSession,
+  type SessionRow,
+} from "../services/session-store.js";
 import { decideSessionGithubRole } from "../services/session-github-role.js";
+import { createSessionRecord } from "../services/session-lifecycle.js";
 import { adapterCanRestoreConversation } from "../services/hook-adapters/index.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveSessionHostId, withLiveStatus } from "../services/session-live-info.js";
 
+// Tolerant: a corrupt `env` column must not block replacing the session.
 function parseEnv(raw: string | null): Record<string, string> | undefined {
   if (!raw) return undefined;
   try {
@@ -29,6 +34,27 @@ function parseEnv(raw: string | null): Record<string, string> | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What a REPLACEMENT session (promote, restore) launches with from the row it
+ * replaces. Where it runs and what conversation it resumes stay the caller's.
+ */
+export function replacementLaunchOptions(app: FastifyInstance, row: SessionRow) {
+  return {
+    projectId: row.projectId,
+    command: row.command,
+    name: row.name ?? undefined,
+    nameLocked: row.nameLocked,
+    skipPermissions: row.skipPermissions ?? undefined,
+    model: row.model ?? undefined,
+    smallModel: row.smallModel ?? undefined,
+    env: parseEnv(row.env),
+    // A replaced child relaunches with the constraints it had.
+    background: row.parentSessionId !== null ? true : undefined,
+    // #4628 — and with the GitHub access it had.
+    githubRole: decideSessionGithubRole(app, row),
+  };
 }
 
 export async function sessionsRestoreRoute(app: FastifyInstance) {
@@ -83,21 +109,12 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
             : undefined;
 
         const created = await createSessionRecord(app, {
-          projectId: row.projectId,
-          command: row.command,
-          name: row.name ?? undefined,
-          nameLocked: row.nameLocked,
+          ...replacementLaunchOptions(app, row),
           cwd: row.cwd ?? undefined,
           hostId,
           placementReason: `restored on ${hostId}, where the interrupted session ran`,
           kind: "terminal",
-          skipPermissions: row.skipPermissions ?? undefined,
-          model: row.model ?? undefined,
-          smallModel: row.smallModel ?? undefined,
-          env: parseEnv(row.env),
           resumeAgentSessionId,
-          background: row.parentSessionId !== null ? true : undefined,
-          githubRole: decideSessionGithubRole(app, row),
         });
         if (!created.ok) {
           // The host refused before anything started, and says what to do.

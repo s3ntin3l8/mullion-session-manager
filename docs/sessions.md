@@ -340,6 +340,12 @@ other, and the "Confirm before kill" setting does not skip the confirm step):
 With no live children there is a single kill control and the request carries no
 `cascade`.
 
+## Promote to worktree
+
+Promote starts a **replacement** session in a new worktree and kills the
+original. The replacement keeps the command, name, permission setting, model,
+small model and launch environment variables.
+
 ## GitHub credentials of a session
 
 A session's `git` and `gh` act on GitHub with a token Mullion supplies

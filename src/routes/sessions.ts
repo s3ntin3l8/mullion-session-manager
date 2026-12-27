@@ -90,8 +90,8 @@ import {
 import { sessionCwdOnHost } from "../services/session-host.js";
 import { noteHostReachable, warnHostThrottled } from "../services/host-warn-throttle.js";
 import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
-import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { readRateLimitResetAt } from "../services/rate-limit-reset.js";
+import { replacementLaunchOptions } from "./sessions-restore.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const LIVE_STATUS_BUSY_MESSAGE = "host busy, reporting default live status for its sessions";
@@ -1232,24 +1232,16 @@ export async function sessionsRoute(app: FastifyInstance) {
       // this file's own test asserting the promoted row's parentSessionId
       // stays null.
       const created = await createSessionRecord(app, {
-        projectId: row.projectId,
-        command: row.command,
-        name: row.name ?? undefined,
-        nameLocked: row.nameLocked,
+        ...replacementLaunchOptions(app, row),
         cwd: worktreePath,
         // Issue #1964 — the replacement owns the worktree this handler just
         // cut for it, so it is reclaimed when the session ends.
         ownedWorktree: { branch: resolvedWorktree.branch, repoCwd },
-        // A promoted child relaunches with the constraints it had.
-        background: row.parentSessionId !== null ? true : undefined,
-        // #4628 — and with the GitHub access it had.
-        githubRole: decideSessionGithubRole(app, row),
         // Issue #1958 — where the worktree was cut, so placement cannot move
         // the replacement away from its own `cwd`.
         hostId: srcHostId,
         placementReason: `promoted on ${srcHostId}, where its worktree was cut`,
         kind: row.kind,
-        skipPermissions: row.skipPermissions ?? undefined,
         initialPrompt: effectiveSeedPrompt,
         // Issue #678 — passed straight through rather than stashed here
         // AFTER createSessionRecord returns (the previous call site, and
