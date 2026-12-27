@@ -121,7 +121,7 @@ export function pullReasonMessage(reason: GitPullReason | undefined, detail?: st
     case "no-upstream":
       return "No upstream tracking branch configured.";
     case "dirty-tree":
-      return "Working tree has uncommitted changes or conflicts.";
+      return detail || "Working tree has uncommitted changes or conflicts.";
     case "not-fast-forward":
       return "Branch has diverged from upstream (cannot fast-forward).";
     case "already-up-to-date":

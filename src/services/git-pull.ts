@@ -153,7 +153,9 @@ function busyResult(stderr: string, now = Date.now()): GitPullResult {
  * - `not-a-repo`: cwd is not a safe absolute path or not a git repository
  * - `unborn-head`: HEAD has no commits yet
  * - `detached-head`: checkout is in detached HEAD state
- * - `dirty-tree`: uncommitted changes or merge conflicts present
+ * - `dirty-tree`: modified, staged, deleted or conflicted files, or untracked
+ *   files the merge would overwrite; `detail` names them. Other untracked
+ *   files do not stop a pull.
  * - `interrupted`: the changes are what an earlier, cut-off pull left behind
  * - `no-upstream`: current branch has no configured tracking branch
  * - `not-fast-forward`: local branch has diverged from upstream
@@ -217,20 +219,34 @@ async function removeLockIfStillBehind(cwd: string, target: string): Promise<voi
   if (head.code === 0 && head.stdout.trim() !== target) await removeKilledGitLock(cwd);
 }
 
+/** A `dirty-tree` answer naming up to three of the files. */
+function dirtyTree(what: string, files: string[]): GitPullResult {
+  const more = files.length - 3;
+  const listed = files.slice(0, 3).join(", ") + (more > 0 ? ` and ${more} more` : "");
+  return { pulled: false, reason: "dirty-tree", detail: `${what}: ${listed}` };
+}
+
+/** git's refusals to overwrite or delete untracked files; it has changed nothing. */
+const UNTRACKED_IN_THE_WAY =
+  /untracked working tree files would be (overwritten|removed)|would lose untracked files/;
+
 /** After a merge that did not succeed: "interrupted" when it left a half
  * written tree, else the record goes if the tree is clean. */
 async function afterFailedMerge(
   cwd: string,
   target: string,
-  timedOut: boolean,
+  merge: GitResult,
 ): Promise<GitPullResult | null> {
-  if (timedOut) await removeLockIfStillBehind(cwd, target);
-  if (await inspectInterruptedPull(cwd)) {
+  if (merge.timedOut) await removeLockIfStillBehind(cwd, target);
+  // A merge stopped by a lock wrote nothing: a user's untracked file in the
+  // way must not pass for its remains.
+  if (!isLockError(merge.stderr) && (await inspectInterruptedPull(cwd))) {
     return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL };
   }
+  // Only a merge cut off at its limit can have left new, untracked files.
   const status = await runGit(
     cwd,
-    ["status", "--porcelain"],
+    ["status", "--porcelain", ...(merge.timedOut ? [] : ["--untracked-files=no"])],
     PULL_CHECK_TIMEOUT_MS,
     gitReadOnlyEnv(),
   );
@@ -250,7 +266,7 @@ async function pullCheckedOutBranch(
   // Pre-flight status check before making network calls
   const statusRes = await runGit(
     cwd,
-    ["status", "--porcelain=v2", "--branch"],
+    ["status", "--porcelain=v2", "--branch", "-z"],
     PULL_STATUS_TIMEOUT_MS,
     gitReadOnlyEnv(),
   );
@@ -262,14 +278,16 @@ async function pullCheckedOutBranch(
     };
   }
 
-  const lines = statusRes.stdout.split("\n");
+  const records = statusRes.stdout.split("\0");
   let isUnborn = false;
   let isDetached = false;
   let hasUpstream = false;
-  let isClean = true;
-  let hasConflicts = false;
+  let hasUntracked = false;
+  const changed: string[] = [];
+  const conflicted: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < records.length; i++) {
+    const line = records[i];
     if (line.startsWith("# branch.oid (initial)")) {
       isUnborn = true;
     } else if (line.startsWith("# branch.head (detached)")) {
@@ -278,11 +296,15 @@ async function pullCheckedOutBranch(
       onBranch(line.slice("# branch.head ".length).trim());
     } else if (line.startsWith("# branch.upstream ")) {
       hasUpstream = true;
-    } else if (line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("? ")) {
-      isClean = false;
+    } else if (line.startsWith("1 ")) {
+      changed.push(line.split(" ").slice(8).join(" "));
+    } else if (line.startsWith("2 ")) {
+      changed.push(line.split(" ").slice(9).join(" "));
+      i++; // the path it was renamed from is a record of its own
     } else if (line.startsWith("u ")) {
-      isClean = false;
-      hasConflicts = true;
+      conflicted.push(line.split(" ").slice(10).join(" "));
+    } else if (line.startsWith("? ")) {
+      hasUntracked = true;
     }
   }
 
@@ -292,23 +314,19 @@ async function pullCheckedOutBranch(
   if (isDetached) {
     return { pulled: false, reason: "detached-head", detail: "Cannot pull with detached HEAD" };
   }
+  if (conflicted.length > 0) return dirtyTree("Unresolved merge conflicts", conflicted);
   let finished = false;
-  if (!isClean || hasConflicts) {
-    const cut = hasConflicts ? null : await inspectInterruptedPull(cwd);
-    if (!cut) {
-      return {
-        pulled: false,
-        reason: "dirty-tree",
-        detail: hasConflicts
-          ? "Worktree has unresolved merge conflicts"
-          : "Worktree has uncommitted changes",
-      };
-    }
+  // Untracked files alone are no reason to refuse, but they can be all that a
+  // cut-off pull left.
+  const cut = changed.length > 0 || hasUntracked ? await inspectInterruptedPull(cwd) : null;
+  if (cut) {
     if (!finish) return { pulled: false, reason: "interrupted", detail: INTERRUPTED_DETAIL };
     const refused = await finishInterruptedPull(cut, finish.confirm ?? [], mergeTimeoutMs);
     if (refused) return refused;
     finished = true;
-  } else {
+  } else if (changed.length > 0) {
+    return dirtyTree("Uncommitted changes", changed);
+  } else if (!hasUntracked) {
     // A record left by a pull that was repaired some other way.
     await clearPullTarget(cwd);
   }
@@ -381,13 +399,28 @@ async function pullCheckedOutBranch(
   }
 
   // Fast-forward merge upstream
-  const mergeRes = await runGitOnWorktree(cwd, ["merge", "--ff-only", target], mergeTimeoutMs);
+  const mergeRes = await runGitOnWorktree(
+    cwd,
+    ["-c", "core.quotePath=false", "merge", "--ff-only", target],
+    mergeTimeoutMs,
+  );
   if (mergeRes.code === 0) {
     await clearPullTarget(cwd);
     return { pulled: true };
   }
 
-  const cutOff = await afterFailedMerge(cwd, target, mergeRes.timedOut === true);
+  // Before looking for a cut-off pull: the files in the way are the user's own,
+  // yet would pass for what this pull writes.
+  if (UNTRACKED_IN_THE_WAY.test(mergeRes.stderr)) {
+    await clearPullTarget(cwd);
+    const files = mergeRes.stderr.split("\n").filter((line) => line.startsWith("\t"));
+    return dirtyTree(
+      "Untracked files in the way",
+      files.map((line) => line.slice(1)),
+    );
+  }
+
+  const cutOff = await afterFailedMerge(cwd, target, mergeRes);
   if (cutOff) return cutOff;
   if (isLockError(mergeRes.stderr)) return busyResult(mergeRes.stderr);
   if (mergeRes.timedOut) {

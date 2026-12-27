@@ -156,7 +156,7 @@ describe("POST /api/projects/:id/git-branch-pull (issue #3068)", () => {
     const fx = await makeFixture(app);
     try {
       fx.advance("in-wt");
-      fs.writeFileSync(path.join(fx.wt, "wip.txt"), "wip");
+      fs.writeFileSync(path.join(fx.wt, "a.txt"), "wip");
       expect((await pull(app, fx.projectId, "in-wt")).json()).toMatchObject({
         ok: false,
         reason: "dirty-tree",

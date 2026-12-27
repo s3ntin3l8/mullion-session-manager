@@ -25,9 +25,10 @@ export type { GitBranchOpReason, GitBranchOpResult };
 
 // Branch checkout / create / rebase from the Git view (issue #1672) — the
 // mutating siblings of git-pull.ts, and the same posture: every one of them
-// refuses on a dirty tree rather than carrying, stashing or discarding the
-// user's changes, and a rebase that stops on a conflict is aborted so the
-// checkout is left exactly as it was. Never throws.
+// refuses on a dirty tree (untracked files included, unlike Pull) rather than
+// carrying, stashing or discarding the user's changes, and a rebase that stops
+// on a conflict is aborted so the checkout is left exactly as it was. Never
+// throws.
 //
 // Kept DB-less, like git-branch-delete.ts, so it runs unchanged on a remote
 // agent (/internal/git-checkout, …). The "an active session works in this
@@ -463,8 +464,9 @@ function fromPullResult(res: GitPullResult, upstream: string | null): GitBranchO
  * merges, rebases or forces: a diverged branch is `not-fast-forward`.
  *
  * - Checked out in a worktree (the main checkout included): `git merge
- *   --ff-only @{u}` there after a fetch (runGitPull), refused on a dirty tree
- *   or a stopped merge/rebase — that checkout's HEAD must still be `branch`.
+ *   --ff-only @{u}` there after a fetch (runGitPull, whose `dirty-tree` rules
+ *   apply: unrelated untracked files are kept), refused on a stopped
+ *   merge/rebase — that checkout's HEAD must still be `branch`.
  * - Checked out nowhere: only the ref moves, never a working tree. The
  *   remote is fetched, the upstream must contain the branch tip, and the ref
  *   is advanced with a local `git fetch . <upstream>:refs/heads/<branch>`.
@@ -522,7 +524,6 @@ async function pullInWorktree(worktree: string, branch: string): Promise<GitBran
       detail: "The branch's checkout changed while the update was starting — try again",
     };
   }
-  if (!state.clean) return { ...DIRTY, detail: `${worktree} has uncommitted changes` };
   return fromPullResult(await runGitPull(worktree), state.upstream);
 }
 
