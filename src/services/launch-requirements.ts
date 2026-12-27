@@ -17,6 +17,7 @@ export interface LaunchFields {
   skipPermissions?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
+  resumeAgentSessionId?: string;
   env?: Record<string, string>;
   briefingOverride?: string;
   workflowConventionsText?: string;
@@ -40,6 +41,7 @@ export function requiredLaunchOptions(fields: LaunchFields): AgentLaunchOption[]
   add(fields.skipPermissions === true, "skipPermissions");
   add(fields.initialPrompt !== undefined, "initialPrompt");
   add(fields.seedPrompt !== undefined, "seedPrompt");
+  add(fields.resumeAgentSessionId !== undefined, "resumeAgentSessionId");
   add(fields.env !== undefined && Object.keys(fields.env).length > 0, "env");
   add(fields.briefingOverride !== undefined, "briefingOverride");
   add(fields.workflowConventionsText !== undefined, "workflowConventionsText");

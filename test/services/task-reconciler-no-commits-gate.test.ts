@@ -328,6 +328,8 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
           [String(workerSessionId)]: fakeInfo({ lastTurnEndedAt: Date.now() }),
         }),
         liveness: vi.fn().mockResolvedValue({}),
+        restoreInfo: vi.fn().mockResolvedValue({}),
+        cwdExists: vi.fn().mockResolvedValue(true),
         compareWorktreePaths: vi.fn().mockResolvedValue([]),
         terminate: vi.fn().mockResolvedValue(undefined),
         getScrollback: vi.fn().mockResolvedValue(Buffer.alloc(0)),

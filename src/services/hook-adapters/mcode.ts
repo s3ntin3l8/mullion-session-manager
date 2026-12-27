@@ -1091,7 +1091,7 @@ export const mcodeAdapter = {
    * The id is mcode's own `mvs_<32 hex>` session id.
    */
   resumeSessionArgs(agentSessionId: string): string {
-    return `--session ${JSON.stringify(agentSessionId)}`;
+    return `--session ${shellQuote(agentSessionId)}`;
   },
 
   /**

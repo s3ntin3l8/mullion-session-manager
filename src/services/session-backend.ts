@@ -29,6 +29,8 @@ import {
   unknownOutcomeText,
 } from "./remote-host-errors.js";
 import { invalidateRemoteWorktreeCache } from "./remote-worktree-cache.js";
+import { readRestoreInfo, type RestoreInfo } from "./session-state-persistence.js";
+import { isUsableCwd } from "./scope/spawn.js";
 import { saveSessionFileUpload, saveSessionUpload, uploadRetentionMs } from "./session-upload.js";
 import {
   taskReviewFindingsPath,
@@ -167,17 +169,15 @@ export interface SpawnOpts {
   skipPermissions?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
-  // Issue #271 follow-up — local-only for now (see routes/sessions.ts's
-  // promote handler, which never sets this for a non-LOCAL_HOST_ID
-  // project): RemoteBackend.spawn below accepts it for interface
-  // uniformity with LocalBackend but does NOT forward it over the wire,
-  // since the remote agent side of opencode-session-transfer.ts doesn't
-  // exist yet.
+  // The agent CLI's own conversation id to reopen. Forwarded to a remote host
+  // (the restore after a reboot resumes on the session's own host). The promote
+  // route still sets it only for a local session: its conversation transfer
+  // (opencode-session-transfer.ts) has no remote side.
   resumeAgentSessionId?: string;
   projectId?: number;
   // Issue #822 — see CreateSessionBody.env's own doc comment
   // (session-lifecycle.ts). Forwarded to a remote host verbatim
-  // (RemoteBackend.spawn below), unlike resumeAgentSessionId.
+  // (RemoteBackend.spawn below).
   env?: Record<string, string>;
   // Issue: per-project briefing storage (a follow-up PR) — see
   // CreateSessionOptions.briefingOverride's own doc comment
@@ -290,6 +290,16 @@ export interface SessionBackend {
   // old name collided with PtyManager's differently-shaped single-id
   // `isMasterAliveState(id)` — see that method's own doc comment.
   liveness(ids: string[]): Promise<Record<string, SessionLiveness>>;
+  /**
+   * For sessions already confirmed dead: did their host reboot under them, and
+   * which conversation did the agent CLI have? Read it before terminate()
+   * deletes the state files. A missing id means "unknown", never "rebooted".
+   * Rejects when the host cannot be asked (unreachable, or an agent too old to
+   * have the route).
+   */
+  restoreInfo(ids: string[]): Promise<Record<string, RestoreInfo>>;
+  /** Whether `cwd` is still a directory on this host. Rejects when the host cannot say. */
+  cwdExists(cwd: string): Promise<boolean>;
   compareWorktreePaths(
     target: string,
     candidates: WorktreePathCandidate[],
@@ -673,6 +683,16 @@ class LocalBackend implements SessionBackend {
     return this.app.pty.isMasterAliveStateBatch(ids);
   }
 
+  async restoreInfo(ids: string[]): Promise<Record<string, RestoreInfo>> {
+    const result: Record<string, RestoreInfo> = Object.create(null);
+    for (const id of ids) result[id] = readRestoreInfo(this.app.pty.sessionsDir, id);
+    return result;
+  }
+
+  async cwdExists(cwd: string): Promise<boolean> {
+    return isUsableCwd(cwd);
+  }
+
   compareWorktreePaths(
     target: string,
     candidates: WorktreePathCandidate[],
@@ -1009,6 +1029,21 @@ function clientUnlessHostDeleted(
   }
 }
 
+/**
+ * The one place that reads `/internal/sessions/restore-info`'s wire shape.
+ * Only a complete, well-typed entry counts: anything else is left out, which
+ * the caller reads as "unknown".
+ */
+function restoreInfoFromWire(wire: unknown, id: string): RestoreInfo | null {
+  if (wire === null || typeof wire !== "object" || !Object.hasOwn(wire, id)) return null;
+  const entry = (wire as Record<string, unknown>)[id];
+  if (entry === null || typeof entry !== "object") return null;
+  const { rebooted, agentSessionId } = entry as Record<string, unknown>;
+  if (typeof rebooted !== "boolean") return null;
+  if (agentSessionId !== null && typeof agentSessionId !== "string") return null;
+  return { rebooted, agentSessionId };
+}
+
 export class RemoteBackend implements SessionBackend {
   constructor(
     private readonly app: FastifyInstance,
@@ -1071,14 +1106,7 @@ export class RemoteBackend implements SessionBackend {
   }
 
   spawn(opts: SpawnOpts): Promise<SpawnResult> {
-    // Issue #271 follow-up — `resumeAgentSessionId` is deliberately dropped
-    // here rather than forwarded: see SessionBackend.spawn's own doc comment
-    // for why remote-host transfer isn't implemented yet. The caller never
-    // sets it for a remote-hosted project in the first place (routes/
-    // sessions.ts's promote handler), so this is a defensive no-op, not a
-    // silently-lossy path a real caller would hit.
-    const { resumeAgentSessionId: _resumeAgentSessionId, ...remoteSpawnOpts } = opts;
-    return this.mutating("spawn", this.client.sessions.spawn(remoteSpawnOpts));
+    return this.mutating("spawn", this.client.sessions.spawn(opts));
   }
 
   liveStatus(
@@ -1112,6 +1140,34 @@ export class RemoteBackend implements SessionBackend {
     const result: Record<string, SessionLiveness> = Object.create(null);
     for (const id of ids) result[id] = livenessFromWire(wire, id);
     return result;
+  }
+
+  async restoreInfo(ids: string[]): Promise<Record<string, RestoreInfo>> {
+    const result: Record<string, RestoreInfo> = Object.create(null);
+    const client = clientUnlessHostDeleted(this.app, this.hostId);
+    if (!client || ids.length === 0) return result;
+    const wire = await client.sessions.restoreInfo(ids);
+    for (const id of ids) {
+      const info = restoreInfoFromWire(wire, id);
+      if (info) result[id] = info;
+    }
+    return result;
+  }
+
+  async cwdExists(cwd: string): Promise<boolean> {
+    try {
+      // The folder picker's listing: not confined to the agent's project roots,
+      // and 404 for anything that is not a directory there.
+      await this.client.files.listDirectories(cwd, false);
+      return true;
+    } catch (err) {
+      if (err instanceof HostRequestError) {
+        if (err.statusCode === 404) return false;
+        // Exists but cannot be listed; the launch reports its own failure.
+        if (err.statusCode === 403) return true;
+      }
+      throw err;
+    }
   }
 
   async compareWorktreePaths(

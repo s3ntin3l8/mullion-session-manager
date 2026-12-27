@@ -420,6 +420,15 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
       });
     },
 
+    /** Untyped on purpose: RemoteBackend.restoreInfo validates the answer. */
+    restoreInfo(ids: string[]): Promise<unknown> {
+      return request("/internal/sessions/restore-info", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+    },
+
     async terminate(id: string): Promise<void> {
       await request(
         `/internal/sessions/${encodeURIComponent(id)}/terminate`,

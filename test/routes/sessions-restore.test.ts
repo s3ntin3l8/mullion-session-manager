@@ -37,6 +37,8 @@ const { closeDb } = await import("../../src/db/client.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
 const { resetHostBootIdForTest } = await import("../../src/services/host-boot-id.js");
 const { sessions } = await import("../../src/db/schema.js");
+const { localProtocolInfo } = await import("../../src/shared/agent-protocol.js");
+const { connectTestChannel, seedHostResponse } = await import("../helpers/hosts.js");
 const { eq } = await import("drizzle-orm");
 
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -66,6 +68,7 @@ describe("session restore after a host reboot", () => {
     await openApp?.close();
     openApp = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     resetHostBootIdForTest(undefined);
   });
 
@@ -113,6 +116,17 @@ describe("session restore after a host reboot", () => {
     vi.spyOn(app.pty, "isMasterAliveStateBatch").mockImplementation(async (ids: string[]) =>
       Object.fromEntries(ids.map((id) => [id, "dead" as const])),
     );
+  }
+
+  async function interrupted(app: App, command = "bash", agentSessionId = "conv-1") {
+    const id = await createSession(app, {
+      command,
+      state: { hostBootId: OLD_BOOT, agentSessionId },
+    });
+    allDead(app);
+    await reconcileExitedSessions(app);
+    expect(sessionRow(app, id)?.interruptedAt).not.toBeNull();
+    return id;
   }
 
   describe("the reconciler", () => {
@@ -183,17 +197,6 @@ describe("session restore after a host reboot", () => {
   });
 
   describe("POST /api/sessions/:id/restore", () => {
-    async function interrupted(app: App, command = "bash", agentSessionId = "conv-1") {
-      const id = await createSession(app, {
-        command,
-        state: { hostBootId: OLD_BOOT, agentSessionId },
-      });
-      allDead(app);
-      await reconcileExitedSessions(app);
-      expect(sessionRow(app, id)?.interruptedAt).not.toBeNull();
-      return id;
-    }
-
     it("404s an unknown session and 400s a bad id", async () => {
       const app = await openTestApp();
       expect(
@@ -286,17 +289,6 @@ describe("session restore after a host reboot", () => {
       }
     });
 
-    it("refuses a session that lives on another host", async () => {
-      const app = await openTestApp();
-      const id = await interrupted(app);
-      app.db.update(sessions).set({ hostId: "some-remote-host" }).where(eq(sessions.id, id)).run();
-
-      const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
-
-      expect(res.statusCode).toBe(409);
-      expect(res.json().message).toContain("local host");
-    });
-
     it("does not resume with an id that a CLI would read as an option", async () => {
       const app = await openTestApp();
       const id = await interrupted(app, "claude", "--evil");
@@ -358,6 +350,174 @@ describe("session restore after a host reboot", () => {
         worktreeBranch: "mullion/x",
         worktreeRepoCwd: "/tmp",
       });
+    });
+  });
+
+  describe("a session on a remote host", () => {
+    type Answers = {
+      /** The restore-info entry for every asked id; "404" for an agent without the route, "500" for a failing one. */
+      info: unknown;
+      launchOptions?: string[];
+      cwdGone?: boolean;
+    };
+
+    /** A fake agent on a new host, with one old-enough active claude session on it. */
+    async function remote(app: App, answers: Answers) {
+      const spawned: Record<string, unknown>[] = [];
+      const asked: string[][] = [];
+      const agent = (await import("fastify")).default();
+      agent.get("/internal/protocol", async () => ({
+        ...localProtocolInfo(),
+        ...(answers.launchOptions ? { launchOptions: answers.launchOptions } : {}),
+      }));
+      agent.post("/internal/sessions/liveness", async (req) => {
+        const { ids } = req.body as { ids: string[] };
+        return Object.fromEntries(ids.map((id) => [id, false]));
+      });
+      if (answers.info !== "404") {
+        agent.post("/internal/sessions/restore-info", async (req, reply) => {
+          if (answers.info === "500") return reply.code(500).send({ message: "boom" });
+          const { ids } = req.body as { ids: string[] };
+          asked.push(ids);
+          return Object.fromEntries(ids.map((id) => [id, answers.info]));
+        });
+      }
+      agent.get("/internal/fs/dirs", async (req, reply) =>
+        answers.cwdGone
+          ? reply.code(404).send({ message: "Directory does not exist." })
+          : { path: "/srv/app", parent: "/srv", directories: [], truncated: false },
+      );
+      agent.post("/internal/sessions", async (req, reply) => {
+        spawned.push(req.body as Record<string, unknown>);
+        return reply.code(201).send({ ok: true });
+      });
+      await agent.ready();
+      const host = await seedHostResponse(app, { name: "remote", token: "t" });
+      const hostId = host.json().id as string;
+      connectTestChannel(app, agent, hostId);
+      const project = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        payload: { allowDuplicate: true, name: "remote-p", cwd: "/srv/app", hostId },
+      });
+      const createdAt = new Date(Date.now() - 60_000);
+      const rows = app.db
+        .insert(sessions)
+        .values(
+          [1, 2].map(() => ({
+            projectId: project.json().id as number,
+            command: "claude",
+            cwd: "/srv/app",
+            createdAt,
+          })),
+        )
+        .returning()
+        .all();
+      return { hostId, id: rows[0]!.id, otherId: rows[1]!.id, spawned, asked };
+    }
+
+    const restore = (app: App, id: number) =>
+      app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
+
+    it("marks rebooted sessions interrupted, asking the host once, and resumes there", async () => {
+      const app = await openTestApp();
+      allDead(app);
+      const host = await remote(app, { info: { rebooted: true, agentSessionId: "conv-r" } });
+
+      await reconcileExitedSessions(app);
+
+      expect(host.asked).toEqual([[String(host.id), String(host.otherId)]]);
+      for (const id of [host.id, host.otherId]) {
+        expect(sessionRow(app, id)).toMatchObject({
+          status: "exited",
+          restoreAgentSessionId: "conv-r",
+        });
+        expect(sessionRow(app, id)?.interruptedAt).toBeInstanceOf(Date);
+      }
+
+      const res = await restore(app, host.id);
+
+      expect(res.statusCode).toBe(201);
+      expect(res.json().resumed).toBe(true);
+      expect(host.spawned).toHaveLength(1);
+      expect(host.spawned[0]).toMatchObject({
+        id: String(res.json().id),
+        cwd: "/srv/app",
+        command: "claude",
+        resumeAgentSessionId: "conv-r",
+      });
+      expect(sessionRow(app, res.json().id)?.hostId).toBe(host.hostId);
+    });
+
+    it.each<[string, unknown]>([
+      ["the host did not reboot", { rebooted: false, agentSessionId: "conv-r" }],
+      ["the host does not know", null],
+      ["the answer is partial", { rebooted: true }],
+      ["the answer is malformed", { rebooted: "yes", agentSessionId: "conv-r" }],
+      ["the agent has no such route", "404"],
+      ["the agent fails to answer", "500"],
+    ])("is a plain exit for every session when %s", async (_title, info) => {
+      const app = await openTestApp();
+      allDead(app);
+      const host = await remote(app, { info });
+
+      await reconcileExitedSessions(app);
+
+      for (const id of [host.id, host.otherId]) {
+        expect(sessionRow(app, id)).toMatchObject({
+          status: "exited",
+          interruptedAt: null,
+          restoreAgentSessionId: null,
+        });
+      }
+    });
+
+    it("refuses when the host says the working directory is gone", async () => {
+      const app = await openTestApp();
+      allDead(app);
+      const host = await remote(app, {
+        info: { rebooted: true, agentSessionId: "conv-r" },
+        cwdGone: true,
+      });
+      await reconcileExitedSessions(app);
+
+      const res = await restore(app, host.id);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toBe("The session's working directory is gone: /srv/app");
+      expect(host.spawned).toEqual([]);
+    });
+
+    it("refuses an agent that would drop the conversation id", async () => {
+      // Read the fake agent's own handshake, not the suite-wide default.
+      vi.stubEnv("MULLION_TEST_REAL_PROTOCOL", "1");
+      const app = await openTestApp();
+      allDead(app);
+      const host = await remote(app, {
+        info: { rebooted: true, agentSessionId: "conv-r" },
+        launchOptions: localProtocolInfo().launchOptions.filter(
+          (option) => option !== "resumeAgentSessionId",
+        ),
+      });
+      await reconcileExitedSessions(app);
+
+      const res = await restore(app, host.id);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toContain("resumeAgentSessionId");
+      expect(host.spawned).toEqual([]);
+      expect(sessionRow(app, host.id)?.interruptedAt).not.toBeNull();
+    });
+
+    it("answers 502 when the session's host cannot be asked", async () => {
+      const app = await openTestApp();
+      const id = await interrupted(app);
+      app.db.update(sessions).set({ hostId: "some-remote-host" }).where(eq(sessions.id, id)).run();
+
+      const res = await restore(app, id);
+
+      expect(res.statusCode).toBe(502);
+      expect(sessionRow(app, id)?.interruptedAt).not.toBeNull();
     });
   });
 });

@@ -173,6 +173,9 @@ export interface SpawnSessionBody {
   skipPermissions?: boolean;
   initialPrompt?: string;
   seedPrompt?: string;
+  // The agent CLI's conversation id to reopen (restore after a reboot). An
+  // older agent strips it, so the primary requires the launch option first.
+  resumeAgentSessionId?: string;
   projectId?: number;
   // Issue #822 — see CreateSessionBody.env's own doc comment
   // (session-lifecycle.ts).
@@ -295,6 +298,9 @@ export const spawnSessionSchema = {
       // down (worktree create's promote flow): an issue body/task spec can
       // legitimately run long.
       initialPrompt: { type: "string" },
+      // Ends up in the CLI's command line: shell-quoted there, but a leading
+      // `-` would still be read as an option, so it is refused here too.
+      resumeAgentSessionId: { type: "string", minLength: 1, maxLength: 512, pattern: "^[^-]" },
       // Issue #678 — the promote flow's seed prompt, carried alongside the
       // spawn request (rather than only via the separate stash-seed route
       // below) so an adapter with no live hook round trip to deliver it
@@ -416,6 +422,8 @@ export const livenessSchema = {
     },
   },
 };
+
+export const restoreInfoSchema = livenessSchema;
 
 export const terminateSchema = {
   params: SESSION_ID_PARAMS_SCHEMA,

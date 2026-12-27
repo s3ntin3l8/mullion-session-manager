@@ -21,6 +21,8 @@ import { pipeWsFrames, toWsUrl } from "./ws-pipe.js";
 import { getPinnedWsAgent } from "./pinned-connect.js";
 import { normalizePreviewDestination, CONFIGURED_PREVIEW_POLICY } from "./preview-targets.js";
 import { attachSocketToSession } from "./session-attach.js";
+import { readRestoreInfo } from "./session-state-persistence.js";
+import type { ExitedMessage } from "../shared/ws-protocol.js";
 import { attachLocalEventsSocket, attachCursorsAndSeenBroadcast } from "./session-events.js";
 import {
   isDeviceKind,
@@ -88,8 +90,19 @@ export function acceptAttachStream(
   socket: StreamSocket,
   query: Record<string, string | undefined>,
 ): void {
+  const id = query.id as string;
+  // An open pane reconnects as soon as this host is back, usually before the
+  // primary has reconciled. Attaching would start a new program under this id
+  // and overwrite the state file that says the host rebooted and which
+  // conversation to resume, so report the session as ended instead.
+  if (!app.pty.get(id) && readRestoreInfo(app.pty.sessionsDir, id).rebooted) {
+    const exitedMessage: ExitedMessage = { type: "exited" };
+    socket.send(JSON.stringify(exitedMessage));
+    socket.close();
+    return;
+  }
   attachSocketToSession(app, socket, {
-    id: query.id as string,
+    id,
     cwd: expandHome(query.cwd as string),
     command: query.command as string,
     cols: Number(query.cols) || 80,

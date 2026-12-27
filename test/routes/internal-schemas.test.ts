@@ -77,6 +77,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           reattachOnly: { type: "boolean" },
           replayStopSince: { type: "integer", minimum: 0 },
           initialPrompt: { type: "string" },
+          resumeAgentSessionId: { type: "string", minLength: 1, maxLength: 512, pattern: "^[^-]" },
           seedPrompt: { type: "string" },
           projectId: { type: "integer" },
           env: {

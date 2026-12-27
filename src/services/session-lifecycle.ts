@@ -813,6 +813,7 @@ function earlyLaunchFields(
     skipPermissions: params.skipPermissions,
     initialPrompt: params.initialPrompt,
     seedPrompt: params.seedPrompt,
+    resumeAgentSessionId: params.resumeAgentSessionId,
     env: params.env,
     briefingOverride: params.briefingOverride,
     projectSkill: params.projectSkill,

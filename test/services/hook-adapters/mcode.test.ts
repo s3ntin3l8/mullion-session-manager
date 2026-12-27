@@ -205,7 +205,10 @@ describe("mcodeAdapter.initialPromptArgs / resumeSessionArgs", () => {
   });
 
   it("passes a session id as --session", () => {
-    expect(mcodeAdapter.resumeSessionArgs!("mvs_abc")).toBe('--session "mvs_abc"');
+    expect(mcodeAdapter.resumeSessionArgs!("mvs_abc")).toBe("--session 'mvs_abc'");
+    expect(mcodeAdapter.resumeSessionArgs!("$(id)`id`$HOME'x")).toBe(
+      "--session '$(id)`id`$HOME'\\''x'",
+    );
   });
 });
 

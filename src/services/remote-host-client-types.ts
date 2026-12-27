@@ -95,6 +95,8 @@ export interface SessionTarget {
   // and forwarded to a remote host verbatim: it becomes user.name/user.email in
   // the session's numbered GIT_CONFIG_* env (session-env.ts buildGitConfigEnv).
   gitIdentity?: GitIdentity;
+  // For spawn() only; see SpawnOpts.resumeAgentSessionId (session-backend.ts).
+  resumeAgentSessionId?: string;
   // #2246 — for spawn() only; see CreateSessionOptions.githubAuth.
   githubAuth?: SessionGithubAuth;
   // #2528 — for spawn() only; see SpawnOpts.palette (session-backend.ts). An

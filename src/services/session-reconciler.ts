@@ -6,8 +6,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { unsettledHandoffSessionIds } from "./session-handoff-recovery.js";
-import { readHostBootId } from "./host-boot-id.js";
-import { readStoredRestoreInfo } from "./session-state-persistence.js";
+import type { RestoreInfo } from "./session-state-persistence.js";
 import { noteHostReachable } from "./host-warn-throttle.js";
 import { resolveBackend, warnHostError } from "./session-backend.js";
 import { removeCheckoutIfClean } from "./checkout-removal.js";
@@ -124,9 +123,10 @@ export async function reconcileExitedSessions(app: FastifyInstance): Promise<voi
       // does its own check, and this pass picks the rows up after the release.
       if (isHostHeld(hostId)) return;
 
+      const restoreInfo = restoreInfoLookup(app, hostId, rows, livenessById);
       for (const row of rows) {
         try {
-          await reconcileRow(app, hostId, row, livenessById);
+          await reconcileRow(app, hostId, row, livenessById, restoreInfo);
         } catch (err) {
           // M6 — one row's throw (e.g. RemoteBackend's `client` getter when
           // the host row is gone, or syncTaskTransition resolving repo/token
@@ -144,34 +144,83 @@ export async function reconcileExitedSessions(app: FastifyInstance): Promise<voi
 type ActiveRow = { session: typeof sessions.$inferSelect; hostId: string };
 
 /**
- * Was this dead session killed by the HOST REBOOTING, rather than exiting on its
- * own? Answered from the session's persisted state: it records the host boot it
- * was last written under (host-boot-id.ts), and a different one now means the
- * machine went down in between. Must run BEFORE `terminate()` below, which
- * deletes that file.
- *
- * Deliberately narrow, and `null` (a plain exit) whenever any part is unknown:
- *  - local host only — a remote agent's state file and boot are its own, and
- *    SessionBackend.spawn never forwards a resume id to one;
- *  - an interactive terminal session only — a dock control has its own start
- *    control, and a Task Master session's lifecycle belongs to the task
- *    reconciler (it fails the task, and a restored copy would not be it);
- *  - both boot ids must be known and differ — no value on either side is "do
- *    not claim a reboot", never "a reboot".
+ * A reboot is only claimed for an interactive terminal session: a dock control
+ * has its own start control, and a Task Master session's lifecycle belongs to
+ * the task reconciler (it fails the task, and a restored copy would not be it).
  */
-function readRebootInterruption(
+function isRestorable(session: typeof sessions.$inferSelect): boolean {
+  return session.kind === "terminal" && session.taskId === null;
+}
+
+type RestoreInfoLookup = () => Promise<Record<string, RestoreInfo>>;
+
+/**
+ * One `restoreInfo` request per host and pass, made when the first session is
+ * confirmed dead and shared by the rest, so a host that answers slowly or not
+ * at all costs the pass one wait. A failed request answers nothing: every
+ * session then exits plainly.
+ */
+function restoreInfoLookup(
   app: FastifyInstance,
   hostId: string,
+  rows: ActiveRow[],
+  livenessById: Record<string, SessionLiveness>,
+): RestoreInfoLookup {
+  let asked: Promise<Record<string, RestoreInfo>> | undefined;
+  const ask = async () => {
+    const ids = rows
+      .filter((r) => isRestorable(r.session))
+      .map((r) => String(r.session.id))
+      .filter((id) => livenessById[id] === "dead");
+    try {
+      return await resolveBackend(app, hostId).restoreInfo(ids);
+    } catch (err) {
+      app.log.info(
+        { err, hostId },
+        "session reconcile: host could not say whether it rebooted, treating exits as plain",
+      );
+      return {};
+    }
+  };
+  return () => (asked ??= ask());
+}
+
+/**
+ * Was this dead session killed by the HOST REBOOTING, rather than exiting on its
+ * own? Answered by the session's own host from its persisted state: it records
+ * the host boot it was last written under (host-boot-id.ts), and a different one
+ * now means the machine went down in between. Must run BEFORE `terminate()`
+ * below, which deletes that file. `null` (a plain exit) whenever any part is
+ * unknown.
+ */
+async function readRebootInterruption(
   session: typeof sessions.$inferSelect,
-): { agentSessionId: string | null } | null {
-  if (hostId !== LOCAL_HOST_ID || session.kind !== "terminal" || session.taskId !== null) {
-    return null;
+  restoreInfo: RestoreInfoLookup,
+): Promise<{ agentSessionId: string | null } | null> {
+  if (!isRestorable(session)) return null;
+  const info = (await restoreInfo())[String(session.id)];
+  return info?.rebooted ? { agentSessionId: info.agentSessionId } : null;
+}
+
+/** #2602 — a fresh reading (listing cache dropped); false unless it says "dead". */
+async function confirmDead(
+  app: FastifyInstance,
+  hostId: string,
+  sessionId: number,
+): Promise<boolean> {
+  invalidateOwnedScopesCache();
+  let recheck: SessionLiveness | undefined;
+  try {
+    recheck = (await resolveBackend(app, hostId).liveness([String(sessionId)]))[String(sessionId)];
+  } catch {
+    recheck = undefined;
   }
-  const currentBootId = readHostBootId();
-  if (currentBootId === null) return null;
-  const stored = readStoredRestoreInfo(app.pty.sessionsDir, String(session.id));
-  if (stored.hostBootId === null || stored.hostBootId === currentBootId) return null;
-  return { agentSessionId: stored.agentSessionId };
+  if (recheck === "dead") return true;
+  app.log.info(
+    { sessionId, hostId, recheck },
+    "session reconcile: liveness re-read did not confirm the session is dead, leaving it active",
+  );
+  return false;
 }
 
 async function reconcileRow(
@@ -179,6 +228,7 @@ async function reconcileRow(
   hostId: string,
   row: ActiveRow,
   livenessById: Record<string, SessionLiveness>,
+  restoreInfo: RestoreInfoLookup,
 ): Promise<void> {
   const liveness = livenessById[String(row.session.id)];
   // Issue #1265 — the destructive branch below requires an
@@ -211,22 +261,7 @@ async function reconcileRow(
   // #2602 — re-verify before the destructive step: the first reading may come
   // from a listing cached before the scope appeared. Only a second "dead"
   // flips the row; "alive"/"unknown" (or a failed re-read) leaves it active.
-  invalidateOwnedScopesCache();
-  let recheck: SessionLiveness | undefined;
-  try {
-    recheck = (await resolveBackend(app, hostId).liveness([String(row.session.id)]))[
-      String(row.session.id)
-    ];
-  } catch {
-    recheck = undefined;
-  }
-  if (recheck !== "dead") {
-    app.log.info(
-      { sessionId: row.session.id, hostId, recheck },
-      "session reconcile: liveness re-read did not confirm the session is dead, leaving it active",
-    );
-    return;
-  }
+  if (!(await confirmDead(app, hostId, row.session.id))) return;
 
   // Stop tracking our now-orphaned attach-client, if any (only
   // meaningful for a local session — a remote agent's own PtyManager
@@ -286,7 +321,17 @@ async function reconcileRow(
   // via DELETE /api/sessions/:id today never gets caught here either)
   // — losing this CAS just makes the in-flight tick consistent with
   // how every subsequent tick would already treat the row.
-  const interrupted = readRebootInterruption(app, hostId, row.session);
+  const interrupted = await readRebootInterruption(row.session, restoreInfo);
+  // A remote lookup takes a round trip, during which a terminal attach could
+  // have started a new program for this still-"active" row (A9 above): read
+  // once more so the flip below does not orphan it.
+  if (
+    hostId !== LOCAL_HOST_ID &&
+    isRestorable(row.session) &&
+    !(await confirmDead(app, hostId, row.session.id))
+  ) {
+    return;
+  }
   const flipped = app.db
     .update(sessions)
     .set({
