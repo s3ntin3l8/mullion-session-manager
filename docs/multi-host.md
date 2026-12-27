@@ -1095,7 +1095,8 @@ launched with permissions skipped (which a child spawned by an unattended
 coordinator is), the agent on the child's host records the trust for it first:
 in that host's own `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`),
 under the project's **main checkout** — the entry Claude itself writes for a
-worktree — so it covers every worktree cut from that checkout and the next
+worktree, spelled as Claude spells it (on macOS the on-disk casing, in Unicode
+NFC) — so it covers every worktree cut from that checkout and the next
 spawn finds it already trusted. The write takes the same lock Claude holds on
 that file and keeps every other entry as it was (the file is re-saved with
 2-space indentation). A launch **without**

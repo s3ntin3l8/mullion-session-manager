@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../../src/services/git-env.js";
 import {
+  claudeTrustKey,
   mergeClaudeTrustedPath,
   resolveClaudeGlobalConfigPath,
 } from "../../../src/services/hook-adapters/claude-trust.js";
@@ -114,9 +115,8 @@ describe("mergeClaudeTrustedPath", () => {
     expect(Object.keys(readProjects())).toEqual([checkout]);
   });
 
-  it("writes the key exactly as the filesystem spells it — never Unicode-normalised", () => {
-    // Claude matches keys byte for byte (verified against the real binary with
-    // an NFD directory on disk): an NFC-normalised key would never match it.
+  it("writes the key Claude does for a decomposed name: NFC on macOS, as spelled elsewhere", () => {
+    // Claude matches keys byte for byte; see normalizeKey for what it writes.
     const nfd = "re\u0301po"; // "répo", decomposed
     const dir = path.join(tmp, nfd);
     mkdirSync(dir);
@@ -125,7 +125,9 @@ describe("mergeClaudeTrustedPath", () => {
 
     mergeClaudeTrustedPath(dir, configPath);
 
-    expect(Object.keys(readProjects())).toEqual([realpathSync(dir)]);
+    const onDisk = realpathSync(dir);
+    const key = process.platform === "darwin" ? onDisk.normalize("NFC") : onDisk;
+    expect(Object.keys(readProjects())).toEqual([key]);
   });
 
   it("is idempotent across repeated launches", () => {
@@ -226,6 +228,37 @@ describe("mergeClaudeTrustedPath", () => {
     writeConfig({ projects: { [checkout]: "oops" } });
     mergeClaudeTrustedPath(worktree, configPath);
     expect(readProjects()[checkout]?.hasTrustDialogAccepted).toBe(true);
+  });
+});
+
+describe("claudeTrustKey", () => {
+  const nfd = "Cafe\u0301";
+  const nfc = "Caf\u00e9";
+  it.each<[NodeJS.Platform, string, string, string, string?]>([
+    ["darwin", "a differently-cased path", "/u/x/projects/foo", "/u/x/Projects/foo"],
+    ["darwin", "a decomposed name", `/u/x/${nfd}`, `/u/x/${nfd}`, `/u/x/${nfc}`],
+    ["linux", "a decomposed name", `/u/x/${nfd}`, `/u/x/${nfd}`],
+    ["linux", "a POSIX path", "/srv/My Repo\\a", "/srv/My Repo\\a"],
+    ["win32", "separators", "C:\\a\\b", "C:\\a\\b", "C:/a/b"],
+  ])("%s: %s", (platform, _label, given, onDisk, key = onDisk) => {
+    expect(claudeTrustKey(given, platform, () => onDisk)).toBe(key);
+  });
+
+  it("falls back to the resolved path when realpath fails", () => {
+    const fail = () => {
+      throw new Error("ENOENT");
+    };
+    expect(claudeTrustKey("/gone/./dir", "linux", fail)).toBe(path.resolve("/gone/dir"));
+  });
+
+  // Only a case-insensitive volume can reach a directory by the wrong casing.
+  const caseInsensitive = existsSync(os.tmpdir().toUpperCase());
+  it.skipIf(!caseInsensitive)("writes the on-disk casing for a wrongly-cased cwd", () => {
+    writeConfig({ projects: {} });
+
+    mergeClaudeTrustedPath(path.join(tmp, "CHECKOUT"), configPath);
+
+    expect(Object.keys(readProjects())).toEqual([checkout]);
   });
 });
 
