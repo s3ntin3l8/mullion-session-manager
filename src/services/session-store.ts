@@ -1,8 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
 import type { getDb } from "../db/client.js";
 import { projects, sessions } from "../db/schema.js";
-import { decideSessionGithubRole } from "./session-github-role.js";
 
 type Db = ReturnType<typeof getDb>;
 /** A database or an open transaction on it (the writes a route batches). */
@@ -26,40 +24,6 @@ export function getSessionRow(db: DbOrTx, id: number): SessionRow | undefined {
 export function getProjectRow(db: Db, id: number): ProjectRow | undefined {
   const [row] = db.select().from(projects).where(eq(projects.id, id)).all();
   return row;
-}
-
-// Tolerant: a corrupt `env` column must not block replacing the session.
-function parseEnv(raw: string | null): Record<string, string> | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * What a REPLACEMENT session (promote, restore) launches with from the row it
- * replaces. Where it runs and what conversation it resumes stay the caller's.
- */
-export function replacementLaunchOptions(app: FastifyInstance, row: SessionRow) {
-  return {
-    projectId: row.projectId,
-    command: row.command,
-    name: row.name ?? undefined,
-    nameLocked: row.nameLocked,
-    skipPermissions: row.skipPermissions ?? undefined,
-    model: row.model ?? undefined,
-    smallModel: row.smallModel ?? undefined,
-    env: parseEnv(row.env),
-    // A replaced child relaunches with the constraints it had.
-    background: row.parentSessionId !== null ? true : undefined,
-    // #4628 — and with the GitHub access it had.
-    githubRole: decideSessionGithubRole(app, row),
-  };
 }
 
 /** Every session row matching all the given filters (none → the whole table). */

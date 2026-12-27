@@ -26,7 +26,6 @@ import {
   renameSessionRow,
   setSessionWatchPr,
   setProjectDevServerUrlIfUnset,
-  replacementLaunchOptions,
 } from "../services/session-store.js";
 import { ensurePreviewSyncTick, stopPreviewSyncTick } from "../services/git-worktree.js";
 import { getStoredSettings } from "../services/settings.js";
@@ -92,6 +91,7 @@ import { sessionCwdOnHost } from "../services/session-host.js";
 import { noteHostReachable, warnHostThrottled } from "../services/host-warn-throttle.js";
 import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
 import { readRateLimitResetAt } from "../services/rate-limit-reset.js";
+import { replacementLaunchOptions } from "./sessions-restore.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const LIVE_STATUS_BUSY_MESSAGE = "host busy, reporting default live status for its sessions";
