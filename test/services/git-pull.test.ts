@@ -116,14 +116,14 @@ describe("runGitPull (issue #745)", () => {
     });
 
     it("names the files the pull would overwrite, and never calls it cut off", async () => {
-      cloneBehindUpstream(["a.txt", "b.txt", "c.txt", "d.txt", "é.txt"]);
-      for (const file of ["a.txt", "b.txt", "c.txt", "d.txt", "é.txt"]) write(file, "mine");
+      cloneBehindUpstream(["a.txt", "b.txt", "c.txt", "d.txt", "a-é.txt"]);
+      for (const file of ["a.txt", "b.txt", "c.txt", "d.txt", "a-é.txt"]) write(file, "mine");
       const before = head();
       const refused = {
         branch: "main",
         pulled: false,
         reason: "dirty-tree",
-        detail: "Untracked files in the way: a.txt, b.txt, c.txt and 2 more",
+        detail: "Untracked files in the way: a-é.txt, a.txt, b.txt and 2 more",
       };
       expect(await runGitPull(tmpDir)).toEqual(refused);
       expect(await runGitPull(tmpDir)).toEqual(refused);

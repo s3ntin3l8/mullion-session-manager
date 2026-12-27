@@ -399,11 +399,7 @@ async function pullCheckedOutBranch(
   }
 
   // Fast-forward merge upstream
-  const mergeRes = await runGitOnWorktree(
-    cwd,
-    ["-c", "core.quotePath=false", "merge", "--ff-only", target],
-    mergeTimeoutMs,
-  );
+  const mergeRes = await runGitOnWorktree(cwd, ["merge", "--ff-only", target], mergeTimeoutMs);
   if (mergeRes.code === 0) {
     await clearPullTarget(cwd);
     return { pulled: true };
