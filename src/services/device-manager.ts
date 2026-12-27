@@ -357,6 +357,10 @@ const EMULATOR_PORT_MAX = 5682;
 // for the test that pins the bound.
 export const REVERSE_REMOVE_TIMEOUT_MS = 2_000;
 
+// The longest a server shutdown waits for devices to let go. Above the WDA
+// runner's 5 s SIGTERM grace, so a stubborn xcodebuild still gets its SIGKILL.
+export const DETACH_TIMEOUT_MS = 8_000;
+
 /** `promise`, or a rejection once `ms` has passed. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -497,6 +501,9 @@ export class Device {
    * scrcpy's clipboardAutosync enabled — see setClipboard()'s own doc
    * comment). */
   private clipboardCache: string | null = null;
+  /** Set by detach() at server shutdown: from then on nothing may stop the
+   * scope, so the next run can reattach to the emulator. */
+  private detached = false;
   /** Set at the start of spawn(), read (and released) by teardownProcess() —
    * whichever teardown path fires (an in-flight spawn() failing partway
    * through, kill(), or handleExit() after an unexpected scrcpy exit) needs
@@ -1059,7 +1066,7 @@ export class Device {
    * was never created under this id in the first place. The adb server
    * connection itself is deliberately left alone too — see kill()'s own
    * comment on why disconnect() never happens here either. */
-  private async teardownProcess(): Promise<void> {
+  private async teardownProcess(keepScope = this.detached): Promise<void> {
     // Before adb.close(): the removal goes over the same connection. All ports
     // at once, each bounded: on a device that already dropped off adb a request
     // would otherwise wait on a transport that never answers, so the whole
@@ -1087,6 +1094,7 @@ export class Device {
     } catch {
       // Same best-effort posture.
     }
+    if (keepScope) return;
     if (this.kind === "emulator") {
       // Throws (leaving the marker AND the port allocated) when the scope could not
       // be confirmed gone — a freed port would let a second emulator collide with a
@@ -1214,6 +1222,8 @@ export class Device {
   }
 
   private handleExit(): void {
+    // The exit our own detach() caused, not the emulator's.
+    if (this.detached) return;
     this.status = "exited";
     for (const listener of this.exitListeners) {
       // One throwing listener must not starve the rest (same as pumpClipboard).
@@ -1298,8 +1308,17 @@ export class Device {
    * device row — mirrors PtyManager.kill() vs terminate()'s split; the
    * DeviceManager caller decides which it wants. */
   async kill(): Promise<void> {
-    await this.teardownProcess();
+    // An explicit Stop or Delete stops the scope even after a detach().
+    await this.teardownProcess(false);
     this.status = "exited";
+  }
+
+  /** Closes the scrcpy/adb connections and leaves the emulator's scope, marker
+   * and port as they are. Also covers a spawn() still booting, whose failure
+   * cleanup runs after this. */
+  async detach(): Promise<void> {
+    this.detached = true;
+    await this.teardownProcess();
   }
 }
 
@@ -1793,16 +1812,16 @@ export class DeviceManager {
     this.iosDevices.delete(id);
   }
 
-  async killAll(): Promise<void> {
-    // Every id here already has a live in-memory Device (this.devices'
-    // own keys), so kill()'s `kind` argument only matters on its
-    // no-in-memory-Device fallback path and is never actually consulted
-    // here — passed through anyway (rather than a placeholder) so this
-    // reads correctly on its own, without relying on that fact.
-    await Promise.all([
-      ...[...this.devices.entries()].map(([id, device]) => this.kill(id, device.kind)),
-      ...[...this.iosDevices].map(([id, device]) => this.kill(id, device.kind, "ios")),
+  /** Server shutdown: lets go of every device without stopping an emulator or a
+   * simulator, the same as PtyManager.killAll() leaving dtach masters running.
+   * Host processes that are our children (idb_companion, xcodebuild, syslog)
+   * are still stopped. */
+  async detachAll(): Promise<void> {
+    const detaching = Promise.allSettled([
+      ...[...this.devices.values()].map((device) => device.detach()),
+      ...[...this.iosDevices.values()].map((device) => device.kill(true)),
     ]);
+    await withTimeout(detaching, DETACH_TIMEOUT_MS).catch(() => {});
   }
 
   /** Pairs with a device over adb wireless debugging (Android 11+'s

@@ -246,7 +246,7 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
   app.decorate("deviceDiscovery", discovery);
 
   app.addHook("onClose", async () => {
-    await manager.killAll();
+    await manager.detachAll();
     discovery.stop();
   });
 });

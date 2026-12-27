@@ -134,7 +134,7 @@ describe("Device.spawn() — an adb transport replaced while the emulator comes 
     await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"), { timeout: 5000 });
     expect(mockCreateAdb).toHaveBeenCalledTimes(1);
     expect(mockCreateAdb).toHaveBeenCalledWith({ serial: "emulator-5554" });
-    await manager.killAll();
+    await manager.detachAll();
   });
 
   it("names the last state when the serial never comes online", async () => {
@@ -166,7 +166,7 @@ describe("Device.spawn() — an adb transport replaced while the emulator comes 
     expect(stale.close).toHaveBeenCalled();
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
     expect(mockStart).toHaveBeenCalledTimes(1);
-    await manager.killAll();
+    await manager.detachAll();
   });
 });
 
@@ -196,7 +196,7 @@ describe("one-shot actions on a transport adb replaced while streaming (#3737)",
     // The next action runs on the recovered connection as is.
     await expect(manager.getDriver("1")!.logs({})).resolves.toBe("logcat output");
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
-    await manager.killAll();
+    await manager.detachAll();
   });
 
   it("shares one reconnect between concurrent actions on the same dead transport", async () => {
@@ -207,7 +207,7 @@ describe("one-shot actions on a transport adb replaced while streaming (#3737)",
     const driver = manager.getDriver("1")!;
     await Promise.all([driver.logs({}), driver.logs({}), driver.key(4)]);
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
-    await manager.killAll();
+    await manager.detachAll();
   });
 
   it("retries only once, so a device whose fresh transport also fails still reports the error", async () => {
@@ -222,7 +222,7 @@ describe("one-shot actions on a transport adb replaced while streaming (#3737)",
     await expect(manager.getDriver("1")!.logs({})).rejects.toThrow(STALE);
     expect(mockCreateAdb).toHaveBeenCalledTimes(2);
     expect(second.spawnWaitText).toHaveBeenCalledTimes(1);
-    await manager.killAll();
+    await manager.detachAll();
   });
 });
 

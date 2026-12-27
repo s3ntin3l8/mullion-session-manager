@@ -210,7 +210,10 @@ the `platforms` list is unchanged either way.
 
 **How it works (`simctl` + `idb_companion`).** `xcrun simctl` handles simulator
 lifecycle (`boot`, `bootstatus -b`, `shutdown` — `stop()` shuts the simulator
-down only if this Mullion process booted it, and never deletes or erases it),
+down only if this Mullion process booted it, and never deletes or erases it; a
+server shutdown or restart leaves it running and only stops the `idb_companion`
+process and its streams, while a physical iPhone's `xcodebuild` and syslog
+processes are stopped),
 screenshots (`simctl io <udid> screenshot --type=png <file>`, see below), logs
 (`simctl spawn <udid> log show --last 5m --style compact`), and clipboard
 (`pbcopy`/`pbpaste`, over stdin/stdout).
@@ -450,8 +453,13 @@ deliberately a **separate** implementation from `PtyManager`/
   **reattaches** to it: the `devices.port` DB column persists the adb port
   `Device.spawn()` allocated (written immediately, before the scope is even
   launched, via `DeviceManagerOptions.onPortAssigned` — see that field's own
-  comment on why immediately rather than after boot succeeds). When
-  `getOrCreate()` finds a scope still running (`isScopeAlive()`) with no
+  comment on why immediately rather than after boot succeeds). A server
+  shutdown (`DeviceManager.detachAll()`, issue #4412) only closes the scrcpy
+  and adb connections and leaves the scope, marker file and port in place, an
+  emulator still booting included, so a shutdown never stops an emulator; the
+  explicit Stop and Delete actions still do. A physical Android phone's connection is closed the same way
+  a Stop closes it. Nothing is reattached at boot: that happens on first use.
+  When `getOrCreate()` finds a scope still running (`isScopeAlive()`) with no
   in-memory `Device` to represent it, it reconstructs the `emulator-<port>`
   serial from that persisted port and confirms the serial is still live on
   `adb devices` — awaited, so a confirmed-gone process (the emulator itself

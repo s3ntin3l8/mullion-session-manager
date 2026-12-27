@@ -116,6 +116,8 @@ export class IosSimulatorDriver implements DeviceDriver {
   /** True only when THIS process booted the simulator. Not persisted: after a
    * Mullion restart the simulator is left running. */
   private bootedByUs = false;
+  /** Set by a stop(true) at server shutdown: the simulator stays up. */
+  private keepRunning = false;
   private pollTimer: NodeJS.Timeout | null = null;
   private polling = false;
   private exited = false;
@@ -247,7 +249,7 @@ export class IosSimulatorDriver implements DeviceDriver {
   /** A stop() landed while start() was in flight. stop() could not shut down a
    * boot that had not returned yet, so finish that here, then stay exited. */
   private async abandonStart(): Promise<void> {
-    if (this.bootedByUs) {
+    if (this.bootedByUs && !this.keepRunning) {
       try {
         await this.simctl(["shutdown", this.udid]);
       } catch (err) {
@@ -264,14 +266,15 @@ export class IosSimulatorDriver implements DeviceDriver {
     }
   }
 
-  /** Shuts the simulator down ONLY when this process booted it; never
-   * deletes or erases. */
-  async stop(): Promise<void> {
+  /** Shuts the simulator down ONLY when this process booted it and
+   * `keepRunning` is not set; never deletes or erases. */
+  async stop(keepRunning = false): Promise<void> {
+    this.keepRunning = keepRunning;
     this.teardownEpoch++;
     this.stopPolling();
     this.stopVideo();
     try {
-      if (this.bootedByUs) {
+      if (this.bootedByUs && !keepRunning) {
         try {
           await this.simctl(["shutdown", this.udid]);
         } catch (err) {
