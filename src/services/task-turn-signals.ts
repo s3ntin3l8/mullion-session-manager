@@ -55,7 +55,7 @@ export function turnFinishedSinceClaim(
 // at `derived.status === "background"` forever: nothing re-stamps
 // `backgroundTasksAt` after the final turn, and the stale-latch sweep (busy
 // TTL, default 2h, PLUS a PTY-silence requirement any later redraw breaks)
-// can't beat the claim-anchored budget. Only shell tasks are excused —
+// can't beat the task budget. Only shell tasks are excused —
 // outstanding agent/MCP work still blocks the handoff (issue #428).
 // A worker with no commits past base is never handed off on this path: it is
 // mid-work behind a long job, and the budget deadline (when one is set; `0` is

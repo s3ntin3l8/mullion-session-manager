@@ -512,7 +512,7 @@ function FileEditorBody({
           });
       }
     },
-    [loadDir],
+    [loadDir, checkout],
   );
   const mutations = useFileTreeMutations({ projectId, sessionId, hostId, onChanged: relist });
 

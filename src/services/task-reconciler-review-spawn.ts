@@ -290,22 +290,25 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           // no-progress. Release the claim so the next tick can retry.
           const headSha = ci !== undefined && "headSha" in ci ? ci.headSha : null;
           const baseRef = ci !== undefined && "headSha" in ci ? ci.baseRef : undefined;
-          if (
-            headSha !== null &&
-            ((await holdForUnpushedHead(
-              app,
-              task,
-              headSha,
-              now,
-              {
-                backoff: draftPrRetryBackoff,
-                push: (compared) => maybeOpenDraftPR(app, task, project, compared),
-              },
-              baseRef,
-            )) ||
-              // #4468 — a behind worktree is fast-forwarded to the head first.
-              (await holdForBehindWorktree(app, task, headSha)))
-          ) {
+          // With no head to compare, a `head-diverged` park stands on its own.
+          // With one, the hold below decides, and clears the park on a match.
+          const held =
+            headSha === null
+              ? task.needsHumanReason === "head-diverged"
+              : (await holdForUnpushedHead(
+                  app,
+                  task,
+                  headSha,
+                  now,
+                  {
+                    backoff: draftPrRetryBackoff,
+                    push: (compared) => maybeOpenDraftPR(app, task, project, compared),
+                  },
+                  baseRef,
+                )) ||
+                // #4468 — a behind worktree is fast-forwarded to the head first.
+                (await holdForBehindWorktree(app, task, headSha));
+          if (held) {
             app.db
               .update(tasks)
               .set({ reviewSpawnClaimedAt: null })

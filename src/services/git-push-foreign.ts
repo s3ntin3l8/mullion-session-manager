@@ -10,6 +10,10 @@ const READ_TIMEOUT_MS = 30_000;
 const REFLOG_CHUNK = 200;
 const MAX_NAMED = 10;
 
+/** How every `ForeignCommits.detail` starts: task-unpushed-hold.ts clears the
+ * recorded error by it once the divergence resolves. */
+export const FOREIGN_PUSH_ERROR_PREFIX = "Not pushed: ";
+
 export interface ForeignCommits {
   /** Full shas, newest first. Empty when the two branches could not be compared. */
   shas: string[];
@@ -89,7 +93,7 @@ export async function compareWithRemote(
     foreign: {
       shas: [],
       remoteSha,
-      detail: `Not pushed: could not compare ${branch} with origin/${branch}, so the push might delete commits the worktree never had. Fetch and rebase onto origin/${branch}, then push again.`,
+      detail: `${FOREIGN_PUSH_ERROR_PREFIX}could not compare ${branch} with origin/${branch}, so the push might delete commits the worktree never had. Fetch and rebase onto origin/${branch}, then push again.`,
     },
   });
 
@@ -147,7 +151,7 @@ export async function compareWithRemote(
     foreign: {
       shas: left,
       remoteSha,
-      detail: `Not pushed: origin/${branch} has ${left.length} commit${left.length === 1 ? "" : "s"} the worktree never had, which the push would delete: ${names.join("; ")}${more}. Fetch and rebase onto origin/${branch}, then push again.`,
+      detail: `${FOREIGN_PUSH_ERROR_PREFIX}origin/${branch} has ${left.length} commit${left.length === 1 ? "" : "s"} the worktree never had, which the push would delete: ${names.join("; ")}${more}. Fetch and rebase onto origin/${branch}, then push again.`,
     },
   };
 }

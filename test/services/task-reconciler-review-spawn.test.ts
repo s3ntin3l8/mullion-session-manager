@@ -233,6 +233,26 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       return { app, ...(await claimWithPR(app)) };
     }
 
+    it("does not spawn into a head-diverged park when the head cannot be read", async () => {
+      const { app, taskId } = await openAndClaimWithPR();
+      mockResolveRepoRef.mockResolvedValue(null);
+      // Already reviewing: entering it from `in_progress` would reset the park.
+      await setTask(app, taskId, {
+        status: "reviewing",
+        reviewingAt: new Date(),
+        needsHumanReason: "head-diverged",
+      });
+
+      await reconcileTasks(app);
+      const row = await tick(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.reviewSessionId).toBeNull();
+      expect(row.reviewSpawnClaimedAt).toBeNull();
+
+      await setTask(app, taskId, { needsHumanReason: null });
+      expect((await tick(app, taskId)).reviewSessionId).not.toBeNull();
+    });
+
     // The first CI lookup on the head: no runs yet, a run still going, or the
     // lookup itself throwing (with the warning it logs while waiting, and the
     // one it logs once it spawns anyway past the deadline).

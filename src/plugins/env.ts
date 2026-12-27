@@ -538,8 +538,9 @@ export const schema = {
       default: 2,
       minimum: 1,
     },
-    // Phase 6 Task Master safety envelope (6.2/#215) — wall-clock minutes a
-    // claim gets before the reconciler force-fails it and terminates its
+    // Phase 6 Task Master safety envelope (6.2/#215) — counted minutes
+    // (host-reachable time since dispatch) a task gets before the
+    // reconciler force-fails it and terminates its
     // session, regardless of what the agent is doing. 0 = unlimited (opt
     // out of the budget entirely) — the inverse of MULLION_TASK_MAX_CONCURRENT's
     // 0, which means "never." Default 120: generous enough for a real

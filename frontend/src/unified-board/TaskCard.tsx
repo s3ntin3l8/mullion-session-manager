@@ -885,6 +885,7 @@ export function TaskCard({
         !returnText &&
         task.needsHumanReason !== "review-inconclusive" &&
         task.needsHumanReason !== "off-branch" &&
+        task.needsHumanReason !== "rate-limited" &&
         !isCiHoldReason(task.needsHumanReason) && (
           <div
             className={
