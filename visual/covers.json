@@ -82,7 +82,8 @@
   ],
   "tasks-pr-blocked": [
     "frontend/src/TaskActions.tsx",
-    "frontend/src/unified-board/awaitingMerge.ts"
+    "frontend/src/unified-board/awaitingMerge.ts",
+    "frontend/src/unified-board/TaskCard.tsx"
   ],
   "tasks-merge-cancelled": [
     "frontend/src/right-sidebar/RerunFailedJobsButton.tsx",
