@@ -839,6 +839,7 @@ async function clearRebaseHoldIfWorkerFinished(
     .where(eq(tasks.id, task.id))
     .run();
   task.rebaseStartedAt = null;
+  task.rebaseInterruptedBy = null;
   app.log.info(
     { taskId: task.id, sessionId: session.id },
     "task reconcile: rebase worker finished — ending the auto-rebase review hold-back",

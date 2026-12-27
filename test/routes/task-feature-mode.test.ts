@@ -149,6 +149,17 @@ describe("feature mode (#4619)", () => {
     expect(listed.json()[0]).toMatchObject({ featureMode: true });
   });
 
+  it("reads every page of the epic's sub-issues", async () => {
+    const part = (number: number, state: string) => ({ number, state, html_url: url(number) });
+    const first = Array.from({ length: 100 }, (_, i) => part(200 + i, "closed"));
+    github.request.mockImplementation(async (...args: unknown[]) => {
+      const path = String(args[4]);
+      if (!path.includes("/sub_issues")) return epic;
+      return path.endsWith("&page=1") ? first : [part(400, "open")];
+    });
+    expect((await start()).statusCode).toBe(200);
+  });
+
   it("queues an existing parked task without touching the label", async () => {
     const id = add(7, { status: "backlog" });
     // Ingested by a webhook: no parent stored yet.

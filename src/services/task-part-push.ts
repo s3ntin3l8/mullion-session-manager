@@ -279,6 +279,7 @@ async function pushAndOpen(
     },
     clearHold: store.clear,
     pushed: () => undefined,
+    diverged: async () => undefined,
   };
   const pushed = await pushBranchThroughGate(app, opts.view, project, opts.hostId, notes);
   if (!pushed.ok) return pushed;

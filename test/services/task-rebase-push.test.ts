@@ -22,8 +22,12 @@ const m = vi.hoisted(() => ({
   prompt: vi.fn(),
   sha: vi.fn(),
   inProgress: vi.fn(),
+  paused: vi.fn(),
 }));
 
+vi.mock("../../src/services/github-project-pause.js", () => ({
+  isProjectGitHubPaused: m.paused,
+}));
 vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveRepoRef: m.repo,
@@ -77,6 +81,7 @@ beforeEach(() => {
   m.prompt.mockReset().mockResolvedValue("typed");
   m.sha.mockReset().mockImplementation(async () => "sha-new");
   m.inProgress.mockReset().mockResolvedValue(false);
+  m.paused.mockReset().mockResolvedValue(false);
 });
 afterEach(async () => {
   await closeOpenApps();
@@ -105,6 +110,18 @@ describe("pushFinishedRebases", () => {
     expect(m.push).toHaveBeenCalledTimes(1);
     expect(m.push.mock.calls[0]![1]).toMatchObject({ id: task.id });
     // Settled: the next tick does not push again.
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads and pushes nothing while GitHub is paused, and pushes after", async () => {
+    const { app, task } = await setup("p-rp-paused");
+    m.paused.mockResolvedValue(true);
+    await pushFinishedRebases(app);
+    expect(m.sha).not.toHaveBeenCalled();
+    expect(m.push).not.toHaveBeenCalled();
+    expect(getTask(app, task.id).rebaseInterruptedBy).toBe("github-rate-limit");
+    m.paused.mockResolvedValue(false);
     await pushFinishedRebases(app);
     expect(m.push).toHaveBeenCalledTimes(1);
   });

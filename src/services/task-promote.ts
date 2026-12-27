@@ -172,6 +172,8 @@ export interface PushNotes {
   hold(change: WorkflowChange): void;
   clearHold(): void;
   pushed(sha: string | null): void;
+  /** The remote branch has commits the worktree never had. */
+  diverged(hostId: string, remoteHeadSha: string | undefined): Promise<void>;
 }
 
 function taskPushNotes(app: FastifyInstance, task: TaskRow): PushNotes {
@@ -183,6 +185,7 @@ function taskPushNotes(app: FastifyInstance, task: TaskRow): PushNotes {
       recordTaskPush(app, task.id, sha);
       clearDivergedPark(app, task);
     },
+    diverged: (hostId, remoteHeadSha) => parkDiverged(app, task, hostId, remoteHeadSha),
   };
 }
 
@@ -722,7 +725,7 @@ async function pushForPromotion(
   // #4409 — checked before the stderr patterns: this detail quotes commit subjects.
   if (value.foreignRemoteCommits) {
     const detail = value.detail ?? "The pull request branch has commits the worktree never had";
-    await parkDiverged(app, task, worktreeHostId, value.remoteHeadSha);
+    await notes.diverged(worktreeHostId, value.remoteHeadSha);
     notes.syncError(detail);
     return { ok: false, reason: "push-failed", detail };
   }

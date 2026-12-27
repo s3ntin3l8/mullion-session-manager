@@ -27,7 +27,8 @@ export function coresText(resources: HostResources): string {
       ? `Tasks may use ${total}`
       : `Tasks use ${amount(readings.reduce((sum, busy) => sum + busy, 0))} of ${total}`;
   const borrowed = coresForAll - guaranteedCores;
-  if (!(borrowed > 0)) return use;
+  // Also off when the amount would read "0".
+  if (!(Math.round(borrowed * 10) > 0)) return use;
   return `${use} (${amount(guaranteedCores)} guaranteed, ${amount(borrowed)} borrowed)`;
 }
 

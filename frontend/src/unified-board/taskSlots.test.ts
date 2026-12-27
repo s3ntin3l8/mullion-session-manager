@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Host, Task } from "../api/index.js";
+import type { HostResources } from "../../../src/shared/types.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
 import { makeHost, makeTask } from "../test/fixtures.js";
 import { CAPACITY_STALE_AFTER_MS } from "../hostCapacity.js";
@@ -211,7 +212,7 @@ describe("shownHostDots", () => {
 
 describe("cores for tasks (#4349)", () => {
   const session = { busyCores: 9.8, share: 16, workers: 16, working: true };
-  const resources = {
+  const resources: HostResources = {
     coresForAll: 25,
     guaranteedCores: 19,
     borrowCores: 28,
@@ -225,7 +226,7 @@ describe("cores for tasks (#4349)", () => {
   const tasks = [11, 12, 13, 14, null].map((sessionId, i) =>
     makeTask({ id: i + 1, status: "in_progress", workerHostId: "a", sessionId }),
   );
-  const row = (over: Partial<typeof resources> | null, ageMs = 0) => {
+  const row = (over: Partial<HostResources> | null, ageMs = 0) => {
     const base = host("a", 1, { ageMs });
     const capacity =
       over === null ? base.capacity : { ...base.capacity!, resources: { ...resources, ...over } };
@@ -245,11 +246,13 @@ describe("cores for tasks (#4349)", () => {
 
   it("leaves out the parentheses without borrowing", () => {
     expect(row({ coresForAll: 19 }).cores).toBe("Tasks use 14.2 of 19 cores");
+    // Nor where the borrowed amount would read "0".
+    expect(row({ coresForAll: 19.04 }).cores).toBe("Tasks use 14.2 of 19 cores");
   });
 
   it("shows the share and leaves out an unknown use", () => {
     const { cores, taskShares } = row({
-      sessions: { "11": { ...session, busyCores: null, share: 1, workers: 1 } } as never,
+      sessions: { "11": { ...session, busyCores: null, share: 1, workers: 1 } },
     });
     expect(cores).toBe("Tasks may use 25 cores (19 guaranteed, 6 borrowed)");
     expect(taskShares.get(1)).toBe("share 1 core · 1 test worker");

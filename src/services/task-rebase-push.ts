@@ -207,12 +207,6 @@ async function sweepTask(
     attempts.set(task.id, state);
   }
   if (state.settled) return false;
-  // #4285 — while the pause lasts no read below is even attempted.
-  if (await isProjectGitHubPaused(app, project)) {
-    noteRebaseOutage(app, task, "github-rate-limit");
-  }
-  if (Date.now() < state.retryAfter) return false;
-
   // Past its window (or ended early) the attempt's worker need not be alive,
   // and the push is held to the stricter conditions below.
   const late = startedAt === null || Date.now() - startedAt.getTime() >= REBASE_ATTEMPT_STALE_MS;
@@ -226,6 +220,12 @@ async function sweepTask(
     if (late) state.retryAfter = Date.now() + RETRY_BACKOFF_MS;
     return skip(reason);
   };
+  // #4285 — while the pause lasts no read below is even attempted.
+  if (await isProjectGitHubPaused(app, project)) {
+    noteRebaseOutage(app, task, "github-rate-limit");
+    return skipForNow("GitHub's rate limit is in effect");
+  }
+  if (Date.now() < state.retryAfter) return false;
   if (!task.worktreePath || !task.branchName) {
     return skipForNow("the task has no worktree or branch on record");
   }
