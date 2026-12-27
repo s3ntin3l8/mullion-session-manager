@@ -48,12 +48,10 @@ export type ApproveOutcome =
         | "push-forbidden";
       detail?: string;
     }
-  // The promotion (push + PR) succeeded, but the task moved out of
-  // "reviewing" (a concurrent reject, most plausibly) before the CAS write
-  // below could land — the PR is real and left open; there is nothing to
-  // roll back (see task-promote.ts's own doc comment on the narrower "PR
-  // already exists" retry case this is adjacent to).
-  | { ok: false; reason: "cas-lost"; prUrl: string; prNumber: number };
+  // The task moved on: it left "reviewing", or (auto-approve only) its review
+  // changed. With `prUrl` the promotion had already succeeded — the PR is real
+  // and left open; there is nothing to roll back.
+  | { ok: false; reason: "cas-lost"; prUrl?: string; prNumber?: number };
 
 export interface ApproveOptions {
   /** A human chose to have Mullion's open review threads resolved (#4647). */
@@ -66,13 +64,10 @@ export interface ApproveOptions {
  * factored out so the auto-approve sweep (task-reconciler.ts) can call the
  * identical implementation with `via: "auto-approve"` instead of via HTTP.
  *
- * Deliberately does NOT check `canTransition`/re-read the task's current
- * status before promoting: the CAS write below (`WHERE status =
- * "reviewing"`) is the actual race guard, and every caller either already
- * validated the transition is legal (the route, via `canTransition`) or
- * only ever selects `status = "reviewing"` rows in the first place (the
- * sweep's own candidate query) — a second check here would just duplicate
- * one of those without closing any gap the CAS doesn't already close.
+ * The CAS write below (`WHERE status = "reviewing"`) is the race guard.
+ * Auto-approve also requires the review it decided on to be unchanged (a
+ * re-review leaves the status alone), and checks that before promoting too.
+ * A person's approve overrides a pending review.
  */
 export async function approveTask(
   app: FastifyInstance,
@@ -99,6 +94,24 @@ async function promoteAndComplete(
   if (note !== null) {
     parkOffBranch(app, task, note);
     return { ok: false, reason: "off-branch", detail: note };
+  }
+  const stillDue = and(
+    eq(tasks.id, task.id),
+    eq(tasks.status, "reviewing"),
+    ...(via === "auto-approve"
+      ? (
+          [
+            "lastReviewVerdict",
+            "lastReviewVerdictAt",
+            "reviewSessionId",
+            "reviewRunId",
+            "reviewingAt",
+          ] as const
+        ).map((key) => sql`${tasks[key]} IS ${sql.param(task[key], tasks[key])}`)
+      : []),
+  );
+  if (via === "auto-approve" && !app.db.select().from(tasks).where(stillDue).get()) {
+    return { ok: false, reason: "cas-lost" };
   }
   const promotion = await promoteTaskToPR(app, task, project, resolveTaskWorkerHost(app, task));
   if (!promotion.ok) return promotion;
@@ -140,7 +153,7 @@ async function promoteAndComplete(
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "reviewing")))
+    .where(stillDue)
     .returning()
     .all();
   if (!updated) {

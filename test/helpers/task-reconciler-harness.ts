@@ -796,6 +796,7 @@ export async function createAutoApproveCandidate(
     title: string;
     prTitle: string | null;
     lastReviewVerdict: string | null;
+    lastReviewVerdictAt: Date | null;
     reviewSessionId: number | null;
     reviewFindingsIngestedSessionId: number | null;
     reviewRunId: string | null;

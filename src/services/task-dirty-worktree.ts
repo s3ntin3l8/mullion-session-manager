@@ -65,8 +65,8 @@ export function clearDirtyWorktreeHold(app: FastifyInstance, taskId: number): vo
  * One auto-approve attempt's worktree outcome. Three consecutive `dirty-tree`
  * results park the task; any other outcome breaks the streak, and an outcome
  * that got past the dirty check (the tree was clean) also clears the reason.
- * `no-worktree` and `remote-not-supported` could not read the tree, so they
- * break the streak without claiming it is clean.
+ * `no-worktree`, `remote-not-supported` and `cas-lost` (which may come before
+ * the tree is read) break the streak without claiming it is clean.
  */
 export function noteAutoApproveWorktree(
   app: FastifyInstance,
@@ -90,7 +90,7 @@ export function noteAutoApproveWorktree(
       .run();
     return;
   }
-  if (reason === "no-worktree" || reason === "remote-not-supported") {
+  if (reason === "no-worktree" || reason === "remote-not-supported" || reason === "cas-lost") {
     dirtyTreeStreak.delete(task.id);
     return;
   }
