@@ -55,6 +55,11 @@ export function planFeatureFinish(
   return { close, closeEpic: complete && !left };
 }
 
+// `since` is compared with GitHub's clock, in whole seconds; `mergedAt` is this
+// host's, and may be ahead. The marker is the task's own, so reaching further
+// back cannot match anything else.
+const CLOCK_SKEW_MS = 60 * 60_000;
+
 const UNSTARTED: TaskStatus[] = ["backlog", "ready", "claimed", "failed"];
 
 /** The sub-issue's own task, unless a worker holds it, which the hold rules out. */
@@ -102,7 +107,7 @@ async function finishFeature(app: FastifyInstance, task: TaskRow, project: Proje
   // The comment first, and only once: a retry after a failed close finds it.
   const close = async (number: number, text: string) => {
     if ((await getIssueState(token, owner, name, number)).state === "closed") return;
-    const since = task.mergedAt!.toISOString();
+    const since = new Date(task.mergedAt!.getTime() - CLOCK_SKEW_MS).toISOString();
     const comments = await listIssueComments(token, owner, name, number, { since });
     if (!comments.some((c) => c.body.includes(marker))) {
       await createComment(token, owner, name, number, `${marker}\n${text}`);

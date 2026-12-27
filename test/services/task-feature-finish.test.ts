@@ -74,7 +74,7 @@ describe("processFeatureFinishes", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let projectId: number;
   let closed: Set<number>;
-  let comments: Map<number, string[]>;
+  let comments: Map<number, { body: string; updatedAt: number }[]>;
 
   beforeAll(async () => {
     fs.rmSync(tmpDb, { force: true });
@@ -110,11 +110,17 @@ describe("processFeatureFinishes", () => {
     github.getIssueState.mockImplementation(async (_t, _o, _r, n: number) => ({
       state: closed.has(n) ? "closed" : "open",
     }));
-    github.listIssueComments.mockImplementation(async (_t, _o, _r, n: number) =>
-      (comments.get(n) ?? []).map((body) => ({ body })),
+    // As GitHub does it: `since` filters, and its clock, in whole seconds, is
+    // behind this host's.
+    github.listIssueComments.mockImplementation(
+      async (_t, _o, _r, n: number, opts?: { since?: string }) =>
+        (comments.get(n) ?? []).filter(
+          (c) => !opts?.since || c.updatedAt >= Date.parse(opts.since),
+        ),
     );
     github.createComment.mockImplementation(async (_t, _o, _r, n: number, body: string) => {
-      comments.set(n, [...(comments.get(n) ?? []), body]);
+      const updatedAt = Math.floor((Date.now() - 30_000) / 1000) * 1000;
+      comments.set(n, [...(comments.get(n) ?? []), { body, updatedAt }]);
     });
     github.closeIssue.mockImplementation(async (_t, _o, _r, n: number) => {
       closed.add(n);
@@ -168,7 +174,7 @@ describe("processFeatureFinishes", () => {
     await processFeatureFinishes(app);
 
     expect([...closed].sort()).toEqual([7, 8, 9]);
-    expect(comments.get(8)![0]).toContain("https://github.com/o/r/pull/40");
+    expect(comments.get(8)![0].body).toContain("https://github.com/o/r/pull/40");
     expect(t.first().status).toBe("done");
     expect(t.second().status).toBe("done");
     expect(t.epic().featureFinishedAt).not.toBeNull();
