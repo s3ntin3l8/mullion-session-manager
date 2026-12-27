@@ -229,7 +229,49 @@ export function resolveLinksWithin(root: string, relPath: string): string {
   const resolvedRoot = path.resolve(root);
   const realRoot = realpathExistingPrefix(resolvedRoot);
   const pending = path.relative(resolvedRoot, resolveWithin(root, relPath)).split(path.sep);
-  let real = realRoot;
+  return walkWithin(resolvedRoot, realRoot, realRoot, pending, relPath);
+}
+
+/**
+ * The check for a symlink about to be created: where it is created, and where
+ * it will lead, both with the links on disk followed. The OS reads a relative
+ * `target` from the directory the link really lands in, which is not the one
+ * `linkRelPath` spells when a parent is itself a link.
+ */
+export function assertNewSymlinkWithin(root: string, linkRelPath: string, target: string): void {
+  const resolvedRoot = path.resolve(root);
+  const realRoot = realpathExistingPrefix(resolvedRoot);
+  const linkDir = resolveLinksWithin(root, path.dirname(linkRelPath));
+  resolveSymlinkTargetWithin(root, path.join(linkDir, path.basename(linkRelPath)), target);
+  const pending: string[] = [];
+  const start = followLink(path.join(realRoot, linkDir), target, pending);
+  walkWithin(resolvedRoot, realRoot, start, pending, target);
+}
+
+/** Queues the segments of `link`, found in the directory `dir`, ahead of
+ * `pending`; returns the directory to walk them from. */
+function followLink(dir: string, link: string, pending: string[]): string {
+  const next = process.platform === "win32" ? path.resolve(dir, link) : link;
+  if (!path.isAbsolute(next)) {
+    pending.unshift(...next.split(path.sep));
+    return dir;
+  }
+  const { root } = path.parse(next);
+  pending.unshift(...next.slice(root.length).split(path.sep));
+  return root;
+}
+
+/** Walks `pending` from the real directory `start`, following every link, and
+ * returns where it ends relative to `realRoot`; `requested` names the path in
+ * the refusal. */
+function walkWithin(
+  resolvedRoot: string,
+  realRoot: string,
+  start: string,
+  pending: string[],
+  requested: string,
+): string {
+  let real = start;
   let hops = 0;
   while (pending.length > 0) {
     const segment = pending.shift()!;
@@ -244,18 +286,12 @@ export function resolveLinksWithin(root: string, relPath: string): string {
       real = candidate;
       continue;
     }
-    if (++hops > MAX_LINK_HOPS) throw new PathEscapeError(resolvedRoot, relPath);
-    const next = process.platform === "win32" ? path.resolve(real, link) : link;
-    if (path.isAbsolute(next)) {
-      real = path.parse(next).root;
-      pending.unshift(...next.slice(real.length).split(path.sep));
-    } else {
-      pending.unshift(...next.split(path.sep));
-    }
+    if (++hops > MAX_LINK_HOPS) throw new PathEscapeError(resolvedRoot, requested);
+    real = followLink(real, link, pending);
   }
   const inside = path.relative(realRoot, real);
   if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
-    throw new PathEscapeError(resolvedRoot, relPath);
+    throw new PathEscapeError(resolvedRoot, requested);
   }
   return inside;
 }

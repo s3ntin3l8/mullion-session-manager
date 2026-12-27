@@ -135,6 +135,38 @@ describe("internal scaffold file routes and symlinks", () => {
     expect(fs.existsSync(path.join(base, "escaped.md"))).toBe(false);
   });
 
+  it("reads a symlink entry's target from the directory a linked parent leads to", async () => {
+    // `shallow` is `cwd` itself, so the link is created three levels higher
+    // than its path says.
+    link(repo, "a/b/c/shallow", path.join("..", "..", ".."), "dir");
+
+    const res = await post("write-files", {
+      entries: [
+        file("first.md"),
+        { path: "a/b/c/shallow/s", kind: "symlink", target: "../../outside.txt" },
+      ],
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(fs.readdirSync(repo)).not.toContain("s");
+    expect(fs.existsSync(path.join(repo, "first.md"))).toBe(false);
+  });
+
+  // Windows collapses a target's ".." as text, so there such a link stays inside.
+  it.skipIf(process.platform === "win32")(
+    "refuses a symlink entry whose target leaves through a link on disk",
+    async () => {
+      link(repo, "sub/up", "..", "dir");
+
+      const res = await post("write-files", {
+        entries: [{ path: "out", kind: "symlink", target: "sub/up/.." }],
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(fs.readdirSync(repo)).not.toContain("out");
+    },
+  );
+
   it("replaces a leaf link that points outside with the requested link", async () => {
     link(repo, "a.md", path.join(outside, "secret.txt"));
 

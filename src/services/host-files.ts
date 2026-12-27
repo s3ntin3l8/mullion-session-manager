@@ -22,7 +22,7 @@ import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote, type HostGitResult } from "./host-git.js";
-import { resolveLinksWithin, resolveSymlinkTargetWithin, resolveWithin } from "./safe-path.js";
+import { assertNewSymlinkWithin, resolveLinksWithin, resolveWithin } from "./safe-path.js";
 import type { ScaffoldEntry } from "./mullion-scaffold.js";
 
 export type HostFileMap = Record<string, string | undefined>;
@@ -150,19 +150,13 @@ export interface WriteEntriesResult {
 
 /** Refuses an entry whose write would land outside `cwd`. A "file" entry is
  * written through every link on its path. A "symlink" entry replaces whatever
- * is at its leaf, so only its parent directories are followed. */
+ * is at its leaf, so its parent directories are followed, and then its target
+ * from the directory they really lead to. */
 function assertEntryStaysInside(cwd: string, entry: ScaffoldEntry): void {
   resolveWithin(cwd, entry.path);
-  if (entry.kind === "symlink") {
-    // `entry.target` itself is never rewritten. resolveSymlinkTargetWithin
-    // (not a plain resolveWithin(cwd, path.join(...))) — see that function's
-    // own doc comment for why an absolute `target` needs `path.resolve`'s
-    // reset-on-absolute semantics, not `path.join`'s.
-    resolveSymlinkTargetWithin(cwd, entry.path, entry.target);
-    resolveLinksWithin(cwd, path.dirname(entry.path));
-  } else {
-    resolveLinksWithin(cwd, entry.path);
-  }
+  // `entry.target` itself is never rewritten, only checked.
+  if (entry.kind === "symlink") assertNewSymlinkWithin(cwd, entry.path, entry.target);
+  else resolveLinksWithin(cwd, entry.path);
 }
 
 /** Writes `entries` (files and/or symlinks) directly onto `cwd`'s own local
