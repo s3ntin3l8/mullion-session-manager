@@ -3,7 +3,7 @@ import { devicesListingConnection } from "../helpers/adb-devices-listing.js";
 import { EventEmitter } from "node:events";
 import { spawn as spawnChildProcess } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ScrcpyMediaStreamPacket } from "@yume-chan/scrcpy";
@@ -138,7 +138,8 @@ vi.mock("@yume-chan/adb-scrcpy", () => ({
   },
 }));
 
-const { DeviceManager, listAdbSerialStates } = await import("../../src/services/device-manager.js");
+const { DeviceManager, listAdbSerialStates, DETACH_TIMEOUT_MS } =
+  await import("../../src/services/device-manager.js");
 type DeviceManagerOptions = DeviceManagerOptionsType;
 const { deriveInstanceId, deviceMarkerPath } = await import("../../src/services/device-process.js");
 
@@ -618,7 +619,7 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     ).rejects.toThrow("no free emulator port in range");
   });
 
-  it("supports list, get, kill, terminate, and killAll", async () => {
+  it("supports list, get, kill, terminate, and detachAll", async () => {
     const manager = buildManager();
     const dev1 = await manager.getOrCreate({
       id: "10",
@@ -659,9 +660,11 @@ describe("DeviceManager.getOrCreate() — normal spawn path is unaffected", () =
     expect(manager.get("10")).toBeUndefined();
     expect(manager.list()).toHaveLength(1);
 
-    // killAll kills remaining
-    await manager.killAll();
-    expect(dev2.toInfo().status).toBe("exited");
+    // detachAll lets go of the remaining one without stopping its scope
+    stopCalls.length = 0;
+    await manager.detachAll();
+    expect(stopCalls).toHaveLength(0);
+    expect(dev2.toInfo().status).not.toBe("exited");
   });
 
   it("handles Device video listener registration and cached config replay", async () => {
@@ -919,5 +922,81 @@ describe("listAdbSerialStates() — a serial listed twice during a transport han
       ]),
     );
     expect(listed.get("emulator-5554")).toBe("offline");
+  });
+});
+
+describe("DeviceManager.detachAll() — server shutdown (#4412)", () => {
+  async function streamingEmulator(client: object = {}) {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }];
+    let exit = () => {};
+    mockStart.mockResolvedValueOnce({
+      exited: new Promise<void>((resolve) => (exit = resolve)),
+      videoStream: Promise.resolve(null),
+      controller: {},
+      // Closing the client is what makes scrcpy report its exit.
+      close: vi.fn(async () => exit()),
+      ...client,
+    } as never);
+    const manager = buildManager();
+    const device = await manager.getOrCreate(emulator("7", null));
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("streaming"));
+    return { manager, device };
+  }
+
+  it("leaves the scope, marker and port, also after scrcpy's late exit, and a new manager attaches", async () => {
+    const { manager, device } = await streamingEmulator();
+    const onExit = vi.fn();
+    device.onExit(onExit);
+    stopCalls.length = 0;
+
+    await manager.detachAll();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(onExit).not.toHaveBeenCalled();
+    expect(stopCalls).toHaveLength(0);
+    expect(existsSync(deviceMarkerPath(SESSIONS_DIR, "7"))).toBe(true);
+
+    scopeAliveFor("7");
+    systemdRunCalls.length = 0;
+    const next = buildManager({ initialPorts: [5554] });
+    const reattached = await next.getOrCreate(emulator("7", 5554));
+    await vi.waitFor(() => expect(reattached.toInfo().status).toBe("streaming"));
+    expect(systemdRunCalls).toHaveLength(0);
+
+    // An explicit Stop still stops the scope, even on the detached device.
+    await manager.kill("7", "emulator");
+    expect(stopCalls.length).toBeGreaterThan(0);
+  });
+
+  it("does not tear down an emulator that is still booting when its spawn then fails", async () => {
+    mockAdbListingShouldFail = false;
+    mockAdbDevices = [{ serial: "emulator-5554" }];
+    let fail = (_err: Error) => {};
+    mockCreateAdb.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const manager = buildManager();
+    const device = await manager.getOrCreate(emulator("7", null));
+    await vi.waitFor(() => expect(mockCreateAdb).toHaveBeenCalled());
+    stopCalls.length = 0;
+
+    await manager.detachAll();
+    fail(new Error("connection closed"));
+    await vi.waitFor(() => expect(device.toInfo().status).toBe("error"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(stopCalls).toHaveLength(0);
+    expect(existsSync(deviceMarkerPath(SESSIONS_DIR, "7"))).toBe(true);
+  });
+
+  it("gives up on a connection that never closes", async () => {
+    const { manager } = await streamingEmulator({ close: () => new Promise(() => {}) });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const detaching = manager.detachAll();
+      await vi.advanceTimersByTimeAsync(DETACH_TIMEOUT_MS);
+      await expect(detaching).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

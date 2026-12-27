@@ -366,7 +366,7 @@ describe("DeviceManager", () => {
       await waitForStatus(manager, "2", "streaming");
       // Physical devices have nothing to boot — they skip the boot wait.
       expect(mockGetprop).not.toHaveBeenCalled();
-      await manager.killAll();
+      await manager.detachAll();
     });
 
     it("refuses everything when the platform has no capability at all, without claiming physical devices exist", async () => {
@@ -420,7 +420,7 @@ describe("DeviceManager", () => {
       expect(spec.argv).toContain("-port");
       expect(spec.argv).toContain("-no-audio");
       expect(spec.label).toBe("device bootstrap");
-      await manager.killAll();
+      await manager.detachAll();
     });
 
     it("turns a backend onExit during boot into the specific 'scope exited during boot' error", async () => {

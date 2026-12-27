@@ -94,9 +94,9 @@ function realDriverEngine(sim: ReturnType<typeof scriptedSimctl>, companion = fa
     const engine: IosEngine = {
       driver,
       start: () => driver.start(),
-      async stop() {
+      async stop(keepRunning) {
         try {
-          await driver.stop();
+          await driver.stop(keepRunning);
         } finally {
           await companion.stop();
         }
@@ -164,7 +164,7 @@ describe("DeviceManager iOS Simulator devices", () => {
     });
   });
 
-  it("covers iOS devices in get, getDriver, getOrCreateDriver, list and killAll", async () => {
+  it("covers iOS devices in get, getDriver, getOrCreateDriver, list and detachAll", async () => {
     const sim = scriptedSimctl("Shutdown");
     const { factory, companion } = realDriverEngine(sim);
     const { manager } = makeManager({ iosEngineFactory: factory });
@@ -181,9 +181,36 @@ describe("DeviceManager iOS Simulator devices", () => {
     ]);
     expect(manager.getDriver("nope")).toBeUndefined();
 
-    await manager.killAll();
-    expect(sim.verbs()).toContain("shutdown");
+    await manager.detachAll();
+    expect(companion.stop).toHaveBeenCalled();
+    expect(sim.verbs()).not.toContain("shutdown");
     expect(manager.get("7")?.isAlive).toBe(false);
+  });
+
+  it("leaves a simulator that is still booting at shutdown running", async () => {
+    const sim = scriptedSimctl("Shutdown");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let booting = false;
+    const gated: SimctlRunner = async (args) => {
+      if (args[0] === "boot") {
+        booting = true;
+        await gate;
+      }
+      return sim.simctl(args);
+    };
+    const { factory, companion } = realDriverEngine({ ...sim, simctl: gated });
+    const { manager } = makeManager({ iosEngineFactory: factory });
+
+    await manager.getOrCreate(spawnOpts());
+    await vi.waitFor(() => expect(booting).toBe(true));
+    await manager.detachAll();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(sim.res.state).toBe("Booted");
+    expect(sim.verbs()).not.toContain("shutdown");
+    expect(companion.restart).not.toHaveBeenCalled();
   });
 
   it("is idempotent while the simulator is still booting", async () => {
@@ -262,7 +289,7 @@ describe("DeviceManager iOS Simulator devices", () => {
     },
   );
 
-  it("never reaches the scope backend: not on start, stop, terminate or killAll", async () => {
+  it("never reaches the scope backend: not on start, stop, terminate or detachAll", async () => {
     const sim = scriptedSimctl("Booted");
     const { factory } = realDriverEngine(sim);
     const { manager, touched } = makeManager({ iosEngineFactory: factory });
@@ -270,7 +297,7 @@ describe("DeviceManager iOS Simulator devices", () => {
     await manager.getOrCreate(spawnOpts("1"));
     await manager.terminate("1", "emulator", "ios");
     await manager.getOrCreate(spawnOpts("2"));
-    await manager.killAll();
+    await manager.detachAll();
     // An iOS row with nothing in memory (a stop after a restart): nothing to
     // stop, and certainly no scope to resolve for an id that never had one.
     await manager.terminate("99", "emulator", "ios");
@@ -321,6 +348,16 @@ describe("DeviceManager iOS Simulator devices", () => {
       const engine = createIdbIosEngine("/opt/idb_companion")({ id: "3", udid: UDID, label: null });
       await engine.stop();
       expect(stop).toHaveBeenCalledTimes(2);
+
+      // Server shutdown: the real engine hands `keepRunning` on to the driver.
+      const driverStop = vi.spyOn(IosSimulatorDriver.prototype, "stop");
+      await createIdbIosEngine("/opt/idb_companion")({
+        id: "4",
+        udid: UDID,
+        label: null,
+      }).stop(true);
+      expect(driverStop).toHaveBeenCalledWith(true);
+      driverStop.mockRestore();
     } finally {
       stop.mockRestore();
     }
@@ -347,7 +384,7 @@ describe("DeviceManager iOS Simulator devices", () => {
       expect(manager.getDriver(device.toInfo().id)?.supports("logcat")).toBe(true);
       expect(runnerStart).toHaveBeenCalledWith(UDID);
       expect(syslogStart).toHaveBeenCalledWith(UDID);
-      await manager.killAll();
+      await manager.detachAll();
       expect(runnerStop).toHaveBeenCalledOnce();
       expect(syslogStop).toHaveBeenCalledOnce();
     } finally {

@@ -11,7 +11,8 @@ import { WdaRunner } from "./device-drivers/wda-runner.js";
 export interface IosEngine {
   readonly driver: DeviceDriver;
   start(): Promise<void>;
-  stop(): Promise<void>;
+  /** `keepRunning` leaves the device itself up (server shutdown). */
+  stop(keepRunning?: boolean): Promise<void>;
 }
 
 export interface IosEngineSpec {
@@ -36,9 +37,9 @@ export function createIdbIosEngine(executablePath: string): IosEngineFactory {
     return {
       driver,
       start: () => driver.start(),
-      async stop() {
+      async stop(keepRunning) {
         try {
-          await driver.stop();
+          await driver.stop(keepRunning);
         } finally {
           // The driver never stops the companion itself; leaving it running
           // would leak a gRPC server per stopped device.
@@ -106,7 +107,7 @@ export class IosDevice {
     }
   }
 
-  kill(): Promise<void> {
-    return this.engine.stop();
+  kill(keepRunning?: boolean): Promise<void> {
+    return this.engine.stop(keepRunning);
   }
 }

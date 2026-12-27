@@ -22,6 +22,8 @@ import {
   isDevicePanelSupported,
   unsupportedKindMessage,
 } from "../../src/services/device-manager.js";
+import { AdbServerClient } from "@yume-chan/adb";
+import { SystemdDeviceScopeBackend } from "../../src/services/scope/device-systemd.js";
 
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: ptyMock.spawn }));
@@ -76,6 +78,36 @@ describe("device panel platform gate (issue #1720, roadmap 8.6)", () => {
     delete process.env.DEVICE_ENABLED;
     delete process.env.DEVICE_ADB_PATH;
     delete process.env.DEVICE_IOS_ENABLED;
+  });
+
+  it("app.close() does not stop a running emulator's scope (#4412)", async () => {
+    const start = vi.spyOn(SystemdDeviceScopeBackend.prototype, "start").mockResolvedValue();
+    const stop = vi.spyOn(SystemdDeviceScopeBackend.prototype, "stop").mockResolvedValue();
+    vi.spyOn(SystemdDeviceScopeBackend.prototype, "isAliveBatch").mockResolvedValue({
+      "1": "dead",
+    });
+    // Never answers: the emulator stays booting, and no real adb server is asked.
+    vi.spyOn(AdbServerClient.prototype, "createConnection").mockReturnValue(new Promise(() => {}));
+    try {
+      await withPlatform("linux", async () => {
+        process.env.DEVICE_ENABLED = "true";
+        const app = await buildTestApp();
+        await app.ready();
+        await app.device.getOrCreate({
+          id: "1",
+          kind: "emulator",
+          avdName: "dev35",
+          serial: null,
+          label: null,
+          port: null,
+        });
+        await vi.waitFor(() => expect(start).toHaveBeenCalled());
+        await app.close();
+        expect(stop).not.toHaveBeenCalled();
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   describe("device capabilities per platform", () => {
