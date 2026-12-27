@@ -145,6 +145,8 @@ function fakeSessionBackend(): SessionBackend {
     syncWorktree: vi.fn().mockResolvedValue(false),
     resumeTaskWorktree: vi.fn().mockResolvedValue(null),
     listTaskWorktreeDirs: vi.fn().mockResolvedValue([]),
+    listLeftoverWorktrees: vi.fn().mockResolvedValue([]),
+    removeLeftoverWorktree: vi.fn().mockResolvedValue({ removed: true }),
     stashSeed: vi.fn().mockResolvedValue(undefined),
     resolvePendingPromote: vi.fn().mockResolvedValue(false),
     removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),

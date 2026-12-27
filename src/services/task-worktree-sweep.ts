@@ -26,8 +26,9 @@ import { isTaskWorktreeTaken, whileSweepRemoves } from "./task-worktree-busy.js"
 import { sessionsUsingWorktree, type DeadHistoryHint } from "./worktree-usage.js";
 
 /** A project's checkout on one host. */
-interface Checkout {
+export interface ProjectCheckout {
   projectId: number;
+  projectName: string;
   hostId: string;
   cwd: string;
 }
@@ -40,7 +41,7 @@ interface Kept {
 
 /** The task id in a task worktree's folder name. `win32.basename` splits on
  * both separators, so it reads a path from any host. */
-function taskIdOfFolder(dir: string): number | null {
+export function taskIdOfFolder(dir: string): number | null {
   const match = /^mullion-task-(\d+)(?:-|$)/.exec(path.win32.basename(dir));
   return match ? Number(match[1]) : null;
 }
@@ -48,7 +49,7 @@ function taskIdOfFolder(dir: string): number | null {
 /** Whether a task still needs this folder: by the id in its name, because a
  * task placed on another host has the project's own path on its row until its
  * dispatch finishes, and by the recorded path. */
-function stillNeeded(app: FastifyInstance, dir: string, taskId: number | null): boolean {
+export function stillNeeded(app: FastifyInstance, dir: string, taskId: number | null): boolean {
   const owner =
     taskId === null
       ? eq(tasks.worktreePath, dir)
@@ -106,11 +107,12 @@ function isMergedTask(app: FastifyInstance, projectId: number, taskId: number | 
 
 /** Every checkout of every project, by host: its own host, and each
  * registered host the project is mapped to. */
-function checkoutsByHost(app: FastifyInstance): Map<string, Checkout[]> {
-  const byHost = new Map<string, Checkout[]>();
+export function checkoutsByHost(app: FastifyInstance): Map<string, ProjectCheckout[]> {
+  const byHost = new Map<string, ProjectCheckout[]>();
   const rows = app.db
     .select({
       id: projects.id,
+      name: projects.name,
       cwd: projects.cwd,
       hostId: projects.hostId,
       hostCwds: projects.hostCwds,
@@ -126,7 +128,7 @@ function checkoutsByHost(app: FastifyInstance): Map<string, Checkout[]> {
       const cwd = projectCwdOnHost(project, hostId, hostCwds);
       if (cwd === null) continue;
       const group = byHost.get(hostId) ?? [];
-      group.push({ projectId: row.id, hostId, cwd });
+      group.push({ projectId: row.id, projectName: row.name, hostId, cwd });
       byHost.set(hostId, group);
     }
   }
@@ -137,7 +139,7 @@ function checkoutsByHost(app: FastifyInstance): Map<string, Checkout[]> {
  * or null when it is gone. */
 async function removeFolder(
   app: FastifyInstance,
-  checkout: Checkout,
+  checkout: ProjectCheckout,
   dir: string,
   deadHistory: DeadHistoryHint,
 ): Promise<string | null> {
@@ -183,7 +185,7 @@ async function removeFolder(
 
 async function sweepCheckout(
   app: FastifyInstance,
-  checkout: Checkout,
+  checkout: ProjectCheckout,
   deadHistory: DeadHistoryHint,
 ): Promise<{ removed: string[]; kept: Kept[] }> {
   const dirs = await resolveBackend(app, checkout.hostId).listTaskWorktreeDirs(checkout.cwd);
@@ -203,7 +205,7 @@ export function createTaskWorktreeSweep(app: FastifyInstance): () => Promise<voi
   const lastKept = new Map<string, string>();
   let running = false;
 
-  async function sweepHost(hostId: string, checkouts: Checkout[]): Promise<void> {
+  async function sweepHost(hostId: string, checkouts: ProjectCheckout[]): Promise<void> {
     const deadHistory: DeadHistoryHint = { ids: new Set(), initialized: false };
     for (const checkout of checkouts) {
       if (isHostHeld(hostId)) return;

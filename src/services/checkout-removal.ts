@@ -6,6 +6,7 @@ import type {
   RemoveIfCleanResult,
   RemoveListedWorktreeResult,
 } from "./git-worktree.js";
+import type { LeftoverRemoveResult } from "../shared/leftover-worktrees.js";
 import { clearHostStalePreviewWorktree, type HostGitResult } from "./host-git.js";
 import { resolveBackend } from "./session-backend.js";
 import { closeCheckoutBrowsers } from "./session-browsers.js";
@@ -62,6 +63,20 @@ export async function removeCheckoutForced(
   );
   if (removed) await releaseBrowsers(app, ref);
   return removed;
+}
+
+/** A folder in the project's `.mullion-worktrees/` nothing owns (#4682),
+ * removed on the host that holds it; `ref.worktreePath` is the path that host
+ * listed it under. Its browsers go when it was removed. */
+export async function removeLeftoverCheckout(
+  app: FastifyInstance,
+  ref: CheckoutRemovalRef & { cwd: string },
+  name: string,
+  force: boolean,
+): Promise<LeftoverRemoveResult> {
+  const result = await resolveBackend(app, ref.hostId).removeLeftoverWorktree(ref.cwd, name, force);
+  if (result.removed) await releaseBrowsers(app, ref);
+  return result;
 }
 
 /** A branch preview's leftover dock-preview worktree, cleared on the host

@@ -27,6 +27,7 @@ import {
   syncWorktree,
 } from "../services/git-worktree.js";
 import { retireSetupWorktree } from "../services/git-setup-worktree.js";
+import { listLeftoverWorktrees, removeLeftoverWorktree } from "../services/leftover-worktrees.js";
 import { deleteBranch } from "../services/git-branch-delete.js";
 import {
   bundleTooLargeError,
@@ -77,8 +78,12 @@ import {
   gitFetchForkPreviewBranchSchema,
   worktreeClearStaleSchema,
   previewPortSchema,
+  leftoverWorktreesSchema,
+  leftoverWorktreeRemoveSchema,
 } from "./internal-schemas.js";
 import type {
+  LeftoverWorktreesQuery,
+  LeftoverWorktreeRemoveBody,
   GitWorktreeCreateBody,
   GitWorktreeRemoveBody,
   GitWorktreeCheckoutBody,
@@ -791,6 +796,29 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return await pruneWorktreeMetadata(resolvedCwd);
+    },
+  );
+
+  // #4682 — the folders in a project's `.mullion-worktrees/` on THIS host, and
+  // removing one. Which of them something still owns is the primary's question.
+  app.get<{ Querystring: LeftoverWorktreesQuery }>(
+    "/internal/git-worktree/leftovers",
+    { ...INTERNAL_RATE_LIMIT, schema: leftoverWorktreesSchema },
+    async (request, reply) => {
+      const cwd = requireWithinRoots(app, reply, request.query.cwd, "cwd");
+      if (cwd === null) return;
+      return { folders: await listLeftoverWorktrees(cwd, request.query.name) };
+    },
+  );
+
+  app.post<{ Body: LeftoverWorktreeRemoveBody }>(
+    "/internal/git-worktree/leftovers/remove",
+    { ...INTERNAL_RATE_LIMIT, schema: leftoverWorktreeRemoveSchema },
+    async (request, reply) => {
+      const cwd = requireWithinRoots(app, reply, request.body.cwd, "cwd");
+      if (cwd === null) return;
+      const { name, force } = request.body;
+      return await removeLeftoverWorktree(cwd, name, { force });
     },
   );
 

@@ -30,6 +30,7 @@ export const NAMES = new Set([
   "removeWorktreeIfClean",
   "removeWorktree",
   "removeListedWorktree",
+  "removeLeftoverWorktree",
   "pruneWorktrees",
   "clearOrphanedTaskWorktree",
   "clearStalePreviewWorktree",
@@ -78,6 +79,10 @@ export const ALLOWLIST = [
     why: "a temporary detached rebase worktree in os.tmpdir(), never a checkout",
     count: 1,
   },
+  {
+    scope: "src/services/leftover-worktrees.ts",
+    why: "the local implementation of a leftover folder's removal (#4682)",
+  },
   { scope: "src/services/host-git.ts#import", why: "the host dispatch's import" },
   {
     scope: "src/services/host-git.ts#clearHostStalePreviewWorktree",
@@ -89,14 +94,14 @@ export const ALLOWLIST = [
   { scope: "src/services/session-backend.ts#RemoteBackend", why: "the remote backend" },
   {
     scope: "src/services/remote-host-git.ts#createGitClient",
-    why: "the remote client's git facet: the six wire calls to those agent endpoints (#3625)",
-    count: 6,
+    why: "the remote client's git facet: the seven wire calls to those agent endpoints (#3625)",
+    count: 7,
   },
   { scope: "src/routes/internal-worktrees.ts#import", why: "the agent endpoints' imports" },
   {
     scope: "src/routes/internal-worktrees.ts#registerWorktreeRoutes",
-    why: "the six agent-side endpoints the remote backend and host-git.ts call",
-    count: 6,
+    why: "the seven agent-side endpoints the remote backend and host-git.ts call",
+    count: 7,
   },
   { scope: "src/hooks/worktree-hook.mjs", why: "a hook's own throwaway worktree, not a checkout" },
   {

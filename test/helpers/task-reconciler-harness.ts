@@ -523,6 +523,8 @@ export function inertBackendMembers() {
     removeWorktree: vi.fn().mockResolvedValue(false),
     syncWorktree: vi.fn().mockResolvedValue(false),
     listTaskWorktreeDirs: vi.fn().mockResolvedValue([]),
+    listLeftoverWorktrees: vi.fn().mockResolvedValue([]),
+    removeLeftoverWorktree: vi.fn().mockResolvedValue({ removed: true }),
     deleteBranch: vi.fn().mockResolvedValue({ deleted: false, reason: "not-a-repo" }),
     checkoutBranch: vi.fn().mockResolvedValue({ ok: false, reason: "not-a-repo" }),
     createBranch: vi.fn().mockResolvedValue({ ok: false, reason: "not-a-repo" }),

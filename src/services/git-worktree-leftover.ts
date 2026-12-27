@@ -18,6 +18,7 @@ export async function removeLeftoverFolder(
   projectCwd: string,
   worktreePath: string,
   gitError: string,
+  onError?: (err: unknown) => void,
 ): Promise<boolean> {
   if (REFUSED.test(gitError)) return false;
   if (!isSafeAbsolutePath(projectCwd) || !isSafeAbsolutePath(worktreePath)) return false;
@@ -28,7 +29,8 @@ export async function removeLeftoverFolder(
     // junction at the path is removed itself, never followed.
     await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     return lstatSync(folder, { throwIfNoEntry: false }) === undefined;
-  } catch {
+  } catch (err) {
+    onError?.(err);
     return false;
   }
 }

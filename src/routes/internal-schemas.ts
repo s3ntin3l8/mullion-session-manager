@@ -847,6 +847,31 @@ export const gitWorktreePruneMetadataSchema = schemaFor({
   required: ["cwd"],
 });
 
+export interface LeftoverWorktreesQuery {
+  cwd: string;
+  name?: string;
+}
+
+export const leftoverWorktreesSchema = {
+  querystring: {
+    type: "object",
+    required: ["cwd"],
+    properties: { cwd: { type: "string" }, name: { type: "string" } },
+  },
+} as const;
+
+export interface LeftoverWorktreeRemoveBody {
+  cwd: string;
+  name: string;
+  force?: boolean;
+}
+
+export const leftoverWorktreeRemoveSchema = schemaFor({
+  required: ["cwd", "name"],
+  optional: ["force"],
+  overrides: { force: { type: "boolean" } },
+});
+
 export interface GitPullBody {
   cwd: string;
 }

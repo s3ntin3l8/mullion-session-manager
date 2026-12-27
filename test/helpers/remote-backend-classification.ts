@@ -21,6 +21,7 @@ export const READ_ONLY = [
   "listSessionProcesses",
   "waitOutput",
   "listTaskWorktreeDirs",
+  "listLeftoverWorktrees",
   "listWorktrees",
   "exportWorktreeState",
   "readTaskReviewFindings",
