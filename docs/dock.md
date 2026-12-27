@@ -351,6 +351,11 @@ since `dock.json` is small, fixed-shape data. A few things to know:
   saying so instead of silently showing an empty (and therefore
   overwrite-on-save-able) form — you still get a blank slate to build a
   fresh, valid config from, and saving replaces the broken file.
+- **A change on disk is not overwritten.** If `.crs/dock.json` changed since
+  the editor loaded it (an agent edited it, or it was created or deleted), Save
+  is refused and the editor keeps your draft and offers **Reload from disk** or
+  **Overwrite**. The agent rules editor does the same for its files. A remote
+  host running an older Mullion saves without this check.
 - **Takes effect immediately**, not just on the next poll or a page reload
   (see the Troubleshooting note below) — a save is picked up by every
   tiled/pinned project's own section right away.

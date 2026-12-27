@@ -30,10 +30,14 @@ export const dockerApi = {
   getProjectDockConfig: (projectId: number) =>
     request<DockConfigResult>(`/api/projects/${projectId}/dock/config`),
 
-  writeProjectDockConfig: (projectId: number, controls: DockControlInput[]) =>
+  writeProjectDockConfig: (
+    projectId: number,
+    controls: DockControlInput[],
+    expectedMtimeMs?: number | null,
+  ) =>
     request<DockConfigResult>(`/api/projects/${projectId}/dock/config`, {
       method: "PUT",
-      body: JSON.stringify({ controls }),
+      body: JSON.stringify({ controls, expectedMtimeMs }),
     }),
 
   // Issue #73 — Docker Compose service management for a discovered dock

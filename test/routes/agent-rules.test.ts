@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { closeDb } from "../../src/db/client.js";
+import { LEGACY_BASELINE } from "../../src/shared/agent-protocol.js";
 import { uniqueSessionsDir } from "../helpers/sessions-dir.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { pairedAgentEnv } from "../helpers/agent-identity.js";
@@ -196,6 +197,53 @@ describe("agent-rules routes", () => {
     });
   });
 
+  describe("PUT with expectedMtimeMs", () => {
+    const file = () => path.join(projectCwd, "CLAUDE.md");
+    function changeOutside(content: string) {
+      fs.writeFileSync(file(), content);
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(file(), later, later);
+    }
+    async function setup() {
+      const { app, projectId } = await createProject();
+      const put = (expectedMtimeMs?: number | null) =>
+        app.inject({
+          method: "PUT",
+          url: `/api/projects/${projectId}/agent-rules/claude-code:project`,
+          payload: { content: "from the editor", expectedMtimeMs },
+        });
+      return { app, put };
+    }
+
+    it("writes when the file is as loaded, and returns the new mtime", async () => {
+      const { app, put } = await setup();
+      const created = await put(null);
+      expect(created.statusCode).toBe(200);
+      const next = await put(created.json().mtimeMs);
+      expect(next.statusCode).toBe(200);
+      expect(next.json().mtimeMs).toBe(fs.statSync(file()).mtimeMs);
+      await app.close();
+    });
+
+    it("409s and leaves the file alone after an outside edit, creation or deletion", async () => {
+      const { app, put } = await setup();
+      const loaded = (await put()).json().mtimeMs as number;
+
+      changeOutside("from an agent");
+      expect((await put(loaded)).statusCode).toBe(409);
+      expect((await put(null)).statusCode).toBe(409);
+      expect(fs.readFileSync(file(), "utf8")).toBe("from an agent");
+
+      fs.rmSync(file());
+      expect((await put(loaded)).statusCode).toBe(409);
+      expect(fs.existsSync(file())).toBe(false);
+
+      // Without the field, a save behaves as before.
+      expect((await put()).statusCode).toBe(200);
+      await app.close();
+    });
+  });
+
   describe("DELETE /api/projects/:id/agent-rules/:target", () => {
     it("deletes an existing file and returns 204", async () => {
       fs.writeFileSync(path.join(projectCwd, "AGENTS.md"), "to be deleted");
@@ -298,6 +346,30 @@ describe("agent-rules routes", () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toMatch(/exceeds the .* limit/);
+
+      // expectedMtimeMs reaches the agent, which refuses a stale write.
+      fs.writeFileSync(path.join(projectCwd, "CLAUDE.md"), "from an agent");
+      const stale = await primary.inject({
+        method: "PUT",
+        url: `/api/projects/${project.json().id}/agent-rules/claude-code:project`,
+        payload: { content: "x", expectedMtimeMs: 1 },
+      });
+      expect(stale.statusCode).toBe(409);
+      expect(fs.readFileSync(path.join(projectCwd, "CLAUDE.md"), "utf8")).toBe("from an agent");
+
+      // An agent that does not advertise the check is not sent the field.
+      primary.hostAgentTracker!.record(host.json().id, {
+        agents: [],
+        agentVersions: {},
+        capabilities: null,
+        protocol: { ...LEGACY_BASELINE, legacy: true },
+      } as never);
+      const legacy = await primary.inject({
+        method: "PUT",
+        url: `/api/projects/${project.json().id}/agent-rules/claude-code:project`,
+        payload: { content: "x", expectedMtimeMs: 1 },
+      });
+      expect(legacy.statusCode).toBe(200);
 
       await primary.close();
       await agentApp.close();

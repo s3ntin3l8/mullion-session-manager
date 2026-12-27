@@ -19,6 +19,7 @@ import {
   AgentRulesTimeoutError,
   isTransientReadError,
 } from "../services/agent-rules.js";
+import { FileChangedError } from "../services/checked-write.js";
 import {
   listProjectSkills,
   toggleSkillEnabled,
@@ -407,7 +408,10 @@ export function registerConfigRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.put<{ Querystring: { cwd?: string }; Body: { controls: unknown[] } }>(
+  app.put<{
+    Querystring: { cwd?: string };
+    Body: { controls: unknown[]; expectedMtimeMs?: number | null };
+  }>(
     "/internal/dock-config",
     { ...INTERNAL_RATE_LIMIT, schema: writeDockConfigBodySchema },
     async (request, reply) => {
@@ -423,9 +427,10 @@ export function registerConfigRoutes(app: FastifyInstance): void {
         throw err;
       }
       try {
-        writeDockConfig(resolvedCwd, controls);
+        writeDockConfig(resolvedCwd, controls, request.body.expectedMtimeMs);
         return readDockConfig(resolvedCwd);
       } catch (err) {
+        if (err instanceof FileChangedError) return reply.conflict(err.message);
         if (err instanceof DockConfigTooLargeError) return reply.badRequest(err.message);
         if (err instanceof DockConfigSymlinkError) return reply.badRequest(err.message);
         if (err instanceof DockConfigValidationError) return reply.badRequest(err.message);
@@ -472,7 +477,11 @@ export function registerConfigRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.put<{ Params: { target: string }; Querystring: { cwd?: string }; Body: { content: string } }>(
+  app.put<{
+    Params: { target: string };
+    Querystring: { cwd?: string };
+    Body: { content: string; expectedMtimeMs?: number | null };
+  }>(
     "/internal/agent-rules/:target",
     { ...INTERNAL_RATE_LIMIT, schema: agentRuleWriteBodySchema },
     async (request, reply) => {
@@ -483,9 +492,10 @@ export function registerConfigRoutes(app: FastifyInstance): void {
       const target = resolveTarget(request.params.target);
       if (!target) return reply.badRequest("Unknown agent-rules target");
       try {
-        writeAgentRule(target, resolvedCwd, request.body.content);
+        writeAgentRule(target, resolvedCwd, request.body.content, request.body.expectedMtimeMs);
         return await getAgentRule(target, resolvedCwd);
       } catch (err) {
+        if (err instanceof FileChangedError) return reply.conflict(err.message);
         if (err instanceof AgentRuleTooLargeError) return reply.badRequest(err.message);
         if (err instanceof AgentRuleSymlinkError) return reply.badRequest(err.message);
         if (err instanceof AgentRulesTimeoutError) {

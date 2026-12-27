@@ -218,10 +218,17 @@ export const projectsApi = {
   listAgentRules: (projectId: number) =>
     request<AgentRuleTarget[]>(`/api/projects/${projectId}/agent-rules`),
 
-  writeProjectAgentRule: (projectId: number, targetId: string, content: string) =>
+  // `expectedMtimeMs` (null: no file when loaded) makes the write fail with 409
+  // if the file changed on disk since; omitting it overwrites.
+  writeProjectAgentRule: (
+    projectId: number,
+    targetId: string,
+    content: string,
+    expectedMtimeMs?: number | null,
+  ) =>
     request<AgentRuleTarget>(
       `/api/projects/${projectId}/agent-rules/${encodeURIComponent(targetId)}`,
-      { method: "PUT", body: JSON.stringify({ content }) },
+      { method: "PUT", body: JSON.stringify({ content, expectedMtimeMs }) },
     ),
 
   deleteProjectAgentRule: (projectId: number, targetId: string) =>

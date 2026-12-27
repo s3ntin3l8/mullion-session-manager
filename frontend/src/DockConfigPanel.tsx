@@ -122,6 +122,10 @@ function MonitorsEditor({
   }, [dirty, onDirtyChange]);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The mtime of the file the draft started from, and whether a save was
+  // refused because it has changed since.
+  const [baseMtime, setBaseMtime] = useState<number | null | undefined>(undefined);
+  const [conflict, setConflict] = useState(false);
   // Same "read the LIVE value after an await, not the one closed over at
   // call time" reasoning as AgentRulesPanel's own draftRef — handleSave
   // needs to know whether the user kept editing during a (potentially
@@ -143,6 +147,9 @@ function MonitorsEditor({
         setControls(result.controls);
         setInvalid(result.invalid ? { reason: result.reason } : null);
         setIsSymlink(result.isSymlink);
+        setBaseMtime(result.mtimeMs);
+        setConflict(false);
+        setActionError(null);
         setLoadError(false);
         setDirty(false);
         setSelectedIndex(null);
@@ -150,6 +157,8 @@ function MonitorsEditor({
         if (cancelledRef?.current) return;
         console.debug("[DockConfigPanel] getProjectDockConfig failed", err);
         setLoadError(true);
+        // With a draft already shown, the load-error screen is not.
+        if (controlsRef.current) setActionError("Failed to reload from disk");
       }
     },
     [params.projectId],
@@ -245,57 +254,67 @@ function MonitorsEditor({
     void fetchConfig();
   }, [fetchConfig]);
 
-  const handleSave = useCallback(async () => {
-    if (!controls) return;
-    setSaving(true);
-    setActionError(null);
-    // `savedControls` (the exact `controls` reference at the moment Save
-    // was clicked) is what the "did the user keep editing during the round
-    // trip" guard below compares against — it must stay the SAME reference
-    // `controls` itself, not a derived/filtered copy, or that comparison
-    // would never match. `payload` (below) is the separate, filtered value
-    // actually sent to the server.
-    const savedControls = controls;
-    // Hermes review, PR #586 — an env row with an empty KEY (e.g. one just
-    // added via "Add variable" and not yet typed into) would otherwise save
-    // as `{"": "value"}`: harmless server-side (validateDockConfig only
-    // checks env VALUES are strings) but meaningless as an env var. Dropped
-    // here, at save time, rather than in setEnvEntries itself (called on
-    // every keystroke) — filtering there would delete a freshly-added blank
-    // row the instant its value changes but before its key is typed,
-    // making it impossible to ever fill one in.
-    const payload = savedControls.map((control) => {
-      if (!control.env) return control;
-      const entries = Object.entries(control.env).filter(([key]) => key.length > 0);
-      if (entries.length === Object.keys(control.env).length) return control;
-      const { env: _unused, ...rest } = control;
-      return entries.length > 0 ? { ...rest, env: Object.fromEntries(entries) } : rest;
-    });
-    try {
-      const result = await api.writeProjectDockConfig(params.projectId, payload);
-      // Same "only clear dirty if the draft is still exactly what got
-      // saved" guard as AgentRulesPanel's handleSave — a remote-hosted
-      // project's round trip can take seconds, long enough for more edits
-      // to land, which shouldn't get silently marked "saved" when they
-      // weren't.
-      if (controlsRef.current === savedControls) {
-        setControls(result.controls);
-        setInvalid(result.invalid ? { reason: result.reason } : null);
-        setIsSymlink(result.isSymlink);
-        setDirty(false);
+  const handleSave = useCallback(
+    async (overwrite = false) => {
+      if (!controls) return;
+      setSaving(true);
+      setActionError(null);
+      // `savedControls` (the exact `controls` reference at the moment Save
+      // was clicked) is what the "did the user keep editing during the round
+      // trip" guard below compares against — it must stay the SAME reference
+      // `controls` itself, not a derived/filtered copy, or that comparison
+      // would never match. `payload` (below) is the separate, filtered value
+      // actually sent to the server.
+      const savedControls = controls;
+      // Hermes review, PR #586 — an env row with an empty KEY (e.g. one just
+      // added via "Add variable" and not yet typed into) would otherwise save
+      // as `{"": "value"}`: harmless server-side (validateDockConfig only
+      // checks env VALUES are strings) but meaningless as an env var. Dropped
+      // here, at save time, rather than in setEnvEntries itself (called on
+      // every keystroke) — filtering there would delete a freshly-added blank
+      // row the instant its value changes but before its key is typed,
+      // making it impossible to ever fill one in.
+      const payload = savedControls.map((control) => {
+        if (!control.env) return control;
+        const entries = Object.entries(control.env).filter(([key]) => key.length > 0);
+        if (entries.length === Object.keys(control.env).length) return control;
+        const { env: _unused, ...rest } = control;
+        return entries.length > 0 ? { ...rest, env: Object.fromEntries(entries) } : rest;
+      });
+      try {
+        const result = await api.writeProjectDockConfig(
+          params.projectId,
+          payload,
+          overwrite ? undefined : baseMtime,
+        );
+        setBaseMtime(result.mtimeMs);
+        setConflict(false);
+        // Same "only clear dirty if the draft is still exactly what got
+        // saved" guard as AgentRulesPanel's handleSave — a remote-hosted
+        // project's round trip can take seconds, long enough for more edits
+        // to land, which shouldn't get silently marked "saved" when they
+        // weren't.
+        if (controlsRef.current === savedControls) {
+          setControls(result.controls);
+          setInvalid(result.invalid ? { reason: result.reason } : null);
+          setIsSymlink(result.isSymlink);
+          setDirty(false);
+        }
+        // The Dock's own bottom-panel columns (Dock.tsx) only re-fetch
+        // GET .../dock (the MERGED view) on a ~15s poll otherwise — see
+        // docs/dock.md's own troubleshooting note. Bumping this shared
+        // counter makes a save take effect immediately, without a page
+        // reload or waiting out the poll.
+        useDashboardStore.getState().bumpDockConfigRefreshTrigger();
+      } catch (err) {
+        if (err instanceof ApiError && err.statusCode === 409) setConflict(true);
+        else setActionError(err instanceof ApiError ? err.message : "Failed to save");
+      } finally {
+        setSaving(false);
       }
-      // The Dock's own bottom-panel columns (Dock.tsx) only re-fetch
-      // GET .../dock (the MERGED view) on a ~15s poll otherwise — see
-      // docs/dock.md's own troubleshooting note. Bumping this shared
-      // counter makes a save take effect immediately, without a page
-      // reload or waiting out the poll.
-      useDashboardStore.getState().bumpDockConfigRefreshTrigger();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : "Failed to save");
-    } finally {
-      setSaving(false);
-    }
-  }, [controls, params.projectId]);
+    },
+    [controls, baseMtime, params.projectId],
+  );
 
   const selected = useMemo(
     () => (selectedIndex !== null ? (controls?.[selectedIndex] ?? null) : null),
@@ -355,7 +374,7 @@ function MonitorsEditor({
           )}
           <button
             className="git-panel-fetch-btn"
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             disabled={!dirty || saving || isSymlink}
             title={
               isSymlink ? "Refusing to save through a symlink — see the notice below" : undefined
@@ -374,6 +393,21 @@ function MonitorsEditor({
         <div className="agent-rules-panel-notice error dock-config-panel-toolbar-notice">
           The existing dock.json is invalid{invalid.reason ? `: ${invalid.reason}` : ""} — saving
           below replaces it with a fresh, valid config.
+        </div>
+      )}
+      {conflict && (
+        <div className="agent-rules-panel-notice warning dock-config-panel-toolbar-notice">
+          .crs/dock.json changed on disk since you opened it.{" "}
+          <button className="git-panel-fetch-btn" onClick={handleDiscard} disabled={saving}>
+            Reload from disk
+          </button>{" "}
+          <button
+            className="git-panel-fetch-btn"
+            onClick={() => void handleSave(true)}
+            disabled={saving}
+          >
+            Overwrite
+          </button>
         </div>
       )}
       {actionError && (

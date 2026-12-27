@@ -38,6 +38,9 @@ import {
   isTransientReadError,
   type DockConfigReadResult,
 } from "../services/dock-config.js";
+import { FileChangedError } from "../services/checked-write.js";
+import { gateOperation } from "../services/host-agents.js";
+import { FILE_MTIME_CHECK_OPERATION } from "../shared/agent-protocol.js";
 import { hostUnreachableText } from "../services/remote-host-errors.js";
 
 const DOCK_CONFIG_RATE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
@@ -67,6 +70,7 @@ const writeDockConfigSchema = {
     additionalProperties: false,
     properties: {
       controls: { type: "array", items: { type: "object" } },
+      expectedMtimeMs: { type: ["number", "null"] },
     },
   },
 };
@@ -159,7 +163,7 @@ export async function dockConfigRoute(app: FastifyInstance) {
   app.put<{
     Params: { id: string };
     Querystring: { sessionId?: string };
-    Body: { controls: unknown[] };
+    Body: { controls: unknown[]; expectedMtimeMs?: number | null };
   }>(
     "/api/projects/:id/dock/config",
     { ...DOCK_CONFIG_RATE_LIMIT, schema: writeDockConfigSchema },
@@ -182,12 +186,14 @@ export async function dockConfigRoute(app: FastifyInstance) {
         throw err;
       }
 
+      const { expectedMtimeMs } = request.body;
       if (target.hostId === LOCAL_HOST_ID) {
         try {
-          writeDockConfig(target.cwd, controls);
+          writeDockConfig(target.cwd, controls, expectedMtimeMs);
           const result: DockConfigReadResult = readDockConfig(target.cwd);
           return result;
         } catch (err) {
+          if (err instanceof FileChangedError) return reply.conflict(err.message);
           if (err instanceof DockConfigTooLargeError) return reply.badRequest(err.message);
           if (err instanceof DockConfigSymlinkError) return reply.badRequest(err.message);
           if (err instanceof DockConfigValidationError) return reply.badRequest(err.message);
@@ -198,9 +204,11 @@ export async function dockConfigRoute(app: FastifyInstance) {
         }
       }
       try {
+        const gate = await gateOperation(app, target.hostId, FILE_MTIME_CHECK_OPERATION);
         return await getRemoteHostClient(app, target.hostId).config.writeDockConfig(
           target.cwd,
           controls,
+          gate.ok ? expectedMtimeMs : undefined,
         );
       } catch (err) {
         if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);

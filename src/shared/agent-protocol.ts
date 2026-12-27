@@ -59,6 +59,9 @@ export const AGENT_OPERATIONS = [
   "terminal-palette",
   // Issue #4205: `PUT /internal/background-pool`.
   "background-pool",
+  // `expectedMtimeMs` on the agent-rules and dock-config writes. An agent
+  // without it strips the field and writes unchecked.
+  "file-mtime-check",
   // Issue #2451: the agent serves request/response operations over its OUTBOUND
   // channel (src/shared/agent-channel.ts). A support flag for the transport,
   // not a route family.
@@ -70,6 +73,9 @@ export type AgentOperation = (typeof AGENT_OPERATIONS)[number];
 
 /** See "browser-files" above. */
 export const BROWSER_FILES_OPERATION: AgentOperation = "browser-files";
+
+/** See "file-mtime-check" above. */
+export const FILE_MTIME_CHECK_OPERATION: AgentOperation = "file-mtime-check";
 
 /**
  * Optional fields of the agent's spawn body (`POST /internal/sessions`). An old
@@ -157,6 +163,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "session-subagent-transcript",
   "background-pool",
   "session-usage",
+  "file-mtime-check",
 ]);
 
 /**

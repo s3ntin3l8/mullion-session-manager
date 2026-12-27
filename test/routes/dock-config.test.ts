@@ -111,7 +111,13 @@ describe("dock-config routes", () => {
         url: `/api/projects/${projectId}/dock/config`,
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ controls: [], invalid: false, reason: null, isSymlink: false });
+      expect(res.json()).toEqual({
+        controls: [],
+        invalid: false,
+        reason: null,
+        isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
+      });
       await app.close();
     });
 
@@ -172,6 +178,7 @@ describe("dock-config routes", () => {
         invalid: true,
         reason: expect.stringMatching(/Not valid JSON/),
         isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
       });
       await app.close();
     });
@@ -211,6 +218,7 @@ describe("dock-config routes", () => {
         invalid: false,
         reason: null,
         isSymlink: false,
+        mtimeMs: expect.toSatisfy((v) => v === null || typeof v === "number"),
       });
       expect(
         JSON.parse(fs.readFileSync(path.join(projectCwd, ".crs", "dock.json"), "utf8")),
@@ -337,6 +345,39 @@ describe("dock-config routes", () => {
   // test/routes/agent-rules.test.ts's own remote-host describe block — the
   // one thing that's non-negotiable here is that a remote-hosted project's
   // write must land on THAT host's filesystem, never the primary's.
+  describe("PUT with expectedMtimeMs", () => {
+    it("409s and leaves the file alone after an outside change, else writes", async () => {
+      const { app, projectId } = await createProject();
+      const url = `/api/projects/${projectId}/dock/config`;
+      const file = path.join(projectCwd, ".crs", "dock.json");
+      const controls = [{ id: "x", title: "X", command: "echo x" }];
+      const put = (expectedMtimeMs?: number | null) =>
+        app.inject({ method: "PUT", url, payload: { controls, expectedMtimeMs } });
+
+      expect((await app.inject({ method: "GET", url })).json().mtimeMs).toBeNull();
+      const created = await put(null);
+      expect(created.statusCode).toBe(200);
+      const loaded = created.json().mtimeMs as number;
+      expect((await app.inject({ method: "GET", url })).json().mtimeMs).toBe(loaded);
+
+      fs.writeFileSync(file, '{"controls":[]}');
+      const later = new Date(Date.now() + 5000);
+      fs.utimesSync(file, later, later);
+      expect((await put(loaded)).statusCode).toBe(409);
+      expect((await put(null)).statusCode).toBe(409);
+      expect(fs.readFileSync(file, "utf8")).toBe('{"controls":[]}');
+
+      fs.rmSync(file);
+      expect((await put(loaded)).statusCode).toBe(409);
+      expect(fs.existsSync(file)).toBe(false);
+
+      const unchecked = await put();
+      expect(unchecked.statusCode).toBe(200);
+      expect((await put(unchecked.json().mtimeMs)).statusCode).toBe(200);
+      await app.close();
+    });
+  });
+
   describe("remote host", () => {
     async function startAgent() {
       const prevEnv: Record<string, string | undefined> = {};
@@ -418,6 +459,14 @@ describe("dock-config routes", () => {
       });
       expect(readBack.statusCode).toBe(200);
       expect(readBack.json().controls).toEqual([{ id: "x", title: "X", command: "echo x" }]);
+
+      // expectedMtimeMs reaches the agent, which refuses a stale write.
+      const stale = await primary.inject({
+        method: "PUT",
+        url: `/api/projects/${projectId}/dock/config`,
+        payload: { controls: [], expectedMtimeMs: 1 },
+      });
+      expect(stale.statusCode).toBe(409);
 
       await primary.close();
       await agentApp.close();
