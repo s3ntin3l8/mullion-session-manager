@@ -56,6 +56,8 @@ import {
 import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
 import { TaskCardMenu, TaskQueueBadges } from "./TaskQueueMarks.js";
 import { useHoldToSelect } from "./useHoldToSelect.js";
+import { FeatureBuildCardLines } from "./FeatureBuildCardLines.js";
+import { isFeatureHeld } from "../featureBuild.js";
 
 function parseLintFindings(raw: string | null | undefined): string[] {
   try {
@@ -642,6 +644,7 @@ export function TaskCard({
           )}
         </div>
       )}
+      <FeatureBuildCardLines task={task} onOpenEpic={openEpicLink} />
       {workflowHold && (
         <div
           className="task-card-workflow-hold"
@@ -729,15 +732,18 @@ export function TaskCard({
           {task.aheadHoldNote}
         </div>
       )}
-      {task.status === "claimed" && task.failureReason && !isFileOverlapHeld(task) && (
-        <div className="task-card-dispatch-reason" title={task.failureReason}>
-          <ClockIcon size={11} />
-          Not dispatched yet
-          {task.dispatchFailingSince &&
-            ` (${formatRelativeAge(Date.parse(task.dispatchFailingSince))})`}
-          : {task.failureReason}
-        </div>
-      )}
+      {task.status === "claimed" &&
+        task.failureReason &&
+        !isFileOverlapHeld(task) &&
+        !isFeatureHeld(task) && (
+          <div className="task-card-dispatch-reason" title={task.failureReason}>
+            <ClockIcon size={11} />
+            Not dispatched yet
+            {task.dispatchFailingSince &&
+              ` (${formatRelativeAge(Date.parse(task.dispatchFailingSince))})`}
+            : {task.failureReason}
+          </div>
+        )}
       {/* A reviewing task with no live review session is waiting, not stuck:
           after an auto-rebase the fresh reviewer is held back for a while,
           and nothing else on the card says so. */}
@@ -976,7 +982,8 @@ export function TaskCard({
       {task.status === "claimed" &&
         task.sessionId === null &&
         !task.retryHostId &&
-        !task.failureReason && (
+        !task.failureReason &&
+        !isFeatureHeld(task) && (
           <div className="task-card-hint task-card-queued">Queued — waiting for a free slot</div>
         )}
       {/* #3194 — a retry waiting for its ORIGINAL host: the card offers

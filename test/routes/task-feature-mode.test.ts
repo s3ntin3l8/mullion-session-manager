@@ -40,7 +40,7 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { tasks, taskParts, projects, settings } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { dispatchClaimedTask, enqueueTask } = await import("../../src/services/task-claim.js");
 const { eq } = await import("drizzle-orm");
@@ -269,6 +269,31 @@ describe("feature mode (#4619)", () => {
     expect(epicRow()).toMatchObject({ status: "backlog", featureMode: false });
     expect((await enqueueTask(app, add(8, child), { auto: false })).ok).toBe(true);
     expect((await stop()).statusCode).toBe(404);
+  });
+
+  it("gives the board the parts and the sub-issues a build holds (#4623)", async () => {
+    const id = add(7, { featureMode: true, status: "in_progress" });
+    const part = add(8, child);
+    const other = add(30, { parentIssueRepo: "o/r", parentIssueNumber: 31 });
+    app.db.insert(taskParts).values({ taskId: id, key: "api", title: "API" }).run();
+    const read = async () => {
+      const rows = (await app.inject({ method: "GET", url: "/api/tasks" })).json() as {
+        id: number;
+        featureBuildOf: number | null;
+        featureParts: object[];
+      }[];
+      return (taskId: number) => rows.find((t) => t.id === taskId)!;
+    };
+
+    const running = await read();
+    expect(running(id).featureParts).toEqual([
+      expect.objectContaining({ key: "api", title: "API", state: "planned", prNumber: null }),
+    ]);
+    expect(running(part)).toMatchObject({ featureBuildOf: 7, featureParts: [] });
+    expect(running(other).featureBuildOf).toBeNull();
+
+    app.db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.id, id)).run();
+    expect((await read())(part).featureBuildOf).toBeNull();
   });
 
   it("does not end a running build", async () => {

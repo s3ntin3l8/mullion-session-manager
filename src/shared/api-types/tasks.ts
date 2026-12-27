@@ -19,6 +19,21 @@ export interface TaskFeatureSlots {
   featureWorkerIdle?: boolean;
   /** #4629 — a feature build's part children that hold a slot now. */
   workingParts?: TaskWorkingPart[];
+  /** #4623 — the parts of a feature build's plan, in plan order. */
+  featureParts?: TaskFeaturePart[];
+  /** #4623 — the epic whose feature build holds this sub-issue, else null. */
+  featureBuildOf?: number | null;
+}
+
+/** #4623 — one part of a feature build (`task_parts`), as the board shows it. */
+export interface TaskFeaturePart {
+  key: string;
+  title: string;
+  state: "planned" | "working" | "review" | "merged" | "dropped";
+  issueNumber: number | null;
+  sessionId: number | null;
+  prNumber: number | null;
+  prUrl: string | null;
 }
 
 /** A part's child session in a turn, on the host whose slot it holds. */

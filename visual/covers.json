@@ -85,6 +85,18 @@
     "frontend/src/unified-board/awaitingMerge.ts",
     "frontend/src/unified-board/TaskCard.tsx"
   ],
+  "tasks-feature-build": [
+    "visual/hooks-tasks-feature-build.mjs",
+    "frontend/src/featureBuild.ts",
+    "frontend/src/right-sidebar/FeatureBuildSections.tsx",
+    "frontend/src/unified-board/FeatureBuildCardLines.tsx"
+  ],
+  "tasks-feature-build-phone": [
+    "visual/hooks-tasks-feature-build.mjs",
+    "frontend/src/featureBuild.ts",
+    "frontend/src/right-sidebar/FeatureBuildSections.tsx",
+    "frontend/src/unified-board/FeatureBuildCardLines.tsx"
+  ],
   "tasks-merge-cancelled": [
     "frontend/src/right-sidebar/RerunFailedJobsButton.tsx",
     "frontend/src/right-sidebar/TaskDetailView.tsx",

@@ -26,6 +26,22 @@ export interface ApproveTaskOptions {
 }
 
 export const tasksApi = {
+  // #4623 — build an epic as one task, end that, and answer a stop of it.
+  startFeatureBuild: (repo: string, number: number) =>
+    request<{ taskId: number }>("/api/epics/feature-mode", {
+      method: "POST",
+      body: JSON.stringify({ repo, number }),
+    }),
+  stopFeatureBuild: (repo: string, number: number) =>
+    request<{ taskId: number }>(
+      `/api/epics/feature-mode?${new URLSearchParams({ repo, number: String(number) }).toString()}`,
+      { method: "DELETE" },
+    ),
+  replyToFeatureStop: (id: number, text: string) =>
+    request<{ ok: true }>(`/api/tasks/${id}/feature-reply`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
   undoTaskAction: (token: string) =>
     request<TaskUndoResult>(`/api/task-undo/${token}`, { method: "POST" }),
   markEpic: (repo: string, number: number, undo?: string) =>

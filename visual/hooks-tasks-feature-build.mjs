@@ -1,0 +1,90 @@
+// The tasks-feature-build scenes (#4623): a feature build stopped at a preview,
+// with its parts and one sub-issue it holds. The fixtures route knows none of
+// the feature-mode fields, so two rows are created, read back and removed (like
+// seedTasksMergeCancelled) and served with those fields under fixed ids.
+// A sibling of hooks.mjs, which is near the file-length limit.
+const REPO = "acme/orbit-api";
+const issueUrl = (n) => `https://github.com/${REPO}/issues/${n}`;
+
+export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
+  const get = async (path) => (await context.request.get(`${demoUrl}${path}`)).json();
+  const orbit = (await get("/api/projects")).find((p) => p.name === "orbit-api");
+  if (!orbit) throw new Error("tasks-feature-build: could not find orbit-api project");
+  const [session] = await get("/api/sessions");
+  const createdRes = await context.request.post(`${demoUrl}/api/demo/fixtures/tasks`, {
+    data: {
+      projectId: orbit.id,
+      tasks: [
+        {
+          title: "feat(export): Scheduled exports",
+          status: "backlog",
+          issueNumber: 40,
+          htmlUrl: issueUrl(40),
+          agent: "claude",
+          claimedAt: "2026-10-01T06:10:00.000Z",
+          startedAt: "2026-10-01T06:12:00.000Z",
+        },
+        {
+          title: "feat(export): Send the export by email",
+          status: "backlog",
+          issueNumber: 43,
+          htmlUrl: issueUrl(43),
+          parentIssueNumber: 40,
+          parentIssueRepo: REPO,
+          parentIssueTitle: "Scheduled exports",
+        },
+      ],
+    },
+  });
+  if (!createdRes.ok()) {
+    throw new Error(`tasks-feature-build: fixture POST failed: HTTP ${createdRes.status()}`);
+  }
+  const { tasks: created } = await createdRes.json();
+  const rows = await get(`/api/tasks?projectId=${orbit.id}`);
+  const read = [];
+  for (const { id } of created) {
+    const row = rows.find((t) => t.id === id);
+    const deleted = await context.request.delete(`${demoUrl}/api/tasks/${id}?force=true`);
+    if (!row || !deleted.ok()) {
+      throw new Error(`tasks-feature-build: could not read back and remove task ${id}`);
+    }
+    read.push(row);
+  }
+  const part = (key, title, state, issueNumber, prNumber, sessionId = null) => ({
+    key,
+    title,
+    state,
+    issueNumber,
+    sessionId,
+    prNumber,
+    prUrl: prNumber === null ? null : `https://github.com/${REPO}/pull/${prNumber}`,
+  });
+  const build = {
+    ...read[0],
+    id: 904,
+    status: "in_progress",
+    featureMode: true,
+    featureWorkerIdle: true,
+    featureStopKind: "preview",
+    featureStopNote:
+      "The schedule form and the runner are in the feature branch. Open the preview and " +
+      "try a daily export. Continue when the times read right.",
+    needsHumanReason: "feature-stop",
+    featureParts: [
+      part("model", "Store the schedules", "merged", 41, 51),
+      part("form", "Schedule form", "merged", 42, 52),
+      part("runner", "Run due exports", "merged", null, 53),
+      part("email", "Send the export by email", "review", 43, 54, session?.id ?? null),
+      part("history", "List past runs", "planned", 44, null),
+    ],
+  };
+  const held = { ...read[1], id: 905, featureBuildOf: 40 };
+  await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held]);
+  await context.route(
+    (url) => url.pathname === "/api/tasks/904/usage",
+    (route) =>
+      route
+        .fulfill({ json: { sessions: [], externalReviews: [], byRoundReason: {} } })
+        .catch(() => {}),
+  );
+}

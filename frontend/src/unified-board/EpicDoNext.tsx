@@ -3,9 +3,11 @@
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/index.js";
 import type { Task } from "../api/index.js";
+import { isFeatureHeld } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { newUndoToken, offerUndo } from "../undoAction.js";
+import { FeatureBuildControl } from "./FeatureBuildControl.js";
 
 const OPEN = new Set(["backlog", "ready", "claimed", "in_progress", "reviewing"]);
 
@@ -26,11 +28,29 @@ function epicDoNextState(tasks: readonly Task[], repo: string, number: number) {
   };
 }
 
-export function EpicDoNext({ repo, number }: { repo: string; number: number }) {
+export function EpicDoNext({
+  repo,
+  number,
+  openSubIssues,
+}: {
+  repo: string;
+  number: number;
+  /** The epic's open sub-issues, when the caller knows them from GitHub. */
+  openSubIssues?: number;
+}) {
   const { marked, inBacklog, shown } = useDashboardStore(
     useShallow((s) => epicDoNextState(s.tasks, repo, number)),
   );
-  if (!shown) return null;
+  // #4623 — a feature build holds the sub-issues: no "Do next", only its removal.
+  const held = useDashboardStore((s) =>
+    s.tasks.some(
+      (t) =>
+        isFeatureHeld(t) &&
+        t.parentIssueNumber === number &&
+        t.parentIssueRepo?.toLowerCase() === repo.toLowerCase(),
+    ),
+  );
+  const doNext = shown && (marked || !held);
   const toggle = async () => {
     const { refreshTasks, pushToast } = useDashboardStore.getState();
     try {
@@ -49,17 +69,20 @@ export function EpicDoNext({ repo, number }: { repo: string; number: number }) {
   };
   return (
     <span className="epic-donext">
-      <button
-        type="button"
-        className="epic-donext-btn"
-        aria-pressed={marked}
-        title={
-          marked ? `Remove Do next from epic #${number}` : `Start epic #${number}'s tasks first`
-        }
-        onClick={() => void toggle()}
-      >
-        {marked ? "Remove Do next" : "Do next"}
-      </button>
+      {doNext && (
+        <button
+          type="button"
+          className="epic-donext-btn"
+          aria-pressed={marked}
+          title={
+            marked ? `Remove Do next from epic #${number}` : `Start epic #${number}'s tasks first`
+          }
+          onClick={() => void toggle()}
+        >
+          {marked ? "Remove Do next" : "Do next"}
+        </button>
+      )}
+      <FeatureBuildControl repo={repo} number={number} openSubIssues={openSubIssues} />
       {marked && inBacklog > 0 && (
         <span className="epic-donext-backlog">{inBacklog} left in Backlog</span>
       )}

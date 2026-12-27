@@ -56,6 +56,22 @@ const TASK_ROW_COLUMNS = {
     from task_parts join sessions on sessions.id = task_parts.session_id
     where task_parts.task_id = ${tasks.id} and task_parts.child_working
       and sessions.status = 'active')`,
+  // #4623 — raw JSON; withTaskDerived parses it.
+  featurePartsRaw: sql<string>`(select json_group_array(json_object(
+      'key', key, 'title', title, 'state', state, 'issueNumber', issue_number,
+      'sessionId', session_id, 'prNumber', pr_number, 'prUrl', pr_url))
+    from (select * from task_parts where task_parts.task_id = ${tasks.id} order by task_parts.id))`,
+  // #4623 — `featureBuildHold` (task-feature-hold.ts) for a whole list at once.
+  featureBuildOf: sql<number | null>`(select epic.issue_number from tasks as epic
+    where epic.feature_mode and epic.superseded_at is null
+      and epic.issue_number = ${tasks.parentIssueNumber}
+      and lower(substr(epic.html_url,
+            -length('/' || ${tasks.parentIssueRepo} || '/issues/' || ${tasks.parentIssueNumber})))
+          = lower('/' || ${tasks.parentIssueRepo} || '/issues/' || ${tasks.parentIssueNumber})
+      and not (epic.status = 'cancelled' or (epic.status = 'done' and (
+            epic.pr_number is null or epic.ended_superseded_at is not null
+            or (epic.merged_at is not null and epic.feature_finished_at is not null))))
+    limit 1)`,
   featureStopKind: tasks.featureStopKind,
   featureStopNote: tasks.featureStopNote,
   // #4490 — what the queue order reads beside the task's own columns.

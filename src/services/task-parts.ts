@@ -4,6 +4,7 @@
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { sessions, taskParts, tasks } from "../db/schema.js";
+import { broadcastTaskEvent } from "./task-events.js";
 
 type Db = Pick<FastifyInstance["db"], "select" | "insert" | "update">;
 export type TaskPart = typeof taskParts.$inferSelect;
@@ -17,6 +18,27 @@ export interface PlannedPart {
   issueNumber?: number | null;
   /** Gives the part up. Only for one that has not merged. */
   dropped?: boolean;
+}
+
+/** #4623 — tells open boards to read a task's parts again. */
+export function announceParts(task: Pick<TaskRow, "id" | "projectId">): void {
+  broadcastTaskEvent({
+    taskId: task.id,
+    projectId: task.projectId,
+    kind: "ingested",
+    ts: Date.now(),
+  });
+}
+
+/** `announceParts` for a caller that has only the part's id. */
+export function announcePartsOf(app: FastifyInstance, partId: number): void {
+  const found = app.db
+    .select({ task: tasks })
+    .from(taskParts)
+    .innerJoin(tasks, eq(taskParts.taskId, tasks.id))
+    .where(eq(taskParts.id, partId))
+    .get();
+  if (found) announceParts(found.task);
 }
 
 /** What the orchestrator (and the board) is told about a part. */
@@ -166,11 +188,19 @@ export function linkPart(
 
 /** Undoes `linkPart` for a child whose creation is rolled back. */
 export function unlinkPart(app: FastifyInstance, sessionId: number): void {
+  const found = app.db
+    .select({ task: tasks })
+    .from(taskParts)
+    .innerJoin(tasks, eq(taskParts.taskId, tasks.id))
+    .where(and(eq(taskParts.sessionId, sessionId), eq(taskParts.state, "working")))
+    .get();
+  if (!found) return;
   app.db
     .update(taskParts)
     .set({ sessionId: null, branch: null, state: "planned", childWorking: false })
     .where(and(eq(taskParts.sessionId, sessionId), eq(taskParts.state, "working")))
     .run();
+  announceParts(found.task);
 }
 
 /** A feature build that starts over on a new branch has none of its parts. */

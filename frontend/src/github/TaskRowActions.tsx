@@ -3,6 +3,7 @@ import type { Task } from "../api/types.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
 import { useDashboardStore } from "../store/index.js";
 import { canClaim, canRetry } from "../taskActionRules.js";
+import { isFeatureHeld } from "../featureBuild.js";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
 import {
   CheckIcon,
@@ -85,6 +86,7 @@ function TaskRowButtons({
 
   switch (task.status) {
     case "ready":
+      if (isFeatureHeld(task)) return null;
       return (
         <IconButton
           label={`Claim task${hint}`}

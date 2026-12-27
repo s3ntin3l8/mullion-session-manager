@@ -1,4 +1,4 @@
-import type { TaskWorkingPart } from "../shared/api-types/tasks.js";
+import type { TaskFeaturePart, TaskWorkingPart } from "../shared/api-types/tasks.js";
 import type { FastifyInstance } from "fastify";
 import { FILE_OVERLAP_HOLD_PREFIX } from "../shared/constants.js";
 import { issueDirectiveAgents } from "./task-agent-resolve.js";
@@ -80,12 +80,20 @@ export function withWorkerSessionIds<T extends { workerSessionIdsRaw: string | n
   return { ...rest, workerSessionIds: ids };
 }
 
-// #4629 — the working children of a feature build, from task-store's JSON.
-export function withWorkingParts<T extends { workingPartsRaw: string }>(
+// #4629/#4623 — the working children and the parts of a feature build, from
+// task-store's JSON.
+export function withWorkingParts<T extends { workingPartsRaw: string; featurePartsRaw: string }>(
   row: T,
-): Omit<T, "workingPartsRaw"> & { workingParts: TaskWorkingPart[] } {
-  const { workingPartsRaw, ...rest } = row;
-  return { ...rest, workingParts: JSON.parse(workingPartsRaw) as TaskWorkingPart[] };
+): Omit<T, "workingPartsRaw" | "featurePartsRaw"> & {
+  workingParts: TaskWorkingPart[];
+  featureParts: TaskFeaturePart[];
+} {
+  const { workingPartsRaw, featurePartsRaw, ...rest } = row;
+  return {
+    ...rest,
+    workingParts: JSON.parse(workingPartsRaw) as TaskWorkingPart[],
+    featureParts: JSON.parse(featurePartsRaw) as TaskFeaturePart[],
+  };
 }
 
 // A retry held for a file is not waiting for a host, so it gets no "Start
@@ -115,6 +123,7 @@ export function withTaskDerived<
     failureReason: string | null;
     retryHostId: string | null;
     workingPartsRaw: string;
+    featurePartsRaw: string;
   } & PendingReturnRow,
 >(app: FastifyInstance, row: T) {
   return withPendingReviewReturn(

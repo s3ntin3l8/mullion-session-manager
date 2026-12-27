@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { pushPart, settleMergedParts } from "../services/task-part-push.js";
 import {
+  announceParts,
   describePart,
   findFeatureBuild,
   findPartOfChild,
@@ -97,6 +98,7 @@ export async function taskPartsRoutes(app: FastifyInstance) {
       if (!task) return reply;
       const result = setTaskParts(app, task.id, request.body.parts);
       if (!result.ok) return reply.conflict(result.detail);
+      announceParts(task);
       return { taskId: task.id, parts: result.parts.map(describePart) };
     },
   );
