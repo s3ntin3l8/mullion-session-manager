@@ -6,6 +6,7 @@ import {
   stripFloatingPanels,
   stripMaximizedNode,
   stripHiddenHeaders,
+  stripEmptyHiddenGroups,
   stripSessionPanelTitles,
   reseedSessionPanelTitles,
   serializeForPersist,
@@ -414,6 +415,56 @@ describe("stripFloatingPanels", () => {
 
       expect(panel.api.setTitle).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("stripEmptyHiddenGroups (#2120)", () => {
+  const RESIDUE = { type: "leaf", data: { id: "7", views: [] }, size: 306, visible: false };
+  const NORMAL = { type: "leaf", data: { id: "1", views: ["session-1"] }, size: 500 };
+  const layout = (children: unknown[], activeGroup = "1") =>
+    ({
+      grid: { root: { type: "branch", data: children }, orientation: "HORIZONTAL" },
+      panels: {},
+      activeGroup,
+    }) as unknown as SerializedDockview;
+  const children = (result: SerializedDockview) => (result.grid.root as { data: unknown[] }).data;
+
+  it("removes an empty hidden group next to a normal one", () => {
+    const result = stripEmptyHiddenGroups(layout([NORMAL, RESIDUE]));
+    expect(children(result)).toEqual([NORMAL]);
+    expect(result.activeGroup).toBe("1");
+  });
+
+  it("removes a nested branch that becomes empty", () => {
+    const nested = { type: "branch", data: [{ type: "branch", data: [RESIDUE] }] };
+    expect(children(stripEmptyHiddenGroups(layout([NORMAL, nested])))).toEqual([NORMAL]);
+  });
+
+  it("keeps a hidden group with panels and a visible empty group, returning the same object", () => {
+    const hidden = { ...NORMAL, visible: false };
+    const empty = { type: "leaf", data: { id: "8", views: [] } };
+    const serialized = layout([hidden, empty]);
+    expect(stripEmptyHiddenGroups(serialized)).toBe(serialized);
+  });
+
+  it("drops an activeGroup that names a removed group", () => {
+    expect(stripEmptyHiddenGroups(layout([NORMAL, RESIDUE], "7"))).not.toHaveProperty(
+      "activeGroup",
+    );
+  });
+
+  it("keeps an empty root branch when nothing is left", () => {
+    expect(children(stripEmptyHiddenGroups(layout([RESIDUE], "7")))).toEqual([]);
+  });
+
+  it("turns a lone empty hidden root leaf into an empty root branch", () => {
+    const serialized = { grid: { root: RESIDUE }, panels: {} } as unknown as SerializedDockview;
+    expect(stripEmptyHiddenGroups(serialized).grid.root).toEqual({ type: "branch", data: [] });
+  });
+
+  it("is applied by serializeForPersist", () => {
+    const api = { toJSON: () => layout([NORMAL, RESIDUE]) } as unknown as DockviewApi;
+    expect(children(serializeForPersist(api))).toEqual([NORMAL]);
   });
 });
 
