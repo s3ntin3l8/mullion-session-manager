@@ -6,6 +6,7 @@ import { isMacPlatform, macChordPress } from "./browserKeyMap.js";
 import { TextInput } from "./ui/primitives.js";
 import { browserApi } from "./api/browser.js";
 import { useCoarsePointer } from "./lib/layoutTier.js";
+import { useKeyboardUp } from "./hooks/useVisualViewportInset.js";
 import type { ExitedMessage } from "../../src/shared/ws-protocol.js";
 
 export interface BrowserPaneParams {
@@ -166,6 +167,15 @@ export function BrowserPane(props: {
   // The textarea unmounts without a blur when the pointer turns fine, so
   // the open state would otherwise outlive it.
   if (!coarsePointer && keyboardOpen) setKeyboardOpen(false);
+  // The phone's own control (Android's back gesture, the iOS hide key) puts
+  // the keyboard away but leaves the textarea focused, so blur it then. This
+  // runs only on a change: a keyboard that is still opening, or was never
+  // measured as up (a hardware keyboard), keeps the focus.
+  const keyboardUp = useKeyboardUp();
+  useEffect(() => {
+    const input = typingInputRef.current;
+    if (!keyboardUp && input && document.activeElement === input) input.blur();
+  }, [keyboardUp]);
   // The typing effect's commitComposition, for the canvas tap handler.
   const commitTypingRef = useRef<() => void>(() => {});
   const onTitleChangeRef = useRef(props.onTitleChange);
