@@ -645,6 +645,9 @@ const GIT_FIELD_DEFS = {
     items: { type: "string", minLength: 1 },
     maxItems: 50,
   },
+  // Issue #4422 — the setup worktree to check, and whether its branch is about
+  // to be removed with it.
+  keep: { type: "boolean" },
   // Issue #1896 — the clone REPAIR's explicit opt-in. Without it the agent
   // returns the read-only PLAN of what the repair would do; with it the
   // repair runs (it moves files inside .git/objects and rewrites the
@@ -1077,6 +1080,18 @@ export interface GitResyncStaleBody {
 // task worktree on a remote host that an outside rebase left stale.
 export const gitResyncStaleSchema = schemaFor({
   required: ["cwd", "branch"],
+  optional: [],
+});
+
+export interface GitRetireSetupWorktreeBody {
+  cwd: string;
+  worktreePath: string;
+  branch: string;
+  keep: boolean;
+}
+
+export const gitRetireSetupWorktreeSchema = schemaFor({
+  required: ["cwd", "worktreePath", "branch", "keep"],
   optional: [],
 });
 

@@ -60,6 +60,8 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/project-files/upload",
   "/internal/git-commit-wip",
   "/internal/git-resync-stale",
+  // Renames a setup branch (#4422).
+  "/internal/git-setup-worktree/retire",
   "/internal/run-generation-turn",
   "/internal/run-setup",
   "/internal/bundle-sync/remove",

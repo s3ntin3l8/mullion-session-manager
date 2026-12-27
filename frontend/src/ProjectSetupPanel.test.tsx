@@ -770,7 +770,7 @@ describe("ProjectSetupPanel", () => {
     });
   });
 
-  it("warns when the preview reports an existing AGENTS.override.md, without blocking Apply", async () => {
+  it("warns when the preview reports an existing AGENTS.override.md, without blocking Apply, and names a kept setup branch", async () => {
     vi.stubGlobal(
       "fetch",
       mockFetch({
@@ -780,6 +780,7 @@ describe("ProjectSetupPanel", () => {
             diff: "diff --git a/AGENTS.md b/AGENTS.md\n+new line\n",
             files: ["AGENTS.md"],
             hasAgentsOverride: true,
+            keptBranch: "mullion/setup-demo-previous-1",
           }),
       }),
     );
@@ -796,6 +797,7 @@ describe("ProjectSetupPanel", () => {
     expect((await screen.findAllByText(/AGENTS\.override\.md/)).length).toBeGreaterThan(0);
     expect(screen.getByText(/codex reads that file/)).toBeInTheDocument();
     expect(screen.getByText("Apply")).not.toBeDisabled();
+    expect(screen.getByTestId("kept-branch-notice")).toHaveTextContent("setup-demo-previous-1");
   });
 
   describe("gitignored targets (issue #2473)", () => {

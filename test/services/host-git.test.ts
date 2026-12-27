@@ -68,6 +68,7 @@ const {
   resolveHostGitStatus,
   resolveHostBaseRef,
   resolveHostCommitContainment,
+  retireHostSetupWorktree,
   resolveHostWorktreeTipState,
   pushHostBranch,
   cloneHostCheckout,
@@ -236,6 +237,20 @@ describe("host-git.ts", () => {
       worktreeTipState.mockRejectedValue(new HostRequestError("remote-host-1", 404, ""));
       const old = await resolveHostWorktreeTipState(fakeApp, "remote-host-1", "/wt", "b");
       expect(old).toMatchObject({ ok: false, reason: "unsupported" });
+    });
+  });
+
+  describe("retireHostSetupWorktree (#4422)", () => {
+    it("remote: proxies to the retire route; a 404 is 'unsupported'", async () => {
+      const value = { outcome: "replaceable" };
+      const retireSetupWorktree = vi.fn().mockResolvedValue(value);
+      mockGetRemoteHostClient.mockReturnValue({ git: { retireSetupWorktree } });
+      const call = () =>
+        retireHostSetupWorktree(fakeApp, "remote-host-1", "/repo", "/wt", "mullion/setup-x", true);
+      expect(await call()).toEqual({ ok: true, value });
+      expect(retireSetupWorktree).toHaveBeenCalledWith("/repo", "/wt", "mullion/setup-x", true);
+      retireSetupWorktree.mockRejectedValue(new HostRequestError("remote-host-1", 404, ""));
+      expect(await call()).toMatchObject({ ok: false, reason: "unsupported" });
     });
   });
 

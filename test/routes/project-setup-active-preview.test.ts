@@ -169,6 +169,8 @@ describe("project-setup route", () => {
       });
       expect(gen.statusCode).toBe(200);
       const sentinel = path.join(deriveWorktreePath(repoDir, "setup-gen-age"), "sentinel.txt");
+      // Ignored, so it marks the checkout without counting as a hand edit (#4422).
+      fs.appendFileSync(path.join(repoDir, ".git", "info", "exclude"), "sentinel.txt\n");
       fs.writeFileSync(sentinel, "left behind by the generate");
 
       // A generated record is kept for a day, but its worktree's base ref is old

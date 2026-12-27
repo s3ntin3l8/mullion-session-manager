@@ -56,6 +56,7 @@ import {
   type FetchForkPreviewBranchResult,
   type ResyncStaleWorktreeResult,
 } from "./git-worktree.js";
+import { retireSetupWorktree, type RetireSetupWorktreeResult } from "./git-setup-worktree.js";
 import { allocatePreviewPort } from "./preview-port.js";
 import { resolveProjectDock } from "./project-config.js";
 import type { DockControl } from "../shared/types.js";
@@ -527,6 +528,31 @@ export async function commitHostWipChanges(
   }
   return viaGit(app, hostId, (client) =>
     client.git.commitWipChanges(cwd, message, identity, unsigned),
+  );
+}
+
+/**
+ * Whether the setup worktree may be replaced, keeping an unpushed branch under
+ * a new name — `retireSetupWorktree` locally,
+ * `/internal/git-setup-worktree/retire` remotely (an older agent is
+ * `unsupported`).
+ */
+export async function retireHostSetupWorktree(
+  app: FastifyInstance,
+  hostId: string,
+  cwd: string,
+  worktreePath: string,
+  branch: string,
+  keep: boolean,
+): Promise<HostGitResult<RetireSetupWorktreeResult>> {
+  if (hostId === LOCAL_HOST_ID) {
+    return { ok: true, value: await retireSetupWorktree(cwd, worktreePath, branch, keep) };
+  }
+  return viaRemote(
+    app,
+    hostId,
+    (client) => client.git.retireSetupWorktree(cwd, worktreePath, branch, keep),
+    "setup-retire",
   );
 }
 

@@ -26,6 +26,7 @@ import {
   resumeTaskWorktree,
   syncWorktree,
 } from "../services/git-worktree.js";
+import { retireSetupWorktree } from "../services/git-setup-worktree.js";
 import { deleteBranch } from "../services/git-branch-delete.js";
 import {
   bundleTooLargeError,
@@ -67,6 +68,7 @@ import {
   gitWorktreeResumeSchema,
   gitCommitWipSchema,
   gitResyncStaleSchema,
+  gitRetireSetupWorktreeSchema,
   runGenerationTurnSchema,
   runSetupSchema,
   setupLogQuerySchema,
@@ -90,6 +92,7 @@ import type {
   GitWorktreeResumeBody,
   GitCommitWipBody,
   GitResyncStaleBody,
+  GitRetireSetupWorktreeBody,
   RunGenerationTurnBody,
   RunSetupBody,
   BundleSyncRemoveBody,
@@ -135,6 +138,20 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
       const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
       if (resolvedCwd === null) return;
       return await resyncStaleWorktree(resolvedCwd, branch);
+    },
+  );
+
+  // Issue #4422 — the agent-side counterpart of retireHostSetupWorktree.
+  app.post<{ Body: GitRetireSetupWorktreeBody }>(
+    "/internal/git-setup-worktree/retire",
+    { ...INTERNAL_RATE_LIMIT, schema: gitRetireSetupWorktreeSchema },
+    async (request, reply) => {
+      const { cwd, worktreePath, branch, keep } = request.body;
+      const resolvedCwd = requireWithinRoots(app, reply, cwd, "cwd");
+      if (resolvedCwd === null) return;
+      const resolvedWorktree = requireWithinRoots(app, reply, worktreePath, "worktreePath");
+      if (resolvedWorktree === null) return;
+      return await retireSetupWorktree(resolvedCwd, resolvedWorktree, branch, keep);
     },
   );
 

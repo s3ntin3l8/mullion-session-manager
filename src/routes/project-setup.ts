@@ -28,6 +28,7 @@ import {
   resolveHostGitStatus,
   resolveHostFileDiff,
   commitHostWipChanges,
+  retireHostSetupWorktree,
   resolveRepoRef,
   pushHostBranch,
 } from "../services/host-git.js";
@@ -393,6 +394,11 @@ function withoutRefreshedPaths(
  * named ... already exists" the very next time this runs. Hermes review,
  * PR #896, round 1.
  *
+ * Issue #4422 — before anything is written over or removed, the owning host
+ * checks the worktree (retireSetupWorktree): hand edits, or a check that
+ * cannot be made, refuse the request, and a branch with unpushed commits is
+ * renamed out of the way first (`keptBranch`).
+ *
  * Issue #895 — worktree create/remove/branch-delete now go through
  * `resolveBackend(app, hostId)` (session-backend.ts) instead of calling
  * git-worktree.ts's local-only functions directly, so this works for a
@@ -418,14 +424,32 @@ async function reuseOrCreateWorktree(
   cwd: string,
   seed: string,
   liveSlugPreview: PreviewRecord | null,
-): Promise<CreateWorktreeResult> {
+): Promise<
+  | (CreateWorktreeResult & { keptBranch?: string; refused?: never })
+  | { refused: { status: 400 | 500; message: string } }
+> {
   const predictedPath = deriveWorktreePath(cwd, seed);
   const backend = resolveBackend(app, hostId);
   try {
     const pathExists = await pathExistsOnHost(app, hostId, predictedPath);
-    if (liveSlugPreview && liveSlugPreview.worktreePath === predictedPath && pathExists) {
-      return { created: true, path: predictedPath, branch: `mullion/${seed}` };
+    const reuse = liveSlugPreview?.worktreePath === predictedPath && pathExists;
+    let keptBranch: string | undefined;
+    if (pathExists) {
+      const checked = await retireHostSetupWorktree(
+        app,
+        hostId,
+        cwd,
+        predictedPath,
+        `mullion/${seed}`,
+        !reuse,
+      );
+      const refused = setupWorktreeRefusal(checked, predictedPath);
+      if (refused) return { refused };
+      if (checked.ok && checked.value.outcome === "replaceable") {
+        keptBranch = checked.value.keptBranch;
+      }
     }
+    if (reuse) return { created: true, path: predictedPath, branch: `mullion/${seed}` };
     if (pathExists) {
       await removeCheckoutForced(app, {
         projectId,
@@ -438,7 +462,8 @@ async function reuseOrCreateWorktree(
     const baseRefResult = await resolveHostBaseRef(app, hostId, cwd);
     const baseRef =
       baseRefResult.ok && baseRefResult.value.baseRef ? baseRefResult.value.baseRef : "HEAD";
-    return await backend.createWorktree(cwd, baseRef, seed);
+    const created = await backend.createWorktree(cwd, baseRef, seed);
+    return { ...created, keptBranch };
   } catch (err) {
     // Same HostRequestError/other-throw split as resolveWorktreeCwd's own
     // doc comment: a rejection (the agent is up and refused the request)
@@ -455,6 +480,28 @@ async function reuseOrCreateWorktree(
       detail: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/** Why the setup worktree at `worktreePath` must be left as it is, if it must. */
+function setupWorktreeRefusal(
+  checked: Awaited<ReturnType<typeof retireHostSetupWorktree>>,
+  worktreePath: string,
+): { status: 400 | 500; message: string } | null {
+  const unchecked = `The existing setup worktree at ${worktreePath} was left as it is, because it could not be checked`;
+  if (!checked.ok) {
+    const status = checked.reason === "unsupported" ? 400 : 500;
+    return { status, message: `${unchecked}: ${checked.detail}` };
+  }
+  if (checked.value.outcome === "check-failed") {
+    return { status: 500, message: `${unchecked}: ${checked.value.detail}` };
+  }
+  if (checked.value.outcome === "hand-edits") {
+    return {
+      status: 400,
+      message: `The setup worktree at ${worktreePath} holds changes made by hand (uncommitted, or commits on a detached HEAD), so it was left as it is. Commit them to a branch or remove them, then preview again.`,
+    };
+  }
+  return null;
 }
 
 /** Whether `p` already exists on whichever host owns it — `existsSync`
@@ -530,10 +577,16 @@ interface PreviewSnapshot {
   droppedConflictLines?: number;
   possiblyLossy?: boolean;
   agentsMdSize?: AgentsMdSize;
+  keptBranch?: string;
   /** Issue #2473 — scaffold targets the project's `.gitignore` matches, which
    * were force-added anyway. Absent when nothing is ignored. */
   ignoredPaths?: IgnoredPath[];
 }
+
+// The unpushed setup branch last renamed out of the way, per project and slug
+// (#4422). Named in every preview until one is applied, so a request that fails
+// after the rename does not lose the news.
+const keptBranches = new Map<string, string>();
 
 // In-memory only, primary-only, short-lived — a preview is a "here's what
 // would happen" artifact for one interactive UI session, not durable state
@@ -624,6 +677,7 @@ type PreviewComputation =
       // diff itself is unaffected.
       hasAgentsOverride: boolean;
       ignoredPaths?: IgnoredPath[];
+      keptBranch?: string;
       /** The AGENTS.md this preview writes, in bytes (restructure only). */
       agentsMdAfterBytes?: number;
     }
@@ -632,6 +686,7 @@ type PreviewComputation =
 interface ReadyWorktree {
   path: string;
   branch: string;
+  keptBranch?: string;
 }
 
 // Also avoids standing up two worktrees for one `/setup/generate` call:
@@ -650,9 +705,11 @@ async function ensureSetupWorktree(
   projectId: number,
   slug: string,
   opts: { fresh?: boolean; includeSkillAndReviewer?: boolean } = {},
-): Promise<{ ok: true; worktree: ReadyWorktree } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; worktree: ReadyWorktree } | { ok: false; status: 400 | 500; message: string }
+> {
   const seed = `setup-${slug}`;
-  let liveSlugPreview = findLiveSlugPreview(projectId, slug);
+  const liveSlugPreview = findLiveSlugPreview(projectId, slug);
   // Issue #2316 — a reused worktree carries the previous request's uncommitted
   // writes, and existingFiles is read from it. That is deliberate for a plain
   // re-preview (toggling a checkbox keeps the window), but a generate turn
@@ -664,7 +721,7 @@ async function ensureSetupWorktree(
   // request that follows a generate which rewrote instructions. Older preview
   // records for the slug are dropped with the worktree they pointed at, so an
   // old previewId can never apply content it was not computed for.
-  if (
+  const replace =
     opts.fresh ||
     liveSlugPreview?.rewroteInstructions ||
     // A day-old generated record still points at its worktree, but that
@@ -672,30 +729,37 @@ async function ensureSetupWorktree(
     (liveSlugPreview != null &&
       Date.now() - liveSlugPreview.createdAt > RECENT_WORKTREE_REUSE_MS) ||
     (liveSlugPreview !== null &&
-      liveSlugPreview !== undefined &&
-      liveSlugPreview.includeSkillAndReviewer !== (opts.includeSkillAndReviewer !== false))
-  ) {
-    for (const [id, record] of previews) {
-      if (record.projectId === projectId && record.slug === slug) deletePreview(id);
-    }
-    liveSlugPreview = null;
-  }
+      liveSlugPreview.includeSkillAndReviewer !== (opts.includeSkillAndReviewer !== false));
   const worktreeResult = await reuseOrCreateWorktree(
     app,
     projectId,
     project.hostId,
     project.cwd,
     seed,
-    liveSlugPreview,
+    replace ? null : liveSlugPreview,
   );
+  // A refusal keeps the records, so the live preview can still be applied.
+  if (worktreeResult.refused) return { ok: false, ...worktreeResult.refused };
+  if (replace) {
+    for (const [id, record] of previews) {
+      if (record.projectId === projectId && record.slug === slug) deletePreview(id);
+    }
+  }
+  const keptKey = `${projectId}:${slug}`;
+  if (worktreeResult.keptBranch) keptBranches.set(keptKey, worktreeResult.keptBranch);
   if (!worktreeResult.created || !worktreeResult.path || !worktreeResult.branch) {
     return {
       ok: false,
+      status: 500,
       message:
         worktreeResult.detail ?? `Could not create a scratch worktree (${worktreeResult.reason})`,
     };
   }
-  return { ok: true, worktree: { path: worktreeResult.path, branch: worktreeResult.branch } };
+  const { path: worktreePath, branch } = worktreeResult;
+  return {
+    ok: true,
+    worktree: { path: worktreePath, branch, keptBranch: keptBranches.get(keptKey) },
+  };
 }
 
 // Issue #956 — the shared tail of both `/setup/preview` and `/setup/
@@ -795,6 +859,7 @@ async function finishPreview(
       files: entries.map((entry) => entry.path),
       hasAgentsOverride: existingFiles["AGENTS.override.md"] !== undefined,
       ...(ignoredPaths.length > 0 ? { ignoredPaths } : {}),
+      ...(worktree.keptBranch ? { keptBranch: worktree.keptBranch } : {}),
     },
   });
 
@@ -806,6 +871,7 @@ async function finishPreview(
     files: entries.map((entry) => entry.path),
     hasAgentsOverride: existingFiles["AGENTS.override.md"] !== undefined,
     ...(ignoredPaths.length > 0 ? { ignoredPaths } : {}),
+    ...(worktree.keptBranch ? { keptBranch: worktree.keptBranch } : {}),
     ...(rewroteInstructions && agentsMdEntry && agentsMdEntry.kind === "file"
       ? { agentsMdAfterBytes: Buffer.byteLength(agentsMdEntry.contents) }
       : {}),
@@ -821,7 +887,7 @@ async function computeAndStorePreview(
   const ensured = await ensureSetupWorktree(app, project, projectId, options.slug, {
     includeSkillAndReviewer: options.includeSkillAndReviewer,
   });
-  if (!ensured.ok) return { ok: false, status: 500, message: ensured.message };
+  if (!ensured.ok) return ensured;
   const relPaths = scaffoldableRelPaths(options.slug, options);
   const read = await readScaffoldableFiles(app, project.hostId, ensured.worktree.path, relPaths);
   if (!read.ok) return { ok: false, status: read.status, message: read.message };
@@ -876,7 +942,7 @@ async function prepareScaffoldGeneration(
     fresh: existingInstructions !== "keep",
     includeSkillAndReviewer: options.includeSkillAndReviewer,
   });
-  if (!ensured.ok) return { ok: false, status: 500, message: ensured.message };
+  if (!ensured.ok) return ensured;
   const relPaths = scaffoldableRelPaths(options.slug, options);
   // Issue #2316 — a restructure may append moved text to CONTRIBUTING.md,
   // which must be read so the append is an upsert into the real file and
@@ -1108,6 +1174,7 @@ async function executeScaffoldGeneration(
     canary: generated.canary,
     hasAgentsOverride: result.hasAgentsOverride,
     ...(result.ignoredPaths ? { ignoredPaths: result.ignoredPaths } : {}),
+    ...(result.keptBranch ? { keptBranch: result.keptBranch } : {}),
   };
   if (generated.possiblyGeneric) {
     response.possiblyGeneric = true;
@@ -1193,6 +1260,7 @@ function sendPreviewComputation(reply: FastifyReply, result: PreviewComputation)
     files: result.files,
     hasAgentsOverride: result.hasAgentsOverride,
     ...(result.ignoredPaths ? { ignoredPaths: result.ignoredPaths } : {}),
+    ...(result.keptBranch ? { keptBranch: result.keptBranch } : {}),
   };
 }
 
@@ -1462,6 +1530,9 @@ export async function projectSetupRoute(app: FastifyInstance) {
         slug: record.slug,
         conventionsHash: hashWorkflowConventionsSection(record.workflowConventionsText),
       });
+
+      // An applied preview has reported its kept branch.
+      keptBranches.delete(`${projectId}:${record.slug}`);
 
       const repoRef = await resolveRepoRef(app, project);
       if (!repoRef) {

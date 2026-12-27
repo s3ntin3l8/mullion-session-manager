@@ -476,6 +476,22 @@ the repo itself.
    remote/token is configured, leaves it as a local branch you push
    yourself.
 
+**Previewing again.** A new preview for the same slug reuses or replaces the
+`setup-<slug>` worktree, after the host that owns it has checked it:
+
+- **Unpushed commits are kept.** If `mullion/setup-<slug>` holds commits that no
+  `origin/*` ref, other local branch or the project checkout's `HEAD` contains
+  (an apply without a remote or account, a failed push, commits you added), it
+  is renamed to `mullion/setup-<slug>-previous-<n>` and the preview names it.
+  Mullion never deletes a kept branch. A branch whose commits were squash-merged
+  and whose remote branch is gone is kept too.
+- **Hand edits refuse the preview**, with the worktree's path: any change that
+  is neither committed nor what the last preview wrote (ignored files are not
+  looked at), or commits on a detached `HEAD`. A live preview stays applicable,
+  and Apply commits the edits. To start over, commit or discard them.
+- **A check that fails or times out also refuses**, as does a remote host whose
+  agent is too old for it (update the host). Nothing is deleted.
+
 The scaffold does not emit a `check-scaffold-region-sync.mjs`-equivalent
 guard script into the target repo at all — `scripts/check-scaffold-region-sync.mjs`
 (the script that guards `CLAUDE.md`/`GEMINI.md`/`AGENTS.override.md`

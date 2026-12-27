@@ -1285,6 +1285,9 @@ export interface ScaffoldPreview {
   // Issue #2473 — scaffold targets the project's .gitignore matches (with the
   // matching rule). The server force-added them; absent when none are ignored.
   ignoredPaths?: Array<{ path: string; rule: string }>;
+  // Issue #4422 — an earlier setup branch with unpushed commits, renamed to
+  // this so the preview could start over.
+  keptBranch?: string;
   // Only set by the agent-assisted path (/setup/generate). `sandboxed`
   // false means the host ran the turn without bwrap; `possiblyGeneric`
   // means the turn finished without evidence it actually read the repo.

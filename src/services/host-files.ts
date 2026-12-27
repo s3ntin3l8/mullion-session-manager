@@ -20,6 +20,7 @@ import {
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
+import { recordPreviewTree } from "./git-setup-worktree.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote, type HostGitResult } from "./host-git.js";
 import { assertNewSymlinkWithin, resolveLinksWithin, resolveWithin } from "./safe-path.js";
@@ -197,13 +198,38 @@ function assertEntryStaysInside(cwd: string, entry: ScaffoldEntry): void {
  * Both checks are lexical, so assertEntryStaysInside also resolves the links
  * already on disk: every entry before the first write (a refused request
  * changes nothing), then each again right before its own write, since an
- * earlier entry may itself have created a link. */
+ * earlier entry may itself have created a link.
+ *
+ * With `stage`, what was written is also recorded as the preview's own, so a
+ * later preview can tell it from hand edits (git-setup-worktree.ts). */
 export function writeEntriesLocally(
   cwd: string,
   entries: ScaffoldEntry[],
   opts?: { stage?: boolean },
 ): WriteEntriesResult {
   for (const entry of entries) assertEntryStaysInside(cwd, entry);
+  let result: WriteEntriesResult;
+  try {
+    result = writeAndStage(cwd, entries, opts);
+  } catch (err) {
+    if (opts?.stage) {
+      try {
+        recordPreviewTree(cwd);
+      } catch {
+        // The failed write keeps its own error.
+      }
+    }
+    throw err;
+  }
+  if (opts?.stage) recordPreviewTree(cwd);
+  return result;
+}
+
+function writeAndStage(
+  cwd: string,
+  entries: ScaffoldEntry[],
+  opts?: { stage?: boolean },
+): WriteEntriesResult {
   for (const entry of entries) {
     assertEntryStaysInside(cwd, entry);
     const targetPath = resolveWithin(cwd, entry.path);
