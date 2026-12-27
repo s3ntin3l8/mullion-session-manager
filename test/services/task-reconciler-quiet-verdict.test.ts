@@ -139,13 +139,15 @@ describe("reconcileTasks — a quiet reviewer's written verdict (#4652)", () => 
 
   describe.each(["local", "remote"] as const)("on the %s host", (host) => {
     it("uses an approving verdict once, after the grace period", async () => {
-      const { app, taskId, reviewId, hostId, notices, tick } = await reviewing(host);
+      const { app, taskId, reviewId, hostId, state, notices, tick } = await reviewing(host);
 
       await tick();
       await tick(QUIET_VERDICT_MS - 1_000);
       expect((await getTask(app, taskId)).lastReviewVerdict).toBeNull();
 
       await tick(1_000);
+      // The `finished` signal arrives late, after the verdict was used.
+      state.info.lastTurnEndedAt = Date.now();
       await tick(QUIET_VERDICT_MS);
 
       const row = await getTask(app, taskId);
