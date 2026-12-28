@@ -1,7 +1,9 @@
 // The tasks-feature-build scenes (#4623): a feature build stopped at a preview,
 // with its parts and one sub-issue it holds. The fixtures route knows none of
 // the feature-mode fields, so two rows are created, read back and removed (like
-// seedTasksMergeCancelled) and served with those fields under fixed ids.
+// seedTasksMergeCancelled) and served with those fields under fixed ids. The
+// issue numbers are served too, not created: deleting a task that has one needs
+// GitHub, which the demo cannot reach.
 // A sibling of hooks.mjs, which is near the file-length limit.
 const REPO = "acme/orbit-api";
 const issueUrl = (n) => `https://github.com/${REPO}/issues/${n}`;
@@ -18,8 +20,6 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
         {
           title: "feat(export): Scheduled exports",
           status: "backlog",
-          issueNumber: 40,
-          htmlUrl: issueUrl(40),
           agent: "claude",
           claimedAt: "2026-10-01T06:10:00.000Z",
           startedAt: "2026-10-01T06:12:00.000Z",
@@ -27,8 +27,6 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
         {
           title: "feat(export): Send the export by email",
           status: "backlog",
-          issueNumber: 43,
-          htmlUrl: issueUrl(43),
           parentIssueNumber: 40,
           parentIssueRepo: REPO,
           parentIssueTitle: "Scheduled exports",
@@ -62,6 +60,8 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
   const build = {
     ...read[0],
     id: 904,
+    issueNumber: 40,
+    htmlUrl: issueUrl(40),
     status: "in_progress",
     featureMode: true,
     featureWorkerIdle: true,
@@ -78,7 +78,13 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
       part("history", "List past runs", "planned", 44, null),
     ],
   };
-  const held = { ...read[1], id: 905, featureBuildOf: 40 };
+  const held = {
+    ...read[1],
+    id: 905,
+    issueNumber: 43,
+    htmlUrl: issueUrl(43),
+    featureBuildOf: 40,
+  };
   await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held]);
   await context.route(
     (url) => url.pathname === "/api/tasks/904/usage",
