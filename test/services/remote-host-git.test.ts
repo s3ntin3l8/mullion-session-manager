@@ -474,12 +474,39 @@ describe("RemoteHostClient", () => {
       ["rebase", (c) => c.git.rebase("/x", "main")],
       ["rebase-remote", (c) => c.git.rebaseRemote("/x", "feature", "main")],
       ["branch-pull", (c) => c.git.branchPull("/x", "main", null)],
+      ["sync", (c) => c.git.syncWorktree("/x/w", "main")],
+      ["branch-checkout", (c) => c.git.checkout("/x", "main")],
+      ["branch-create", (c) => c.git.branchCreate("/x", "feature", "main")],
+      ["adopt-remote", (c) => c.git.adoptRemoteHead("/x", "feature", "abc123")],
+      ["reattach", (c) => c.git.reattachTaskBranch("/x", "mullion/t")],
+      ["ensure-branch", (c) => c.git.ensureBranch("/x", "feature")],
+      ["fork-preview-branch", (c) => c.git.fetchForkPreviewBranch("/x", 1)],
     ])("gives %s the mutation limit", async (_name, call) => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
       try {
         await call(client());
         expect(timeoutSpy).toHaveBeenLastCalledWith(GIT_MUTATION_REQUEST_TIMEOUT_MS);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    });
+
+    it("git.adoptRemoteHead POSTs to /internal/git-adopt-remote, and the checkTaskWorktree read keeps its 165 s limit", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
+      try {
+        await client().git.adoptRemoteHead("/x", "feature", "abc123");
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          "http://example.invalid:1234/internal/git-adopt-remote",
+          expect.objectContaining({ method: "POST" }),
+        );
+        await client().git.checkTaskWorktree("/x/w");
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          "http://example.invalid:1234/internal/git-task-worktree/check?worktreePath=%2Fx%2Fw",
+          expect.anything(),
+        );
+        expect(timeoutSpy).toHaveBeenLastCalledWith(165_000);
       } finally {
         timeoutSpy.mockRestore();
       }

@@ -110,8 +110,7 @@ const GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 5_000;
 
 /** The limit for a remote request that changes a checkout. The agent's own
  * per-command git limits stop a stuck command; this only guards against an
- * agent that never answers, so it is not a sum of them. A few changes still
- * have shorter limits of their own (#4794). */
+ * agent that never answers, so it is not a sum of them. */
 export const GIT_MUTATION_REQUEST_TIMEOUT_MS = 15 * 60_000;
 /** pull and pull-finish: the agent may run past 15 minutes (a finish for about
  * 31, with its checks, reset and merge), so these wait longer. */
@@ -145,9 +144,6 @@ const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
 // allowed for them) and the 15 s diff: 65 s, plus headroom. A shorter budget
 // reports a slow host as unreachable, which drops its branch files from the hold.
 const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
-// Issue #1672 — guarded checkout/create sit above the agent's worst case
-// so a proxy timeout never reports a healthy host as unreachable.
-const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;
 // #484 — the four task-git proxy calls each wrap an agent-side git
 // shell-out with its own timeout (git-push.ts/git-refs.ts/git-status.ts/
 // git-worktree.ts), every one of which is already well above the client's
@@ -182,27 +178,13 @@ const GIT_COMPARE_REQUEST_TIMEOUT_MS = 65_000;
 // rev-parse probes, status, two rev-lists, cherry and log, plus the base's
 // resolveCommitSha and rev-list), plus headroom.
 const GIT_INSPECT_DIVERGENCE_REQUEST_TIMEOUT_MS = 14 * 10_000 + 15_000;
-// inspectHeadDivergence plus `git reset --hard` (10s) and headroom.
-const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
+// checkTaskWorktree's read of a task worktree's state.
+const GIT_TASK_WORKTREE_CHECK_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 
-// Issue #345 — a dock-preview worktree's sync (`git reset --hard`) can take
-// longer than the client's 5s default on a large repo: the agent's own runGit
-// allows 15s (WORKTREE_GIT_TIMEOUT_MS) per invocation before it gives up, so
-// this needs real headroom beyond that, or a request could abort the instant
-// before the agent's response arrived. Distinct from the previews facet's
-// PREVIEW_REQUEST_TIMEOUT_MS (that one covers the browser dev-server proxy, an
-// unrelated "preview" — dock-preview worktrees are a different feature despite
-// the name collision).
-const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
-
-// Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
-// fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
-// remote needs more than the default, so the same budget as a branch op.
-const GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS = 60_000;
 // Issue #3717 — git-workflow-approval.ts's workflowChangeStillMatches runs up
 // to ~8 sequential strict git calls (10 s cap each). The 5 s client default
 // would silently degrade a slow host to "held" and cost the operator another
-// approval round, so it gets a branch-op-sized budget.
+// approval round, so it gets a longer budget.
 const GIT_WORKFLOW_COVERS_REQUEST_TIMEOUT_MS = 60_000;
 // tracked-lockfiles.ts's LOCKFILE_LIST_TIMEOUT_MS is 15s (one `git ls-files`).
 // The request budget sits above it so a slow listing is not reported as the
@@ -452,7 +434,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const result = await request<{ synced: boolean }>(
         "/internal/git-worktree/sync",
         jsonPost({ worktreePath, branch }),
-        GIT_WORKTREE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
       return result.synced;
     },
@@ -768,7 +750,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-checkout",
         jsonPost({ cwd, branch }),
-        GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -781,7 +763,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-branch-create",
         jsonPost({ cwd, name, startPoint, checkout }),
-        GIT_BRANCH_OP_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -887,7 +869,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-reattach-task-branch",
         jsonPost({ cwd, branch }),
-        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -898,7 +880,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         `/internal/git-task-worktree/check?worktreePath=${encodeURIComponent(worktreePath)}${project}`,
         undefined,
-        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+        GIT_TASK_WORKTREE_CHECK_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -919,7 +901,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-adopt-remote",
         jsonPost({ cwd, branch, sha, baseRef }),
-        GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -1014,8 +996,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
 
     /** Issue #3428 — makes `branch` exist locally in `cwd` on this agent's
      * checkout, fetching it from origin when needed — mirrors
-     * /internal/git-ensure-branch's `{cwd, branch, fastForward?}` -> `{ok}`.
-     * A fetch: the branch-op timeout, not the 5 s default. */
+     * /internal/git-ensure-branch's `{cwd, branch, fastForward?}` -> `{ok}`. */
     async ensureBranch(
       cwd: string,
       branch: string,
@@ -1024,7 +1005,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const result = await request<{ ok: boolean }>(
         "/internal/git-ensure-branch",
         jsonPost({ cwd, branch, fastForward: opts.fastForward === true }),
-        GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
       return result.ok;
     },
@@ -1033,7 +1014,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-fetch-fork-preview-branch",
         jsonPost({ cwd, prNumber }),
-        GIT_ENSURE_BRANCH_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 

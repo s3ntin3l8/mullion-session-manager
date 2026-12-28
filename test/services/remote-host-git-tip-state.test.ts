@@ -70,17 +70,6 @@ describe("git.worktreeTipState", () => {
     });
   });
 
-  it("passes a dedicated timeout budget to adoptRemoteHead", async () => {
-    const request = vi.fn().mockResolvedValue({ outcome: "already-in-sync", head: "a".repeat(40) });
-    const git = createGitClient({ request: request as unknown as GitRequest });
-    await git.adoptRemoteHead("/repo", "mullion/task-1-x", "a".repeat(40));
-    expect(request).toHaveBeenCalledWith(
-      "/internal/git-adopt-remote",
-      expect.objectContaining({ method: "POST" }),
-      165_000,
-    );
-  });
-
   it("sends branch and optional token header in fetchBranch", async () => {
     const request = vi.fn().mockResolvedValue({ success: true });
     const git = createGitClient({ request: request as unknown as GitRequest });
