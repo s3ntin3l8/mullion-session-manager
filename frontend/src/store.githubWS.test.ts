@@ -98,6 +98,18 @@ describe("store /ws/github integration", () => {
     stop();
   });
 
+  it("ignores an open and a message queued before the connection was closed", () => {
+    const stop = useDashboardStore.getState().connectGitHubWS();
+    const triggerBefore = trigger(1);
+    stop();
+
+    instances[0].__open();
+    instances[0].__message(JSON.stringify({ projectId: 1 }));
+
+    expect(useDashboardStore.getState().githubWSConnected).toBe(false);
+    expect(trigger(1)).toBe(triggerBefore);
+  });
+
   it("bumps only the trigger of the project the event is about", () => {
     const stop = useDashboardStore.getState().connectGitHubWS();
     instances[0].__open();
