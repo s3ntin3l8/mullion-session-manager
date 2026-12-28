@@ -15,7 +15,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { sessionMessages, tasks } from "../../src/db/schema.js";
-import { GET, POST } from "../helpers/inject.js";
+import { GET, POST, createSessionId } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
@@ -79,6 +79,9 @@ describe("workflow-change approval routes", () => {
         .set({
           worktreePath: wt,
           workflowChange: JSON.stringify({ sha: head, files: [".github/workflows/ci.yml"] }),
+          // Running with a worker: only the featureMode check keeps it from being told.
+          status: "in_progress",
+          sessionId: await createSessionId(app, { projectId: task.projectId, command: "bash" }),
         })
         .where(eq(tasks.id, task.id))
         .run();

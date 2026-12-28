@@ -337,6 +337,12 @@ describe("parts of a feature build (#4621)", () => {
     expect(JSON.parse(shown)).toEqual({ sha, files: [".github/workflows/ci.yml"] });
     const diff = await api("GET", `/api/tasks/${taskId}/workflow-diff?sha=${sha}`);
     expect(diff.json().patch).toContain("on: push");
+    // The build waits for the person who approves.
+    app.db
+      .update(tasks)
+      .set({ featureStopAt: new Date(), needsHumanReason: "feature-stop" })
+      .where(eq(tasks.id, taskId))
+      .run();
     expect((await approve(sha)).statusCode).toBe(200);
     expect(app.db.select().from(taskParts).get()).toMatchObject({
       workflowApprovedSha: sha,
@@ -344,6 +350,8 @@ describe("parts of a feature build (#4621)", () => {
     });
     await vi.waitFor(() => expect(told()).toHaveLength(1), 10_000);
     expect(told()[0]).toContain('part "ci" was approved and pushed (pull request #1)');
+    const woken = app.db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    expect(woken).toMatchObject({ featureStopAt: null, needsHumanReason: null });
     expect(onOrigin(child.branch)).toBe(sha);
 
     // Merged into the feature branch, the identical change needs no second approval.

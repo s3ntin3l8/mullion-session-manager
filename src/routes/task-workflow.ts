@@ -11,6 +11,7 @@ import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resetAutoApproveBackoff, resetDraftPrRetryBackoff } from "../services/task-reconciler.js";
 import { pushPart, resolveWorkflowHold } from "../services/task-part-push.js";
 import { tellOrchestrator } from "../services/task-child-slots.js";
+import { answerFeatureStop } from "../services/task-feature-worker.js";
 
 export async function taskWorkflowRoute(app: FastifyInstance) {
   // The patch behind a held workflow change, so the operator can read what they
@@ -93,9 +94,11 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       resetDraftPrRetryBackoff(taskId);
       // #4826 — an orchestrator waiting on this approval hears of it.
       const tell = (text: string) => {
-        const { featureMode, status, sessionId } = existing;
-        if (featureMode && status === "in_progress" && sessionId !== null) {
-          tellOrchestrator(app, sessionId, text);
+        // Re-read: a stop may have been recorded while the part was pushed.
+        const now = getTaskById(app, taskId);
+        if (now?.featureMode && now.status === "in_progress" && now.sessionId !== null) {
+          // A queued message is no submitted input, so the sweep would keep the stop.
+          if (tellOrchestrator(app, now.sessionId, text)) answerFeatureStop(app, now, new Date());
         }
       };
       // #4621 — a part has no reconciler retry: push it for its child now. Not
