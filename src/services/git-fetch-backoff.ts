@@ -1,12 +1,12 @@
 /**
- * Retry delay for a clone whose BACKGROUND fetch timed out (issue #4061).
+ * Retry delay for a clone whose BACKGROUND fetch failed (issue #4061).
  *
- * A fetch that cannot finish inside its budget would otherwise be retried from
- * zero every tick, forever. Each consecutive timeout doubles the wait before the
+ * A fetch that cannot succeed (timed out, no repository, bad credentials) would
+ * otherwise be retried every tick, forever. Each consecutive failure doubles the wait before the
  * next background attempt, up to a few hours; a success resets it. In memory
  * only, keyed by clone (`<hostId>:<resolved cwd>`, like git-clone-busy.ts) so one
  * clone's state never leaks into another's. The manual Fetch button does not
- * consult it. A merely offline host is not recorded here at all.
+ * consult it. An offline host's managed checkout is skipped, not recorded here.
  */
 import path from "node:path";
 
@@ -23,8 +23,8 @@ const states = new Map<string, State>();
 
 const keyOf = (hostId: string, cwd: string) => `${hostId}:${path.resolve(cwd)}`;
 
-/** Records a timeout; returns the delay before the next background attempt. */
-export function recordFetchTimeout(hostId: string, cwd: string, now = Date.now()): number {
+/** Records a failure; returns the delay before the next background attempt. */
+export function recordFetchFailure(hostId: string, cwd: string, now = Date.now()): number {
   for (const [k, s] of states) if (now - s.retryAt > STALE_AFTER_MS) states.delete(k);
   const key = keyOf(hostId, cwd);
   const failures = (states.get(key)?.failures ?? 0) + 1;

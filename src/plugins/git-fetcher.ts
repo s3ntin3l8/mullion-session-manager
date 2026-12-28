@@ -12,7 +12,7 @@ import {
   clearFetchBackoff,
   isFetchBackedOff,
   recordFetchSuccess,
-  recordFetchTimeout,
+  recordFetchFailure,
 } from "../services/git-fetch-backoff.js";
 import { parseHostCwds } from "../services/placement.js";
 import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
@@ -29,9 +29,9 @@ let activeFetches = 0;
 /** Projects with a fetch task running: a tick never starts a second on top of it. */
 const running = new Set<number>();
 
-type FetchResult = { success: boolean; error?: string; skipped?: boolean; timedOut?: boolean };
+type FetchResult = { success: boolean; error?: string; err?: unknown; skipped?: boolean };
 
-/** Logs and backs off a timed-out fetch, resets the backoff on success. A
+/** Logs and backs off a failed fetch, resets the backoff on success. A
  * `skipped` result (the clone was busy) is neither. */
 function settleResult(
   app: FastifyInstance,
@@ -42,17 +42,9 @@ function settleResult(
   if (result.skipped) return;
   if (result.success) {
     recordFetchSuccess(where.hostId, where.cwd);
-  } else if (result.timedOut) {
-    const retryInMs = recordFetchTimeout(where.hostId, where.cwd);
-    app.log.warn(
-      { projectId: where.projectId, hostId: where.hostId, retryInMs },
-      "git fetch timed out; retrying later with backoff",
-    );
   } else {
-    app.log.warn(
-      { projectId: where.projectId, hostId: where.hostId, error: result.error },
-      failMsg,
-    );
+    const retryInMs = recordFetchFailure(where.hostId, where.cwd);
+    app.log.warn({ ...where, error: result.error, err: result.err, retryInMs }, failMsg);
   }
 }
 
@@ -101,8 +93,8 @@ async function fetchProject(app: FastifyInstance, project: typeof projects.$infe
   // can never land inside a repair's fetch window.
   if (!isCloneBusy(project.hostId, project.cwd) && !isFetchBackedOff(project.hostId, project.cwd)) {
     markCloneBusy(project.hostId, project.cwd);
+    const where = { projectId: project.id, hostId: project.hostId, cwd: project.cwd };
     try {
-      const where = { projectId: project.id, hostId: project.hostId, cwd: project.cwd };
       if (project.hostId === LOCAL_HOST_ID) {
         settleResult(app, where, await runGitFetch(project.cwd), "git fetch failed");
       } else {
@@ -110,7 +102,7 @@ async function fetchProject(app: FastifyInstance, project: typeof projects.$infe
         settleResult(app, where, await client.git.fetch(project.cwd), "git fetch failed");
       }
     } catch (err) {
-      app.log.warn({ err, projectId: project.id, hostId: project.hostId }, "git fetch failed");
+      settleResult(app, where, { success: false, err }, "git fetch failed");
     } finally {
       releaseClone(project.hostId, project.cwd);
     }
@@ -157,18 +149,15 @@ async function fetchManagedCheckouts(
     }
     if (isCloneBusy(hostId, cwd) || isFetchBackedOff(hostId, cwd)) continue;
     markCloneBusy(hostId, cwd);
+    const where = { projectId: project.id, hostId, cwd };
+    const failMsg = "git fetch failed (managed checkout)";
     try {
       const t = await readToken();
       const result =
         hostId === LOCAL_HOST_ID
           ? await runGitFetch(cwd, t)
           : await getRemoteHostClient(app, hostId).git.fetch(cwd, t);
-      settleResult(
-        app,
-        { projectId: project.id, hostId, cwd },
-        result,
-        "git fetch failed (managed checkout)",
-      );
+      settleResult(app, where, result, failMsg);
     } catch (err) {
       if (isHostTransientError(err)) {
         app.log.debug(
@@ -176,7 +165,7 @@ async function fetchManagedCheckouts(
           "managed checkout host unreachable or busy",
         );
       } else {
-        app.log.warn({ err, projectId: project.id, hostId }, "git fetch failed (managed checkout)");
+        settleResult(app, where, { success: false, err }, failMsg);
       }
     } finally {
       releaseClone(hostId, cwd);
