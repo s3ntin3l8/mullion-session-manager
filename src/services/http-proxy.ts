@@ -1,5 +1,5 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
-import type { IncomingHttpHeaders } from "node:http";
+import type { IncomingHttpHeaders, Server } from "node:http";
 import { Readable } from "node:stream";
 
 // Shared by both hops of a preview proxy request (issue #28): the primary's
@@ -211,6 +211,17 @@ export function relativizeUpstreamLocation(location: string, upstreamBase: URL):
   return pathname + parsed.search + parsed.hash;
 }
 
+// #4417 — relayed bodies still streaming, per server. An SSE body never ends,
+// and server.close() would wait for it.
+const streamingBodies = new WeakMap<Server, Set<Readable>>();
+
+/** Resets every relayed response whose body is still streaming. */
+export function endStreamingRelays(server: Server): void {
+  for (const body of streamingBodies.get(server) ?? []) {
+    body.destroy(new Error("server shutting down"));
+  }
+}
+
 /**
  * Relays a fetch() Response onto a Fastify reply: status, headers (minus
  * the stripped set above, grouped by name so a multi-value header —
@@ -285,6 +296,10 @@ export function relayFetchResponse(
     reply.header("transfer-encoding", "chunked");
   }
   const body = Readable.fromWeb(upstreamResponse.body);
+  const { server } = reply.server;
+  const streaming = streamingBodies.get(server) ?? new Set<Readable>();
+  streamingBodies.set(server, streaming.add(body));
+  body.once("close", () => streaming.delete(body));
   // A body that fails after the head went out (the channel was lost, or the
   // upstream outgrew a limit) must reset the browser's connection: ending it
   // cleanly would hand the browser a silently truncated asset (#2702).

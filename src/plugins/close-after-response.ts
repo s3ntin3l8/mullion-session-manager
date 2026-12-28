@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { Socket } from "node:net";
 import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
+import { endStreamingRelays } from "../services/http-proxy.js";
 
 // #4504 — `server.close()` drops idle keep-alive connections once. One whose
 // response has not ended is skipped, then stays open for `keepAliveTimeout`
@@ -63,5 +64,7 @@ export const closeAfterResponsePlugin = fp(async (app: FastifyInstance) => {
 
   app.addHook("preClose", async () => {
     closing = true;
+    // #4417 — these never reach the "last response sent" rule above.
+    endStreamingRelays(app.server);
   });
 });
