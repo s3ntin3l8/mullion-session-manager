@@ -94,9 +94,9 @@ export function readFilesLocally(cwd: string, relPaths: string[]): HostFileMap {
 /** Where each of `relPaths` really lands under `cwd`, links followed, whether
  * or not it exists yet. Two paths with one value are one file. */
 export function realPathsLocally(cwd: string, relPaths: string[]): Record<string, string> {
-  const realPaths: Record<string, string> = Object.create(null);
-  for (const relPath of relPaths) realPaths[relPath] = resolveLinksWithin(cwd, relPath);
-  return realPaths;
+  // fromEntries, not keyed assignment: relPath is request input (CodeQL
+  // js/remote-property-injection).
+  return Object.fromEntries(relPaths.map((p) => [p, resolveLinksWithin(cwd, p)]));
 }
 
 /**
