@@ -7,7 +7,7 @@ const execFileP = promisify(execFile);
 
 // 1h in-memory TTL — `opencode models` shells out to every configured
 // provider's API to build the catalog, which is slow and the catalog
-// is effectively static. One process-wide cache shared by all callers.
+// is effectively static. One process-wide cache per catalog.
 // ONLY successful execs populate the cache — a transient failure
 // (timeout, provider hang, ENOENT) leaves `cache` untouched, so the
 // next call retries the shell-out rather than holding a 1h-long
@@ -32,6 +32,8 @@ interface ModelCatalog {
   list: (opts?: { exec?: ExecFn; now?: () => number; refresh?: boolean }) => Promise<string[]>;
   /** Whether `list` would answer from the cache. */
   isCached: () => boolean;
+  /** Whether an exec is in flight. */
+  isPending: () => boolean;
   reset: () => void;
 }
 
@@ -46,6 +48,8 @@ function createModelCatalog(config: {
   // don't control: an unrecognised format would otherwise pin "no models" for
   // an hour, where an empty result is cheap to retry.
   cacheEmpty?: boolean;
+  /** Where the CLI runs; the process's own directory when unset. */
+  cwd?: string;
 }): ModelCatalog {
   let cache: { fetchedAt: number; models: string[] } | null = null;
 
@@ -62,6 +66,10 @@ function createModelCatalog(config: {
       ((file, args, options) =>
         execFileP(file, args, {
           signal: options.signal,
+          // CodeQL js/path-injection, false positive: the session's own cwd,
+          // deliberately not limited to PROJECTS_ROOTS (routes/internal-roots.ts),
+          // and opencode launches there next. Dismissed in GHAS, not inline.
+          cwd: config.cwd,
           // What a session gets: the user's PATH and recovered provider keys,
           // which an agent running as a service may not have itself.
           env: buildSessionEnv(),
@@ -125,6 +133,7 @@ function createModelCatalog(config: {
   return {
     list,
     isCached: () => cache !== null && Date.now() - cache.fetchedAt < CACHE_TTL_MS,
+    isPending: () => pending !== null,
     reset: () => {
       cache = null;
       pending = null;
@@ -136,10 +145,10 @@ function createModelCatalog(config: {
 // user's shared background service — and, if none is running, SPAWNS one
 // carrying this Mullion process's own env, which the user's own opencode
 // would then attach to. A private per-call server avoids both.
-const opencodeCatalog = createModelCatalog({
+const opencodeConfig = {
   file: "opencode",
   args: ["models", "--standalone"],
-  parse: (stdout) =>
+  parse: (stdout: string) =>
     Array.from(
       new Set(
         stdout
@@ -148,7 +157,11 @@ const opencodeCatalog = createModelCatalog({
           .filter((line) => line.length > 0),
       ),
     ).sort(),
-});
+};
+const opencodeCatalog = createModelCatalog(opencodeConfig);
+// #4749 — opencode also reads providers from the launch directory's own
+// configuration, so the pre-launch check lists and caches per directory.
+const opencodeDirCatalogs = new Map<string, ModelCatalog>();
 
 // `agy models` prints `slug<whitespace>Display Name` rows on stdout (its
 // "Fetching available models..." header goes to stderr, which execFile keeps
@@ -202,19 +215,32 @@ const codexCatalog = createModelCatalog({
 });
 
 export const listOpenCodeModels = opencodeCatalog.list;
-export const resetOpenCodeModelsCache = opencodeCatalog.reset;
+export const resetOpenCodeModelsCache = (): void => {
+  opencodeCatalog.reset();
+  opencodeDirCatalogs.clear();
+};
 
-/** #2212 — whether this host's opencode has `model` (a `#variant` is ignored).
+/** #2212 — whether this host's opencode, run in `cwd`, has `model` (a `#variant` is ignored).
  * A miss in a cached list is confirmed against a fresh one, so a provider added
  * within the cache's hour counts. "unknown": the CLI listed nothing (failed, timed out). */
 export async function openCodeModelAvailability(
   model: string,
+  cwd: string,
 ): Promise<"available" | "missing" | "unknown"> {
   const wanted = model.split("#")[0];
-  const cached = opencodeCatalog.isCached();
-  let models = await listOpenCodeModels();
+  let catalog = opencodeDirCatalogs.get(cwd);
+  if (!catalog) {
+    // Drop expired directories, so removed worktrees don't pile up.
+    for (const [dir, other] of opencodeDirCatalogs) {
+      if (!other.isCached() && !other.isPending()) opencodeDirCatalogs.delete(dir);
+    }
+    catalog = createModelCatalog({ ...opencodeConfig, cwd });
+    opencodeDirCatalogs.set(cwd, catalog);
+  }
+  const cached = catalog.isCached();
+  let models = await catalog.list();
   if (cached && !models.includes(wanted)) {
-    models = await listOpenCodeModels({ refresh: true });
+    models = await catalog.list({ refresh: true });
   }
   if (models.length === 0) return "unknown";
   return models.includes(wanted) ? "available" : "missing";

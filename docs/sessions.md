@@ -376,16 +376,19 @@ on the local host too). The role follows who is acting:
 An opencode session's `model` may have been chosen by the caller, inherited from
 the parent session or taken from Settings → Models, and all of these name the
 primary's providers. A remote host therefore checks it before launching, against
-its own `opencode models` list (cached for an hour; a miss is confirmed against
-a fresh one). If the model is not there, nothing is launched and the spawn fails
-with the host's name, the model and what to do: choose another model, or log in
-to its provider on that host.
+its own `opencode models` list, run in the session's `cwd` so that providers from
+the project's own opencode configuration (`opencode.json`, `.opencode/`) count
+(cached per directory for an hour; a miss is confirmed against a fresh one). The
+model pickers and `list_spawn_models` still list without a project. If the model
+is not there, nothing is launched and the spawn fails with the host's name, the
+model and what to do: choose another model, or log in to its provider on that
+host.
 
 A host whose `opencode models` fails, times out or lists nothing launches
 unchecked and logs a warning. A reattach or an already running session is not
 checked, nor are other agent CLIs, `smallModel`, or sessions on the primary.
-A provider defined only in the project's own opencode configuration is not in
-that list ([#4749](https://github.com/s3ntin3l8/mullion-session-manager/issues/4749)).
+The list does not see a session's own `env`, so a provider configured only there
+is still refused.
 
 ## Child sessions run at lower priority
 
