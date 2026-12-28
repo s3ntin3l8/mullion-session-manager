@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Persisted-layout stripping/serialization, layout presentation, and tiled
 // group sizing/balancing. Split out of panelUtils.test.ts (#3699).
+import { DockviewApi as RealDockviewApi, DockviewComponent } from "dockview-react";
+import { sameArrangement } from "./lib/layoutArrangement.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   stripFloatingPanels,
@@ -1049,5 +1051,45 @@ describe("findParentBranch / balanceSiblingsOf / canBalanceSiblingsOf", () => {
       expect(canBalanceSiblingsOf(mockApi(grid, [a, b], true), "a")).toBe(false);
       expect(canBalanceSiblingsOf(mockApi(grid, [a, b]), "nope")).toBe(false);
     });
+  });
+});
+
+// #4806 — a real dockview, so fromJSON's own scaling is what is under test.
+describe("one arrangement on two screens", () => {
+  function screen(width: number, height: number) {
+    const component = new DockviewComponent(document.createElement("div"), {
+      createComponent: () => ({ element: document.createElement("div"), init: () => {} }),
+    });
+    component.layout(width, height);
+    return new RealDockviewApi(component);
+  }
+  function laptop() {
+    const api = screen(1251, 1261);
+    api.addPanel({ id: "a", component: "x" });
+    api.addPanel({ id: "b", component: "x", position: { direction: "right" } });
+    api.addPanel({ id: "c", component: "x", position: { direction: "below" } });
+    api.getPanel("a")!.group.api.setSize({ width: 400 });
+    return api;
+  }
+
+  it("is not a change on the second screen, whatever its size", () => {
+    const first = serializeForPersist(laptop());
+    const desktop = screen(1600, 900);
+    desktop.fromJSON(first);
+    expect(sameArrangement(first, serializeForPersist(desktop))).toBe(true);
+  });
+
+  it("restores a layout an older release saved in pixels", () => {
+    const api = laptop();
+    const desktop = screen(1600, 900);
+    desktop.fromJSON(api.toJSON());
+    expect(sameArrangement(serializeForPersist(api), serializeForPersist(desktop))).toBe(true);
+  });
+
+  it("is a change once a divider moves by more than the tolerance", () => {
+    const api = laptop();
+    const before = serializeForPersist(api);
+    api.getPanel("a")!.group.api.setSize({ width: 430 });
+    expect(sameArrangement(before, serializeForPersist(api))).toBe(false);
   });
 });

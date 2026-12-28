@@ -10,6 +10,7 @@ import {
   closeLegacyPanels,
   reseedSessionPanelTitles,
 } from "../panelUtils.js";
+import { sameArrangement, toRatios } from "../lib/layoutArrangement.js";
 import { resolveLayoutPresentation } from "../lib/layoutTier.js";
 import type { LayoutTier } from "../lib/layoutTier.js";
 
@@ -147,18 +148,9 @@ export function useWorkspacePersistence({
   // belong to a layout that is being replaced), so by the time the effect
   // below reads it, it always describes the layout currently on screen.
   const pendingDevicePruneRef = useRef<Array<{ panelId: string; deviceId: number }> | null>(null);
-  // Belt-and-braces guard for the workspace-autosave rate-limit-storm fix —
-  // panelUtils.ts's stripSessionPanelTitles is the actual fix (it's what
-  // stops the blob from genuinely DIFFERING on every OSC title tick in the
-  // first place; this dedupe alone would not have helped, since before that
-  // strip every tick produced a distinct blob and would still have compared
-  // unequal here). Kept anyway as a real guard against any OTHER future
-  // no-op-triggering path (onDidLayoutChange has more than one source —
-  // see that hook's own header comment on why the naive form fires wildly
-  // too often). One entry per workspace id, not a single scalar — a fast
-  // A/B workspace switch must compare each workspace's save against its
-  // OWN last-persisted blob, not the other one's.
-  const lastPersistedRef = useRef<Map<number, string>>(new Map());
+  // #4806 — the arrangement the grid was restored to, then the last one sent:
+  // only a layout that differs from it is saved. Null saves the next one.
+  const baselineRef = useRef<SerializedDockview | null>(null);
   // Issue #1426 — a workspace whose layout was touched (restored into, or
   // edited) while phone tier stays save-suspended until its NEXT restore at
   // a non-phone tier (a reload or workspace switch), even if the device
@@ -185,27 +177,13 @@ export function useWorkspacePersistence({
     // which serialized unconditionally and only decided whether to PATCH
     // the result afterward.
     const serialized = serializeForPersist(api);
-    const json = JSON.stringify(serialized);
-    if (lastPersistedRef.current.get(workspaceId) === json) return;
-    // Marked persisted optimistically, before the request resolves — matches
-    // this save path's existing no-error-handling posture (saveWorkspaceLayout
-    // itself catches and only console.error's a failed PATCH; store/slices/
-    // workspaces.ts's own saveWorkspaceLayout never rejects, so there is no
-    // failure signal to react to here without changing that shared
-    // function's contract for every other caller). A PATCH that fails
-    // silently means this blob won't be retried until the layout genuinely
-    // changes again — an accepted, pre-existing gap, not one this dedupe
-    // introduces (the un-deduped autosave had the exact same silent-failure
-    // posture; it just wrote the same landed-on-server assumption every
-    // 800ms regardless).
-    lastPersistedRef.current.set(workspaceId, json);
+    if (sameArrangement(baselineRef.current, serialized)) return;
+    // Set before the request resolves: saveWorkspaceLayout never rejects, and
+    // keeps a refused layout itself (layoutConflicts).
+    baselineRef.current = serialized;
     void useDashboardStore
       .getState()
-      .saveWorkspaceLayout(workspaceId, serialized as unknown as Record<string, unknown>)
-      .then((result) => {
-        // #4427 — refused, so not persisted: the dedupe must not hold it back.
-        if (result === "conflict") lastPersistedRef.current.delete(workspaceId);
-      });
+      .saveWorkspaceLayout(workspaceId, serialized as unknown as Record<string, unknown>);
   }, []);
 
   const flushPendingSave = useCallback(
@@ -467,6 +445,12 @@ export function useWorkspacePersistence({
       useDashboardStore.getState().settings.layoutMode,
     );
     applyLayoutPresentation(dockviewApi, presentation === "halves" ? "halves" : layoutTier);
+    // Read back from dockview, so sizes it squeezed to fit this screen are not
+    // a change. Pruned panels are: that save is scheduled above.
+    baselineRef.current =
+      closedKilledPanels || closedLegacyPanels || phoneTouchedRef.current.has(activeWorkspaceId)
+        ? null
+        : serializeForPersist(dockviewApi);
     restoredWorkspaceIdRef.current = activeWorkspaceId;
     onLayoutRestored?.();
     // Bumped directly here rather than relying on the onDidLayoutChange
@@ -523,13 +507,47 @@ export function useWorkspacePersistence({
   useEffect(() => {
     if (!dockviewApi) return;
     const workspaceId = activeWorkspaceId;
-    const disposable = dockviewApi.onDidLayoutChange(() => {
+    const disposable = dockviewApi.onDidLayoutChange(({ reasons }) => {
       setPanelsVersion((v) => v + 1);
       if (restoringRef.current || workspaceId === null) return;
+      // A title or a focus change is not an edit, and after a window resize
+      // (which fires nothing) it must not save the sizes this screen clamped.
+      if ([...reasons].every((r) => r === "panelTitle" || r === "activePanel")) return;
       scheduleSave(dockviewApi, workspaceId);
     });
     return () => disposable.dispose();
   }, [dockviewApi, activeWorkspaceId, scheduleSave, setPanelsVersion]);
+
+  // #4806 — a screen with nothing of its own to save picks up what another one
+  // saved, when the user comes back to it.
+  useEffect(() => {
+    const pickUp = async () => {
+      const id = restoredWorkspaceIdRef.current;
+      const busy = () =>
+        restoredWorkspaceIdRef.current !== id ||
+        pendingSaveRef.current !== null ||
+        useDashboardStore.getState().layoutConflicts[id!] !== undefined;
+      // A phone or a fold keeps local panes a restore would drop.
+      if (document.visibilityState !== "visible" || id === null || busy()) return;
+      if (isPhoneTierNow() || phoneTouchedRef.current.has(id)) return;
+      const fresh = await useDashboardStore.getState().fetchNewerLayout(id);
+      if (!fresh?.layout || busy()) return;
+      const theirs = toRatios(fresh.layout as unknown as SerializedDockview);
+      // The same arrangement: restoring would reopen every terminal for nothing.
+      if (sameArrangement(baselineRef.current, theirs)) {
+        useDashboardStore.getState().adoptLayoutRevision(fresh);
+      } else {
+        useDashboardStore.getState().reloadLayout(id);
+      }
+    };
+    const onReturn = () => void pickUp();
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, []);
 
   const liftPhoneTaint = useCallback(() => {
     if (activeWorkspaceId !== null) phoneTouchedRef.current.delete(activeWorkspaceId);

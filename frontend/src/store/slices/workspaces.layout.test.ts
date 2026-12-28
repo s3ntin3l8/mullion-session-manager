@@ -78,12 +78,33 @@ describe("workspace layout revisions (#4427)", () => {
     expect(state().layoutReload).toBeNull();
   });
 
-  it("keeps the old revision when restoring a workspace with a refused save", async () => {
-    useDashboardStore.setState({ layoutConflicts: { 1: {} } });
-    state().adoptLayoutRevision(workspace("theirs"));
-    const save = vi.spyOn(api, "saveWorkspaceLayout").mockRejectedValue(stale);
-    await state().saveWorkspaceLayout(1, {});
-    expect(save.mock.calls[0][2]).toBe("r1");
+  it.each(["keep", "load"] as const)(
+    "sends nothing after a 409 until %s, then saves a later change normally (#4806)",
+    async (choice) => {
+      const save = vi.spyOn(api, "saveWorkspaceLayout").mockRejectedValueOnce(stale);
+      vi.spyOn(api, "listWorkspaces").mockResolvedValue([workspace("r5", { theirs: true })]);
+      await state().saveWorkspaceLayout(1, { mine: 1 });
+      await expect(state().saveWorkspaceLayout(1, { mine: 2 })).resolves.toBe("conflict");
+      expect(save).toHaveBeenCalledTimes(1);
+
+      save.mockResolvedValue(workspace("r9", { mine: 2 }));
+      await state().resolveLayoutConflict(1, choice);
+      if (choice === "keep") {
+        expect(save).toHaveBeenLastCalledWith(1, { mine: 2 }, undefined);
+      } else {
+        expect(state().workspaces[0].layout).toEqual({ theirs: true });
+        state().adoptLayoutRevision(state().workspaces[0]);
+      }
+      await state().saveWorkspaceLayout(1, { later: true });
+      expect(save).toHaveBeenLastCalledWith(1, { later: true }, choice === "keep" ? "r9" : "r5");
+    },
+  );
+
+  it("hands out the server's copy only when its revision is not the one on screen", async () => {
+    const list = vi.spyOn(api, "listWorkspaces").mockResolvedValue([workspace("r1")]);
+    await expect(state().fetchNewerLayout(1)).resolves.toBeUndefined();
+    list.mockResolvedValue([workspace("r2")]);
+    await expect(state().fetchNewerLayout(1)).resolves.toEqual(workspace("r2"));
   });
 
   it("loads the server's version without saving", async () => {

@@ -16,6 +16,7 @@ import { sessionPaneTitle } from "./lib/sessionDisplay.js";
 import type { SessionTitleContext } from "./lib/sessionDisplay.js";
 import type { LayoutContext, LayoutTier } from "./lib/layoutTier.js";
 import { browserAgentTitle } from "./lib/browserTitles.js";
+import { toRatios } from "./lib/layoutArrangement.js";
 import { sessionIdFromSessionPaneId } from "./lib/panelIds.js";
 
 // U9 — App.tsx's global Escape handler's own action list, extracted here
@@ -1721,10 +1722,12 @@ export function reseedSessionPanelTitles(
 // api.toJSON() with neither strip applied, leaking floating panels AND
 // maximization through every workspace switch.
 export function serializeForPersist(api: DockviewApi): SerializedDockview {
-  return stripEmptyHiddenGroups(
-    stripHiddenHeaders(
-      stripSessionPanelTitles(
-        stripMaximizedNode(stripFloatingPanels(api.toJSON() as SerializedDockview)),
+  return toRatios(
+    stripEmptyHiddenGroups(
+      stripHiddenHeaders(
+        stripSessionPanelTitles(
+          stripMaximizedNode(stripFloatingPanels(api.toJSON() as SerializedDockview)),
+        ),
       ),
     ),
   );

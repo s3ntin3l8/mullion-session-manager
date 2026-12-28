@@ -119,14 +119,24 @@ export const createWorkspacesSlice: StateCreator<DashboardState, [], [], Workspa
   },
 
   saveWorkspaceLayout: (id, layout) =>
-    queue(id, () => sendLayout(set, id, layout, revisions.get(id))),
+    queue(id, async () => {
+      // #4806 — refused until the user chooses: only keep the latest.
+      if (!get().layoutConflicts[id]) return sendLayout(set, id, layout, revisions.get(id));
+      set((state) => ({ layoutConflicts: { ...state.layoutConflicts, [id]: layout } }));
+      return "conflict";
+    }),
+
+  fetchNewerLayout: async (id) => {
+    const fresh = await fetchLatest(set, id);
+    return fresh && fresh.layoutRevision !== revisions.get(id) ? fresh : undefined;
+  },
+
+  reloadLayout: (id) => set({ layoutReload: { id } }),
 
   fetchWorkspaceForRestore: async (id) =>
     (await fetchLatest(set, id)) ?? get().workspaces.find((w) => w.id === id),
 
   adoptLayoutRevision: (workspace) => {
-    // With a save refused, the grid restores that arrangement, not the server's.
-    if (get().layoutConflicts[workspace.id]) return;
     revisions.set(workspace.id, workspace.layoutRevision);
   },
 
@@ -142,7 +152,7 @@ export const createWorkspacesSlice: StateCreator<DashboardState, [], [], Workspa
     // Without the server's copy there is nothing to load: keep the notice.
     if (!(await fetchLatest(set, id))) return;
     clearConflict(set, id);
-    set({ layoutReload: { id } });
+    get().reloadLayout(id);
   },
 
   setWorkspacePinnedProjects: async (id, pinnedProjectIds) => {
