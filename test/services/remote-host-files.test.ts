@@ -53,6 +53,15 @@ describe("createFilesClient", () => {
     expect(timeoutMs).toBe(30_000);
   });
 
+  it("readRealPaths unwraps the paths, and reads none from an older agent", async () => {
+    const { request, files } = rig();
+    request.mockResolvedValueOnce({ files: {}, realPaths: { "a.md": "b.md" } });
+    request.mockResolvedValueOnce({ files: {} });
+    await expect(files.readRealPaths("/p", ["a.md"])).resolves.toEqual({ "a.md": "b.md" });
+    await expect(files.readRealPaths("/p", ["a.md"])).resolves.toEqual({});
+    expect(request.mock.calls[0]![0]).toBe("/internal/read-files");
+  });
+
   it("sceneNames posts the cwd and unwraps a null result to undefined", async () => {
     const { request, files } = rig();
     request

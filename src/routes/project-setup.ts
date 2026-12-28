@@ -32,7 +32,12 @@ import {
   resolveRepoRef,
   pushHostBranch,
 } from "../services/host-git.js";
-import { readHostFiles, writeHostFiles, type IgnoredPath } from "../services/host-files.js";
+import {
+  readHostFiles,
+  readHostRealPaths,
+  writeHostFiles,
+  type IgnoredPath,
+} from "../services/host-files.js";
 import { HostRequestError } from "../services/remote-host-client.js";
 import { isOutcomeUnknown, unknownOutcomeText } from "../services/remote-host-errors.js";
 import { PathEscapeError, resolveWithin } from "../services/safe-path.js";
@@ -782,9 +787,27 @@ async function finishPreview(
   existingFiles: Record<string, string | undefined>,
   rewroteInstructions = false,
 ): Promise<PreviewComputation> {
+  // The paths a committed link could join into one (mullion-scaffold.ts). A
+  // link out of the worktree was already refused by the read of existingFiles.
+  const realPaths = await readHostRealPaths(app, hostId, worktree.path, [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ...(options.includeSkillAndReviewer !== false
+      ? [path.join(".claude", "skills", options.slug), path.join(".agents", "skills", options.slug)]
+      : []),
+  ]);
+  if (!realPaths.ok) {
+    return {
+      ok: false,
+      status: hostRefusalStatus(realPaths),
+      message: `Could not read scaffold files from this host: ${
+        realPaths.reason === "unsupported" ? "unsupported" : realPaths.detail
+      }`,
+    };
+  }
   let entries;
   try {
-    entries = computeScaffold(existingFiles, options);
+    entries = computeScaffold(existingFiles, options, realPaths.value);
   } catch (err) {
     if (err instanceof InvalidScaffoldSlugError)
       return { ok: false, status: 400, message: err.message };
@@ -865,7 +888,8 @@ async function finishPreview(
     },
   });
 
-  const agentsMdEntry = entries.find((e) => e.path === "AGENTS.md" && e.kind === "file");
+  // Always first; under its real path when a link joins it with CLAUDE.md.
+  const agentsMdEntry = entries[0];
   return {
     ok: true,
     previewId,
@@ -874,7 +898,7 @@ async function finishPreview(
     hasAgentsOverride: existingFiles["AGENTS.override.md"] !== undefined,
     ...(ignoredPaths.length > 0 ? { ignoredPaths } : {}),
     ...(worktree.keptBranch ? { keptBranch: worktree.keptBranch } : {}),
-    ...(rewroteInstructions && agentsMdEntry && agentsMdEntry.kind === "file"
+    ...(rewroteInstructions && agentsMdEntry.kind === "file"
       ? { agentsMdAfterBytes: Buffer.byteLength(agentsMdEntry.contents) }
       : {}),
   };
