@@ -305,7 +305,36 @@ describe("session-files-cleanup", () => {
       );
     });
 
-    it("does not count a session whose file could not be removed, and retries it", async () => {
+    it("removes a temp folder with read-only directories, without following links out", async () => {
+      const outside = path.join(tmpDir, "outside");
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, "keep.txt"), "keep");
+      fs.chmodSync(outside, 0o555);
+      const orphanDir = sessionTmpDirPath(tmpDir, "4011");
+      const locked = path.join(orphanDir, "unpacked", "locked");
+      fs.mkdirSync(locked, { recursive: true });
+      fs.writeFileSync(path.join(locked, "file.txt"), "x");
+      fs.symlinkSync(outside, path.join(locked, "link"));
+      fs.chmodSync(locked, 0o555);
+      fs.chmodSync(path.dirname(locked), 0o555);
+      const old = new Date(Date.now() - 120_000);
+      fs.utimesSync(orphanDir, old, old);
+
+      try {
+        const swept = await sweepOrphanedSessionTmpDirs(tmpDir, (ids) => new Set(ids), {
+          minAgeMs: 60_000,
+        });
+
+        expect(swept).toBe(1);
+        expect(fs.existsSync(orphanDir)).toBe(false);
+        expect(fs.statSync(outside).mode & 0o777).toBe(0o555);
+        expect(fs.readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("keep");
+      } finally {
+        fs.chmodSync(outside, 0o755); // so afterEach can remove it
+      }
+    });
+
+    it("does not count a stuck session, warns about it once, and retries it", async () => {
       const old = new Date(Date.now() - 120_000);
       const orphanDir = sessionTmpDirPath(tmpDir, "4004");
       fs.mkdirSync(orphanDir, { recursive: true });
@@ -323,14 +352,19 @@ describe("session-files-cleanup", () => {
         minAgeMs: 60_000,
         log: mockLogger,
       });
+      const again = await sweepOrphanedSessionTmpDirs(tmpDir, (ids) => new Set(ids), {
+        minAgeMs: 60_000,
+        log: mockLogger,
+      });
       rmSpy.mockRestore();
 
+      expect(again).toBe(0);
       expect(first).toBe(0); // the other file went, but the session is not clean
       expect(fs.existsSync(path.join(tmpDir, "4004.mcp.json"))).toBe(false);
       expect(fs.existsSync(orphanDir)).toBe(true);
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ stuck: 1 }),
-        expect.stringContaining("could not be removed"),
+      expect(mockLogger.warn).toHaveBeenCalledExactlyOnceWith(
+        { stuck: 1, ids: ["4004"] },
+        "sweepOrphanedSessionTmpDirs: some session files could not be removed",
       );
 
       const second = await sweepOrphanedSessionTmpDirs(tmpDir, (ids) => new Set(ids), {

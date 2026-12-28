@@ -51,6 +51,34 @@ export function sessionFallbackTmpPath(
 }
 
 /**
+ * Gives the owner write and search permission on `dir` and every directory
+ * below it. A symlink is never followed: `lstat` and `Dirent.isDirectory()`
+ * are both false for one, so nothing outside `dir` is touched.
+ */
+async function unlockDirectories(dir: string): Promise<void> {
+  const st = await fsPromises.lstat(dir);
+  if (!st.isDirectory()) return;
+  if ((st.mode & 0o300) !== 0o300) await fsPromises.chmod(dir, st.mode | 0o300);
+  for (const entry of await fsPromises.readdir(dir, { withFileTypes: true })) {
+    // One directory that can't be unlocked must not leave its siblings locked.
+    if (entry.isDirectory()) {
+      await unlockDirectories(path.join(dir, entry.name)).catch(() => {});
+    }
+  }
+}
+
+/** `rm -rf` of a session temp folder, which may hold read-only directories. */
+async function removeTmpTree(dir: string): Promise<void> {
+  const options = { recursive: true, force: true };
+  try {
+    await fsPromises.rm(dir, options);
+  } catch {
+    await unlockDirectories(dir);
+    await fsPromises.rm(dir, options);
+  }
+}
+
+/**
  * Removes every per-session file a Session writes under `sessionsDir` — the
  * terminal step of PtyManager.terminate(). Extracted from pty-manager.ts
  * (issue #1522), behaviour unchanged (issue #1523's concurrent form).
@@ -82,17 +110,11 @@ export async function cleanupSessionFiles(sessionsDir: string, id: string): Prom
     // Composed per project skill / reviewer agent; a whole directory.
     fsPromises.rm(claudeSessionBundleDir(sessionsDir, id), { recursive: true, force: true }),
     fsPromises.rm(opencodeConfigDir(sessionsDir, id), { recursive: true, force: true }),
-    fsPromises.rm(sessionTmpDirPath(sessionsDir, id), { recursive: true, force: true }),
+    removeTmpTree(sessionTmpDirPath(sessionsDir, id)),
     // Browser file transfer's fallbacks for a session without a temp dir.
-    // fs.rm does not follow a symlink planted at either path.
-    fsPromises.rm(sessionFallbackTmpPath(sessionsDir, id, "downloads"), {
-      recursive: true,
-      force: true,
-    }),
-    fsPromises.rm(sessionFallbackTmpPath(sessionsDir, id, "uploads"), {
-      recursive: true,
-      force: true,
-    }),
+    // A symlink planted at either path is removed, never followed.
+    removeTmpTree(sessionFallbackTmpPath(sessionsDir, id, "downloads")),
+    removeTmpTree(sessionFallbackTmpPath(sessionsDir, id, "uploads")),
     // The pty-host session token (Windows, #1728) — the backend's stop()
     // removes it too; this covers a session whose stop never ran.
     fsPromises.unlink(ptyHostTokenPath(sessionsDir, id)),
@@ -124,6 +146,9 @@ function sessionIdOfArtifact(entry: { name: string; isDirectory(): boolean }): s
 
 /** Minimum age before an untracked session temp dir is considered orphaned (1 minute). */
 const MIN_ORPHAN_TMP_AGE_MS = 60_000;
+
+/** Stuck sessions already warned about, so each is reported once, not every pass. */
+const reportedStuckIds = new Set<string>();
 
 export interface SweepLogger {
   warn(obj: unknown, msg: string): void;
@@ -250,12 +275,16 @@ export async function sweepOrphanedSessionTmpDirs(
     );
     return 0;
   }
-  const swept = removed.filter((id) => !remaining.has(id)).length;
-  if (swept < removed.length) {
+  const newlyStuck = removed.filter((id) => remaining.has(id) && !reportedStuckIds.has(id));
+  for (const id of removed) {
+    if (remaining.has(id)) reportedStuckIds.add(id);
+    else reportedStuckIds.delete(id);
+  }
+  if (newlyStuck.length > 0) {
     resolvedLog?.warn(
-      { stuck: removed.length - swept },
+      { stuck: newlyStuck.length, ids: newlyStuck },
       "sweepOrphanedSessionTmpDirs: some session files could not be removed",
     );
   }
-  return swept;
+  return removed.filter((id) => !remaining.has(id)).length;
 }
