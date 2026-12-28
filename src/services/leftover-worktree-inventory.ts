@@ -17,6 +17,7 @@ import { listPreviewWorktreePaths } from "./git-worktree.js";
 import { claimHostStep, isHostHeld, withHostSteps } from "./host-holds.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { isHostTransientError } from "./remote-host-errors.js";
+import { listHeldSetupWorktrees } from "./scaffold-generate-jobs.js";
 import { MutationOutcomeUnknownError, resolveBackend } from "./session-backend.js";
 import { isTaskWorktreeTaken, whileSweepRemoves } from "./task-worktree-busy.js";
 import {
@@ -63,6 +64,7 @@ function isRecorded(app: FastifyInstance, checkout: ProjectCheckout, name: strin
     ...worktrees.map((row) => row.cwd),
     ...handoffs.map((row) => row.worktreePath),
     ...listPreviewWorktreePaths(),
+    ...listHeldSetupWorktrees(),
     ...dockCheckoutsInSetup,
   ];
   const wanted = name.toLowerCase();

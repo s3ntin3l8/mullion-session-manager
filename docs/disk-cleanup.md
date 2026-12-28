@@ -616,6 +616,8 @@ Mullion; one created before this existed is not tracked (they carry no
 `worktreeBranch`); and "pushed" is judged from the branch's upstream, not from
 whether some remote branch happens to contain its tip.
 
+During orphan removal a temporary `.mullion-orphan-*` directory can appear as untracked in the project. If restoration fails it remains there with the recovery files; check the recovery notice before moving them.
+
 ## Leftover worktree folders, on any host
 
 Some folders in a project's `.mullion-worktrees/` are never removed by
@@ -629,7 +631,8 @@ measured.
 
 A folder something still owns is left out, and the removal asks again directly
 before it deletes: a task that needs its worktree (the task worktree sweep's
-check), a session worktree not yet reclaimed, a live preview, an open session
+check), a session worktree not yet reclaimed, a live dock or project setup
+preview, an open session
 handoff, or a session in it that is not confirmed ended. If that cannot be told,
 the folder counts as owned.
 
@@ -642,8 +645,6 @@ different device, or on Linux and macOS a mount point) or cannot be checked for
 one. It also refuses when `.mullion-worktrees` is itself a link. A folder still in use answers
 "try again later". Nothing here is removed automatically
 (`services/leftover-worktrees.ts`, `services/leftover-worktree-inventory.ts`).
-
-During orphan removal a temporary `.mullion-orphan-*` directory can appear as untracked in the project. If restoration fails it remains there with the recovery files; check the recovery notice before moving them.
 
 ## Per-session files under the sessions directory
 

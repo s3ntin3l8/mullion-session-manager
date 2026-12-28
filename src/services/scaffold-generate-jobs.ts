@@ -25,6 +25,22 @@ export function isPreviewExpired(
   return now - record.createdAt > previewTtlMs(record.generated);
 }
 
+// The setup worktrees a preview, or the generation working towards one, is still
+// using, by path: the leftover worktree list (#4682) must not offer them.
+const setupWorktreeHolds = new Map<string, number>();
+
+export function holdSetupWorktree(worktreePath: string, generated: boolean): void {
+  setupWorktreeHolds.set(worktreePath, Date.now() + previewTtlMs(generated));
+}
+
+export function releaseSetupWorktree(worktreePath: string): void {
+  setupWorktreeHolds.delete(worktreePath);
+}
+
+export function listHeldSetupWorktrees(now = Date.now()): string[] {
+  return [...setupWorktreeHolds].filter(([, until]) => until >= now).map(([dir]) => dir);
+}
+
 export const GENERATE_JOB_PHASES = [
   "preparing",
   "agent",

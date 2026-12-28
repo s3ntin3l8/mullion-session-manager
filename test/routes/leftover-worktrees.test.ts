@@ -14,6 +14,8 @@ const { HostUnreachableError, HostRequestError } =
   await import("../../src/services/remote-host-client.js");
 
 const { dockCheckoutsInSetup } = await import("../../src/services/dock-setup.js");
+const { trackPreviewWorktree, deletePreviewWorktree } =
+  await import("../../src/services/git-worktree.js");
 
 const made: string[] = [];
 let app: FastifyInstance;
@@ -101,8 +103,12 @@ describe("GET /api/storage/leftover-worktrees", () => {
       stale: agent({
         listLeftoverWorktrees: vi.fn().mockRejectedValue(new HostRequestError("stale", 404, "")),
       }),
+      broke: agent({
+        listLeftoverWorktrees: vi.fn().mockRejectedValue(new Error("boom")),
+      }),
     });
-    addProject({ cwd, hostCwds: JSON.stringify({ win: "D:\\repo", down: "/d", stale: "/s" }) });
+    const hostCwds = { win: "D:\\repo", down: "/d", stale: "/s", broke: "/b" };
+    addProject({ cwd, hostCwds: JSON.stringify(hostCwds) });
 
     const checkouts = await list();
     expect(
@@ -114,6 +120,7 @@ describe("GET /api/storage/leftover-worktrees", () => {
       win: ["ok", ["old"]],
       down: ["unreachable", []],
       stale: ["outdated", []],
+      broke: ["error", []],
     });
   });
 
@@ -220,6 +227,57 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
     } finally {
       dockCheckoutsInSetup.delete(dir);
     }
+  });
+
+  it("counts a tracked dock preview and a task id in the folder name as owned", async () => {
+    const cwd = repo();
+    const preview = leftover(cwd, "preview-x");
+    leftover(cwd, "mullion-task-7");
+    const projectId = addProject({ cwd });
+    app.db
+      .insert(tasks)
+      .values({ id: 7, projectId, title: "t", status: "in_progress", worktreePath: null })
+      .run();
+    trackPreviewWorktree(1, { worktreePath: preview } as never);
+    try {
+      expect(await list()).toEqual([]);
+      for (const name of ["preview-x", "mullion-task-7"]) {
+        expect((await remove(projectId, name, { force: true })).json()).toEqual({
+          removed: false,
+          reason: "owned",
+        });
+      }
+    } finally {
+      deletePreviewWorktree(1);
+    }
+  });
+
+  it("counts a live project setup preview as owned", async () => {
+    const cwd = repo();
+    execFileSync("git", ["commit", "--allow-empty", "-m", "init"], {
+      cwd,
+      stdio: "pipe",
+      env: {
+        ...gitEnv(),
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.invalid",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.invalid",
+      },
+    });
+    const projectId = addProject({ cwd });
+    const preview = await app.inject({
+      method: "POST",
+      url: `/api/projects/${projectId}/setup/preview`,
+      payload: { slug: "demo" },
+    });
+    expect(preview.statusCode).toBe(200);
+    expect(fs.existsSync(path.join(cwd, ".mullion-worktrees", "setup-demo"))).toBe(true);
+    expect(await list()).toEqual([]);
+    expect((await remove(projectId, "setup-demo", { force: true })).json()).toEqual({
+      removed: false,
+      reason: "owned",
+    });
   });
 
   it("treats a folder as owned when ownership cannot be told", async () => {
