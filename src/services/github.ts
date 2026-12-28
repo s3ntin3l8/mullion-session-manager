@@ -657,7 +657,7 @@ export async function getRepoStatus(
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Task watcher (Phase 2.5 Thin Slice, issue #214) — a separate, unpaginated,
+// Task watcher (Phase 2.5 Thin Slice, issue #214) — a separate, paginated,
 // uncached fetch (deliberately not folded into getRepoStatus's ETag-cached
 // call above): the task watcher's own poll cadence is independently
 // configurable (MULLION_TASK_POLL_INTERVAL), and GitHub's `/issues` endpoint

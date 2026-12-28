@@ -66,6 +66,19 @@ describe("computeTaskSlots", () => {
     expect(rows).toBe(slots.used);
   });
 
+  it("counts a part working on an unknown host under the unknown host", () => {
+    const part = (hostId: string) => ({ sessionId: 1, key: "k", title: "t", hostId });
+    const tasks = [
+      { ...running(1, null), workingParts: [part("gone")] },
+      { ...running(2, "a"), workingParts: [part("gone"), part("a")] },
+    ];
+    const slots = computeTaskSlots(tasks, [host("a", 1)], config, NOW);
+
+    expect(slots.unknownHost.map((t) => t.id)).toEqual([1, 2]);
+    expect(slots.unknownUsed).toBe(3);
+    expect(slots.hosts[0].used + slots.unknownUsed).toBe(slots.used);
+  });
+
   it("lists claimed tasks in queue order with their stored reason or the default", () => {
     const reason = `${WORKER_SLOT_WAIT_PREFIX}a`;
     const tasks = [

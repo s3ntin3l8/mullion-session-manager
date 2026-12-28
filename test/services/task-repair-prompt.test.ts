@@ -130,11 +130,10 @@ describe("buildRepairPrompt", () => {
     const out = build({ [key]: POINTS[key] });
     expect(out).toContain("There is 1 open point on this task's pull request.");
     expect(out).not.toContain("Rebase first");
-    expect(count(out, "\n## Merge conflict") + count(out, heading)).toBeGreaterThan(0);
     for (const part of [
       ...parts,
       heading,
-      "Run `git fetch origin` first",
+      key === "conflict" ? "Run `git fetch origin`, then rebase" : "Run `git fetch origin` first",
       "run the repo's own verification gate once",
       "commit and finish again",
       "do not `git push`",
@@ -162,7 +161,7 @@ describe("buildRepairPrompt", () => {
     expect(order[0]).toBeGreaterThan(-1);
     for (const once of [
       "as a Mullion Task Master worker",
-      "Run `git fetch origin` first",
+      "Run `git fetch origin`",
       "run the repo's own verification gate once",
       "do not `git push`",
       "- [ ] Stop it exploding",

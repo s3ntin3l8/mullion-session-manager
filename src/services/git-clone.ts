@@ -184,9 +184,9 @@ export async function cloneCheckout(
     if (!target.startsWith(resolvedRoot + path.sep)) {
       return { ok: false, reason: "failed", detail: "the clone target is outside PROJECTS_ROOTS" };
     }
+    const temp = path.join(resolvedRoot, newCloneTempName());
     // The name is one validated segment, but a pre-planted symlink at the
     // target could still point out of the roots — check the real location.
-    const temp = path.join(resolvedRoot, newCloneTempName());
     let contained: boolean;
     try {
       contained = isInside(realRoot, target) && isInside(realRoot, temp);

@@ -989,6 +989,11 @@ describe("Issue row task quick actions", () => {
     expect(await screen.findByText("Branch is gone")).toBeInTheDocument();
   });
 
+  it("offers no Retry for a failed task held by a feature build", async () => {
+    await renderWith({ ...failed, featureBuildOf: 9 }, {});
+    expect(screen.queryByRole("button", { name: "Retry task" })).toBeNull();
+  });
+
   it("a running Retry spins (busy, still focusable) instead of going inert", async () => {
     let finish: () => void = () => {};
     const retryTask = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));

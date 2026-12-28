@@ -703,7 +703,8 @@ button.task-host-status {
 }
 .task-view-pick:disabled,
 .task-view-row .task-view-act:disabled,
-.task-view-actions .task-pop-btn:disabled {
+.task-view-actions .task-pop-btn:disabled,
+.task-view-form .task-pop-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }

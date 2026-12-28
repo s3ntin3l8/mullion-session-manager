@@ -15,6 +15,8 @@ import {
   BACKPRESSURE_MAX_BUFFERED_BYTES,
   RESYNC_DRAIN_BYTES,
   RESYNC_POLL_INTERVAL_MS,
+  INPUT_QUEUE_MAX_BYTES,
+  frameBytes,
 } from "../services/session-attach.js";
 export { attachSocketToSession };
 // ResizeMessage/ExitedMessage physically live in src/shared/ws-protocol.ts
@@ -44,8 +46,6 @@ const WS_CLOSE_RESYNC = 4001;
 // How long the proxy waits for the agent's {type:"resync"} ack after sending
 // a resync-request before assuming an older agent and falling back.
 const REMOTE_RESYNC_ACK_TIMEOUT_MS = 3000;
-// Browser->upstream bytes buffered while the upstream is still CONNECTING.
-const REMOTE_INPUT_QUEUE_MAX_BYTES = 64 * 1024;
 
 export type { AttachSessionParams };
 
@@ -100,18 +100,14 @@ export function proxyToRemoteAttach(
   // unbounded.
   //
   // Frames arriving while upstream is still CONNECTING (including the
-  // browser's first resize) are queued up to REMOTE_INPUT_QUEUE_MAX_BYTES and
+  // browser's first resize) are queued up to INPUT_QUEUE_MAX_BYTES and
   // flushed on "open" rather than dropped.
   const queued: Array<{ data: Parameters<typeof upstream.send>[0]; isBinary: boolean }> = [];
   let queuedBytes = 0;
-  const frameBytes = (data: unknown): number =>
-    Array.isArray(data)
-      ? data.reduce((n: number, b: Buffer) => n + b.length, 0)
-      : (data as { byteLength: number }).byteLength;
   browserSocket.on("message", (data, isBinary) => {
     if (upstream.readyState === upstream.CONNECTING) {
       queuedBytes += frameBytes(data);
-      if (queuedBytes <= REMOTE_INPUT_QUEUE_MAX_BYTES) queued.push({ data, isBinary });
+      if (queuedBytes <= INPUT_QUEUE_MAX_BYTES) queued.push({ data, isBinary });
       return;
     }
     if (upstream.readyState !== upstream.OPEN) return;
