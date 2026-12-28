@@ -24,7 +24,7 @@ export interface MountBag {
   replayCompleteGeneration: number;
   lastCols: number;
   lastRows: number;
-  /** The server's MIN_TERMINAL_COLS/ROWS floor, once a geometry named it. */
+  /** The server's MIN_TERMINAL_COLS/ROWS floor, once a geometry named or implied it. */
   floor: GridSize | null;
   /** The size the server last named on this connection. */
   serverGrid: GridSize | null;

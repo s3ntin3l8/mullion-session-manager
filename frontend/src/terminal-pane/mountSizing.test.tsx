@@ -385,4 +385,23 @@ describe("TerminalPane shared size", () => {
     resize();
     expect(sizesSent()).toHaveLength(2);
   });
+
+  it("learns an older agent's floor from its answer instead of resending forever", () => {
+    const { term, pane, resize } = mount();
+    pane.cols = 20;
+    pane.rows = 3;
+    resize(); // the pane has fitted itself before the first frame arrives
+    const answer = () =>
+      act(() => {
+        const data = JSON.stringify({ type: "geometry", cols: 40, rows: 4 });
+        for (const handler of fakeSocket._messageHandlers) handler({ data });
+      });
+    answer();
+    const sends = sizesSent().length;
+    for (let i = 0; i < 5; i++) answer();
+    resize();
+    expect(sizesSent()).toHaveLength(sends);
+    expect([term.cols, term.rows]).toEqual([40, 4]);
+    expect(screen.getByText("Pane too small")).toBeInTheDocument();
+  });
 });

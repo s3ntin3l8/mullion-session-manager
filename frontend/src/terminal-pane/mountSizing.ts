@@ -102,12 +102,20 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
   };
 
   const onGeometry = (geo: GeometryMessage) => {
-    // Absent from older servers; the floor is then unknown.
-    if (typeof geo.minCols === "number" && typeof geo.minRows === "number") {
-      bag.floor = { cols: geo.minCols, rows: geo.minRows };
-    }
     // Clamped: a differently-versioned remote host may name a runaway size.
     const grid = clampTerminalGridSize(geo.cols, geo.rows);
+    const asked = bag.sent[0];
+    if (typeof geo.minCols === "number" && typeof geo.minRows === "number") {
+      bag.floor = { cols: geo.minCols, rows: geo.minRows };
+    } else if (asked && (grid.cols > asked.cols || grid.rows > asked.rows)) {
+      // An older agent names no floor and answers only our own sizes, so a
+      // larger answer is its floor. Unlearned, the pane would resend forever.
+      bag.floor = {
+        cols: grid.cols > asked.cols ? grid.cols : (bag.floor?.cols ?? 0),
+        rows: grid.rows > asked.rows ? grid.rows : (bag.floor?.rows ?? 0),
+      };
+      bag.sent = bag.sent.map(floored);
+    }
     const echo = bag.sent.findIndex((size) => same(size, grid));
     if (echo >= 0) {
       bag.sent.splice(0, echo + 1);
