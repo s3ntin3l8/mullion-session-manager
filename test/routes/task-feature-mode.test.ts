@@ -273,7 +273,9 @@ describe("feature mode (#4619)", () => {
 
   it("gives the board the parts and the sub-issues a build holds (#4623)", async () => {
     const id = add(7, { featureMode: true, status: "in_progress" });
-    const part = add(8, child);
+    // The sub-issue's task may be in another project than the epic's.
+    const second = app.db.insert(projects).values({ name: "q", cwd: "/srv/q" }).returning().get();
+    const part = add(8, { ...child, projectId: second.id });
     const other = add(30, { parentIssueRepo: "o/r", parentIssueNumber: 31 });
     app.db.insert(taskParts).values({ taskId: id, key: "api", title: "API" }).run();
     const read = async () => {
@@ -285,7 +287,15 @@ describe("feature mode (#4619)", () => {
       return (taskId: number) => rows.find((t) => t.id === taskId)!;
     };
 
+    const prepare = vi.spyOn(app.db.$client, "prepare");
     const running = await read();
+    const list = prepare.mock.calls.map(([q]) => q).find((q) => q.includes("tasks as epic"))!;
+    prepare.mockRestore();
+    // A scan here runs once per listed task and blocks the server for seconds.
+    const plan = app.db.$client.prepare(`explain query plan ${list}`).all() as { detail: string }[];
+    expect(plan.map((p) => p.detail).filter((d) => /\bepic\b/.test(d))).toEqual([
+      expect.stringMatching(/^SEARCH epic USING INDEX .*project_id=\? AND issue_number=\?/),
+    ]);
     expect(running(id).featureParts).toEqual([
       expect.objectContaining({ key: "api", title: "API", state: "planned", prNumber: null }),
     ]);
