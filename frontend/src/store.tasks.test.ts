@@ -172,15 +172,52 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     expect(await refresh()).toEqual(["/api/tasks?archived=false", "/api/tasks"]);
     expect(useDashboardStore.getState().tasks).toEqual(all);
 
-    // Deleting the archived task must not leave it in the list.
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    all = [];
-    await useDashboardStore.getState().deleteTask(1);
-    await vi.waitFor(() => expect(useDashboardStore.getState().tasks).toEqual([]));
-
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
     expect(await refresh()).toEqual(["/api/tasks"]);
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["deleteTask", () => useDashboardStore.getState().deleteTask(2)],
+    ["clearDoneTasks", () => useDashboardStore.getState().clearDoneTasks()],
+  ])("drops a deleted archived task after %s, also during a full load", async (_name, remove) => {
+    const archived = { ...TASK, id: 2, status: "done", archivedAt: "2026-01-01T00:00:00.000Z" };
+    let all = [TASK, archived];
+    let release: (() => void) | undefined;
+    let hold = false;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") !== "GET") {
+        all = [TASK];
+        return jsonResponse(200, {});
+      }
+      const rows = String(input) === "/api/tasks" ? all : [TASK];
+      if (hold && String(input) === "/api/tasks")
+        await new Promise<void>((resolve) => (release = resolve));
+      return jsonResponse(200, rows);
+    });
+    const { refreshTasks } = useDashboardStore.getState();
+    const settled = () =>
+      vi.waitFor(() => expect(useDashboardStore.getState().tasks).toEqual([TASK]));
+    const nextMs = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+    await refreshTasks();
+    await nextMs();
+    await remove();
+    await settled();
+
+    // Again, with the delete landing while a full load that still has the row runs.
+    all = [TASK, archived];
+    useDashboardStore.setState({ tasks: [] });
+    hold = true;
+    void refreshTasks();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await nextMs();
+    await remove();
+    await nextMs();
+    hold = false;
+    release!();
+    await refreshTasks();
+    await settled();
   });
 
   it("re-fetches once more when a call arrives while one is already in flight, instead of silently dropping it (independent review, PR #477)", async () => {
